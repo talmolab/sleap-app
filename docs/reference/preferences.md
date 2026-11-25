@@ -43,6 +43,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Edge opacity**](../guides/view.md#sizing) | How solid the lines between your labels' nodes are. | 80% | — | Right away. |  |
 | [**Node label size**](../guides/view.md#sizing) | Font size of node names on the frame. | 12 px | — | Right away. |  |
 | [**Pose opacity**](../guides/view.md#sizing) | Lower values let the animal show through the pose. | 100% | — | Right away. |  |
+| [**Mask opacity**](../guides/view.md#sizing) | Fill of segmentation masks; their outlines follow pose opacity. | 35% | — | Right away. |  |
 | [**Crosshair when zoomed**](../guides/view.md#zoom-and-pan) | A thin crosshair at the cursor while zoomed in, for precise placement. | Off | — | Right away. |  |
 | [**Prediction marker size**](../guides/view.md#predictions) | Radius of each node marker on predicted instances, in screen pixels. | 3 px | — | Right away. |  |
 | [**Prediction marker outline**](../guides/view.md#predictions) | Width of the ring around each predicted marker. 0 draws none. | 1 px | — | Right away. |  |
@@ -58,6 +59,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Show bounding boxes**](../guides/view.md#what-gets-drawn) | Boxes you drew or a model predicted. | On | — | Right away. |  |
 | [**Show centroids**](../guides/view.md#what-gets-drawn) | Drawn or predicted centroid points. | On | — | Right away. |  |
 | [**Show track names**](../guides/tracks.md#seeing-tracks) | The "Track: name" label above each tracked instance. | On | View ▸ Show Track Names · Shift+T | Right away. |  |
+| [**Show masks**](../guides/view.md#what-gets-drawn) | Drawn or predicted segmentation masks. | On | — | Right away. |  |
 | [**Show track scores**](../guides/tracks.md#seeing-tracks) | Adds the tracking score after each track name. | Off | — | Right away. |  |
 | [**Mean node score column**](../guides/view.md#what-gets-drawn) | Adds a mean node score column to the Instances panel. | Off | — | Right away. |  |
 | [**Boxes around poses**](../guides/view.md#what-gets-drawn) | Outlines each pose's points. Display only; nothing is added to the project. | Off | — | Right away. |  |
