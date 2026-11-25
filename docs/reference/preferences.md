@@ -39,12 +39,14 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Marker size**](../guides/view.md#sizing) | Radius of each node marker, in screen pixels. | 4 px | — | Right away. |  |
 | [**Node label size**](../guides/view.md#sizing) | Font size of node names on the frame. | 12 px | — | Right away. |  |
 | [**Pose opacity**](../guides/view.md#sizing) | Lower values let the animal show through the pose. | 100% | — | Right away. |  |
+| [**Mask opacity**](../guides/view.md#sizing) | Fill of segmentation masks; their outlines follow pose opacity. | 35% | — | Right away. |  |
 | [**Crosshair when zoomed**](../guides/view.md#zoom-and-pan) | A thin crosshair at the cursor while zoomed in, for precise placement. | Off | — | Right away. |  |
 | [**Show node names**](../guides/view.md#what-gets-drawn) | Node names next to each marker. | On | View ▸ Show Node Names · T | Right away. |  |
 | [**Show edges**](../guides/view.md#what-gets-drawn) | Lines between connected nodes. | On | View ▸ Show Edges | Right away. |  |
 | [**Show non-visible nodes**](../guides/labeling.md#visibility) | Draws nodes marked not visible as hollow markers. | On | View ▸ Show Non-Visible Nodes · Shift+V | Right away. |  |
 | [**Show bounding boxes**](../guides/view.md#what-gets-drawn) | Boxes you drew or a model predicted. | On | — | Right away. |  |
 | [**Show centroids**](../guides/view.md#what-gets-drawn) | Drawn or predicted centroid points. | On | — | Right away. |  |
+| [**Show masks**](../guides/view.md#what-gets-drawn) | Drawn or predicted segmentation masks. | On | — | Right away. |  |
 | [**Show track scores**](../guides/tracks.md#seeing-tracks) | Adds the tracking score after each track name. | Off | — | Right away. |  |
 | [**Mean node score column**](../guides/view.md#what-gets-drawn) | Adds a mean node score column to the Instances panel. | Off | — | Right away. |  |
 | [**Boxes around poses**](../guides/view.md#what-gets-drawn) | Outlines each pose's points. Display only; nothing is added to the project. | Off | — | Right away. |  |
