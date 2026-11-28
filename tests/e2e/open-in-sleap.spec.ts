@@ -12,7 +12,11 @@ import type { AddressInfo } from "node:net";
 const FIXTURE = fileURLToPath(
   new URL("../fixtures/minimal_instance.slp", import.meta.url),
 );
+const PKG_FIXTURE = fileURLToPath(
+  new URL("../fixtures/embedded_source.pkg.slp", import.meta.url),
+);
 const bytes = fs.readFileSync(FIXTURE);
+const pkgBytes = fs.readFileSync(PKG_FIXTURE);
 
 let server: http.Server;
 let base = "";
@@ -20,6 +24,7 @@ let redeemedTickets = new Set<string>();
 let uploadedInitPayload: Record<string, unknown> | null = null;
 let uploadedSourceHeader: string | null = null;
 let uploadedBytesLength = 0;
+let uploadedBytesMagic: number[] = [];
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -66,7 +71,9 @@ test.beforeAll(async () => {
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
-        uploadedBytesLength = Buffer.concat(chunks).length;
+        const buf = Buffer.concat(chunks);
+        uploadedBytesLength = buf.length;
+        uploadedBytesMagic = Array.from(buf.subarray(0, 8));
         res.writeHead(200, { ...CORS, ETag: '"e2e-etag-1"' });
         res.end();
       });
@@ -180,17 +187,19 @@ test.beforeAll(async () => {
       }
     }
 
+    const bodyBytes =
+      reqUrl.pathname === "/embedded_source.pkg.slp" ? pkgBytes : bytes;
     const range = req.headers["range"];
     const headOnly = req.method === "HEAD";
     if (range) {
       const m = /bytes=(\d+)-(\d*)/.exec(String(range));
       const start = m ? Number(m[1]) : 0;
-      const end = m && m[2] ? Number(m[2]) : bytes.length - 1;
-      const chunk = bytes.subarray(start, end + 1);
+      const end = m && m[2] ? Number(m[2]) : bodyBytes.length - 1;
+      const chunk = bodyBytes.subarray(start, end + 1);
       res.writeHead(206, {
         ...CORS,
         "Content-Type": "application/octet-stream",
-        "Content-Range": `bytes ${start}-${end}/${bytes.length}`,
+        "Content-Range": `bytes ${start}-${end}/${bodyBytes.length}`,
         "Content-Length": String(chunk.length),
       });
       res.end(headOnly ? undefined : chunk);
@@ -199,9 +208,9 @@ test.beforeAll(async () => {
     res.writeHead(200, {
       ...CORS,
       "Content-Type": "application/octet-stream",
-      "Content-Length": String(bytes.length),
+      "Content-Length": String(bodyBytes.length),
     });
-    res.end(headOnly ? undefined : bytes);
+    res.end(headOnly ? undefined : bodyBytes);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -339,4 +348,55 @@ test("uploads an open project via File ▸ Upload to SLEAP Share… and displays
     name: "E2E Roundtrip",
   });
   expect(uploadedBytesLength).toBeGreaterThan(1000);
+});
+
+test("re-packages a remote embedded .pkg.slp as JPEG and uploads it to SLEAP Share", async ({
+  page,
+}) => {
+  uploadedInitPayload = null;
+  uploadedSourceHeader = null;
+  uploadedBytesLength = 0;
+  uploadedBytesMagic = [];
+
+  page.on("console", (msg) => {
+    if (msg.type() === "error") console.log(`[browser:error] ${msg.text()}`);
+  });
+
+  await page.addInitScript((origin) => {
+    window.localStorage.setItem("sleap-share:base-url", origin);
+  }, base);
+
+  const dl = `${base}/embedded_source.pkg.slp`;
+  await page.goto(`/?open=${encodeURIComponent(dl)}`);
+  await page.waitForSelector("text=Loaded embedded_source.pkg.slp", { timeout: 30000 });
+
+  await page.getByRole("menuitem", { name: "File" }).click();
+  await page.getByRole("menuitem", { name: "Upload to SLEAP Share..." }).click();
+
+  await expect(
+    page.getByRole("heading", { name: "Upload to SLEAP Share" }),
+  ).toBeVisible();
+
+  // Already-embedded project exposes both Current package and Re-package options
+  await expect(page.getByText("Current package (.pkg.slp)")).toBeVisible();
+  await page.getByText("Re-package with embedded images (.pkg.slp)").click();
+
+  // Select JPEG format and confirm live estimate renders
+  await page.getByLabel("JPEG", { exact: true }).click();
+  await expect(page.getByTestId("upload-pkg-estimate")).toContainText("JPEG");
+
+  await page.getByLabel("Dataset name (optional)").fill("E2E JPEG Package");
+  await page.getByRole("button", { name: "Upload to SLEAP Share" }).click();
+
+  const resultInput = page.getByTestId("upload-share-result-url");
+  await expect(resultInput).toHaveValue(`${base}/e2e999`, { timeout: 30000 });
+
+  expect(uploadedSourceHeader).toBe("sleap-app");
+  expect(uploadedInitPayload).toMatchObject({
+    filename: "embedded_source.pkg.slp",
+    name: "E2E JPEG Package",
+  });
+  expect(uploadedBytesLength).toBeGreaterThan(1000);
+  // HDF5 magic signature: \x89HDF\r\n\x1a\n
+  expect(uploadedBytesMagic).toEqual([0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a]);
 });

@@ -328,6 +328,7 @@ export default function App() {
           const share = useSleapShareStore.getState();
           if (share.activeShareSource) share.setActiveShareSource(null);
           if (share.activeRemoteUrl) share.setActiveRemoteUrl(null);
+          if (share.activeRemoteHeaders) share.setActiveRemoteHeaders(null);
         }
       },
     );

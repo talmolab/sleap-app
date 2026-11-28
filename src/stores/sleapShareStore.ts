@@ -39,9 +39,12 @@ interface SleapShareState {
   /** Tracks when the open project originated from a SLEAP Share dataset. */
   activeShareSource: ActiveShareSource | null;
   setActiveShareSource: (source: ActiveShareSource | null) => void;
-  /** Canonical remote URL of the open project (used for desktop window dedup). */
+  /** Canonical remote URL of the open project (used for desktop window dedup & remote streaming). */
   activeRemoteUrl: string | null;
   setActiveRemoteUrl: (url: string | null) => void;
+  /** In-memory auth headers for `activeRemoteUrl` (never persisted; used to re-stream remote `.pkg.slp`). */
+  activeRemoteHeaders: Record<string, string> | null;
+  setActiveRemoteHeaders: (headers: Record<string, string> | null) => void;
 
   /** Load saved credentials and verify/refresh profile from `/api/v1/user/me`. */
   hydrateAuth: (force?: boolean) => Promise<void>;
@@ -66,6 +69,8 @@ export const useSleapShareStore = create<SleapShareState>((set, get) => ({
   setActiveShareSource: (source) => set({ activeShareSource: source }),
   activeRemoteUrl: null,
   setActiveRemoteUrl: (url) => set({ activeRemoteUrl: url }),
+  activeRemoteHeaders: null,
+  setActiveRemoteHeaders: (headers) => set({ activeRemoteHeaders: headers }),
 
   hydrateAuth: async (force = false) => {
     const { authChecked, authLoading } = get();

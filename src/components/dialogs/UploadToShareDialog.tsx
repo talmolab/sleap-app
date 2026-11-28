@@ -48,6 +48,7 @@ import { openExternal } from "@/lib/menu/menuActions";
 import { toast } from "@/lib/notify";
 import {
   frameCountForLevel,
+  warnUnembedded,
   type ExportPackageLevel,
 } from "@/commands/exportPackageCommands";
 import { inspectProjectFormat } from "@/lib/slpFormatStatus";
@@ -63,6 +64,8 @@ import {
 import { SleapShareAccountCard } from "./SleapShareAccountCard";
 import { formatBytes, getSleapShareBaseUrl } from "@/lib/sleapShare/config";
 import {
+  countUnembeddableVideos,
+  estimateEmbeddedPackageBytes,
   inspectProjectForUpload,
   prepareUploadPayloads,
   type ProjectUploadSummary,
@@ -159,6 +162,7 @@ export function UploadToShareDialog() {
         setSummary(res);
         if (res) {
           setMode(res.defaultMode);
+          setPackageLevel(res.defaultPackageLevel);
           setName(res.defaultName);
           const readyIds = res.companions
             .filter((c) => c.supported && (c.localPath || c.browserFile))
@@ -190,6 +194,35 @@ export function UploadToShareDialog() {
   }, [profile?.isSuperuser]);
 
   const maxUploadBytes = credentials ? AUTH_MAX_UPLOAD_BYTES : ANON_MAX_UPLOAD_BYTES;
+  const { setChoice: setImageChoice } = image;
+
+  const packageEstimate = useMemo(() => {
+    if (!open || !labels || mode !== "package") return null;
+    return estimateEmbeddedPackageBytes(labels, packageLevel, image.choice);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, labels, editSeq, mode, packageLevel, image.choice]);
+
+  const unembeddableVideoCount = useMemo(() => {
+    if (!open || !labels || mode !== "package") return 0;
+    return countUnembeddableVideos(labels, packageLevel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, labels, editSeq, mode, packageLevel]);
+
+  const selectedLevelFrameCount = useMemo(() => {
+    if (!open || !labels || mode !== "package") return 0;
+    return frameCountForLevel(labels, packageLevel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, labels, editSeq, mode, packageLevel]);
+
+  const estimatedExceedsLimit =
+    mode === "package" &&
+    packageEstimate != null &&
+    packageEstimate.estimatedBytes > maxUploadBytes;
+
+  const handleSwitchToJpegPackage = useCallback(() => {
+    setMode("package");
+    setImageChoice({ format: "jpg", quality: 85 });
+  }, [setImageChoice]);
 
   const knownUploadBytes = useMemo(() => {
     if (!summary) return null;
@@ -309,6 +342,9 @@ export function UploadToShareDialog() {
         },
       });
       cleanup = prepared.cleanup;
+      if (prepared.unembeddedFramesWarning) {
+        warnUnembedded();
+      }
 
       if (prepared.totalBytes > maxUploadBytes) {
         throw new Error(
@@ -561,25 +597,190 @@ export function UploadToShareDialog() {
             )}
 
             {/* What to upload */}
-            {summary && (
+            {summary && (() => {
+              const packageConfigPanel = (
+                <div className="space-y-3 pl-6 pt-1 border-t border-border/60">
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-medium">Frames to embed</div>
+                    <RadioGroup
+                      value={packageLevel}
+                      onValueChange={(v) =>
+                        setPackageLevel(v as ExportPackageLevel)
+                      }
+                      className="space-y-1"
+                    >
+                      {(
+                        [
+                          ["user", "User labeled frames"],
+                          ["training", "User labeled + suggested frames"],
+                          ["full", "All labeled + predicted frames"],
+                        ] as const
+                      ).map(([lvl, title]) => {
+                        const cnt = frameCountForLevel(labels, lvl);
+                        return (
+                          <label
+                            key={lvl}
+                            htmlFor={`upload-pkg-lvl-${lvl}`}
+                            className="flex items-center justify-between gap-2 text-xs cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <RadioGroupItem
+                                value={lvl}
+                                id={`upload-pkg-lvl-${lvl}`}
+                              />
+                              <span>{title}</span>
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                              {cnt.toLocaleString()} frame{cnt === 1 ? "" : "s"}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </RadioGroup>
+                  </div>
+
+                  <PackageImageFormatFields
+                    value={image.choice}
+                    onChange={image.setChoice}
+                    idPrefix="upload-pkg"
+                  />
+
+                  {packageEstimate && (
+                    <div
+                      className="text-[11px] text-muted-foreground"
+                      data-testid="upload-pkg-estimate"
+                    >
+                      Est. ~{formatBytes(packageEstimate.estimatedBytes)} (
+                      {image.choice.format === "jpg"
+                        ? `JPEG q${image.choice.quality}`
+                        : "PNG"}
+                      {" · "}
+                      {packageEstimate.frameCount.toLocaleString()} frame
+                      {packageEstimate.frameCount === 1 ? "" : "s"})
+                    </div>
+                  )}
+
+                  {selectedLevelFrameCount === 0 && !summary.allEmbedded && (
+                    <div className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 p-2 text-[11px] text-amber-300">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        No frames match this level. Pick another frame level or upload Labels only.
+                      </span>
+                    </div>
+                  )}
+
+                  {unembeddableVideoCount > 0 && (
+                    <div className="flex items-start gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 p-2 text-[11px] text-amber-300">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {unembeddableVideoCount} external video
+                        {unembeddableVideoCount === 1 ? " is" : "s are"} not loaded locally —{" "}
+                        {unembeddableVideoCount === 1 ? "its" : "their"} frames cannot be embedded and will remain external links.
+                      </span>
+                    </div>
+                  )}
+
+                  {estimatedExceedsLimit && packageEstimate && (
+                    <div className="flex items-start justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 p-2 text-[11px] text-amber-300">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Estimated package (~{formatBytes(packageEstimate.estimatedBytes)}) may exceed your{" "}
+                          {formatBytes(maxUploadBytes)} limit.
+                          {image.choice.format === "png"
+                            ? !credentials
+                              ? " Try JPEG compression or sign in with GitHub for up to 5 GB."
+                              : " Try JPEG compression to shrink the upload."
+                            : !credentials
+                              ? " Lower JPEG quality or sign in with GitHub for up to 5 GB."
+                              : " Lower JPEG quality or subset frames if needed."}
+                        </span>
+                      </div>
+                      {image.choice.format === "png" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          className="shrink-0"
+                          onClick={handleSwitchToJpegPackage}
+                        >
+                          Use JPEG (q85)
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+
+              return (
               <div className="space-y-2.5">
                 <div className="text-xs font-medium text-foreground">What to upload</div>
 
                 {summary.allEmbedded ? (
-                  <div className="rounded-md border border-border bg-muted/25 p-3 text-xs space-y-1">
-                    <div className="font-medium text-foreground">
-                      Embedded labels package (<code>.pkg.slp</code>)
+                  <RadioGroup
+                    value={mode}
+                    onValueChange={(v) => setMode(v as UploadMode)}
+                    className="space-y-2"
+                  >
+                    {/* Embedded Option 1: Upload current .pkg.slp as-is (or with edits) */}
+                    <div className="rounded-md border border-border p-3 space-y-1">
+                      <label
+                        htmlFor="upload-mode-embedded-existing"
+                        className="flex items-start gap-2.5 cursor-pointer"
+                      >
+                        <RadioGroupItem
+                          value="embedded_existing"
+                          id="upload-mode-embedded-existing"
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                            Current package (.pkg.slp)
+                            <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
+                              Recommended
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {summary.canReuseExistingFile
+                              ? `Uploads the existing package directly without re-encoding (${
+                                  summary.existingFileSize != null
+                                    ? formatBytes(summary.existingFileSize)
+                                    : "size pending"
+                                }).`
+                              : summary.isRemoteSource
+                                ? "Streams embedded images from the remote package with your edits into a new .pkg.slp upload."
+                                : "Packages your unsaved edits with existing embedded images into a temporary .pkg.slp without modifying the local file."}
+                          </div>
+                        </div>
+                      </label>
                     </div>
-                    <div className="text-muted-foreground">
-                      {summary.canReuseExistingFile
-                        ? `Uploading existing package directly (${
-                            summary.existingFileSize != null
-                              ? formatBytes(summary.existingFileSize)
-                              : "size pending"
-                          }).`
-                        : "Your unsaved edits will be packaged into a temporary .pkg.slp for upload without modifying the local file."}
+
+                    {/* Embedded Option 2: Re-package (JPEG compression / frame subsetting) */}
+                    <div className="rounded-md border border-border p-3 space-y-2.5">
+                      <label
+                        htmlFor="upload-mode-package"
+                        className="flex items-start gap-2.5 cursor-pointer"
+                      >
+                        <RadioGroupItem
+                          value="package"
+                          id="upload-mode-package"
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-medium text-foreground">
+                            Re-package with embedded images (.pkg.slp)
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {summary.hasPngEmbedded
+                              ? "Convert PNG frames to JPEG to reduce file size, or subset to user-labeled / training frames."
+                              : "Subset to user-labeled or training frames, or adjust embedded image options."}
+                          </div>
+                        </div>
+                      </label>
+
+                      {mode === "package" && packageConfigPanel}
                     </div>
-                  </div>
+                  </RadioGroup>
                 ) : (
                   <RadioGroup
                     value={mode}
@@ -610,54 +811,7 @@ export function UploadToShareDialog() {
                         </div>
                       </label>
 
-                      {mode === "package" && (
-                        <div className="space-y-3 pl-6 pt-1 border-t border-border/60">
-                          <div className="space-y-1.5">
-                            <div className="text-xs font-medium">Frames to embed</div>
-                            <RadioGroup
-                              value={packageLevel}
-                              onValueChange={(v) =>
-                                setPackageLevel(v as ExportPackageLevel)
-                              }
-                              className="space-y-1"
-                            >
-                              {(
-                                [
-                                  ["user", "User labeled frames"],
-                                  ["training", "User labeled + suggested frames"],
-                                  ["full", "All labeled + predicted frames"],
-                                ] as const
-                              ).map(([lvl, title]) => {
-                                const cnt = frameCountForLevel(labels, lvl);
-                                return (
-                                  <label
-                                    key={lvl}
-                                    htmlFor={`upload-pkg-lvl-${lvl}`}
-                                    className="flex items-center justify-between gap-2 text-xs cursor-pointer"
-                                  >
-                                    <span className="flex items-center gap-2">
-                                      <RadioGroupItem
-                                        value={lvl}
-                                        id={`upload-pkg-lvl-${lvl}`}
-                                      />
-                                      <span>{title}</span>
-                                    </span>
-                                    <span className="text-[11px] text-muted-foreground">
-                                      {cnt.toLocaleString()} frame{cnt === 1 ? "" : "s"}
-                                    </span>
-                                  </label>
-                                );
-                              })}
-                            </RadioGroup>
-                          </div>
-
-                          <PackageImageFormatFields
-                            value={image.choice}
-                            onChange={image.setChoice}
-                            idPrefix="upload-pkg"
-                          />
-                        </div>
-                      )}
+                      {mode === "package" && packageConfigPanel}
                     </div>
 
                     {/* Option 2: Labels + companion videos */}
@@ -772,7 +926,7 @@ export function UploadToShareDialog() {
                   </RadioGroup>
                 )}
 
-                {(!summary.allEmbedded || !summary.canReuseExistingFile) && (
+                {(mode !== "embedded_existing" || !summary.canReuseExistingFile) && (
                   <SlpFormatFields
                     value={slpFormat}
                     onChange={setSlpFormat}
@@ -785,7 +939,8 @@ export function UploadToShareDialog() {
                   />
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* Dataset Details */}
             <div className="space-y-3">
@@ -961,15 +1116,30 @@ export function UploadToShareDialog() {
 
             {/* Preflight limit warnings */}
             {exceedsSingleLimit && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>
-                  Selected upload ({formatBytes(knownUploadBytes!)}) exceeds the{" "}
-                  {formatBytes(maxUploadBytes)} limit
-                  {!credentials
-                    ? " for anonymous uploads. Sign in with GitHub above for up to 5 GB."
-                    : "."}
-                </span>
+              <div className="flex items-start justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Selected upload ({formatBytes(knownUploadBytes!)}) exceeds the{" "}
+                    {formatBytes(maxUploadBytes)} limit
+                    {!credentials
+                      ? " for anonymous uploads. Sign in with GitHub above for up to 5 GB."
+                      : "."}
+                  </span>
+                </div>
+                {summary?.allEmbedded &&
+                  mode === "embedded_existing" &&
+                  summary.hasPngEmbedded && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className="shrink-0"
+                      onClick={handleSwitchToJpegPackage}
+                    >
+                      Re-package as JPEG
+                    </Button>
+                  )}
               </div>
             )}
             {!exceedsSingleLimit && exceedsQuota && (
@@ -984,9 +1154,11 @@ export function UploadToShareDialog() {
 
             <div className="flex items-center justify-between gap-2 pt-1">
               <div className="text-[11px] text-muted-foreground">
-                {knownUploadBytes != null
-                  ? `Estimated size: ${formatBytes(knownUploadBytes)} · Limit ${formatBytes(maxUploadBytes)}`
-                  : `Limit: ${formatBytes(maxUploadBytes)}`}
+                {mode === "package" && packageEstimate
+                  ? `Est. ~${formatBytes(packageEstimate.estimatedBytes)} · Limit ${formatBytes(maxUploadBytes)}`
+                  : knownUploadBytes != null
+                    ? `Estimated size: ${formatBytes(knownUploadBytes)} · Limit ${formatBytes(maxUploadBytes)}`
+                    : `Limit: ${formatBytes(maxUploadBytes)}`}
               </div>
               <div className="flex gap-2">
                 <Button
