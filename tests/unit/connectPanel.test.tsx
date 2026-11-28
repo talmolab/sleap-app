@@ -11,10 +11,25 @@ import { useAppStore } from "@/stores/appStore";
 import { getDocsUrl } from "@/lib/docsUrl";
 
 const openExternal = vi.fn(async () => {});
+const armLocalPolling = vi.fn();
+const cancelInvite = vi.fn(async () => {});
 
-// ConnectPanel resolves this device's identity on mount and opens docs via openExternal.
+// ConnectPanel resolves this device's identity on mount, starts an invite
+// session in WorkerQuickStart, and opens docs via openExternal. Stub
+// startPairInviteSession so clicking Copy never dials a real localhost socket.
 vi.mock("@/lib/protocolV1/identity", () => ({
   getClientIdentity: async () => ({ nodeId: "self-node-id" }),
+}));
+vi.mock("@/lib/protocolV1/pairInvite", () => ({
+  DEFAULT_INVITE_TTL_SECS: 3600,
+  startPairInviteSession: async () => ({
+    inviteCode: "sleap2testinvitecode",
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    hasIroh: false,
+    hasLocalWs: true,
+    armLocalPolling,
+    cancel: cancelInvite,
+  }),
 }));
 vi.mock("@/lib/openExternal", () => ({ openExternal }));
 
@@ -41,6 +56,8 @@ beforeEach(() => {
   clipboardText = null;
   writeText.mockClear();
   openExternal.mockClear();
+  armLocalPolling.mockClear();
+  cancelInvite.mockClear();
 });
 
 afterEach(() => {
@@ -78,8 +95,11 @@ describe("ConnectPanel", () => {
     const copyBtn = screen.getByRole("button", { name: "Copy worker command" });
     fireEvent.click(copyBtn);
 
+    expect(armLocalPolling).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(clipboardText).toBe(expectedCmd));
-    expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument(),
+    );
   });
 
   it("links to the channel-aware Remote Compute docs page via openExternal", async () => {

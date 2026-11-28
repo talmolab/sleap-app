@@ -172,6 +172,7 @@ export async function startPairInviteSession(
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let expiryTimer: ReturnType<typeof setTimeout> | null = null;
   let pollInFlight = false;
+  let activeProbeClient: { close(): void } | null = null;
 
   // Pending iroh offers waiting for the worker's final `invite.ok` ack.
   const awaitingAck = new Map<number, PairInviteAcceptedWorker>();
@@ -191,6 +192,8 @@ export async function startPairInviteSession(
     if (cancelled) return;
     cancelled = true;
     stopTimers();
+    activeProbeClient?.close();
+    activeProbeClient = null;
     awaitingAck.clear();
     if (sessionId !== null && ipc) {
       const sid = sessionId;
@@ -371,8 +374,11 @@ export async function startPairInviteSession(
         import("./client"),
         import("./identity"),
       ]);
+      if (cancelled || claimed) return;
       const identity = await getClientIdentity();
+      if (cancelled || claimed) return;
       const agent = await buildAgent();
+      if (cancelled || claimed) return;
       const client = new WorkerClient({
         url,
         identity,
@@ -380,6 +386,7 @@ export async function startPairInviteSession(
         createSocket: opts.createSocket,
         requestTimeoutMs: LOCAL_PROBE_TIMEOUT_MS,
       });
+      activeProbeClient = client;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
@@ -412,6 +419,7 @@ export async function startPairInviteSession(
         opts.onPaired(worker);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
+        if (activeProbeClient === client) activeProbeClient = null;
         client.close();
       }
     } catch {
