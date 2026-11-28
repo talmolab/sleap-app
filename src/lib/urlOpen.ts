@@ -236,7 +236,7 @@ export function isSafeRemoteUrl(
  * Return `true` when an externally-triggered remote URL open (`sleap://open` or
  * web `?open=`) targets an origin outside the trusted SLEAP Share origins
  * (`https://slp.sh`, `https://data.slp.sh`, `https://staging.slp.sh`,
- * `https://data.staging.slp.sh`, or the configured base URL) and therefore
+ * `https://staging-data.slp.sh`, or the configured base URL) and therefore
  * requires an explicit user confirmation prompt before fetching.
  */
 export function requiresRemoteUrlConfirmation(
@@ -256,7 +256,7 @@ export function requiresRemoteUrlConfirmation(
  * Gate externally-triggered remote URL opens (`sleap://open` / `?open=`):
  *  - Rejects SSRF / private / loopback URLs unconditionally (unless dev localhost).
  *  - Allows trusted SLEAP Share origins (`slp.sh`, `data.slp.sh`, `staging.slp.sh`,
- *    `data.staging.slp.sh`, or configured dev base URL) without prompting.
+ *    `staging-data.slp.sh`, or configured dev base URL) without prompting.
  *  - Requires explicit user confirmation via the styled app ConfirmDialog before
  *    fetching any arbitrary non-`slp.sh` remote URL.
  */

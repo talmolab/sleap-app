@@ -8,19 +8,19 @@ const SHORTCODE_RE = /^[a-zA-Z0-9]{6}$/;
 
 const TRUSTED_SHARE_DATA_TO_APP: Readonly<Record<string, string>> = {
   "data.slp.sh": "slp.sh",
-  "data.staging.slp.sh": "staging.slp.sh",
+  "staging-data.slp.sh": "staging.slp.sh",
 };
 
 const TRUSTED_SHARE_APP_TO_DATA: Readonly<Record<string, string>> = {
   "slp.sh": "data.slp.sh",
-  "staging.slp.sh": "data.staging.slp.sh",
+  "staging.slp.sh": "staging-data.slp.sh",
 };
 
 const TRUSTED_SHARE_HOSTS = new Set<string>([
   "slp.sh",
   "data.slp.sh",
   "staging.slp.sh",
-  "data.staging.slp.sh",
+  "staging-data.slp.sh",
 ]);
 
 export function isLoopbackHost(hostname: string): boolean {
@@ -91,7 +91,7 @@ export interface DetectedShareDataset {
 
 /**
  * Return the paired HTTPS data origin for a trusted SLEAP Share app origin
- * (`https://slp.sh` -> `https://data.slp.sh`, `https://staging.slp.sh` -> `https://data.staging.slp.sh`).
+ * (`https://slp.sh` -> `https://data.slp.sh`, `https://staging.slp.sh` -> `https://staging-data.slp.sh`).
  */
 export function getPairedShareDataOrigin(appOrigin: string): string | null {
   try {
@@ -106,7 +106,7 @@ export function getPairedShareDataOrigin(appOrigin: string): string | null {
 
 /**
  * Map a trusted `data.<host>` origin back to its paired canonical API/app origin
- * (`https://data.slp.sh` -> `https://slp.sh`, `https://data.staging.slp.sh` -> `https://staging.slp.sh`).
+ * (`https://data.slp.sh` -> `https://slp.sh`, `https://staging-data.slp.sh` -> `https://staging.slp.sh`).
  * Enforces HTTPS for all non-loopback hosts.
  */
 export function getCanonicalShareOrigin(originOrUrl: string): string | null {
@@ -131,7 +131,7 @@ export function getCanonicalShareOrigin(originOrUrl: string): string | null {
 
 /**
  * Check whether `origin` is a recognized SLEAP Share origin:
- *  - `https://slp.sh`, `https://data.slp.sh`, `https://staging.slp.sh`, `https://data.staging.slp.sh`
+ *  - `https://slp.sh`, `https://data.slp.sh`, `https://staging.slp.sh`, `https://staging-data.slp.sh`
  *    (strictly HTTPS; `http://slp.sh` and unrecognized subdomains are rejected)
  *  - The sanitized `configuredBaseUrl` (or its paired `data.<host>` origin), allowing `http:`
  *    ONLY for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
@@ -211,7 +211,7 @@ export function isCredentialOriginAllowedForTarget(
 /**
  * Determine whether an `Authorization` header used to fetch `sourceUrl` may be
  * forwarded to a resolved member `targetUrl` (same origin, or paired HTTPS
- * `slp.sh <-> data.slp.sh` / `staging.slp.sh <-> data.staging.slp.sh`; never
+ * `slp.sh <-> data.slp.sh` / `staging.slp.sh <-> staging-data.slp.sh`; never
  * cross-origin, never cross-environment, and never downgraded to plaintext `http://`).
  */
 export function isAuthForwardingAllowed(sourceUrl: string, targetUrl: string): boolean {
@@ -260,7 +260,7 @@ export function validateShareOriginUrl(rawUrl: string, baseUrl: string): string 
 
 /**
  * Detect whether a URL points to a SLEAP Share dataset (landing page or member
- * file) on `slp.sh`, `data.slp.sh`, `staging.slp.sh`, `data.staging.slp.sh`,
+ * file) on `slp.sh`, `data.slp.sh`, `staging.slp.sh`, `staging-data.slp.sh`,
  * or the configured share origin. Enforces HTTPS for all non-loopback hosts.
  */
 export function detectSleapShareUrl(

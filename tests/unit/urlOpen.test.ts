@@ -217,7 +217,7 @@ describe("SSRF protection and external URL confirmation", () => {
     expect(requiresRemoteUrlConfirmation("https://slp.sh/abc123/labels.slp")).toBe(false);
     expect(requiresRemoteUrlConfirmation("https://data.slp.sh/abc123/labels.slp")).toBe(false);
     expect(requiresRemoteUrlConfirmation("https://staging.slp.sh/abc123/labels.slp")).toBe(false);
-    expect(requiresRemoteUrlConfirmation("https://data.staging.slp.sh/abc123/labels.slp")).toBe(false);
+    expect(requiresRemoteUrlConfirmation("https://staging-data.slp.sh/abc123/labels.slp")).toBe(false);
 
     // Non-slp.sh or downgraded http://slp.sh requires confirmation
     expect(requiresRemoteUrlConfirmation("https://example.org/labels.slp")).toBe(true);
