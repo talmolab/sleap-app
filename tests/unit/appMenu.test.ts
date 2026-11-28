@@ -14,6 +14,7 @@ const BASE: MenuSnapshot = {
   shareUsageData: true,
   projectLoaded: true,
   hasProjectPath: true,
+  recentProjects: [],
   videoNames: ["a.mp4", "b.mp4"],
   trackNames: ["mouse1", "mouse2"],
   hasInstance: true,
@@ -210,6 +211,76 @@ describe("buildAppMenu", () => {
   it("only offers the desktop file commands on desktop", () => {
     expect(find(buildAppMenu(BASE), "file.reveal")).toBeDefined();
     expect(find(buildAppMenu({ ...BASE, isTauri: false }), "file.reveal")).toBeUndefined();
+    expect(find(buildAppMenu(BASE), "file.openRecent")).toBeDefined();
+    expect(find(buildAppMenu({ ...BASE, isTauri: false }), "file.openRecent")).toBeUndefined();
+  });
+
+  it("places Open Recent right after Open Project on desktop and reflects empty vs populated lists", async () => {
+    const emptyMenu = buildAppMenu(BASE);
+    const fileIds = top(emptyMenu, "file").items.map((n) => ("id" in n ? n.id : n.kind));
+    expect(fileIds.indexOf("file.openRecent")).toBe(fileIds.indexOf("file.open") + 1);
+
+    const emptySub = find(emptyMenu, "file.openRecent");
+    expect(emptySub).toMatchObject({
+      kind: "submenu",
+      label: "Open Recent",
+      enabled: false,
+    });
+    expect(find(emptyMenu, "file.openRecent.empty")).toMatchObject({
+      kind: "item",
+      label: "No Recent Projects",
+      enabled: false,
+    });
+    expect(searchableCommands(emptyMenu).some((c) => c.id.startsWith("file.openRecent"))).toBe(false);
+
+    const populated = buildAppMenu({
+      ...BASE,
+      recentProjects: [
+        { path: "/Users/alice/exp1/labels.slp", name: "labels.slp", lastOpenedAt: 200 },
+        { path: "/Users/alice/exp2/session.pkg.slp", name: "session.pkg.slp", lastOpenedAt: 100 },
+      ],
+    });
+    const sub = find(populated, "file.openRecent");
+    expect(sub?.kind).toBe("submenu");
+    if (sub?.kind === "submenu") {
+      expect(sub.enabled).not.toBe(false);
+      expect(sub.items.map((n) => ("id" in n ? n.id : n.kind))).toEqual([
+        "file.openRecent.0",
+        "file.openRecent.1",
+        "separator",
+        "file.openRecent.clear",
+      ]);
+    }
+    expect(find(populated, "file.openRecent.0")).toMatchObject({
+      kind: "item",
+      label: "labels.slp",
+      title: "/Users/alice/exp1/labels.slp",
+    });
+    expect(find(populated, "file.openRecent.clear")).toMatchObject({
+      kind: "item",
+      label: "Clear Recent Projects",
+    });
+
+    // Analytics keys stay valid and never leak file names.
+    for (const node of all(populated)) {
+      if ("id" in node && node.kind !== "label") {
+        expect(isValidKey(menuUsageKey(node.id))).toBe(true);
+      }
+    }
+    expect(menuUsageKey("file.openRecent.0")).toBe("m:file.openRecent");
+
+    // Searchable commands include populated recent items and Clear.
+    const searchLabels = searchableCommands(populated).map((c) => `${c.group}: ${c.label}`);
+    expect(searchLabels).toContain("File: Open Recent › labels.slp");
+    expect(searchLabels).toContain("File: Open Recent › Clear Recent Projects");
+
+    // Clicking Clear Recent Projects empties the store.
+    const { useAppStore } = await import("@/stores/appStore");
+    useAppStore.setState({
+      recentProjects: [{ path: "/Users/alice/exp1/labels.slp", name: "labels.slp", lastOpenedAt: 200 }],
+    });
+    await (find(populated, "file.openRecent.clear") as { run: () => void }).run();
+    expect(useAppStore.getState().recentProjects).toEqual([]);
   });
 
   it("reflects checked state", () => {

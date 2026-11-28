@@ -52,12 +52,15 @@ describe("Component rendering", () => {
       expect(container).toBeTruthy();
     });
 
-    it("shows 'No project loaded' when no labels", async () => {
+    it("shows 'No project loaded', Browser badge, and hides labeling-mode button when no labels", async () => {
       const { StatusBar } = await import(
         "@/components/layout/StatusBar"
       );
       render(<StatusBar />);
       expect(screen.getByText("No project loaded")).toBeInTheDocument();
+      expect(screen.getByText("Browser")).toBeInTheDocument();
+      expect(screen.queryByText("Tauri FS")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("status-labeling-mode-button")).not.toBeInTheDocument();
     });
 
     it("shows filename when project is loaded", async () => {
@@ -397,14 +400,27 @@ describe("Component rendering", () => {
       expect(useAppStore.getState().newProjectDialogOpen).toBe(true);
     });
 
-    it("shows a drag-and-drop hint", async () => {
+    it("shows a drag-and-drop hint for projects and videos", async () => {
       const { WelcomeScreen } = await import(
         "@/components/layout/WelcomeScreen"
       );
       render(<WelcomeScreen />);
       expect(
-        screen.getByText(/drag .* drop a .slp file/i)
+        screen.getByText(/drag .* drop a \.slp project or video/i)
       ).toBeInTheDocument();
+    });
+
+    it("renders the responsive DOM logo and hides Environment button on web", async () => {
+      const { WelcomeScreen } = await import(
+        "@/components/layout/WelcomeScreen"
+      );
+      render(<WelcomeScreen />);
+      const logo = screen.getByTestId("welcome-logo");
+      expect(logo.tagName).toBe("IMG");
+      expect(logo.getAttribute("src")).toContain("icon.png");
+      expect(
+        screen.queryByRole("button", { name: /Environment/i })
+      ).not.toBeInTheDocument();
     });
   });
 

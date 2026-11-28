@@ -40,6 +40,12 @@ import {
   mergeVideoPrefixSwap,
   type VideoPrefixSwap,
 } from "@/lib/videoPrefixSwaps";
+import {
+  recordRecentProject,
+  removeRecentProject as dropRecentProject,
+  sanitizeRecentProjects,
+  type RecentProject,
+} from "@/lib/recentProjects";
 import { stepLabeled, type NavigationDomain } from "@/lib/navigableFrames";
 import {
   DEFAULT_PACKAGE_IMAGE,
@@ -468,6 +474,10 @@ export interface AppState {
    */
   videoPrefixSwaps: VideoPrefixSwap[];
 
+  // === Recent projects (persisted desktop history) ===
+  /** Recently opened or saved desktop project files, newest first (persisted). */
+  recentProjects: RecentProject[];
+
   // === Package export frame format (persisted preference) ===
   /**
    * The frame format last chosen in a package export dialog (Export Labels
@@ -713,6 +723,12 @@ export interface AppState {
   setLatestUpdateInfo: (available: boolean, version: string | null) => void;
   /** Remember a learned video path prefix swap (deduped, newest-first, capped). */
   addVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
+  /** Record a desktop project file path in the recent projects list (deduped, newest-first, capped). */
+  addRecentProject: (path: string) => void;
+  /** Remove a project path from the recent projects list. */
+  removeRecentProject: (path: string) => void;
+  /** Clear all entries from the recent projects list. */
+  clearRecentProjects: () => void;
   resetInstanceVisibility: () => void;
   setInstance: (instance: Instance | null) => void;
   setMergePartner: (instance: Instance | null) => void;
@@ -923,6 +939,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "shareUsageData",
   "usageDataNoticeSeen",
   "videoPrefixSwaps",
+  "recentProjects",
   "packageImageFormat",
   "packageJpegQuality",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
@@ -1084,6 +1101,9 @@ export const useAppStore = create<AppState>()(
 
       // Video path resolution (persisted preference)
       videoPrefixSwaps: [] as VideoPrefixSwap[],
+
+      // Recent projects (persisted desktop history)
+      recentProjects: [] as RecentProject[],
 
       // Package export frame format (persisted preference)
       packageImageFormat: DEFAULT_PACKAGE_IMAGE.format,
@@ -1439,6 +1459,30 @@ export const useAppStore = create<AppState>()(
         const next = mergeVideoPrefixSwap(get().videoPrefixSwaps, swap);
         set((state) => {
           state.videoPrefixSwaps = next;
+        });
+      },
+
+      addRecentProject: (path) => {
+        if (!path.trim()) return;
+        const next = recordRecentProject(get().recentProjects, path);
+        set((state) => {
+          state.recentProjects = next;
+        });
+      },
+
+      removeRecentProject: (path) => {
+        const current = get().recentProjects;
+        const next = dropRecentProject(current, path);
+        if (next.length === current.length) return;
+        set((state) => {
+          state.recentProjects = next;
+        });
+      },
+
+      clearRecentProjects: () => {
+        if (get().recentProjects.length === 0) return;
+        set((state) => {
+          state.recentProjects = [];
         });
       },
 
@@ -2220,6 +2264,7 @@ export const useAppStore = create<AppState>()(
           packageJpegQuality: packageImage.quality,
           // Only well-formed keys for actions this build has.
           shortcutOverrides: sanitizeOverrides(p.shortcutOverrides),
+          recentProjects: sanitizeRecentProjects(p.recentProjects),
           panelOrder: reconcilePanelOrder(p.panelOrder),
           hiddenPanels: reconcileHiddenPanels(p.hiddenPanels),
           // Seed the open-panel stack: a stored set wins; a legacy single

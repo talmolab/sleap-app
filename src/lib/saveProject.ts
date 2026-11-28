@@ -46,6 +46,7 @@ import {
 import { recordDraftSave, deleteDraftEntry } from "@/lib/draftManifest";
 import { removeTauriDraft } from "@/lib/tauriDraft";
 import { isSameSaveTarget } from "@/lib/saveTargetGuard";
+import { isRecordableRecentPath } from "@/lib/recentProjects";
 import { shouldOverwriteOpenedFile } from "@/lib/browserSaveTarget";
 import { markSavedInLegacyLayout } from "@/lib/slpFormat";
 import {
@@ -339,6 +340,7 @@ export async function saveProjectAsSlp(
         estimatedOutputBytes,
       });
 
+      let savedTauriPath: string | null = null;
       if (existingPath) {
         // FAST PATH: for an in-place re-save of an already-embedded pkg.slp, try
         // patching ONLY the label tables in place first (no multi-GB image
@@ -393,6 +395,7 @@ export async function saveProjectAsSlp(
           }
         }
         displayName = existingPath;
+        savedTauriPath = existingPath;
       } else {
         const savePath = await platform.showSaveDialog({
           filters: [{ name: "SLEAP Labels", extensions: ["slp"] }],
@@ -431,6 +434,11 @@ export async function saveProjectAsSlp(
         // already does this via handle.name.
         store.set("filename", savePath.split(/[/\\]/).pop() ?? savePath);
         displayName = savePath;
+        savedTauriPath = savePath;
+      }
+
+      if (savedTauriPath && isRecordableRecentPath(savedTauriPath)) {
+        useAppStore.getState().addRecentProject(savedTauriPath);
       }
 
       // A verified write to the real disk file makes the crash-recovery draft

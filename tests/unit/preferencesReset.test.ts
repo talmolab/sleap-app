@@ -31,6 +31,7 @@ function customize() {
   // Kept on reset:
   s.set("updateChannel", "latest");
   s.set("videoPrefixSwaps", [{ oldPrefix: "/old/", newPrefix: "/new/" }]);
+  s.set("recentProjects", [{ path: "/Users/alice/session.slp", name: "session.slp", lastOpenedAt: 1234 }]);
   s.set("trackColorOverrides", { "proj.slp": { mouse1: "#ff0000" } });
 }
 
@@ -93,11 +94,14 @@ describe("resetPreferencesToDefaults", () => {
   });
 
   // The update channel and per-project data are not display preferences.
-  it("keeps the update channel, video path fixes and track colors", () => {
+  it("keeps the update channel, recent projects, video path fixes and track colors", () => {
     customize();
     resetPreferencesToDefaults();
     const s = useAppStore.getState();
     expect(s.updateChannel).toBe("latest");
+    expect(s.recentProjects).toEqual([
+      { path: "/Users/alice/session.slp", name: "session.slp", lastOpenedAt: 1234 },
+    ]);
     expect(s.videoPrefixSwaps).toEqual([{ oldPrefix: "/old/", newPrefix: "/new/" }]);
     expect(s.trackColorOverrides).toEqual({ "proj.slp": { mouse1: "#ff0000" } });
   });

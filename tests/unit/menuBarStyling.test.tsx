@@ -71,6 +71,18 @@ describe("MenuBar web styling and structure", () => {
     expect(helpTrigger.className).toContain("text-xs");
     expect(helpTrigger.className).toContain("h-full");
 
+    // Every top-level menu trigger highlights on hover and shows a pointer cursor.
+    const topTriggers = Array.from(
+      container.querySelectorAll('[data-slot="menubar-trigger"]'),
+    );
+    expect(topTriggers.length).toBeGreaterThanOrEqual(8);
+    for (const trigger of topTriggers) {
+      expect(trigger.className).toContain("hover:bg-accent");
+      expect(trigger.className).toContain("hover:text-accent-foreground");
+      expect(trigger.className).toContain("transition-colors");
+      expect(trigger.className).toContain("cursor-pointer");
+    }
+
     openMenu("Help");
 
     const content = document.querySelector('[data-slot="menubar-content"]');
