@@ -2442,9 +2442,25 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       dryRun: null,
     });
 
-    if (remoteOpts?.remote && isBboxModelType(config.modelType)) {
-      set({ status: "error", error: BBOX_REMOTE_UNSUPPORTED });
-      return;
+    if (remoteOpts?.remote) {
+      const { useConnectStore } = await import("@/stores/connectStore");
+      const { remoteTrainingVersionProblem } = await import("@/lib/remoteVersionGuard");
+      let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
+        await useConnectStore.getState().refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+        wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      }
+      const versionProblem = remoteTrainingVersionProblem({
+        modelType: config.modelType,
+        configs: config.configs,
+        workerInfo: wInfo,
+        labelsSource: remoteOpts.labelsSource,
+        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+      });
+      if (versionProblem) {
+        set({ status: "error", error: versionProblem });
+        return;
+      }
     }
 
     const stageLabel = (slot: string) => getSlotLabel(slot, config.modelType).replace(" Config", "");
@@ -2564,10 +2580,16 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           });
         }
 
+        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
+        const wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        const targetSlpVersion = sleapNnSupportsSlp3(wInfo?.sleapNnVersion) ? "v3" : "v2";
         const embedFramesToPredict = !!remoteOpts.embedFramesToPredict;
         let payload: Awaited<ReturnType<typeof buildRemoteLabelsPayload>>;
         try {
-          payload = await buildRemoteLabelsPayload(labels, visibility, { embedFramesToPredict });
+          payload = await buildRemoteLabelsPayload(labels, visibility, {
+            embedFramesToPredict,
+            slpVersion: targetSlpVersion,
+          });
         } catch (err) {
           // A real decode+encode path (one getFrame+PNG-encode per labeled
           // frame of a hidden video — see collectEncodedFrames) with real

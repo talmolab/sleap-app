@@ -205,8 +205,24 @@ describe("WorkerList rendering", () => {
   it("'+ Pair worker' opens an inline pairing form", () => {
     useConnectStore.setState({ pairedWorkers: [WORKER_A] });
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
-    expect(screen.queryByText("Pair with a worker")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Add a worker/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Pair worker" }));
-    expect(screen.getByText("Pair with a worker")).toBeInTheDocument();
+    expect(screen.getByText(/Add a worker/i)).toBeInTheDocument();
+  });
+
+  it("shows an Ephemeral badge and Clear offline action for offline ephemeral workers", () => {
+    useConnectStore.setState({
+      pairedWorkers: [
+        WORKER_A,
+        { ...WORKER_B, label: "gpu-node-4 (SLURM 99)", ephemeral: true },
+      ],
+      connections: { "node-a": { status: "connected", route: "ws" } },
+      trackedJobs: [],
+    });
+    render(<WorkerList selectedId={null} onSelect={() => {}} />);
+    expect(screen.getByText("Ephemeral")).toBeInTheDocument();
+    const clearBtn = screen.getByRole("button", { name: /Clear offline \(1\)/ });
+    fireEvent.click(clearBtn);
+    expect(useConnectStore.getState().pairedWorkers.map((w) => w.nodeId)).toEqual(["node-a"]);
   });
 });

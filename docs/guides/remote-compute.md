@@ -11,74 +11,30 @@ The machine doing the work is a **worker**: it runs
 account, login, or server in between. You pair the app with a worker once, using
 a one-line code, and after that the app connects to it directly.
 
-## Installing the worker
+## Starting and pairing a worker
 
-On the GPU machine, with [`uv`](https://docs.astral.sh/uv/getting-started/installation/) installed:
-
-```bash
-uv tool install --python 3.11 "sleap-connect[nn]" --torch-backend auto
-```
-
-This installs the `sleap-connect` command, plus sleap-nn to run the jobs
-(`--torch-backend auto` picks the PyTorch build for the machine's GPU). Run
-`sleap-connect doctor` to check the machine is ready: it shows the GPU and
-whether sleap-nn can start. To update later, run the same command with
-`--reinstall`.
-
-## Pairing a worker
-
-On the GPU machine, go to the folder with your data and start the worker there:
+In the **Connect** panel (or the **Connect** window), choose **Pre-release (0.4)** (for SLP 3.0, `bbox_detr`, DARK refinement, and `sleap-nn 0.4`) or **Stable (0.3)**, then copy the one-liner and run it **inside your data folder** on the GPU machine (requires [`uv`](https://docs.astral.sh/uv/getting-started/installation/)):
 
 ```bash
 cd /path/to/your/data
-sleap-connect serve
+uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect serve --pair sleap2...
 ```
 
-Once it's running, it prints a pairing code: one line that starts with `sleap1`.
+That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:
 
-The first time you start the worker in a folder, it asks whether to share that
-folder with the devices you pair. Answer **y**. Paired devices can then browse
-it, and their training and inference jobs can read and write inside it. The
-answer is remembered, so the next `serve` there doesn't ask again. Starting in
-your home folder works too, but the worker warns you: that shares everything in
-it.
-
-You can also name the folder instead of `cd`-ing into it:
-`sleap-connect serve /path/to/your/data`.
-
-`sleap-connect serve` starts the worker in the background (after asking about the
-folder): you get your prompt back, and it keeps running after you close the
-terminal or log out. `sleap-connect status` shows whether it's running, and
-`sleap-connect serve --stop` stops it. So you don't forget about it, new terminals
-on that machine show a one-line reminder while it runs (`sleap-connect shell-hook
-uninstall` removes the reminder). Add `--foreground` to keep the worker attached
-to the terminal instead; Ctrl-C stops it.
-
-The code works once and expires after 5 minutes. For another device, or if it
-expired, `sleap-connect pair` prints a new one. Run it while the worker is
-running: it warns you if the code can't be used to connect.
+- **Automatic pairing (`--pair sleap2...`):** The worker starts (or reuses an already-running worker on that machine) and pairs back to SLEAP automatically — no code to copy back. Invite codes stay valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and cancel as soon as claimed or when the setup card closes.
+- **Automatic folder sharing:** The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read `~/.sleap-connect`.
+- **Background vs. job schedulers:** On interactive machines, `serve` runs in the background so it keeps running after you close the terminal (`uvx sleap-connect status` checks on it; `uvx sleap-connect serve --stop` stops it). Inside **SLURM, PBS, LSF, SGE, Run:ai, or Kubernetes** jobs it automatically stays in the foreground (pass `--background` to override).
+- **Parallel multi-node SLURM jobs:** Pass `--ephemeral` (and optionally `--worker-name "GPU Node 1"`) to give each job an isolated runtime directory under `$SLURM_TMPDIR` while inheriting paired devices and shared folders from `~/.sleap-connect/protocol_v1`. You can also pass the invite via `SLEAP_CONNECT_PAIR=sleap2...` instead of `--pair` on shared multi-user clusters. Ephemeral workers show an **Ephemeral** badge in SLEAP and auto-prune once offline with no unmerged results.
+- **Optional persistent install:** If you prefer a permanent `sleap-connect` binary on `PATH`, run `uv tool install --python 3.11 "sleap-connect[nn]>=0.1.0a0" --torch-backend auto`. For an opt-in new-terminal reminder while a worker runs, run `sleap-connect shell-hook install`.
 
 ### Sharing more folders
 
-To share another folder, run `sleap-connect add-folder` with its path (relative paths
-are fine). `sleap-connect folders` lists what's shared, and `sleap-connect remove-folder`
-stops sharing one. A running worker picks up changes right away. The worker's
-own settings folder (`~/.sleap-connect`) is never shared.
+To share another root folder, run `uvx sleap-connect add-folder /path/to/folder` (or `sleap-connect add-folder /path/to/folder` if installed via `uv tool install`). `folders` lists what's shared and `remove-folder` stops sharing one; a running worker picks up changes right away.
 
-In the app:
+### Manual `sleap1` code fallback
 
-1. Open the **Connect** panel.
-2. Click **Pair a new worker**. (With no workers paired yet, the form is already
-   open.)
-3. Paste the code and click **Pair**.
-
-Fill in **Worker address** only if the code has none — for example
-`ws://192.168.1.42:9631`. Codes expire; if pairing says yours has, run
-`sleap-connect pair` again.
-
-Pairing connects you right away. The worker is remembered, so next time you just
-pick it — no new code needed. The trash button on a worker's card in the
-**Connect** panel forgets it.
+If you started a worker without `--pair`, `serve` prints a one-line `sleap1...` code (`sleap-connect pair` generates a fresh one). Expand **Paste a `sleap1` code instead** in the Connect panel, paste it (wrapped lines and extra spaces are tolerated), and click **Pair**.
 
 !!! note "Each device pairs on its own"
 
@@ -90,22 +46,15 @@ pick it — no new code needed. The trash button on a worker's card in the
 
 | Transport | Where | What it is |
 |---|---|---|
-| **WebSocket** | Browser and desktop | A `ws://` connection to the worker's address. The default. |
-| **iroh (direct)** | Desktop only | A QUIC connection to the worker's ID. Offered only when the pairing code includes iroh details. |
-
-When a code offers iroh, the desktop pairing form shows **Connect directly (iroh)
-— this code includes a direct address**, and the worker's card in the
-**Connect** panel offers both
-**Connect (WebSocket)** and **Connect directly (iroh)**. The browser always uses
-WebSocket. Wherever the app shows connection status it says which one is in use
-(`via WebSocket` or `via iroh (direct)`).
+| **iroh (direct or relay)** | Desktop app | Connects to remote GPU machines anywhere — direct QUIC when possible, end-to-end encrypted relay otherwise. No VPN or port forwarding required. |
+| **WebSocket (`127.0.0.1:9631`)** | Browser and desktop | Reaches a worker on the same computer, or a remote worker forwarded over an SSH tunnel (`ssh -L 9631:127.0.0.1:9631 -L 9632:127.0.0.1:9632 <you>@<worker>` with `serve --local-only`). |
 
 !!! warning "Browser on app.sleap.ai"
 
-    app.sleap.ai is served over HTTPS, and browsers may block a secure page from
-    opening a plain `ws://` connection to another machine. If pairing or
-    connecting fails from the browser while the worker is running, use the
-    desktop app, which doesn't have this restriction.
+    app.sleap.ai is served over HTTPS, so browsers allow plain `ws://` only to
+    `127.0.0.1` (this computer or an SSH tunnel) and block `ws://` to remote IP
+    addresses. To connect directly to remote GPU machines across networks, use
+    the SLEAP desktop app.
 
 Every connection is checked both ways. The worker proves it holds the identity
 you paired with, and the app proves it is the device the worker paired. If the

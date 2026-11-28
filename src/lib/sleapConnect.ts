@@ -68,8 +68,16 @@ export interface TrackJobSpec {
    * applies them.
    */
   max_instances?: number;
-  integral_refinement?: "integral" | "none";
+  integral_refinement?: "auto" | "dark" | "integral" | "local" | "none";
   integral_patch_size?: number;
+  precision?: "32" | "bf16-encoder" | "bf16" | "fp16";
+  upload_batches?: boolean;
+  flip_test?: boolean;
+  rescore?: boolean;
+  bbox_nms_iou?: number;
+  slp_version?: "auto" | "v2" | "v3";
+  centroid_only?: boolean;
+  centroid_output?: "instance" | "centroid";
   n_points?: number;
   max_edge_length_ratio?: number;
   dist_penalty_weight?: number;

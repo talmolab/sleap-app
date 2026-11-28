@@ -50,8 +50,29 @@ describe("Centroid Only: models, checks and flags", () => {
     expect(pickModelsForPipeline(models, "centroid")).toEqual(["/m/new"]);
   });
 
-  it("is refused on a worker and on sleap-nn older than 0.3.5", () => {
+  it("is refused on legacy workers and on sleap-nn older than 0.3.5, allowed on track_options_v2 workers >= 0.3.5", () => {
     expect(centroidOnlyProblem({ remote: true, sleapNnVersion: "0.3.5" })).toMatch(/worker/);
+    expect(
+      centroidOnlyProblem({
+        remote: true,
+        sleapNnVersion: "0.3.4",
+        workerFeatures: ["track_options_v2"],
+      }),
+    ).toMatch(/0\.3\.5 or newer/);
+    expect(
+      centroidOnlyProblem({
+        remote: true,
+        sleapNnVersion: "0.3.5",
+        workerFeatures: ["track_options_v2"],
+      }),
+    ).toBeNull();
+    expect(
+      centroidOnlyProblem({
+        remote: true,
+        sleapNnVersion: "0.4.0a0",
+        workerFeatures: ["track_options_v2"],
+      }),
+    ).toBeNull();
     expect(centroidOnlyProblem({ remote: false, sleapNnVersion: "0.3.4" })).toMatch(/0\.3\.5 or newer \(installed: 0\.3\.4\)/);
     expect(centroidOnlyProblem({ remote: false, sleapNnVersion: "0.3.5" })).toBeNull();
     expect(centroidOnlyProblem({ remote: false, sleapNnVersion: "0.4.0a0" })).toBeNull();

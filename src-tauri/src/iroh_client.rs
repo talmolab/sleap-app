@@ -45,14 +45,22 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
+use tokio::task::JoinHandle;
 use tokio::time::{timeout, Duration};
 
-/// Must match the worker's `sleap_rtc/protocol_v1/iroh_transport.py::ALPN`
+/// Must match the worker's `sleap_connect/protocol_v1/iroh_transport.py::ALPN`
 /// byte-for-byte.
 const ALPN: &[u8] = b"sleap-connect/protocol-v1";
 
+/// Must match `sleap_connect/protocol_v1/pair_invite.py::PAIR_INVITE_ALPN`
+/// byte-for-byte.
+const PAIR_INVITE_ALPN: &[u8] = b"sleap-connect/pair-invite-v1";
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const INVITE_ONLINE_TIMEOUT: Duration = Duration::from_secs(6);
+const INVITE_REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+const INVITE_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Everything needed to dial a worker over iroh. `node_id` is the same
 /// base64url (no padding) raw Ed25519 public key already used throughout
@@ -547,6 +555,314 @@ pub async fn iroh_blob_close(
     Ok(())
 }
 
+// ── Reverse-Bootstrap Pairing Invite Listener (`sleap2`) ───────────
+//
+// Accepts ephemeral incoming connections from workers started with
+// `sleap-connect serve --pair sleap2...`. Rust owns only the QUIC framing and
+// endpoint lifecycle; all secret verification and Ed25519 signature checks stay
+// in TypeScript (`src/lib/protocolV1/pairInvite.ts`).
+
+pub type InviteSessionId = u32;
+pub type InviteOfferId = u32;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IrohPairInviteStartResult {
+    pub session_id: InviteSessionId,
+    pub app_iroh_id: String,
+    pub relay_url: Option<String>,
+    pub direct_addrs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IrohPairInviteEvent {
+    Offer { offer_id: InviteOfferId, payload: String },
+    Ack { offer_id: InviteOfferId, payload: String },
+    Closed { offer_id: InviteOfferId },
+    Error { message: String },
+}
+
+struct InviteSession {
+    owner: String,
+    endpoint: Endpoint,
+    accept_task: JoinHandle<()>,
+    pending_offers: Arc<Mutex<HashMap<InviteOfferId, oneshot::Sender<String>>>>,
+}
+
+impl InviteSession {
+    async fn close(self) {
+        self.accept_task.abort();
+        self.pending_offers.lock().await.clear();
+        self.endpoint.close().await;
+    }
+}
+
+#[derive(Default)]
+struct InviteRegistry {
+    next_session_id: InviteSessionId,
+    sessions: HashMap<InviteSessionId, InviteSession>,
+}
+
+#[derive(Clone, Default)]
+pub struct IrohPairInvites(Arc<Mutex<InviteRegistry>>);
+
+impl IrohPairInvites {
+    async fn add(
+        &self,
+        owner: String,
+        endpoint: Endpoint,
+        accept_task: JoinHandle<()>,
+        pending_offers: Arc<Mutex<HashMap<InviteOfferId, oneshot::Sender<String>>>>,
+    ) -> InviteSessionId {
+        let mut r = self.0.lock().await;
+        r.next_session_id = r.next_session_id.wrapping_add(1).max(1);
+        let id = r.next_session_id;
+        r.sessions.insert(
+            id,
+            InviteSession {
+                owner,
+                endpoint,
+                accept_task,
+                pending_offers,
+            },
+        );
+        id
+    }
+
+    pub async fn reply(
+        &self,
+        session_id: InviteSessionId,
+        offer_id: InviteOfferId,
+        reply_json: String,
+    ) -> Result<(), String> {
+        let pending = {
+            let r = self.0.lock().await;
+            r.sessions
+                .get(&session_id)
+                .map(|s| s.pending_offers.clone())
+                .ok_or_else(|| "Pairing invite session is no longer active".to_string())?
+        };
+        let tx = pending
+            .lock()
+            .await
+            .remove(&offer_id)
+            .ok_or_else(|| "Pairing offer already completed or timed out".to_string())?;
+        tx.send(reply_json)
+            .map_err(|_| "Pairing connection closed before reply could be sent".to_string())
+    }
+
+    pub async fn cancel(&self, session_id: InviteSessionId) {
+        let session = self.0.lock().await.sessions.remove(&session_id);
+        if let Some(session) = session {
+            session.close().await;
+        }
+    }
+
+    pub async fn close_owned_by(&self, owner: &str) {
+        let owned: Vec<InviteSession> = {
+            let mut r = self.0.lock().await;
+            let ids: Vec<InviteSessionId> = r
+                .sessions
+                .iter()
+                .filter(|(_, s)| s.owner == owner)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter().filter_map(|id| r.sessions.remove(id)).collect()
+        };
+        for session in owned {
+            session.close().await;
+        }
+    }
+}
+
+/// Core invite listener binder, parameterized over `preset` and `emit` so
+/// unit tests can exercise it offline with `presets::Minimal`.
+async fn start_invite_listener<F>(
+    invites: &IrohPairInvites,
+    owner: String,
+    preset: impl iroh::endpoint::presets::Preset,
+    wait_online: bool,
+    emit: F,
+) -> Result<IrohPairInviteStartResult, String>
+where
+    F: Fn(IrohPairInviteEvent) + Send + Sync + 'static,
+{
+    let endpoint = Endpoint::builder(preset)
+        .alpns(vec![PAIR_INVITE_ALPN.to_vec()])
+        .bind()
+        .await
+        .map_err(|e| format!("Failed to bind iroh invite endpoint: {e}"))?;
+
+    if wait_online {
+        let _ = timeout(INVITE_ONLINE_TIMEOUT, endpoint.online()).await;
+    }
+
+    let addr = endpoint.addr();
+    let app_iroh_id = URL_SAFE_NO_PAD.encode(endpoint.id().as_bytes());
+    let relay_url = addr.relay_urls().next().map(|u| u.to_string());
+    let direct_addrs: Vec<String> = addr.ip_addrs().map(|a| a.to_string()).collect();
+
+    let pending_offers: Arc<Mutex<HashMap<InviteOfferId, oneshot::Sender<String>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let emit = Arc::new(emit);
+    let ep_clone = endpoint.clone();
+    let pending_clone = pending_offers.clone();
+
+    let accept_task = tokio::spawn(async move {
+        let mut next_offer_id: InviteOfferId = 0;
+        while let Some(incoming) = ep_clone.accept().await {
+            next_offer_id = next_offer_id.wrapping_add(1).max(1);
+            let offer_id = next_offer_id;
+            let pending = pending_clone.clone();
+            let emit = emit.clone();
+
+            tokio::spawn(async move {
+                let connecting = match incoming.accept() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        emit(IrohPairInviteEvent::Error {
+                            message: format!("Invite incoming accept failed: {e}"),
+                        });
+                        return;
+                    }
+                };
+                let conn = match connecting.await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        emit(IrohPairInviteEvent::Error {
+                            message: format!("Invite QUIC handshake failed: {e}"),
+                        });
+                        return;
+                    }
+                };
+                let (mut send, mut recv) = match conn.accept_bi().await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        emit(IrohPairInviteEvent::Error {
+                            message: format!("Invite stream accept failed: {e}"),
+                        });
+                        return;
+                    }
+                };
+
+                let offer_payload = match timeout(INVITE_REPLY_TIMEOUT, read_frame(&mut recv)).await
+                {
+                    Ok(Ok(Some(text))) => text,
+                    Ok(Ok(None)) => {
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                    Ok(Err(message)) => {
+                        emit(IrohPairInviteEvent::Error { message });
+                        return;
+                    }
+                    Err(_) => {
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                };
+
+                let (tx, rx) = oneshot::channel::<String>();
+                pending.lock().await.insert(offer_id, tx);
+                emit(IrohPairInviteEvent::Offer {
+                    offer_id,
+                    payload: offer_payload,
+                });
+
+                let reply_json = match timeout(INVITE_REPLY_TIMEOUT, rx).await {
+                    Ok(Ok(r)) => r,
+                    _ => {
+                        pending.lock().await.remove(&offer_id);
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                };
+
+                if let Err(message) = write_frame(&mut send, &reply_json).await {
+                    emit(IrohPairInviteEvent::Error { message });
+                    return;
+                }
+
+                // If the app accepted, wait for the worker's `invite.ok` / `invite.error`
+                // frame; otherwise finish and wait briefly for EOF so the worker reads
+                // our `invite.reject` before QUIC tears down.
+                let is_accept = serde_json::from_str::<serde_json::Value>(&reply_json)
+                    .ok()
+                    .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(|s| s == "invite.accept"))
+                    .unwrap_or(false);
+
+                if is_accept {
+                    match timeout(INVITE_ACK_TIMEOUT, read_frame(&mut recv)).await {
+                        Ok(Ok(Some(payload))) => {
+                            emit(IrohPairInviteEvent::Ack { offer_id, payload });
+                        }
+                        Ok(Ok(None)) | Err(_) => {
+                            emit(IrohPairInviteEvent::Closed { offer_id });
+                        }
+                        Ok(Err(message)) => {
+                            emit(IrohPairInviteEvent::Error { message });
+                        }
+                    }
+                    let _ = send.finish();
+                } else {
+                    let _ = send.finish();
+                    let _ = timeout(Duration::from_secs(2), read_frame(&mut recv)).await;
+                    emit(IrohPairInviteEvent::Closed { offer_id });
+                }
+            });
+        }
+    });
+
+    let session_id = invites
+        .add(owner, endpoint, accept_task, pending_offers)
+        .await;
+
+    Ok(IrohPairInviteStartResult {
+        session_id,
+        app_iroh_id,
+        relay_url,
+        direct_addrs,
+    })
+}
+
+#[tauri::command]
+pub async fn iroh_pair_invite_start<R: tauri::Runtime>(
+    on_event: tauri::ipc::Channel<IrohPairInviteEvent>,
+    webview: tauri::Webview<R>,
+    invites: tauri::State<'_, IrohPairInvites>,
+) -> Result<IrohPairInviteStartResult, String> {
+    start_invite_listener(
+        invites.inner(),
+        webview.label().to_string(),
+        presets::N0,
+        true,
+        move |event| {
+            let _ = on_event.send(event);
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn iroh_pair_invite_reply(
+    session_id: InviteSessionId,
+    offer_id: InviteOfferId,
+    reply_json: String,
+    invites: tauri::State<'_, IrohPairInvites>,
+) -> Result<(), String> {
+    invites.reply(session_id, offer_id, reply_json).await
+}
+
+#[tauri::command]
+pub async fn iroh_pair_invite_cancel(
+    session_id: InviteSessionId,
+    invites: tauri::State<'_, IrohPairInvites>,
+) -> Result<(), String> {
+    invites.cancel(session_id).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     //! Real iroh endpoints, real QUIC streams, `presets::Minimal` (relay
@@ -858,5 +1174,115 @@ mod tests {
         assert_eq!(bytes, TEST_BLOB_BYTES[0..5]);
 
         client_endpoint.close().await;
+    }
+
+    #[tokio::test]
+    async fn pair_invite_listener_completes_offer_accept_ok_roundtrip() {
+        let invites = IrohPairInvites::default();
+        let (event_tx, mut event_rx) = tokio::sync::mpsc::unbounded_channel::<IrohPairInviteEvent>();
+
+        let started = start_invite_listener(&invites, "main".into(), Minimal, false, move |ev| {
+            let _ = event_tx.send(ev);
+        })
+        .await
+        .expect("start_invite_listener");
+
+        // Wait until the listener endpoint reports a direct address (offline Minimal preset).
+        let app_addr = {
+            let r = invites.0.lock().await;
+            let ep = r.sessions.get(&started.session_id).unwrap().endpoint.clone();
+            drop(r);
+            timeout(Duration::from_secs(5), wait_for_direct_address(&ep))
+                .await
+                .expect("invite listener never reported direct address")
+        };
+
+        // Fake worker dials the listener on PAIR_INVITE_ALPN.
+        let worker_task = tokio::spawn(async move {
+            let worker_ep = Endpoint::bind(Minimal).await.expect("worker bind");
+            let conn = worker_ep
+                .connect(app_addr, PAIR_INVITE_ALPN)
+                .await
+                .expect("worker connect");
+            let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
+
+            write_frame(
+                &mut send,
+                &serde_json::json!({
+                    "v": 1,
+                    "type": "invite.offer",
+                    "secret": "test-secret",
+                    "worker_node_id": "worker-1",
+                })
+                .to_string(),
+            )
+            .await
+            .expect("send offer");
+
+            let reply = read_frame(&mut recv)
+                .await
+                .expect("read accept")
+                .expect("stream closed before accept");
+            let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(parsed["type"], "invite.accept");
+            assert_eq!(parsed["client_node_id"], "client-1");
+
+            write_frame(
+                &mut send,
+                &serde_json::json!({ "v": 1, "type": "invite.ok" }).to_string(),
+            )
+            .await
+            .expect("send ok");
+            let _ = send.finish();
+            let _ = timeout(Duration::from_secs(2), read_frame(&mut recv)).await;
+            worker_ep.close().await;
+        });
+
+        let offer_id = match timeout(Duration::from_secs(5), event_rx.recv())
+            .await
+            .expect("offer timeout")
+            .expect("channel closed")
+        {
+            IrohPairInviteEvent::Offer { offer_id, payload } => {
+                let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+                assert_eq!(parsed["secret"], "test-secret");
+                offer_id
+            }
+            other => panic!("expected Offer event, got {other:?}"),
+        };
+
+        invites
+            .reply(
+                started.session_id,
+                offer_id,
+                serde_json::json!({
+                    "v": 1,
+                    "type": "invite.accept",
+                    "client_node_id": "client-1",
+                    "client_sig": "sig",
+                })
+                .to_string(),
+            )
+            .await
+            .expect("reply");
+
+        match timeout(Duration::from_secs(5), event_rx.recv())
+            .await
+            .expect("ack timeout")
+            .expect("channel closed")
+        {
+            IrohPairInviteEvent::Ack {
+                offer_id: ack_id,
+                payload,
+            } => {
+                assert_eq!(ack_id, offer_id);
+                let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+                assert_eq!(parsed["type"], "invite.ok");
+            }
+            other => panic!("expected Ack event, got {other:?}"),
+        }
+
+        worker_task.await.expect("worker task");
+        invites.cancel(started.session_id).await;
     }
 }

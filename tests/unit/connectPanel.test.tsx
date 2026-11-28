@@ -62,14 +62,15 @@ describe("ConnectPanel", () => {
     useAppStore.getState().setConnectWindowOpen(false);
   });
 
-  it("shows a copyable uvx worker command and gives copied feedback", async () => {
+  it("shows a copyable uvx worker command with --pair sleap2 and gives copied feedback", async () => {
     const { ConnectPanel } = await import("@/components/panels/ConnectPanel");
     const { WORKER_UVX_COMMAND } = await import("@/components/connect/PairWorkerForm");
     render(<ConnectPanel />);
     await waitFor(() => expect(screen.getByText(/This device:/)).toBeInTheDocument());
 
     const commandEl = screen.getByTestId("worker-uvx-command");
-    expect(commandEl.textContent).toBe(WORKER_UVX_COMMAND);
+    await waitFor(() => expect(commandEl.textContent).toMatch(/--pair sleap2[a-z2-7]+/));
+    const expectedCmd = commandEl.textContent!;
     expect(WORKER_UVX_COMMAND).toContain("uvx");
     expect(WORKER_UVX_COMMAND).toContain("sleap-connect[nn]");
     expect(WORKER_UVX_COMMAND).toContain("sleap-connect serve");
@@ -77,7 +78,7 @@ describe("ConnectPanel", () => {
     const copyBtn = screen.getByRole("button", { name: "Copy worker command" });
     fireEvent.click(copyBtn);
 
-    await waitFor(() => expect(clipboardText).toBe(WORKER_UVX_COMMAND));
+    await waitFor(() => expect(clipboardText).toBe(expectedCmd));
     expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
   });
 

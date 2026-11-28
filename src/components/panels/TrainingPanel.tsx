@@ -10,6 +10,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, BBOX_REMOTE_UNSUPPORTED, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
@@ -1176,7 +1177,20 @@ function TrainingPanelContent() {
         includeBoxes: config.modelType === "bbox",
         version: editSeq,
       }) ?? 0) > 0;
-  const remoteUnsupported = remoteEnabled && isBboxModelType(config.modelType);
+  const selectedWorkerInfo = useConnectStore((s) =>
+    s.selectedWorkerId ? s.workerInfo[s.selectedWorkerId] : undefined,
+  );
+  const remoteVersionProblem = remoteEnabled
+    ? remoteTrainingVersionProblem({
+        modelType: config.modelType,
+        configs: config.configs,
+        workerInfo: selectedWorkerInfo,
+        labelsSource,
+        isSlp3Labels: (labels?.sourceFormat?.formatId ?? 0) >= 3,
+        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+      })
+    : null;
+  const remoteUnsupported = !!remoteVersionProblem;
   const hasValidLossWeights = config.configs.every((cf) =>
     !!cf.reuse ||
     cf.hyperparams.confmapsLossWeight > 0 &&
@@ -1825,8 +1839,8 @@ function TrainingPanelContent() {
               <p className="text-[10px] text-muted-foreground text-center mt-1">
                 {pipelineProblem
                   ? "Fix the problem under Model Type to start"
-                  : remoteUnsupported
-                  ? BBOX_REMOTE_UNSUPPORTED
+                  : remoteVersionProblem
+                  ? remoteVersionProblem
                   : !hasAllConfigs
                   ? "Upload config file(s) to begin"
                   : !hasData

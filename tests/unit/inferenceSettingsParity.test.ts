@@ -92,9 +92,12 @@ describe("remote track spec carries every setting", () => {
     expect(spec.n_points).toBeUndefined();
     const [bu] = buildRemoteTrackSpecs(config({ pipeline: "bottom-up", nPoints: 12 }), ctx);
     expect(bu.n_points).toBe(12);
-    expect(bu.integral_refinement).toBe("integral");
+    expect(bu.integral_refinement).toBe("auto");
     expect(bu.integral_patch_size).toBe(5);
     expect(bu.device).toBeUndefined();
+    const [dark] = buildRemoteTrackSpecs(config({ integralRefinement: "dark" }), ctx);
+    expect(dark.integral_refinement).toBe("dark");
+    expect(dark.integral_patch_size).toBeUndefined();
   });
 });
 

@@ -48,6 +48,7 @@ import {
   sleapNnVersionSpecifier,
   type SleapNnChannel,
 } from "@/lib/sleapNnVersion";
+import { sleapConnectToolSpec } from "@/lib/workerCommand";
 
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
 
@@ -492,13 +493,22 @@ export const useEnvironmentStore = create<EnvironmentState>()(
                 ],
               }));
             }
-            set((state) => ({
-              installLog: [
-                ...state.installLog,
-                `[env] GPU: ${gpu} (${channel}) → installing ${installPkg}`,
-              ],
-            }));
-          }
+              set((state) => ({
+                installLog: [
+                  ...state.installLog,
+                  `[env] GPU: ${gpu} (${channel}) → installing ${installPkg}`,
+                ],
+              }));
+            } else if (pkg === "sleap-connect") {
+              const channel = get().sleapNnChannel;
+              installPkg = sleapConnectToolSpec(channel);
+              set((state) => ({
+                installLog: [
+                  ...state.installLog,
+                  `[env] Installing ${installPkg} (${channel})`,
+                ],
+              }));
+            }
 
           await installUvToolCmd(
             installPkg,
@@ -704,6 +714,16 @@ export const useEnvironmentStore = create<EnvironmentState>()(
               onEvent,
               sleapNnUvExtraArgs(["--upgrade"], channel)
             );
+          } else if (pkg === "sleap-connect") {
+            const channel = get().sleapNnChannel;
+            const installPkg = sleapConnectToolSpec(channel);
+            set((state) => ({
+              installLog: [
+                ...state.installLog,
+                `[env] Updating ${installPkg} (${channel})`,
+              ],
+            }));
+            await installUvToolCmd(installPkg, null, false, onEvent, ["--upgrade"]);
           } else {
             await upgradeUvToolCmd(pkg, onEvent);
           }
@@ -863,6 +883,15 @@ export const useEnvironmentStore = create<EnvironmentState>()(
                 `[env] GPU: ${gpu} (${channel}) → reinstalling ${installPkg}`,
               ],
             }));
+          } else if (pkg === "sleap-connect") {
+            const channel = get().sleapNnChannel;
+            installPkg = sleapConnectToolSpec(channel);
+            set((state) => ({
+              installLog: [
+                ...state.installLog,
+                `[env] Reinstalling ${installPkg} (${channel})`,
+              ],
+            }));
           }
 
           await installUvToolCmd(
@@ -904,7 +933,7 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           await uninstallUvToolCmd("sleap-rtc", onEvent);
           if (!failed) {
             await installUvToolCmd(
-              "sleap-connect",
+              sleapConnectToolSpec(get().sleapNnChannel),
               selectedPythonPath,
               false,
               onEvent
