@@ -115,6 +115,9 @@ $sizeKb = [Math]::Round((Get-Item $StageDll).Length / 1KB, 1)
 Write-Host "==> Staged $StageDll ($sizeKb KB)"
 
 if ($Register) {
+    # Terminate any pooled prevhost.exe so Explorer loads the freshly built DLL immediately.
+    Stop-Process -Name prevhost -Force -ErrorAction SilentlyContinue
+
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     # If dllhost.exe / prevhost.exe holds a lock on the prior DLL, rename it aside first.
     if (Test-Path "$InstallDll.old") {

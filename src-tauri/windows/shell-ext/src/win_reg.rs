@@ -155,10 +155,9 @@ pub fn unregister_per_user() {
     }
 }
 
-/// Check Windows AppsUseLightTheme (`0` = dark mode, `1` = light mode).
-pub fn detect_windows_dark_mode() -> bool {
+fn read_personalize_dword(value_name: &str) -> Option<u32> {
     let subkey = to_wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-    let value = to_wide("AppsUseLightTheme");
+    let value = to_wide(value_name);
     let mut data: u32 = 0;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
     let status = unsafe {
@@ -173,8 +172,21 @@ pub fn detect_windows_dark_mode() -> bool {
         )
     };
     if status.is_ok() {
-        data == 0
+        Some(data)
     } else {
-        true
+        None
     }
+}
+
+/// Detect the user's Windows Light/Dark app preference (`Some(true)` = dark,
+/// `Some(false)` = light, `None` if unavailable).
+///
+/// File Explorer in Windows 10/11 still passes legacy `COLOR_WINDOW` (white) to
+/// `IPreviewHandlerVisuals::SetBackgroundColor` even when Dark Mode is enabled,
+/// so `AppsUseLightTheme` (falling back to `SystemUsesLightTheme`) is the
+/// authoritative source for matching Windows Explorer's actual theme.
+pub fn detect_windows_dark_mode() -> Option<bool> {
+    read_personalize_dword("AppsUseLightTheme")
+        .or_else(|| read_personalize_dword("SystemUsesLightTheme"))
+        .map(|v| v == 0)
 }

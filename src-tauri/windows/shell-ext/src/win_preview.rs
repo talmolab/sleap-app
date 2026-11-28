@@ -37,8 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, RegisterClassW, SetCursor, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HTCLIENT, IDC_ARROW, IDC_HAND, MSG, SWP_NOACTIVATE,
     SWP_NOZORDER, SW_SHOW, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE,
-    WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR,
+    WM_SETTINGCHANGE, WM_SIZE, WM_THEMECHANGED, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS, WS_VISIBLE,
 };
 
 use crate::render::{
@@ -137,14 +137,19 @@ pub struct SlpPreviewHandler {
     inner: StaCell<HandlerInner>,
 }
 
+fn resolve_system_theme(fallback_colorref: Option<u32>) -> PreviewTheme {
+    match detect_windows_dark_mode() {
+        Some(true) => PreviewTheme::dark(),
+        Some(false) => PreviewTheme::light(),
+        None => fallback_colorref
+            .map(PreviewTheme::from_colorref)
+            .unwrap_or_else(PreviewTheme::light),
+    }
+}
+
 impl SlpPreviewHandler {
     pub fn new() -> Self {
         inc_object_count();
-        let theme = if detect_windows_dark_mode() {
-            PreviewTheme::dark()
-        } else {
-            PreviewTheme::light()
-        };
         Self {
             inner: StaCell(RefCell::new(HandlerInner {
                 stream: None,
@@ -152,7 +157,7 @@ impl SlpPreviewHandler {
                 rect: RECT::default(),
                 preview_hwnd: HWND::default(),
                 site: None,
-                theme,
+                theme: resolve_system_theme(None),
             })),
         }
     }
@@ -257,6 +262,9 @@ impl IPreviewHandler_Impl for SlpPreviewHandler_Impl {
             return Err(Error::from(E_FAIL));
         }
 
+        // Re-read Windows system Light/Dark preference on every preview so theme
+        // switches take effect even if prevhost.exe stays pooled.
+        inner.theme = resolve_system_theme(None);
         let theme = inner.theme;
         let open_res = catch_unwind(AssertUnwindSafe(|| -> std::result::Result<PreviewSession, String> {
             let storage = Arc::new(ComStreamStorage::new(&stream)?);
@@ -377,7 +385,10 @@ impl IObjectWithSite_Impl for SlpPreviewHandler_Impl {
 impl IPreviewHandlerVisuals_Impl for SlpPreviewHandler_Impl {
     fn SetBackgroundColor(&self, color: COLORREF) -> Result<()> {
         let mut inner = self.inner.0.borrow_mut();
-        inner.theme = PreviewTheme::from_colorref(color.0);
+        // Prefer the Windows system Light/Dark registry setting because Explorer
+        // passes legacy COLOR_WINDOW (white) here even in Dark Mode; only fall
+        // back to the host's COLORREF if the registry preference cannot be read.
+        inner.theme = resolve_system_theme(Some(color.0));
         if !inner.preview_hwnd.0.is_null() {
             unsafe {
                 let ptr = GetWindowLongPtrW(inner.preview_hwnd, GWLP_USERDATA) as *mut WindowState;
@@ -440,6 +451,18 @@ unsafe extern "system" fn preview_wnd_proc(
                 }
                 let _ = InvalidateRect(hwnd, None, false);
                 Some(LRESULT(0))
+            }
+            WM_SETTINGCHANGE | WM_THEMECHANGED => {
+                if !ptr.is_null() {
+                    let state = &mut *ptr;
+                    let new_theme = resolve_system_theme(None);
+                    if state.session.theme.is_dark != new_theme.is_dark {
+                        state.session.theme = new_theme;
+                        state.dirty = true;
+                        let _ = InvalidateRect(hwnd, None, false);
+                    }
+                }
+                None
             }
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
