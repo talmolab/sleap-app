@@ -272,12 +272,14 @@ export function AppShell() {
 
       <ErrorBoundary>
         <div
+          data-testid="app-shell-content"
           className={cn(
             "flex-1 flex overflow-hidden relative",
             // With the menus in the native menu bar nothing sits between the
             // window edge and the frame viewer, so give it a margin, like
-            // PyQt SLEAP's around its viewer.
-            NATIVE_MENU_BAR && "p-3",
+            // PyQt SLEAP's around its viewer. Only when a project is open so
+            // the Welcome screen bleeds edge-to-edge on macOS.
+            NATIVE_MENU_BAR && projectLoaded && "p-3",
           )}
         >
           {projectLoaded ? (

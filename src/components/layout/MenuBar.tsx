@@ -89,7 +89,7 @@ function TopMenuView({ menu }: { menu: TopMenu }) {
   return (
     <MenubarMenu>
       <MenubarTrigger
-        className="px-3 h-full text-xs rounded-none"
+        className="px-3 h-full text-xs rounded-none cursor-pointer transition-colors hover:bg-accent hover:text-accent-foreground"
         data-tutorial={menu.tutorialId}
       >
         {menu.label}

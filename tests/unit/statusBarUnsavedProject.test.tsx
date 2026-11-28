@@ -49,16 +49,17 @@ describe("StatusBar unsaved project state", () => {
 
   afterEach(cleanup);
 
-  it("shows 'No project loaded' and hides the format pill when no project is loaded", async () => {
+  it("shows 'No project loaded' and hides the format pill and labeling-mode button when no project is loaded", async () => {
     const { StatusBar } = await import("@/components/layout/StatusBar");
     render(<StatusBar />);
 
     expect(screen.getByText("No project loaded")).toBeInTheDocument();
     expect(screen.queryByText(/Unsaved project/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("status-slp-format-pill")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("status-labeling-mode-button")).not.toBeInTheDocument();
   });
 
-  it("shows 'Unsaved project', project stats, and format pill for a new unsaved project", async () => {
+  it("shows 'Unsaved project', project stats, format pill, and labeling-mode button for a new unsaved project", async () => {
     makeUnsavedProject();
     const { StatusBar } = await import("@/components/layout/StatusBar");
     render(<StatusBar />);
@@ -69,6 +70,7 @@ describe("StatusBar unsaved project state", () => {
     expect(screen.getByText("Frame 0 / 99")).toBeInTheDocument();
     expect(screen.getByText("Labeled: 0")).toBeInTheDocument();
     expect(screen.getByTestId("status-slp-format-pill").textContent).toBe("SLP 2.x");
+    expect(screen.getByTestId("status-labeling-mode-button")).toBeInTheDocument();
   });
 
   it("appends '*' when an unsaved project has changes and transitions to filename once saved", async () => {

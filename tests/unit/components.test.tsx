@@ -52,12 +52,15 @@ describe("Component rendering", () => {
       expect(container).toBeTruthy();
     });
 
-    it("shows 'No project loaded' when no labels", async () => {
+    it("shows 'No project loaded', Browser badge, and hides labeling-mode button when no labels", async () => {
       const { StatusBar } = await import(
         "@/components/layout/StatusBar"
       );
       render(<StatusBar />);
       expect(screen.getByText("No project loaded")).toBeInTheDocument();
+      expect(screen.getByText("Browser")).toBeInTheDocument();
+      expect(screen.queryByText("Tauri FS")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("status-labeling-mode-button")).not.toBeInTheDocument();
     });
 
     it("shows filename when project is loaded", async () => {
