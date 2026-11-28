@@ -16,7 +16,7 @@ import { useSlpFormatStore } from "../../stores/slpFormatStore";
 import { useSleapShareStore } from "../../stores/sleapShareStore";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Plus, FolderOpen, Cpu, Globe, ChevronDown, Cloud } from "lucide-react";
+import { Plus, FolderOpen, Cpu, Globe, ChevronDown, Cloud, Compass } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -32,6 +32,7 @@ import { WelcomeEnvironmentsPanel } from "./WelcomeEnvironmentsPanel";
 import { UpdatePingDot, UpdatePill, useEnvironmentUpdateStatus } from "./UpdateIndicator";
 import { cn } from "@/lib/utils";
 import { CHECK_ENVIRONMENT_STEP } from "@/lib/tutorial/steps";
+import { requestStartTutorial } from "@/lib/tutorial/startTutorial";
 
 export function WelcomeScreen() {
   const { openProject, openFromDrop, loading, error } = useFileIO();
@@ -57,13 +58,8 @@ export function WelcomeScreen() {
       s.tutorialActive &&
       s.tutorialSteps[s.tutorialStepIndex]?.id === CHECK_ENVIRONMENT_STEP.id,
   );
-  const hasSeenLabelingHintsPrompt = useAppStore((s) => s.hasSeenLabelingHintsPrompt);
+  const tutorialActive = useAppStore((s) => s.tutorialActive);
   const showLabelingHints = useAppStore((s) => s.showLabelingHints);
-  const answerLabelingHintsPrompt = useCallback((wantsHints: boolean) => {
-    const store = useAppStore.getState();
-    store.set("showLabelingHints", wantsHints);
-    store.set("hasSeenLabelingHintsPrompt", true);
-  }, []);
   const {
     available: environmentUpdateAvailable,
     title: environmentUpdateTitle,
@@ -173,117 +169,84 @@ export function WelcomeScreen() {
           />
         )}
 
-        {/* Anchor the New/Open card dead-center (aligned with the logo in
-            background.jpg). On normal viewports (>=920px) the one-time
-            "New to SLEAP?" prompt sits out of normal flow further to the left
-            so showing or dismissing it never pushes the main card off-center;
-            on narrow viewports (<920px) it falls back to stacking cleanly
-            below the main card so it never clips off the left edge. */}
-        <div className="relative flex flex-col items-center gap-3">
-          {/* Compact popup: New + Open (with a Connect dropdown), in two equal
-              columns so New Project matches the whole split button. */}
-          <div
-            data-testid="welcome-main-card"
-            className="grid grid-cols-2 items-center gap-3 rounded-xl border border-border bg-card/95 backdrop-blur-sm px-4 py-3 shadow-lg"
+        {/* Compact popup: New + Open (with a Share/Connect dropdown), in two
+            equal columns so New Project matches the whole split button and
+            stays dead-center under the SLEAP logo in background.jpg. */}
+        <div
+          data-testid="welcome-main-card"
+          className="grid grid-cols-2 items-center gap-3 rounded-xl border border-border bg-card/95 backdrop-blur-sm px-4 py-3 shadow-lg"
+        >
+          <Button
+            onClick={() => useAppStore.getState().setNewProjectDialogOpen(true)}
+            size="lg"
+            data-tutorial="new-project-button"
           >
+            <Plus className="h-4 w-4" />
+            New Project
+          </Button>
+          {/* Split button: Open Project + its own chevron, whose menu offers
+              SLEAP Share and Connect (no project needed). The menu renders in a
+              portal, so opening it never resizes the card. */}
+          <div className="flex items-center">
             <Button
-              onClick={() => useAppStore.getState().setNewProjectDialogOpen(true)}
+              onClick={openProject}
+              disabled={loading}
+              variant="outline"
               size="lg"
-              data-tutorial="new-project-button"
+              className="flex-1 rounded-r-none dark:border-white/20"
             >
-              <Plus className="h-4 w-4" />
-              New Project
+              <FolderOpen className="h-4 w-4" />
+              {loading ? "Loading..." : "Open Project"}
             </Button>
-            {/* Split button: Open Project + its own chevron, whose menu offers
-                Connect (no project needed). The menu renders in a portal, so
-                opening it never resizes the card. */}
-            <div className="flex items-center">
-              <Button
-                onClick={openProject}
-                disabled={loading}
-                variant="outline"
-                size="lg"
-                className="flex-1 rounded-r-none dark:border-white/20"
-              >
-                <FolderOpen className="h-4 w-4" />
-                {loading ? "Loading..." : "Open Project"}
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    className="rounded-l-none border-l-0 w-7 px-0 has-[>svg]:px-0 dark:border-white/20"
-                    aria-label="More ways to start"
-                  >
-                    <ChevronDown className="h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-0">
-                  <DropdownMenuItem onSelect={openFromShare}>
-                    <Cloud className="h-4 w-4" />
-                    Open from SLEAP Share / URL…
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={openConnect}>
-                    <Globe className="h-4 w-4" />
-                    Connect…
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
-
-          {/* One-time "new to SLEAP?" prompt (#341), positioned out of flow to
-              the left on normal viewports — sets the default for the contextual
-              labeling hints. Answering either way (or dismissing) marks it
-              seen so it never asks again. Shown once, ever. */}
-          {!hasSeenLabelingHintsPrompt && (
-            <div
-              data-testid="welcome-hints-prompt"
-              className="w-52 rounded-lg border border-border/60 bg-card/70 backdrop-blur-sm px-3 py-2.5 shadow-md min-[920px]:absolute min-[920px]:right-full min-[920px]:top-1/2 min-[920px]:-translate-y-1/2 min-[920px]:mr-8 lg:mr-12 xl:mr-16"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <span className="text-xs font-medium text-foreground/90">
-                  New to SLEAP?
-                </span>
-                <button
-                  type="button"
-                  aria-label="Dismiss"
-                  className="text-xs leading-none text-muted-foreground hover:text-foreground"
-                  onClick={() =>
-                    useAppStore.getState().set("hasSeenLabelingHintsPrompt", true)
-                  }
-                >
-                  ✕
-                </button>
-              </div>
-              <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
-                Show gentle tips for common labeling pitfalls as you go?
-              </p>
-              <div className="mt-2 flex gap-1.5">
-                <Button size="xs" onClick={() => answerLabelingHintsPrompt(true)}>
-                  Yes
-                </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
                 <Button
-                  size="xs"
                   variant="outline"
-                  onClick={() => answerLabelingHintsPrompt(false)}
+                  size="lg"
+                  className="rounded-l-none border-l-0 w-7 px-0 has-[>svg]:px-0 dark:border-white/20"
+                  aria-label="More ways to start"
                 >
-                  No
+                  <ChevronDown className="h-4 w-4" />
                 </Button>
-              </div>
-            </div>
-          )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-0">
+                <DropdownMenuItem onSelect={openFromShare}>
+                  <Cloud className="h-4 w-4" />
+                  Open from SLEAP Share / URL…
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={openConnect}>
+                  <Globe className="h-4 w-4" />
+                  Connect…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
 
         <p className="text-xs text-muted-foreground/80">
           Drag &amp; drop a .slp file anywhere
         </p>
 
-        {/* Persistent (not one-time, unlike the prompt above) — same setting
-            as Help > Show Hints During Labeling, surfaced here too since
-            not everyone finds it in the menu. */}
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground/80">
+        {/* Lightweight entry point for the full interactive walkthrough (also in
+            Help → Start Tutorial). Kept rendered when active (disabled) so the
+            anchored card never shifts while TutorialOverlay measures it. */}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={tutorialActive}
+          data-testid="welcome-tutorial-button"
+          onClick={() => void requestStartTutorial()}
+          className="mt-1 h-7 gap-1.5 rounded-full border border-border/60 bg-card/70 px-3 text-xs text-muted-foreground backdrop-blur-sm hover:bg-card hover:text-foreground"
+        >
+          <Compass className="h-3.5 w-3.5 text-primary" />
+          <span>New to SLEAP? Start the guided tutorial</span>
+        </Button>
+
+        {/* Persistent contextual-hints toggle — same setting as
+            Help > Show Hints During Labeling, kept clearly separate from the
+            guided tutorial above. */}
+        <label className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground/80">
           <Checkbox
             className="h-3.5 w-3.5"
             checked={showLabelingHints}

@@ -1,11 +1,10 @@
 /**
- * WelcomeScreen layout alignment tests:
- * - The main New/Open Project card stays horizontally centered (aligned with
- *   the centered SLEAP logo in background.jpg) regardless of whether the
- *   one-time "New to SLEAP?" hints prompt is visible.
- * - The hints prompt sits out of normal flow further to the left on desktop
- *   viewports (>=920px) and falls back cleanly in vertical flow on narrow
- *   viewports so it never clips off the left edge.
+ * WelcomeScreen onboarding & layout tests:
+ * - No redundant one-time "New to SLEAP?" hints toast next to the main card,
+ *   keeping the New/Open Project card centered under the SLEAP logo.
+ * - Surfacing a lightweight guided-tutorial CTA below the card that starts the
+ *   interactive walkthrough via `requestStartTutorial` (distinct from the
+ *   `Show labeling hints` checkbox).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
@@ -28,7 +27,7 @@ function resetStore() {
   useAppStore.setState(useAppStore.getInitialState());
 }
 
-describe("WelcomeScreen hints prompt alignment", () => {
+describe("WelcomeScreen tutorial CTA and hints separation", () => {
   beforeEach(() => {
     cleanup();
     resetStore();
@@ -36,7 +35,7 @@ describe("WelcomeScreen hints prompt alignment", () => {
 
   afterEach(cleanup);
 
-  it("keeps the main New/Open card centered and positions the hints prompt out of flow to the left on wide viewports", async () => {
+  it("keeps the main New/Open card centered without rendering the redundant hints toast", async () => {
     useAppStore.setState({ hasSeenLabelingHintsPrompt: false });
     const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
     await act(async () => {
@@ -44,59 +43,48 @@ describe("WelcomeScreen hints prompt alignment", () => {
     });
 
     const mainCard = screen.getByTestId("welcome-main-card");
-    const prompt = screen.getByTestId("welcome-hints-prompt");
+    expect(mainCard).toBeInTheDocument();
+    expect(screen.queryByTestId("welcome-hints-prompt")).not.toBeInTheDocument();
 
-    // Wrapper stacks vertically (so on narrow viewports the prompt never
-    // shifts the main card sideways) and anchors the absolutely-positioned
-    // prompt on >=920px viewports.
-    const wrapper = mainCard.parentElement!;
-    expect(prompt.parentElement).toBe(wrapper);
-    expect(wrapper.className).toContain("relative");
-    expect(wrapper.className).toContain("flex-col");
-    expect(wrapper.className).toContain("items-center");
-
-    // Main card is rendered before the optional prompt in the DOM and is not
-    // in a horizontal flex row with it.
-    expect(wrapper.firstElementChild).toBe(mainCard);
-
-    // Prompt sits out of normal flow further to the left on >=920px viewports
-    // with generous breathing room, and falls back in-flow below on narrow
-    // viewports (no unconditional `absolute`).
-    const classes = prompt.className.split(/\s+/);
-    expect(classes).not.toContain("absolute");
-    expect(classes).toContain("min-[920px]:absolute");
-    expect(classes).toContain("min-[920px]:right-full");
-    expect(classes).toContain("min-[920px]:top-1/2");
-    expect(classes).toContain("min-[920px]:-translate-y-1/2");
-    expect(classes).toContain("min-[920px]:mr-8");
-    expect(classes).toContain("lg:mr-12");
-    expect(classes).toContain("xl:mr-16");
+    // Main card sits inside the centered vertical column with no sibling toast
+    // pushing it sideways.
+    const column = mainCard.parentElement!;
+    expect(column.className).toContain("flex-col");
+    expect(column.className).toContain("items-center");
   });
 
-  it("hides the hints prompt once answered or dismissed while leaving the main card intact", async () => {
-    useAppStore.setState({ hasSeenLabelingHintsPrompt: false });
+  it("starts the guided tutorial from the WelcomeScreen CTA without toggling labeling hints", async () => {
+    useAppStore.setState({ projectLoaded: false, showLabelingHints: false, tutorialActive: false });
     const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
     await act(async () => {
       render(<WelcomeScreen />);
     });
 
-    expect(screen.getByTestId("welcome-hints-prompt")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "No" }));
+    const tutorialBtn = screen.getByTestId("welcome-tutorial-button");
+    expect(tutorialBtn).toBeEnabled();
+    expect(tutorialBtn.textContent).toMatch(/guided tutorial/i);
 
-    expect(useAppStore.getState().hasSeenLabelingHintsPrompt).toBe(true);
+    await act(async () => {
+      fireEvent.click(tutorialBtn);
+    });
+
+    expect(useAppStore.getState().tutorialActive).toBe(true);
     expect(useAppStore.getState().showLabelingHints).toBe(false);
-    expect(screen.queryByTestId("welcome-hints-prompt")).not.toBeInTheDocument();
-    expect(screen.getByTestId("welcome-main-card")).toBeInTheDocument();
+    expect(tutorialBtn).toBeDisabled();
   });
 
-  it("does not render the hints prompt when already seen", async () => {
-    useAppStore.setState({ hasSeenLabelingHintsPrompt: true });
+  it("keeps the Show labeling hints checkbox working independently", async () => {
+    useAppStore.setState({ showLabelingHints: true, tutorialActive: false });
     const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
     await act(async () => {
       render(<WelcomeScreen />);
     });
 
-    expect(screen.queryByTestId("welcome-hints-prompt")).not.toBeInTheDocument();
-    expect(screen.getByTestId("welcome-main-card")).toBeInTheDocument();
+    const checkbox = screen.getByRole("checkbox", { name: /show labeling hints/i });
+    expect(checkbox).toBeChecked();
+
+    fireEvent.click(checkbox);
+    expect(useAppStore.getState().showLabelingHints).toBe(false);
+    expect(useAppStore.getState().tutorialActive).toBe(false);
   });
 });
