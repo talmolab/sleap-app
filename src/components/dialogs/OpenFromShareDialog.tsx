@@ -43,6 +43,7 @@ import {
 import {
   fetchShareMembers,
   fetchShareMetadata,
+  hasParsedShareMetadata,
   type ShareDatasetMember,
   type ShareDatasetMembersResponse,
   type ShareDatasetMetadata,
@@ -310,7 +311,7 @@ export function OpenFromShareDialog() {
                       </div>
                       <div className="text-muted-foreground">
                         {formatBytes(meta.fileSize)}
-                        {meta.metadata ? (
+                        {hasParsedShareMetadata(meta) && meta.metadata ? (
                           <>
                             {" · "}
                             {meta.metadata.labeledFramesCount.toLocaleString()} labeled frame
@@ -319,6 +320,8 @@ export function OpenFromShareDialog() {
                             {meta.metadata.videosCount} video
                             {meta.metadata.videosCount === 1 ? "" : "s"}
                           </>
+                        ) : meta.metadata?.formatVersion?.toLowerCase().includes("large file") ? (
+                          " · Large file (counts load on open)"
                         ) : null}
                       </div>
                     </div>

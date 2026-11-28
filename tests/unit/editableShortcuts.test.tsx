@@ -529,6 +529,49 @@ describe("review fixes", () => {
     input.remove();
   });
 
+  // Text-editing ⌘/Ctrl combos (Paste, Copy, Undo, Redo) must never hijack
+  // focused inputs/textareas — otherwise Ctrl+V in dialogs is broken on Web/Windows.
+  it("leaves Ctrl/⌘+V, C, Z, Shift+Z, Shift+V alone inside text inputs", () => {
+    renderHook(() => useKeyboardShortcuts());
+    const ran: string[] = [];
+    const origExec = commandContext.execute.bind(commandContext);
+    const origUndo = commandContext.undo.bind(commandContext);
+    const origRedo = commandContext.redo.bind(commandContext);
+    commandContext.execute = ((cmd: { name?: string }) => ran.push(String(cmd?.name ?? "cmd"))) as never;
+    commandContext.undo = (() => ran.push("undo")) as never;
+    commandContext.redo = (() => ran.push("redo")) as never;
+
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    input.focus();
+
+    try {
+      for (const init of [
+        { code: "KeyV", key: "v", shiftKey: false },
+        { code: "KeyC", key: "c", shiftKey: false },
+        { code: "KeyV", key: "v", shiftKey: true },
+        { code: "KeyZ", key: "z", shiftKey: false },
+        { code: "KeyZ", key: "z", shiftKey: true },
+      ]) {
+        const ev = new KeyboardEvent("keydown", {
+          ...init,
+          metaKey: MAC,
+          ctrlKey: !MAC,
+          bubbles: true,
+          cancelable: true,
+        });
+        act(() => void input.dispatchEvent(ev));
+        expect(ev.defaultPrevented).toBe(false);
+      }
+      expect(ran).toEqual([]);
+    } finally {
+      commandContext.execute = origExec;
+      commandContext.undo = origUndo;
+      commandContext.redo = origRedo;
+      input.remove();
+    }
+  });
+
   // A saved key that's also another action's default (from another window,
   // an older build or a hand edit) must not leave both bound: the saved one
   // wins and the default action loses it, so R doesn't silently do two things.

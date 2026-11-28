@@ -94,6 +94,21 @@ function hasCommandModifier(binding: string): boolean {
   return binding.split("+").some((t) => t === "$mod" || t === "Control" || t === "Meta");
 }
 
+/**
+ * Standard text-editing ⌘/Ctrl combos that must always belong to focused text
+ * inputs/textareas rather than being hijacked by canvas shortcuts.
+ */
+const TEXT_EDITING_BINDINGS = new Set([
+  "$mod+KeyC",
+  "$mod+KeyV",
+  "$mod+Shift+KeyV",
+  "$mod+KeyX",
+  "$mod+KeyA",
+  "$mod+KeyZ",
+  "$mod+Shift+KeyZ",
+  "$mod+KeyY",
+]);
+
 function isTextInput(e: KeyboardEvent): boolean {
   const tag = (e.target as HTMLElement)?.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable === true;
@@ -135,9 +150,10 @@ export function buildKeyBindings(handlers: Bindings, overrides: ShortcutOverride
   }
   const out = bindActions({ ...menuFallbacks(new Set(Object.keys(actions))), ...actions }, overrides);
   // The user can bind plain keys to actions that only ever had ⌘ keys (Fit,
-  // Close, …): never run those while typing in a text field.
+  // Close, …), and standard text-editing combos (⌘/Ctrl+C/V/X/A/Z) must never
+  // hijack focused inputs/textareas.
   for (const [key, handler] of Object.entries(out)) {
-    if (!hasCommandModifier(key)) {
+    if (!hasCommandModifier(key) || TEXT_EDITING_BINDINGS.has(key)) {
       out[key] = (e) => {
         if (isTypingTarget(e)) return;
         handler(e);
@@ -493,10 +509,12 @@ export function useKeyboardShortcuts() {
 
       // Undo/Redo
       "$mod+KeyZ": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.undo();
       },
       "$mod+Shift+KeyZ": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.redo();
       },
@@ -526,22 +544,28 @@ export function useKeyboardShortcuts() {
         await quitApp();
       },
 
-      // Copy/paste
+      // Copy/paste — never hijack native clipboard shortcuts in text fields or
+      // when the user has highlighted text in the UI.
       "copy instance": (e) => {
+        if (isTypingTarget(e)) return;
+        if (window.getSelection()?.toString()) return;
         e.preventDefault();
         commandContext.execute(CopyInstance);
       },
       "paste instance": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(PasteInstance);
       },
 
       // Track copy/paste
       "copy track": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(CopyTrack);
       },
       "paste track": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(PasteTrack);
       },
