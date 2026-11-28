@@ -55,7 +55,7 @@ export function StatusBar() {
   const slpAccessNonce = useSlpAccessNonce((s) => s.nonce);
   const [formatPopoverOpen, setFormatPopoverOpen] = useState(false);
 
-  const platformLabel = isTauri ? "Tauri FS" : "Browser";
+  const platformLabel = isTauri ? "Desktop" : "Browser";
 
   // Live SLP format status (SLP 2.x vs SLP 3.0 vs pending upgrade). Keyed on
   // edits, dirty flag, and format access changes — NOT frameIdx — so frame
@@ -324,38 +324,44 @@ export function StatusBar() {
               </Badge>
             </TooltipTrigger>
             <TooltipContent side="top">
-              <p>File I/O backend: {platformLabel === "Tauri FS" ? "Native filesystem (Tauri plugins)" : "Browser APIs (File System Access / download)"}</p>
+              <p>File I/O backend: {isTauri ? "Native filesystem (Tauri plugins)" : "Browser APIs (File System Access / download)"}</p>
             </TooltipContent>
           </Tooltip>
-          <Separator orientation="vertical" className="h-3.5 mx-0.5" />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant={labelingMode === "place" ? "secondary" : "ghost"}
-                size="icon"
-                className="h-5 w-5"
-                disabled={!instance}
-                onClick={() => {
-                  const s = useAppStore.getState();
-                  if (s.labelingMode === "place") {
-                    s.exitPlacementMode();
-                  } else if (s.instance) {
-                    s.enterPlacementMode();
-                  }
-                }}
-              >
-                {labelingMode === "place" ? (
-                  <Crosshair className="h-3 w-3" />
-                ) : (
-                  <Pencil className="h-3 w-3" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">
-              <p>{labelingMode === "place" ? "Place mode (Shift+N to switch to Select)" : "Select mode (Shift+N to switch to Place)"}</p>
-            </TooltipContent>
-          </Tooltip>
-          <Separator orientation="vertical" className="h-3.5 mr-1" />
+          {hasProject && (
+            <>
+              <Separator orientation="vertical" className="h-3.5 mx-0.5" />
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={labelingMode === "place" ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-5 w-5"
+                    data-testid="status-labeling-mode-button"
+                    aria-label={labelingMode === "place" ? "Place mode" : "Select mode"}
+                    disabled={!instance}
+                    onClick={() => {
+                      const s = useAppStore.getState();
+                      if (s.labelingMode === "place") {
+                        s.exitPlacementMode();
+                      } else if (s.instance) {
+                        s.enterPlacementMode();
+                      }
+                    }}
+                  >
+                    {labelingMode === "place" ? (
+                      <Crosshair className="h-3 w-3" />
+                    ) : (
+                      <Pencil className="h-3 w-3" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  <p>{labelingMode === "place" ? "Place mode (Shift+N to switch to Select)" : "Select mode (Shift+N to switch to Place)"}</p>
+                </TooltipContent>
+              </Tooltip>
+            </>
+          )}
+          <Separator orientation="vertical" className="h-3.5 ml-0.5 mr-1" />
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
