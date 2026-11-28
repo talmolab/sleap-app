@@ -31,6 +31,7 @@ export const KEPT_ON_PREFERENCES_RESET: readonly (keyof AppState)[] = [
   "usageDataNoticeSeen",
   "hasSeenLabelingHintsPrompt",
   "videoPrefixSwaps",
+  "recentProjects",
   "trackColorOverrides",
 ];
 
@@ -66,7 +67,7 @@ export async function confirmAndResetPreferences(): Promise<boolean> {
       "Reset all preferences to their defaults?\n\n" +
       "This resets display settings (colors, marker and label sizes, trails), " +
       "navigation settings (step sizes, navigation scope), keyboard shortcuts, the panel layout, the text size and the package export format.\n" +
-      "Your projects, video path fixes, track colors, update channel and usage data setting are kept.",
+      "Your projects, recent projects, video path fixes, track colors, update channel and usage data setting are kept.",
     confirmLabel: "Reset",
     destructive: true,
   });

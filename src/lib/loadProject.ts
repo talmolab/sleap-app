@@ -33,7 +33,8 @@ import {
   enumerateTauriDlcDir,
   joinPosix,
 } from "./dlcFileSystem";
-import { consumeLastBrowserFileHandle } from "../platform/index";
+import { consumeLastBrowserFileHandle, isTauri } from "../platform/index";
+import { isRecordableRecentPath } from "./recentProjects";
 import { toast } from "@/lib/notify";
 import { confirmDiscardUnsavedWork } from "./unsavedGuard";
 import { resolveExternalVideos } from "./resolveVideos";
@@ -553,6 +554,9 @@ export async function loadProjectFromPath(
 
     store.setLabels(labels, filename, path);
     await openFirstLabeledFrame(labels);
+    if (isTauri && isRecordableRecentPath(path)) {
+      useAppStore.getState().addRecentProject(path);
+    }
 
     toast.success(`Loaded ${filename}`, {
       description: `${labels.videos.length} video(s), ${labels.labeledFrames.length} labeled frames`,

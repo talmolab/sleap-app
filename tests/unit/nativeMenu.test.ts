@@ -4,7 +4,9 @@
  */
 import { describe, it, expect } from "../bun-test";
 import { runNativeMenuItem, toAccelerator, toNativeSpec, type NativeNode } from "@/lib/menu/nativeMenu";
-import { currentAppMenu } from "@/lib/menu/useAppMenu";
+import { buildAppMenu } from "@/lib/menu/appMenu";
+import { currentAppMenu, pickInputs, snapshotFrom } from "@/lib/menu/useAppMenu";
+import { useAppStore } from "@/stores/appStore";
 import type { AppMenu } from "@/lib/menu/types";
 
 const calls: string[] = [];
@@ -136,6 +138,53 @@ describe("toNativeSpec", () => {
 
     const view = appSpec.menus.find((m) => m.id === "view")!.items;
     expect(view[0]).toMatchObject({ id: "view.openPanel", label: "Open View Panel" });
+  });
+
+  it("converts File ▸ Open Recent cleanly in both empty and populated desktop states", () => {
+    const baseSnapshot = {
+      ...snapshotFrom(pickInputs(useAppStore.getInitialState())),
+      isTauri: true,
+    };
+
+    const emptyAppMenu = buildAppMenu({ ...baseSnapshot, recentProjects: [] });
+    const emptyFile = toNativeSpec(emptyAppMenu).menus.find((m) => m.id === "file")!.items;
+    expect(byId(emptyFile, "file.openRecent")).toMatchObject({
+      kind: "submenu",
+      label: "Open Recent",
+      enabled: false,
+    });
+    expect(byId(emptyFile, "file.openRecent.empty")).toMatchObject({
+      kind: "item",
+      label: "No Recent Projects",
+      enabled: false,
+    });
+    expect(runNativeMenuItem(emptyAppMenu, "file.openRecent.empty")).toBe(false);
+
+    useAppStore.setState({
+      recentProjects: [
+        { path: "/Users/alice/a.slp", name: "a.slp", lastOpenedAt: 10 },
+      ],
+    });
+    const fullAppMenu = buildAppMenu({
+      ...baseSnapshot,
+      recentProjects: useAppStore.getState().recentProjects,
+    });
+    const fullFile = toNativeSpec(fullAppMenu).menus.find((m) => m.id === "file")!.items;
+    const recentSub = byId(fullFile, "file.openRecent");
+    expect(recentSub).toMatchObject({
+      kind: "submenu",
+      label: "Open Recent",
+      enabled: true,
+    });
+    if (recentSub?.kind === "submenu") {
+      expect(recentSub.items).toEqual([
+        { kind: "item", id: "file.openRecent.0", label: "a.slp", enabled: true, accelerator: undefined },
+        { kind: "separator" },
+        { kind: "item", id: "file.openRecent.clear", label: "Clear Recent Projects", enabled: true, accelerator: undefined },
+      ]);
+    }
+    expect(runNativeMenuItem(fullAppMenu, "file.openRecent.clear")).toBe(true);
+    expect(useAppStore.getState().recentProjects).toEqual([]);
   });
 });
 

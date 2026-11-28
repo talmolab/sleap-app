@@ -43,6 +43,7 @@ import {
   type RecoverableDraft,
 } from "@/lib/recoverableDrafts";
 import { UnsavedWorkDropdown } from "./UnsavedWork";
+import { RecentProjectsMenuItems } from "./RecentProjectsMenu";
 import { WelcomeEnvironmentsPanel } from "./WelcomeEnvironmentsPanel";
 import {
   UpdatePingDot,
@@ -389,6 +390,7 @@ export function WelcomeScreen() {
                   <Globe className="h-4 w-4" />
                   Connect…
                 </DropdownMenuItem>
+                <RecentProjectsMenuItems />
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

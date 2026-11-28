@@ -27,6 +27,7 @@ import {
   confirmDeleteUnusedTracks,
 } from "@/lib/trackDeleteConfirms";
 import { openNewInstance } from "@/lib/newInstance";
+import { openRecentProject, type RecentProject } from "@/lib/recentProjects";
 import { requestStartTutorial } from "@/lib/tutorial/startTutorial";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
 import { predictionsInClip } from "@/lib/predictionDeletion";
@@ -110,6 +111,7 @@ export interface MenuSnapshot {
   shareUsageData: boolean;
   projectLoaded: boolean;
   hasProjectPath: boolean;
+  recentProjects: RecentProject[];
   videoNames: string[];
   trackNames: string[];
   hasInstance: boolean;
@@ -172,11 +174,53 @@ function radio(
   };
 }
 
+function openRecentSubmenu(s: MenuSnapshot): MenuNode {
+  if (s.recentProjects.length === 0) {
+    return {
+      kind: "submenu",
+      id: "file.openRecent",
+      label: "Open Recent",
+      enabled: false,
+      items: [
+        {
+          kind: "item",
+          id: "file.openRecent.empty",
+          label: "No Recent Projects",
+          enabled: false,
+          run: () => {},
+        },
+      ],
+    };
+  }
+  return {
+    kind: "submenu",
+    id: "file.openRecent",
+    label: "Open Recent",
+    items: [
+      ...s.recentProjects.map((project, idx) => ({
+        kind: "item" as const,
+        id: `file.openRecent.${idx}`,
+        label: project.name,
+        title: project.path,
+        run: () => void openRecentProject(project.path),
+      })),
+      SEP,
+      {
+        kind: "item",
+        id: "file.openRecent.clear",
+        label: "Clear Recent Projects",
+        run: () => store().clearRecentProjects(),
+      },
+    ],
+  };
+}
+
 function fileMenu(s: MenuSnapshot): TopMenu {
   const loaded = s.projectLoaded;
   const items: MenuNode[] = [
     { kind: "item", id: "file.new", label: "New Project...", shortcut: "$mod+KeyN", run: () => void openNewInstance() },
     { kind: "item", id: "file.open", label: "Open Project...", shortcut: "$mod+KeyO", run: exec(OpenProjectCommand) },
+    ...(s.isTauri ? [openRecentSubmenu(s)] : []),
     {
       kind: "item",
       id: "file.openFromShare",
