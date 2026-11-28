@@ -1,0 +1,23 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/FFMPEG_LICENSE_NOTICE.md": "binaries/FFMPEG_LICENSE_NOTICE.md",
+      "resources/overlay_serve.py": "resources/overlay_serve.py",
+      "windows/bin/slp_shell_ext.dll": "slp_shell_ext.dll"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "windows/nsis-hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": [
+          "windows/wix-shell-ext.wxs"
+        ],
+        "componentRefs": [
+          "SlpShellExtRegistry"
+        ]
+      }
+    }
+  }
+}
