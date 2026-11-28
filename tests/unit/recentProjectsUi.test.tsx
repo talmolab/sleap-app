@@ -5,6 +5,8 @@
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 
+import * as realPlatform from "@/platform/index";
+
 const openedPaths: string[] = [];
 
 vi.mock("@/lib/platform", () => ({
@@ -12,6 +14,21 @@ vi.mock("@/lib/platform", () => ({
   isMac: false,
   modKey: "Ctrl",
   altKey: "Alt",
+}));
+
+vi.mock("@/platform/index", () => ({
+  ...realPlatform,
+  isTauri: true,
+  getPlatform: async () => ({
+    isTauri: true,
+    exists: async () => true,
+  }),
+}));
+
+vi.mock("@/lib/windowRouting", () => ({
+  openOrFocusPath: async (path: string) => {
+    openedPaths.push(path);
+  },
 }));
 
 vi.mock("@/hooks/useFileIO", () => ({
@@ -27,20 +44,9 @@ vi.mock("@/lib/recoverableDrafts", () => ({
   loadRecoverableDrafts: async () => [],
 }));
 
-vi.mock("@/lib/recentProjects", async () => {
-  const actual = await import("../../src/lib/recentProjects");
-  return {
-    ...actual,
-    openRecentProject: async (path: string) => {
-      openedPaths.push(path);
-      return true;
-    },
-  };
-});
-
-import { useAppStore } from "@/stores/appStore";
-import { WelcomeScreen } from "@/components/layout/WelcomeScreen";
-import { MenuBar } from "@/components/layout/MenuBar";
+const { useAppStore } = await import("@/stores/appStore");
+const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
+const { MenuBar } = await import("@/components/layout/MenuBar");
 
 beforeAll(() => {
   if (!globalThis.ResizeObserver) {
@@ -104,8 +110,10 @@ describe("WelcomeScreen RecentProjectsMenuItems (desktop)", () => {
 
     const firstItem = screen.getByText("session.slp").closest('[role="menuitem"]')!;
     expect(firstItem.getAttribute("title")).toBe("/Users/alice/projects/mice/session.slp");
-    act(() => {
+    await act(async () => {
       fireEvent.click(firstItem);
+      await Promise.resolve();
+      await Promise.resolve();
     });
     expect(openedPaths).toEqual(["/Users/alice/projects/mice/session.slp"]);
 

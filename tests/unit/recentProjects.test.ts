@@ -7,6 +7,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Labels, Skeleton, Video } from "@talmolab/sleap-io.js";
 
+import * as realResolveVideos from "@/lib/resolveVideos";
+import * as realPlatform from "@/platform/index";
+import * as realNativeWrite from "@/lib/nativeWrite";
+import * as realNativeRange from "@/lib/nativeRange";
+
 let mockPickedSavePath: string | null = "/Users/alice/saved/new_project.slp";
 const writtenPaths: string[] = [];
 const openedViaRouting: string[] = [];
@@ -14,6 +19,7 @@ let mockExistsResult = true;
 let mockOpenError: Error | null = null;
 
 vi.mock("@/platform/index", () => ({
+  ...realPlatform,
   isTauri: true,
   consumeLastBrowserFileHandle: () => null,
   getPlatform: async () => ({
@@ -43,15 +49,18 @@ vi.mock("@/lib/notify", () => ({
 }));
 
 vi.mock("@/lib/resolveVideos", () => ({
+  ...realResolveVideos,
   resolveExternalVideos: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/nativeWrite", () => ({
+  ...realNativeWrite,
   renameFile: vi.fn(async () => {}),
   removeFile: vi.fn(async () => {}),
 }));
 
 vi.mock("@/lib/nativeRange", () => ({
+  ...realNativeRange,
   fileSize: vi.fn(async () => 1000),
   readRange: vi.fn(),
 }));
@@ -62,7 +71,9 @@ vi.mock("@/stores/environmentStore", () => ({
   },
 }));
 
-import {
+import type { RecentProject } from "@/lib/recentProjects";
+
+const {
   MAX_RECENT_PROJECTS,
   basenameOfPath,
   formatRecentProjectFolder,
@@ -73,12 +84,11 @@ import {
   recordRecentProject,
   removeRecentProject,
   sanitizeRecentProjects,
-  type RecentProject,
-} from "@/lib/recentProjects";
-import { loadProjectFromPath } from "@/lib/loadProject";
-import { saveProjectAsSlp } from "@/lib/saveProject";
-import { PERSISTED_KEYS, PREFERENCES_STORAGE_KEY, useAppStore } from "@/stores/appStore";
-import { toast } from "@/lib/notify";
+} = await import("@/lib/recentProjects");
+const { loadProjectFromPath } = await import("@/lib/loadProject");
+const { saveProjectAsSlp } = await import("@/lib/saveProject");
+const { PERSISTED_KEYS, PREFERENCES_STORAGE_KEY, useAppStore } = await import("@/stores/appStore");
+const { toast } = await import("@/lib/notify");
 
 const FIXTURE = join(import.meta.dir, "../fixtures/minimal_instance.slp");
 

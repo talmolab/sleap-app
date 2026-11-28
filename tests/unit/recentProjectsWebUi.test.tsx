@@ -25,9 +25,9 @@ vi.mock("@/lib/recoverableDrafts", () => ({
   loadRecoverableDrafts: async () => [],
 }));
 
-import { useAppStore } from "@/stores/appStore";
-import { WelcomeScreen } from "@/components/layout/WelcomeScreen";
-import { MenuBar } from "@/components/layout/MenuBar";
+const { useAppStore } = await import("@/stores/appStore");
+const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
+const { MenuBar } = await import("@/components/layout/MenuBar");
 
 beforeAll(() => {
   if (!globalThis.ResizeObserver) {
