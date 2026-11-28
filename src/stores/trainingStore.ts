@@ -24,6 +24,10 @@ import {
   LABELS_EMBED_WARN_BYTES,
   LABELS_EMBED_HARD_CAP_BYTES,
 } from "@/lib/remoteLabelsPayload";
+import {
+  parseDownloadLogLine,
+  type RemoteDownloadProgress,
+} from "@/lib/remoteDownloadProgress";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import type { JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
@@ -784,6 +788,8 @@ interface TrainingState {
   /** Where Export Model… writes that pipeline: this project's `models/exported` (a reused model may live in another project's folder). */
   pipelineExportDir: string | null;
   log: string[]; // single shared log for all models
+  /** Remote `labels_url` download progress on the worker before epochs begin. */
+  remoteDownload: RemoteDownloadProgress | null;
   /** Remote runs only; `null` when not requested / not reached. */
   postTrainingInference: PostTrainingInference | null;
 
@@ -1870,6 +1876,7 @@ const initialState = {
   pipelineModelDirs: [] as string[],
   pipelineExportDir: null as string | null,
   log: [] as string[],
+  remoteDownload: null as RemoteDownloadProgress | null,
   postTrainingInference: null as PostTrainingInference | null,
   resetSeq: 0,
   dryRun: null as DryRunState | null,
@@ -2438,6 +2445,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       pipelineModelDirs: [],
       pipelineExportDir: null,
       log: reusedLines,
+      remoteDownload: null,
       postTrainingInference: null,
       dryRun: null,
     });
@@ -2612,6 +2620,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             labelsUrlHeadersField = { ...activeRemoteHeaders };
           }
           set((s) => ({
+            remoteDownload: {
+              phase: "downloading",
+              source: urlDecision.displayLabel,
+              downloadedLabel: null,
+              totalLabel: null,
+              percent: null,
+            },
             log: appendLog(
               s.log,
               `— Worker will download labels directly from ${urlDecision.displayLabel} (no browser upload)...`,
@@ -2773,6 +2788,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         if (line.includes("wandb.ai/")) {
           const urlMatch = line.match(/(https:\/\/wandb\.ai\/[^\s"}\]>)]+)/);
           if (urlMatch && get().wandbUrl !== urlMatch[1]) set({ wandbUrl: urlMatch[1] });
+        }
+        const prevDl = get().remoteDownload;
+        const nextDl = parseDownloadLogLine(line, prevDl);
+        if (nextDl !== prevDl) {
+          set({ remoteDownload: nextDl });
         }
         logFlusher.push(line, isProgress);
       };
@@ -3901,6 +3921,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
   applyRemoteTelemetry: (modelIndex, telemetry) => {
     const model = get().models[modelIndex];
     if (!model) return;
+    if (get().remoteDownload !== null) set({ remoteDownload: null });
     const patch = (fn: (m: ModelProgress) => ModelProgress) =>
       set((s) => ({ models: s.models.map((m, i) => (i === modelIndex ? fn(m) : m)) }));
 

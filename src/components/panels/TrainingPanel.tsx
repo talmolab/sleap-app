@@ -778,6 +778,7 @@ function TrainingPanelContent() {
   const pipelineModelDirs = useTrainingStore((s) => s.pipelineModelDirs);
   const pipelineExportDir = useTrainingStore((s) => s.pipelineExportDir);
   const postTrainingInference = useTrainingStore((s) => s.postTrainingInference);
+  const remoteDownload = useTrainingStore((s) => s.remoteDownload);
   // Training is over once post-training inference runs: Stop Early has
   // nothing to stop (it would just end the inference job), so only Cancel.
   const inferenceRunning = postTrainingInference?.status === "running";
@@ -2045,7 +2046,7 @@ function TrainingPanelContent() {
       </div>
 
       {/* ── Progress ──────────────────────────────────────────────── */}
-      {_isRemote && status === "running" && !watching ? (
+      {_isRemote && status === "running" && (
         <>
           <Separator />
           <div className="px-3 py-2">
@@ -2056,62 +2057,55 @@ function TrainingPanelContent() {
               startedAt={startedAt}
               models={models}
               currentModelIndex={currentModelIndex}
+              remoteDownload={remoteDownload}
               postTrainingInference={postTrainingInference}
-              onWatchLive={() => {
-                setWatching(true);
-                setViewerIndex(currentModelIndex);
-              }}
+              expanded={watching}
+              onToggleExpanded={() => setWatching((prev) => !prev)}
+              onOpenLossChart={() => setViewerIndex(currentModelIndex)}
               onOpenConnect={() => useAppStore.getState().setConnectWindowOpen(true)}
             />
           </div>
         </>
-      ) : (
-      (isRunning || isDone) && models.length > 0 && (
-        <>
-          <Separator />
-          <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
-            {/* Status header */}
-            <div className="flex items-center gap-2">
-              {isRunning && (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                  <span className="text-xs font-medium">Training...</span>
-                </>
+      )}
+      {((!_isRemote && (isRunning || isDone)) || (_isRemote && (watching || isDone))) &&
+        models.length > 0 && (
+          <>
+            {!(_isRemote && status === "running") && <Separator />}
+            <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
+              {/* Status header (for local runs or completed/stopped/errored remote runs) */}
+              {!(_isRemote && isRunning) && (
+                <div className="flex items-center gap-2">
+                  {isRunning && (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                      <span className="text-xs font-medium">Training...</span>
+                    </>
+                  )}
+                  {status === "completed" && (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-green-500" />
+                      <span className="text-xs font-medium">Complete</span>
+                    </>
+                  )}
+                  {status === "error" && (
+                    <>
+                      <XCircle className="h-4 w-4 text-destructive" />
+                      <span className="text-xs font-medium">Failed</span>
+                    </>
+                  )}
+                  {status === "stopped" && (
+                    <>
+                      <AlertCircle className="h-4 w-4 text-yellow-500" />
+                      <span className="text-xs font-medium">Stopped</span>
+                    </>
+                  )}
+                  {startedAt && (
+                    <span className="text-[10px] text-muted-foreground ml-auto">
+                      {formatDuration(isDone ? elapsed : Date.now() - startedAt)}
+                    </span>
+                  )}
+                </div>
               )}
-              {status === "completed" && (
-                <>
-                  <CheckCircle2 className="h-4 w-4 text-green-500" />
-                  <span className="text-xs font-medium">Complete</span>
-                </>
-              )}
-              {status === "error" && (
-                <>
-                  <XCircle className="h-4 w-4 text-destructive" />
-                  <span className="text-xs font-medium">Failed</span>
-                </>
-              )}
-              {status === "stopped" && (
-                <>
-                  <AlertCircle className="h-4 w-4 text-yellow-500" />
-                  <span className="text-xs font-medium">Stopped</span>
-                </>
-              )}
-              {startedAt && (
-                <span className="text-[10px] text-muted-foreground ml-auto">
-                  {formatDuration(isDone ? elapsed : Date.now() - startedAt)}
-                </span>
-              )}
-              {_isRemote && isRunning && watching && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="h-5 px-1.5 text-[10px]"
-                  onClick={() => setWatching(false)}
-                >
-                  Hide
-                </Button>
-              )}
-            </div>
 
             {/* Completion banner */}
             {status === "completed" && (
@@ -2285,7 +2279,6 @@ function TrainingPanelContent() {
             )}
           </div>
         </>
-      )
       )}
 
       <LogTerminalDialog

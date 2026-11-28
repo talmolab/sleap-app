@@ -721,8 +721,9 @@ export function WorkerJobs({
                               variant="outline"
                               className="h-6 text-[10px]"
                               onClick={() => openViewer(job, "monitor")}
+                              title="Open live loss chart and job progress"
                             >
-                              Watch live
+                              Monitor
                             </Button>
                           )}
                           {canView && (
