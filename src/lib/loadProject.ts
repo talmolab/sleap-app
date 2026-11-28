@@ -383,6 +383,7 @@ export async function loadProjectFromUrl(
     store.setLabels(labels, displayName);
     const shareStore = useSleapShareStore.getState();
     shareStore.setActiveRemoteUrl(url);
+    shareStore.setActiveRemoteHeaders(authHeaders ?? null);
     shareStore.setActiveShareSource(
       shareInfo
         ? {
