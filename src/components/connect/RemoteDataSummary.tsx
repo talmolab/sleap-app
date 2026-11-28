@@ -10,8 +10,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
+import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { POST_TRAINING_TARGET_OPTIONS } from "@/lib/postTrainingTarget";
+import { canUseRemoteLabelsUrl } from "@/lib/remoteLabelsUrl";
 import {
   checkVideoVisibility,
   inferRuleFromLocate,
@@ -168,10 +171,13 @@ export function RemoteDataSummary({
   debounceMs = DEFAULT_DEBOUNCE_MS,
 }: RemoteDataSummaryProps) {
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
+  const workerInfo = useConnectStore((s) => (workerId ? s.workerInfo[workerId] : undefined));
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
   const connectedMounts = useConnectStore((s) => s.workerMounts);
   const statWorkerPath = useConnectStore((s) => s.statWorkerPath);
   const addPathRule = useConnectStore((s) => s.addPathRule);
+  const activeRemoteUrl = useSleapShareStore((s) => s.activeRemoteUrl);
+  const hasChanges = useAppStore((s) => s.hasChanges);
 
   const worker = workerId ? pairedWorkers.find((w) => w.nodeId === workerId) : undefined;
   const rules = worker?.pathRules ?? EMPTY_RULES;
@@ -224,7 +230,22 @@ export function RemoteDataSummary({
   const shown = missingExternal.slice(0, MAX_HIDDEN_SHOWN);
   const notShared = external.filter((v) => v.visible && v.shared === false).length;
   const isPurePackage = !!result && result.length > 0 && embeddedCount === result.length;
-  const uploadInfo = result ? describeUploadPayload(result, workerLabel) : null;
+  const urlDecision = result
+    ? canUseRemoteLabelsUrl({
+        activeRemoteUrl,
+        hasChanges,
+        workerFeatures: workerInfo?.features,
+        visibility: result,
+      })
+    : null;
+  const uploadInfo = result
+    ? urlDecision?.eligible
+      ? {
+          summary: `↓ ${workerLabel} downloads directly from ${urlDecision.displayLabel} (${embeddedCount} embedded video${embeddedCount === 1 ? "" : "s"}, no browser upload)`,
+          allReady: true,
+        }
+      : describeUploadPayload(result, workerLabel)
+    : null;
 
   return (
     <div className="rounded-md border border-border bg-muted/30 p-2 space-y-1.5 text-[10px]">
@@ -284,7 +305,26 @@ export function RemoteDataSummary({
         </p>
       )}
 
-      {isPurePackage && (
+      {urlDecision?.eligible && (
+        <p className="text-muted-foreground">
+          Cached on {workerLabel} after the first download so multi-model and repeat runs start immediately.
+        </p>
+      )}
+
+      {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "unsaved-edits" && (
+        <p className="text-muted-foreground">
+          Unsaved edits — uploads from here instead of downloading directly from {urlDecision.displayLabel}.
+        </p>
+      )}
+
+      {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "worker-unsupported" && (
+        <p className="text-muted-foreground">
+          Update sleap-connect on {workerLabel} to download directly from {urlDecision.displayLabel}, or choose{" "}
+          <strong>Use copies on {workerLabel}</strong> above.
+        </p>
+      )}
+
+      {isPurePackage && (!urlDecision || (!urlDecision.eligible && urlDecision.reason === "no-url")) && (
         <p className="text-muted-foreground">
           Already on {workerLabel}? Choose <strong>Use copies on {workerLabel}</strong> above to skip uploading.
         </p>

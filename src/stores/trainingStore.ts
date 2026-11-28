@@ -2552,6 +2552,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       let allowedVideoIndices: number[] | undefined;
       let labelsPathField: string | undefined;
       let labelsContentField: string | null | undefined;
+      let labelsUrlField: string | undefined;
+      let labelsUrlHeadersField: Record<string, string> | undefined;
 
       if (remoteOpts.labelsSource === "worker-file") {
         // Pre-PR3 behavior, unchanged: a path the worker can already read
@@ -2559,10 +2561,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         labelsPathField = remoteOpts.workerLabelsPath;
       } else {
         // "window": send THIS window's own labels (unsaved edits included).
-        // A video the worker can already see is referenced by its worker
-        // path; one it can't is embedded (labeled frames only — never the
-        // full video) so training still has pixels to learn from. See
-        // remoteVisibility.ts / remoteLabelsPayload.ts for the mechanics.
+        // If this is an unmodified remote `.pkg.slp` (e.g. SLEAP Share) and
+        // the worker supports `labels_url`, let the worker stream & cache it
+        // directly instead of buffering gigabytes through the browser.
         if (!labels) {
           set({ status: "error", error: "No project loaded to train from" });
           return;
@@ -2574,6 +2575,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           checkVideoVisibility,
         } = await import("@/lib/remoteVisibility");
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
+        const { canUseRemoteLabelsUrl } = await import("@/lib/remoteLabelsUrl");
+        const { useSleapShareStore } = await import("@/stores/sleapShareStore");
 
         let visibility = remoteOpts.visibility;
         if (!visibility) {
@@ -2585,8 +2588,37 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           });
         }
 
+        let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        if (!wInfo) {
+          await useConnectStore
+            .getState()
+            .refreshWorkerInfo?.(remoteOpts.workerId)
+            .catch(() => {});
+          wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        }
+
+        const { activeRemoteUrl, activeRemoteHeaders } = useSleapShareStore.getState();
+        const { hasChanges } = useAppStore.getState();
+        const urlDecision = canUseRemoteLabelsUrl({
+          activeRemoteUrl,
+          hasChanges,
+          workerFeatures: wInfo?.features,
+          visibility,
+        });
+
+        if (urlDecision.eligible) {
+          labelsUrlField = urlDecision.url;
+          if (activeRemoteHeaders && Object.keys(activeRemoteHeaders).length > 0) {
+            labelsUrlHeadersField = { ...activeRemoteHeaders };
+          }
+          set((s) => ({
+            log: appendLog(
+              s.log,
+              `— Worker will download labels directly from ${urlDecision.displayLabel} (no browser upload)...`,
+            ),
+          }));
+        } else {
         const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
-        const wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
         const targetSlpVersion = sleapNnSupportsSlp3(wInfo?.sleapNnVersion) ? "v3" : "v2";
         const embedFramesToPredict = !!remoteOpts.embedFramesToPredict;
         let payload: Awaited<ReturnType<typeof buildRemoteLabelsPayload>>;
@@ -2679,6 +2711,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             .filter((v) => v.visible || v.embedded)
             .map((v) => v.index);
         }
+        }
       }
 
       // Build TrainJobSpec — apply hyperparam overrides to YAML. See
@@ -2718,6 +2751,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         model_types: orderedConfigs.map((c) => c.modelType),
         labels_path: labelsPathField,
         labels_content: labelsContentField,
+        ...(labelsUrlField ? { labels_url: labelsUrlField } : {}),
+        ...(labelsUrlHeadersField ? { labels_url_headers: labelsUrlHeadersField } : {}),
         val_labels_path: remoteOpts.valLabelsPath || undefined,
         project,
         ...(remoteOpts.labelsSource === "window" && remoteOpts.outputDir

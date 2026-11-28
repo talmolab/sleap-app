@@ -12,7 +12,9 @@
 import { describe, it, expect, afterEach } from "../bun-test";
 import { render, screen, cleanup, waitFor, fireEvent } from "@testing-library/react";
 import { Labels, Video } from "@talmolab/sleap-io.js";
+import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { RemoteDataSummary } from "@/components/connect/RemoteDataSummary";
 
@@ -37,11 +39,14 @@ function seedWorker(nodeId: string) {
 
 afterEach(() => {
   cleanup();
+  useAppStore.setState({ hasChanges: false });
+  useSleapShareStore.setState({ activeRemoteUrl: null, activeRemoteHeaders: null });
   useConnectStore.setState({
     pairedWorkers: [],
     selectedWorkerId: null,
     connectionStatus: "disconnected",
     workerMounts: [],
+    workerInfo: {},
   });
 });
 
@@ -111,6 +116,45 @@ describe("RemoteDataSummary", () => {
     expect(screen.getByText(/Use copies on GPU Box/)).toBeInTheDocument();
     expect(screen.queryByText("labels.slp")).toBeNull();
     expect(screen.queryByText(/Locate/)).toBeNull();
+  });
+
+  it("remote slp.sh package with labels_url worker feature shows direct worker download", async () => {
+    seedWorker("w1");
+    useConnectStore.setState({
+      workerInfo: {
+        w1: {
+          gpuModel: "RTX",
+          gpuMemoryMb: 24000,
+          gpuCount: 1,
+          cudaVersion: "12.4",
+          sleapNnVersion: "0.4.0a0",
+          busy: false,
+          features: ["shared_folders", "labels_url"],
+        },
+      },
+    });
+    useSleapShareStore.setState({ activeRemoteUrl: "https://slp.sh/zxQpuC/labels.slp" });
+    const labels = labelsWithVideos(["labels.slp", "labels.slp"]);
+    const { fn: checkFn } = fixedCheck([
+      { index: 0, local: "labels.slp", worker: null, visible: false, embedded: true },
+      { index: 1, local: "labels.slp", worker: null, visible: false, embedded: true },
+    ]);
+    render(
+      <RemoteDataSummary
+        workerId="w1"
+        labels={labels}
+        inferenceTarget="suggestions"
+        onResult={() => {}}
+        checkFn={checkFn}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText(/GPU Box downloads directly from slp\.sh\/zxQpuC \(2 embedded videos, no browser upload\)/),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Cached on GPU Box/)).toBeInTheDocument();
   });
 
   it("videos outside the worker's shared folders count as visible, with a note", async () => {
