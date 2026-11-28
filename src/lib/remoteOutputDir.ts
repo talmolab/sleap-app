@@ -6,7 +6,7 @@
  * 1. the project's own folder on the worker — the local project path, already
  *    a worker path or translated by a path rule, if that folder exists there
  *    inside a shared folder;
- * 2. `<serve folder>/sleap-connect/<project name>/`, if the worker's serve
+ * 2. `<serve folder>/sleap-runs/<project name>/`, if the worker's serve
  *    folder is shared;
  * 3. none — outputs stay in the worker's job folder.
  * The user can pick another folder (Change…), remembered per project+worker.
@@ -26,7 +26,10 @@ function posixDirname(path: string): string {
   return i <= 0 ? "/" : trimmed.slice(0, i);
 }
 
-/** "labels.v002.slp" → "labels.v002" (the folder name under sleap-connect/). */
+/** Default folder under the worker's serve folder for remote training outputs. */
+export const DEFAULT_RUNS_SUBDIR = "sleap-runs";
+
+/** "labels.v002.slp" → "labels.v002" (the folder name under sleap-runs/). */
 export function projectFolderName(projectName: string): string {
   const base = projectName.replace(/\.(pkg\.)?slp$/i, "");
   return base.replace(/[\\/]/g, "_") || "untitled";
@@ -57,7 +60,7 @@ export async function defaultOutputDir(opts: {
   }
   if (serveFolder) {
     return {
-      dir: `${serveFolder.replace(/\/+$/, "")}/sleap-connect/${projectFolderName(opts.projectName)}`,
+      dir: `${serveFolder.replace(/\/+$/, "")}/${DEFAULT_RUNS_SUBDIR}/${projectFolderName(opts.projectName)}`,
       source: "serve-folder",
     };
   }

@@ -2568,7 +2568,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           return;
         }
 
-        const { projectVideoPaths, checkVideoVisibility } = await import("@/lib/remoteVisibility");
+        const {
+          projectEmbeddedIndices,
+          projectVideoPaths,
+          checkVideoVisibility,
+        } = await import("@/lib/remoteVisibility");
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
 
         let visibility = remoteOpts.visibility;
@@ -2576,6 +2580,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           visibility = await checkVideoVisibility(projectVideoPaths(labels), {
             rules: pathRulesFor(remoteOpts.workerId),
             mounts: mounts.map((m) => m.path),
+            embeddedIndices: projectEmbeddedIndices(labels),
             stat: (p) => statWorkerPath(p),
           });
         }
@@ -2605,14 +2610,18 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           return;
         }
 
+        const isPurePackage = visibility.length > 0 && visibility.every((v) => v.embedded);
         if (payload.bytes > LABELS_EMBED_HARD_CAP_BYTES) {
           set({
             status: "error",
-            error:
-              `This project's labeled frames are too large to send inline ` +
-              `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap) ` +
-              `since the worker can't see one or more of the videos directly. Place them on storage the ` +
-              `worker can access, or locate them on the worker, then try again.`,
+            error: isPurePackage
+              ? `This package file is too large to upload inline ` +
+                `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap). ` +
+                `Copy the .pkg.slp to ${workerLabel()} and choose "Use copies on ${workerLabel()}" instead.`
+              : `This project's labeled frames are too large to send inline ` +
+                `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap) ` +
+                `since the worker can't see one or more of the videos directly. Place them on storage the ` +
+                `worker can access, or locate them on the worker, then try again.`,
           });
           return;
         }
@@ -2621,11 +2630,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           const frameCount = countUserLabeledFrames(labels);
           const proceed = await confirmDialog({
             title: "Large upload",
-            message:
-              `Sending ${frameCount ?? "all"} labeled frames inline (~${formatBytes(payload.bytes)}), ` +
-              `since the worker can't see one or more of the videos directly. This may take a while.\n\n` +
-              `If the worker can reach these videos on shared storage instead, cancel and locate them ` +
-              `there for a faster, lighter submission.`,
+            message: isPurePackage
+              ? `Uploading this package inline (~${formatBytes(payload.bytes)}). This may take a while.\n\n` +
+                `If this package is already on ${workerLabel()}, cancel and choose "Use copies on ${workerLabel()}" ` +
+                `to train directly without uploading.`
+              : `Sending ${frameCount ?? "all"} labeled frames inline (~${formatBytes(payload.bytes)}), ` +
+                `since the worker can't see one or more of the videos directly. This may take a while.\n\n` +
+                `If the worker can reach these videos on shared storage instead, cancel and locate them ` +
+                `there for a faster, lighter submission.`,
             confirmLabel: "Send anyway",
             cancelLabel: "Cancel",
           });
@@ -2651,16 +2663,21 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
         labelsContentField = payload.labelsContent;
 
-        // Post-training inference coverage: every video visible, or
-        // embedding "frames to predict" for a suggestions-only run, means
-        // the worker ends up with pixels for every video — nothing to
-        // restrict. Otherwise only the videos the worker can actually see
-        // (not embedded) get inference.
-        const allVisible = visibility.every((v) => v.visible);
+        // Post-training inference coverage: every video visible or already
+        // embedded in a package, or embedding "frames to predict" for a
+        // suggestions-only run (or user-labeled frames, which are always
+        // embedded), means the worker has pixels for every video — nothing to
+        // restrict. Otherwise restrict to videos visible on disk or embedded.
+        const allCovered = visibility.every((v) => v.visible || v.embedded);
         const embedsEverythingForSuggestions =
           embedFramesToPredict && remoteOpts.inferenceTarget === "suggestions";
-        if (!allVisible && !embedsEverythingForSuggestions) {
-          allowedVideoIndices = visibility.filter((v) => v.visible).map((v) => v.index);
+        const embedsEverythingForUserLabeled =
+          remoteOpts.inferenceTarget === "user_labeled" &&
+          payload.unavailableVideos.length === 0;
+        if (!allCovered && !embedsEverythingForSuggestions && !embedsEverythingForUserLabeled) {
+          allowedVideoIndices = visibility
+            .filter((v) => v.visible || v.embedded)
+            .map((v) => v.index);
         }
       }
 

@@ -725,7 +725,9 @@ function HyperparamsFields({
         <div className="space-y-1">
           <span className="text-[10px] text-muted-foreground flex items-center gap-1">
             Scale Augmentation
-            <HelpTooltip text="Enable random scaling augmentation. Scaling is applied independently with 100% probability when enabled." />
+            <HelpTooltip
+              text={`Randomly scales training images between ${hp.scaleMin}× and ${hp.scaleMax}× (100% probability when enabled). Customize the min/max range in Full Configuration…`}
+            />
           </span>
           <label className="flex items-center gap-1.5 h-7 cursor-pointer">
             <input
@@ -735,7 +737,9 @@ function HyperparamsFields({
               disabled={disabled}
               className="accent-primary"
             />
-            <span className="text-[10px] text-muted-foreground">{hp.scaleEnabled ? "On" : "Off"}</span>
+            <span className="text-[10px] text-muted-foreground">
+              {hp.scaleEnabled ? `On (${hp.scaleMin}–${hp.scaleMax}×)` : "Off"}
+            </span>
           </label>
         </div>
       </div>
@@ -1478,56 +1482,81 @@ function TrainingPanelContent() {
         <Section title="Data" defaultOpen={true}>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-              Training Labels
-              <HelpTooltip text="The .slp file whose labeled frames are used to train the model. Defaults to the currently open project." />
+              {remoteEnabled ? "Training Data" : "Training Labels"}
+              <HelpTooltip
+                text={
+                  remoteEnabled
+                    ? "Choose whether to send your currently open project to the worker or train directly on copies already stored on the worker."
+                    : "The .slp file whose labeled frames are used to train the model. Defaults to the currently open project."
+                }
+              />
             </span>
             {remoteEnabled ? (
               <div className="space-y-1.5">
-                <RadioGroup
-                  value={labelsSource}
-                  onValueChange={(v) => setLabelsSource(v as "window" | "worker-file")}
-                  className="gap-1"
-                >
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <RadioGroupItem value="window" id="labels-source-window" disabled={isRunning} />
-                    This window ({projectPath ? projectTag(projectPath).name : (filename ?? "untitled.slp")})
-                  </label>
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <RadioGroupItem value="worker-file" id="labels-source-worker-file" disabled={isRunning} />
-                    A file on {pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "worker"}
-                  </label>
-                </RadioGroup>
-                {labelsSource === "worker-file" && (
-                  <div className="flex gap-1 pl-5">
-                    <Input
-                      value={remoteLabelsPath}
-                      readOnly
-                      className="h-7 text-xs font-mono flex-1"
-                      placeholder="No file selected"
-                    />
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="px-2"
-                      disabled={isRunning}
-                      onClick={() => {
-                        setFileBrowserCallback(
-                          () => (path: string) => setRemoteLabelsPath(path),
-                        );
-                        setFileBrowserOpen(true);
-                      }}
-                    >
-                      <Folder className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                )}
-                {labelsSource === "window" && (
-                  <RemoteDataSummary
-                    workerId={selectedWorkerId}
-                    labels={labels}
-                    onResult={setVisibility}
-                  />
-                )}
+                {(() => {
+                  const activeWorkerLabel =
+                    pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "worker";
+                  const openProjectLabel = projectPath
+                    ? projectTag(projectPath).name
+                    : (filename ?? "untitled.slp");
+                  return (
+                    <>
+                      <RadioGroup
+                        value={labelsSource}
+                        onValueChange={(v) => setLabelsSource(v as "window" | "worker-file")}
+                        className="gap-1"
+                      >
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <RadioGroupItem value="window" id="labels-source-window" disabled={isRunning} />
+                          <span className="min-w-0 truncate" title={`Send open project (${openProjectLabel})`}>
+                            Send open project ({openProjectLabel})
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <RadioGroupItem value="worker-file" id="labels-source-worker-file" disabled={isRunning} />
+                          Use copies on {activeWorkerLabel}
+                        </label>
+                      </RadioGroup>
+                      {labelsSource === "worker-file" && (
+                        <div className="space-y-1 pl-5">
+                          <div className="flex gap-1">
+                            <Input
+                              value={remoteLabelsPath}
+                              readOnly
+                              className="h-7 text-xs font-mono flex-1"
+                              placeholder={`Select .slp on ${activeWorkerLabel}`}
+                            />
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              className="px-2"
+                              disabled={isRunning}
+                              onClick={() => {
+                                setFileBrowserCallback(
+                                  () => (path: string) => setRemoteLabelsPath(path),
+                                );
+                                setFileBrowserOpen(true);
+                              }}
+                            >
+                              <Folder className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            Reads the .slp and its videos directly from {activeWorkerLabel} (no upload).
+                          </p>
+                        </div>
+                      )}
+                      {labelsSource === "window" && (
+                        <RemoteDataSummary
+                          workerId={selectedWorkerId}
+                          labels={labels}
+                          inferenceTarget={inferenceTarget}
+                          onResult={setVisibility}
+                        />
+                      )}
+                    </>
+                  );
+                })()}
                 <RemoteOutputFolder
                   workerId={selectedWorkerId}
                   labelsSource={labelsSource}
@@ -2304,6 +2333,7 @@ function TrainingPanelContent() {
           labels={labels}
           visibility={visibility ?? []}
           inferenceTarget={inferenceTarget}
+          workerLabel={pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "the worker"}
           onTrain={(opts) => void startRemoteWindowTraining(opts.embedFramesToPredict)}
         />
       )}

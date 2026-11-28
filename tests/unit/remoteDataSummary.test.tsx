@@ -63,7 +63,7 @@ describe("RemoteDataSummary", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("all visible: green count + 'Training + inference on worker'", async () => {
+  it("all visible: uploads labels only + reads videos on worker", async () => {
     seedWorker("w1");
     const labels = labelsWithVideos(["/local/a.mp4"]);
     const { fn: checkFn } = fixedCheck([
@@ -73,14 +73,44 @@ describe("RemoteDataSummary", () => {
       <RemoteDataSummary
         workerId="w1"
         labels={labels}
+        inferenceTarget="suggestions"
         onResult={() => {}}
         checkFn={checkFn}
         debounceMs={0}
       />,
     );
-    await waitFor(() => expect(screen.getByText(/Videos 1\/1 visible on GPU Box/)).toBeInTheDocument());
-    expect(screen.getByText(/Training \+ inference on worker/)).toBeInTheDocument();
-    expect(screen.queryByText(/Locate on worker/)).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByText(/Uploads labels only \(\.slp\) · reads 1\/1 video on GPU Box/)).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Post-training inference \(Suggested frames\): runs on GPU Box across all 1 video/)).toBeInTheDocument();
+    expect(screen.queryByText(/Locate/)).toBeNull();
+  });
+
+  it("package file (all embedded): summarizes embedded videos cleanly with zero Locate buttons", async () => {
+    seedWorker("w1");
+    const labels = labelsWithVideos(["labels.slp", "labels.slp", "labels.slp"]);
+    const { fn: checkFn } = fixedCheck([
+      { index: 0, local: "labels.slp", worker: null, visible: false, embedded: true },
+      { index: 1, local: "labels.slp", worker: null, visible: false, embedded: true },
+      { index: 2, local: "labels.slp", worker: null, visible: false, embedded: true },
+    ]);
+    render(
+      <RemoteDataSummary
+        workerId="w1"
+        labels={labels}
+        inferenceTarget="suggestions"
+        onResult={() => {}}
+        checkFn={checkFn}
+        debounceMs={0}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/Uploads package \(labels \+ embedded frames across 3 videos\)/)).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/Post-training inference \(Suggested frames\): runs on embedded package frames/)).toBeInTheDocument();
+    expect(screen.getByText(/Use copies on GPU Box/)).toBeInTheDocument();
+    expect(screen.queryByText("labels.slp")).toBeNull();
+    expect(screen.queryByText(/Locate/)).toBeNull();
   });
 
   it("videos outside the worker's shared folders count as visible, with a note", async () => {
@@ -99,12 +129,14 @@ describe("RemoteDataSummary", () => {
         debounceMs={0}
       />,
     );
-    await waitFor(() => expect(screen.getByText(/Videos 2\/2 visible on GPU Box/)).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText(/Uploads labels only \(\.slp\) · reads 2\/2 videos on GPU Box/)).toBeInTheDocument(),
+    );
     expect(screen.getByText(/1 video is outside the worker's shared folders/)).toBeInTheDocument();
-    expect(screen.queryByText(/Locate on worker/)).toBeNull();
+    expect(screen.queryByText(/Locate/)).toBeNull();
   });
 
-  it("some hidden: lists up to 3 basenames with Locate links, 'and K more' beyond that", async () => {
+  it("some hidden: lists up to 3 basenames with a single Locate button, 'and K more' beyond that", async () => {
     seedWorker("w1");
     const paths = ["/a/v0.mp4", "/a/v1.mp4", "/a/v2.mp4", "/a/v3.mp4", "/a/v4.mp4"];
     const labels = labelsWithVideos(paths);
@@ -119,22 +151,23 @@ describe("RemoteDataSummary", () => {
       <RemoteDataSummary
         workerId="w1"
         labels={labels}
+        inferenceTarget="all_videos"
         onResult={() => {}}
         checkFn={checkFn}
         debounceMs={0}
       />,
     );
-    await waitFor(() => expect(screen.getByText(/Videos 1\/5 visible/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/1\/5 external videos found on GPU Box/)).toBeInTheDocument());
     expect(screen.getByText("v1.mp4")).toBeInTheDocument();
     expect(screen.getByText("v2.mp4")).toBeInTheDocument();
     expect(screen.getByText("v3.mp4")).toBeInTheDocument();
     expect(screen.queryByText("v4.mp4")).toBeNull();
     expect(screen.getByText(/and 1 more/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Locate on worker/).length).toBe(3);
-    expect(screen.getByText(/Training on worker.*inference on 1 of 5 videos/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Locate videos on GPU Box/).length).toBe(1);
+    expect(screen.getByText(/Post-training inference \(All videos\): runs on 1 of 5 videos/)).toBeInTheDocument();
   });
 
-  it("none visible: 'Training only — videos not visible'", async () => {
+  it("none visible: reflects inference target clearly instead of generic 'Training only'", async () => {
     seedWorker("w1");
     const labels = labelsWithVideos(["/a.mp4"]);
     const { fn: checkFn } = fixedCheck([
@@ -144,13 +177,14 @@ describe("RemoteDataSummary", () => {
       <RemoteDataSummary
         workerId="w1"
         labels={labels}
+        inferenceTarget="nothing"
         onResult={() => {}}
         checkFn={checkFn}
         debounceMs={0}
       />,
     );
-    await waitFor(() => expect(screen.getByText(/Videos 0\/1 visible/)).toBeInTheDocument());
-    expect(screen.getByText(/Training only — videos not visible/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/0\/1 external video found on GPU Box/)).toBeInTheDocument());
+    expect(screen.getByText(/Post-training inference: skipped \(set to Nothing\)/)).toBeInTheDocument();
   });
 
   it("debounces rapid changes into a single check call", async () => {
@@ -250,8 +284,8 @@ describe("RemoteDataSummary", () => {
         debounceMs={0}
       />,
     );
-    await waitFor(() => expect(screen.getByText("Locate on worker…")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Locate on worker…"));
+    await waitFor(() => expect(screen.getByText("Locate on GPU Box…")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Locate on GPU Box…"));
 
     // Two "a.mp4"s on screen once the browser opens: the hidden-video label
     // in the summary, and the file entry in the RemoteFileBrowser dialog.
