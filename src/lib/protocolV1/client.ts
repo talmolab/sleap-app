@@ -73,8 +73,16 @@ export interface WorkerInfo {
   gpuCount: number;
   cudaVersion: string;
   sleapNnVersion: string;
+  sleapIoVersion?: string;
+  sleapNnExtras?: {
+    backbones?: boolean;
+    export?: boolean;
+    tensorrt?: boolean;
+  };
+  workerName?: string;
+  ephemeral?: boolean;
   busy: boolean;
-  /** What the worker supports beyond the base protocol (e.g. "output_dir"); [] on older workers. */
+  /** What the worker supports beyond the base protocol (e.g. "output_dir", "track_options_v2"); [] on older workers. */
   features: string[];
 }
 
@@ -564,12 +572,35 @@ export class WorkerClient {
   /** A snapshot of the worker's own hardware/software (spec/sleap-connect #98). */
   async workerInfo(): Promise<WorkerInfo> {
     const result = await this._request("worker.info", {});
+    const rawExtras = result.sleap_nn_extras;
+    const sleapNnExtras =
+      rawExtras && typeof rawExtras === "object"
+        ? {
+            backbones:
+              typeof (rawExtras as Record<string, unknown>).backbones === "boolean"
+                ? ((rawExtras as Record<string, unknown>).backbones as boolean)
+                : undefined,
+            export:
+              typeof (rawExtras as Record<string, unknown>).export === "boolean"
+                ? ((rawExtras as Record<string, unknown>).export as boolean)
+                : undefined,
+            tensorrt:
+              typeof (rawExtras as Record<string, unknown>).tensorrt === "boolean"
+                ? ((rawExtras as Record<string, unknown>).tensorrt as boolean)
+                : undefined,
+          }
+        : undefined;
     return {
       gpuModel: (result.gpu_model as string) ?? "unknown",
       gpuMemoryMb: (result.gpu_memory_mb as number) ?? 0,
       gpuCount: (result.gpu_count as number) ?? 0,
       cudaVersion: (result.cuda_version as string) ?? "unknown",
       sleapNnVersion: (result.sleap_nn_version as string) ?? "unknown",
+      sleapIoVersion:
+        typeof result.sleap_io_version === "string" ? result.sleap_io_version : undefined,
+      sleapNnExtras,
+      workerName: typeof result.worker_name === "string" ? result.worker_name : undefined,
+      ephemeral: typeof result.ephemeral === "boolean" ? result.ephemeral : undefined,
       busy: !!result.busy,
       features: Array.isArray(result.features) ? (result.features as string[]) : [],
     };

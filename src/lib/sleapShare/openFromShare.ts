@@ -54,6 +54,20 @@ export interface ShareDatasetMetadata {
 }
 
 /**
+ * Whether `meta.metadata` carries real parsed HDF5 counts.
+ * `slp.sh` returns all-zero placeholder counts with `formatVersion: "unknown (large file)"`
+ * when a dataset exceeds server-side inspection limits.
+ */
+export function hasParsedShareMetadata(
+  meta: ShareDatasetMetadata | null | undefined
+): boolean {
+  const m = meta?.metadata;
+  if (!m) return false;
+  const fmt = (m.formatVersion ?? "").trim().toLowerCase();
+  return !fmt.startsWith("unknown");
+}
+
+/**
  * Exchange a single-use private handoff ticket (`ds_tkt_*`) for a read-only,
  * single-dataset bearer token (`slp_ds_*`). Held strictly in memory.
  */

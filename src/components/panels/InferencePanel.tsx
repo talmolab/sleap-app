@@ -25,6 +25,8 @@ import {
   type PipelineType,
 } from "@/stores/inferenceStore";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
+import { remoteInferenceVersionWarning } from "@/lib/remoteVersionGuard";
+import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
 import { describeClip, normalizeClip } from "@/lib/postTrainingTarget";
 import { sanitizeSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
@@ -753,17 +755,18 @@ function InferencePanelContent() {
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
   const selectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const clientFor = useConnectStore((s) => s.clientFor);
-  // What the selected worker supports (`worker.info.features`), to say which
-  // settings it won't apply (see remoteInferenceSupport.ts).
-  const [workerFeatures, setWorkerFeatures] = useState<string[]>([]);
+  // What the selected worker supports (`worker.info`), to say which
+  // settings it won't apply (see remoteInferenceSupport.ts & centroidOnly.ts).
+  const [activeWorkerInfo, setActiveWorkerInfo] = useState<WorkerInfo | undefined>(undefined);
+  const workerFeatures = activeWorkerInfo?.features ?? [];
   useEffect(() => {
-    setWorkerFeatures([]);
+    setActiveWorkerInfo(undefined);
     if (!remoteEnabled || !selectedWorkerId || connectionStatus !== "connected") return;
     let cancelled = false;
     void (async () => {
       try {
         const info = await (await clientFor(selectedWorkerId)).workerInfo();
-        if (!cancelled) setWorkerFeatures(info.features);
+        if (!cancelled) setActiveWorkerInfo(info);
       } catch {
         /* unknown: treat as a worker without extra features */
       }
@@ -946,7 +949,11 @@ function InferencePanelContent() {
   // (Several skeletons pick a pipeline per skeleton instead.)
   const pipelineProblem =
     !multiSkeleton && !trackOnly && pipeline === "centroid"
-      ? centroidOnlyProblem({ remote: remoteEnabled, sleapNnVersion })
+      ? centroidOnlyProblem({
+          remote: remoteEnabled,
+          sleapNnVersion: remoteEnabled ? activeWorkerInfo?.sleapNnVersion : sleapNnVersion,
+          workerFeatures: remoteEnabled ? workerFeatures : undefined,
+        })
       : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
   // on frames mixing skeletons: refuse targets that read such frames. Random
@@ -1651,14 +1658,25 @@ function InferencePanelContent() {
           Full Configuration...
         </Button>
         {remoteEnabled && (() => {
-          const ignored = remoteIgnoredRunSettings(buildInferenceConfig(), workerFeatures);
-          return ignored.length > 0 ? (
-            <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-[10px] text-yellow-700 dark:text-yellow-400" data-testid="remote-ignored-settings">
-              <p className="font-medium">This worker won&apos;t apply these settings:</p>
-              <p className="mt-0.5">{ignored.join("; ")}.</p>
-              <p className="mt-0.5">It runs sleap-nn&apos;s defaults for them. Run on this computer to use them.</p>
-            </div>
-          ) : null;
+          const cfg = buildInferenceConfig();
+          const ignored = remoteIgnoredRunSettings(cfg, workerFeatures);
+          const versionWarn = remoteInferenceVersionWarning(cfg, activeWorkerInfo);
+          return (
+            <>
+              {versionWarn && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-400" data-testid="remote-version-warning">
+                  {versionWarn}
+                </div>
+              )}
+              {ignored.length > 0 && (
+                <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-[10px] text-yellow-700 dark:text-yellow-400" data-testid="remote-ignored-settings">
+                  <p className="font-medium">This worker won&apos;t apply these settings:</p>
+                  <p className="mt-0.5">{ignored.join("; ")}.</p>
+                  <p className="mt-0.5">It runs sleap-nn&apos;s defaults for them. Run on this computer to use them.</p>
+                </div>
+              )}
+            </>
+          );
         })()}
         <Button
           className="w-full h-8 text-xs"

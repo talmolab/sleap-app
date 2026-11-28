@@ -678,11 +678,19 @@ fn window_set_file(state: tauri::State<WindowFiles>, label: String, path: Option
     state.0.lock().unwrap().insert(label, key);
 }
 
-/// Closes the iroh connections webview `label` opened, in the background.
-fn close_iroh_connections(clients: &iroh_client::IrohClients, label: &str) {
+/// Closes the iroh connections and pair-invite listeners webview `label` opened, in the background.
+fn close_iroh_connections(
+    clients: &iroh_client::IrohClients,
+    invites: &iroh_client::IrohPairInvites,
+    label: &str,
+) {
     let clients = clients.clone();
+    let invites = invites.clone();
     let label = label.to_string();
-    tauri::async_runtime::spawn(async move { clients.close_owned_by(&label).await });
+    tauri::async_runtime::spawn(async move {
+        clients.close_owned_by(&label).await;
+        invites.close_owned_by(&label).await;
+    });
 }
 
 /// SPIKE (spike/tauri-localhost-origin): the inlined "sleap" plugin bundling the range
@@ -752,6 +760,9 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             iroh_client::iroh_blob_open,
             iroh_client::iroh_blob_read_range,
             iroh_client::iroh_blob_close,
+            iroh_client::iroh_pair_invite_start,
+            iroh_client::iroh_pair_invite_reply,
+            iroh_client::iroh_pair_invite_cancel,
             update_channels::check_update,
             update_channels::install_update,
             mcp_bridge::mcp_start,
@@ -1062,6 +1073,7 @@ pub fn run() {
     .manage(WindowFiles(Mutex::new(HashMap::new())))
     .manage(tokio::sync::Mutex::new(rtc::RtcState::new()))
     .manage(iroh_client::IrohClients::default())
+    .manage(iroh_client::IrohPairInvites::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
     // crashed) drop its claim so a later open can't be mis-routed to a dead
     // window. The frontend keeps the map otherwise (window_set_file).
@@ -1071,7 +1083,11 @@ pub fn run() {
     .on_page_load(|webview, payload| {
       if payload.event() == tauri::webview::PageLoadEvent::Started {
         use tauri::Manager;
-        close_iroh_connections(webview.state::<iroh_client::IrohClients>().inner(), webview.label());
+        close_iroh_connections(
+          webview.state::<iroh_client::IrohClients>().inner(),
+          webview.state::<iroh_client::IrohPairInvites>().inner(),
+          webview.label(),
+        );
       }
     })
     // Native menu bar clicks (macOS): the web app runs the item by its id.
@@ -1080,7 +1096,11 @@ pub fn run() {
       if let tauri::WindowEvent::Destroyed = event {
         use tauri::Manager;
         window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());
-        close_iroh_connections(window.state::<iroh_client::IrohClients>().inner(), window.label());
+        close_iroh_connections(
+          window.state::<iroh_client::IrohClients>().inner(),
+          window.state::<iroh_client::IrohPairInvites>().inner(),
+          window.label(),
+        );
         // The diagnostics "running" sentinel is intentionally NOT cleared here:
         // with multiple windows (File > New Project spawns a sibling) a per-window
         // Destroyed would clear the SHARED sentinel while other windows are still

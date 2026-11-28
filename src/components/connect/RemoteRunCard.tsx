@@ -1,19 +1,28 @@
 /**
- * Compact "not-live" card for a remote training run (PR3b
- * docs/plans/2026-10-04-connect-pr3-detailed-plan.md §3b.4) — shown instead
- * of the full inline monitor (per-model progress bars + log) while
- * `_isRemote && status === "running" && !watching`. The run keeps streaming
- * on the worker regardless of which view is showing; this just avoids
- * presenting a background job as something the user has to sit and watch.
- * "Watch Live" switches TrainingPanel back to the full inline block (which
- * keeps rendering normally once `watching` is true) and opens the loss
- * viewer for the model currently training.
+ * Persistent remote-run status card shown in TrainingPanel while a remote
+ * training job is running. Displays worker connection status, elapsed time,
+ * live dataset download progress (when downloading via `labels_url`), and
+ * clear, persistent action buttons that never disappear when clicked:
+ * - "Show Logs & Progress" / "Hide Logs & Progress" toggles inline per-model
+ *   progress bars and logs directly beneath this card.
+ * - "Loss Chart" opens the live LossViewerDialog modal for the active model.
+ * - "Connect Window" opens the Connect window (workers, job queue & history).
  */
 import { useEffect, useState } from "react";
-import { Loader2, CheckCircle2, XCircle } from "lucide-react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  LineChart,
+  Loader2,
+  XCircle,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { DownloadProgressBar } from "@/components/connect/DownloadProgressBar";
 import { formatDuration } from "@/lib/timestamp";
 import { transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
+import type { RemoteDownloadProgress } from "@/lib/remoteDownloadProgress";
 import type { ConnectionStatus } from "@/stores/connectStore";
 import type { ModelProgress, PostTrainingInference } from "@/stores/trainingStore";
 
@@ -24,8 +33,12 @@ export interface RemoteRunCardProps {
   startedAt: number | null;
   models: ModelProgress[];
   currentModelIndex: number;
+  remoteDownload?: RemoteDownloadProgress | null;
   postTrainingInference: PostTrainingInference | null;
-  onWatchLive: () => void;
+  /** Whether inline per-model progress bars + live logs are expanded below this card. */
+  expanded?: boolean;
+  onToggleExpanded: () => void;
+  onOpenLossChart: () => void;
   onOpenConnect: () => void;
 }
 
@@ -43,8 +56,11 @@ export function RemoteRunCard({
   startedAt,
   models,
   currentModelIndex,
+  remoteDownload,
   postTrainingInference,
-  onWatchLive,
+  expanded = false,
+  onToggleExpanded,
+  onOpenLossChart,
   onOpenConnect,
 }: RemoteRunCardProps) {
   const [elapsed, setElapsed] = useState(0);
@@ -73,28 +89,32 @@ export function RemoteRunCard({
         )}
       </div>
 
-      <div className="space-y-1">
-        {models.map((m, i) => {
-          const isCurrent = i === currentModelIndex && m.status === "running";
-          return (
-            <div key={i} className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="flex items-center gap-1.5 truncate">
-                {m.status === "completed" && <CheckCircle2 className="h-3 w-3 text-green-500 shrink-0" />}
-                {m.status === "failed" && <XCircle className="h-3 w-3 text-destructive shrink-0" />}
-                {isCurrent && <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />}
-                {m.status === "pending" && (
-                  <span className="w-3 h-3 rounded-full border border-muted-foreground/30 shrink-0" />
-                )}
-                <span className="truncate">{m.label}</span>
-              </span>
-              <span className="text-muted-foreground shrink-0">
-                {m.epoch}/{m.maxEpochs}
-                {m.loss != null ? ` · loss ${m.loss.toFixed(4)}` : ""}
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      {remoteDownload && <DownloadProgressBar progress={remoteDownload} />}
+
+      {!expanded && (
+        <div className="space-y-1">
+          {models.map((m, i) => {
+            const isCurrent = i === currentModelIndex && m.status === "running";
+            return (
+              <div key={i} className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5 truncate">
+                  {m.status === "completed" && <CheckCircle2 className="h-3 w-3 text-green-500 shrink-0" />}
+                  {m.status === "failed" && <XCircle className="h-3 w-3 text-destructive shrink-0" />}
+                  {isCurrent && <Loader2 className="h-3 w-3 animate-spin text-primary shrink-0" />}
+                  {m.status === "pending" && (
+                    <span className="w-3 h-3 rounded-full border border-muted-foreground/30 shrink-0" />
+                  )}
+                  <span className="truncate">{m.label}</span>
+                </span>
+                <span className="text-muted-foreground shrink-0">
+                  {m.epoch}/{m.maxEpochs}
+                  {m.loss != null ? ` · loss ${m.loss.toFixed(4)}` : ""}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {postTrainingInference && (
         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -123,13 +143,43 @@ export function RemoteRunCard({
         Runs on {workerLabel} — you can close SLEAP; you&apos;ll be notified when it finishes.
       </p>
 
-      <div className="flex gap-1.5">
-        <Button variant="outline" size="xs" className="flex-1 h-6 text-[10px]" onClick={onWatchLive}>
-          Watch Live
+      <div className="space-y-1.5">
+        <Button
+          variant="outline"
+          size="xs"
+          className="w-full h-6 text-[10px] justify-between"
+          onClick={onToggleExpanded}
+          title={
+            expanded
+              ? "Collapse inline progress bars and worker logs"
+              : "Expand inline progress bars and live worker logs below"
+          }
+        >
+          <span>{expanded ? "Hide Logs & Progress" : "Show Logs & Progress"}</span>
+          {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
         </Button>
-        <Button variant="outline" size="xs" className="flex-1 h-6 text-[10px]" onClick={onOpenConnect}>
-          Open in Connect
-        </Button>
+        <div className="flex gap-1.5">
+          <Button
+            variant="outline"
+            size="xs"
+            className="flex-1 h-6 text-[10px]"
+            onClick={onOpenLossChart}
+            title="Open the live training loss curve chart"
+          >
+            <LineChart className="h-3 w-3 mr-1" />
+            Loss Chart
+          </Button>
+          <Button
+            variant="outline"
+            size="xs"
+            className="flex-1 h-6 text-[10px]"
+            onClick={onOpenConnect}
+            title="Open the Connect window to manage workers, job queue, and history"
+          >
+            <ExternalLink className="h-3 w-3 mr-1" />
+            Connect Window
+          </Button>
+        </div>
       </div>
     </div>
   );

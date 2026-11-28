@@ -34,6 +34,7 @@ import {
   probeRemoteFileSize,
 } from "@/lib/sleapShare/httpRangeSource";
 import {
+  hasParsedShareMetadata,
   matchCompanionVideoMember,
   resolveCompanionMemberHeaders,
 } from "@/lib/sleapShare/openFromShare";
@@ -741,6 +742,52 @@ describe("uploadClient", () => {
     expect(res.shortcode).toBe("mf1234");
     expect(res.memberCount).toBe(2);
     expect(putUrls).toHaveLength(2);
+  });
+});
+
+describe("hasParsedShareMetadata", () => {
+  const base = {
+    shortcode: "zxQpuC",
+    originalFilename: "labels.pkg.slp",
+    fileSize: 5_035_762_969,
+    uploadedAt: 0,
+    expiresAt: null,
+    validationStatus: "valid",
+  };
+
+  it("treats unknown / unparsed large-file placeholder counts as unparsed", () => {
+    expect(
+      hasParsedShareMetadata({
+        ...base,
+        metadata: {
+          labeledFramesCount: 0,
+          userInstancesCount: 0,
+          predictedInstancesCount: 0,
+          tracksCount: 0,
+          videosCount: 0,
+          hasEmbeddedImages: false,
+          formatVersion: "unknown (large file)",
+        },
+      })
+    ).toBe(false);
+    expect(hasParsedShareMetadata(base)).toBe(false);
+  });
+
+  it("accepts real parsed metadata with a known formatVersion", () => {
+    expect(
+      hasParsedShareMetadata({
+        ...base,
+        metadata: {
+          labeledFramesCount: 42,
+          userInstancesCount: 84,
+          predictedInstancesCount: 0,
+          tracksCount: 2,
+          videosCount: 1,
+          hasEmbeddedImages: true,
+          formatVersion: "1.4",
+        },
+      })
+    ).toBe(true);
   });
 });
 

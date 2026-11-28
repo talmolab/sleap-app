@@ -68,8 +68,16 @@ export interface TrackJobSpec {
    * applies them.
    */
   max_instances?: number;
-  integral_refinement?: "integral" | "none";
+  integral_refinement?: "auto" | "dark" | "integral" | "local" | "none";
   integral_patch_size?: number;
+  precision?: "32" | "bf16-encoder" | "bf16" | "fp16";
+  upload_batches?: boolean;
+  flip_test?: boolean;
+  rescore?: boolean;
+  bbox_nms_iou?: number;
+  slp_version?: "auto" | "v2" | "v3";
+  centroid_only?: boolean;
+  centroid_output?: "instance" | "centroid";
   n_points?: number;
   max_edge_length_ratio?: number;
   dist_penalty_weight?: number;
@@ -136,6 +144,17 @@ export interface TrainJobSpec {
    * with sleap-connect's worker materialization — do not rename.
    */
   labels_content?: string | null;
+  /**
+   * Remote HTTP(S) URL (e.g. SLEAP Share `https://slp.sh/<sc>/labels.slp`)
+   * for the worker to download directly into its URL cache instead of sending
+   * gigabytes inline via `labels_content`. Requires worker feature `"labels_url"`.
+   */
+  labels_url?: string;
+  /**
+   * Optional HTTP headers for fetching `labels_url` (e.g. `Authorization: Bearer ...`
+   * for private SLEAP Share datasets). Kept in RAM only on the worker; never persisted.
+   */
+  labels_url_headers?: Record<string, string>;
   val_labels_path?: string;
   max_epochs?: number;
   batch_size?: number;

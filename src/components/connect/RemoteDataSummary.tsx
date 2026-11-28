@@ -1,23 +1,24 @@
 /**
- * "Labels sent from this window" visibility summary (PR3b
- * docs/plans/2026-10-04-connect-pr3-detailed-plan.md §3b.1) — shown under
- * the "This window" labels-source radio in TrainingPanel. Runs
- * `checkVideoVisibility` against the project's videos (debounced, stale
- * results ignored) and reports how many the worker can see directly, with a
- * "Locate on worker…" escape hatch per hidden video (§3b.2).
- *
- * The check function and debounce delay are both injectable so tests never
- * need a real worker connection or real timers beyond a short, explicit wait.
+ * Upload & video-visibility summary shown under the "Send open project"
+ * training-data option in TrainingPanel. Runs `checkVideoVisibility` against
+ * external project videos (debounced, stale results ignored), recognizes
+ * embedded `.pkg.slp` package videos without treating them as missing files,
+ * and clearly reports what will be uploaded and how the selected post-training
+ * inference target will run on the worker.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
+import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
+import { POST_TRAINING_TARGET_OPTIONS } from "@/lib/postTrainingTarget";
+import { canUseRemoteLabelsUrl } from "@/lib/remoteLabelsUrl";
 import {
   checkVideoVisibility,
-  classifyVisibility,
   inferRuleFromLocate,
+  projectEmbeddedIndices,
   projectVideoPaths,
   type VideoVisibility,
 } from "@/lib/remoteVisibility";
@@ -35,25 +36,124 @@ function basename(path: string): string {
 }
 
 /** File extension (with dot), lowercased, or `undefined` if none — used to
- * scope the Locate file browser to the same kind of file as the hidden video. */
+ * scope the Locate file browser to the same kind of file as the missing video. */
 function extOf(path: string): string | undefined {
   const name = basename(path);
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot).toLowerCase() : undefined;
 }
 
-/** Shared with HiddenVideosDialog so both surfaces describe coverage identically. */
-export function describeVisibilityOutcome(visibility: VideoVisibility[]): string {
-  const kase = classifyVisibility(visibility);
-  if (kase === "all") return "Training + inference on worker";
-  if (kase === "none") return "Training only — videos not visible";
-  const visibleCount = visibility.filter((v) => v.visible).length;
-  return `Training on worker · inference on ${visibleCount} of ${visibility.length} videos`;
+/** Human label for a post-training inference target value (e.g. `"suggestions"` → `"Suggested frames"`). */
+export function postTrainingTargetLabel(target: string | undefined): string {
+  if (!target) return "Post-training inference";
+  return POST_TRAINING_TARGET_OPTIONS.find((o) => o.value === target)?.label ?? target;
+}
+
+const EMBEDDED_ONLY_TARGETS = new Set(["suggestions", "user_labeled", "predicted"]);
+
+/**
+ * Plain-language summary of what post-training inference will cover given
+ * per-video visibility/embedding and the chosen inference target.
+ * Shared with HiddenVideosDialog so both surfaces describe coverage identically.
+ */
+export function describeVisibilityOutcome(
+  visibility: VideoVisibility[],
+  inferenceTarget?: string,
+  workerLabel = "the worker",
+): string {
+  if (inferenceTarget === "nothing") {
+    return "Post-training inference: skipped (set to Nothing).";
+  }
+
+  const targetName = inferenceTarget ? postTrainingTargetLabel(inferenceTarget) : null;
+  const prefix = targetName ? `Post-training inference (${targetName})` : "Post-training inference";
+
+  const total = visibility.length;
+  const embeddedCount = visibility.filter((v) => v.embedded).length;
+  const visibleExternal = visibility.filter((v) => v.visible && !v.embedded).length;
+  const missingExternal = visibility.filter((v) => !v.visible && !v.embedded).length;
+
+  // All videos are embedded inside a package file (.pkg.slp).
+  if (total > 0 && embeddedCount === total) {
+    if (!inferenceTarget || EMBEDDED_ONLY_TARGETS.has(inferenceTarget)) {
+      return `${prefix}: runs on embedded package frames.`;
+    }
+    return `${prefix}: runs on frames embedded in the package (unembedded video frames aren't included).`;
+  }
+
+  // Every video is covered (all external visible, or mix of visible external + embedded).
+  if (missingExternal === 0) {
+    if (embeddedCount > 0) {
+      return `${prefix}: runs on ${visibleExternal} worker video${visibleExternal === 1 ? "" : "s"} + ${embeddedCount} embedded package video${embeddedCount === 1 ? "" : "s"}.`;
+    }
+    return `${prefix}: runs on ${workerLabel} across all ${total} video${total === 1 ? "" : "s"}.`;
+  }
+
+  // Some or all external videos are missing on the worker.
+  if (inferenceTarget === "user_labeled") {
+    return `${prefix}: runs on uploaded labeled frames.`;
+  }
+
+  const coveredCount = visibleExternal + embeddedCount;
+  if (coveredCount === 0) {
+    if (inferenceTarget === "suggestions") {
+      return `${prefix}: skipped for missing videos unless suggested frames are included in the upload, or videos are located on ${workerLabel}.`;
+    }
+    return `${prefix}: skipped — locate the videos on ${workerLabel} to run inference on unembedded frames.`;
+  }
+
+  return `${prefix}: runs on ${coveredCount} of ${total} videos (${missingExternal} missing on ${workerLabel}).`;
+}
+
+/** One-line description of what will actually be uploaded to the worker. */
+function describeUploadPayload(
+  visibility: VideoVisibility[],
+  workerLabel: string,
+): { summary: string; allReady: boolean } {
+  const total = visibility.length;
+  const embeddedCount = visibility.filter((v) => v.embedded).length;
+  const visibleExternal = visibility.filter((v) => v.visible && !v.embedded).length;
+  const missingExternal = visibility.filter((v) => !v.visible && !v.embedded).length;
+  const externalTotal = total - embeddedCount;
+
+  if (total === 0) {
+    return { summary: "↑ Uploads project labels (.slp)", allReady: true };
+  }
+  if (embeddedCount === total) {
+    return {
+      summary: `↑ Uploads package (labels + embedded frames across ${embeddedCount} video${embeddedCount === 1 ? "" : "s"})`,
+      allReady: true,
+    };
+  }
+  if (missingExternal === 0) {
+    if (embeddedCount > 0) {
+      return {
+        summary: `↑ Uploads labels + ${embeddedCount} embedded video${embeddedCount === 1 ? "" : "s"} · reads ${visibleExternal}/${externalTotal} on ${workerLabel}`,
+        allReady: true,
+      };
+    }
+    return {
+      summary: `↑ Uploads labels only (.slp) · reads ${visibleExternal}/${externalTotal} video${externalTotal === 1 ? "" : "s"} on ${workerLabel}`,
+      allReady: true,
+    };
+  }
+  if (embeddedCount > 0) {
+    return {
+      summary: `↑ Uploads labels, ${embeddedCount} embedded video${embeddedCount === 1 ? "" : "s"}, + labeled frames for ${missingExternal} missing`,
+      allReady: false,
+    };
+  }
+  return {
+    summary: `↑ Uploads labels + labeled frames for ${missingExternal} missing video${missingExternal === 1 ? "" : "s"}`,
+    allReady: false,
+  };
 }
 
 export interface RemoteDataSummaryProps {
   workerId: string | null;
   labels: Labels | null;
+  /** Currently selected Post-Training Inference Target (e.g. `"suggestions"`, `"nothing"`). */
+  inferenceTarget?: string;
   /** Lifts the latest result to the panel (null while unknown/still checking) so Start can use it. */
   onResult: (visibility: VideoVisibility[] | null) => void;
   /** Overridable for tests; defaults to the real `checkVideoVisibility`. */
@@ -65,15 +165,19 @@ export interface RemoteDataSummaryProps {
 export function RemoteDataSummary({
   workerId,
   labels,
+  inferenceTarget,
   onResult,
   checkFn = checkVideoVisibility,
   debounceMs = DEFAULT_DEBOUNCE_MS,
 }: RemoteDataSummaryProps) {
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
+  const workerInfo = useConnectStore((s) => (workerId ? s.workerInfo[workerId] : undefined));
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
   const connectedMounts = useConnectStore((s) => s.workerMounts);
   const statWorkerPath = useConnectStore((s) => s.statWorkerPath);
   const addPathRule = useConnectStore((s) => s.addPathRule);
+  const activeRemoteUrl = useSleapShareStore((s) => s.activeRemoteUrl);
+  const hasChanges = useAppStore((s) => s.hasChanges);
 
   const worker = workerId ? pairedWorkers.find((w) => w.nodeId === workerId) : undefined;
   const rules = worker?.pathRules ?? EMPTY_RULES;
@@ -82,6 +186,7 @@ export function RemoteDataSummary({
     [connectionStatus, connectedMounts],
   );
   const videoPaths = useMemo(() => (labels ? projectVideoPaths(labels) : []), [labels]);
+  const embeddedIndices = useMemo(() => (labels ? projectEmbeddedIndices(labels) : new Set<number>()), [labels]);
 
   const [result, setResult] = useState<VideoVisibility[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -103,6 +208,7 @@ export function RemoteDataSummary({
       void checkFn(videoPaths, {
         rules,
         mounts,
+        embeddedIndices,
         stat: (p) => statWorkerPath(p),
       }).then((v) => {
         if (requestRef.current !== myRequest) return; // a newer check superseded this one
@@ -112,28 +218,54 @@ export function RemoteDataSummary({
       });
     }, debounceMs);
     return () => clearTimeout(timer);
-  }, [workerId, rules, mounts, videoPaths, checkFn, debounceMs, statWorkerPath]);
+  }, [workerId, rules, mounts, videoPaths, embeddedIndices, checkFn, debounceMs, statWorkerPath]);
 
   if (!workerId || !labels) return null;
 
   const workerLabel = worker?.label ?? "worker";
-  const hidden = result?.filter((v) => !v.visible) ?? [];
-  const visibleCount = result ? result.length - hidden.length : 0;
-  const shown = hidden.slice(0, MAX_HIDDEN_SHOWN);
-  const notShared = result?.filter((v) => v.visible && v.shared === false).length ?? 0;
+  const embeddedCount = result?.filter((v) => v.embedded).length ?? 0;
+  const external = result?.filter((v) => !v.embedded) ?? [];
+  const missingExternal = external.filter((v) => !v.visible);
+  const visibleExternalCount = external.length - missingExternal.length;
+  const shown = missingExternal.slice(0, MAX_HIDDEN_SHOWN);
+  const notShared = external.filter((v) => v.visible && v.shared === false).length;
+  const isPurePackage = !!result && result.length > 0 && embeddedCount === result.length;
+  const urlDecision = result
+    ? canUseRemoteLabelsUrl({
+        activeRemoteUrl,
+        hasChanges,
+        workerFeatures: workerInfo?.features,
+        visibility: result,
+      })
+    : null;
+  const uploadInfo = result
+    ? urlDecision?.eligible
+      ? {
+          summary: `↓ ${workerLabel} downloads directly from ${urlDecision.displayLabel} (${embeddedCount} embedded video${embeddedCount === 1 ? "" : "s"}, no browser upload)`,
+          allReady: true,
+        }
+      : describeUploadPayload(result, workerLabel)
+    : null;
 
   return (
     <div className="rounded-md border border-border bg-muted/30 p-2 space-y-1.5 text-[10px]">
-      <div className="text-muted-foreground">Labels ↑ sent from this window</div>
-
-      <div className="flex items-center gap-1.5">
-        {checking && <Loader2 className="h-3 w-3 animate-spin shrink-0 text-muted-foreground" />}
-        {result && (
-          <span className={hidden.length === 0 ? "text-green-400" : "text-muted-foreground"}>
-            Videos {visibleCount}/{result.length} visible on {workerLabel}
+      <div className="flex items-start gap-1.5">
+        {checking && <Loader2 className="h-3 w-3 animate-spin shrink-0 mt-0.5 text-muted-foreground" />}
+        {uploadInfo ? (
+          <span className={uploadInfo.allReady ? "text-green-400" : "text-foreground"}>
+            {uploadInfo.summary}
           </span>
+        ) : (
+          <span className="text-muted-foreground">Checking videos on {workerLabel}…</span>
         )}
       </div>
+
+      {result && external.length > 0 && missingExternal.length > 0 && (
+        <div className="text-muted-foreground">
+          {visibleExternalCount}/{external.length} external video{external.length === 1 ? "" : "s"} found on {workerLabel}
+          {embeddedCount > 0 ? ` · ${embeddedCount} embedded in package` : ""}
+        </div>
+      )}
 
       {notShared > 0 && (
         <p className="text-muted-foreground">
@@ -144,26 +276,59 @@ export function RemoteDataSummary({
 
       {shown.length > 0 && (
         <div className="space-y-1">
-          {shown.map((v) => (
-            <div key={v.index} className="flex items-center justify-between gap-2">
-              <span className="truncate font-mono text-muted-foreground">{basename(v.local)}</span>
-              <Button
-                variant="link"
-                size="xs"
-                className="h-5 px-0 text-[10px] shrink-0"
-                onClick={() => setLocateFor(v)}
-              >
-                Locate on worker…
-              </Button>
-            </div>
-          ))}
-          {hidden.length > MAX_HIDDEN_SHOWN && (
-            <p className="text-muted-foreground">and {hidden.length - MAX_HIDDEN_SHOWN} more</p>
-          )}
+          <div className="space-y-0.5">
+            {shown.map((v) => (
+              <div key={v.index} className="truncate font-mono text-muted-foreground">
+                {basename(v.local)}
+              </div>
+            ))}
+            {missingExternal.length > MAX_HIDDEN_SHOWN && (
+              <p className="text-muted-foreground">and {missingExternal.length - MAX_HIDDEN_SHOWN} more</p>
+            )}
+          </div>
+          <Button
+            variant="link"
+            size="xs"
+            className="h-5 px-0 text-[10px]"
+            onClick={() => setLocateFor(missingExternal[0])}
+          >
+            {missingExternal.length === 1
+              ? `Locate on ${workerLabel}…`
+              : `Locate videos on ${workerLabel}…`}
+          </Button>
         </div>
       )}
 
-      {result && <p className="text-muted-foreground">{describeVisibilityOutcome(result)}</p>}
+      {result && (
+        <p className="text-muted-foreground">
+          {describeVisibilityOutcome(result, inferenceTarget, workerLabel)}
+        </p>
+      )}
+
+      {urlDecision?.eligible && (
+        <p className="text-muted-foreground">
+          Cached on {workerLabel} after the first download so multi-model and repeat runs start immediately.
+        </p>
+      )}
+
+      {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "unsaved-edits" && (
+        <p className="text-muted-foreground">
+          Unsaved edits — uploads from here instead of downloading directly from {urlDecision.displayLabel}.
+        </p>
+      )}
+
+      {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "worker-unsupported" && (
+        <p className="text-muted-foreground">
+          Update sleap-connect on {workerLabel} to download directly from {urlDecision.displayLabel}, or choose{" "}
+          <strong>Use copies on {workerLabel}</strong> above.
+        </p>
+      )}
+
+      {isPurePackage && (!urlDecision || (!urlDecision.eligible && urlDecision.reason === "no-url")) && (
+        <p className="text-muted-foreground">
+          Already on {workerLabel}? Choose <strong>Use copies on {workerLabel}</strong> above to skip uploading.
+        </p>
+      )}
 
       <RemoteFileBrowser
         open={locateFor !== null}

@@ -61,6 +61,7 @@ import {
   AUTH_UNTRUSTED,
 } from "@/lib/protocolV1/errors";
 import { decodePairCode, isPairCode, PairCodeError } from "@/lib/protocolV1/pairCode";
+import type { PairInviteAcceptedWorker } from "@/lib/protocolV1/pairInvite";
 import type { PathMapping } from "@/lib/pathMappings";
 import {
   irohTransportAvailable,
@@ -126,6 +127,8 @@ export interface PairedWorker {
    * worker, keyed by project (`projectTag(projectPath).id`).
    */
   outputDirs?: Record<string, string>;
+  /** True when the worker was launched with `--ephemeral` (e.g. a SLURM job). */
+  ephemeral?: boolean;
 }
 
 /**
@@ -309,6 +312,17 @@ interface ConnectState {
     options?: ConnectOptions,
   ) => Promise<void>;
   /**
+   * Complete pairing from an app-generated `sleap2` invite session: upserts
+   * the worker, shows a toast with a quick Forget action, and immediately
+   * connects via `connectToWorker`.
+   */
+  completePairInvite: (accepted: PairInviteAcceptedWorker) => Promise<void>;
+  /**
+   * Remove offline `--ephemeral` workers that have no active jobs and no
+   * unseen completed inference results. Returns the pruned worker nodeIds.
+   */
+  pruneOfflineEphemeralWorkers: () => string[];
+  /**
    * Reconnect to an already-paired worker by node_id. Without an explicit
    * `options.transport`, reuses the transport last connected over (`"ws"`
    * if none, or if iroh is remembered but unavailable here).
@@ -410,6 +424,32 @@ function upsertWorker(existing: PairedWorker[], next: PairedWorker): PairedWorke
     ? { ...next, label: old.label, pathRules: old.pathRules ?? next.pathRules }
     : next;
   return [...existing.filter((w) => w.nodeId !== next.nodeId), merged];
+}
+
+/**
+ * Whether an ephemeral worker is safe to auto-prune: offline (not connected,
+ * connecting, or reconnecting), with no active jobs and no unseen completed
+ * inference results waiting to be merged.
+ */
+export function isPrunableOfflineEphemeral(
+  worker: PairedWorker,
+  connection: { status: LinkStatus; route: TransportKind } | undefined,
+  trackedJobs: readonly TrackedJob[],
+): boolean {
+  if (!worker.ephemeral) return false;
+  if (
+    connection?.status === "connected" ||
+    connection?.status === "connecting" ||
+    connection?.status === "reconnecting"
+  ) {
+    return false;
+  }
+  const hasBlockingJob = trackedJobs.some(
+    (j) =>
+      j.workerId === worker.nodeId &&
+      (j.state === "active" || (j.kind === "track" && j.state === "completed" && !j.seen)),
+  );
+  return !hasBlockingJob;
 }
 
 /** How long Forget waits to unpair this device on the worker before giving up. */
@@ -1488,6 +1528,16 @@ export const useConnectStore = create<ConnectState>()(
           set((state) => ({
             workerInfo: { ...state.workerInfo, [workerId]: info },
             workerErrors: { ...state.workerErrors, [workerId]: null },
+            pairedWorkers: state.pairedWorkers.map((w) => {
+              if (w.nodeId !== workerId) return w;
+              const defaultLabel = `Worker ${w.nodeId.slice(0, 8)}`;
+              const nextLabel =
+                info.workerName && w.label === defaultLabel ? info.workerName : w.label;
+              const nextEphemeral =
+                info.ephemeral !== undefined ? (info.ephemeral || undefined) : w.ephemeral;
+              if (nextLabel === w.label && nextEphemeral === w.ephemeral) return w;
+              return { ...w, label: nextLabel, ephemeral: nextEphemeral };
+            }),
           }));
         } catch (err) {
           set((state) => ({
@@ -1496,6 +1546,15 @@ export const useConnectStore = create<ConnectState>()(
               [workerId]: err instanceof Error ? err.message : String(err),
             },
           }));
+          // Auto-prune an ephemeral worker that is now unreachable with no pending results.
+          const state = get();
+          const worker = state.pairedWorkers.find((w) => w.nodeId === workerId);
+          if (
+            worker &&
+            isPrunableOfflineEphemeral(worker, state.connections[workerId], state.trackedJobs)
+          ) {
+            get().pruneOfflineEphemeralWorkers();
+          }
         }
       },
 
@@ -1645,6 +1704,82 @@ export const useConnectStore = create<ConnectState>()(
         } catch {
           // Surfaced via connectionError; the worker stays paired.
         }
+      },
+
+      completePairInvite: async (accepted) => {
+        const paired: PairedWorker = {
+          nodeId: accepted.nodeId,
+          label: accepted.label,
+          addrs: [...accepted.addrs],
+          pairedAt: new Date().toISOString(),
+          iroh: accepted.iroh,
+          transport: rememberedTransport(accepted.transport),
+          ...(accepted.ephemeral ? { ephemeral: true } : {}),
+        };
+
+        set((state) => ({
+          pairedWorkers: upsertWorker(state.pairedWorkers, paired),
+          connections: Object.fromEntries(
+            Object.entries(state.connections).filter(([id]) => id !== paired.nodeId),
+          ),
+          workerErrors: { ...state.workerErrors, [paired.nodeId]: null },
+          ...(accepted.workerInfo
+            ? { workerInfo: { ...state.workerInfo, [paired.nodeId]: accepted.workerInfo } }
+            : {}),
+        }));
+
+        void import("@/lib/notify").then(({ toast }) => {
+          toast.success(`Paired with ${paired.label}`, {
+            action: {
+              label: "Forget",
+              onClick: () => void get().forgetWorker(paired.nodeId),
+            },
+          });
+        });
+
+        try {
+          await get().connectToWorker(paired.nodeId, { transport: accepted.transport });
+        } catch {
+          // Surfaced via connectionError; the worker stays paired.
+        }
+      },
+
+      pruneOfflineEphemeralWorkers: () => {
+        const state = get();
+        const toPrune = state.pairedWorkers
+          .filter((w) => isPrunableOfflineEphemeral(w, state.connections[w.nodeId], state.trackedJobs))
+          .map((w) => w.nodeId);
+        if (toPrune.length === 0) return [];
+        const dropSet = new Set(toPrune);
+        for (const id of toPrune) {
+          managed.get(id)?.stop();
+          managed.delete(id);
+        }
+        const selectedDropped = state.selectedWorkerId !== null && dropSet.has(state.selectedWorkerId);
+        set((s) => ({
+          pairedWorkers: s.pairedWorkers.filter((w) => !dropSet.has(w.nodeId)),
+          connections: Object.fromEntries(
+            Object.entries(s.connections).filter(([id]) => !dropSet.has(id)),
+          ),
+          workerErrors: Object.fromEntries(
+            Object.entries(s.workerErrors).filter(([id]) => !dropSet.has(id)),
+          ),
+          workerInfo: Object.fromEntries(
+            Object.entries(s.workerInfo).filter(([id]) => !dropSet.has(id)),
+          ),
+          ...(selectedDropped
+            ? {
+                selectedWorkerId: null,
+                connectionStatus: "disconnected" as ConnectionStatus,
+                connectionError: null,
+                workerMounts: [],
+                reattachableJob: null,
+                activeTransport: null,
+                _client: null,
+              }
+            : {}),
+        }));
+        return toPrune;
       },
 
       connectToWorker: async (nodeId, options) => {

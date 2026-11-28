@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import type { LinkStatus } from "@/lib/protocolV1/managedConnection";
 import { transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
-import { useConnectStore } from "@/stores/connectStore";
+import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { PairWorkerForm } from "./PairWorkerForm";
 import { forgetWorkerWithConfirm } from "./forgetWorker";
 
@@ -92,9 +92,18 @@ export interface WorkerListProps {
 export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
   const connections = useConnectStore((s) => s.connections);
+  const trackedJobs = useConnectStore((s) => s.trackedJobs);
   const workerErrors = useConnectStore((s) => s.workerErrors);
   const workerInfo = useConnectStore((s) => s.workerInfo);
   const forgetWorker = useConnectStore((s) => s.forgetWorker);
+  const pruneOfflineEphemeralWorkers = useConnectStore((s) => s.pruneOfflineEphemeralWorkers);
+
+  const offlineEphemeralCount = useMemo(
+    () =>
+      pairedWorkers.filter((w) => isPrunableOfflineEphemeral(w, connections[w.nodeId], trackedJobs))
+        .length,
+    [pairedWorkers, connections, trackedJobs],
+  );
 
   const [filter, setFilter] = useState<"all" | WorkerStatusBucket>("all");
   const [showPairForm, setShowPairForm] = useState(false);
@@ -167,7 +176,7 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap gap-1 px-1">
+          <div className="flex flex-wrap items-center gap-1 px-1">
             {FILTERS.map((f) => (
               <button
                 key={f.key}
@@ -182,6 +191,15 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                 {f.label} ({f.key === "all" ? pairedWorkers.length : counts[f.key]})
               </button>
             ))}
+            {offlineEphemeralCount > 0 && (
+              <button
+                type="button"
+                onClick={() => pruneOfflineEphemeralWorkers()}
+                className="ml-auto text-[10px] text-muted-foreground hover:text-foreground underline"
+              >
+                Clear offline ({offlineEphemeralCount})
+              </button>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -204,6 +222,11 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                     <div className="flex items-center gap-1.5 text-xs font-medium">
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.dotClass}`} />
                       <span className="truncate">{w.label}</span>
+                      {w.ephemeral && (
+                        <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] font-normal text-muted-foreground shrink-0">
+                          Ephemeral
+                        </span>
+                      )}
                       <span className="ml-auto text-[10px] text-muted-foreground shrink-0">
                         {status.label}
                       </span>
@@ -262,6 +285,7 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                   {repairingId === w.nodeId && (
                     <PairWorkerForm
                       showCancel
+                      pasteOnly
                       onPaired={() => {
                         // A new identity is a new worker entry: the old (dead)
                         // one would otherwise linger alongside it. An unpaired

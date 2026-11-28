@@ -88,28 +88,31 @@ afterEach(() => {
   useTrainingStore.getState().reset();
 });
 
-describe("TrainingPanel — RemoteRunCard not-live default", () => {
-  it("shows the compact card for a running remote run, not the inline monitor", () => {
+describe("TrainingPanel — RemoteRunCard persistent header & expandable details", () => {
+  it("shows the compact card for a running remote run with persistent clear actions", () => {
     seedRunning({ remote: true });
     render(<TrainingPanel />);
-    expect(screen.getByRole("button", { name: /Watch Live/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Show Logs & Progress/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Loss Chart/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect Window/ })).toBeInTheDocument();
     expect(screen.getByText(/Runs on GPU Box/)).toBeInTheDocument();
-    // Inline monitor's per-model clickable row text isn't rendered underneath.
     expect(screen.queryByText(/Training: Centroid/)).toBeNull();
   });
 
-  it("Watch Live switches to the full inline monitor (card goes away)", () => {
+  it("Show Logs & Progress expands inline details WITHOUT making the card or Connect Window button disappear", () => {
     seedRunning({ remote: true });
     render(<TrainingPanel />);
-    fireEvent.click(screen.getByRole("button", { name: /Watch Live/ }));
-    expect(screen.queryByRole("button", { name: /Watch Live/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Show Logs & Progress/ }));
+    expect(screen.getByRole("button", { name: /Hide Logs & Progress/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Loss Chart/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Connect Window/ })).toBeInTheDocument();
     expect(screen.getByText(/Training: Centroid/)).toBeInTheDocument();
   });
 
-  it("a local run always shows the inline monitor (no card, no Watch Live)", () => {
+  it("a local run always shows the inline monitor (no remote card)", () => {
     seedRunning({ remote: false });
     render(<TrainingPanel />);
-    expect(screen.queryByRole("button", { name: /Watch Live/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show Logs & Progress/ })).toBeNull();
     expect(screen.getByText(/Training: Centroid/)).toBeInTheDocument();
   });
 });

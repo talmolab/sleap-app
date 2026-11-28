@@ -12,9 +12,16 @@
  */
 
 import type { TransportKind } from "./transport";
+import type { WebSocketLike } from "./client";
+
+/** Default local WebSocket address probed for same-machine browser pairing. */
+export const DEFAULT_LOCAL_WS_PORT = 9631;
+export const DEFAULT_LOCAL_PROBE_TIMEOUT_MS = 1500;
 
 /** The parts of a decoded pairing code (or legacy JSON ticket) this needs. */
 export interface PairingCodeInfo {
+  /** Worker's public identity (used to match a same-machine loopback probe). */
+  nodeId?: string;
   /** Unix seconds, if the code carries an expiry. */
   expiresAt?: number;
   addrs: string[];
@@ -28,6 +35,8 @@ export type PairingPlan =
       transport: TransportKind;
       /** One line for the user: how it will connect. */
       detail: string;
+      /** Resolved WS address when auto-probed (e.g. `ws://127.0.0.1:9631`). */
+      resolvedAddr?: string;
     }
   | {
       kind: "needs-address";
@@ -39,9 +48,63 @@ export type PairingPlan =
 export const NOT_A_CODE =
   "That doesn't look like a pairing code. Copy the whole line starting with sleap1.";
 
+/**
+ * Probe `ws://127.0.0.1:<port>` to see if the worker identified by `nodeId`
+ * is running locally on this computer (or forwarded over an SSH tunnel).
+ * Verifies the worker's cryptographic `hello.proof` via `WorkerClient.connect()`.
+ * Returns the matched `ws://127.0.0.1:<port>` URL, or `null` on timeout/mismatch/error.
+ */
+export async function probeLocalWorker(
+  nodeId: string,
+  opts: {
+    port?: number;
+    timeoutMs?: number;
+    createSocket?: (url: string) => WebSocketLike;
+  } = {},
+): Promise<string | null> {
+  const port = opts.port ?? DEFAULT_LOCAL_WS_PORT;
+  const timeoutMs = opts.timeoutMs ?? DEFAULT_LOCAL_PROBE_TIMEOUT_MS;
+  const url = `ws://127.0.0.1:${port}`;
+  try {
+    const [{ WorkerClient }, { getClientIdentity }] = await Promise.all([
+      import("./client"),
+      import("./identity"),
+    ]);
+    const identity = await getClientIdentity();
+    const client = new WorkerClient({
+      url,
+      identity,
+      agent: { name: "sleap-app", version: "0", platform: "web" },
+      createSocket: opts.createSocket,
+      requestTimeoutMs: timeoutMs,
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        client.connect(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("probe timeout")), timeoutMs);
+        }),
+      ]);
+      return client.peerNodeId === nodeId ? url : null;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      client.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
 export function planPairing(
   code: PairingCodeInfo,
-  opts: { irohAvailable: boolean; addrOverride?: string; now?: number },
+  opts: {
+    irohAvailable: boolean;
+    addrOverride?: string;
+    /** Localhost URL verified by `probeLocalWorker` for same-machine browser pairing. */
+    localProbeUrl?: string | null;
+    now?: number;
+  },
 ): PairingPlan {
   const now = opts.now ?? Date.now() / 1000;
   if (code.expiresAt !== undefined && code.expiresAt <= now) {
@@ -53,7 +116,7 @@ export function planPairing(
   }
   const typed = opts.addrOverride?.trim();
   if (typed) {
-    return { kind: "ready", transport: "ws", detail: `Connects to ${typed}.` };
+    return { kind: "ready", transport: "ws", detail: `Connects to ${typed}.`, resolvedAddr: typed };
   }
   if (opts.irohAvailable && code.hasRelay) {
     return {
@@ -70,10 +133,18 @@ export function planPairing(
     };
   }
   if (code.hasRelay) {
+    if (opts.localProbeUrl) {
+      return {
+        kind: "ready",
+        transport: "ws",
+        detail: `Found this worker on this computer (${opts.localProbeUrl}).`,
+        resolvedAddr: opts.localProbeUrl,
+      };
+    }
     return {
       kind: "needs-address",
       reason:
-        "The web version can only reach workers on your network or VPN. Use the desktop app, or enter the worker's address.",
+        "The web version can only connect to workers on this computer or via an SSH tunnel (ws://127.0.0.1:9631). For a remote GPU machine, use the SLEAP desktop app.",
     };
   }
   return {

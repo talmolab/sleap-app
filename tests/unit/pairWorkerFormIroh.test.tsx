@@ -26,7 +26,7 @@ async function renderForm() {
     },
   });
   const { PairWorkerForm } = await import("@/components/connect/PairWorkerForm");
-  render(<PairWorkerForm showCancel={false} />);
+  render(<PairWorkerForm showCancel={false} pasteOnly />);
 }
 
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;

@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { LossPlot } from "@/components/monitors/LossPlot";
+import { DownloadProgressBar } from "@/components/connect/DownloadProgressBar";
 import { isErrorLine, logLineClassName } from "@/lib/processLog";
 import type { JobStreamStatus } from "@/lib/jobStream";
 import { toast } from "@/lib/notify";
@@ -159,6 +160,8 @@ export function JobViewerDialog({
         {stream.detail && (stream.status === "failed" || stream.status === "canceled") && (
           <p className="text-[11px] text-red-400">{stream.detail}</p>
         )}
+
+        {stream.download && <DownloadProgressBar progress={stream.download} />}
 
         {view === "monitor" ? (
           <LossPlot

@@ -24,6 +24,10 @@ import {
   LABELS_EMBED_WARN_BYTES,
   LABELS_EMBED_HARD_CAP_BYTES,
 } from "@/lib/remoteLabelsPayload";
+import {
+  parseDownloadLogLine,
+  type RemoteDownloadProgress,
+} from "@/lib/remoteDownloadProgress";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import type { JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
@@ -784,6 +788,8 @@ interface TrainingState {
   /** Where Export Model… writes that pipeline: this project's `models/exported` (a reused model may live in another project's folder). */
   pipelineExportDir: string | null;
   log: string[]; // single shared log for all models
+  /** Remote `labels_url` download progress on the worker before epochs begin. */
+  remoteDownload: RemoteDownloadProgress | null;
   /** Remote runs only; `null` when not requested / not reached. */
   postTrainingInference: PostTrainingInference | null;
 
@@ -1870,6 +1876,7 @@ const initialState = {
   pipelineModelDirs: [] as string[],
   pipelineExportDir: null as string | null,
   log: [] as string[],
+  remoteDownload: null as RemoteDownloadProgress | null,
   postTrainingInference: null as PostTrainingInference | null,
   resetSeq: 0,
   dryRun: null as DryRunState | null,
@@ -2438,13 +2445,30 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       pipelineModelDirs: [],
       pipelineExportDir: null,
       log: reusedLines,
+      remoteDownload: null,
       postTrainingInference: null,
       dryRun: null,
     });
 
-    if (remoteOpts?.remote && isBboxModelType(config.modelType)) {
-      set({ status: "error", error: BBOX_REMOTE_UNSUPPORTED });
-      return;
+    if (remoteOpts?.remote) {
+      const { useConnectStore } = await import("@/stores/connectStore");
+      const { remoteTrainingVersionProblem } = await import("@/lib/remoteVersionGuard");
+      let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
+        await useConnectStore.getState().refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+        wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      }
+      const versionProblem = remoteTrainingVersionProblem({
+        modelType: config.modelType,
+        configs: config.configs,
+        workerInfo: wInfo,
+        labelsSource: remoteOpts.labelsSource,
+        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+      });
+      if (versionProblem) {
+        set({ status: "error", error: versionProblem });
+        return;
+      }
     }
 
     const stageLabel = (slot: string) => getSlotLabel(slot, config.modelType).replace(" Config", "");
@@ -2536,6 +2560,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       let allowedVideoIndices: number[] | undefined;
       let labelsPathField: string | undefined;
       let labelsContentField: string | null | undefined;
+      let labelsUrlField: string | undefined;
+      let labelsUrlHeadersField: Record<string, string> | undefined;
 
       if (remoteOpts.labelsSource === "worker-file") {
         // Pre-PR3 behavior, unchanged: a path the worker can already read
@@ -2543,31 +2569,79 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         labelsPathField = remoteOpts.workerLabelsPath;
       } else {
         // "window": send THIS window's own labels (unsaved edits included).
-        // A video the worker can already see is referenced by its worker
-        // path; one it can't is embedded (labeled frames only — never the
-        // full video) so training still has pixels to learn from. See
-        // remoteVisibility.ts / remoteLabelsPayload.ts for the mechanics.
+        // If this is an unmodified remote `.pkg.slp` (e.g. SLEAP Share) and
+        // the worker supports `labels_url`, let the worker stream & cache it
+        // directly instead of buffering gigabytes through the browser.
         if (!labels) {
           set({ status: "error", error: "No project loaded to train from" });
           return;
         }
 
-        const { projectVideoPaths, checkVideoVisibility } = await import("@/lib/remoteVisibility");
+        const {
+          projectEmbeddedIndices,
+          projectVideoPaths,
+          checkVideoVisibility,
+        } = await import("@/lib/remoteVisibility");
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
+        const { canUseRemoteLabelsUrl } = await import("@/lib/remoteLabelsUrl");
+        const { useSleapShareStore } = await import("@/stores/sleapShareStore");
 
         let visibility = remoteOpts.visibility;
         if (!visibility) {
           visibility = await checkVideoVisibility(projectVideoPaths(labels), {
             rules: pathRulesFor(remoteOpts.workerId),
             mounts: mounts.map((m) => m.path),
+            embeddedIndices: projectEmbeddedIndices(labels),
             stat: (p) => statWorkerPath(p),
           });
         }
 
+        let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        if (!wInfo) {
+          await useConnectStore
+            .getState()
+            .refreshWorkerInfo?.(remoteOpts.workerId)
+            .catch(() => {});
+          wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        }
+
+        const { activeRemoteUrl, activeRemoteHeaders } = useSleapShareStore.getState();
+        const { hasChanges } = useAppStore.getState();
+        const urlDecision = canUseRemoteLabelsUrl({
+          activeRemoteUrl,
+          hasChanges,
+          workerFeatures: wInfo?.features,
+          visibility,
+        });
+
+        if (urlDecision.eligible) {
+          labelsUrlField = urlDecision.url;
+          if (activeRemoteHeaders && Object.keys(activeRemoteHeaders).length > 0) {
+            labelsUrlHeadersField = { ...activeRemoteHeaders };
+          }
+          set((s) => ({
+            remoteDownload: {
+              phase: "downloading",
+              source: urlDecision.displayLabel,
+              downloadedLabel: null,
+              totalLabel: null,
+              percent: null,
+            },
+            log: appendLog(
+              s.log,
+              `— Worker will download labels directly from ${urlDecision.displayLabel} (no browser upload)...`,
+            ),
+          }));
+        } else {
+        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
+        const targetSlpVersion = sleapNnSupportsSlp3(wInfo?.sleapNnVersion) ? "v3" : "v2";
         const embedFramesToPredict = !!remoteOpts.embedFramesToPredict;
         let payload: Awaited<ReturnType<typeof buildRemoteLabelsPayload>>;
         try {
-          payload = await buildRemoteLabelsPayload(labels, visibility, { embedFramesToPredict });
+          payload = await buildRemoteLabelsPayload(labels, visibility, {
+            embedFramesToPredict,
+            slpVersion: targetSlpVersion,
+          });
         } catch (err) {
           // A real decode+encode path (one getFrame+PNG-encode per labeled
           // frame of a hidden video — see collectEncodedFrames) with real
@@ -2583,14 +2657,18 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           return;
         }
 
+        const isPurePackage = visibility.length > 0 && visibility.every((v) => v.embedded);
         if (payload.bytes > LABELS_EMBED_HARD_CAP_BYTES) {
           set({
             status: "error",
-            error:
-              `This project's labeled frames are too large to send inline ` +
-              `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap) ` +
-              `since the worker can't see one or more of the videos directly. Place them on storage the ` +
-              `worker can access, or locate them on the worker, then try again.`,
+            error: isPurePackage
+              ? `This package file is too large to upload inline ` +
+                `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap). ` +
+                `Copy the .pkg.slp to ${workerLabel()} and choose "Use copies on ${workerLabel()}" instead.`
+              : `This project's labeled frames are too large to send inline ` +
+                `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap) ` +
+                `since the worker can't see one or more of the videos directly. Place them on storage the ` +
+                `worker can access, or locate them on the worker, then try again.`,
           });
           return;
         }
@@ -2599,11 +2677,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           const frameCount = countUserLabeledFrames(labels);
           const proceed = await confirmDialog({
             title: "Large upload",
-            message:
-              `Sending ${frameCount ?? "all"} labeled frames inline (~${formatBytes(payload.bytes)}), ` +
-              `since the worker can't see one or more of the videos directly. This may take a while.\n\n` +
-              `If the worker can reach these videos on shared storage instead, cancel and locate them ` +
-              `there for a faster, lighter submission.`,
+            message: isPurePackage
+              ? `Uploading this package inline (~${formatBytes(payload.bytes)}). This may take a while.\n\n` +
+                `If this package is already on ${workerLabel()}, cancel and choose "Use copies on ${workerLabel()}" ` +
+                `to train directly without uploading.`
+              : `Sending ${frameCount ?? "all"} labeled frames inline (~${formatBytes(payload.bytes)}), ` +
+                `since the worker can't see one or more of the videos directly. This may take a while.\n\n` +
+                `If the worker can reach these videos on shared storage instead, cancel and locate them ` +
+                `there for a faster, lighter submission.`,
             confirmLabel: "Send anyway",
             cancelLabel: "Cancel",
           });
@@ -2629,16 +2710,22 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
         labelsContentField = payload.labelsContent;
 
-        // Post-training inference coverage: every video visible, or
-        // embedding "frames to predict" for a suggestions-only run, means
-        // the worker ends up with pixels for every video — nothing to
-        // restrict. Otherwise only the videos the worker can actually see
-        // (not embedded) get inference.
-        const allVisible = visibility.every((v) => v.visible);
+        // Post-training inference coverage: every video visible or already
+        // embedded in a package, or embedding "frames to predict" for a
+        // suggestions-only run (or user-labeled frames, which are always
+        // embedded), means the worker has pixels for every video — nothing to
+        // restrict. Otherwise restrict to videos visible on disk or embedded.
+        const allCovered = visibility.every((v) => v.visible || v.embedded);
         const embedsEverythingForSuggestions =
           embedFramesToPredict && remoteOpts.inferenceTarget === "suggestions";
-        if (!allVisible && !embedsEverythingForSuggestions) {
-          allowedVideoIndices = visibility.filter((v) => v.visible).map((v) => v.index);
+        const embedsEverythingForUserLabeled =
+          remoteOpts.inferenceTarget === "user_labeled" &&
+          payload.unavailableVideos.length === 0;
+        if (!allCovered && !embedsEverythingForSuggestions && !embedsEverythingForUserLabeled) {
+          allowedVideoIndices = visibility
+            .filter((v) => v.visible || v.embedded)
+            .map((v) => v.index);
+        }
         }
       }
 
@@ -2679,6 +2766,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         model_types: orderedConfigs.map((c) => c.modelType),
         labels_path: labelsPathField,
         labels_content: labelsContentField,
+        ...(labelsUrlField ? { labels_url: labelsUrlField } : {}),
+        ...(labelsUrlHeadersField ? { labels_url_headers: labelsUrlHeadersField } : {}),
         val_labels_path: remoteOpts.valLabelsPath || undefined,
         project,
         ...(remoteOpts.labelsSource === "window" && remoteOpts.outputDir
@@ -2699,6 +2788,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         if (line.includes("wandb.ai/")) {
           const urlMatch = line.match(/(https:\/\/wandb\.ai\/[^\s"}\]>)]+)/);
           if (urlMatch && get().wandbUrl !== urlMatch[1]) set({ wandbUrl: urlMatch[1] });
+        }
+        const prevDl = get().remoteDownload;
+        const nextDl = parseDownloadLogLine(line, prevDl);
+        if (nextDl !== prevDl) {
+          set({ remoteDownload: nextDl });
         }
         logFlusher.push(line, isProgress);
       };
@@ -3827,6 +3921,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
   applyRemoteTelemetry: (modelIndex, telemetry) => {
     const model = get().models[modelIndex];
     if (!model) return;
+    if (get().remoteDownload !== null) set({ remoteDownload: null });
     const patch = (fn: (m: ModelProgress) => ModelProgress) =>
       set((s) => ({ models: s.models.map((m, i) => (i === modelIndex ? fn(m) : m)) }));
 

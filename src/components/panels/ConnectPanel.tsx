@@ -3,7 +3,7 @@ import { ExternalLink, Loader2, Plug, Trash2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { preferredTransport } from "@/lib/protocolV1/pairingPlan";
 import { irohTransportAvailable, transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
-import { useConnectStore } from "@/stores/connectStore";
+import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { useAppStore } from "@/stores/appStore";
 import { PairWorkerForm, WorkerQuickStart } from "@/components/connect/PairWorkerForm";
 import { forgetWorkerWithConfirm } from "@/components/connect/forgetWorker";
@@ -11,12 +11,19 @@ import { forgetWorkerWithConfirm } from "@/components/connect/forgetWorker";
 export function ConnectPanel() {
   const setConnectWindowOpen = useAppStore((s) => s.setConnectWindowOpen);
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
+  const connections = useConnectStore((s) => s.connections);
+  const trackedJobs = useConnectStore((s) => s.trackedJobs);
   const selectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
   const connectionError = useConnectStore((s) => s.connectionError);
   const activeTransport = useConnectStore((s) => s.activeTransport);
   const connectToWorker = useConnectStore((s) => s.connectToWorker);
   const disconnect = useConnectStore((s) => s.disconnect);
+  const pruneOfflineEphemeralWorkers = useConnectStore((s) => s.pruneOfflineEphemeralWorkers);
+
+  const offlineEphemeralCount = pairedWorkers.filter((w) =>
+    isPrunableOfflineEphemeral(w, connections[w.nodeId], trackedJobs),
+  ).length;
 
   const [deviceId, setDeviceId] = useState<string | null>(null);
   const [showPairForm, setShowPairForm] = useState(pairedWorkers.length === 0);
@@ -77,9 +84,20 @@ export function ConnectPanel() {
 
       {pairedWorkers.length > 0 && (
         <div className="space-y-1.5">
-          <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-            Paired workers ({pairedWorkers.length})
-          </label>
+          <div className="flex items-center justify-between gap-1">
+            <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+              Paired workers ({pairedWorkers.length})
+            </label>
+            {offlineEphemeralCount > 0 && (
+              <button
+                type="button"
+                onClick={() => pruneOfflineEphemeralWorkers()}
+                className="text-[10px] text-muted-foreground hover:text-foreground underline"
+              >
+                Clear offline ({offlineEphemeralCount})
+              </button>
+            )}
+          </div>
           {pairedWorkers.map((w) => {
             const isSelected = selectedWorkerId === w.nodeId;
             const isConnected = isSelected && connectionStatus === "connected";
@@ -99,11 +117,16 @@ export function ConnectPanel() {
               >
                 <div className="flex items-center gap-1.5 text-xs font-medium">
                   <span
-                    className={`w-1.5 h-1.5 rounded-full ${
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       isConnected ? "bg-green-500" : isReconnecting ? "bg-amber-500" : "bg-zinc-500"
                     }`}
                   />
                   <span className="truncate">{w.label}</span>
+                  {w.ephemeral && (
+                    <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] font-normal text-muted-foreground shrink-0">
+                      Ephemeral
+                    </span>
+                  )}
                   <Button
                     variant="ghost"
                     size="xs"
@@ -173,14 +196,17 @@ export function ConnectPanel() {
       <div className="h-px bg-border" />
 
       {!showPairForm ? (
-        <Button
-          size="sm"
-          variant="outline"
-          className="w-full h-7 text-xs"
-          onClick={() => setShowPairForm(true)}
-        >
-          Pair a new worker
-        </Button>
+        <>
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-7 text-xs"
+            onClick={() => setShowPairForm(true)}
+          >
+            Pair a new worker
+          </Button>
+          <WorkerQuickStart />
+        </>
       ) : (
         <PairWorkerForm
           onPaired={() => setShowPairForm(false)}
@@ -188,8 +214,6 @@ export function ConnectPanel() {
           showCancel={pairedWorkers.length > 0}
         />
       )}
-
-      <WorkerQuickStart />
 
       {deviceId && (
         <p className="text-[9px] text-muted-foreground/70 font-mono truncate pt-1">

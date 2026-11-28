@@ -53,6 +53,7 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
   const activeSelectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const refreshWorkerInfo = useConnectStore((s) => s.refreshWorkerInfo);
   const releaseIdleConnections = useConnectStore((s) => s.releaseIdleConnections);
+  const pruneOfflineEphemeralWorkers = useConnectStore((s) => s.pruneOfflineEphemeralWorkers);
 
   const [pickedWorkerId, setPickedWorkerId] = useState<string | null>(null);
   const [tab, setTab] = useState<WorkerTab>("jobs");
@@ -65,7 +66,8 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
   // once each one is individually selected.
   useEffect(() => {
     if (!open) return;
-    for (const w of pairedWorkers) void refreshWorkerInfo(w.nodeId);
+    pruneOfflineEphemeralWorkers();
+    for (const w of useConnectStore.getState().pairedWorkers) void refreshWorkerInfo(w.nodeId);
     // Deliberately runs once per open, not on every pairedWorkers change —
     // a worker paired WHILE the window is already open gets refreshed when
     // its own card first renders (WorkerList selects it).
@@ -232,7 +234,7 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                 <p className="text-xs text-muted-foreground">
                   Pair a worker to see its jobs here.
                 </p>
-                <WorkerQuickStart className="w-full max-w-md" />
+                <WorkerQuickStart enableInvite className="w-full max-w-md" />
               </div>
             )}
           </div>

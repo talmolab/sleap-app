@@ -10,6 +10,7 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, BBOX_REMOTE_UNSUPPORTED, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
@@ -720,7 +721,9 @@ function HyperparamsFields({
         <div className="space-y-1">
           <span className="text-[10px] text-muted-foreground flex items-center gap-1">
             Scale Augmentation
-            <HelpTooltip text="Enable random scaling augmentation. Scaling is applied independently with 100% probability when enabled." />
+            <HelpTooltip
+              text={`Randomly scales training images between ${hp.scaleMin}× and ${hp.scaleMax}× (100% probability when enabled). Customize the min/max range in Full Configuration…`}
+            />
           </span>
           <label className="flex items-center gap-1.5 h-7 cursor-pointer">
             <input
@@ -730,7 +733,9 @@ function HyperparamsFields({
               disabled={disabled}
               className="accent-primary"
             />
-            <span className="text-[10px] text-muted-foreground">{hp.scaleEnabled ? "On" : "Off"}</span>
+            <span className="text-[10px] text-muted-foreground">
+              {hp.scaleEnabled ? `On (${hp.scaleMin}–${hp.scaleMax}×)` : "Off"}
+            </span>
           </label>
         </div>
       </div>
@@ -769,6 +774,7 @@ function TrainingPanelContent() {
   const pipelineModelDirs = useTrainingStore((s) => s.pipelineModelDirs);
   const pipelineExportDir = useTrainingStore((s) => s.pipelineExportDir);
   const postTrainingInference = useTrainingStore((s) => s.postTrainingInference);
+  const remoteDownload = useTrainingStore((s) => s.remoteDownload);
   // Training is over once post-training inference runs: Stop Early has
   // nothing to stop (it would just end the inference job), so only Cancel.
   const inferenceRunning = postTrainingInference?.status === "running";
@@ -1172,7 +1178,20 @@ function TrainingPanelContent() {
         includeBoxes: config.modelType === "bbox",
         version: editSeq,
       }) ?? 0) > 0;
-  const remoteUnsupported = remoteEnabled && isBboxModelType(config.modelType);
+  const selectedWorkerInfo = useConnectStore((s) =>
+    s.selectedWorkerId ? s.workerInfo[s.selectedWorkerId] : undefined,
+  );
+  const remoteVersionProblem = remoteEnabled
+    ? remoteTrainingVersionProblem({
+        modelType: config.modelType,
+        configs: config.configs,
+        workerInfo: selectedWorkerInfo,
+        labelsSource,
+        isSlp3Labels: (labels?.sourceFormat?.formatId ?? 0) >= 3,
+        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+      })
+    : null;
+  const remoteUnsupported = !!remoteVersionProblem;
   const hasValidLossWeights = config.configs.every((cf) =>
     !!cf.reuse ||
     cf.hyperparams.confmapsLossWeight > 0 &&
@@ -1460,56 +1479,81 @@ function TrainingPanelContent() {
         <Section title="Data" defaultOpen={true}>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-              Training Labels
-              <HelpTooltip text="The .slp file whose labeled frames are used to train the model. Defaults to the currently open project." />
+              {remoteEnabled ? "Training Data" : "Training Labels"}
+              <HelpTooltip
+                text={
+                  remoteEnabled
+                    ? "Choose whether to send your currently open project to the worker or train directly on copies already stored on the worker."
+                    : "The .slp file whose labeled frames are used to train the model. Defaults to the currently open project."
+                }
+              />
             </span>
             {remoteEnabled ? (
               <div className="space-y-1.5">
-                <RadioGroup
-                  value={labelsSource}
-                  onValueChange={(v) => setLabelsSource(v as "window" | "worker-file")}
-                  className="gap-1"
-                >
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <RadioGroupItem value="window" id="labels-source-window" disabled={isRunning} />
-                    This window ({projectPath ? projectTag(projectPath).name : (filename ?? "untitled.slp")})
-                  </label>
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <RadioGroupItem value="worker-file" id="labels-source-worker-file" disabled={isRunning} />
-                    A file on {pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "worker"}
-                  </label>
-                </RadioGroup>
-                {labelsSource === "worker-file" && (
-                  <div className="flex gap-1 pl-5">
-                    <Input
-                      value={remoteLabelsPath}
-                      readOnly
-                      className="h-7 text-xs font-mono flex-1"
-                      placeholder="No file selected"
-                    />
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="px-2"
-                      disabled={isRunning}
-                      onClick={() => {
-                        setFileBrowserCallback(
-                          () => (path: string) => setRemoteLabelsPath(path),
-                        );
-                        setFileBrowserOpen(true);
-                      }}
-                    >
-                      <Folder className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                )}
-                {labelsSource === "window" && (
-                  <RemoteDataSummary
-                    workerId={selectedWorkerId}
-                    labels={labels}
-                    onResult={setVisibility}
-                  />
-                )}
+                {(() => {
+                  const activeWorkerLabel =
+                    pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "worker";
+                  const openProjectLabel = projectPath
+                    ? projectTag(projectPath).name
+                    : (filename ?? "untitled.slp");
+                  return (
+                    <>
+                      <RadioGroup
+                        value={labelsSource}
+                        onValueChange={(v) => setLabelsSource(v as "window" | "worker-file")}
+                        className="gap-1"
+                      >
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <RadioGroupItem value="window" id="labels-source-window" disabled={isRunning} />
+                          <span className="min-w-0 truncate" title={`Send open project (${openProjectLabel})`}>
+                            Send open project ({openProjectLabel})
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <RadioGroupItem value="worker-file" id="labels-source-worker-file" disabled={isRunning} />
+                          Use copies on {activeWorkerLabel}
+                        </label>
+                      </RadioGroup>
+                      {labelsSource === "worker-file" && (
+                        <div className="space-y-1 pl-5">
+                          <div className="flex gap-1">
+                            <Input
+                              value={remoteLabelsPath}
+                              readOnly
+                              className="h-7 text-xs font-mono flex-1"
+                              placeholder={`Select .slp on ${activeWorkerLabel}`}
+                            />
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              className="px-2"
+                              disabled={isRunning}
+                              onClick={() => {
+                                setFileBrowserCallback(
+                                  () => (path: string) => setRemoteLabelsPath(path),
+                                );
+                                setFileBrowserOpen(true);
+                              }}
+                            >
+                              <Folder className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            Reads the .slp and its videos directly from {activeWorkerLabel} (no upload).
+                          </p>
+                        </div>
+                      )}
+                      {labelsSource === "window" && (
+                        <RemoteDataSummary
+                          workerId={selectedWorkerId}
+                          labels={labels}
+                          inferenceTarget={inferenceTarget}
+                          onResult={setVisibility}
+                        />
+                      )}
+                    </>
+                  );
+                })()}
                 <RemoteOutputFolder
                   workerId={selectedWorkerId}
                   labelsSource={labelsSource}
@@ -1821,8 +1865,8 @@ function TrainingPanelContent() {
               <p className="text-[10px] text-muted-foreground text-center mt-1">
                 {pipelineProblem
                   ? "Fix the problem under Model Type to start"
-                  : remoteUnsupported
-                  ? BBOX_REMOTE_UNSUPPORTED
+                  : remoteVersionProblem
+                  ? remoteVersionProblem
                   : !hasAllConfigs
                   ? "Upload config file(s) to begin"
                   : !hasData
@@ -1998,7 +2042,7 @@ function TrainingPanelContent() {
       </div>
 
       {/* ── Progress ──────────────────────────────────────────────── */}
-      {_isRemote && status === "running" && !watching ? (
+      {_isRemote && status === "running" && (
         <>
           <Separator />
           <div className="px-3 py-2">
@@ -2009,62 +2053,55 @@ function TrainingPanelContent() {
               startedAt={startedAt}
               models={models}
               currentModelIndex={currentModelIndex}
+              remoteDownload={remoteDownload}
               postTrainingInference={postTrainingInference}
-              onWatchLive={() => {
-                setWatching(true);
-                setViewerIndex(currentModelIndex);
-              }}
+              expanded={watching}
+              onToggleExpanded={() => setWatching((prev) => !prev)}
+              onOpenLossChart={() => setViewerIndex(currentModelIndex)}
               onOpenConnect={() => useAppStore.getState().setConnectWindowOpen(true)}
             />
           </div>
         </>
-      ) : (
-      (isRunning || isDone) && models.length > 0 && (
-        <>
-          <Separator />
-          <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
-            {/* Status header */}
-            <div className="flex items-center gap-2">
-              {isRunning && (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                  <span className="text-xs font-medium">Training...</span>
-                </>
+      )}
+      {((!_isRemote && (isRunning || isDone)) || (_isRemote && (watching || isDone))) &&
+        models.length > 0 && (
+          <>
+            {!(_isRemote && status === "running") && <Separator />}
+            <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
+              {/* Status header (for local runs or completed/stopped/errored remote runs) */}
+              {!(_isRemote && isRunning) && (
+                <div className="flex items-center gap-2">
+                  {isRunning && (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                      <span className="text-xs font-medium">Training...</span>
+                    </>
+                  )}
+                  {status === "completed" && (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-green-500" />
+                      <span className="text-xs font-medium">Complete</span>
+                    </>
+                  )}
+                  {status === "error" && (
+                    <>
+                      <XCircle className="h-4 w-4 text-destructive" />
+                      <span className="text-xs font-medium">Failed</span>
+                    </>
+                  )}
+                  {status === "stopped" && (
+                    <>
+                      <AlertCircle className="h-4 w-4 text-yellow-500" />
+                      <span className="text-xs font-medium">Stopped</span>
+                    </>
+                  )}
+                  {startedAt && (
+                    <span className="text-[10px] text-muted-foreground ml-auto">
+                      {formatDuration(isDone ? elapsed : Date.now() - startedAt)}
+                    </span>
+                  )}
+                </div>
               )}
-              {status === "completed" && (
-                <>
-                  <CheckCircle2 className="h-4 w-4 text-green-500" />
-                  <span className="text-xs font-medium">Complete</span>
-                </>
-              )}
-              {status === "error" && (
-                <>
-                  <XCircle className="h-4 w-4 text-destructive" />
-                  <span className="text-xs font-medium">Failed</span>
-                </>
-              )}
-              {status === "stopped" && (
-                <>
-                  <AlertCircle className="h-4 w-4 text-yellow-500" />
-                  <span className="text-xs font-medium">Stopped</span>
-                </>
-              )}
-              {startedAt && (
-                <span className="text-[10px] text-muted-foreground ml-auto">
-                  {formatDuration(isDone ? elapsed : Date.now() - startedAt)}
-                </span>
-              )}
-              {_isRemote && isRunning && watching && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="h-5 px-1.5 text-[10px]"
-                  onClick={() => setWatching(false)}
-                >
-                  Hide
-                </Button>
-              )}
-            </div>
 
             {/* Completion banner */}
             {status === "completed" && (
@@ -2238,7 +2275,6 @@ function TrainingPanelContent() {
             )}
           </div>
         </>
-      )
       )}
 
       <LogTerminalDialog
@@ -2286,6 +2322,7 @@ function TrainingPanelContent() {
           labels={labels}
           visibility={visibility ?? []}
           inferenceTarget={inferenceTarget}
+          workerLabel={pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "the worker"}
           onTrain={(opts) => void startRemoteWindowTraining(opts.embedFramesToPredict)}
         />
       )}

@@ -68,13 +68,42 @@ describe("HiddenVideosDialog", () => {
       />,
     );
     expect(screen.getByText(/hidden1\.mp4/)).toBeInTheDocument();
-    expect(screen.getByText(/2 frames/)).toBeInTheDocument();
+    expect(screen.getByText(/2 labeled frames/)).toBeInTheDocument();
     expect(screen.getByText(/hidden2\.mp4/)).toBeInTheDocument();
-    expect(screen.getByText(/1 frame\b/)).toBeInTheDocument();
+    expect(screen.getByText(/1 labeled frame\b/)).toBeInTheDocument();
     expect(screen.queryByText(/visible\.mp4/)).toBeNull();
   });
 
-  it("shows the coverage outcome for the visibility case", () => {
+  it("excludes already-embedded package videos from the missing-videos list", () => {
+    const pkgVid = video("labels.slp");
+    const missing = video("missing.mp4");
+    const labels = new Labels({
+      videos: [pkgVid, missing],
+      skeletons: [skeleton],
+      labeledFrames: [instanceAt(pkgVid, 0), instanceAt(missing, 0)],
+    });
+    const visibility: VideoVisibility[] = [
+      { index: 0, local: "labels.slp", worker: null, visible: false, embedded: true },
+      { index: 1, local: "missing.mp4", worker: null, visible: false, reason: "no-location" },
+    ];
+    render(
+      <HiddenVideosDialog
+        open
+        onClose={() => {}}
+        labels={labels}
+        visibility={visibility}
+        inferenceTarget="all_videos"
+        workerLabel="GPU Box"
+        onTrain={() => {}}
+      />,
+    );
+    expect(screen.queryByText("labels.slp")).toBeNull();
+    expect(screen.getByText(/missing\.mp4/)).toBeInTheDocument();
+    expect(screen.getByText(/1 already-embedded package video/)).toBeInTheDocument();
+    expect(screen.getByText("All videos")).toBeInTheDocument();
+  });
+
+  it("shows the selected inference target and coverage outcome", () => {
     const hidden = video("hidden.mp4");
     const labels = new Labels({ videos: [hidden], skeletons: [skeleton], labeledFrames: [] });
     const visibility: VideoVisibility[] = [
@@ -90,10 +119,11 @@ describe("HiddenVideosDialog", () => {
         onTrain={() => {}}
       />,
     );
-    expect(screen.getByText(/Training only — videos not visible/)).toBeInTheDocument();
+    expect(screen.getByText("Nothing (skip inference)")).toBeInTheDocument();
+    expect(screen.getByText(/Post-training inference: skipped \(set to Nothing\)/)).toBeInTheDocument();
   });
 
-  it("disables 'Also embed' unless the target is suggestions AND hidden videos have suggestions", () => {
+  it("only offers 'Also embed' when the target is suggestions, and disables it if no suggestions exist", () => {
     const hidden = video("hidden.mp4");
     const labels = new Labels({
       videos: [hidden],
@@ -115,7 +145,7 @@ describe("HiddenVideosDialog", () => {
         onTrain={() => {}}
       />,
     );
-    expect(screen.getByRole("button", { name: /Also embed/ })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Also embed/ })).toBeNull();
 
     rerender(
       <HiddenVideosDialog
@@ -150,7 +180,7 @@ describe("HiddenVideosDialog", () => {
     expect(screen.getByRole("button", { name: /Also embed/ })).toBeDisabled();
   });
 
-  it("Train trains without embedding frames to predict, and closes", () => {
+  it("Upload & Train trains without embedding frames to predict, and closes", () => {
     const hidden = video("hidden.mp4");
     const labels = new Labels({ videos: [hidden], skeletons: [skeleton], labeledFrames: [] });
     const visibility: VideoVisibility[] = [
@@ -168,7 +198,7 @@ describe("HiddenVideosDialog", () => {
         onTrain={onTrain}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Train" }));
+    fireEvent.click(screen.getByRole("button", { name: "Upload & Train" }));
     expect(calls).toEqual([{ embedFramesToPredict: false }]);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -224,7 +254,7 @@ describe("HiddenVideosDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("Locate on worker closes without training", () => {
+  it("Locate videos link closes without training", () => {
     const hidden = video("hidden.mp4");
     const labels = new Labels({ videos: [hidden], skeletons: [skeleton], labeledFrames: [] });
     const visibility: VideoVisibility[] = [
@@ -242,7 +272,7 @@ describe("HiddenVideosDialog", () => {
         onTrain={onTrain}
       />,
     );
-    fireEvent.click(screen.getByText(/Locate on worker/));
+    fireEvent.click(screen.getByText(/Locate videos on/));
     expect(calls).toHaveLength(0);
     expect(onClose).toHaveBeenCalledTimes(1);
   });

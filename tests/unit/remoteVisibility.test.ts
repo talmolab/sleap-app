@@ -183,6 +183,24 @@ describe("checkVideoVisibility", () => {
     const result = await checkVideoVisibility([], { rules: [], mounts: MOUNTS, stat: statAlways(true) });
     expect(result).toEqual([]);
   });
+
+  it("marks embedded package videos without calling stat and treats them as covered", async () => {
+    const statCalls: string[] = [];
+    const result = await checkVideoVisibility(["labels.slp", "labels.slp", "/mnt/data/ext.mp4"], {
+      rules: [],
+      mounts: MOUNTS,
+      embeddedIndices: new Set([0, 1]),
+      stat: async (p) => {
+        statCalls.push(p);
+        return true;
+      },
+    });
+    expect(statCalls).toEqual(["/mnt/data/ext.mp4"]);
+    expect(result[0]).toEqual({ index: 0, local: "labels.slp", worker: null, visible: false, embedded: true });
+    expect(result[1]).toEqual({ index: 1, local: "labels.slp", worker: null, visible: false, embedded: true });
+    expect(result[2]).toEqual({ index: 2, local: "/mnt/data/ext.mp4", worker: "/mnt/data/ext.mp4", visible: true });
+    expect(classifyVisibility(result)).toBe("all");
+  });
 });
 
 describe("classifyVisibility", () => {
