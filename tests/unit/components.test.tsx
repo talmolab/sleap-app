@@ -397,14 +397,27 @@ describe("Component rendering", () => {
       expect(useAppStore.getState().newProjectDialogOpen).toBe(true);
     });
 
-    it("shows a drag-and-drop hint", async () => {
+    it("shows a drag-and-drop hint for projects and videos", async () => {
       const { WelcomeScreen } = await import(
         "@/components/layout/WelcomeScreen"
       );
       render(<WelcomeScreen />);
       expect(
-        screen.getByText(/drag .* drop a .slp file/i)
+        screen.getByText(/drag .* drop a \.slp project or video/i)
       ).toBeInTheDocument();
+    });
+
+    it("renders the responsive DOM logo and hides Environment button on web", async () => {
+      const { WelcomeScreen } = await import(
+        "@/components/layout/WelcomeScreen"
+      );
+      render(<WelcomeScreen />);
+      const logo = screen.getByTestId("welcome-logo");
+      expect(logo.tagName).toBe("IMG");
+      expect(logo.getAttribute("src")).toContain("icon.png");
+      expect(
+        screen.queryByRole("button", { name: /Environment/i })
+      ).not.toBeInTheDocument();
     });
   });
 

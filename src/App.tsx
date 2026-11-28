@@ -431,7 +431,7 @@ export default function App() {
       const fn = await getCurrentWebview().onDragDropEvent(async (event) => {
         const p = event.payload;
         if (p.type === "enter" || p.type === "over") {
-          if (useAppStore.getState().projectLoaded) setDrag(true);
+          setDrag(true);
           return;
         }
         if (p.type === "leave") {
