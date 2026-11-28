@@ -51,6 +51,28 @@ fn is_sleap_deep_link(arg: &str) -> bool {
     arg.len() >= 8 && arg[..8].eq_ignore_ascii_case("sleap://")
 }
 
+/// Grant runtime `tauri-plugin-fs` scope to a project file explicitly opened via
+/// OS file association (macOS Finder `RunEvent::Opened`), CLI argument, or
+/// Windows/Linux single-instance forwarding. Also scopes the file's immediate
+/// parent directory when it is a non-root project folder so sibling videos and
+/// `models/`/`predictions/` remain accessible without a blanket `**` fs scope.
+/// Any `deny` rules in `capabilities/default.json` still take precedence.
+fn allow_opened_file_in_fs_scope<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: &str) {
+    use tauri_plugin_fs::FsExt;
+    let p = PathBuf::from(path);
+    let Some(scope) = app.try_fs_scope() else {
+        return;
+    };
+    let _ = scope.allow_file(&p);
+    if let Some(parent) = p.parent() {
+        let is_root_or_home = parent.parent().is_none()
+            || dirs::home_dir().is_some_and(|home| parent == home);
+        if !is_root_or_home {
+            let _ = scope.allow_directory(parent, true);
+        }
+    }
+}
+
 /// Read a file's raw bytes natively (`std::fs::read`), bypassing the fs plugin's
 /// per-call path scope-validation. On SMB/network mounts that validation adds
 /// multi-second cold-read latency (measured ~4 s/frame vs ~32 ms native), which
@@ -833,7 +855,47 @@ fn localhost_capability(port: u16) -> String {
     "fs:allow-exists",
     "fs:allow-stat",
     "fs:allow-rename",
-    {{ "identifier": "fs:scope", "allow": [{{ "path": "**" }}, {{ "path": "$HOME/.sleap-connect/**" }}, {{ "path": "$HOME/.sleap-rtc/**" }}] }},
+    {{
+      "identifier": "fs:scope",
+      "allow": [
+        {{ "path": "$APPLOCALDATA/**" }},
+        {{ "path": "$APPCACHE/**" }},
+        {{ "path": "$APPDATA/**" }},
+        {{ "path": "$APPCONFIG/**" }},
+        {{ "path": "$APPLOG/**" }},
+        {{ "path": "$TEMP/**" }},
+        {{ "path": "$HOME/.sleap-connect/**" }},
+        {{ "path": "$HOME/.sleap-rtc/**" }},
+        {{ "path": "$DESKTOP/**" }},
+        {{ "path": "$DOCUMENT/**" }},
+        {{ "path": "$DOWNLOAD/**" }},
+        {{ "path": "$VIDEO/**" }},
+        {{ "path": "$PICTURE/**" }},
+        {{ "path": "/Volumes/**" }},
+        {{ "path": "/mnt/**" }},
+        {{ "path": "/media/**" }}
+      ],
+      "deny": [
+        {{ "path": "$HOME/.sleap-app/**" }},
+        {{ "path": "$HOME/.ssh/**" }},
+        {{ "path": "$HOME/.aws/**" }},
+        {{ "path": "$HOME/.gnupg/**" }},
+        {{ "path": "$HOME/.kube/**" }},
+        {{ "path": "$HOME/.config/gh/**" }},
+        {{ "path": "$HOME/.config/gcloud/**" }},
+        {{ "path": "$HOME/.docker/**" }},
+        {{ "path": "$HOME/.netrc" }},
+        {{ "path": "$HOME/.npmrc" }},
+        {{ "path": "$HOME/.pypirc" }},
+        {{ "path": "$HOME/.git-credentials" }},
+        {{ "path": "$HOME/.bash_history" }},
+        {{ "path": "$HOME/.zsh_history" }},
+        {{ "path": "/etc/**" }},
+        {{ "path": "/private/etc/**" }},
+        {{ "path": "/proc/**" }},
+        {{ "path": "/sys/**" }}
+      ]
+    }},
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",
@@ -974,6 +1036,7 @@ pub fn run() {
           path
         };
         let normalized = normalize_path(abs).to_string_lossy().into_owned();
+        allow_opened_file_in_fs_scope(app, &normalized);
         *app.state::<InitialFile>().0.lock().unwrap() = Some(normalized);
         let _ = app.emit("open-file", ());
         return;
@@ -986,6 +1049,7 @@ pub fn run() {
     }));
   }
 
+  let initial_file_for_scope = file_arg.clone();
   builder = builder
     .manage(InitialFile(Mutex::new(file_arg)))
     .manage(InitialUrl(Mutex::new(url_arg)))
@@ -1111,6 +1175,10 @@ pub fn run() {
       app.set_menu(menu)?;
     }
 
+    if let Some(ref initial_path) = initial_file_for_scope {
+      allow_opened_file_in_fs_scope(app.handle(), initial_path);
+    }
+
     // Build the main window here (removed from tauri.conf.json) so its URL can be
     // http://localhost:PORT in release. Dev / flag-off use WebviewUrl::App, which
     // resolves to the Vite devUrl (debug) or the tauri:// scheme (release).
@@ -1201,6 +1269,7 @@ pub fn run() {
           .map(|p| p.to_string_lossy().into_owned())
         {
           println!("[sleap-label] opened file: {path}");
+          allow_opened_file_in_fs_scope(_app_handle, &path);
           *_app_handle.state::<InitialFile>().0.lock().unwrap() = Some(path);
           let _ = _app_handle.emit("open-file", ());
         }
@@ -1352,5 +1421,41 @@ mod tests {
         assert_eq!(canonical_key(u), u);
         let local = "http://127.0.0.1:8787/abc123/labels.slp";
         assert_eq!(canonical_key(local), local);
+    }
+
+    #[test]
+    fn localhost_capability_narrows_fs_scope_and_denies_secrets() {
+        let raw = localhost_capability(1430);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).expect("localhost_capability must be valid JSON");
+        let perms = parsed["permissions"]
+            .as_array()
+            .expect("permissions must be an array");
+        let fs_scope = perms
+            .iter()
+            .find(|p| p.get("identifier").and_then(|i| i.as_str()) == Some("fs:scope"))
+            .expect("fs:scope permission must be present");
+
+        let allow_paths: Vec<&str> = fs_scope["allow"]
+            .as_array()
+            .expect("allow array")
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        assert!(
+            !allow_paths.contains(&"**"),
+            "fs:scope must not grant blanket ** wildcard access"
+        );
+
+        let deny_paths: Vec<&str> = fs_scope["deny"]
+            .as_array()
+            .expect("deny array")
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        assert!(deny_paths.contains(&"$HOME/.sleap-app/**"));
+        assert!(deny_paths.contains(&"$HOME/.ssh/**"));
+        assert!(deny_paths.contains(&"$HOME/.aws/**"));
+        assert!(deny_paths.contains(&"/etc/**"));
     }
 }

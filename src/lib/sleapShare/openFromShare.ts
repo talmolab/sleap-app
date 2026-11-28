@@ -6,7 +6,12 @@
 
 import type { Labels, Video } from "@talmolab/sleap-io.js";
 import { assignVideoBackendFromUrl } from "@/lib/resolveVideos";
-import { detectSleapShareUrl } from "./config";
+import { isSafeRemoteUrl } from "@/lib/urlOpen";
+import {
+  detectSleapShareUrl,
+  isAuthForwardingAllowed,
+  isLoopbackHost,
+} from "./config";
 
 export interface ShareDatasetMember {
   memberIndex: number;
@@ -161,6 +166,27 @@ export function matchCompanionVideoMember(
 }
 
 /**
+ * Decide which headers may safely be forwarded to a resolved companion-video URL.
+ * `Authorization` is forwarded ONLY when `memberUrl` is on the same origin as
+ * `slpUrl` or its paired HTTPS `data.<host>` subdomain; otherwise it is stripped.
+ */
+export function resolveCompanionMemberHeaders(
+  slpUrl: string,
+  memberUrl: string,
+  headers?: Record<string, string>
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  if (isAuthForwardingAllowed(slpUrl, memberUrl)) return headers;
+  const filtered: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() !== "authorization") {
+      filtered[k] = v;
+    }
+  }
+  return Object.keys(filtered).length > 0 ? filtered : undefined;
+}
+
+/**
  * For a multi-file SLEAP Share dataset whose `.slp` references external video(s),
  * attach streaming HTTP Range backends from any companion video members hosted
  * under the same shortcode.
@@ -186,6 +212,13 @@ export async function resolveShareCompanionVideos(
   );
   if (videoMembers.length === 0) return 0;
 
+  let allowLocalhost = false;
+  try {
+    allowLocalhost = isLoopbackHost(new URL(slpUrl).hostname);
+  } catch {
+    allowLocalhost = false;
+  }
+
   let resolvedCount = 0;
   for (const video of deadVideos) {
     const matched = matchCompanionVideoMember(
@@ -195,10 +228,17 @@ export async function resolveShareCompanionVideos(
       slpUrl
     );
     if (!matched) continue;
-    const memberUrl = new URL(matched.url, slpUrl).href;
+    let memberUrl: string;
+    try {
+      memberUrl = new URL(matched.url, slpUrl).href;
+    } catch {
+      continue;
+    }
+    if (!isSafeRemoteUrl(memberUrl, { allowLocalhost })) continue;
+    const memberHeaders = resolveCompanionMemberHeaders(slpUrl, memberUrl, headers);
     const ok = await assignVideoBackendFromUrl(video, memberUrl, {
       silent: true,
-      headers,
+      ...(memberHeaders ? { headers: memberHeaders } : {}),
     });
     if (ok) resolvedCount++;
   }

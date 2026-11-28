@@ -4,17 +4,8 @@
  */
 
 import { useAppStore } from "@/stores/appStore";
-import { isTauri } from "@/lib/platform";
 import { sleapCmd } from "@/lib/sleapPlugin";
-
-export async function openExternal(url: string) {
-  if (isTauri) {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } else {
-    window.open(url, "_blank");
-  }
-}
+export { openExternal, isSafeExternalUrl } from "@/lib/openExternal";
 
 /** Nudge the manual UI scale (View › Text Size). */
 export function adjustUiScale(delta: number) {

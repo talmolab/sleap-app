@@ -116,12 +116,8 @@ interface PipelineRecommendation {
 const BOTTOM_UP_TYPES: ModelType[] = ["bottom_up", "bottom_up_id"];
 
 async function openExternal(url: string) {
-  if (isTauri) {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } else {
-    window.open(url, "_blank");
-  }
+  const { openExternal: openValidated } = await import("@/lib/openExternal");
+  await openValidated(url);
 }
 
 function isSkeletonConnected(

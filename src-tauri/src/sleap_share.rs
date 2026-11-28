@@ -9,12 +9,15 @@
 //!    chunks keeps memory usage constant for multi-GB `.pkg.slp` and companion videos,
 //!    with real upload progress and instant cancellation.
 //!
-//! SECURITY: `validate_upload_url` restricts destinations to `https://*.r2.cloudflarestorage.com`
-//! (plus loopback in debug builds for local testing) and disables HTTP redirects so a
-//! compromised response cannot redirect upload bytes to an arbitrary host.
+//! SECURITY: `validate_upload_url` pins destinations to Talmo Lab's exact Cloudflare R2
+//! account hostname (`6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com`, plus
+//! single-label bucket subdomains under that account, and loopback only in debug builds),
+//! `validate_upload_file_path` canonicalizes and blocks sensitive system/credential paths
+//! and non-regular files, and HTTP redirects are disabled so a compromised response
+//! cannot redirect upload bytes to an arbitrary host.
 
 use std::collections::HashMap;
-use std::io::SeekFrom;
+use std::io::{SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -27,6 +30,8 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 const UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(80);
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60); // 1 hour per PUT / part
+/// Talmo Lab's pinned Cloudflare R2 account endpoint hostname.
+const TALMO_R2_ACCOUNT_HOST: &str = "6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com";
 
 static UPLOAD_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 
@@ -91,20 +96,57 @@ fn load_credentials_from(path: &Path) -> Result<Option<String>, String> {
 
 fn save_credentials_to(path: &Path, json: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
+        let mut dir_builder = std::fs::DirBuilder::new();
+        dir_builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            dir_builder.mode(0o700);
+        }
+        dir_builder
+            .create(parent)
             .map_err(|e| format!("Failed to create credentials directory: {e}"))?;
     }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json.as_bytes())
-        .map_err(|e| format!("Failed to write SLEAP Share credentials: {e}"))?;
+
+    // Create a fresh unique temp file atomically with 0600 permissions before
+    // writing any token bytes (eliminating both the 0644-before-chmod TOCTOU
+    // race and predictable-temp-filename symlink attacks).
+    let mut rand_bytes = [0u8; 8];
+    getrandom::getrandom(&mut rand_bytes)
+        .map_err(|e| format!("Failed to generate credential temp filename entropy: {e}"))?;
+    let hex: String = rand_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let stem = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("sleap-share.json");
+    let tmp = path.with_file_name(format!(".{stem}.{hex}.tmp"));
+
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("Failed to chmod SLEAP Share credentials: {e}"))?;
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
-    std::fs::rename(&tmp, path)
-        .map_err(|e| format!("Failed to persist SLEAP Share credentials: {e}"))?;
+
+    let mut file = opts
+        .open(&tmp)
+        .map_err(|e| format!("Failed to create SLEAP Share credentials temp file: {e}"))?;
+
+    if let Err(e) = file
+        .write_all(json.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Failed to write SLEAP Share credentials: {e}"));
+    }
+    drop(file);
+
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Failed to persist SLEAP Share credentials: {e}"));
+    }
     Ok(())
 }
 
@@ -181,9 +223,21 @@ pub fn sleap_share_temp_path<R: Runtime>(
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// Validate a presigned PUT destination URL (SSRF guard).
-/// Release builds allow only `https://*.r2.cloudflarestorage.com`; debug/test
-/// builds also allow loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
+fn is_valid_r2_bucket_label(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 63
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Validate a presigned PUT destination URL (SSRF / exfiltration guard).
+/// Release builds allow ONLY Talmo Lab's pinned Cloudflare R2 account hostname
+/// (`https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com` or
+/// `https://<bucket>.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com`).
+/// Debug/test builds also allow loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
 pub(crate) fn validate_upload_url(raw: &str, allow_loopback: bool) -> Result<url::Url, String> {
     let parsed = url::Url::parse(raw).map_err(|e| format!("Invalid upload URL: {e}"))?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -194,10 +248,14 @@ pub(crate) fn validate_upload_url(raw: &str, allow_loopback: bool) -> Result<url
         .ok_or_else(|| "Upload URL is missing a host".to_string())?
         .to_ascii_lowercase();
 
-    let is_r2 = parsed.scheme() == "https"
-        && host.ends_with(".r2.cloudflarestorage.com")
-        && host.len() > ".r2.cloudflarestorage.com".len();
-    if is_r2 {
+    let pinned_suffix = format!(".{TALMO_R2_ACCOUNT_HOST}");
+    let is_pinned_r2 = parsed.scheme() == "https"
+        && parsed.port().is_none()
+        && (host == TALMO_R2_ACCOUNT_HOST
+            || host
+                .strip_suffix(&pinned_suffix)
+                .is_some_and(is_valid_r2_bucket_label));
+    if is_pinned_r2 {
         return Ok(parsed);
     }
 
@@ -208,6 +266,117 @@ pub(crate) fn validate_upload_url(raw: &str, allow_loopback: bool) -> Result<url
     }
 
     Err(format!("Refusing upload to disallowed host: {host}"))
+}
+
+/// Canonicalize and validate an upload source path so symlinks, directories,
+/// special devices, and sensitive system or credential files can never be
+/// streamed to storage.
+pub(crate) fn validate_upload_file_path(file_path: &Path) -> Result<PathBuf, String> {
+    validate_upload_file_path_with_home(file_path, dirs::home_dir().as_deref())
+}
+
+pub(crate) fn validate_upload_file_path_with_home(
+    file_path: &Path,
+    home_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let canonical = std::fs::canonicalize(file_path)
+        .map_err(|e| format!("Failed to resolve upload file path: {e}"))?;
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("Failed to stat upload file: {e}"))?;
+    if !meta.is_file() {
+        return Err("Refusing to upload non-regular file".to_string());
+    }
+
+    // Block sensitive OS system locations (including macOS `/private/etc` canonical paths).
+    #[cfg(unix)]
+    {
+        const BLOCKED_SYSTEM_PREFIXES: &[&str] = &[
+            "/etc",
+            "/private/etc",
+            "/proc",
+            "/sys",
+            "/dev",
+            "/boot",
+            "/root",
+            "/var/db",
+            "/private/var/db",
+            "/System",
+            "/Library/Keychains",
+        ];
+        for prefix in BLOCKED_SYSTEM_PREFIXES {
+            if canonical.starts_with(prefix) {
+                return Err(format!(
+                    "Refusing to upload file from sensitive system path: {prefix}"
+                ));
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let lower = canonical.to_string_lossy().to_ascii_lowercase();
+        for needle in [
+            "\\windows\\system32\\",
+            "\\windows\\syswow64\\",
+            "\\windows\\ntds\\",
+        ] {
+            if lower.contains(needle) {
+                return Err("Refusing to upload file from sensitive system path".to_string());
+            }
+        }
+    }
+
+    // Block sensitive credential/secret directories and dotfiles inside the user's home dir.
+    if let Some(home) = home_dir {
+        let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+        if let Ok(rel) = canonical.strip_prefix(&canonical_home) {
+            const BLOCKED_HOME_DIRS: &[&str] = &[
+                ".sleap-app",
+                ".ssh",
+                ".aws",
+                ".gnupg",
+                ".kube",
+                ".docker",
+                ".config/gh",
+                ".config/gcloud",
+                ".config/aws",
+                ".config/git",
+                "Library/Keychains",
+                "Library/Cookies",
+                "Library/Application Support/Google/Chrome",
+                "Library/Application Support/Firefox",
+            ];
+            for blocked_dir in BLOCKED_HOME_DIRS {
+                if rel.starts_with(blocked_dir) {
+                    return Err(format!(
+                        "Refusing to upload file from sensitive directory: ~/{blocked_dir}"
+                    ));
+                }
+            }
+
+            const BLOCKED_HOME_FILES: &[&str] = &[
+                ".netrc",
+                ".npmrc",
+                ".pypirc",
+                ".git-credentials",
+                ".bash_history",
+                ".zsh_history",
+                ".sh_history",
+                ".pgpass",
+                ".my.cnf",
+                ".env",
+            ];
+            if let Some(rel_str) = rel.to_str() {
+                if BLOCKED_HOME_FILES.contains(&rel_str) {
+                    return Err(format!(
+                        "Refusing to upload sensitive credential file: ~/{rel_str}"
+                    ));
+                }
+            }
+        }
+    }
+
+    Ok(canonical)
 }
 
 async fn upload_file_impl<F>(
@@ -224,14 +393,18 @@ where
     F: FnMut(u64, u64) + Send + 'static,
 {
     let url = validate_upload_url(presigned_url, allow_loopback)?;
+    let canonical_path = validate_upload_file_path(file_path)?;
 
-    let mut file = tokio::fs::File::open(file_path)
+    let mut file = tokio::fs::File::open(&canonical_path)
         .await
         .map_err(|e| format!("Failed to open file for upload: {e}"))?;
     let meta = file
         .metadata()
         .await
         .map_err(|e| format!("Failed to stat file for upload: {e}"))?;
+    if !meta.is_file() {
+        return Err("Refusing to upload non-regular file".to_string());
+    }
     let file_len = meta.len();
 
     let start = offset.unwrap_or(0);
@@ -419,22 +592,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validate_upload_url_enforces_r2_allowlist() {
+    fn validate_upload_url_enforces_pinned_r2_account() {
+        // Path-style and virtual-hosted-style URLs under Talmo Lab's pinned R2 account
         assert!(validate_upload_url(
-            "https://sleap-share-prod.abc123.r2.cloudflarestorage.com/abc123/labels.slp?X-Amz-Signature=1",
+            "https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/sleap-share-prod/abc123/labels.slp?X-Amz-Signature=1",
+            false
+        )
+        .is_ok());
+        assert!(validate_upload_url(
+            "https://sleap-share-prod.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/abc123/labels.slp?X-Amz-Signature=1",
+            false
+        )
+        .is_ok());
+        assert!(validate_upload_url(
+            "https://sleap-share-staging.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/abc123/labels.slp",
             false
         )
         .is_ok());
 
-        // Reject non-R2 hosts, HTTP R2, credentials, bare suffix, and loopback in release
+        // Reject other R2 accounts (wildcard bypass), multi-level subdomains, non-443 ports,
+        // HTTP, embedded credentials, bare suffix, and loopback in release builds
         for bad in [
-            "http://sleap-share-prod.abc123.r2.cloudflarestorage.com/key",
+            "https://sleap-share-prod.abc123.r2.cloudflarestorage.com/abc123/labels.slp",
+            "https://attacker-account.r2.cloudflarestorage.com/bucket/key",
+            "https://attacker.otheracct.r2.cloudflarestorage.com/key",
+            "https://a.b.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/key",
+            "https://-bad.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/key",
+            "https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com:8443/key",
+            "http://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/key",
+            "http://sleap-share-prod.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/key",
             "https://r2.cloudflarestorage.com/key",
             "https://.r2.cloudflarestorage.com/key",
             "https://evil.example/key",
-            "https://r2.cloudflarestorage.com.evil.example/key",
-            "https://user:pass@bucket.r2.cloudflarestorage.com/key",
+            "https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com.evil.example/key",
+            "https://user:pass@6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/key",
             "http://127.0.0.1:8787/upload",
+            "http://localhost:8787/upload",
             "file:///etc/passwd",
         ] {
             assert!(
@@ -443,15 +636,72 @@ mod tests {
             );
         }
 
-        // Debug mode allows loopback for local testing
+        // Debug mode allows loopback for local testing, still rejects arbitrary external/other-account R2 hosts
         assert!(validate_upload_url("http://127.0.0.1:8787/upload", true).is_ok());
         assert!(validate_upload_url("http://localhost:8787/upload", true).is_ok());
         assert!(validate_upload_url("https://evil.example/upload", true).is_err());
+        assert!(validate_upload_url(
+            "https://attacker.otheracct.r2.cloudflarestorage.com/key",
+            true
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn validate_upload_file_path_allows_lab_files_and_blocks_sensitive_paths() {
+        let root = std::env::temp_dir().join(format!("sleap_share_path_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let fake_home = root.join("home");
+        let lab_dir = fake_home.join("experiments");
+        let ssh_dir = fake_home.join(".ssh");
+        let app_dir = fake_home.join(".sleap-app");
+        std::fs::create_dir_all(&lab_dir).unwrap();
+        std::fs::create_dir_all(&ssh_dir).unwrap();
+        std::fs::create_dir_all(&app_dir).unwrap();
+
+        let lab_file = lab_dir.join("trial.pkg.slp");
+        std::fs::write(&lab_file, b"HDF5").unwrap();
+        let ssh_key = ssh_dir.join("id_ed25519");
+        std::fs::write(&ssh_key, b"PRIVATE KEY").unwrap();
+        let creds_file = app_dir.join("sleap-share.json");
+        std::fs::write(&creds_file, b"{\"token\":\"secret\"}").unwrap();
+        let netrc_file = fake_home.join(".netrc");
+        std::fs::write(&netrc_file, b"machine github.com").unwrap();
+
+        // Legitimate lab file passes
+        assert!(validate_upload_file_path_with_home(&lab_file, Some(&fake_home)).is_ok());
+
+        // Directory (non-regular file) is rejected
+        assert!(validate_upload_file_path_with_home(&lab_dir, Some(&fake_home)).is_err());
+
+        // Sensitive credential paths are rejected
+        assert!(validate_upload_file_path_with_home(&ssh_key, Some(&fake_home)).is_err());
+        assert!(validate_upload_file_path_with_home(&creds_file, Some(&fake_home)).is_err());
+        assert!(validate_upload_file_path_with_home(&netrc_file, Some(&fake_home)).is_err());
+
+        // Symlink inside lab dir pointing to sensitive credential file is caught via canonicalize
+        #[cfg(unix)]
+        {
+            let link_path = lab_dir.join("innocent.slp");
+            std::os::unix::fs::symlink(&ssh_key, &link_path).unwrap();
+            assert!(validate_upload_file_path_with_home(&link_path, Some(&fake_home)).is_err());
+
+            // Sensitive OS paths are rejected
+            if Path::new("/etc/hosts").exists() {
+                assert!(validate_upload_file_path_with_home(Path::new("/etc/hosts"), Some(&fake_home)).is_err());
+            }
+            if Path::new("/dev/null").exists() {
+                assert!(validate_upload_file_path_with_home(Path::new("/dev/null"), Some(&fake_home)).is_err());
+            }
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn credentials_round_trip_and_clear() {
         let dir = std::env::temp_dir().join(format!("sleap_share_creds_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("sleap-share.json");
         let _ = clear_credentials_at(&path);
 
@@ -467,7 +717,16 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600);
+            let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
         }
+
+        // No leftover temp files after atomic rename
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(entries.len(), 1);
 
         clear_credentials_at(&path).unwrap();
         assert_eq!(load_credentials_from(&path).unwrap(), None);

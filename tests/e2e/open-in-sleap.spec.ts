@@ -238,6 +238,12 @@ test("opens a remote .slp via ?open= and strips the token param", async ({
   // App shell ready.
   await page.waitForSelector("text=SLEAP", { timeout: 15000 });
 
+  // Non-slp.sh ?open= URLs prompt the user for confirmation before fetching.
+  await expect(
+    page.getByRole("heading", { name: "Open external remote URL?" }),
+  ).toBeVisible({ timeout: 15000 });
+  await page.getByRole("button", { name: "Open URL" }).click();
+
   // Remote streaming load succeeded: loadProjectFromUrl fires
   // toast.success(`Loaded ${basename}`). Match the basename explicitly — a bare
   // `text=Loaded` also matches the welcome screen's "No project loaded"

@@ -71,6 +71,7 @@ vi.mock("@talmolab/sleap-io.js", () => ({
 
 import { loadProjectFromUrl } from "@/lib/loadProject";
 import { useAppStore } from "@/stores/appStore";
+import { useConfirmStore } from "@/stores/confirmStore";
 import { useSlpFormatStore } from "@/stores/slpFormatStore";
 import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { toast } from "@/lib/notify";
@@ -328,6 +329,172 @@ describe("loadProjectFromUrl", () => {
       expect(useSleapShareStore.getState().activeRemoteUrl).toBe(
         "https://slp.sh/abc123/labels.slp"
       );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("blocks SSRF private/loopback/metadata URLs without issuing any fetch", async () => {
+    for (const badUrl of [
+      "http://169.254.169.254/latest/meta-data/",
+      "http://127.0.0.1:8787/secret.slp",
+      "http://10.0.0.1/internal.slp",
+      "http://192.168.1.1/lan.slp",
+      "http://[::1]:8787/secret.slp",
+    ]) {
+      const ok = await loadProjectFromUrl(badUrl, { allowLocalhost: false });
+      expect(ok).toBe(false);
+    }
+    expect(readSlpStreamingMock).not.toHaveBeenCalled();
+    expect(loadSlpMock).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalled();
+  });
+
+  it("prompts for confirmation on external non-slp.sh URLs when confirmExternalOrigin is true", async () => {
+    const waitForPrompt = async () => {
+      for (let i = 0; i < 20 && !useConfirmStore.getState().request; i++) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
+
+    // Cancel path: must NOT stream
+    const cancelPromise = loadProjectFromUrl("https://untrusted.example/demo.slp", {
+      confirmExternalOrigin: true,
+      allowLocalhost: false,
+    });
+    await waitForPrompt();
+    expect(useConfirmStore.getState().request?.title).toContain("Open external remote URL");
+    useConfirmStore.getState().respond(false);
+    expect(await cancelPromise).toBe(false);
+    expect(readSlpStreamingMock).not.toHaveBeenCalled();
+
+    // Approve path: proceeds to stream
+    const approvePromise = loadProjectFromUrl("https://untrusted.example/demo.slp", {
+      confirmExternalOrigin: true,
+      allowLocalhost: false,
+    });
+    await waitForPrompt();
+    expect(useConfirmStore.getState().request).not.toBeNull();
+    useConfirmStore.getState().respond(true);
+    expect(await approvePromise).toBe(true);
+    expect(readSlpStreamingMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never leaks prod slp.sh credentials to staging/http and strips Authorization on cross-origin companions", async () => {
+    const origFetch = globalThis.fetch;
+    const seenRequests: Array<{ url: string; auth: string | null }> = [];
+    const mockVideo = {
+      filename: "/local/dir/trial_cam1.mp4",
+      hasEmbeddedImages: false,
+      backend: null,
+      shape: [200, 480, 640, 3],
+    };
+
+    useSleapShareStore.setState({
+      credentials: {
+        token: "slpsh_live_prod_secret",
+        username: "talmo",
+        baseUrl: "https://slp.sh",
+      },
+      authChecked: true,
+    });
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const reqUrl = typeof input === "string" ? input : input.toString();
+      const auth = new Headers(init?.headers).get("Authorization");
+      seenRequests.push({ url: reqUrl, auth });
+      if (reqUrl.endsWith("/api/datasets/abc123/members")) {
+        return new Response(
+          JSON.stringify({
+            shortcode: "abc123",
+            memberCount: 2,
+            kind: "multifile",
+            members: [
+              {
+                memberIndex: 0,
+                role: "labels",
+                filename: "labels.slp",
+                contentType: "application/octet-stream",
+                objectKey: "abc123/labels.slp",
+                fileSize: 1024,
+                isPrimary: true,
+                url: "https://data.slp.sh/abc123/labels.slp",
+              },
+              {
+                memberIndex: 1,
+                role: "video",
+                filename: "trial_cam1.mp4",
+                contentType: "video/mp4",
+                objectKey: "abc123/trial_cam1.mp4",
+                fileSize: 4096,
+                isPrimary: false,
+                url: "https://evil.example/trial_cam1.mp4",
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (reqUrl.endsWith("/api/metadata/abc123")) {
+        return new Response("not found", { status: 404 });
+      }
+      if (reqUrl.includes("/abc123/labels.slp") && init?.method === "HEAD") {
+        return new Response(null, { status: 200, headers: { "Content-Length": "1024" } });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      // 1. Opening staging URL while signed into prod must NOT send prod token
+      await loadProjectFromUrl("https://staging.slp.sh/abc123/labels.slp", {
+        allowLocalhost: false,
+      });
+      expect(seenRequests.every((r) => r.auth === null)).toBe(true);
+
+      // 2. Opening http://slp.sh URL must NOT send prod token
+      seenRequests.length = 0;
+      await loadProjectFromUrl("http://slp.sh/abc123/labels.slp", {
+        allowLocalhost: false,
+      });
+      expect(seenRequests.every((r) => r.auth === null)).toBe(true);
+
+      // 3. Opening https://data.slp.sh URL while signed into https://slp.sh DOES authenticate
+      //    to data.slp.sh & slp.sh API, AND strips Authorization before calling cross-origin companion!
+      seenRequests.length = 0;
+      readSlpStreamingMock.mockImplementationOnce(async () => ({
+        videos: [mockVideo],
+        skeletons: [],
+        labeledFrames: [],
+        find: () => [],
+      }));
+      (assignVideoBackendFromUrl as unknown as { mockClear: () => void }).mockClear();
+
+      const ok = await loadProjectFromUrl("https://data.slp.sh/abc123/labels.slp", {
+        allowLocalhost: false,
+      });
+      expect(ok).toBe(true);
+      expect(
+        seenRequests.some(
+          (r) =>
+            r.url === "https://data.slp.sh/abc123/labels.slp" &&
+            r.auth === "Bearer slpsh_live_prod_secret"
+        )
+      ).toBe(true);
+      expect(
+        seenRequests.some(
+          (r) =>
+            r.url === "https://slp.sh/api/datasets/abc123/members" &&
+            r.auth === "Bearer slpsh_live_prod_secret"
+        )
+      ).toBe(true);
+
+      // Cross-origin companion video MUST NOT receive Authorization header
+      expect(assignVideoBackendFromUrl).toHaveBeenCalledTimes(1);
+      const [, companionUrl, companionOpts] = (
+        assignVideoBackendFromUrl as unknown as { mock: { calls: unknown[][] } }
+      ).mock.calls[0] as [unknown, string, { headers?: Record<string, string> }];
+      expect(companionUrl).toBe("https://evil.example/trial_cam1.mp4");
+      expect(companionOpts.headers).toBeUndefined();
     } finally {
       globalThis.fetch = origFetch;
     }
