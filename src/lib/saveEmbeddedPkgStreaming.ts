@@ -97,6 +97,10 @@ export interface SaveEmbeddedPkgStreamingOptions {
   /** How to handle unlabeled points when writing the 2.x layout (`"absent"` or
    * `"error"`). Ignored unless `slpVersion === "v2"`. */
   unlabeledAs?: UnlabeledAs;
+  /** Optional read-only `RangeSource` for copying already-embedded images when
+   * no local on-disk `sourcePath` exists (e.g. a remote `.pkg.slp` opened from
+   * SLEAP Share over HTTP Range requests). Ignored when `sourcePath` is set. */
+  sourceRangeSource?: { source: RangeSource; filename: string };
 }
 
 /** Fresh, collision-resistant random suffix for a temp file name. */
@@ -184,7 +188,10 @@ async function appendEmbeddedVideosToTemp(
   tempPath: string,
   sourcePath: string | null,
   labels: Labels,
-  options: Pick<SaveEmbeddedPkgStreamingOptions, "onProgress" | "frameReader"> = {}
+  options: Pick<
+    SaveEmbeddedPkgStreamingOptions,
+    "onProgress" | "frameReader" | "sourceRangeSource"
+  > = {}
 ): Promise<void> {
   await writeOpenAppend(tempPath);
   const writer = new StreamingH5Writer();
@@ -198,17 +205,24 @@ async function appendEmbeddedVideosToTemp(
     };
 
     if (plan.entries.length > 0) {
-      if (!sourcePath) {
+      let source: RangeSource;
+      let sourceName: string;
+      if (sourcePath) {
+        const sourceSize = await fileSize(sourcePath);
+        source = {
+          size: sourceSize,
+          readRange: (o, l) => readRange(sourcePath, o, l),
+        };
+        sourceName = sourcePath;
+      } else if (options.sourceRangeSource) {
+        source = options.sourceRangeSource.source;
+        sourceName = options.sourceRangeSource.filename;
+      } else {
         throw new Error(
           "saveEmbeddedPkgStreaming: copying already-embedded images needs the source file"
         );
       }
-      const sourceSize = await fileSize(sourcePath);
-      const source: RangeSource = {
-        size: sourceSize,
-        readRange: (o, l) => readRange(sourcePath, o, l),
-      };
-      await writer.openAppend(destSink, tempPath, destSize, source, sourcePath, H5WASM_URL);
+      await writer.openAppend(destSink, tempPath, destSize, source, sourceName, H5WASM_URL);
       const res = await writer.appendEmbeddedVideos(plan.entries);
       if (res.success !== true) {
         throw new Error(
@@ -379,7 +393,7 @@ async function saveEmbeddedPkgStreamingNow(
       const plan = await buildSerializableEmbedPlan(
         labels,
         embedMode,
-        sourcePath ?? "",
+        sourcePath ?? options?.sourceRangeSource?.filename ?? "",
         withImageFormat({ allowEncode: true }, options?.image)
       );
 
@@ -394,7 +408,11 @@ async function saveEmbeddedPkgStreamingNow(
           stagePath,
           sourcePath,
           labels,
-          { onProgress: options?.onProgress, frameReader: options?.frameReader }
+          {
+            onProgress: options?.onProgress,
+            frameReader: options?.frameReader,
+            sourceRangeSource: options?.sourceRangeSource,
+          }
         );
         await verifyAppendedTemp(plan, stagePath);
       }
