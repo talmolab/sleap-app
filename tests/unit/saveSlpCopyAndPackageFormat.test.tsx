@@ -157,6 +157,7 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       shareUsageData: true,
       projectLoaded: true,
       hasProjectPath: true,
+      recentProjects: [],
       videoNames: ["a.mp4"],
       trackNames: [],
       hasInstance: false,
