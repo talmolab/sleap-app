@@ -1,22 +1,37 @@
 /**
  * Welcome screen shown when no project is loaded (#132).
  *
- * A compact New/Open panel anchored bottom-center over the background imagery.
- * The whole screen is a drag-drop target for .slp files. When recoverable labels
- * drafts exist, an "Unsaved work" dropdown above the New/Open panel lists them
- — a single in-app recovery surface for BOTH runtimes (browser OPFS fast-
- * save + desktop on-disk crash draft). Recovery is always a USER click here, never
- * an automatic pop-up, so it can't double-fire and is trivially escapable.
+ * Centered responsive flex column with the SLEAP logo above a compact New/Open
+ * card over a pure-CSS obsidian aurora backdrop, so the logo scales gracefully
+ * on short or split-screen windows without colliding with the card.
+ *
+ * The whole screen is a drag-drop target: `.slp` projects open directly,
+ * supported videos pre-populate the New Project dialog, and unsupported files
+ * surface a clear toast. When recoverable labels drafts exist, an "Unsaved
+ * work" dropdown sits cleanly above the New/Open card (a single in-app
+ * recovery surface for both browser OPFS and desktop crash drafts).
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useFileIO } from "../../hooks/useFileIO";
 import { useAppStore } from "../../stores/appStore";
 import { useSlpFormatStore } from "../../stores/slpFormatStore";
 import { useSleapShareStore } from "../../stores/sleapShareStore";
+import { seedNewProjectWithVideos } from "@/stores/newProjectSeedStore";
+import { isTauri } from "@/lib/platform";
+import { pickedFromFiles } from "@/lib/resolveVideos";
+import { rejectUnsupportedWelcomeDrop } from "@/lib/windowDrop";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Plus, FolderOpen, Cpu, Globe, ChevronDown, Cloud, Compass } from "lucide-react";
+import {
+  Plus,
+  FolderOpen,
+  Cpu,
+  Globe,
+  ChevronDown,
+  Cloud,
+  Compass,
+  Upload,
+} from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,24 +44,70 @@ import {
 } from "@/lib/recoverableDrafts";
 import { UnsavedWorkDropdown } from "./UnsavedWork";
 import { WelcomeEnvironmentsPanel } from "./WelcomeEnvironmentsPanel";
-import { UpdatePingDot, UpdatePill, useEnvironmentUpdateStatus } from "./UpdateIndicator";
+import {
+  UpdatePingDot,
+  UpdatePill,
+  useEnvironmentUpdateStatus,
+} from "./UpdateIndicator";
 import { cn } from "@/lib/utils";
 import { CHECK_ENVIRONMENT_STEP } from "@/lib/tutorial/steps";
 import { requestStartTutorial } from "@/lib/tutorial/startTutorial";
+
+/**
+ * Pure-CSS dark radial aurora backdrop echoing the obsidian + multi-hue
+ * (purple / teal / orange / crimson / blue / lime) glow of the SLEAP splash
+ * imagery without baking a fixed-position logo into a raster image.
+ */
+const WELCOME_BACKDROP_STYLE: React.CSSProperties = {
+  backgroundColor: "#07080c",
+  backgroundImage: [
+    "radial-gradient(ellipse 40% 36% at 44% 34%, rgba(168, 85, 247, 0.22), transparent 72%)",
+    "radial-gradient(ellipse 36% 32% at 57% 32%, rgba(16, 185, 129, 0.18), transparent 70%)",
+    "radial-gradient(ellipse 38% 34% at 38% 46%, rgba(249, 115, 22, 0.18), transparent 72%)",
+    "radial-gradient(ellipse 36% 34% at 62% 45%, rgba(225, 29, 72, 0.20), transparent 70%)",
+    "radial-gradient(ellipse 36% 30% at 58% 54%, rgba(59, 130, 246, 0.16), transparent 72%)",
+    "radial-gradient(ellipse 30% 26% at 42% 55%, rgba(132, 204, 22, 0.12), transparent 70%)",
+  ].join(", "),
+};
+
+/** Tighter multi-hue aura anchored directly behind the responsive DOM logo. */
+const LOGO_AURA_STYLE: React.CSSProperties = {
+  backgroundImage: [
+    "radial-gradient(circle at 28% 24%, rgba(168, 85, 247, 0.55), transparent 58%)",
+    "radial-gradient(circle at 72% 24%, rgba(16, 185, 129, 0.45), transparent 56%)",
+    "radial-gradient(circle at 18% 54%, rgba(249, 115, 22, 0.48), transparent 56%)",
+    "radial-gradient(circle at 82% 56%, rgba(225, 29, 72, 0.50), transparent 56%)",
+    "radial-gradient(circle at 70% 80%, rgba(59, 130, 246, 0.42), transparent 56%)",
+    "radial-gradient(circle at 28% 80%, rgba(132, 204, 22, 0.34), transparent 56%)",
+  ].join(", "),
+};
+
+function hasDraggedFiles(e: React.DragEvent): boolean {
+  const dt = e.dataTransfer;
+  if (!dt) return false;
+  if (Array.from(dt.types ?? []).includes("Files")) return true;
+  return (dt.files?.length ?? 0) > 0;
+}
 
 export function WelcomeScreen() {
   const { openProject, openFromDrop, loading, error } = useFileIO();
   const [drafts, setDrafts] = useState<RecoverableDraft[]>([]);
   const [showEnvironments, setShowEnvironments] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const dragDepthRef = useRef(0);
+
   const welcomeEnvironmentRequestSeq = useSlpFormatStore(
     (s) => s.welcomeEnvironmentRequestSeq,
   );
   useEffect(() => {
-    if (welcomeEnvironmentRequestSeq > 0) {
+    if (isTauri && welcomeEnvironmentRequestSeq > 0) {
       setShowEnvironments(true);
     }
   }, [welcomeEnvironmentRequestSeq]);
-  const openConnect = useCallback(() => useAppStore.getState().setConnectWindowOpen(true), []);
+  const openConnect = useCallback(
+    () => useAppStore.getState().setConnectWindowOpen(true),
+    [],
+  );
   const openFromShare = useCallback(
     () => useSleapShareStore.getState().setOpenFromShareDialogOpen(true),
     [],
@@ -59,13 +120,19 @@ export function WelcomeScreen() {
       s.tutorialSteps[s.tutorialStepIndex]?.id === CHECK_ENVIRONMENT_STEP.id,
   );
   const tutorialActive = useAppStore((s) => s.tutorialActive);
-  const showLabelingHints = useAppStore((s) => s.showLabelingHints);
+  const windowDragActive = useAppStore((s) => s.windowDragActive);
+  const newProjectDialogOpen = useAppStore((s) => s.newProjectDialogOpen);
   const {
     available: environmentUpdateAvailable,
     title: environmentUpdateTitle,
     label: environmentUpdateLabel,
     onDismiss: dismissEnvironmentUpdate,
   } = useEnvironmentUpdateStatus();
+
+  const environmentDrawerOpen =
+    isTauri && (showEnvironments || tutorialOnEnvironmentStep);
+  const showDropOverlay =
+    (isDraggingOver || windowDragActive) && !newProjectDialogOpen;
 
   // Discover recoverable drafts on mount — both runtimes (browser OPFS + desktop
   // disk), normalized. Idempotent (a StrictMode double-invoke just re-lists).
@@ -83,21 +150,84 @@ export function WelcomeScreen() {
     };
   }, []);
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      const file = e.dataTransfer.files[0];
-      if (file && file.name.endsWith(".slp")) {
-        openFromDrop(file);
+  // Browser safety net: reset drag-over state if the drag leaves the document
+  // itself, drops elsewhere, ends, or the window loses focus so the overlay
+  // never sticks. Checking `e.target` prevents a bubbling child `dragleave`
+  // (where WebKit/happy-dom report `relatedTarget === null`) from clobbering
+  // `dragDepthRef` mid-hover.
+  useEffect(() => {
+    if (isTauri) return;
+    const clearDrag = () => {
+      dragDepthRef.current = 0;
+      setIsDraggingOver(false);
+    };
+    const onWindowLeave = (e: DragEvent) => {
+      if (
+        !e.relatedTarget &&
+        (e.target === document || e.target === document.documentElement)
+      ) {
+        clearDrag();
       }
-    },
-    [openFromDrop]
-  );
+    };
+    window.addEventListener("dragleave", onWindowLeave);
+    window.addEventListener("drop", clearDrag);
+    window.addEventListener("dragend", clearDrag);
+    window.addEventListener("blur", clearDrag);
+    return () => {
+      window.removeEventListener("dragleave", onWindowLeave);
+      window.removeEventListener("drop", clearDrag);
+      window.removeEventListener("dragend", clearDrag);
+      window.removeEventListener("blur", clearDrag);
+    };
+  }, []);
+
+  const handleDragEnter = useCallback((e: React.DragEvent) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingOver(true);
+  }, []);
+
+  const handleDragLeave = useCallback(() => {
+    if (dragDepthRef.current === 0) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingOver(false);
+    }
+  }, []);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
+    if (hasDraggedFiles(e)) {
+      e.dataTransfer.dropEffect = "copy";
+    }
   }, []);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      dragDepthRef.current = 0;
+      setIsDraggingOver(false);
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      if (files.length === 0) return;
+
+      const slp = files.find((f) => f.name.toLowerCase().endsWith(".slp"));
+      if (slp) {
+        openFromDrop(slp);
+        return;
+      }
+
+      const videos = pickedFromFiles(files);
+      if (videos.length > 0) {
+        seedNewProjectWithVideos(videos);
+        useAppStore.getState().setNewProjectDialogOpen(true);
+        return;
+      }
+
+      rejectUnsupportedWelcomeDrop(files.map((f) => f.name));
+    },
+    [openFromDrop],
+  );
 
   const onDiscard = useCallback(async (entry: RecoverableDraft) => {
     await entry.discard();
@@ -112,46 +242,87 @@ export function WelcomeScreen() {
 
   return (
     <div
-      // Anchor the panel to the bottom (items-end) with padding so it sits in
-      // the lower viewport and never clips (>=20px from the edge), #132.
-      className="flex-1 flex items-end justify-center relative pb-6"
-      style={{
-        backgroundImage: `url(${import.meta.env.BASE_URL}background.jpg)`,
-        backgroundSize: "cover",
-        backgroundPosition: "center",
-      }}
-      onDrop={handleDrop}
+      data-testid="welcome-screen"
+      className="flex-1 flex flex-col items-center justify-center relative overflow-hidden px-4 py-4 gap-[clamp(16px,4vh,36px)]"
+      style={WELCOME_BACKDROP_STYLE}
+      onDragEnter={handleDragEnter}
+      onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
+      onDrop={handleDrop}
     >
-      <Button
-        onClick={() => setShowEnvironments((v) => !v)}
-        variant="ghost"
-        size="sm"
-        className={cn(
-          "absolute bottom-3 right-3 z-30 bg-card/80 backdrop-blur-sm hover:bg-card",
-          environmentUpdateAvailable && "ring-1 ring-orange-500/60"
-        )}
-      >
-        <span className="relative flex items-center">
-          <Cpu className="h-4 w-4" />
-          {environmentUpdateAvailable && (
-            <UpdatePingDot className="-top-0.5 -right-0.5" />
+      {/* Desktop-only Environment toggle; hidden while the drawer is open so
+          the z-30 corner button never floats over the open z-20 drawer. */}
+      {isTauri && !environmentDrawerOpen && (
+        <Button
+          onClick={() => setShowEnvironments(true)}
+          variant="ghost"
+          size="sm"
+          className={cn(
+            "absolute bottom-3 right-3 z-30 bg-card/80 backdrop-blur-sm hover:bg-card",
+            environmentUpdateAvailable && "ring-1 ring-orange-500/60",
           )}
-        </span>
-        Environment
-        {environmentUpdateAvailable && (
-          <UpdatePill
-            title={environmentUpdateTitle}
-            onDismiss={dismissEnvironmentUpdate}
-          >
-            {environmentUpdateLabel}
-          </UpdatePill>
-        )}
-      </Button>
-
-      {(showEnvironments || tutorialOnEnvironmentStep) && (
-        <WelcomeEnvironmentsPanel onClose={() => setShowEnvironments(false)} />
+        >
+          <span className="relative flex items-center">
+            <Cpu className="h-4 w-4" />
+            {environmentUpdateAvailable && (
+              <UpdatePingDot className="-top-0.5 -right-0.5" />
+            )}
+          </span>
+          Environment
+          {environmentUpdateAvailable && (
+            <UpdatePill
+              title={environmentUpdateTitle}
+              onDismiss={dismissEnvironmentUpdate}
+            >
+              {environmentUpdateLabel}
+            </UpdatePill>
+          )}
+        </Button>
       )}
+
+      {environmentDrawerOpen && (
+        <WelcomeEnvironmentsPanel
+          onClose={() => setShowEnvironments(false)}
+        />
+      )}
+
+      {/* Drag-over highlight overlay for browser drag events and desktop
+          Tauri onDragDropEvent hover. pointer-events-none so it never
+          intercepts the drop itself. */}
+      {showDropOverlay && (
+        <div
+          data-testid="welcome-drop-overlay"
+          className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/80 bg-background/75 backdrop-blur-sm"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-primary/30 bg-card/85 px-6 py-4 text-center shadow-xl">
+            <Upload className="h-6 w-6 text-primary" />
+            <span className="text-base font-medium text-foreground">
+              Drop a .slp project or video to get started
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Opens .slp projects directly, or starts a new project with your
+              video
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Responsive DOM SLEAP logo — scales smoothly with viewport height so it
+          never overlaps the action card on short or split-screen windows. */}
+      <div className="relative z-10 flex items-center justify-center shrink-0">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-12 rounded-full blur-3xl opacity-80"
+          style={LOGO_AURA_STYLE}
+        />
+        <img
+          src={`${import.meta.env.BASE_URL}icon.png`}
+          alt="SLEAP"
+          data-testid="welcome-logo"
+          draggable={false}
+          className="relative h-[clamp(80px,26vh,208px)] w-auto select-none drop-shadow-[0_14px_36px_rgba(0,0,0,0.65)]"
+        />
+      </div>
 
       <div className="relative z-10 flex flex-col items-center gap-2">
         {error && (
@@ -171,7 +342,7 @@ export function WelcomeScreen() {
 
         {/* Compact popup: New + Open (with a Share/Connect dropdown), in two
             equal columns so New Project matches the whole split button and
-            stays dead-center under the SLEAP logo in background.jpg. */}
+            stays dead-center under the SLEAP logo. */}
         <div
           data-testid="welcome-main-card"
           className="grid grid-cols-2 items-center gap-3 rounded-xl border border-border bg-card/95 backdrop-blur-sm px-4 py-3 shadow-lg"
@@ -224,7 +395,7 @@ export function WelcomeScreen() {
         </div>
 
         <p className="text-xs text-muted-foreground/80">
-          Drag &amp; drop a .slp file anywhere
+          Drag &amp; drop a .slp project or video anywhere
         </p>
 
         {/* Lightweight entry point for the full interactive walkthrough (also in
@@ -242,23 +413,6 @@ export function WelcomeScreen() {
           <Compass className="h-3.5 w-3.5 text-primary" />
           <span>New to SLEAP? Start the guided tutorial</span>
         </Button>
-
-        {/* Persistent contextual-hints toggle — same setting as
-            Help > Show Hints During Labeling, kept clearly separate from the
-            guided tutorial above. */}
-        <label className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground/80">
-          <Checkbox
-            className="h-3.5 w-3.5"
-            checked={showLabelingHints}
-            onCheckedChange={(checked) =>
-              useAppStore.getState().set("showLabelingHints", checked === true)
-            }
-          />
-          Show labeling hints
-        </label>
-        <p className="text-xs text-muted-foreground/60">
-          See all of them anytime under Help → Labeling Tips
-        </p>
       </div>
     </div>
   );

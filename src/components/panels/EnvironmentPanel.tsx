@@ -12,7 +12,6 @@ import {
   XCircle,
   Loader2,
   RefreshCw,
-  Terminal,
   Download,
   RotateCw,
   ArrowUpCircle,
@@ -1119,7 +1118,17 @@ export function AppUpdateSection() {
 // Main panel
 // ---------------------------------------------------------------------------
 
-export function EnvironmentPanel() {
+export interface EnvironmentPanelProps {
+  /**
+   * Omit the top Refresh action bar when the hosting chrome (e.g.
+   * `WelcomeEnvironmentsPanel`) already places Refresh in its own header.
+   */
+  hideRefreshBar?: boolean;
+}
+
+export function EnvironmentPanel({
+  hideRefreshBar = false,
+}: EnvironmentPanelProps = {}) {
   const {
     uv,
     tools,
@@ -1199,26 +1208,32 @@ export function EnvironmentPanel() {
   const systemInterps = interpreters.filter((i) => i.source === "system");
 
   return (
-    <div className="flex flex-col gap-3 -m-2" data-tutorial="environment-panel">
-      {/* Header */}
-      <div className="flex items-center gap-2 px-2 py-1 border-b border-border shrink-0">
-        <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
-        <span className="text-xs font-medium">Environment</span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-5 w-5 ml-auto"
-          onClick={refresh}
-          disabled={isDetecting}
-          title="Refresh environment detection"
-        >
-          <RefreshCw
-            className={`h-3 w-3 ${isDetecting ? "animate-spin" : ""}`}
-          />
-        </Button>
-      </div>
+    <div
+      className={cn("flex flex-col gap-3", !hideRefreshBar && "-m-2")}
+      data-tutorial="environment-panel"
+    >
+      {/* Compact Refresh action bar for the Sidebar host (whose section header
+          already shows "Environment"). WelcomeEnvironmentsPanel inlines Refresh
+          into its own header and passes hideRefreshBar. */}
+      {!hideRefreshBar && (
+        <div className="flex items-center justify-end px-2 py-1 border-b border-border shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground gap-1"
+            onClick={refresh}
+            disabled={isDetecting}
+            title="Refresh environment detection"
+          >
+            <RefreshCw
+              className={cn("h-3 w-3", isDetecting && "animate-spin")}
+            />
+            Refresh
+          </Button>
+        </div>
+      )}
 
-      <div className="px-2 flex flex-col gap-3">
+      <div className={cn("flex flex-col gap-3", !hideRefreshBar && "px-2 pb-2")}>
         <AppUpdateSection />
 
         {/* Loading */}
