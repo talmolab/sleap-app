@@ -28,7 +28,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$SCRIPT_DIR/.."
 QL_ROOT="$ROOT/src-tauri/macos/quicklook"
-RUST_DIR="$QL_ROOT/slp-ql-core"
+RUST_DIR="$ROOT/src-tauri/slp-ql-core"
 PREVIEW_SRC="$QL_ROOT/SLEAPQuickLook"
 THUMB_SRC="$QL_ROOT/SLEAPQuickLookThumbnail"
 ENTITLEMENTS="$PREVIEW_SRC/SLEAPQuickLook.entitlements"

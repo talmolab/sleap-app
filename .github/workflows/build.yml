@@ -117,16 +117,18 @@ jobs:
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'scripts/install.ps1').Path, [ref] $null, [ref] $errors) | Out-Null
-          if ($errors) {
-            foreach ($e in $errors) {
-              Write-Host "::error file=scripts/install.ps1,line=$($e.Extent.StartLineNumber)::$($e.Message)"
+          foreach ($psScript in @('scripts/install.ps1', 'scripts/build-windows-shell-ext.ps1')) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $psScript).Path, [ref] $null, [ref] $errors) | Out-Null
+            if ($errors) {
+              foreach ($e in $errors) {
+                Write-Host "::error file=$psScript,line=$($e.Extent.StartLineNumber)::$($e.Message)"
+              }
+              exit 1
             }
-            exit 1
+            Write-Host "$psScript parses cleanly"
           }
-          Write-Host 'scripts/install.ps1 parses cleanly'
 
           # Smoke test: -Path with a nonexistent file must fail cleanly. It must
           # also fail *legibly* -- Write-Fail throws, so without a top-level catch
@@ -347,6 +349,11 @@ jobs:
         if: matrix.target == 'linux'
         shell: bash
         run: bash scripts/appimage-gstreamer.sh stage "$RUNNER_TEMP/gst-plugins"
+
+      - name: Build Windows Explorer shell extension
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build-windows-shell-ext.ps1
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0

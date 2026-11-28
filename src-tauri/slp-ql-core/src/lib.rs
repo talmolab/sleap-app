@@ -1,6 +1,9 @@
 pub mod reader;
 pub mod types;
 
+pub use hdf5_reader::error::{Error as Hdf5Error, Result as Hdf5Result};
+pub use hdf5_reader::storage::{DynStorage, Storage, StorageBuffer};
+
 use std::ffi::{CStr, CString};
 use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};

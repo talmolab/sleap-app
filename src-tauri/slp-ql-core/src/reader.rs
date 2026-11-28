@@ -3,9 +3,10 @@ use std::path::Path;
 use std::time::Instant;
 
 use hdf5_reader::group::Group;
+use hdf5_reader::storage::DynStorage;
 use hdf5_reader::{
-    dtype_element_size, ByteOrder, CompoundField, Dataset, Datatype, H5Type, Hdf5File,
-    OpenOptions, SliceInfo, SliceInfoElem,
+    dtype_element_size, ByteOrder, CompoundField, Dataset, Datatype, H5Type, Hdf5File, OpenOptions,
+    SliceInfo, SliceInfoElem,
 };
 use serde_json::Value;
 
@@ -200,6 +201,17 @@ pub struct SlpDocument {
     bboxes_by_frame: HashMap<(usize, u64), Vec<BBoxPose>>,
 }
 
+fn default_open_options() -> OpenOptions {
+    OpenOptions {
+        chunk_cache_bytes: 8 * 1024 * 1024,
+        chunk_cache_slots: 257,
+        max_chunk_bytes: 32 * 1024 * 1024,
+        max_read_bytes: 64 * 1024 * 1024,
+        max_object_header_bytes: 8 * 1024 * 1024,
+        ..Default::default()
+    }
+}
+
 impl SlpDocument {
     pub fn open(path: &Path) -> Result<Self, String> {
         let t0 = Instant::now();
@@ -207,17 +219,50 @@ impl SlpDocument {
             .map_err(|e| format!("Cannot read file metadata: {e}"))?
             .len();
 
-        let opts = OpenOptions {
-            chunk_cache_bytes: 8 * 1024 * 1024,
-            chunk_cache_slots: 257,
-            max_chunk_bytes: 32 * 1024 * 1024,
-            max_read_bytes: 64 * 1024 * 1024,
-            max_object_header_bytes: 8 * 1024 * 1024,
-            ..Default::default()
+        let file = Hdf5File::open_with_options(path, default_open_options())
+            .map_err(|e| format!("Not a valid HDF5/SLP file: {e}"))?;
+
+        let filename_str = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "project.slp".into());
+        let path_str = path.to_string_lossy().to_string();
+
+        Self::open_hdf5(file, path_str, filename_str, file_size_bytes, t0)
+    }
+
+    /// Open an SLP document from any random-access `Storage` backend (such as a
+    /// Windows COM `IStream` passed to `IInitializeWithStream`), avoiding full-file
+    /// copies into memory even for multi-GB `.pkg.slp` files.
+    pub fn open_from_storage(storage: DynStorage, display_path: &str) -> Result<Self, String> {
+        let t0 = Instant::now();
+        let file_size_bytes = storage.len();
+        let file = Hdf5File::from_storage_with_options(storage, default_open_options())
+            .map_err(|e| format!("Not a valid HDF5/SLP file: {e}"))?;
+
+        let trimmed = display_path.trim();
+        let filename_str = trimmed
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("project.slp")
+            .to_string();
+        let path_str = if trimmed.is_empty() {
+            filename_str.clone()
+        } else {
+            trimmed.to_string()
         };
 
-        let file = Hdf5File::open_with_options(path, opts)
-            .map_err(|e| format!("Not a valid HDF5/SLP file: {e}"))?;
+        Self::open_hdf5(file, path_str, filename_str, file_size_bytes, t0)
+    }
+
+    fn open_hdf5(
+        file: Hdf5File,
+        path_str: String,
+        filename_str: String,
+        file_size_bytes: u64,
+        t0: Instant,
+    ) -> Result<Self, String> {
 
         let root = file
             .root_group()
@@ -262,12 +307,6 @@ impl SlpDocument {
         let skeletons = parse_skeletons(&meta_json);
         let provenance_summary = extract_provenance_summary(&meta_json);
         let tracks = read_tracks(&file, &root_ds_set);
-
-        let filename_str = path
-            .file_name()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "project.slp".into());
-        let path_str = path.to_string_lossy().to_string();
 
         // Videos + embedded video indices
         let (mut videos, embedded_videos, video_group_id_to_index) =
@@ -402,6 +441,34 @@ impl SlpDocument {
 
     pub fn summary(&self) -> &SlpSummary {
         &self.summary
+    }
+
+    /// Choose the best default preview frame index (matching macOS Quick Look):
+    /// 1. First frame with embedded image + instances > 0
+    /// 2. First frame with `/preview` image + instances > 0
+    /// 3. First frame with any image (embedded or `/preview`)
+    /// 4. First frame with instances > 0
+    /// 5. First frame
+    pub fn best_frame_index(&self) -> Option<usize> {
+        let frames = &self.summary.preview_frames;
+        if frames.is_empty() {
+            return None;
+        }
+        frames
+            .iter()
+            .position(|f| f.has_embedded_image && f.instance_count > 0)
+            .or_else(|| {
+                frames
+                    .iter()
+                    .position(|f| f.has_preview_image && f.instance_count > 0)
+            })
+            .or_else(|| {
+                frames
+                    .iter()
+                    .position(|f| f.has_embedded_image || f.has_preview_image)
+            })
+            .or_else(|| frames.iter().position(|f| f.instance_count > 0))
+            .or(Some(0))
     }
 
     /// Load poses + bboxes for a single frame row using hyperslab slicing on
