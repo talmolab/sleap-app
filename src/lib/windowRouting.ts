@@ -162,6 +162,7 @@ export async function loadUrlHere(req: OpenUrlRequest): Promise<void> {
     displayName: req.name,
     ticket: req.ticket,
     viewState,
+    confirmExternalOrigin: true,
   });
 }
 

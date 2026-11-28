@@ -12,8 +12,15 @@ import { describe, it, expect } from "../bun-test";
 import {
   detectSleapShareUrl,
   formatBytes,
+  getCanonicalShareOrigin,
+  getPairedShareDataOrigin,
+  isAuthForwardingAllowed,
+  isCredentialOriginAllowedForTarget,
+  isRecognizedShareOrigin,
+  isSameShareOrigin,
   parseShareInput,
   sanitizeShareBaseUrl,
+  validateShareOriginUrl,
 } from "@/lib/sleapShare/config";
 import {
   fetchSleapShareProfile,
@@ -26,7 +33,12 @@ import {
   createAuthenticatedHttpRangeSource,
   probeRemoteFileSize,
 } from "@/lib/sleapShare/httpRangeSource";
-import { hasParsedShareMetadata, matchCompanionVideoMember } from "@/lib/sleapShare/openFromShare";
+import {
+  hasParsedShareMetadata,
+  matchCompanionVideoMember,
+  resolveCompanionMemberHeaders,
+} from "@/lib/sleapShare/openFromShare";
+import { isSafeExternalUrl } from "@/lib/openExternal";
 import {
   MULTIPART_THRESHOLD_BYTES,
   UploadCancelledError,
@@ -92,6 +104,108 @@ describe("sleapShare config", () => {
     expect(parseShareInput("file:///etc/passwd")).toBeNull();
   });
 
+  it("enforces HTTPS on recognized share origins, pairs data.<host> origins, and prevents token leakage", () => {
+    // Trusted HTTPS origins & paired data subdomains
+    expect(isRecognizedShareOrigin("https://slp.sh")).toBe(true);
+    expect(isRecognizedShareOrigin("https://data.slp.sh")).toBe(true);
+    expect(isRecognizedShareOrigin("https://staging.slp.sh")).toBe(true);
+    expect(isRecognizedShareOrigin("https://staging-data.slp.sh")).toBe(true);
+
+    // Reject plaintext HTTP on non-loopback share hosts and unknown subdomains
+    expect(isRecognizedShareOrigin("http://slp.sh")).toBe(false);
+    expect(isRecognizedShareOrigin("http://data.slp.sh")).toBe(false);
+    expect(isRecognizedShareOrigin("http://staging.slp.sh")).toBe(false);
+    expect(isRecognizedShareOrigin("http://staging-data.slp.sh")).toBe(false);
+    expect(isRecognizedShareOrigin("https://evil.slp.sh")).toBe(false);
+    expect(isRecognizedShareOrigin("https://slp.sh.evil.example")).toBe(false);
+    expect(isRecognizedShareOrigin("http://slp.sh", "http://slp.sh")).toBe(false);
+
+    // Loopback http allowed ONLY when explicitly configured as baseUrl
+    expect(isRecognizedShareOrigin("http://127.0.0.1:8787", "http://127.0.0.1:8787")).toBe(true);
+    expect(isRecognizedShareOrigin("http://localhost:8787", "http://localhost:8787")).toBe(true);
+    expect(isRecognizedShareOrigin("http://127.0.0.1:8787", "https://slp.sh")).toBe(false);
+
+    // Paired data origin helpers
+    expect(getPairedShareDataOrigin("https://slp.sh")).toBe("https://data.slp.sh");
+    expect(getPairedShareDataOrigin("https://staging.slp.sh")).toBe("https://staging-data.slp.sh");
+    expect(getPairedShareDataOrigin("http://slp.sh")).toBeNull();
+    expect(getCanonicalShareOrigin("https://data.slp.sh")).toBe("https://slp.sh");
+    expect(getCanonicalShareOrigin("https://staging-data.slp.sh")).toBe("https://staging.slp.sh");
+    expect(getCanonicalShareOrigin("http://slp.sh")).toBeNull();
+
+    // detectSleapShareUrl recognizes data.slp.sh / staging-data.slp.sh and rejects http://slp.sh
+    expect(detectSleapShareUrl("https://data.slp.sh/Ab12Cd/labels.slp")).toEqual({
+      origin: "https://slp.sh",
+      dataOrigin: "https://data.slp.sh",
+      shortcode: "Ab12Cd",
+      member: "labels.slp",
+    });
+    expect(detectSleapShareUrl("https://staging-data.slp.sh/Ab12Cd/val.slp")).toEqual({
+      origin: "https://staging.slp.sh",
+      dataOrigin: "https://staging-data.slp.sh",
+      shortcode: "Ab12Cd",
+      member: "val.slp",
+    });
+    expect(detectSleapShareUrl("http://slp.sh/Ab12Cd/labels.slp")).toBeNull();
+    expect(detectSleapShareUrl("https://evil.slp.sh/Ab12Cd/labels.slp")).toBeNull();
+
+    // Credential origin scoping (never leak prod token to http://slp.sh, staging, or 3rd parties)
+    expect(isSameShareOrigin("https://slp.sh", "https://slp.sh")).toBe(true);
+    expect(isSameShareOrigin("https://slp.sh", "http://slp.sh")).toBe(false);
+    expect(isSameShareOrigin("https://slp.sh", "https://staging.slp.sh")).toBe(false);
+    expect(isSameShareOrigin("https://slp.sh", "https://data.slp.sh")).toBe(false);
+
+    expect(isCredentialOriginAllowedForTarget("https://slp.sh", "https://slp.sh/abc123/labels.slp")).toBe(true);
+    expect(isCredentialOriginAllowedForTarget("https://slp.sh", "https://data.slp.sh/abc123/labels.slp")).toBe(true);
+    expect(isCredentialOriginAllowedForTarget("https://slp.sh", "http://slp.sh/abc123/labels.slp")).toBe(false);
+    expect(isCredentialOriginAllowedForTarget("https://slp.sh", "https://staging.slp.sh/abc123/labels.slp")).toBe(false);
+    expect(isCredentialOriginAllowedForTarget("https://slp.sh", "https://staging-data.slp.sh/abc123/labels.slp")).toBe(false);
+    expect(isCredentialOriginAllowedForTarget("https://slp.sh", "https://evil.example/labels.slp")).toBe(false);
+    expect(isCredentialOriginAllowedForTarget("https://staging.slp.sh", "https://staging-data.slp.sh/abc123/labels.slp")).toBe(true);
+    expect(isCredentialOriginAllowedForTarget("https://staging.slp.sh", "https://slp.sh/abc123/labels.slp")).toBe(false);
+
+    // Companion member Authorization forwarding checks
+    expect(isAuthForwardingAllowed("https://slp.sh/abc123/labels.slp", "https://slp.sh/abc123/cam.mp4")).toBe(true);
+    expect(isAuthForwardingAllowed("https://slp.sh/abc123/labels.slp", "https://data.slp.sh/abc123/cam.mp4")).toBe(true);
+    expect(isAuthForwardingAllowed("https://data.slp.sh/abc123/labels.slp", "https://slp.sh/abc123/cam.mp4")).toBe(true);
+    expect(isAuthForwardingAllowed("https://staging.slp.sh/abc123/labels.slp", "https://staging-data.slp.sh/abc123/cam.mp4")).toBe(true);
+    expect(isAuthForwardingAllowed("https://slp.sh/abc123/labels.slp", "https://staging.slp.sh/abc123/cam.mp4")).toBe(false);
+    expect(isAuthForwardingAllowed("https://slp.sh/abc123/labels.slp", "https://staging-data.slp.sh/abc123/cam.mp4")).toBe(false);
+    expect(isAuthForwardingAllowed("https://slp.sh/abc123/labels.slp", "http://slp.sh/abc123/cam.mp4")).toBe(false);
+    expect(isAuthForwardingAllowed("https://slp.sh/abc123/labels.slp", "https://evil.example/cam.mp4")).toBe(false);
+
+    const authHeaders = { Authorization: "Bearer slp_secret", "X-Custom": "1" };
+    expect(
+      resolveCompanionMemberHeaders("https://slp.sh/abc123/labels.slp", "https://data.slp.sh/abc123/cam.mp4", authHeaders)
+    ).toEqual(authHeaders);
+    expect(
+      resolveCompanionMemberHeaders("https://slp.sh/abc123/labels.slp", "https://evil.example/cam.mp4", authHeaders)
+    ).toEqual({ "X-Custom": "1" });
+    expect(
+      resolveCompanionMemberHeaders("https://slp.sh/abc123/labels.slp", "http://slp.sh/abc123/cam.mp4", { Authorization: "Bearer slp_secret" })
+    ).toBeUndefined();
+  });
+
+  it("validates verificationUrlWithCode and external URLs before shell open", () => {
+    expect(validateShareOriginUrl("https://slp.sh/auth/device?code=ABCD-EFGH", "https://slp.sh"))
+      .toBe("https://slp.sh/auth/device?code=ABCD-EFGH");
+    expect(validateShareOriginUrl("http://127.0.0.1:8787/auth/device?code=ABCD", "http://127.0.0.1:8787"))
+      .toBe("http://127.0.0.1:8787/auth/device?code=ABCD");
+    expect(validateShareOriginUrl("http://slp.sh/auth/device?code=ABCD", "https://slp.sh")).toBeNull();
+    expect(validateShareOriginUrl("https://staging.slp.sh/auth/device?code=ABCD", "https://slp.sh")).toBeNull();
+    expect(validateShareOriginUrl("https://evil.example/auth/device?code=ABCD", "https://slp.sh")).toBeNull();
+    expect(validateShareOriginUrl("file:///etc/passwd", "https://slp.sh")).toBeNull();
+    expect(validateShareOriginUrl("javascript:alert(1)", "https://slp.sh")).toBeNull();
+    expect(validateShareOriginUrl("https://user:pass@slp.sh/auth/device", "https://slp.sh")).toBeNull();
+
+    expect(isSafeExternalUrl("https://github.com/talmolab/sleap-app")).toBe(true);
+    expect(isSafeExternalUrl("http://127.0.0.1:8787/docs")).toBe(true);
+    expect(isSafeExternalUrl("file:///etc/passwd")).toBe(false);
+    expect(isSafeExternalUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeExternalUrl("ssh://evil.example")).toBe(false);
+    expect(isSafeExternalUrl("https://user:pass@evil.example")).toBe(false);
+  });
+
   it("formats byte sizes cleanly", () => {
     expect(formatBytes(0)).toBe("0 B");
     expect(formatBytes(512)).toBe("512 B");
@@ -123,6 +237,30 @@ describe("sleapShare auth client", () => {
     expect(started.verificationUrlWithCode).toBe(
       "https://slp.sh/auth/device?code=ABCD-EFGH"
     );
+  });
+
+  it("rejects startDeviceAuth responses with mismatched origin or unsafe verificationUri", async () => {
+    for (const badUri of [
+      "https://evil.example/auth/device",
+      "http://slp.sh/auth/device",
+      "https://staging.slp.sh/auth/device",
+      "file:///Applications/Calculator.app",
+      "javascript:alert(1)",
+    ]) {
+      const fakeFetch = mockFetch(async () =>
+        new Response(
+          JSON.stringify({
+            deviceCode: "dev_123",
+            userCode: "ABCD-EFGH",
+            verificationUri: badUri,
+          }),
+          { status: 200 }
+        )
+      );
+      await expect(startDeviceAuth("https://slp.sh", fakeFetch)).rejects.toThrow(
+        /untrusted verification URL/i
+      );
+    }
   });
 
   it("handles pending, slow_down, expired, and success responses in pollDeviceAuthOnce", async () => {

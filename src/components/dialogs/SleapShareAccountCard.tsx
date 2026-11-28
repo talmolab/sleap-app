@@ -28,7 +28,11 @@ import {
   startDeviceAuth,
   type DeviceAuthStartResult,
 } from "@/lib/sleapShare/auth";
-import { formatBytes, getSleapShareBaseUrl } from "@/lib/sleapShare/config";
+import {
+  formatBytes,
+  getSleapShareBaseUrl,
+  validateShareOriginUrl,
+} from "@/lib/sleapShare/config";
 
 interface SleapShareAccountCardProps {
   /** Shown in signed-out state. */
@@ -51,7 +55,9 @@ export function SleapShareAccountCard({
   const setAuthenticated = useSleapShareStore((s) => s.setAuthenticated);
   const signOut = useSleapShareStore((s) => s.signOut);
 
-  const [deviceFlow, setDeviceFlow] = useState<DeviceAuthStartResult | null>(null);
+  const [deviceFlow, setDeviceFlow] = useState<
+    (DeviceAuthStartResult & { baseUrl: string }) | null
+  >(null);
   const [starting, setStarting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -73,6 +79,25 @@ export function SleapShareAccountCard({
 
   useEffect(() => () => stopPolling(), [stopPolling]);
 
+  const openValidatedVerificationUrl = useCallback(
+    (rawUrl: string, expectedBaseUrl: string) => {
+      const safeUrl = validateShareOriginUrl(rawUrl, expectedBaseUrl);
+      if (!safeUrl) {
+        setAuthError(
+          "Refused to open verification link: URL must use HTTPS and match the SLEAP Share origin."
+        );
+        return false;
+      }
+      void openExternal(safeUrl).catch((err) => {
+        setAuthError(
+          err instanceof Error ? err.message : "Could not open verification link."
+        );
+      });
+      return true;
+    },
+    []
+  );
+
   const handleStartSignIn = useCallback(async () => {
     if (starting || disabled) return;
     setAuthError(null);
@@ -82,8 +107,15 @@ export function SleapShareAccountCard({
     try {
       const started = await startDeviceAuth(baseUrl);
       if (cancelledRef.current) return;
-      setDeviceFlow(started);
-      void openExternal(started.verificationUrlWithCode);
+      const safeUrl = validateShareOriginUrl(started.verificationUrlWithCode, baseUrl);
+      if (!safeUrl) {
+        setAuthError(
+          "Refused to open verification link: URL must use HTTPS and match the SLEAP Share origin."
+        );
+        return;
+      }
+      setDeviceFlow({ ...started, verificationUrlWithCode: safeUrl, baseUrl });
+      void openValidatedVerificationUrl(safeUrl, baseUrl);
 
       let intervalMs = Math.max(2, started.interval) * 1000;
       const deadline = Date.now() + started.expiresIn * 1000;
@@ -137,7 +169,7 @@ export function SleapShareAccountCard({
     } finally {
       setStarting(false);
     }
-  }, [starting, disabled, stopPolling, setAuthenticated, onSignedIn]);
+  }, [starting, disabled, stopPolling, setAuthenticated, onSignedIn, openValidatedVerificationUrl]);
 
   const handleCopyCode = useCallback(async () => {
     if (!deviceFlow) return;
@@ -240,7 +272,12 @@ export function SleapShareAccountCard({
           </span>
           <button
             type="button"
-            onClick={() => void openExternal(deviceFlow.verificationUrlWithCode)}
+            onClick={() =>
+              openValidatedVerificationUrl(
+                deviceFlow.verificationUrlWithCode,
+                deviceFlow.baseUrl
+              )
+            }
             className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
           >
             Open browser

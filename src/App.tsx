@@ -59,6 +59,7 @@ async function openUrlRequestHere(req: OpenUrlRequest): Promise<void> {
     displayName: req.name,
     ticket: req.ticket,
     viewState,
+    confirmExternalOrigin: true,
   });
 }
 

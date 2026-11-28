@@ -445,6 +445,11 @@ jobs:
         shell: bash
         run: bash scripts/appimage-gstreamer.sh stage "$RUNNER_TEMP/gst-plugins"
 
+      - name: Build Windows Explorer shell extension
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build-windows-shell-ext.ps1
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
         with:

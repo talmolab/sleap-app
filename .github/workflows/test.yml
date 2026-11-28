@@ -43,3 +43,61 @@ jobs:
 
       - name: Run tests
         run: bun run test
+
+  windows-shell-ext:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri/windows/shell-ext -> target
+
+      - name: Parse PowerShell build script
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/build-windows-shell-ext.ps1').Path, [ref] $null, [ref] $errors) | Out-Null
+          if ($errors) {
+            foreach ($e in $errors) {
+              Write-Host "::error file=scripts/build-windows-shell-ext.ps1,line=$($e.Extent.StartLineNumber)::$($e.Message)"
+            }
+            exit 1
+          }
+
+      - name: Run shell extension unit tests
+        working-directory: src-tauri/windows/shell-ext
+        run: cargo test
+
+      - name: Build slp_shell_ext.dll and verify COM exports
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/build-windows-shell-ext.ps1
+          $dll = Resolve-Path 'src-tauri\windows\bin\slp_shell_ext.dll'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vcInstall = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vcInstall\VC\Tools\MSVC" -Filter dumpbin.exe -Recurse |
+            Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw 'dumpbin.exe not found' }
+          $exports = (& $dumpbin /EXPORTS $dll) -join "`n"
+          Write-Host $exports
+          foreach ($sym in @('DllGetClassObject', 'DllCanUnloadNow', 'DllRegisterServer', 'DllUnregisterServer')) {
+            if ($exports -notmatch "\b$sym\b") {
+              throw "Missing required COM DLL export: $sym"
+            }
+          }
+          Write-Host 'All required COM DLL exports verified.'
+
+      - name: Upload slp_shell_ext.dll artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: slp-shell-ext-windows-x64
+          path: src-tauri/windows/bin/slp_shell_ext.dll
+          retention-days: 14

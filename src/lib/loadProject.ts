@@ -41,7 +41,11 @@ import { resolveExternalVideos } from "./resolveVideos";
 import { installTauriFsResolver } from "./fsResolver";
 import { fileSize, readRange } from "./nativeRange";
 import { sleapCmd } from "./sleapPlugin";
-import { basenameFromUrl } from "./urlOpen";
+import {
+  basenameFromUrl,
+  confirmExternalRemoteUrl,
+  isSafeRemoteUrl,
+} from "./urlOpen";
 import { applyHashState } from "./urlState";
 import { isReportedSlpError, toastLoadError, type Format3Policy } from "./slpAccess";
 import { isStreamingIncompleteError } from "./slpFormat";
@@ -52,6 +56,11 @@ import {
   redeemHandoffTicket,
   resolveShareCompanionVideos,
 } from "./sleapShare/openFromShare";
+import {
+  isCredentialOriginAllowedForTarget,
+  isLoopbackHost,
+  isSameShareOrigin,
+} from "./sleapShare/config";
 import { createAuthenticatedHttpRangeSource } from "./sleapShare/httpRangeSource";
 import { useSleapShareStore } from "@/stores/sleapShareStore";
 
@@ -241,6 +250,13 @@ export interface LoadProjectFromUrlOptions {
   token?: string;
   /** Optional initial view state to restore after load (overrides first-labeled-frame). */
   viewState?: { videoIdx?: number; frameIdx?: number };
+  /**
+   * When true (external deep links: `sleap://open` and web `?open=`), prompt
+   * the user before fetching any remote URL outside recognized SLEAP Share origins.
+   */
+  confirmExternalOrigin?: boolean;
+  /** Override dev-mode loopback allowance (primarily for unit tests). */
+  allowLocalhost?: boolean;
 }
 
 /**
@@ -262,6 +278,21 @@ export async function loadProjectFromUrl(
 ): Promise<boolean> {
   const store = useAppStore.getState();
 
+  const urlCheckOpts =
+    opts?.allowLocalhost !== undefined ? { allowLocalhost: opts.allowLocalhost } : undefined;
+  if (!isSafeRemoteUrl(url, urlCheckOpts)) {
+    toast.error("Blocked unsafe remote URL", {
+      description:
+        "Local, link-local, and private network URLs cannot be opened remotely.",
+    });
+    return false;
+  }
+
+  if (opts?.confirmExternalOrigin) {
+    const confirmed = await confirmExternalRemoteUrl(url, undefined, urlCheckOpts);
+    if (!confirmed) return false;
+  }
+
   if (!(await confirmDiscardUnsavedWork("Opening a new project"))) return false;
 
   const urlBasename = basenameFromUrl(url);
@@ -272,8 +303,18 @@ export async function loadProjectFromUrl(
 
   try {
     // 1. Resolve Bearer auth if private ticket was supplied OR if the user is
-    //    signed in to this SLEAP Share origin.
-    let bearerToken = opts?.token;
+    //    signed in to this SLEAP Share origin (never leak tokens over plaintext
+    //    non-loopback HTTP or across environments).
+    let bearerToken: string | undefined;
+    if (opts?.token) {
+      const targetParsed = new URL(url);
+      if (
+        targetParsed.protocol === "https:" ||
+        (targetParsed.protocol === "http:" && isLoopbackHost(targetParsed.hostname))
+      ) {
+        bearerToken = opts.token;
+      }
+    }
     if (!bearerToken && opts?.ticket && shareInfo) {
       store.setLoading(true, "Authorizing private dataset...");
       const redeemed = await redeemHandoffTicket(
@@ -288,7 +329,11 @@ export async function loadProjectFromUrl(
         await shareState.hydrateAuth().catch(() => {});
       }
       const creds = useSleapShareStore.getState().credentials;
-      if (creds && creds.baseUrl.replace(/\/+$/, "") === shareInfo.origin) {
+      if (
+        creds &&
+        isSameShareOrigin(creds.baseUrl, shareInfo.origin) &&
+        isCredentialOriginAllowedForTarget(creds.baseUrl, url)
+      ) {
         bearerToken = creds.token;
       }
     }

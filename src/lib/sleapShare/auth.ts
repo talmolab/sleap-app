@@ -5,7 +5,7 @@
 
 import { isTauri } from "@/lib/platform";
 import { sleapCmd } from "@/lib/sleapPlugin";
-import { getSleapShareBaseUrl } from "./config";
+import { getSleapShareBaseUrl, validateShareOriginUrl } from "./config";
 
 const AUTH_STORAGE_KEY = "sleap-share:auth";
 
@@ -177,12 +177,24 @@ export async function startDeviceAuth(
     expiresIn?: number;
     interval?: number;
   };
-  const sep = data.verificationUri.includes("?") ? "&" : "?";
+  const safeVerificationUri = validateShareOriginUrl(data.verificationUri, origin);
+  if (!safeVerificationUri) {
+    throw new Error(
+      "SLEAP Share returned an untrusted verification URL. Sign-in was aborted for your safety."
+    );
+  }
+  const sep = safeVerificationUri.includes("?") ? "&" : "?";
+  const verificationUrlWithCode = `${safeVerificationUri}${sep}code=${encodeURIComponent(data.userCode)}`;
+  if (!validateShareOriginUrl(verificationUrlWithCode, origin)) {
+    throw new Error(
+      "SLEAP Share returned an invalid verification URL. Sign-in was aborted for your safety."
+    );
+  }
   return {
     deviceCode: data.deviceCode,
     userCode: data.userCode,
-    verificationUri: data.verificationUri,
-    verificationUrlWithCode: `${data.verificationUri}${sep}code=${encodeURIComponent(data.userCode)}`,
+    verificationUri: safeVerificationUri,
+    verificationUrlWithCode,
     expiresIn: data.expiresIn ?? 600,
     interval: data.interval ?? 5,
   };

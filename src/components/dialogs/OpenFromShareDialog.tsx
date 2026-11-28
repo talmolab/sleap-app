@@ -34,8 +34,12 @@ import { useSleapShareStore } from "@/stores/sleapShareStore";
 import {
   formatBytes,
   getSleapShareBaseUrl,
+  isAuthForwardingAllowed,
+  isCredentialOriginAllowedForTarget,
+  isSameShareOrigin,
   parseShareInput,
 } from "@/lib/sleapShare/config";
+import { isSafeRemoteUrl } from "@/lib/urlOpen";
 import {
   fetchSleapShareUserFiles,
   type SleapShareUserFile,
@@ -125,7 +129,10 @@ export function OpenFromShareDialog() {
     setResolveNotFound(false);
 
     const timer = setTimeout(async () => {
-      const token = credentials?.token;
+      const token =
+        credentials && isSameShareOrigin(credentials.baseUrl, parsed.origin)
+          ? credentials.token
+          : undefined;
       const [m, mem] = await Promise.all([
         fetchShareMetadata(parsed.origin, parsed.shortcode, token),
         fetchShareMembers(parsed.origin, parsed.shortcode, token),
@@ -140,15 +147,23 @@ export function OpenFromShareDialog() {
         return;
       }
       const slpMembers = (mem?.members ?? []).filter(isSlpMember);
+      const safeResolveMemberUrl = (memberUrl: string): string => {
+        try {
+          const href = new URL(memberUrl, parsed.origin).href;
+          return isAuthForwardingAllowed(parsed.slpUrl, href) ? href : parsed.slpUrl;
+        } catch {
+          return parsed.slpUrl;
+        }
+      };
       const exact = slpMembers.find(
         (entry) =>
           entry.filename.toLowerCase() === parsed.member.toLowerCase()
       );
       if (exact) {
-        setSelectedSlpUrl(new URL(exact.url, parsed.origin).href);
+        setSelectedSlpUrl(safeResolveMemberUrl(exact.url));
       } else if (slpMembers.length > 0) {
         const primary = slpMembers.find((entry) => entry.isPrimary) ?? slpMembers[0];
-        setSelectedSlpUrl(new URL(primary.url, parsed.origin).href);
+        setSelectedSlpUrl(safeResolveMemberUrl(primary.url));
       } else {
         setSelectedSlpUrl(parsed.slpUrl);
       }
@@ -158,7 +173,7 @@ export function OpenFromShareDialog() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [open, parsed, credentials?.token]);
+  }, [open, parsed, credentials]);
 
   const loadMyUploads = useCallback(async () => {
     if (!credentials) {
@@ -207,25 +222,34 @@ export function OpenFromShareDialog() {
     );
   }, [files, searchQuery]);
 
+  const directUrlBlocked = useMemo(
+    () => parsed?.kind === "url" && !isSafeRemoteUrl(parsed.slpUrl),
+    [parsed]
+  );
+
   const handleOpenUrl = useCallback(
     async (targetUrl: string, displayName?: string) => {
       if (opening) return;
       setOpening(true);
       setOpen(false);
       try {
+        const token =
+          credentials && isCredentialOriginAllowedForTarget(credentials.baseUrl, targetUrl)
+            ? credentials.token
+            : undefined;
         await loadProjectFromUrl(targetUrl, {
           displayName,
-          token: credentials?.token,
+          token,
         });
       } finally {
         setOpening(false);
       }
     },
-    [opening, setOpen, credentials?.token]
+    [opening, setOpen, credentials]
   );
 
   const handleSubmitUrl = useCallback(() => {
-    if (!parsed) return;
+    if (!parsed || directUrlBlocked) return;
     const url =
       parsed.kind === "share" ? selectedSlpUrl || parsed.slpUrl : parsed.slpUrl;
     const displayName =
@@ -233,7 +257,7 @@ export function OpenFromShareDialog() {
         ? meta?.name || meta?.originalFilename || undefined
         : undefined;
     void handleOpenUrl(url, displayName);
-  }, [parsed, selectedSlpUrl, meta, handleOpenUrl]);
+  }, [parsed, directUrlBlocked, selectedSlpUrl, meta, handleOpenUrl]);
 
   return (
     <Dialog
@@ -350,7 +374,14 @@ export function OpenFromShareDialog() {
                         className="space-y-1"
                       >
                         {slpMembers.map((m) => {
-                          const fullUrl = new URL(m.url, parsed.origin).href;
+                          let fullUrl: string;
+                          try {
+                            const href = new URL(m.url, parsed.origin).href;
+                            if (!isAuthForwardingAllowed(parsed.slpUrl, href)) return null;
+                            fullUrl = href;
+                          } catch {
+                            return null;
+                          }
                           return (
                             <label
                               key={m.filename}
@@ -384,10 +415,16 @@ export function OpenFromShareDialog() {
                 </div>
               )}
 
-              {parsed?.kind === "url" && (
+              {parsed?.kind === "url" && !directUrlBlocked && (
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Link2 className="h-3.5 w-3.5 shrink-0" />
                   Direct .slp URL — will stream lazily via HTTP Range requests.
+                </div>
+              )}
+
+              {directUrlBlocked && (
+                <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  Local, link-local, and private network URLs cannot be opened remotely.
                 </div>
               )}
 
@@ -401,7 +438,7 @@ export function OpenFromShareDialog() {
                 >
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={!parsed || opening}>
+                <Button type="submit" size="sm" disabled={!parsed || directUrlBlocked || opening}>
                   {opening ? "Opening…" : "Open"}
                 </Button>
               </div>

@@ -62,7 +62,11 @@ import {
   type SlpFormatExportChoice,
 } from "./SlpFormatFields";
 import { SleapShareAccountCard } from "./SleapShareAccountCard";
-import { formatBytes, getSleapShareBaseUrl } from "@/lib/sleapShare/config";
+import {
+  formatBytes,
+  getSleapShareBaseUrl,
+  validateShareOriginUrl,
+} from "@/lib/sleapShare/config";
 import {
   countUnembeddableVideos,
   estimateEmbeddedPackageBytes,
@@ -573,7 +577,17 @@ export function UploadToShareDialog() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => void openExternal(result.shareUrl)}
+                onClick={() => {
+                  const safeUrl = validateShareOriginUrl(
+                    result.shareUrl,
+                    getSleapShareBaseUrl()
+                  );
+                  if (!safeUrl) {
+                    toast.error("Refused to open untrusted share URL.");
+                    return;
+                  }
+                  void openExternal(safeUrl);
+                }}
               >
                 Open on SLEAP Share
                 <ExternalLink className="h-3.5 w-3.5" />
