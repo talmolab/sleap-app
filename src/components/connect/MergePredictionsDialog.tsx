@@ -27,6 +27,11 @@ import { useAppStore } from "@/stores/appStore";
 import { useConnectStore, pathRulesFor } from "@/stores/connectStore";
 import { loadRemotePredictions } from "@/stores/inferenceStore";
 import {
+  RelayedTransferBlockedError,
+  type RelayTransferDecision,
+} from "@/lib/protocolV1/relayGuard";
+import { RelayFallbackCard } from "./RelayFallbackCard";
+import {
   checkMergeCompat,
   filterPredictionsToMatchedVideos,
   translatePathToLocal,
@@ -52,6 +57,7 @@ function shouldAutoMerge(mine: boolean, compat: MergeCompat): boolean {
 
 type Stage =
   | { kind: "loading" }
+  | { kind: "relayed-blocked"; decision: Exclude<RelayTransferDecision, { kind: "allow" }> }
   | { kind: "error"; message: string }
   | { kind: "ready"; predictions: Labels; compat: MergeCompat; jobLabelsPath: string | null }
   | { kind: "merging" }
@@ -67,7 +73,11 @@ export interface MergePredictionsDialogProps {
 
 export function MergePredictionsDialog({ workerId, jobId, mine, onClose }: MergePredictionsDialogProps) {
   const [stage, setStage] = useState<Stage>({ kind: "loading" });
+  const [allowRelayedOverride, setAllowRelayedOverride] = useState(false);
   const jobDetail = useConnectStore((s) => s.jobDetail);
+  const workerLabel = useConnectStore(
+    (s) => s.pairedWorkers.find((w) => w.nodeId === workerId)?.label ?? "the worker",
+  );
   const projectPath = useAppStore((s) => s.projectPath);
   const projectLabels = useAppStore((s) => s.labels);
 
@@ -99,7 +109,10 @@ export function MergePredictionsDialog({ workerId, jobId, mine, onClose }: Merge
           return;
         }
         const jobResult: JobResult = { jobId, success: true, resultBlobs: { predictions: predictionsRef } };
-        const predictions = await loadRemotePredictions(jobResult);
+        const predictions = await loadRemotePredictions(jobResult, {
+          workerId,
+          allowRelayedOverride,
+        });
         if (!predictions) {
           if (!cancelled) setStage({ kind: "error", message: "No predictions were found for this job." });
           return;
@@ -135,7 +148,11 @@ export function MergePredictionsDialog({ workerId, jobId, mine, onClose }: Merge
         setStage({ kind: "ready", predictions, compat, jobLabelsPath });
       } catch (err) {
         if (!cancelled) {
-          setStage({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+          if (err instanceof RelayedTransferBlockedError) {
+            setStage({ kind: "relayed-blocked", decision: err.decision });
+          } else {
+            setStage({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+          }
         }
       }
     })();
@@ -143,7 +160,7 @@ export function MergePredictionsDialog({ workerId, jobId, mine, onClose }: Merge
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workerId, jobId]);
+  }, [workerId, jobId, allowRelayedOverride]);
 
   const handleMergeMatching = async () => {
     if (stage.kind !== "ready" || !projectLabels) return;
@@ -206,6 +223,22 @@ export function MergePredictionsDialog({ workerId, jobId, mine, onClose }: Merge
           <div className="flex items-center gap-2 text-xs text-muted-foreground py-4">
             <Loader2 className="h-4 w-4 animate-spin" /> Opening predictions…
           </div>
+        )}
+        {stage.kind === "relayed-blocked" && (
+          <RelayFallbackCard
+            direction="download"
+            workerLabel={workerLabel}
+            decision={stage.decision}
+            onTransferAnyway={
+              stage.decision.kind === "warn-overridable"
+                ? () => {
+                    setStage({ kind: "loading" });
+                    setAllowRelayedOverride(true);
+                  }
+                : undefined
+            }
+            onCancel={onClose}
+          />
         )}
         {stage.kind === "error" && <p className="text-xs text-red-400">{stage.message}</p>}
 

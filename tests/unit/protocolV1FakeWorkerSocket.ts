@@ -1,23 +1,15 @@
 /**
- * A minimal, scriptable fake of a protocol v1 worker's WebSocket endpoint —
- * NOT a mock of `WorkerClient` itself. Implements just enough of the real
- * wire behavior (`sleap_rtc/protocol_v1/server.py` in `talmolab/sleap-connect`)
- * for `protocolV1Client.test.ts` to drive `WorkerClient` against real request/
- * response/event framing, including real Ed25519 signature checks for
- * `auth.prove` AND `hello.proof` (symmetric auth) — no crypto is faked away.
+ * A minimal, scriptable fake of a protocol v2 worker's WebSocket endpoint —
+ * NOT a mock of `WorkerClient` itself. Implements real protocol v2 wire
+ * behavior (`sleap_connect/protocol_v1/server.py`), including domain-separated
+ * Ed25519 signature checks for `hello.proof`, `auth.prove`, `pair.claim`, and
+ * `blobs.token` — no crypto is faked away.
  *
  * Test-only helper — intentionally not a `*.test.ts` file so bun's test
  * runner doesn't pick it up as a suite.
  */
 import type { WebSocketLike } from "@/lib/protocolV1/client";
 
-// A real Ed25519 keypair every `FakeWorkerSocket` signs `hello.proof` with by
-// default, so `workerNodeId` is a real public key `WorkerClient._verifyWorkerProof`
-// can actually verify against — not an arbitrary placeholder string. Generated
-// lazily (first use, memoized) rather than via top-level await, which hit a
-// TDZ error under bun's --isolate test runner; `workerNodeId` is set once this
-// resolves (see `_respond`'s hello branch), which is always before anything
-// reads it in practice (only after a real `connect()` round-trip completes).
 let _defaultWorkerKeyPairPromise: Promise<{ privateKey: CryptoKey; nodeId: string }> | null = null;
 function getDefaultWorkerKeyPair(): Promise<{ privateKey: CryptoKey; nodeId: string }> {
   if (!_defaultWorkerKeyPairPromise) {
@@ -35,7 +27,7 @@ function getDefaultWorkerKeyPair(): Promise<{ privateKey: CryptoKey; nodeId: str
 
 function bytesToB64(bytes: Uint8Array): string {
   let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]!);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
@@ -55,17 +47,13 @@ export interface FakeWorkerOptions {
   workerNonce?: string;
   protoMin?: number;
   protoMax?: number;
-  /** Announced as `hello.blob_port`; omit to leave it unset (like a worker not running the blob HTTP server). */
+  /** Announced as `hello.blob_port`; omit to leave it unset. */
   blobPort?: number;
   handleRequest?: FakeRequestHandler;
   /**
-   * Overrides `hello.proof` (symmetric auth). Default (omit this entirely):
-   * a real signature over the client's nonce, using the module's shared
-   * default worker keypair — matches a correctly-configured real worker.
-   * `null`: omit `proof` from the hello entirely (an old/misconfigured
-   * worker with no `sign_nonce` wired in). A string: send that literal
-   * value instead (a forged/garbage proof, for the negative-verification
-   * test cases `WorkerClient._verifyWorkerProof` needs to catch).
+   * Overrides `hello.proof` (symmetric auth). Default: real Ed25519 signature
+   * over `"sleap-connect:v2:worker-hello:" + client_nonce`. `null`: omit proof.
+   * A string: send that literal value instead.
    */
   proofOverride?: string | null;
 }
@@ -86,10 +74,6 @@ export class FakeWorkerSocket implements WebSocketLike {
   /** Captured from the client's `hello.node_id` once it arrives. */
   clientNodeId: string | null = null;
 
-  /** A custom `workerNodeId` is known synchronously; the default (real,
-   *  signable) one resolves lazily — see `_resolveWorkerNodeId`. Either
-   *  way, this is always set by the time a real `connect()` round-trip
-   *  (the only way anything reads it) has completed. */
   workerNodeId: string;
   readonly workerNonce: string;
   readonly protoMin: number;
@@ -101,16 +85,15 @@ export class FakeWorkerSocket implements WebSocketLike {
 
   constructor(opts: FakeWorkerOptions = {}) {
     this._usingDefaultKeyPair = opts.workerNodeId === undefined;
-    this.workerNodeId = opts.workerNodeId ?? ""; // resolved before first use if default
+    this.workerNodeId = opts.workerNodeId ?? "";
     this._proofOverride = opts.proofOverride;
     this.workerNonce = opts.workerNonce ?? "worker-nonce";
-    this.protoMin = opts.protoMin ?? 1;
-    this.protoMax = opts.protoMax ?? 1;
+    this.protoMin = opts.protoMin ?? 2;
+    this.protoMax = opts.protoMax ?? 2;
     this.blobPort = opts.blobPort;
     this._handleRequest = opts.handleRequest ?? defaultHandleRequest;
   }
 
-  /** Simulates the transport finishing its connect handshake. */
   simulateOpen(): void {
     this.readyState = OPEN;
     this.onopen?.(undefined);
@@ -127,10 +110,9 @@ export class FakeWorkerSocket implements WebSocketLike {
     this.onclose?.(undefined);
   }
 
-  /** Push an `event` frame to the client, as if the worker emitted it. */
   emitEvent(topic: string, jobId: string, seq: number, data: Record<string, unknown>): void {
     this.onmessage?.({
-      data: JSON.stringify({ v: 1, type: "event", topic, seq, job_id: jobId, data }),
+      data: JSON.stringify({ v: 2, type: "event", topic, seq, job_id: jobId, data }),
     });
   }
 
@@ -141,13 +123,14 @@ export class FakeWorkerSocket implements WebSocketLike {
       if (proof === undefined && this._usingDefaultKeyPair) {
         const { privateKey, nodeId } = await getDefaultWorkerKeyPair();
         this.workerNodeId = nodeId;
-        proof = await signWithWorkerKey(privateKey, frame.nonce as string);
+        proof = await signWithWorkerKey(
+          privateKey,
+          `sleap-connect:v2:worker-hello:${frame.nonce as string}`,
+        );
       }
-      // proof stays undefined here for a custom workerNodeId with no
-      // matching private key to sign with, unless proofOverride set one.
       this.onmessage?.({
         data: JSON.stringify({
-          v: 1,
+          v: 2,
           type: "hello",
           proto: { min: this.protoMin, max: this.protoMax },
           agent: { name: "sleap-connect-worker", version: "0.0.0", platform: "test" },
@@ -167,16 +150,18 @@ export class FakeWorkerSocket implements WebSocketLike {
         this,
       );
       this.onmessage?.({
-        data: JSON.stringify({ v: 1, type: "res", id: frame.id, ...outcome }),
+        data: JSON.stringify({ v: 2, type: "res", id: frame.id, ...outcome }),
       });
     }
   }
 }
 
-/** Signs `nonce` with `privateKey` — the fake-socket counterpart of a real
- *  worker's `WorkerIdentity.sign`. */
-async function signWithWorkerKey(privateKey: CryptoKey, nonce: string): Promise<string> {
-  const signature = await crypto.subtle.sign("Ed25519", privateKey, new TextEncoder().encode(nonce));
+async function signWithWorkerKey(privateKey: CryptoKey, message: string): Promise<string> {
+  const signature = await crypto.subtle.sign(
+    "Ed25519",
+    privateKey,
+    new TextEncoder().encode(message),
+  );
   return bytesToB64(new Uint8Array(signature));
 }
 
@@ -185,14 +170,39 @@ async function defaultHandleRequest(
   params: Record<string, unknown>,
   socket: FakeWorkerSocket,
 ): Promise<FakeResponse> {
-  if (method === "pair.claim") return { result: {} };
+  if (method === "pair.claim") {
+    if (!socket.clientNodeId) {
+      return { error: { code: "internal", msg: "no client node_id captured" } };
+    }
+    const secret = params.secret as string;
+    const sig = params.sig as string;
+    const ok = await verifyEd25519(
+      socket.clientNodeId,
+      `sleap-connect:v2:pair-claim:${socket.workerNonce}:${secret}`,
+      sig,
+    );
+    return ok ? { result: {} } : { error: { code: "auth.bad_signature", msg: "bad pair.claim PoP" } };
+  }
 
   if (method === "auth.prove") {
     if (!socket.clientNodeId) {
       return { error: { code: "internal", msg: "no client node_id captured" } };
     }
-    const ok = await verifyEd25519(socket.clientNodeId, socket.workerNonce, params.sig as string);
+    const ok = await verifyEd25519(
+      socket.clientNodeId,
+      `sleap-connect:v2:client-auth:${socket.workerNonce}`,
+      params.sig as string,
+    );
     return ok ? { result: {} } : { error: { code: "auth.bad_signature", msg: "bad signature" } };
+  }
+
+  if (method === "blobs.token") {
+    return {
+      result: {
+        token: `tok-${String(params.sha256 ?? "").slice(0, 8)}.9999999999`,
+        expires_at: 9999999999,
+      },
+    };
   }
 
   return { error: { code: "proto.unknown_method", msg: `no handler for ${method}` } };
@@ -204,11 +214,11 @@ function b64ToBytes(b64: string): Uint8Array {
   return Uint8Array.from(atob(std), (c) => c.charCodeAt(0));
 }
 
-async function verifyEd25519(nodeIdB64: string, nonce: string, sigB64: string): Promise<boolean> {
+async function verifyEd25519(nodeIdB64: string, message: string, sigB64: string): Promise<boolean> {
   try {
     const publicKey = await crypto.subtle.importKey(
       "raw",
-      b64ToBytes(nodeIdB64),
+      b64ToBytes(nodeIdB64) as BufferSource,
       "Ed25519",
       false,
       ["verify"],
@@ -216,8 +226,8 @@ async function verifyEd25519(nodeIdB64: string, nonce: string, sigB64: string): 
     return await crypto.subtle.verify(
       "Ed25519",
       publicKey,
-      b64ToBytes(sigB64),
-      new TextEncoder().encode(nonce),
+      b64ToBytes(sigB64) as BufferSource,
+      new TextEncoder().encode(message),
     );
   } catch {
     return false;

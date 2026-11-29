@@ -72,13 +72,7 @@ fn main() {
                     "stop_zmq_relay",
                     "start_progress_relay",
                     "stop_progress_relay",
-                    // rtc (remote inference)
-                    "rtc_join_room",
-                    "rtc_connect_worker",
-                    "rtc_send",
-                    "rtc_disconnect_worker",
-                    "rtc_leave_room",
-                    // iroh (remote inference, protocol-v1 transport)
+                    // iroh (remote compute, protocol-v2 transport)
                     "iroh_connect",
                     "iroh_send",
                     "iroh_disconnect",
@@ -86,6 +80,15 @@ fn main() {
                     "iroh_blob_open",
                     "iroh_blob_read_range",
                     "iroh_blob_close",
+                    // iroh reverse-bootstrap pairing invite listener (`sleap2`)
+                    "iroh_pair_invite_start",
+                    "iroh_pair_invite_reply",
+                    "iroh_pair_invite_cancel",
+                    // desktop Ed25519 connect client identity (sign-only IPC) + narrow legacy path-mapping read
+                    "connect_identity_pubkey",
+                    "connect_identity_sign",
+                    "connect_identity_migrate",
+                    "read_legacy_path_mappings",
                     // self-update channels
                     "check_update",
                     "install_update",

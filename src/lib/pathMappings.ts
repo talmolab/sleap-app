@@ -226,45 +226,30 @@ export function resolveProjectPaths(
 }
 
 // ---------------------------------------------------------------------------
-// Persistence (Tauri only)
+// Legacy migration read (Tauri only, via narrow read-only Rust IPC)
 // ---------------------------------------------------------------------------
 
-// The current folder first, then its name before the sleap-rtc → sleap-connect
-// rename (the worker moves it on first run, leaving a symlink on macOS/Linux).
-const CONFIG_DIRS = [".sleap-connect", ".sleap-rtc"];
-const CONFIG_FILE = "config.toml";
-
-/** The config folder in use: the first that exists, else the current name. */
-async function configDir(
-  home: string,
-  join: (...paths: string[]) => Promise<string>,
-  exists: (path: string) => Promise<boolean>,
-): Promise<string> {
-  for (const name of CONFIG_DIRS) {
-    const dir = await join(home, name);
-    if (await exists(dir)) return dir;
-  }
-  return join(home, CONFIG_DIRS[0]);
-}
-
 /**
- * Load saved path mappings from ~/.sleap-connect/config.toml.
- * Returns empty array in browser mode or if the file doesn't exist.
+ * Load legacy saved path mappings from `~/.sleap-connect/config.toml` (or
+ * `~/.sleap-rtc/config.toml`) via a narrow read-only Rust command that parses
+ * only `[[path_mappings]]` entries without exposing worker key/trust files to
+ * the WebView. Returns empty array in browser mode or if none exist.
  */
 export async function loadSavedMappings(): Promise<PathMapping[]> {
   if (!isTauri) return [];
 
   try {
-    const { readTextFile, exists } = await import("@tauri-apps/plugin-fs");
-    const { homeDir, join } = await import("@tauri-apps/api/path");
-
-    const home = await homeDir();
-    const configPath = await join(await configDir(home, join, exists), CONFIG_FILE);
-
-    if (!(await exists(configPath))) return [];
-
-    const content = await readTextFile(configPath);
-    return parsePathMappingsFromToml(content);
+    const [{ invoke }, { sleapCmd }] = await Promise.all([
+      import("@tauri-apps/api/core"),
+      import("@/lib/sleapPlugin"),
+    ]);
+    const mappings = await invoke<PathMapping[]>(sleapCmd("read_legacy_path_mappings"));
+    return Array.isArray(mappings)
+      ? mappings.filter(
+          (m): m is PathMapping =>
+            !!m && typeof m.local === "string" && typeof m.worker === "string",
+        )
+      : [];
   } catch (err) {
     console.warn("[pathMappings] Failed to load saved mappings:", err);
     return [];
@@ -272,44 +257,17 @@ export async function loadSavedMappings(): Promise<PathMapping[]> {
 }
 
 /**
- * Save a new path mapping to ~/.sleap-connect/config.toml.
- * Appends to the file (does not overwrite existing mappings).
- * No-op in browser mode.
+ * Save a path mapping to the currently selected worker's per-worker `pathRules`
+ * in `connectStore`. Never writes to `~/.sleap-connect/config.toml` from the
+ * WebView (fs:scope denies `~/.sleap-connect/**`).
  */
 export async function saveMapping(mapping: PathMapping): Promise<void> {
-  if (!isTauri) return;
-
   try {
-    const { readTextFile, writeTextFile, exists, mkdir } = await import(
-      "@tauri-apps/plugin-fs"
-    );
-    const { homeDir, join } = await import("@tauri-apps/api/path");
-
-    const home = await homeDir();
-    const dirPath = await configDir(home, join, exists);
-    const configPath = await join(dirPath, CONFIG_FILE);
-
-    // Ensure directory exists
-    if (!(await exists(dirPath))) {
-      await mkdir(dirPath, { recursive: true });
+    const { useConnectStore } = await import("@/stores/connectStore");
+    const { selectedWorkerId, addPathRule } = useConnectStore.getState();
+    if (selectedWorkerId) {
+      addPathRule(selectedWorkerId, mapping);
     }
-
-    // Read existing content
-    let content = "";
-    if (await exists(configPath)) {
-      content = await readTextFile(configPath);
-    }
-
-    // Check if this mapping already exists
-    const existing = parsePathMappingsFromToml(content);
-    const alreadyExists = existing.some(
-      (m) => m.local === mapping.local && m.worker === mapping.worker,
-    );
-    if (alreadyExists) return;
-
-    // Append the new mapping
-    const entry = `\n[[path_mappings]]\nlocal = "${mapping.local}"\nworker = "${mapping.worker}"\n`;
-    await writeTextFile(configPath, content + entry);
   } catch (err) {
     console.warn("[pathMappings] Failed to save mapping:", err);
   }

@@ -29,7 +29,11 @@ import {
   type RemoteDownloadProgress,
 } from "@/lib/remoteDownloadProgress";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
-import type { JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
+import { sanitizeWandbUrl, type JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
+import {
+  evaluateRelayTransferGuard,
+  type RelayTransferDecision,
+} from "@/lib/protocolV1/relayGuard";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
 import { isBboxHeadKey } from "@/lib/bboxModels";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
@@ -608,6 +612,15 @@ export interface RemoteTrainingOptions {
   existingPredictions?: "clear_all" | "replace" | "keep";
   /** Max instances and overlap filtering for the post-training inference. */
   postInference?: PostTrainingInferenceSettings;
+  /** Explicit user override to allow a 5–50 MB inline upload over a relayed iroh path. */
+  allowRelayedOverride?: boolean;
+}
+
+export interface RelayBlockedUpload {
+  workerId: string;
+  workerLabel: string;
+  decision: Exclude<RelayTransferDecision, { kind: "allow" }>;
+  retryOpts: RemoteTrainingOptions;
 }
 
 /**
@@ -790,6 +803,8 @@ interface TrainingState {
   log: string[]; // single shared log for all models
   /** Remote `labels_url` download progress on the worker before epochs begin. */
   remoteDownload: RemoteDownloadProgress | null;
+  /** Set when a > 5 MB inline upload was blocked on a settled relayed iroh path. */
+  relayBlockedUpload: RelayBlockedUpload | null;
   /** Remote runs only; `null` when not requested / not reached. */
   postTrainingInference: PostTrainingInference | null;
 
@@ -817,6 +832,7 @@ interface TrainingState {
   removeConfigFile: (slot: string) => void;
   parseYamlConfig: (yamlText: string, filename: string, slot: string, checkpointPath?: string | null) => ConfigFile | null;
   reset: () => void;
+  clearRelayBlockedUpload: () => void;
   startTraining: (opts?: RemoteTrainingOptions | LocalTrainingOptions) => Promise<void>;
   stopTraining: () => Promise<void>;
   cancelTraining: () => Promise<void>;
@@ -1877,6 +1893,7 @@ const initialState = {
   pipelineExportDir: null as string | null,
   log: [] as string[],
   remoteDownload: null as RemoteDownloadProgress | null,
+  relayBlockedUpload: null as RelayBlockedUpload | null,
   postTrainingInference: null as PostTrainingInference | null,
   resetSeq: 0,
   dryRun: null as DryRunState | null,
@@ -2446,6 +2463,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       pipelineExportDir: null,
       log: reusedLines,
       remoteDownload: null,
+      relayBlockedUpload: null,
       postTrainingInference: null,
       dryRun: null,
     });
@@ -2561,7 +2579,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       let labelsPathField: string | undefined;
       let labelsContentField: string | null | undefined;
       let labelsUrlField: string | undefined;
-      let labelsUrlHeadersField: Record<string, string> | undefined;
 
       if (remoteOpts.labelsSource === "worker-file") {
         // Pre-PR3 behavior, unchanged: a path the worker can already read
@@ -2609,6 +2626,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         const { hasChanges } = useAppStore.getState();
         const urlDecision = canUseRemoteLabelsUrl({
           activeRemoteUrl,
+          activeRemoteHeaders,
           hasChanges,
           workerFeatures: wInfo?.features,
           visibility,
@@ -2616,9 +2634,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
         if (urlDecision.eligible) {
           labelsUrlField = urlDecision.url;
-          if (activeRemoteHeaders && Object.keys(activeRemoteHeaders).length > 0) {
-            labelsUrlHeadersField = { ...activeRemoteHeaders };
-          }
           set((s) => ({
             remoteDownload: {
               phase: "downloading",
@@ -2658,6 +2673,33 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         }
 
         const isPurePackage = visibility.length > 0 && visibility.every((v) => v.embedded);
+        // Relayed bulk-transfer guard: block > 5 MB inline uploads on settled relayed
+        // iroh links by default (with slow override up to 50 MB, hard-blocked > 50 MB).
+        const connectSnap = useConnectStore.getState();
+        const workerRoute =
+          connectSnap.connections?.[remoteOpts.workerId]?.route ?? connectSnap.activeTransport;
+        const workerPathInfo = connectSnap.connectionPaths?.[remoteOpts.workerId];
+        const relayDecision = evaluateRelayTransferGuard({
+          route: workerRoute,
+          pathInfo: workerPathInfo,
+          bytes: payload.bytes,
+        });
+        if (
+          relayDecision.kind === "block-hard" ||
+          (relayDecision.kind === "warn-overridable" && !remoteOpts.allowRelayedOverride)
+        ) {
+          set({
+            status: "idle",
+            relayBlockedUpload: {
+              workerId: remoteOpts.workerId,
+              workerLabel: workerLabel(),
+              decision: relayDecision,
+              retryOpts: remoteOpts,
+            },
+          });
+          return;
+        }
+
         if (payload.bytes > LABELS_EMBED_HARD_CAP_BYTES) {
           set({
             status: "error",
@@ -2767,7 +2809,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         labels_path: labelsPathField,
         labels_content: labelsContentField,
         ...(labelsUrlField ? { labels_url: labelsUrlField } : {}),
-        ...(labelsUrlHeadersField ? { labels_url_headers: labelsUrlHeadersField } : {}),
         val_labels_path: remoteOpts.valLabelsPath || undefined,
         project,
         ...(remoteOpts.labelsSource === "window" && remoteOpts.outputDir
@@ -2786,8 +2827,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const logFlusher = createLogFlusher(set, get);
       const onLogLine = (line: string, isProgress?: boolean) => {
         if (line.includes("wandb.ai/")) {
-          const urlMatch = line.match(/(https:\/\/wandb\.ai\/[^\s"}\]>)]+)/);
-          if (urlMatch && get().wandbUrl !== urlMatch[1]) set({ wandbUrl: urlMatch[1] });
+          const urlMatch = line.match(/(https:\/\/[^\s"}\]>)]+)/);
+          const safeUrl = sanitizeWandbUrl(urlMatch?.[1]);
+          if (safeUrl && get().wandbUrl !== safeUrl) set({ wandbUrl: safeUrl });
         }
         const prevDl = get().remoteDownload;
         const nextDl = parseDownloadLogLine(line, prevDl);
@@ -3156,7 +3198,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
               }
             }
           } else if (ev === "train_begin") {
-            if (data.wandb_url) set({ wandbUrl: data.wandb_url });
+            const safeUrl = sanitizeWandbUrl(data.wandb_url);
+            if (safeUrl) set({ wandbUrl: safeUrl });
           } else if (ev === "batch_end") {
             const logs = data.logs ?? {};
             // PyQt reads logs["loss"] for batch loss (falls back to train/loss).
@@ -3268,8 +3311,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
               // W&B URL detection (one-time side effect).
               if (line.includes("wandb.ai/")) {
-                const urlMatch = line.match(/(https:\/\/wandb\.ai\/[^\s"}\]>)]+)/);
-                if (urlMatch) set({ wandbUrl: urlMatch[1] });
+                const urlMatch = line.match(/(https:\/\/[^\s"}\]>)]+)/);
+                const safeUrl = sanitizeWandbUrl(urlMatch?.[1]);
+                if (safeUrl) set({ wandbUrl: safeUrl });
               }
 
               // Model output directory detection (best_ckpt path from sleap-nn).
@@ -3963,8 +4007,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     }
 
     // job.metric: only the fields the local monitor has a home for.
-    if (telemetry.wandbUrl && telemetry.wandbUrl !== get().wandbUrl) {
-      set({ wandbUrl: telemetry.wandbUrl });
+    const safeWandbUrl = sanitizeWandbUrl(telemetry.wandbUrl);
+    if (safeWandbUrl && safeWandbUrl !== get().wandbUrl) {
+      set({ wandbUrl: safeWandbUrl });
     }
     patch((m) => ({
       ...m,
@@ -3972,6 +4017,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       loss: telemetry.latestTrainLoss ?? m.loss,
     }));
   },
+
+  clearRelayBlockedUpload: () => set({ relayBlockedUpload: null }),
 
   fetchAndLoadPostTrainingPredictions: async () => {
     const pending = get().postTrainingInference?.pendingMerge;

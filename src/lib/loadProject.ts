@@ -343,13 +343,13 @@ export async function loadProjectFromUrl(
       : undefined;
 
     // 2. For recognized SLEAP Share URLs, fetch members & metadata in parallel
-    //    (best-effort; never blocks opening a plain URL).
+    //    (best-effort; never blocks opening a plain URL). Always fetch metadata
+    //    so we know whether the dataset is public vs private before deciding
+    //    whether to keep Authorization in `activeRemoteHeaders`.
     const shareExtrasPromise = shareInfo
       ? Promise.all([
           fetchShareMembers(shareInfo.origin, shareInfo.shortcode, bearerToken),
-          !opts?.displayName
-            ? fetchShareMetadata(shareInfo.origin, shareInfo.shortcode, bearerToken)
-            : Promise.resolve(null),
+          fetchShareMetadata(shareInfo.origin, shareInfo.shortcode, bearerToken),
         ])
       : null;
 
@@ -429,7 +429,12 @@ export async function loadProjectFromUrl(
     store.setLabels(labels, displayName);
     const shareStore = useSleapShareStore.getState();
     shareStore.setActiveRemoteUrl(url);
-    shareStore.setActiveRemoteHeaders(authHeaders ?? null);
+    // Do NOT retain Authorization headers for public SLEAP Share datasets —
+    // signed-in users opening public `slp.sh` links don't need auth headers
+    // persisted in store state or ever attached to downstream requests.
+    const effectiveRemoteHeaders =
+      shareInfo && shareIsPrivate === false ? null : (authHeaders ?? null);
+    shareStore.setActiveRemoteHeaders(effectiveRemoteHeaders);
     shareStore.setActiveShareSource(
       shareInfo
         ? {

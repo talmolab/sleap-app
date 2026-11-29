@@ -12,6 +12,7 @@ import { getDocsUrl } from "@/lib/docsUrl";
 
 const openExternal = vi.fn(async () => {});
 const armLocalPolling = vi.fn();
+const disarmLocalPolling = vi.fn();
 const cancelInvite = vi.fn(async () => {});
 
 // ConnectPanel resolves this device's identity on mount, starts an invite
@@ -28,6 +29,7 @@ vi.mock("@/lib/protocolV1/pairInvite", () => ({
     hasIroh: false,
     hasLocalWs: true,
     armLocalPolling,
+    disarmLocalPolling,
     cancel: cancelInvite,
   }),
 }));
@@ -121,7 +123,7 @@ describe("ConnectPanel", () => {
     expect(openExternal).toHaveBeenCalledWith(expectedUrl);
   });
 
-  it("keeps the quick-start uvx command and docs link accessible when workers are already paired", async () => {
+  it("hides duplicate static quick-start when workers are already paired, keeping Pair a new worker and Docs accessible", async () => {
     useConnectStore.setState({
       pairedWorkers: [
         {
@@ -136,8 +138,8 @@ describe("ConnectPanel", () => {
     render(<ConnectPanel />);
     await waitFor(() => expect(screen.getByText(/This device:/)).toBeInTheDocument());
 
-    expect(screen.getByTestId("worker-quick-start")).toBeInTheDocument();
-    expect(screen.getByTestId("worker-uvx-command")).toBeInTheDocument();
+    expect(screen.queryByTestId("worker-quick-start")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pair a new worker" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Docs/i })).toBeInTheDocument();
   });
 });

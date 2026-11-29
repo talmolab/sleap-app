@@ -209,10 +209,12 @@ export interface Credentials {
   privateKey?: string; // Ed25519 private key (URL-safe base64, raw 32 bytes)
 }
 
-/** A content-addressed result blob ref (protocol v1 spec §6.4). */
+/** A content-addressed result blob ref (protocol v2). */
 export interface JobResultBlobRef {
   sha256: string;
   size: number;
+  /** Optional SHA-256 hex digest of `",".join(chunk_hashes)` for iroh blob stream verification. */
+  chunk_hashes_sha256?: string;
 }
 
 export interface JobResult {

@@ -26,8 +26,6 @@
         { "path": "$APPCONFIG/**" },
         { "path": "$APPLOG/**" },
         { "path": "$TEMP/**" },
-        { "path": "$HOME/.sleap-connect/**" },
-        { "path": "$HOME/.sleap-rtc/**" },
         { "path": "$DESKTOP/**" },
         { "path": "$DOCUMENT/**" },
         { "path": "$DOWNLOAD/**" },
@@ -39,6 +37,8 @@
       ],
       "deny": [
         { "path": "$HOME/.sleap-app/**" },
+        { "path": "$HOME/.sleap-connect/**" },
+        { "path": "$HOME/.sleap-rtc/**" },
         { "path": "$HOME/.ssh/**" },
         { "path": "$HOME/.aws/**" },
         { "path": "$HOME/.gnupg/**" },
