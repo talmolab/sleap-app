@@ -184,6 +184,13 @@ describe("protocol v2 pairInvite verification & 1-click approval", () => {
     });
     const workerSig = await signStr(worker.pair.privateKey, canonicalMsg);
 
+    const waitFor = async (predicate: () => boolean, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!predicate() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+    };
+
     // 1. Mismatched remote_node_id MUST be rejected even with a valid signature!
     emitEvent!({
       kind: "offer",
@@ -206,7 +213,7 @@ describe("protocol v2 pairInvite verification & 1-click approval", () => {
         addrs: ["ws://127.0.0.1:9631"],
       }),
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => replies.length >= 1);
     expect(offers).toHaveLength(0);
     expect(replies[0]).toMatchObject({ v: 2, type: "invite.reject", reason: "worker identity mismatch" });
 
@@ -217,7 +224,7 @@ describe("protocol v2 pairInvite verification & 1-click approval", () => {
       remote_node_id: worker.nodeId,
       payload: JSON.stringify({ v: 1, type: "invite.offer", secret: decoded.secret }),
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await waitFor(() => replies.length >= 2);
     expect(replies[1]).toMatchObject({ v: 2, type: "invite.reject" });
     expect(errors.some((e) => /expected v2/i.test(e))).toBe(true);
 
@@ -244,7 +251,7 @@ describe("protocol v2 pairInvite verification & 1-click approval", () => {
         worker_info: { gpu_model: "RTX 4090", gpu_memory_mb: 24576, gpu_count: 1 },
       }),
     });
-    await new Promise((r) => setTimeout(r, 30));
+    await waitFor(() => offers.length >= 1);
     expect(offers).toHaveLength(1);
     expect(replies).toHaveLength(2); // still NOT accepted yet!
     expect(offers[0]!.workerName).toBe("lab-rtx4090");
