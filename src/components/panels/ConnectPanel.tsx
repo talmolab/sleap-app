@@ -1,17 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Loader2, Plug, Trash2, Unplug } from "lucide-react";
+import { BookOpen, ExternalLink, Loader2, Plug, Power, Trash2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useDocsUrl } from "@/lib/docsUrl";
+import { openExternal } from "@/lib/openExternal";
 import { preferredTransport } from "@/lib/protocolV1/pairingPlan";
 import { irohTransportAvailable, transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
 import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { useAppStore } from "@/stores/appStore";
-import { PairWorkerForm, WorkerQuickStart } from "@/components/connect/PairWorkerForm";
-import { forgetWorkerWithConfirm } from "@/components/connect/forgetWorker";
+import { PairWorkerForm, remoteComputeDocsUrl } from "@/components/connect/PairWorkerForm";
+import { forgetWorkerWithConfirm, stopWorkerWithConfirm } from "@/components/connect/forgetWorker";
+import {
+  badgeClassName,
+  isIdleBackgroundNudgeDue,
+  workerExposureBadge,
+  workerLifecycleBadge,
+} from "@/components/connect/workerBadges";
 
 export function ConnectPanel() {
+  const docsUrl = useDocsUrl();
+  const docsHref = remoteComputeDocsUrl(docsUrl);
   const setConnectWindowOpen = useAppStore((s) => s.setConnectWindowOpen);
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
   const connections = useConnectStore((s) => s.connections);
+  const connectionPaths = useConnectStore((s) => s.connectionPaths);
+  const workerInfo = useConnectStore((s) => s.workerInfo);
   const trackedJobs = useConnectStore((s) => s.trackedJobs);
   const selectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
@@ -31,12 +43,6 @@ export function ConnectPanel() {
 
   const irohAvailable = irohTransportAvailable();
 
-  // zustand's persist middleware hydrates asynchronously (a microtask) even
-  // with synchronous localStorage — this component's very first render can
-  // still see `pairedWorkers: []` before that resolves. Correct the initial
-  // guess exactly once so a genuinely non-empty persisted list doesn't get
-  // stuck showing the pair form; a `false` ref guards against re-closing a
-  // form the user re-opened later via the "Add" button.
   const autoClosedPairFormRef = useRef(false);
   useEffect(() => {
     if (!autoClosedPairFormRef.current && pairedWorkers.length > 0) {
@@ -45,8 +51,6 @@ export function ConnectPanel() {
     }
   }, [pairedWorkers.length]);
 
-  // This device's own identity — shown for transparency/debugging, never
-  // needs to be typed in manually (pairClaim sends it automatically).
   useEffect(() => {
     import("@/lib/protocolV1/identity").then(({ getClientIdentity }) =>
       getClientIdentity().then((identity) => setDeviceId(identity.nodeId)),
@@ -66,15 +70,39 @@ export function ConnectPanel() {
 
   return (
     <div className="p-2 space-y-3">
-      <Button
-        size="sm"
-        variant="outline"
-        className="w-full h-7 text-xs"
-        onClick={() => setConnectWindowOpen(true)}
-      >
-        <ExternalLink className="h-3 w-3 mr-1.5" />
-        Open Connect window
-      </Button>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          className="flex-1 h-7 text-xs"
+          onClick={() => setConnectWindowOpen(true)}
+        >
+          <ExternalLink className="h-3 w-3 mr-1.5" />
+          Open Connect window
+        </Button>
+        {!showPairForm && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-7 px-2 text-xs text-primary"
+            asChild
+          >
+            <a
+              href={docsHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open Remote Compute documentation"
+              onClick={(e) => {
+                e.preventDefault();
+                void openExternal(docsHref);
+              }}
+            >
+              <BookOpen className="h-3 w-3 mr-1" />
+              Docs
+            </a>
+          </Button>
+        )}
+      </div>
 
       {connectionStatus === "error" && connectionError && (
         <div className="bg-red-500/8 border border-red-500/20 rounded-md p-2 text-[11px] text-red-400">
@@ -104,8 +132,18 @@ export function ConnectPanel() {
             const isReconnecting = isSelected && connectionStatus === "reconnecting";
             const isConnecting =
               connectingId === w.nodeId || (isSelected && connectionStatus === "connecting");
-            // How to reach it, picked for the user (see `preferredTransport`).
             const route = preferredTransport(w, irohAvailable);
+            const info = workerInfo[w.nodeId];
+            const pathInfo = connectionPaths[w.nodeId];
+            const liveRoute = connections[w.nodeId]?.route ?? (isConnected ? activeTransport ?? undefined : undefined);
+            const lifecycle = workerLifecycleBadge(info, w.ephemeral);
+            const exposure = isConnected ? workerExposureBadge(info, liveRoute, pathInfo) : null;
+            const canStop = isConnected && info?.lifecycle?.remoteStopAllowed === true;
+            const hasActiveJobs = trackedJobs.some(
+              (j) => j.workerId === w.nodeId && j.state === "active",
+            );
+            const showIdleNudge = isConnected && isIdleBackgroundNudgeDue(info, hasActiveJobs);
+
             return (
               <div
                 key={w.nodeId}
@@ -122,27 +160,68 @@ export function ConnectPanel() {
                     }`}
                   />
                   <span className="truncate">{w.label}</span>
-                  {w.ephemeral && (
-                    <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] font-normal text-muted-foreground shrink-0">
-                      Ephemeral
-                    </span>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="ml-auto h-5 w-5 p-0 text-muted-foreground hover:text-red-400"
-                    title="Forget this worker"
-                    onClick={() => void forgetWorkerWithConfirm(w.nodeId)}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </Button>
+                  <div className="ml-auto flex items-center gap-0.5">
+                    {canStop && (
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="h-5 w-5 p-0 text-muted-foreground hover:text-amber-400"
+                        title="Stop remote worker"
+                        aria-label={`Stop ${w.label}`}
+                        onClick={() => void stopWorkerWithConfirm(w.nodeId)}
+                      >
+                        <Power className="h-3 w-3" />
+                      </Button>
+                    )}
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-5 w-5 p-0 text-muted-foreground hover:text-red-400"
+                      title="Forget this worker"
+                      onClick={() => void forgetWorkerWithConfirm(w.nodeId)}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </Button>
+                  </div>
                 </div>
+                {(lifecycle || exposure) && (
+                  <div className="flex flex-wrap items-center gap-1 mt-1">
+                    {lifecycle && (
+                      <span
+                        title={lifecycle.title}
+                        className={`rounded px-1.5 py-0.25 text-[9px] font-normal ${badgeClassName(lifecycle.tone)}`}
+                      >
+                        {lifecycle.label}
+                      </span>
+                    )}
+                    {exposure && (
+                      <span
+                        title={exposure.title}
+                        className={`rounded px-1.5 py-0.25 text-[9px] font-normal ${badgeClassName(exposure.tone)}`}
+                      >
+                        {exposure.label}
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate">
                   {w.nodeId.slice(0, 16)}…{w.addrs[0] ? ` · ${w.addrs[0]}` : ""}
                 </div>
-                {isConnected && activeTransport && (
+                {isConnected && activeTransport && !exposure && (
                   <div className="text-[10px] text-muted-foreground mt-0.5">
                     Connected via {transportLabel(activeTransport)}
+                  </div>
+                )}
+                {showIdleNudge && (
+                  <div className="mt-1.5 flex items-center justify-between gap-1.5 rounded bg-amber-500/10 border border-amber-500/30 px-1.5 py-1 text-[10px] text-amber-300">
+                    <span>Background worker idle &gt; 1h</span>
+                    <button
+                      type="button"
+                      className="underline font-medium hover:text-amber-200 shrink-0"
+                      onClick={() => void stopWorkerWithConfirm(w.nodeId)}
+                    >
+                      Stop worker
+                    </button>
                   </div>
                 )}
                 {w.unpairedAt && (
@@ -196,17 +275,14 @@ export function ConnectPanel() {
       <div className="h-px bg-border" />
 
       {!showPairForm ? (
-        <>
-          <Button
-            size="sm"
-            variant="outline"
-            className="w-full h-7 text-xs"
-            onClick={() => setShowPairForm(true)}
-          >
-            Pair a new worker
-          </Button>
-          <WorkerQuickStart />
-        </>
+        <Button
+          size="sm"
+          variant="outline"
+          className="w-full h-7 text-xs"
+          onClick={() => setShowPairForm(true)}
+        >
+          Pair a new worker
+        </Button>
       ) : (
         <PairWorkerForm
           onPaired={() => setShowPairForm(false)}

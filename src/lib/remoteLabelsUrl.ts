@@ -1,14 +1,20 @@
 /**
  * Eligibility and display helpers for direct worker URL fetch (`TrainJobSpec.labels_url`).
  *
- * When a self-contained `.pkg.slp` (or video-less `.slp`) was opened from a
- * remote HTTP(S) URL such as SLEAP Share (`slp.sh`) and has no unsaved local
- * edits, a worker advertising `"labels_url"` can stream the file straight to
- * its local cache (`<runs_dir>/_url_cache/`) instead of bouncing gigabytes
- * through browser memory and base64 JSON.
+ * When a public, self-contained `.pkg.slp` (or video-less `.slp`) was opened
+ * from a safe `https://` URL such as SLEAP Share (`slp.sh`) and has no unsaved
+ * local edits, a worker advertising `"labels_url"` can stream the file straight
+ * to its local cache instead of bouncing gigabytes through browser memory.
+ *
+ * Security invariants:
+ * - Enforces `isSafeRemoteUrl()` AND HTTPS-only (`https:`).
+ * - Disables direct `labels_url` when the dataset requires private auth headers
+ *   (`activeRemoteHeaders` present) so account-wide `slp.sh` Bearer tokens are
+ *   NEVER forwarded to workers!
  */
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { detectSleapShareUrl } from "@/lib/sleapShare/config";
+import { isSafeRemoteUrl } from "@/lib/urlOpen";
 
 export const WORKER_LABELS_URL_FEATURE = "labels_url";
 
@@ -16,7 +22,13 @@ export type RemoteLabelsUrlDecision =
   | { eligible: true; url: string; displayLabel: string }
   | {
       eligible: false;
-      reason: "no-url" | "unsaved-edits" | "worker-unsupported" | "external-videos";
+      reason:
+        | "no-url"
+        | "unsafe-url"
+        | "private-auth"
+        | "unsaved-edits"
+        | "worker-unsupported"
+        | "external-videos";
       displayLabel?: string;
     };
 
@@ -40,8 +52,16 @@ export function formatRemoteUrlLabel(url: string): string {
   }
 }
 
+function hasPrivateAuthHeaders(headers: Record<string, string> | null | undefined): boolean {
+  if (!headers) return false;
+  return Object.entries(headers).some(
+    ([k, v]) => k.trim().length > 0 && typeof v === "string" && v.trim().length > 0,
+  );
+}
+
 export function canUseRemoteLabelsUrl(opts: {
   activeRemoteUrl: string | null | undefined;
+  activeRemoteHeaders?: Record<string, string> | null;
   hasChanges: boolean;
   workerFeatures?: readonly string[] | null;
   visibility: readonly VideoVisibility[];
@@ -55,11 +75,16 @@ export function canUseRemoteLabelsUrl(opts: {
   } catch {
     return { eligible: false, reason: "no-url" };
   }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return { eligible: false, reason: "no-url" };
+  if (parsed.protocol !== "https:" || !isSafeRemoteUrl(rawUrl, { allowLocalhost: false })) {
+    return { eligible: false, reason: "unsafe-url" };
   }
 
   const displayLabel = formatRemoteUrlLabel(rawUrl);
+
+  // Never forward account-wide SLEAP Share Bearer tokens or auth headers to workers.
+  if (hasPrivateAuthHeaders(opts.activeRemoteHeaders)) {
+    return { eligible: false, reason: "private-auth", displayLabel };
+  }
 
   // Only self-contained packages (all videos embedded, or no videos) can be
   // fetched directly by the worker without path-mapping external media.

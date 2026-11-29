@@ -1,13 +1,8 @@
 /**
  * Connect window §4b.3 — the left-column list of paired workers: a status
  * dot (idle/busy/offline, or a flagged identity mismatch), the GPU specs
- * line (`worker.info`, refreshed by ConnectDialog on open), route, filter
- * chips, "+ Pair worker", and the empty state.
- *
- * Selecting a card only changes which worker THIS WINDOW shows (`onSelect`,
- * owned by `ConnectDialog`) — it never touches connectStore's
- * `selectedWorkerId` (the app's actual training/inference backend, owned by
- * `BackendPicker`).
+ * line (`worker.info`, refreshed by ConnectDialog on open), lifecycle &
+ * exposure badges, filter chips, "+ Pair worker", and clean empty state.
  */
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -17,6 +12,7 @@ import { transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
 import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { PairWorkerForm } from "./PairWorkerForm";
 import { forgetWorkerWithConfirm } from "./forgetWorker";
+import { badgeClassName, workerExposureBadge, workerLifecycleBadge } from "./workerBadges";
 
 export type WorkerStatusBucket = "idle" | "busy" | "offline";
 
@@ -92,6 +88,7 @@ export interface WorkerListProps {
 export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
   const connections = useConnectStore((s) => s.connections);
+  const connectionPaths = useConnectStore((s) => s.connectionPaths);
   const trackedJobs = useConnectStore((s) => s.trackedJobs);
   const workerErrors = useConnectStore((s) => s.workerErrors);
   const workerInfo = useConnectStore((s) => s.workerInfo);
@@ -107,9 +104,6 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
 
   const [filter, setFilter] = useState<"all" | WorkerStatusBucket>("all");
   const [showPairForm, setShowPairForm] = useState(false);
-  // The worker whose "Re-pair" is currently showing its own PairWorkerForm —
-  // at most one at a time (a second worker's identity changing while this is
-  // open just replaces which card owns it).
   const [repairingId, setRepairingId] = useState<string | null>(null);
 
   const statuses = useMemo(() => {
@@ -165,13 +159,10 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
 
       {pairedWorkers.length === 0 ? (
         <div className="p-3 space-y-1.5 text-[11px] text-muted-foreground">
-          <p>No workers paired yet. On the machine you want to train/infer on, in your data folder:</p>
-          <code className="block bg-black/30 px-1.5 py-1 rounded font-mono text-[10px]">
-            sleap-connect serve
-          </code>
-          <p>
-            Then paste the pairing code it prints below (for a new one:{" "}
-            <code className="font-mono">sleap-connect pair</code>).
+          <p>No workers paired yet.</p>
+          <p className="text-[10px] leading-relaxed">
+            Use the setup command on the right, or click <strong>+ Pair worker</strong> above to
+            connect a GPU machine.
           </p>
         </div>
       ) : (
@@ -205,8 +196,13 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
           <div className="space-y-1.5">
             {filtered.map((w) => {
               const status = statuses.get(w.nodeId)!;
-              const specs = workerSpecsLine(workerInfo[w.nodeId]);
+              const info = workerInfo[w.nodeId];
+              const specs = workerSpecsLine(info);
               const route = connections[w.nodeId]?.route;
+              const pathInfo = connectionPaths[w.nodeId];
+              const lifecycle = workerLifecycleBadge(info, w.ephemeral);
+              const exposure =
+                status.bucket !== "offline" ? workerExposureBadge(info, route, pathInfo) : null;
               const isSelected = selectedId === w.nodeId;
               return (
                 <div key={w.nodeId} className="space-y-1">
@@ -222,21 +218,36 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                     <div className="flex items-center gap-1.5 text-xs font-medium">
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${status.dotClass}`} />
                       <span className="truncate">{w.label}</span>
-                      {w.ephemeral && (
-                        <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] font-normal text-muted-foreground shrink-0">
-                          Ephemeral
-                        </span>
-                      )}
                       <span className="ml-auto text-[10px] text-muted-foreground shrink-0">
                         {status.label}
                       </span>
                     </div>
+                    {(lifecycle || exposure) && (
+                      <div className="flex flex-wrap items-center gap-1 mt-1">
+                        {lifecycle && (
+                          <span
+                            title={lifecycle.title}
+                            className={`rounded px-1.5 py-0.25 text-[9px] font-normal ${badgeClassName(lifecycle.tone)}`}
+                          >
+                            {lifecycle.label}
+                          </span>
+                        )}
+                        {exposure && (
+                          <span
+                            title={exposure.title}
+                            className={`rounded px-1.5 py-0.25 text-[9px] font-normal ${badgeClassName(exposure.tone)}`}
+                          >
+                            {exposure.label}
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {specs && (
                       <div className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate">
                         {specs}
                       </div>
                     )}
-                    {route && status.bucket !== "offline" && (
+                    {route && status.bucket !== "offline" && !exposure && (
                       <div className="text-[10px] text-muted-foreground mt-0.5">
                         via {transportLabel(route)}
                       </div>
@@ -259,8 +270,8 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                   {status.unpaired && repairingId !== w.nodeId && (
                     <div className="px-2 space-y-1 text-[10px] text-red-400">
                       <p>
-                        This device was unpaired by {w.label}. Ask for a new code
-                        (<code className="font-mono">sleap-connect pair</code>) to use it again.
+                        This device was unpaired by {w.label}. Ask for a new code (
+                        <code className="font-mono">sleap-connect pair</code>) to use it again.
                       </p>
                       <div className="flex items-center gap-1.5">
                         <Button
@@ -287,9 +298,6 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                       showCancel
                       pasteOnly
                       onPaired={() => {
-                        // A new identity is a new worker entry: the old (dead)
-                        // one would otherwise linger alongside it. An unpaired
-                        // worker re-pairs into its OWN entry — keep that.
                         if (status.identityMismatch) void forgetWorker(w.nodeId);
                         setRepairingId(null);
                       }}

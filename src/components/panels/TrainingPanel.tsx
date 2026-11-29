@@ -11,6 +11,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, BBOX_REMOTE_UNSUPPORTED, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
+import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
 import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
@@ -20,6 +21,8 @@ import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { TrainingConfigDialog } from "@/components/dialogs/TrainingConfigDialog";
 import { arborescenceMessage, arborescenceProblems, hasTrackedUserInstances, ID_NO_TRACKS_MESSAGE } from "@/lib/trainingChecks";
 import { RemoteDataSummary } from "@/components/connect/RemoteDataSummary";
+import { RelayFallbackCard } from "@/components/connect/RelayFallbackCard";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { RemoteOutputFolder } from "@/components/connect/RemoteOutputFolder";
 import { HiddenVideosDialog } from "@/components/connect/HiddenVideosDialog";
 import { RemoteRunCard } from "@/components/connect/RemoteRunCard";
@@ -775,6 +778,9 @@ function TrainingPanelContent() {
   const pipelineExportDir = useTrainingStore((s) => s.pipelineExportDir);
   const postTrainingInference = useTrainingStore((s) => s.postTrainingInference);
   const remoteDownload = useTrainingStore((s) => s.remoteDownload);
+  const relayBlockedUpload = useTrainingStore((s) => s.relayBlockedUpload);
+  const clearRelayBlockedUpload = useTrainingStore((s) => s.clearRelayBlockedUpload);
+  const setUploadToShareDialogOpen = useSleapShareStore((s) => s.setUploadToShareDialogOpen);
   // Training is over once post-training inference runs: Stop Early has
   // nothing to stop (it would just end the inference job), so only Cancel.
   const inferenceRunning = postTrainingInference?.status === "running";
@@ -1011,13 +1017,14 @@ function TrainingPanelContent() {
   const [exportFormat, setExportFormat] = useState<"none" | "onnx" | "tensorrt">("none");
   const [useExportedForInference, setUseExportedForInference] = useState(false);
   // Auto-open the W&B run page once its URL becomes available, if requested.
+  const safeWandbUrl = sanitizeWandbUrl(wandbUrl);
   const openedWandbUrlRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!wandbUrl || !autoOpenWandb) return;
-    if (openedWandbUrlRef.current === wandbUrl) return;
-    openedWandbUrlRef.current = wandbUrl;
-    void openExternal(wandbUrl);
-  }, [wandbUrl, autoOpenWandb]);
+    if (!safeWandbUrl || !autoOpenWandb) return;
+    if (openedWandbUrlRef.current === safeWandbUrl) return;
+    openedWandbUrlRef.current = safeWandbUrl;
+    void openExternal(safeWandbUrl);
+  }, [safeWandbUrl, autoOpenWandb]);
   const [fileBrowserOpen, setFileBrowserOpen] = useState(false);
   const [fileBrowserCallback, setFileBrowserCallback] = useState<
     ((path: string) => void) | null
@@ -1549,6 +1556,32 @@ function TrainingPanelContent() {
                           labels={labels}
                           inferenceTarget={inferenceTarget}
                           onResult={setVisibility}
+                          onUseWorkerFiles={() => setLabelsSource("worker-file")}
+                        />
+                      )}
+                      {relayBlockedUpload && (
+                        <RelayFallbackCard
+                          direction="upload"
+                          workerLabel={relayBlockedUpload.workerLabel}
+                          decision={relayBlockedUpload.decision}
+                          onUploadToShare={() => {
+                            clearRelayBlockedUpload();
+                            setUploadToShareDialogOpen(true);
+                          }}
+                          onUseWorkerFiles={() => {
+                            clearRelayBlockedUpload();
+                            setLabelsSource("worker-file");
+                          }}
+                          onTransferAnyway={
+                            relayBlockedUpload.decision.kind === "warn-overridable"
+                              ? () => {
+                                  const retryOpts = relayBlockedUpload.retryOpts;
+                                  clearRelayBlockedUpload();
+                                  void startTraining({ ...retryOpts, allowRelayedOverride: true });
+                                }
+                              : undefined
+                          }
+                          onCancel={() => clearRelayBlockedUpload()}
                         />
                       )}
                     </>
@@ -1764,12 +1797,16 @@ function TrainingPanelContent() {
 
         <Separator />
 
-        {/* ── W&B link (shown as soon as available) ─────────────── */}
-        {wandbUrl && (
+        {/* ── W&B link (shown as soon as available, strictly https://*.wandb.ai) ── */}
+        {safeWandbUrl && (
           <a
-            href={wandbUrl}
+            href={safeWandbUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              void openExternal(safeWandbUrl);
+            }}
             className="flex items-center gap-1.5 text-[11px] text-blue-400 hover:underline bg-blue-500/8 border border-blue-500/20 rounded-md px-2 py-1.5"
           >
             <ExternalLink className="h-3 w-3" />

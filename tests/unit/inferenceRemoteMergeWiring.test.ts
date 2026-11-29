@@ -139,7 +139,13 @@ describe("fetchAndMergeRemoteResult over an iroh connection (item 2.4)", () => {
 
     expect(fetchResultBlobMock).not.toHaveBeenCalled();
     expect(loadSlpMock).not.toHaveBeenCalled();
-    expect(createTauriIrohBlobRangeSourceMock).toHaveBeenCalledWith(7, "abc123", 4096);
+    expect(createTauriIrohBlobRangeSourceMock).toHaveBeenCalledWith(
+      7,
+      "abc123",
+      4096,
+      undefined,
+      { chunkHashesSha256: undefined },
+    );
     expect(readSlpStreamingMock).toHaveBeenCalledTimes(1);
     expect(cmdArg()).toBe(MergePredictions);
     expect(paramsArg().mode).toBe("clear_all");

@@ -88,11 +88,6 @@ vi.mock("@/platform/backend", () => ({
   spawnOverlayServe: vi.fn(async () => {}),
   killOverlayServe: vi.fn(async () => {}),
   runExport: vi.fn(async () => {}),
-  rtcJoinRoom: vi.fn(async () => {}),
-  rtcConnectWorker: vi.fn(async () => {}),
-  rtcSend: vi.fn(async () => {}),
-  rtcDisconnectWorker: vi.fn(async () => {}),
-  rtcLeaveRoom: vi.fn(async () => {}),
   runTraining: runTrainingMock,
   // Local inference: read the job's copy, as the real runInference does when
   // the project file is in format 3.0.

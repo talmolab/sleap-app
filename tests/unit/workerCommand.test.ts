@@ -1,5 +1,6 @@
 import { describe, it, expect } from "../bun-test";
 import {
+  buildSshTunnelCommand,
   buildWorkerUvxCommand,
   sleapConnectToolSpec,
   SLEAP_CONNECT_PRERELEASE_SPEC,
@@ -34,15 +35,24 @@ const WORKER_03: WorkerInfo = {
 };
 
 describe("workerCommand", () => {
-  it("builds single cross-platform uvx commands for prerelease and stable with optional --pair", () => {
+  it("builds single cross-platform uvx commands with explicit --local-only / --remote and optional --pair", () => {
     expect(buildWorkerUvxCommand({ channel: "prerelease" })).toBe(
-      `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve`,
+      `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
     );
-    expect(buildWorkerUvxCommand({ channel: "stable" })).toBe(
-      `uvx --python 3.11 --from "${SLEAP_CONNECT_STABLE_SPEC}" --torch-backend auto sleap-connect serve`,
+    expect(buildWorkerUvxCommand({ channel: "stable", mode: "local" })).toBe(
+      `uvx --python 3.11 --from "${SLEAP_CONNECT_STABLE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
     );
-    expect(buildWorkerUvxCommand({ channel: "prerelease", pairInvite: "sleap2abc" })).toContain(
-      "sleap-connect serve --pair sleap2abc",
+    expect(buildWorkerUvxCommand({ channel: "prerelease", mode: "remote", pairInvite: "sleap2abc" })).toBe(
+      `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --remote --pair sleap2abc`,
+    );
+    expect(buildWorkerUvxCommand({ channel: "prerelease", mode: "local", pairInvite: "sleap2abc" })).toContain(
+      "sleap-connect serve --local-only --pair sleap2abc",
+    );
+  });
+
+  it("builds standard SSH port-forwarding command for remote --local-only workers", () => {
+    expect(buildSshTunnelCommand()).toBe(
+      "ssh -L 9631:127.0.0.1:9631 -L 9632:127.0.0.1:9632 <user>@<host>",
     );
   });
 

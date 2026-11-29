@@ -348,17 +348,39 @@ export async function loadAndMergePredictionBytes(
  */
 export async function loadRemotePredictions(
   result: JobResult,
+  opts?: { allowRelayedOverride?: boolean; workerId?: string },
 ): Promise<Awaited<ReturnType<typeof loadSlp>> | null> {
   const ref = result.resultBlobs?.predictions;
   if (!ref) return null;
   const { useConnectStore } = await import("@/stores/connectStore");
-  const { activeTransport, _client } = useConnectStore.getState();
+  const connectState = useConnectStore.getState();
+  const { activeTransport, _client, selectedWorkerId, connections, connectionPaths } = connectState;
+  const workerId = opts?.workerId ?? selectedWorkerId;
+  const route = (workerId ? connections?.[workerId]?.route : undefined) ?? activeTransport;
 
-  if (activeTransport === "iroh") {
+  if (route === "iroh") {
+    const { evaluateRelayTransferGuard, RelayedTransferBlockedError } = await import(
+      "@/lib/protocolV1/relayGuard"
+    );
+    const pathInfo = workerId ? connectionPaths?.[workerId] : undefined;
+    const guard = evaluateRelayTransferGuard({ route, pathInfo, bytes: ref.size });
+    if (
+      guard.kind === "block-hard" ||
+      (guard.kind === "warn-overridable" && !opts?.allowRelayedOverride)
+    ) {
+      throw new RelayedTransferBlockedError(guard);
+    }
+
     const connId = _client?.authenticated ? _client.irohConnectionId : null;
     if (connId === null || connId === undefined) throw new Error("Not connected to a worker");
     const { createTauriIrohBlobRangeSource } = await import("@/lib/protocolV1/tauriIrohBlob");
-    const { source, dispose } = createTauriIrohBlobRangeSource(connId, ref.sha256, ref.size);
+    const { source, dispose } = createTauriIrohBlobRangeSource(
+      connId,
+      ref.sha256,
+      ref.size,
+      undefined,
+      { chunkHashesSha256: ref.chunk_hashes_sha256 },
+    );
     try {
       return await readSlpStreaming(source, {
         openVideos: false,

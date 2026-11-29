@@ -7,8 +7,12 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Laptop,
   Loader2,
   RefreshCw,
+  Server,
+  ShieldCheck,
+  Terminal,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,11 +20,6 @@ import { useDocsUrl } from "@/lib/docsUrl";
 import { openExternal } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { decodePairCode, isPairCode } from "@/lib/protocolV1/pairCode";
-import {
-  DEFAULT_INVITE_TTL_SECS,
-  startPairInviteSession,
-  type PairInviteSession,
-} from "@/lib/protocolV1/pairInvite";
 import {
   NOT_A_CODE,
   planPairing,
@@ -30,13 +29,18 @@ import {
 } from "@/lib/protocolV1/pairingPlan";
 import { irohTransportAvailable, parseTicketIroh } from "@/lib/protocolV1/transport";
 import { DEFAULT_SLEAP_NN_CHANNEL } from "@/lib/sleapNnVersion";
-import { buildWorkerUvxCommand, type WorkerChannel } from "@/lib/workerCommand";
-import { resolveDeviceName, useConnectStore } from "@/stores/connectStore";
+import {
+  buildSshTunnelCommand,
+  buildWorkerUvxCommand,
+  type WorkerChannel,
+} from "@/lib/workerCommand";
+import { useConnectStore } from "@/stores/connectStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 
-/** Default one-liner (without `--pair`) to start a sleap-connect worker via uvx. */
+/** Default one-liner (without `--pair`) to start a local-only sleap-connect worker via uvx. */
 export const WORKER_UVX_COMMAND = buildWorkerUvxCommand({
   channel: DEFAULT_SLEAP_NN_CHANNEL,
+  mode: "local",
 });
 
 /** Resolve the Remote Compute guide URL for the running app's docs channel. */
@@ -50,22 +54,32 @@ function formatRemainingMins(expiresAt: number, nowSecs: number): string {
   return `${mins}m`;
 }
 
+type DesktopSetupMode = "remote" | "local";
+type WebSetupMode = "this-computer" | "ssh-tunnel";
+
 export interface WorkerQuickStartProps {
   className?: string;
   /**
-   * When true, binds an ephemeral `sleap2` invite session and embeds
-   * `--pair sleap2...` in the copyable `uvx` command for zero-copy-back pairing.
+   * When true, acquires the shared `sleap2` invite session and embeds
+   * `--pair sleap2...` in the copyable `uvx` command for 1-click pairing.
    * Defaults to false for static read-only quick-start cards.
    */
   enableInvite?: boolean;
-  /** Called right after an automatic `sleap2` invite completes pairing. */
+  /** Called right after a `sleap2` invite completes pairing. */
   onPaired?: () => void;
 }
 
 /**
- * Copyable single cross-platform `uvx` command card with Pre-release (0.4) /
- * Stable (0.3) channel selection, explicit data-folder note, Docs link, and
- * optional live `sleap2` zero-copy-back pairing listener.
+ * Copyable single cross-platform `uvx` command card with:
+ * - Desktop: 2-way selector ("Remote machine (anywhere)" emitting `--remote`
+ *   without polling localhost vs "This computer / SSH tunnel" emitting
+ *   `--local-only` and arming `127.0.0.1:9631` polling ONLY in this mode).
+ * - Web: always emits `--local-only` with "This computer" vs "Remote machine
+ *   (SSH tunnel)" selector showing the exact copyable `ssh -L` command.
+ * - Shared invite session in `connectStore` so `ConnectPanel` and
+ *   `ConnectDialog` never bind duplicate iroh listeners.
+ * - 1-click pairing approval card (worker name, GPU, transport, short key
+ *   fingerprint) before sending `invite.accept`.
  */
 export function WorkerQuickStart({
   className,
@@ -74,23 +88,31 @@ export function WorkerQuickStart({
 }: WorkerQuickStartProps) {
   const docsUrl = useDocsUrl();
   const envChannel = useEnvironmentStore((s) => s.sleapNnChannel);
-  const completePairInvite = useConnectStore((s) => s.completePairInvite);
+
+  const inviteSession = useConnectStore((s) => s.inviteSession);
+  const inviteLoading = useConnectStore((s) => s.inviteLoading);
+  const inviteExpired = useConnectStore((s) => s.inviteExpired);
+  const inviteError = useConnectStore((s) => s.inviteError);
+  const pendingInviteOffer = useConnectStore((s) => s.pendingInviteOffer);
+  const acquireInviteSession = useConnectStore((s) => s.acquireInviteSession);
+  const refreshInviteSession = useConnectStore((s) => s.refreshInviteSession);
+  const armInviteLocalPolling = useConnectStore((s) => s.armInviteLocalPolling);
+  const disarmInviteLocalPolling = useConnectStore((s) => s.disarmInviteLocalPolling);
+  const approveInviteOffer = useConnectStore((s) => s.approveInviteOffer);
+  const declineInviteOffer = useConnectStore((s) => s.declineInviteOffer);
+
+  const irohAvailable = irohTransportAvailable();
 
   const [channel, setChannel] = useState<WorkerChannel>(envChannel ?? DEFAULT_SLEAP_NN_CHANNEL);
+  const [desktopMode, setDesktopMode] = useState<DesktopSetupMode>("remote");
+  const [webMode, setWebMode] = useState<WebSetupMode>("this-computer");
   const [copied, setCopied] = useState(false);
-  const [session, setSession] = useState<PairInviteSession | null>(null);
-  const [sessionLoading, setSessionLoading] = useState(false);
-  const [sessionExpired, setSessionExpired] = useState(false);
-  const [localPollingArmed, setLocalPollingArmed] = useState(false);
+  const [copiedSsh, setCopiedSsh] = useState(false);
+  const [approving, setApproving] = useState(false);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
-  const [inviteNonce, setInviteNonce] = useState(0);
 
   const onPairedRef = useRef(onPaired);
   onPairedRef.current = onPaired;
-  const completeRef = useRef(completePairInvite);
-  completeRef.current = completePairInvite;
-
-  const irohAvailable = irohTransportAvailable();
 
   useEffect(() => {
     if (!copied) return;
@@ -99,88 +121,100 @@ export function WorkerQuickStart({
   }, [copied]);
 
   useEffect(() => {
-    if (!enableInvite) {
-      setSession(null);
-      setSessionLoading(false);
-      setSessionExpired(false);
-      setLocalPollingArmed(false);
-      return;
-    }
-    let cancelled = false;
-    let activeSession: PairInviteSession | null = null;
-    setSessionLoading(true);
-    setSessionExpired(false);
-    setLocalPollingArmed(false);
+    if (!copiedSsh) return;
+    const timer = setTimeout(() => setCopiedSsh(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedSsh]);
 
-    void startPairInviteSession({
-      ttlSecs: DEFAULT_INVITE_TTL_SECS,
-      getDeviceName: resolveDeviceName,
-      onPaired: (worker) => {
-        if (cancelled) return;
-        void completeRef.current(worker).then(() => {
-          onPairedRef.current?.();
-        });
-      },
-      onExpired: () => {
-        if (!cancelled) setSessionExpired(true);
-      },
-    })
-      .then((created) => {
-        if (cancelled) {
-          void created.cancel();
-          return;
-        }
-        activeSession = created;
-        setSession(created);
-        setSessionLoading(false);
-        // On desktop, also listen locally right away (no browser LNA prompt).
-        if (irohAvailable) {
-          created.armLocalPolling();
-          setLocalPollingArmed(true);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setSessionLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-      if (activeSession) void activeSession.cancel();
-    };
-  }, [enableInvite, inviteNonce, irohAvailable]);
-
-  // Update remaining-minutes counter once a minute while waiting.
+  // Acquire a shared ref-counted invite session while mounted with enableInvite.
   useEffect(() => {
-    if (!session || sessionExpired) return;
+    if (!enableInvite) return;
+    return acquireInviteSession(() => {
+      onPairedRef.current?.();
+    });
+  }, [enableInvite, acquireInviteSession]);
+
+  // Desktop: arm 127.0.0.1:9631 polling ONLY in "This computer / SSH tunnel" mode;
+  // never poll localhost while in "Remote machine (anywhere)" mode!
+  useEffect(() => {
+    if (!enableInvite || !irohAvailable || !inviteSession || inviteExpired) return;
+    if (desktopMode === "local") {
+      armInviteLocalPolling();
+    } else {
+      disarmInviteLocalPolling();
+    }
+  }, [
+    enableInvite,
+    irohAvailable,
+    desktopMode,
+    inviteSession?.inviteCode,
+    inviteExpired,
+    armInviteLocalPolling,
+    disarmInviteLocalPolling,
+  ]);
+
+  // Update remaining-minutes counter periodically while waiting.
+  useEffect(() => {
+    if (!inviteSession || inviteExpired) return;
     setNowSecs(Math.floor(Date.now() / 1000));
     const timer = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 30_000);
     return () => clearInterval(timer);
-  }, [session, sessionExpired]);
+  }, [inviteSession, inviteExpired]);
+
+  const effectiveCommandMode = irohAvailable && desktopMode === "remote" ? "remote" : "local";
+  const showSshCommand = (!irohAvailable && webMode === "ssh-tunnel") || (irohAvailable && desktopMode === "local");
+  const sshCommand = buildSshTunnelCommand();
 
   const command = buildWorkerUvxCommand({
     channel,
-    pairInvite: enableInvite && !sessionExpired ? (session?.inviteCode ?? null) : null,
+    mode: effectiveCommandMode,
+    pairInvite: enableInvite && !inviteExpired ? (inviteSession?.inviteCode ?? null) : null,
   });
 
   const docsHref = remoteComputeDocsUrl(docsUrl);
 
-  const armPollingIfNeeded = useCallback(() => {
-    if (session && !sessionExpired && !localPollingArmed) {
-      session.armLocalPolling();
-      setLocalPollingArmed(true);
+  const armPollingIfLocalMode = useCallback(() => {
+    if (!enableInvite || !inviteSession || inviteExpired) return;
+    if (effectiveCommandMode === "local" && !inviteSession.localPollingArmed) {
+      armInviteLocalPolling();
     }
-  }, [session, sessionExpired, localPollingArmed]);
+  }, [enableInvite, inviteSession, inviteExpired, effectiveCommandMode, armInviteLocalPolling]);
 
   const handleCopy = async () => {
-    armPollingIfNeeded();
+    armPollingIfLocalMode();
     if (!navigator.clipboard?.writeText) return;
     try {
       await navigator.clipboard.writeText(command);
       setCopied(true);
     } catch {
-      // Clipboard unavailable (e.g., restricted context) — select-all still lets the user copy manually.
+      // Clipboard unavailable — select-all still lets the user copy manually.
     }
   };
+
+  const handleCopySsh = async () => {
+    armPollingIfLocalMode();
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(sshCommand);
+      setCopiedSsh(true);
+    } catch {
+      // Clipboard unavailable.
+    }
+  };
+
+  const handleApprove = async () => {
+    setApproving(true);
+    try {
+      await approveInviteOffer();
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const isListening =
+    !!inviteSession &&
+    !inviteExpired &&
+    (effectiveCommandMode === "remote" ? inviteSession.hasIroh : inviteSession.localPollingArmed);
 
   return (
     <div
@@ -210,6 +244,125 @@ export function WorkerQuickStart({
           <ExternalLink className="h-2.5 w-2.5" />
         </a>
       </div>
+
+      {/* 1-Click Pairing Approval Card (replaces silent auto-accept) */}
+      {enableInvite && pendingInviteOffer && (
+        <div
+          data-testid="pairing-approval-card"
+          className="rounded-md border border-primary/50 bg-primary/10 p-2.5 space-y-2"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>Approve pairing request?</span>
+          </div>
+          <div className="space-y-0.5 text-[10px]">
+            <div className="flex items-center gap-1.5">
+              <span className="font-medium text-foreground truncate">
+                {pendingInviteOffer.workerName}
+              </span>
+              {pendingInviteOffer.ephemeral && (
+                <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] text-muted-foreground">
+                  Ephemeral
+                </span>
+              )}
+              <span className="ml-auto rounded bg-zinc-800 px-1.5 py-0.25 text-[9px] text-muted-foreground border border-border">
+                {pendingInviteOffer.transport === "iroh" ? "iroh (remote)" : "local / SSH"}
+              </span>
+            </div>
+            {pendingInviteOffer.gpuSummary && (
+              <div className="font-mono text-muted-foreground truncate">
+                {pendingInviteOffer.gpuSummary}
+              </div>
+            )}
+            <div className="text-muted-foreground font-mono">
+              Key fingerprint: <span className="text-foreground/90">{pendingInviteOffer.fingerprint}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <Button
+              type="button"
+              size="xs"
+              className="flex-1 h-6 text-[11px]"
+              disabled={approving}
+              onClick={() => void handleApprove()}
+            >
+              {approving && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+              Approve
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-6 text-[11px]"
+              disabled={approving}
+              onClick={() => void declineInviteOffer()}
+            >
+              Decline
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Location / exposure selector */}
+      {irohAvailable ? (
+        <div
+          className="flex items-center gap-1"
+          role="group"
+          aria-label="Worker location"
+        >
+          {(
+            [
+              { key: "remote", label: "Remote machine (anywhere)", Icon: Server },
+              { key: "local", label: "This computer / SSH tunnel", Icon: Laptop },
+            ] as const
+          ).map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={desktopMode === key}
+              onClick={() => setDesktopMode(key)}
+              className={cn(
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border transition-colors",
+                desktopMode === key
+                  ? "bg-primary/15 border-primary text-foreground font-medium"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="h-2.5 w-2.5 shrink-0" />
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div
+          className="flex items-center gap-1"
+          role="group"
+          aria-label="Worker location"
+        >
+          {(
+            [
+              { key: "this-computer", label: "This computer", Icon: Laptop },
+              { key: "ssh-tunnel", label: "Remote machine (SSH tunnel)", Icon: Terminal },
+            ] as const
+          ).map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={webMode === key}
+              onClick={() => setWebMode(key)}
+              className={cn(
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border transition-colors",
+                webMode === key
+                  ? "bg-primary/15 border-primary text-foreground font-medium"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="h-2.5 w-2.5 shrink-0" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Channel selector: Pre-release (0.4 / SLP 3.0) vs Stable (0.3) */}
       <div className="flex items-center gap-1" role="group" aria-label="Worker version channel">
@@ -245,7 +398,7 @@ export function WorkerQuickStart({
       <div className="flex items-start gap-1">
         <code
           data-testid="worker-uvx-command"
-          onClick={armPollingIfNeeded}
+          onClick={armPollingIfLocalMode}
           className="min-w-0 flex-1 select-all break-all rounded bg-black/30 px-1.5 py-1 font-mono text-[10px] leading-snug text-foreground/90"
         >
           {command}
@@ -267,44 +420,95 @@ export function WorkerQuickStart({
         </Button>
       </div>
 
+      {/* Mode-specific exposure & SSH tunnel guidance */}
+      {effectiveCommandMode === "remote" ? (
+        <p className="text-[10px] text-muted-foreground/85 leading-snug">
+          Runs in foreground (<code className="font-mono">Ctrl-C</code> to stop), end-to-end
+          encrypted (direct P2P or via <code className="font-mono">relay.sleap.ai</code>). Add{" "}
+          <code className="font-mono">--background</code> for unattended SSH sessions.
+        </p>
+      ) : showSshCommand ? (
+        <div className="space-y-1">
+          <p className="text-[10px] text-muted-foreground leading-snug">
+            {irohAvailable
+              ? "If the worker is on a remote machine, forward its ports over SSH from your terminal:"
+              : "Forward the remote worker's ports over SSH from your local terminal:"}
+          </p>
+          <div className="flex items-start gap-1">
+            <code
+              data-testid="worker-ssh-command"
+              onClick={armPollingIfLocalMode}
+              className="min-w-0 flex-1 select-all break-all rounded bg-black/30 px-1.5 py-1 font-mono text-[10px] leading-snug text-foreground/90"
+            >
+              {sshCommand}
+            </code>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-6 w-6 shrink-0"
+              title={copiedSsh ? "Copied" : "Copy SSH command"}
+              aria-label={copiedSsh ? "Copied SSH command" : "Copy SSH tunnel command"}
+              onClick={() => void handleCopySsh()}
+            >
+              {copiedSsh ? (
+                <Check className="h-3 w-3 text-green-500" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {enableInvite && (
         <div className="space-y-1">
+          {inviteError && (
+            <div
+              role="alert"
+              className="flex items-start gap-1.5 rounded bg-red-500/10 border border-red-500/30 px-2 py-1 text-[10px] text-red-400"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+              <span className="flex-1">{inviteError}</span>
+            </div>
+          )}
+
           <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            {sessionLoading ? (
+            {inviteLoading ? (
               <>
                 <Loader2 className="h-3 w-3 animate-spin shrink-0" />
                 <span>Preparing pairing code…</span>
               </>
-            ) : sessionExpired ? (
+            ) : inviteExpired ? (
               <>
                 <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0" />
                 <span className="text-amber-400">Pairing code expired.</span>
                 <button
                   type="button"
-                  onClick={() => setInviteNonce((n) => n + 1)}
+                  onClick={() => refreshInviteSession()}
                   className="ml-auto inline-flex items-center gap-0.5 text-primary hover:underline"
                 >
                   <RefreshCw className="h-2.5 w-2.5" />
                   Refresh
                 </button>
               </>
-            ) : session ? (
+            ) : inviteSession ? (
               <>
                 <Loader2
                   className={cn(
                     "h-3 w-3 shrink-0",
-                    session.hasIroh || localPollingArmed ? "animate-spin text-primary" : "",
+                    isListening ? "animate-spin text-primary" : "",
                   )}
                 />
                 <span>
-                  {session.hasIroh || localPollingArmed
-                    ? `Waiting for worker… (${formatRemainingMins(session.expiresAt, nowSecs)})`
-                    : `Copy command to start listening (${formatRemainingMins(session.expiresAt, nowSecs)})`}
+                  {isListening
+                    ? `Waiting for worker… (${formatRemainingMins(inviteSession.expiresAt, nowSecs)})`
+                    : `Copy command to start listening (${formatRemainingMins(inviteSession.expiresAt, nowSecs)})`}
                 </span>
                 <button
                   type="button"
                   title="Generate a fresh pairing code"
-                  onClick={() => setInviteNonce((n) => n + 1)}
+                  onClick={() => refreshInviteSession()}
                   className="ml-auto inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
                 >
                   <RefreshCw className="h-2.5 w-2.5" />
@@ -328,9 +532,7 @@ export function WorkerQuickStart({
 
 /**
  * What pasted text says about reaching the worker — a one-line pairing code
- * or a legacy JSON ticket — or null if it's neither. Never throws on partial
- * input (an in-progress paste, a mistyped code); validating the ticket for
- * real is `pairWithTicket`'s job once Pair is clicked.
+ * or a legacy JSON ticket — or null if it's neither.
  */
 async function readCodeInfo(text: string): Promise<PairingCodeInfo | null> {
   const trimmed = text.trim();
@@ -388,15 +590,6 @@ export interface PairWorkerFormProps {
   pasteOnly?: boolean;
 }
 
-/**
- * Unified worker pairing UI, shared by the Connect panel and the Connect
- * window's worker list.
- *
- * - Primary: copyable single `uvx` command with embedded `--pair sleap2...`
- *   invite code that pairs automatically with zero copy-back.
- * - Secondary (collapsible): paste a `sleap1...` code (or legacy JSON ticket),
- *   with whitespace/wrap tolerance and same-machine browser loopback probing.
- */
 export function PairWorkerForm({
   onPaired,
   onCancel,
@@ -412,16 +605,12 @@ export function PairWorkerForm({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
-  // undefined = nothing pasted yet; null = pasted text isn't a code.
   const [codeInfo, setCodeInfo] = useState<PairingCodeInfo | null | undefined>(undefined);
   const [probingLocal, setProbingLocal] = useState(false);
   const [localProbeUrl, setLocalProbeUrl] = useState<string | null>(null);
 
   const irohAvailable = irohTransportAvailable();
 
-  // Async (a pairing code's checksum check needs Web Crypto) — recomputed
-  // on every keystroke, so a stale in-flight check for a since-edited value
-  // must never overwrite a newer one.
   useEffect(() => {
     if (!ticketText.trim()) {
       setCodeInfo(undefined);
@@ -438,9 +627,6 @@ export function PairWorkerForm({
     };
   }, [ticketText]);
 
-  // Same-machine browser auto-probe: when in the browser and a `sleap1` code
-  // carries only a relay (no LAN addrs), probe `ws://127.0.0.1:9631` and
-  // match `hello.node_id` so local workers pair with zero friction.
   useEffect(() => {
     setLocalProbeUrl(null);
     if (

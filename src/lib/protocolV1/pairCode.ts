@@ -36,16 +36,16 @@ const INVITE_FORMAT_VERSION = 2;
 const INVITE_FLAG_IROH = 0x01;
 const INVITE_FLAG_LOCAL_WS = 0x02;
 
-// Mirrors `sleap_rtc/protocol_v1/pair_code.py`'s `RELAY_TABLE` EXACTLY —
-// iroh's current default (n0) relay URLs. APPEND-ONLY: reordering or
-// removing an entry would silently reinterpret already-minted, still-
-// unexpired codes as the wrong relay. If iroh ever adds a region, only
-// append it here AND in the Python copy at the same time.
+// Mirrors `sleap_connect/protocol_v1/pair_code.py`'s `RELAY_TABLE` EXACTLY.
+// APPEND-ONLY: reordering or removing an entry would silently reinterpret
+// already-minted codes as the wrong relay.
 export const RELAY_TABLE: readonly string[] = [
   "https://aps1-1.relay.n0.iroh.link./",
   "https://euc1-1.relay.n0.iroh.link./",
   "https://use1-1.relay.n0.iroh.link./",
   "https://usw1-1.relay.n0.iroh.link./",
+  "https://us.relay.sleap.ai/",
+  "https://eu.relay.sleap.ai/",
 ];
 
 const ADDR_TAG_IPV4 = 4;
@@ -246,6 +246,9 @@ export async function decodePairCode(code: string): Promise<DecodedPairingTicket
       pos += 1;
       relayUrl = utf8Decode(readBytes(body, pos, len));
       pos += len;
+      if (!isHttpsRelayUrl(relayUrl)) {
+        throw new PairCodeError(`Relay URL in pairing code must use https://: ${relayUrl}`);
+      }
     } else if (relayTag >= 1 && relayTag <= RELAY_TABLE.length) {
       relayUrl = RELAY_TABLE[relayTag - 1];
     } else {
@@ -361,6 +364,15 @@ function utf8Decode(bytes: Uint8Array): string {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     throw new TruncatedCodeError();
+  }
+}
+
+function isHttpsRelayUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" && u.hostname.length > 0 && !u.username && !u.password;
+  } catch {
+    return false;
   }
 }
 
@@ -510,6 +522,9 @@ export async function decodePairInvite(code: string): Promise<PairInvite> {
         pos += 1;
         relayUrl = utf8Decode(readBytes(body, pos, len));
         pos += len;
+        if (!isHttpsRelayUrl(relayUrl)) {
+          throw new PairCodeError(`Relay URL in invite code must use https://: ${relayUrl}`);
+        }
       } else if (relayTag >= 1 && relayTag <= RELAY_TABLE.length) {
         relayUrl = RELAY_TABLE[relayTag - 1]!;
       } else {

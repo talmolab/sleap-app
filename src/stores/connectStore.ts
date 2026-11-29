@@ -61,7 +61,12 @@ import {
   AUTH_UNTRUSTED,
 } from "@/lib/protocolV1/errors";
 import { decodePairCode, isPairCode, PairCodeError } from "@/lib/protocolV1/pairCode";
-import type { PairInviteAcceptedWorker } from "@/lib/protocolV1/pairInvite";
+import type {
+  PairInviteAcceptedWorker,
+  PairInvitePendingOffer,
+  PairInviteSession,
+} from "@/lib/protocolV1/pairInvite";
+import type { ConnectionPathInfo } from "@/lib/protocolV1/relayGuard";
 import type { PathMapping } from "@/lib/pathMappings";
 import {
   irohTransportAvailable,
@@ -253,6 +258,8 @@ interface ConnectState {
    * worker, projected out for existing single-worker callers.
    */
   connections: Record<string, { status: LinkStatus; route: TransportKind }>;
+  /** Live QUIC path status (`"connecting" | "direct" | "relayed"` + RTT) per iroh worker. */
+  connectionPaths: Record<string, ConnectionPathInfo>;
   /**
    * Most recent `clientFor`/`refreshWorkerInfo` failure per worker, keyed by
    * `nodeId` — the Connect window (PR4b) shows this per-card for a worker
@@ -262,6 +269,19 @@ interface ConnectState {
   workerErrors: Record<string, string | null>;
   /** Last-fetched `worker.info` snapshot per worker (sleap-connect #98), keyed by `nodeId`. */
   workerInfo: Record<string, WorkerInfo>;
+  /** Shared `sleap2` pairing invite session state (shared across ConnectPanel & ConnectDialog so only one iroh listener ever binds). */
+  inviteSession: {
+    inviteCode: string;
+    expiresAt: number;
+    hasIroh: boolean;
+    hasLocalWs: boolean;
+    localPollingArmed: boolean;
+  } | null;
+  inviteLoading: boolean;
+  inviteExpired: boolean;
+  inviteError: string | null;
+  /** Incoming verified pairing offer waiting for 1-click user approval. */
+  pendingInviteOffer: PairInvitePendingOffer | null;
   _client: WorkerClient | null;
 
   // ── Actions ──────────────────────────────────────────────────────
@@ -338,6 +358,23 @@ interface ConnectState {
    * the local removal is immediate.
    */
   forgetWorker: (nodeId: string) => Promise<void>;
+  /** Request graceful shutdown of a worker via `worker.shutdown` RPC (only allowed when `remoteStopAllowed` is true). */
+  stopWorker: (
+    workerId: string,
+    cancelJobs?: boolean,
+  ) => Promise<{ stopping: boolean; survivingJobs: number }>;
+  /** Acquire a reference to the shared `sleap2` pairing invite session; returns a release callback. */
+  acquireInviteSession: (onPaired?: () => void) => () => void;
+  /** Cancel and recreate the active shared `sleap2` invite session. */
+  refreshInviteSession: () => void;
+  /** Arm `127.0.0.1:9631` local/SSH polling on the shared invite session. */
+  armInviteLocalPolling: () => void;
+  /** Disarm `127.0.0.1:9631` local/SSH polling on the shared invite session. */
+  disarmInviteLocalPolling: () => void;
+  /** Approve the current pending pairing offer. */
+  approveInviteOffer: () => Promise<void>;
+  /** Decline the current pending pairing offer. */
+  declineInviteOffer: () => Promise<void>;
   /**
    * Lists `path` on the selected worker, paging through `fs.list` from
    * `offset` (default 0). With `limit`, stops once at least that many
@@ -842,6 +879,9 @@ function dropWorkerLocally(nodeId: string): void {
   if (wasSelected && state._client && state._client !== mc?.client) state._client.close();
   useConnectStore.setState((s) => ({
     connections: Object.fromEntries(Object.entries(s.connections).filter(([id]) => id !== nodeId)),
+    connectionPaths: Object.fromEntries(
+      Object.entries(s.connectionPaths).filter(([id]) => id !== nodeId),
+    ),
     ...(wasSelected
       ? {
           selectedWorkerId: null,
@@ -1008,6 +1048,112 @@ const managed = new Map<string, ManagedConnection>();
 /** `clientFor`'s in-flight initial dials, so concurrent calls for one worker share a single `start()`. */
 const clientForStarts = new Map<string, Promise<WorkerClient>>();
 
+/** Module-level shared `sleap2` invite session (ref-counted across ConnectPanel & ConnectDialog). */
+let sharedInviteRefCount = 0;
+let sharedInviteGeneration = 0;
+let sharedInviteHandle: PairInviteSession | null = null;
+const sharedInvitePairedCallbacks = new Set<() => void>();
+
+/** Test-only: reset shared invite session refcount and cancel any live listener. */
+export function __resetSharedInviteSession(): void {
+  sharedInviteRefCount = 0;
+  sharedInviteGeneration++;
+  const h = sharedInviteHandle;
+  sharedInviteHandle = null;
+  sharedInvitePairedCallbacks.clear();
+  if (h) void h.cancel();
+  useConnectStore.setState({
+    inviteSession: null,
+    inviteLoading: false,
+    inviteExpired: false,
+    inviteError: null,
+    pendingInviteOffer: null,
+  });
+}
+
+function startSharedInviteSession(): void {
+  const gen = ++sharedInviteGeneration;
+  const old = sharedInviteHandle;
+  sharedInviteHandle = null;
+  if (old) void old.cancel();
+
+  useConnectStore.setState({
+    inviteSession: null,
+    inviteLoading: true,
+    inviteExpired: false,
+    inviteError: null,
+    pendingInviteOffer: null,
+  });
+
+  void import("@/lib/protocolV1/pairInvite")
+    .then(({ DEFAULT_INVITE_TTL_SECS, startPairInviteSession }) =>
+      startPairInviteSession({
+        ttlSecs: DEFAULT_INVITE_TTL_SECS,
+        getDeviceName: resolveDeviceName,
+        onOffer: (offer) => {
+          if (gen !== sharedInviteGeneration) return;
+          useConnectStore.setState({ pendingInviteOffer: offer, inviteError: null });
+        },
+        onOfferClosed: (offerId) => {
+          if (gen !== sharedInviteGeneration) return;
+          useConnectStore.setState((s) =>
+            s.pendingInviteOffer?.id === offerId ? { pendingInviteOffer: null } : {},
+          );
+        },
+        onPaired: (worker) => {
+          if (gen !== sharedInviteGeneration) return;
+          sharedInviteHandle = null;
+          useConnectStore.setState({ pendingInviteOffer: null, inviteSession: null });
+          void useConnectStore
+            .getState()
+            .completePairInvite(worker)
+            .then(() => {
+              for (const cb of [...sharedInvitePairedCallbacks]) {
+                try {
+                  cb();
+                } catch {
+                  // ignore callback errors
+                }
+              }
+            });
+        },
+        onExpired: () => {
+          if (gen !== sharedInviteGeneration) return;
+          useConnectStore.setState({ inviteExpired: true, pendingInviteOffer: null });
+        },
+        onError: (message) => {
+          if (gen !== sharedInviteGeneration) return;
+          useConnectStore.setState({ inviteError: message });
+        },
+      }),
+    )
+    .then((created) => {
+      if (gen !== sharedInviteGeneration || sharedInviteRefCount <= 0) {
+        void created.cancel();
+        return;
+      }
+      sharedInviteHandle = created;
+      useConnectStore.setState({
+        inviteSession: {
+          inviteCode: created.inviteCode,
+          expiresAt: created.expiresAt,
+          hasIroh: created.hasIroh,
+          hasLocalWs: created.hasLocalWs,
+          localPollingArmed: false,
+        },
+        inviteLoading: false,
+      });
+    })
+    .catch((err) => {
+      if (gen !== sharedInviteGeneration) return;
+      useConnectStore.setState({
+        inviteLoading: false,
+        inviteError:
+          err instanceof Error ? err.message : "Could not start pairing invite session",
+      });
+    });
+}
+
 interface ManagedConnectionTestDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -1060,6 +1206,11 @@ function ensureConnection(nodeId: string, options?: ConnectOptions): ManagedConn
         const patch: Partial<ConnectState> = {
           connections: { ...state.connections, [nodeId]: { status, route } },
         };
+        if (status === "stopped" || status === "unpaired" || status === "offline") {
+          patch.connectionPaths = Object.fromEntries(
+            Object.entries(state.connectionPaths).filter(([id]) => id !== nodeId),
+          );
+        }
         if (status === "unpaired") {
           patch.pairedWorkers = state.pairedWorkers.map((w) =>
             w.nodeId === nodeId && !w.unpairedAt
@@ -1084,6 +1235,46 @@ function ensureConnection(nodeId: string, options?: ConnectOptions): ManagedConn
       if (status === "unpaired" && managed.get(nodeId) === mc) managed.delete(nodeId);
     },
     onConnected: (client, route) => {
+      if (route === "iroh") {
+        const connectedAt = Date.now();
+        const initial = client.pathInfo;
+        useConnectStore.setState((state) => ({
+          connectionPaths: {
+            ...state.connectionPaths,
+            [nodeId]: {
+              path: initial?.path ?? "connecting",
+              rttMs: initial?.rttMs ?? null,
+              relayUrl: initial?.relayUrl ?? null,
+              connectedAt,
+              updatedAt: connectedAt,
+            },
+          },
+        }));
+        client.onPathChange?.((info) => {
+          if (managed.get(nodeId)?.client !== client) return;
+          useConnectStore.setState((state) => ({
+            connectionPaths: {
+              ...state.connectionPaths,
+              [nodeId]: {
+                path: info.path,
+                rttMs: info.rttMs,
+                relayUrl: info.relayUrl,
+                connectedAt: state.connectionPaths[nodeId]?.connectedAt ?? connectedAt,
+                updatedAt: Date.now(),
+              },
+            },
+          }));
+        });
+      } else {
+        useConnectStore.setState((state) => {
+          if (!(nodeId in state.connectionPaths)) return {};
+          return {
+            connectionPaths: Object.fromEntries(
+              Object.entries(state.connectionPaths).filter(([id]) => id !== nodeId),
+            ),
+          };
+        });
+      }
       if (nodeId === useConnectStore.getState().selectedWorkerId) {
         useConnectStore.setState({ _client: client, activeTransport: route });
         // Best-effort: keeps `workerMounts` current across an automatic
@@ -1465,8 +1656,14 @@ export const useConnectStore = create<ConnectState>()(
       reattachableJob: null,
       activeTransport: null,
       connections: {},
+      connectionPaths: {},
       workerErrors: {},
       workerInfo: {},
+      inviteSession: null,
+      inviteLoading: false,
+      inviteExpired: false,
+      inviteError: null,
+      pendingInviteOffer: null,
       _client: null,
 
       clientFor: async (workerId) => {
@@ -1947,11 +2144,15 @@ export const useConnectStore = create<ConnectState>()(
           const connections = Object.fromEntries(
             Object.entries(state.connections).filter(([id]) => id !== nodeId),
           );
+          const connectionPaths = Object.fromEntries(
+            Object.entries(state.connectionPaths).filter(([id]) => id !== nodeId),
+          );
           return {
             pairedWorkers: state.pairedWorkers.filter((w) => w.nodeId !== nodeId),
             selectedWorkerId: wasSelected ? null : state.selectedWorkerId,
             trackedJobs: state.trackedJobs.filter((j) => j.workerId !== nodeId),
             connections,
+            connectionPaths,
             ...(wasSelected
               ? {
                   connectionStatus: "disconnected" as ConnectionStatus,
@@ -1979,6 +2180,86 @@ export const useConnectStore = create<ConnectState>()(
           mc?.stop();
           if (liveClient && liveClient !== mc?.client) liveClient.close();
         }
+      },
+
+      stopWorker: async (workerId, cancelJobs = false) => {
+        const client = await get().clientFor(workerId);
+        const res = await client.workerShutdown(cancelJobs);
+        return res;
+      },
+
+      acquireInviteSession: (onPaired) => {
+        if (onPaired) sharedInvitePairedCallbacks.add(onPaired);
+        sharedInviteRefCount++;
+        if (sharedInviteRefCount === 1) {
+          startSharedInviteSession();
+        }
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          if (onPaired) sharedInvitePairedCallbacks.delete(onPaired);
+          sharedInviteRefCount = Math.max(0, sharedInviteRefCount - 1);
+          if (sharedInviteRefCount === 0) {
+            sharedInviteGeneration++;
+            const h = sharedInviteHandle;
+            sharedInviteHandle = null;
+            if (h) void h.cancel();
+            set({
+              inviteSession: null,
+              inviteLoading: false,
+              inviteExpired: false,
+              inviteError: null,
+              pendingInviteOffer: null,
+            });
+          }
+        };
+      },
+
+      refreshInviteSession: () => {
+        if (sharedInviteRefCount <= 0) return;
+        startSharedInviteSession();
+      },
+
+      armInviteLocalPolling: () => {
+        if (!sharedInviteHandle) return;
+        sharedInviteHandle.armLocalPolling();
+        set((s) =>
+          s.inviteSession
+            ? { inviteSession: { ...s.inviteSession, localPollingArmed: true } }
+            : {},
+        );
+      },
+
+      disarmInviteLocalPolling: () => {
+        if (!sharedInviteHandle) return;
+        sharedInviteHandle.disarmLocalPolling();
+        set((s) =>
+          s.inviteSession
+            ? { inviteSession: { ...s.inviteSession, localPollingArmed: false } }
+            : {},
+        );
+      },
+
+      approveInviteOffer: async () => {
+        const offer = get().pendingInviteOffer;
+        if (!offer) return;
+        try {
+          await offer.approve();
+          set((s) => (s.pendingInviteOffer?.id === offer.id ? { pendingInviteOffer: null } : {}));
+        } catch (err) {
+          set((s) => ({
+            ...(s.pendingInviteOffer?.id === offer.id ? { pendingInviteOffer: null } : {}),
+            inviteError: err instanceof Error ? err.message : "Failed to approve worker pairing",
+          }));
+        }
+      },
+
+      declineInviteOffer: async () => {
+        const offer = get().pendingInviteOffer;
+        if (!offer) return;
+        set((s) => (s.pendingInviteOffer?.id === offer.id ? { pendingInviteOffer: null } : {}));
+        await offer.decline().catch(() => {});
       },
 
       browseRemoteDir: async (path, offset, limit) => {

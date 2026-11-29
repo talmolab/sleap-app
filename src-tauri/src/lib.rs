@@ -1,9 +1,9 @@
 mod analytics;
 mod app_menu;
+mod connect_identity;
 mod environment;
 mod iroh_client;
 mod mcp_bridge;
-mod rtc;
 mod sleap_share;
 mod update_channels;
 
@@ -749,11 +749,6 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             environment::stop_overlay_serve,
             environment::start_progress_relay,
             environment::stop_progress_relay,
-            rtc::rtc_join_room,
-            rtc::rtc_connect_worker,
-            rtc::rtc_send,
-            rtc::rtc_disconnect_worker,
-            rtc::rtc_leave_room,
             iroh_client::iroh_connect,
             iroh_client::iroh_send,
             iroh_client::iroh_disconnect,
@@ -763,6 +758,10 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             iroh_client::iroh_pair_invite_start,
             iroh_client::iroh_pair_invite_reply,
             iroh_client::iroh_pair_invite_cancel,
+            connect_identity::connect_identity_pubkey,
+            connect_identity::connect_identity_sign,
+            connect_identity::connect_identity_migrate,
+            connect_identity::read_legacy_path_mappings,
             update_channels::check_update,
             update_channels::install_update,
             mcp_bridge::mcp_start,
@@ -875,8 +874,6 @@ fn localhost_capability(port: u16) -> String {
         {{ "path": "$APPCONFIG/**" }},
         {{ "path": "$APPLOG/**" }},
         {{ "path": "$TEMP/**" }},
-        {{ "path": "$HOME/.sleap-connect/**" }},
-        {{ "path": "$HOME/.sleap-rtc/**" }},
         {{ "path": "$DESKTOP/**" }},
         {{ "path": "$DOCUMENT/**" }},
         {{ "path": "$DOWNLOAD/**" }},
@@ -888,6 +885,8 @@ fn localhost_capability(port: u16) -> String {
       ],
       "deny": [
         {{ "path": "$HOME/.sleap-app/**" }},
+        {{ "path": "$HOME/.sleap-connect/**" }},
+        {{ "path": "$HOME/.sleap-rtc/**" }},
         {{ "path": "$HOME/.ssh/**" }},
         {{ "path": "$HOME/.aws/**" }},
         {{ "path": "$HOME/.gnupg/**" }},
@@ -1071,7 +1070,7 @@ pub fn run() {
     .manage(OverlayServe(Mutex::new(Vec::new())))
     .manage(WriteHandle(Mutex::new(None)))
     .manage(WindowFiles(Mutex::new(HashMap::new())))
-    .manage(tokio::sync::Mutex::new(rtc::RtcState::new()))
+    .manage(connect_identity::ConnectIdentity::default())
     .manage(iroh_client::IrohClients::default())
     .manage(iroh_client::IrohPairInvites::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
@@ -1466,6 +1465,14 @@ mod tests {
             !allow_paths.contains(&"**"),
             "fs:scope must not grant blanket ** wildcard access"
         );
+        assert!(
+            !allow_paths.contains(&"$HOME/.sleap-connect/**"),
+            "fs:scope must not grant WebView access to ~/.sleap-connect"
+        );
+        assert!(
+            !allow_paths.contains(&"$HOME/.sleap-rtc/**"),
+            "fs:scope must not grant WebView access to ~/.sleap-rtc"
+        );
 
         let deny_paths: Vec<&str> = fs_scope["deny"]
             .as_array()
@@ -1474,8 +1481,123 @@ mod tests {
             .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
             .collect();
         assert!(deny_paths.contains(&"$HOME/.sleap-app/**"));
+        assert!(deny_paths.contains(&"$HOME/.sleap-connect/**"));
+        assert!(deny_paths.contains(&"$HOME/.sleap-rtc/**"));
         assert!(deny_paths.contains(&"$HOME/.ssh/**"));
         assert!(deny_paths.contains(&"$HOME/.aws/**"));
         assert!(deny_paths.contains(&"/etc/**"));
+
+        // Also assert capabilities/default.json enforces the same fs:scope narrowing.
+        let default_cap: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("default.json must be valid JSON");
+        let default_fs = default_cap["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p.get("identifier").and_then(|i| i.as_str()) == Some("fs:scope"))
+            .expect("default.json fs:scope");
+        let default_allow: Vec<&str> = default_fs["allow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        let default_deny: Vec<&str> = default_fs["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        assert!(!default_allow.contains(&"$HOME/.sleap-connect/**"));
+        assert!(!default_allow.contains(&"$HOME/.sleap-rtc/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap-connect/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap-rtc/**"));
+    }
+
+    #[test]
+    fn build_rs_and_lib_rs_commands_stay_in_sync() {
+        use std::collections::BTreeSet;
+
+        // Parse commands(&[ ... ]) from build.rs.
+        let build_rs = include_str!("../build.rs");
+        let start = build_rs
+            .find(".commands(&[")
+            .expect("build.rs must contain .commands(&[");
+        let rest = &build_rs[start + ".commands(&[".len()..];
+        let end = rest.find("])").expect("closing ]) in build.rs commands");
+        let build_cmds: BTreeSet<String> = rest[..end]
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.split("//").next().unwrap_or("").trim().trim_end_matches(',');
+                if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+                    Some(trimmed[1..trimmed.len() - 1].to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // Parse tauri::generate_handler![ ... ] inside sleap_plugin() in lib.rs.
+        let lib_rs = include_str!("lib.rs");
+        let fn_start = lib_rs
+            .find("fn sleap_plugin<")
+            .expect("lib.rs must contain fn sleap_plugin");
+        let after_fn = &lib_rs[fn_start..];
+        let h_start = after_fn
+            .find("tauri::generate_handler![")
+            .expect("sleap_plugin must contain tauri::generate_handler![");
+        let h_rest = &after_fn[h_start + "tauri::generate_handler![".len()..];
+        let h_end = h_rest.find("])").expect("closing ]) in generate_handler!");
+        let lib_cmds: BTreeSet<String> = h_rest[..h_end]
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.split("//").next().unwrap_or("").trim().trim_end_matches(',');
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.rsplit("::").next().unwrap().to_string())
+                }
+            })
+            .collect();
+
+        assert!(
+            !build_cmds.is_empty(),
+            "parsed zero commands from build.rs"
+        );
+        let missing_in_build: Vec<_> = lib_cmds.difference(&build_cmds).cloned().collect();
+        let missing_in_lib: Vec<_> = build_cmds.difference(&lib_cmds).cloned().collect();
+        assert_eq!(
+            (missing_in_build, missing_in_lib),
+            (Vec::<String>::new(), Vec::<String>::new()),
+            "build.rs InlinedPlugin::commands and lib.rs sleap_plugin() generate_handler! must match"
+        );
+    }
+
+    #[test]
+    fn tauri_conf_csp_allows_localhost_ws_and_removes_signaling() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json"))
+                .expect("tauri.conf.json must be valid JSON");
+        let csp = conf["app"]["security"]["csp"].as_str().expect("csp string");
+        let dev_csp = conf["app"]["security"]["devCsp"]
+            .as_str()
+            .expect("devCsp string");
+        assert!(
+            csp.contains("ws://127.0.0.1:*"),
+            "production csp must allow ws://127.0.0.1:*"
+        );
+        assert!(
+            csp.contains("ws://localhost:*"),
+            "production csp must allow ws://localhost:*"
+        );
+        assert!(
+            !csp.contains("signaling.sleap.ai"),
+            "production csp must not reference legacy signaling.sleap.ai"
+        );
+        assert!(
+            !dev_csp.contains("signaling.sleap.ai"),
+            "devCsp must not reference legacy signaling.sleap.ai"
+        );
     }
 }

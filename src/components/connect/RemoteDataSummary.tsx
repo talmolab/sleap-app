@@ -15,6 +15,7 @@ import { useConnectStore } from "@/stores/connectStore";
 import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { POST_TRAINING_TARGET_OPTIONS } from "@/lib/postTrainingTarget";
 import { canUseRemoteLabelsUrl } from "@/lib/remoteLabelsUrl";
+import { isSettledRelayedConnection } from "@/lib/protocolV1/relayGuard";
 import {
   checkVideoVisibility,
   inferRuleFromLocate,
@@ -156,6 +157,8 @@ export interface RemoteDataSummaryProps {
   inferenceTarget?: string;
   /** Lifts the latest result to the panel (null while unknown/still checking) so Start can use it. */
   onResult: (visibility: VideoVisibility[] | null) => void;
+  /** Optional action to switch the parent panel to "Use copies on worker". */
+  onUseWorkerFiles?: () => void;
   /** Overridable for tests; defaults to the real `checkVideoVisibility`. */
   checkFn?: typeof checkVideoVisibility;
   /** Debounce delay in ms; tests pass 0 for an immediate check. */
@@ -167,16 +170,22 @@ export function RemoteDataSummary({
   labels,
   inferenceTarget,
   onResult,
+  onUseWorkerFiles,
   checkFn = checkVideoVisibility,
   debounceMs = DEFAULT_DEBOUNCE_MS,
 }: RemoteDataSummaryProps) {
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
   const workerInfo = useConnectStore((s) => (workerId ? s.workerInfo[workerId] : undefined));
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
+  const activeTransport = useConnectStore((s) => s.activeTransport);
+  const workerConn = useConnectStore((s) => (workerId ? s.connections[workerId] : undefined));
+  const workerPath = useConnectStore((s) => (workerId ? s.connectionPaths[workerId] : undefined));
   const connectedMounts = useConnectStore((s) => s.workerMounts);
   const statWorkerPath = useConnectStore((s) => s.statWorkerPath);
   const addPathRule = useConnectStore((s) => s.addPathRule);
   const activeRemoteUrl = useSleapShareStore((s) => s.activeRemoteUrl);
+  const activeRemoteHeaders = useSleapShareStore((s) => s.activeRemoteHeaders);
+  const setUploadToShareDialogOpen = useSleapShareStore((s) => s.setUploadToShareDialogOpen);
   const hasChanges = useAppStore((s) => s.hasChanges);
 
   const worker = workerId ? pairedWorkers.find((w) => w.nodeId === workerId) : undefined;
@@ -233,11 +242,17 @@ export function RemoteDataSummary({
   const urlDecision = result
     ? canUseRemoteLabelsUrl({
         activeRemoteUrl,
+        activeRemoteHeaders,
         hasChanges,
         workerFeatures: workerInfo?.features,
         visibility: result,
       })
     : null;
+  const effectiveRoute = workerConn?.route ?? activeTransport;
+  const relayedNotice =
+    !urlDecision?.eligible &&
+    isSettledRelayedConnection(effectiveRoute, workerPath) &&
+    (isPurePackage || missingExternal.length > 0);
   const uploadInfo = result
     ? urlDecision?.eligible
       ? {
@@ -311,6 +326,13 @@ export function RemoteDataSummary({
         </p>
       )}
 
+      {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "private-auth" && (
+        <p className="text-muted-foreground">
+          Private SLEAP Share dataset — uploads from here instead of sending your slp.sh credentials
+          to {workerLabel}. Or choose <strong>Use copies on {workerLabel}</strong> above.
+        </p>
+      )}
+
       {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "unsaved-edits" && (
         <p className="text-muted-foreground">
           Unsaved edits — uploads from here instead of downloading directly from {urlDecision.displayLabel}.
@@ -324,10 +346,45 @@ export function RemoteDataSummary({
         </p>
       )}
 
-      {isPurePackage && (!urlDecision || (!urlDecision.eligible && urlDecision.reason === "no-url")) && (
+      {isPurePackage && (!urlDecision || (!urlDecision.eligible && (urlDecision.reason === "no-url" || urlDecision.reason === "unsafe-url"))) && (
         <p className="text-muted-foreground">
           Already on {workerLabel}? Choose <strong>Use copies on {workerLabel}</strong> above to skip uploading.
         </p>
+      )}
+
+      {relayedNotice && (
+        <div
+          data-testid="remote-data-relayed-notice"
+          className="rounded border border-amber-500/35 bg-amber-500/10 p-1.5 text-amber-200 space-y-1"
+        >
+          <p>
+            Connected via relay (slow for large files). Uploads over 5 MB are blocked by default —
+            upload to <strong>SLEAP Share (slp.sh)</strong>, use files on {workerLabel}, or switch
+            to an SSH tunnel (<code className="font-mono">--local-only</code>).
+          </p>
+          <div className="flex flex-wrap gap-1">
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-5 text-[10px] border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+              onClick={() => setUploadToShareDialogOpen(true)}
+            >
+              Upload via SLEAP Share…
+            </Button>
+            {onUseWorkerFiles && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-5 text-[10px] border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+                onClick={onUseWorkerFiles}
+              >
+                Use copies on {workerLabel}
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
       <RemoteFileBrowser

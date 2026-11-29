@@ -91,14 +91,11 @@ tauri-plugin-pilot = "0.7.2"
 
 libc = "0.2"
 
-# WebRTC (native P2P, bypasses webview mDNS restriction)
-webrtc = "0.17"
-tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+# Connect desktop identity, async runtime, and iroh QUIC transport
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 base64 = "0.22"
 tokio = { version = "1", features = ["sync", "time", "macros", "fs", "io-util"] }
 futures-util = "0.3"
-urlencoding = "2"
 dirs = "6"
 # Claude connector (mcp_bridge.rs): a tiny loopback HTTP server for MCP, and a
 # random token. Both are already in the build (tiny_http via
