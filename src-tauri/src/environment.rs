@@ -1259,14 +1259,27 @@ pub async fn install_uv<R: Runtime>(
 
 /// Spawn an arbitrary program with args, streaming output and retaining the
 /// child handle so it can be cancelled via `cancel_command`.
+///
+/// Local GPU jobs (`gpu_job` = `"training"` | `"inference"`, or a `sleap-nn
+/// train|track|predict` call that didn't say) are checked against the
+/// desktop-managed sharing worker first: refused while it runs a remote job,
+/// and holding its GPU lock file while they run so it keeps remote jobs queued
+/// (see `managed_worker::begin_local_gpu_job`). The lock is released when this
+/// command returns.
 #[tauri::command]
 pub async fn run_python_command<R: Runtime>(
     app: AppHandle<R>,
     running: tauri::State<'_, RunningProcess>,
     program: String,
     args: Vec<String>,
+    gpu_job: Option<String>,
     on_event: Channel<ProcessEvent>,
 ) -> Result<bool, String> {
+    let _gpu_guard = match crate::managed_worker::classify_gpu_job(gpu_job.as_deref(), &program, &args)? {
+        Some(kind) => Some(crate::managed_worker::begin_local_gpu_job_async(&app, kind).await?),
+        None => None,
+    };
+
     let (mut rx, child) = app
         .shell()
         .command(&program)

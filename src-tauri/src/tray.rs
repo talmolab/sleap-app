@@ -6,7 +6,13 @@
 //! - Live menu reflects current activity, network scope / relay host, and paired
 //!   device count.
 //! - Provides quick actions: Open SLEAP, Copy Pairing Code, Stop Serving, and
-//!   Stop Serving & Quit.
+//!   Stop Serving & Quit. Both Stop items bring the window forward and hand the
+//!   action to the frontend, which runs the one stop path that asks first when
+//!   a remote job is running (`requestStopServing` / `quitApp`).
+//! - Hide-to-tray is only ever allowed while a tray icon really exists
+//!   ([`can_hide_to_tray`]); and the icon is never removed while every window
+//!   is hidden — the window is shown first — so the app can't end up serving
+//!   with no window and no icon.
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -40,6 +46,9 @@ pub fn should_show_tray(state: &str) -> bool {
 pub fn format_tray_status_label(status: &ManagedWorkerStatus) -> String {
     if status.state == "starting" {
         return "SLEAP Worker: Starting…".to_string();
+    }
+    if status.state == "stopping" {
+        return "SLEAP Worker: Stopping…".to_string();
     }
     if status.state != "running" {
         return "SLEAP Worker: Stopped".to_string();
@@ -144,6 +153,22 @@ pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+/// True when closing the last window may hide it instead of quitting: the
+/// managed worker is active, the user opted in, AND a tray icon exists to
+/// bring the window back (it may have failed to build, e.g. on a Linux
+/// desktop without an indicator host).
+pub fn can_hide_to_tray<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<crate::managed_worker::ManagedWorker>()
+        .is_some_and(|w| w.should_hide_to_tray())
+        && app.tray_by_id(TRAY_ID).is_some()
+}
+
+fn any_window_visible<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.webview_windows()
+        .values()
+        .any(|w| w.is_visible().unwrap_or(false))
+}
+
 /// Remove the managed-worker tray icon if currently shown.
 pub fn remove_tray<R: Runtime>(app: &AppHandle<R>) {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
@@ -154,17 +179,23 @@ pub fn remove_tray<R: Runtime>(app: &AppHandle<R>) {
 
 /// Lazily create/update the tray icon while the managed worker is active,
 /// or remove it completely when stopped/error so idle SLEAP has zero tray clutter.
-pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) {
+/// Returns whether a tray icon exists afterwards.
+pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) -> bool {
     if !should_show_tray(&status.state) {
+        if app.tray_by_id(TRAY_ID).is_some() && !any_window_visible(app) {
+            // Serving stopped while hidden to the tray: bring the window back
+            // before the icon (the only way back to it) goes away.
+            show_or_recreate_main_window(app);
+        }
         remove_tray(app);
-        return;
+        return false;
     }
 
     let menu = match build_tray_menu(app, status) {
         Ok(m) => m,
         Err(e) => {
             log::warn!("[tray] failed to build tray menu: {e}");
-            return;
+            return app.tray_by_id(TRAY_ID).is_some();
         }
     };
     let tooltip = format_tray_status_label(status);
@@ -173,7 +204,7 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) {
         let _ = tray.set_menu(Some(menu));
         let _ = tray.set_tooltip(Some(&tooltip));
         let _ = tray.set_visible(true);
-        return;
+        return true;
     }
 
     // Note: tray menu events are dispatched ONCE from the single global
@@ -189,8 +220,14 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) {
         builder = builder.icon(icon.clone());
     }
 
-    if let Err(e) = builder.build(app) {
-        log::warn!("[tray] failed to create managed worker tray icon: {e}");
+    match builder.build(app) {
+        Ok(_) => true,
+        Err(e) => {
+            // No icon means no way back to a hidden window: can_hide_to_tray()
+            // and the frontend (status.tray_available) then refuse to hide.
+            log::warn!("[tray] failed to create managed worker tray icon: {e}");
+            false
+        }
     }
 }
 
@@ -204,26 +241,16 @@ pub fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
             show_or_recreate_main_window(app);
             let _ = app.emit(TRAY_ACTION_EVENT, "copy-pair-code");
         }
+        // Both stops go through the frontend's single stop path, which checks
+        // for running remote jobs and asks before stopping (or quitting). The
+        // window comes forward first so that prompt is visible.
         MENU_STOP_ID => {
-            let app_handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                let _ = crate::managed_worker::stop_managed_worker_internal(&app_handle, false).await;
-                // If every window was hidden to tray, bring the main window back so
-                // stopping the worker never leaves a headless/unreachable app.
-                let any_visible = app_handle
-                    .webview_windows()
-                    .values()
-                    .any(|w| w.is_visible().unwrap_or(false));
-                if !any_visible {
-                    show_or_recreate_main_window(&app_handle);
-                }
-            });
+            show_or_recreate_main_window(app);
+            let _ = app.emit(TRAY_ACTION_EVENT, "stop-serving");
         }
         MENU_STOP_QUIT_ID => {
-            let app_handle = app.clone();
-            tauri::async_runtime::spawn(async move {
-                crate::quit_app_clean_internal(&app_handle, false).await;
-            });
+            show_or_recreate_main_window(app);
+            let _ = app.emit(TRAY_ACTION_EVENT, "stop-and-quit");
         }
         _ => {}
     }
@@ -253,11 +280,18 @@ mod tests {
             queued_jobs: 0,
             logs: vec![],
             external_workers: vec![],
+            orphaned_workers: vec![],
             error: None,
+            status_error: None,
             installed: true,
             sleap_connect_bin: Some("/usr/local/bin/sleap-connect".to_string()),
+            managed_api: Some(1),
+            needs_update: false,
+            data_dir: None,
             close_to_tray: false,
+            tray_available: false,
             local_gpu_busy: false,
+            let_jobs_finish_supported: true,
         }
     }
 
@@ -278,6 +312,10 @@ mod tests {
         assert_eq!(
             format_tray_status_label(&sample_status("stopped")),
             "SLEAP Worker: Stopped"
+        );
+        assert_eq!(
+            format_tray_status_label(&sample_status("stopping")),
+            "SLEAP Worker: Stopping…"
         );
 
         let mut remote = sample_status("running");

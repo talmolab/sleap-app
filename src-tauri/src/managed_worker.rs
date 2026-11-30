@@ -1,27 +1,65 @@
 //! Desktop-managed `sleap-connect` worker supervisor ("Share This Computer").
 //!
-//! Runs a dedicated foreground `sleap-connect serve --foreground --managed --no-auto-share-cwd`
-//! child process bound to the `sleap-app` lifecycle — completely separate from
-//! `RunningProcess` (local training/inference), `OverlayServe`, `ZmqRelay`, and
-//! `ProgressRelay`.
+//! Runs a dedicated `sleap-connect serve --foreground --managed --no-auto-share-cwd
+//! --parent-pid <app pid>` child bound to the `sleap-app` lifecycle — completely
+//! separate from `RunningProcess` (local training/inference), `OverlayServe`,
+//! `ZmqRelay`, and `ProgressRelay`.
 //!
-//! Safety guarantees:
-//! - Never shares CWD implicitly (`--no-auto-share-cwd`); rejects `/` and `$HOME`
-//!   (and sensitive home dotdirs) as defense-in-depth before spawning.
-//! - Detects any external CLI `sleap-connect` worker via `sleap-connect status --json`
-//!   and refuses to collide on the default data dir.
-//! - Unix: spawns in its own process group (`setpgid(0, 0)`) so graceful stop sends
-//!   `SIGTERM` (with 5s wait + `SIGKILL` fallback) cleanly without touching detached
-//!   GPU jobs (which run in their own session) unless `cancel_jobs = true`.
-//! - Windows: uses `CREATE_NO_WINDOW` and binds the child to a Job Object with
-//!   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so force-quitting `sleap-app` never
-//!   orphans the worker.
+//! ## Lifecycle
+//!
+//! `stopped | error` → `starting` → `running` → `stopping` → `stopped`.
+//!
+//! - **Starting is claimed atomically** before anything slow runs (the
+//!   `status --json` probe), so two concurrent starts can't both get past the
+//!   "already running" check.
+//! - **The child handle lives in the shared state from the instant it is
+//!   spawned** (the spawn happens under the state lock). Stop, quit and the
+//!   `RunEvent::Exit` teardown therefore always find it, including while it is
+//!   still `starting`; the startup wait only polls it.
+//! - **The app's death stops the worker.** `--parent-pid` makes the worker stop
+//!   serving and exit within ~5 s of this process disappearing (crash, force
+//!   quit, `kill -9`), leaving any running job detached. That is the only
+//!   mechanism for it: there is no Windows Job Object (see "Windows" below).
+//! - **No untargeted `stop`.** Every `sleap-connect stop` this module issues
+//!   names an explicit `--data-dir`. With no known data dir it refuses rather
+//!   than fall back to the default dir (which is this app's own worker).
+//!
+//! ## Safety checks before spawning
+//!
+//! - Never shares CWD (`--no-auto-share-cwd`); under `--managed` only `--share`
+//!   folders are shared and each value is a literal path, so the canonical
+//!   path validated here is exactly what the worker shares. Refuses filesystem
+//!   roots, the home folder and its ancestors, and sensitive home dot-dirs.
+//! - The worker must speak the managed API (`status --json` → `managed_api >= 1`).
+//!   A missing field or a failing `status --json` means "too old" — and, since
+//!   the probe is also how other workers are found, start fails closed.
+//! - Refuses while any other local `sleap-connect` worker runs, and reports a
+//!   managed worker that is not this app's child as left over ("orphaned").
+//!
+//! ## GPU busy lock
+//!
+//! The ready file names `gpu_lock_path`. While any local training/inference job
+//! of this app runs, the app holds that file (`{"pid", "kind", "started_at"}`)
+//! so the worker keeps remote jobs queued; a lock whose pid is dead is stale and
+//! ignored by the worker. Conversely a local job is refused while the managed
+//! worker reports a running job ([`begin_local_gpu_job`]).
+//!
+//! ## Windows
+//!
+//! An earlier draft bound the worker to a Job Object with `KILL_ON_JOB_CLOSE`.
+//! That killed the worker's detached GPU jobs whenever the handle closed (so
+//! "let the job finish" did the opposite) and was assigned after spawn, so a
+//! launcher's child could escape it anyway. It is gone: `--parent-pid` covers
+//! crashes on every platform, stops go through `sleap-connect stop --data-dir`,
+//! and on Windows the UI does not offer "let the job finish"
+//! ([`LET_JOBS_FINISH_SUPPORTED`]) because detached jobs surviving a worker stop
+//! has not been verified there.
 
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +70,15 @@ pub const STATUS_EVENT: &str = "managed-worker-status";
 
 /// Maximum stdout/stderr log lines kept in memory.
 pub const MAX_LOG_LINES: usize = 200;
+
+/// Oldest `managed_api` (from `status --json`) this app can drive.
+pub const MANAGED_API_REQUIRED: u32 = 1;
+
+/// Whether the quit/stop prompt may offer "stop serving and let the job finish".
+/// Off on Windows: that a worker stop leaves its detached jobs running has not
+/// been verified there, so the prompt offers only "cancel the job" or "keep
+/// serving" rather than a choice that might silently do the opposite.
+pub const LET_JOBS_FINISH_SUPPORTED: bool = !cfg!(windows);
 
 /// Startup timeout waiting for `--ready-file`.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(20);
@@ -44,7 +91,7 @@ const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Timeout for short CLI probe commands (`status --json`, `pair --json`, etc.).
 const CLI_CMD_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// Timeout for `sleap-connect stop --cancel-jobs --json`.
+/// Timeout for `sleap-connect stop [--cancel-jobs] --data-dir … --json`.
 const CLI_STOP_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Executable filename for `sleap-connect` on this OS.
@@ -64,6 +111,16 @@ const BLOCKED_HOME_SUBDIRS: &[&str] = &[
     ".kube",
     ".config/gcloud",
 ];
+
+pub const STATE_STOPPED: &str = "stopped";
+pub const STATE_STARTING: &str = "starting";
+pub const STATE_RUNNING: &str = "running";
+pub const STATE_STOPPING: &str = "stopping";
+pub const STATE_ERROR: &str = "error";
+
+const NOT_INSTALLED: &str =
+    "sleap-connect is not installed. Install sleap-connect first to share this computer.";
+const START_CANCELLED: &str = "Sharing was stopped before the worker finished starting.";
 
 // ---------------------------------------------------------------------------
 // Public IPC / JSON types
@@ -125,7 +182,7 @@ pub struct ExternalWorkerInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ManagedWorkerStatus {
-    /// `"stopped" | "starting" | "running" | "error"`
+    /// `"stopped" | "starting" | "running" | "stopping" | "error"`
     pub state: String,
     pub pid: Option<u32>,
     pub worker_name: Option<String>,
@@ -138,12 +195,30 @@ pub struct ManagedWorkerStatus {
     pub running_jobs: u32,
     pub queued_jobs: u32,
     pub logs: Vec<String>,
+    /// Other `sleap-connect` workers (CLI foreground/background/ephemeral, or on
+    /// another host sharing this data dir over NFS).
     pub external_workers: Vec<ExternalWorkerInfo>,
+    /// Local `--managed` workers that are not this app's child: left over from
+    /// an earlier SLEAP session (or started by another running copy of SLEAP).
+    pub orphaned_workers: Vec<ExternalWorkerInfo>,
     pub error: Option<String>,
+    /// Last `status --json` failure, surfaced instead of swallowed.
+    pub status_error: Option<String>,
     pub installed: bool,
     pub sleap_connect_bin: Option<String>,
+    /// `managed_api` reported by `status --json` (None = absent or the command failed).
+    pub managed_api: Option<u32>,
+    /// sleap-connect is installed but too old to be managed by this app.
+    pub needs_update: bool,
+    /// The managed worker's data dir (learned from `status --json` by pid).
+    pub data_dir: Option<String>,
     pub close_to_tray: bool,
+    /// A tray icon actually exists right now (hide-to-tray requires it).
+    pub tray_available: bool,
+    /// A local training/inference job of this app holds the GPU.
     pub local_gpu_busy: bool,
+    /// See [`LET_JOBS_FINISH_SUPPORTED`].
+    pub let_jobs_finish_supported: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -155,7 +230,7 @@ pub struct PairCodeResult {
 }
 
 // ---------------------------------------------------------------------------
-// CLI wire schemas (matching Wave 2 Shared Contract)
+// CLI wire schemas (matching the Wave 2 shared contract)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -179,6 +254,9 @@ pub struct ReadyFilePayload {
     pub mode: Option<String>,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub shared_folders: Vec<String>,
+    /// Absolute path of the GPU busy lock file the worker honours.
+    #[serde(default)]
+    pub gpu_lock_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -218,12 +296,18 @@ pub struct CliWorkerEntry {
     pub paired_devices: Vec<PairedDeviceInfo>,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub jobs: CliJobsCounts,
+    /// The worker is holding remote jobs back because of the GPU lock.
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub gpu_hold: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct CliStatusOutput {
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub workers: Vec<CliWorkerEntry>,
+    /// Absent on workers that predate the managed API.
+    #[serde(default)]
+    pub managed_api: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -257,131 +341,77 @@ impl LogRing {
     pub fn snapshot(&self) -> Vec<String> {
         self.lines.iter().cloned().collect()
     }
+
+    fn tail(&self, n: usize) -> String {
+        let take = self.lines.len().saturating_sub(n);
+        self.lines.iter().skip(take).cloned().collect::<Vec<_>>().join(" | ")
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Windows Job Object wrapper (KILL_ON_JOB_CLOSE)
+// Environment the supervisor runs in (injectable for tests)
 // ---------------------------------------------------------------------------
 
-#[cfg(windows)]
-mod win_job {
-    use std::ffi::c_void;
-    use std::os::windows::io::AsRawHandle;
-    use std::process::Child;
+/// Where the CLI lives and who we are. [`WorkerEnv::detect`] in the app; tests
+/// point `bin` at a fake worker script and shorten the timeouts.
+#[derive(Debug, Clone)]
+pub struct WorkerEnv {
+    pub bin: Option<PathBuf>,
+    /// This app's pid: passed as `--parent-pid` and written into the GPU lock.
+    pub app_pid: u32,
+    pub home: Option<PathBuf>,
+    /// Directory for `--ready-file` handoff files.
+    pub ready_dir: PathBuf,
+    pub startup_timeout: Duration,
+    pub stop_grace: Duration,
+}
 
-    type Handle = *mut c_void;
-    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
-    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct JobObjectBasicLimitInformation {
-        per_process_user_time_limit: i64,
-        per_job_user_time_limit: i64,
-        limit_flags: u32,
-        minimum_working_set_size: usize,
-        maximum_working_set_size: usize,
-        active_process_limit: u32,
-        affinity: usize,
-        priority_class: u32,
-        scheduling_class: u32,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct IoCounters {
-        read_operation_count: u64,
-        write_operation_count: u64,
-        other_operation_count: u64,
-        read_transfer_count: u64,
-        write_transfer_count: u64,
-        other_transfer_count: u64,
-    }
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct JobObjectExtendedLimitInformation {
-        basic_limit_information: JobObjectBasicLimitInformation,
-        io_info: IoCounters,
-        process_memory_limit: usize,
-        job_memory_limit: usize,
-        peak_process_memory_used: usize,
-        peak_job_memory_used: usize,
-    }
-
-    extern "system" {
-        fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> Handle;
-        fn SetInformationJobObject(
-            h_job: Handle,
-            job_object_information_class: u32,
-            lp_job_object_information: *const c_void,
-            cb_job_object_information_length: u32,
-        ) -> i32;
-        fn AssignProcessToJobObject(h_job: Handle, h_process: Handle) -> i32;
-        fn CloseHandle(h_object: Handle) -> i32;
-    }
-
-    pub struct JobHandle(Handle);
-
-    // SAFETY: Win32 Job Object HANDLEs are process-global kernel handles safe to
-    // pass across threads; ownership is unique and CloseHandle runs once on Drop.
-    unsafe impl Send for JobHandle {}
-
-    impl Drop for JobHandle {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    CloseHandle(self.0);
-                }
-                self.0 = std::ptr::null_mut();
-            }
+impl WorkerEnv {
+    pub fn detect() -> Self {
+        Self {
+            bin: resolve_sleap_connect_bin(),
+            app_pid: std::process::id(),
+            home: dirs::home_dir(),
+            ready_dir: std::env::temp_dir(),
+            startup_timeout: STARTUP_TIMEOUT,
+            stop_grace: STOP_GRACE_TIMEOUT,
         }
     }
 
-    /// Create an anonymous Job Object with `KILL_ON_JOB_CLOSE` and assign `child` to it.
-    pub fn assign_kill_on_close(child: &Child) -> Option<JobHandle> {
-        unsafe {
-            let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
-            if job.is_null() {
-                return None;
-            }
-            let handle = JobHandle(job);
-            let mut info = JobObjectExtendedLimitInformation::default();
-            info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let ok = SetInformationJobObject(
-                handle.0,
-                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
-                (&info as *const JobObjectExtendedLimitInformation).cast::<c_void>(),
-                std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
-            );
-            if ok == 0 {
-                return None;
-            }
-            let proc_handle = child.as_raw_handle();
-            if AssignProcessToJobObject(handle.0, proc_handle) == 0 {
-                return None;
-            }
-            Some(handle)
-        }
+    fn bin_string(&self) -> Option<String> {
+        self.bin.as_ref().map(|p| p.to_string_lossy().into_owned())
     }
 }
+
+/// Status sink: emits to the frontend and syncs the tray in the app; a no-op or
+/// a recorder in tests.
+pub type Notify<'a> = &'a (dyn Fn(&ManagedWorkerStatus) + Sync);
+
+// ---------------------------------------------------------------------------
+// Supervisor state
+// ---------------------------------------------------------------------------
 
 struct ManagedChild {
     child: Child,
-    pid: u32,
-    #[cfg(windows)]
-    _job: Option<win_job::JobHandle>,
+    /// pid of the process we spawned (= its process group id on Unix).
+    spawn_pid: u32,
 }
 
-// ---------------------------------------------------------------------------
-// Supervisor State
-// ---------------------------------------------------------------------------
+#[derive(Debug, Clone)]
+struct LocalGpuJob {
+    id: u64,
+    kind: String,
+    started_at: u64,
+}
 
 pub struct ManagedWorkerInner {
     state: String,
     generation: u64,
     child: Option<ManagedChild>,
+    /// The worker's own pid (from the ready file; differs from the spawned pid
+    /// when a launcher shim sits in between, as on Windows).
     pid: Option<u32>,
+    data_dir: Option<String>,
     worker_name: Option<String>,
     node_id: Option<String>,
     network_scope: Option<String>,
@@ -393,17 +423,29 @@ pub struct ManagedWorkerInner {
     queued_jobs: u32,
     logs: Arc<Mutex<LogRing>>,
     external_workers: Vec<ExternalWorkerInfo>,
+    orphaned_workers: Vec<ExternalWorkerInfo>,
     error: Option<String>,
+    status_error: Option<String>,
+    /// Whether a `status --json` probe has completed (so `managed_api` means something).
+    api_checked: bool,
+    managed_api: Option<u32>,
     close_to_tray: bool,
+    /// GPU lock path the running worker announced in its ready file.
+    gpu_lock_path: Option<PathBuf>,
+    /// GPU lock file this app currently holds (written by us, removed by us).
+    gpu_lock_held: Option<PathBuf>,
+    local_gpu_jobs: Vec<LocalGpuJob>,
+    next_gpu_job_id: u64,
 }
 
 impl Default for ManagedWorkerInner {
     fn default() -> Self {
         Self {
-            state: "stopped".to_string(),
+            state: STATE_STOPPED.to_string(),
             generation: 0,
             child: None,
             pid: None,
+            data_dir: None,
             worker_name: None,
             node_id: None,
             network_scope: None,
@@ -415,8 +457,16 @@ impl Default for ManagedWorkerInner {
             queued_jobs: 0,
             logs: Arc::new(Mutex::new(LogRing::default())),
             external_workers: Vec::new(),
+            orphaned_workers: Vec::new(),
             error: None,
+            status_error: None,
+            api_checked: false,
+            managed_api: None,
             close_to_tray: false,
+            gpu_lock_path: None,
+            gpu_lock_held: None,
+            local_gpu_jobs: Vec::new(),
+            next_gpu_job_id: 1,
         }
     }
 }
@@ -424,6 +474,7 @@ impl Default for ManagedWorkerInner {
 impl ManagedWorkerInner {
     fn clear_runtime_fields(&mut self) {
         self.pid = None;
+        self.data_dir = None;
         self.worker_name = None;
         self.node_id = None;
         self.network_scope = None;
@@ -433,14 +484,16 @@ impl ManagedWorkerInner {
         self.paired_devices.clear();
         self.running_jobs = 0;
         self.queued_jobs = 0;
+        self.gpu_lock_path = None;
     }
 
-    fn snapshot(&self, bin: Option<String>, local_gpu_busy: bool) -> ManagedWorkerStatus {
-        let logs = self
-            .logs
-            .lock()
-            .map(|r| r.snapshot())
-            .unwrap_or_default();
+    fn is_active(&self) -> bool {
+        matches!(self.state.as_str(), STATE_STARTING | STATE_RUNNING)
+    }
+
+    fn snapshot(&self, env: &WorkerEnv) -> ManagedWorkerStatus {
+        let logs = self.logs.lock().map(|r| r.snapshot()).unwrap_or_default();
+        let installed = env.bin.is_some();
         ManagedWorkerStatus {
             state: self.state.clone(),
             pid: self.pid,
@@ -455,11 +508,52 @@ impl ManagedWorkerInner {
             queued_jobs: self.queued_jobs,
             logs,
             external_workers: self.external_workers.clone(),
+            orphaned_workers: self.orphaned_workers.clone(),
             error: self.error.clone(),
-            installed: bin.is_some(),
-            sleap_connect_bin: bin,
+            status_error: self.status_error.clone(),
+            installed,
+            sleap_connect_bin: env.bin_string(),
+            managed_api: self.managed_api,
+            needs_update: installed
+                && self.api_checked
+                && self.managed_api.unwrap_or(0) < MANAGED_API_REQUIRED,
+            data_dir: self.data_dir.clone(),
             close_to_tray: self.close_to_tray,
-            local_gpu_busy,
+            tray_available: false,
+            local_gpu_busy: !self.local_gpu_jobs.is_empty(),
+            let_jobs_finish_supported: LET_JOBS_FINISH_SUPPORTED,
+        }
+    }
+
+    /// Bring the GPU lock file in line with "a local GPU job runs and we know
+    /// where the lock goes". Keeps holding the last path after the worker stops
+    /// while a local job still runs, so a worker restarted on the same data dir
+    /// still sees it. Runs under the state lock: tiny local-file writes only.
+    fn sync_gpu_lock(&mut self, app_pid: u32) {
+        let desired = match self.local_gpu_jobs.last() {
+            Some(_) => self.gpu_lock_path.clone().or_else(|| self.gpu_lock_held.clone()),
+            None => None,
+        };
+        if self.gpu_lock_held == desired {
+            return;
+        }
+        if let Some(old) = self.gpu_lock_held.take() {
+            remove_gpu_lock_if_ours(&old, app_pid);
+        }
+        if let (Some(path), Some(job)) = (desired, self.local_gpu_jobs.last()) {
+            match write_gpu_lock(&path, app_pid, &job.kind, job.started_at) {
+                Ok(true) => self.gpu_lock_held = Some(path),
+                Ok(false) => {
+                    log::info!(
+                        "[managed-worker] GPU lock {} is held by another live process; leaving it",
+                        path.display()
+                    );
+                }
+                Err(e) => log::warn!(
+                    "[managed-worker] couldn't write GPU lock {}: {e}",
+                    path.display()
+                ),
+            }
         }
     }
 }
@@ -470,11 +564,20 @@ impl ManagedWorkerInner {
 pub struct ManagedWorker(pub Arc<Mutex<ManagedWorkerInner>>);
 
 impl ManagedWorker {
-    /// True ONLY when both the managed worker is active (`starting` or `running`)
-    /// AND the user explicitly enabled opt-in close-to-tray.
+    fn lock(&self) -> MutexGuard<'_, ManagedWorkerInner> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// True ONLY when the managed worker is active (`starting` or `running`)
+    /// AND the user explicitly enabled opt-in close-to-tray. Callers must also
+    /// check that a tray icon actually exists (see `tray::can_hide_to_tray`).
     pub fn should_hide_to_tray(&self) -> bool {
-        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = self.lock();
         should_hide_to_tray_state(&guard.state, guard.close_to_tray)
+    }
+
+    pub fn snapshot(&self, env: &WorkerEnv) -> ManagedWorkerStatus {
+        self.lock().snapshot(env)
     }
 }
 
@@ -483,7 +586,7 @@ impl ManagedWorker {
 // ---------------------------------------------------------------------------
 
 pub fn should_hide_to_tray_state(state: &str, close_to_tray: bool) -> bool {
-    close_to_tray && matches!(state, "starting" | "running")
+    close_to_tray && matches!(state, STATE_STARTING | STATE_RUNNING)
 }
 
 /// Validate `network_scope` and map it to its CLI flag.
@@ -498,37 +601,79 @@ pub fn validate_network_scope(scope: &str) -> Result<&'static str, String> {
     }
 }
 
-/// Logical normalization matching `lib.rs::normalize_path`.
-fn normalize_path(path: PathBuf) -> PathBuf {
-    let mut parts: Vec<Component> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::ParentDir => {
-                if matches!(parts.last(), Some(Component::Normal(_))) {
-                    parts.pop();
-                }
+/// `\\?\C:\x` → `C:\x` and `\\?\UNC\srv\share` → `\\srv\share`, so the path we
+/// hand the worker (and show the user) is the ordinary spelling. Identity
+/// elsewhere.
+fn plain_path(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let s = p.to_string_lossy();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = s.strip_prefix(r"\\?\") {
+            let b = rest.as_bytes();
+            if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+                return PathBuf::from(rest);
             }
-            Component::CurDir => {}
-            other => parts.push(other),
         }
     }
-    parts.iter().collect()
+    p
 }
 
-fn canonical_or_normalized(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| normalize_path(path.to_path_buf()))
+/// Path equality / prefix tests that ignore case on Windows (and trailing
+/// separators everywhere).
+fn path_key(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    let s = s.trim_end_matches(['/', '\\']);
+    if cfg!(windows) {
+        s.replace('/', "\\").to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
+}
+
+/// `inner` equals `outer` or lies under it.
+fn is_within(inner: &Path, outer: &Path) -> bool {
+    let (i, o) = (path_key(inner), path_key(outer));
+    if i == o {
+        return true;
+    }
+    let sep = if cfg!(windows) { '\\' } else { '/' };
+    // `o` is a root like "/" or "c:" once trailing separators are trimmed.
+    if o.is_empty() || o.ends_with(':') {
+        return i.starts_with(&o);
+    }
+    i.starts_with(&format!("{o}{sep}"))
 }
 
 /// Defense-in-depth validation of folders passed to `--share`.
 ///
-/// Allows an empty list (`--no-auto-share-cwd` allows zero shared folders).
-/// Rejects non-existent paths, non-directories, filesystem root (`/`), `$HOME`
-/// itself, and sensitive home subdirectories (`.ssh`, `.sleap-connect`, etc.).
+/// Each folder is canonicalized (it must exist and be a directory) and the
+/// canonical path — the exact literal the worker will share under `--managed`
+/// — is what gets checked and returned. Refuses filesystem roots (`/`, `C:\`,
+/// a UNC share root), the home folder, any ancestor of it (`/Users`,
+/// `C:\Users`), and sensitive home dot-dirs (`.ssh`, `.sleap-connect`, ...).
+/// An empty list is allowed (`--no-auto-share-cwd` allows zero folders).
 pub fn validate_shared_folders(
     folders: &[String],
     home_dir: Option<&Path>,
 ) -> Result<Vec<String>, String> {
-    let canonical_home = home_dir.map(canonical_or_normalized);
+    // Compare against both the home folder as spelled and as resolved.
+    let homes: Vec<PathBuf> = match home_dir {
+        Some(h) => {
+            let mut v = vec![h.to_path_buf()];
+            if let Ok(c) = std::fs::canonicalize(h) {
+                v.push(plain_path(c));
+            }
+            v
+        }
+        None => Vec::new(),
+    };
     let mut seen = HashSet::new();
     let mut validated = Vec::with_capacity(folders.len());
 
@@ -537,31 +682,35 @@ pub fn validate_shared_folders(
         if trimmed.is_empty() {
             return Err("Shared folder path cannot be empty".to_string());
         }
-        let path = Path::new(trimmed);
-        if !path.exists() {
-            return Err(format!("Shared folder does not exist: {trimmed}"));
-        }
-        if !path.is_dir() {
+        let canon = match std::fs::canonicalize(trimmed) {
+            Ok(c) => plain_path(c),
+            Err(_) => return Err(format!("Shared folder does not exist: {trimmed}")),
+        };
+        if !canon.is_dir() {
             return Err(format!("Shared path is not a directory: {trimmed}"));
         }
-        let canon = canonical_or_normalized(path);
         if canon.parent().is_none() {
             return Err(format!(
-                "Refusing to share filesystem root ({}). Choose a specific project or data folder instead.",
+                "Refusing to share a filesystem root ({}). Choose a specific project or data folder instead.",
                 canon.display()
             ));
         }
-        if let Some(ref home) = canonical_home {
-            if &canon == home {
+        for home in &homes {
+            if same_path(&canon, home) {
                 return Err(format!(
-                    "Refusing to share your entire home directory ({}). Choose a specific project or data folder instead.",
+                    "Refusing to share your entire home folder ({}). Choose a specific project or data folder instead.",
+                    canon.display()
+                ));
+            }
+            if is_within(home, &canon) {
+                return Err(format!(
+                    "Refusing to share {}: it contains your home folder. Choose a specific project or data folder instead.",
                     canon.display()
                 ));
             }
             for sub in BLOCKED_HOME_SUBDIRS {
                 let blocked = home.join(sub);
-                let blocked_canon = canonical_or_normalized(&blocked);
-                if canon == blocked_canon || canon.starts_with(&blocked_canon) {
+                if is_within(&canon, &blocked) {
                     return Err(format!(
                         "Refusing to share sensitive directory ({}).",
                         canon.display()
@@ -570,7 +719,7 @@ pub fn validate_shared_folders(
             }
         }
         let canon_str = canon.to_string_lossy().into_owned();
-        if seen.insert(canon_str.clone()) {
+        if seen.insert(path_key(&canon)) {
             validated.push(canon_str);
         }
     }
@@ -584,6 +733,7 @@ pub fn build_serve_args(
     scope_flag: &str,
     shared_folders: &[String],
     worker_name: Option<&str>,
+    parent_pid: u32,
 ) -> Vec<String> {
     let mut args = vec![
         "serve".to_string(),
@@ -592,6 +742,8 @@ pub fn build_serve_args(
         "--no-auto-share-cwd".to_string(),
         "--ready-file".to_string(),
         ready_file.to_string_lossy().into_owned(),
+        "--parent-pid".to_string(),
+        parent_pid.to_string(),
         scope_flag.to_string(),
     ];
     if let Some(name) = worker_name.map(str::trim).filter(|n| !n.is_empty()) {
@@ -623,13 +775,7 @@ pub fn resolve_sleap_connect_bin_with(
             return Some(p);
         }
     }
-    for dir in path_dirs {
-        let candidate = dir.join(exe_name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    for dir in tool_dirs {
+    for dir in path_dirs.iter().chain(tool_dirs) {
         let candidate = dir.join(exe_name);
         if candidate.is_file() {
             return Some(candidate);
@@ -661,10 +807,12 @@ pub fn parse_ready_file_json(raw: &str) -> Result<ReadyFilePayload, String> {
     Ok(parsed)
 }
 
+/// Parse `status --json`. Unlike the first draft, empty or unparseable output is
+/// an error: a caller that can't see the running workers must not assume none.
 pub fn parse_cli_status_json(raw: &str) -> Result<CliStatusOutput, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok(CliStatusOutput::default());
+        return Err("sleap-connect status --json printed nothing".to_string());
     }
     serde_json::from_str(trimmed).map_err(|e| format!("Invalid status JSON: {e}"))
 }
@@ -684,64 +832,95 @@ pub fn parse_pair_code_json(raw: &str) -> Result<PairCodeResult, String> {
     })
 }
 
-/// Partition `sleap-connect status --json` entries into:
-/// - `managed`: the entry matching our own supervised child (same pid and `mode == "managed"`).
-/// - `external`: every other running worker (CLI foreground/background/ephemeral or foreign pid).
+fn to_external(entry: CliWorkerEntry) -> ExternalWorkerInfo {
+    ExternalWorkerInfo {
+        data_dir: entry.data_dir,
+        pid: entry.pid,
+        hostname: entry.hostname,
+        different_host: entry.different_host,
+        mode: entry.mode,
+        background: entry.background,
+        worker_name: entry.worker_name,
+        node_id: entry.node_id,
+        network_scope: entry.network_scope,
+        relay_host: entry.relay_host,
+        port: entry.port,
+        running_jobs: entry.jobs.running,
+        queued_jobs: entry.jobs.queued,
+    }
+}
+
+/// `sleap-connect status --json` entries, sorted by whose they are.
+#[derive(Debug, Default)]
+pub struct PartitionedWorkers {
+    /// Our own supervised child (same worker pid, this host).
+    pub ours: Option<CliWorkerEntry>,
+    /// Every other worker: CLI foreground/background/ephemeral, or another host.
+    pub external: Vec<ExternalWorkerInfo>,
+    /// Local `--managed` workers that are not our child.
+    pub orphaned: Vec<ExternalWorkerInfo>,
+}
+
 pub fn partition_cli_workers(
     workers: Vec<CliWorkerEntry>,
     managed_pid: Option<u32>,
-) -> (Option<CliWorkerEntry>, Vec<ExternalWorkerInfo>) {
-    let mut managed = None;
-    let mut external = Vec::new();
+) -> PartitionedWorkers {
+    let mut out = PartitionedWorkers::default();
     for entry in workers {
         let is_ours = managed_pid.is_some_and(|pid| pid == entry.pid)
             && !entry.different_host
             && (entry.mode == "managed" || entry.mode.is_empty());
-        if is_ours && managed.is_none() {
-            managed = Some(entry);
+        if is_ours && out.ours.is_none() {
+            out.ours = Some(entry);
+        } else if !entry.different_host && entry.mode == "managed" {
+            out.orphaned.push(to_external(entry));
         } else {
-            external.push(ExternalWorkerInfo {
-                data_dir: entry.data_dir,
-                pid: entry.pid,
-                hostname: entry.hostname,
-                different_host: entry.different_host,
-                mode: entry.mode,
-                background: entry.background,
-                worker_name: entry.worker_name,
-                node_id: entry.node_id,
-                network_scope: entry.network_scope,
-                relay_host: entry.relay_host,
-                port: entry.port,
-                running_jobs: entry.jobs.running,
-                queued_jobs: entry.jobs.queued,
-            });
+            out.external.push(to_external(entry));
         }
     }
-    (managed, external)
+    out
 }
 
-fn has_local_external_worker(externals: &[ExternalWorkerInfo]) -> bool {
-    externals.iter().any(|w| !w.different_host)
+fn has_local_worker(workers: &[ExternalWorkerInfo]) -> bool {
+    workers.iter().any(|w| !w.different_host)
 }
 
 /// Build the argv for `sleap-connect clients remove`, always inserting `--`
 /// before `node_id` so base64url keys starting with `-` (~1/64 Ed25519 keys)
 /// are never misparsed by Click as CLI options.
-pub fn build_revoke_client_args(node_id: &str) -> Vec<String> {
-    vec![
-        "clients".to_string(),
+pub fn build_revoke_client_args(node_id: &str, data_dir: Option<&str>) -> Vec<String> {
+    let mut args = vec!["clients".to_string()];
+    if let Some(dir) = data_dir.map(str::trim).filter(|d| !d.is_empty()) {
+        args.push("--data-dir".to_string());
+        args.push(dir.to_string());
+    }
+    args.extend([
         "remove".to_string(),
         "--yes".to_string(),
         "--".to_string(),
         node_id.trim().to_string(),
-    ]
+    ]);
+    args
 }
 
-/// Build one `sleap-connect stop` argv per unique local (`!different_host`)
-/// external worker `data_dir`, falling back to bare `stop` only when no
-/// explicit `data_dir` is known. Ensures non-default `--data-dir` and
-/// `--ephemeral` external workers are actually stopped rather than returning
-/// `{"stopped": []}`.
+/// `sleap-connect stop` for exactly one data dir. There is deliberately no
+/// variant without `--data-dir`: a bare `stop` targets the default data dir,
+/// which is this app's own managed worker.
+pub fn build_stop_args(data_dir: &str, cancel_jobs: bool) -> Vec<String> {
+    let mut args = vec![
+        "stop".to_string(),
+        "--data-dir".to_string(),
+        data_dir.to_string(),
+    ];
+    if cancel_jobs {
+        args.push("--cancel-jobs".to_string());
+    }
+    args.push("--json".to_string());
+    args
+}
+
+/// One targeted `stop` per unique local (`!different_host`) worker data dir.
+/// Workers whose data dir is unknown are skipped — never stopped untargeted.
 pub fn build_stop_external_invocations(
     externals: &[ExternalWorkerInfo],
     cancel_jobs: bool,
@@ -756,26 +935,134 @@ pub fn build_stop_external_invocations(
         if dir.is_empty() || !seen.insert(dir.to_string()) {
             continue;
         }
-        let mut args = vec![
-            "stop".to_string(),
-            "--data-dir".to_string(),
-            dir.to_string(),
-        ];
-        if cancel_jobs {
-            args.push("--cancel-jobs".to_string());
-        }
-        args.push("--json".to_string());
-        invocations.push(args);
-    }
-    if invocations.is_empty() {
-        let mut args = vec!["stop".to_string()];
-        if cancel_jobs {
-            args.push("--cancel-jobs".to_string());
-        }
-        args.push("--json".to_string());
-        invocations.push(args);
+        invocations.push(build_stop_args(dir, cancel_jobs));
     }
     invocations
+}
+
+/// Map a local `run_python_command` to the GPU-lock kind it needs, if any.
+/// An explicit `gpu_job` from the caller wins; otherwise `sleap-nn train` is
+/// training and `sleap-nn track|predict` is inference, so a caller that forgets
+/// to say still can't start a local GPU job past the lock.
+pub fn classify_gpu_job(
+    explicit: Option<&str>,
+    program: &str,
+    args: &[String],
+) -> Result<Option<&'static str>, String> {
+    if let Some(kind) = explicit.map(str::trim).filter(|k| !k.is_empty()) {
+        return match kind {
+            "training" => Ok(Some("training")),
+            "inference" => Ok(Some("inference")),
+            other => Err(format!("Unknown GPU job kind \"{other}\"")),
+        };
+    }
+    let stem = Path::new(program)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if !stem.eq_ignore_ascii_case("sleap-nn") {
+        return Ok(None);
+    }
+    Ok(match args.first().map(String::as_str) {
+        Some("train") => Some("training"),
+        Some("track") | Some("predict") => Some("inference"),
+        _ => None,
+    })
+}
+
+/// Message for a local GPU job refused because the managed worker is busy.
+pub fn remote_jobs_busy_message(kind: &str, running: u32) -> String {
+    let what = if kind == "training" { "training" } else { "inference" };
+    format!(
+        "This computer is running {running} job{s} for SLEAP Connect, so local {what} can't start \
+         now (both would compete for the GPU). Wait for {it} to finish, or stop sharing this \
+         computer in Connect \u{2192} This Computer.",
+        s = if running == 1 { "" } else { "s" },
+        it = if running == 1 { "it" } else { "them" },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// GPU busy lock file
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GpuLockInfo {
+    pub pid: u32,
+    pub kind: String,
+    pub started_at: u64,
+}
+
+pub fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Whether `pid` names a live process. Unix asks the kernel; on Windows this is
+/// not implemented and reports `false` (single-instance there means any other
+/// app pid in a lock file is from a previous, dead instance).
+pub fn pid_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        if pid == 0 || pid > i32::MAX as u32 {
+            return false;
+        }
+        // SAFETY: signal 0 performs only the existence/permission check.
+        let rc = unsafe { libc::kill(pid as i32, 0) };
+        rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+pub fn read_gpu_lock(path: &Path) -> Option<GpuLockInfo> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(raw.trim()).ok())
+}
+
+/// A lock whose holder is gone is stale and doesn't hold anything.
+pub fn gpu_lock_is_stale(info: &GpuLockInfo) -> bool {
+    !pid_alive(info.pid)
+}
+
+/// Atomically (temp file + rename in the same directory) write the GPU lock.
+/// Returns `Ok(false)` without touching it when another live process holds it.
+pub fn write_gpu_lock(path: &Path, pid: u32, kind: &str, started_at: u64) -> Result<bool, String> {
+    if let Some(existing) = read_gpu_lock(path) {
+        if existing.pid != pid && !gpu_lock_is_stale(&existing) {
+            return Ok(false);
+        }
+    }
+    let body = serde_json::to_string(&GpuLockInfo {
+        pid,
+        kind: kind.to_string(),
+        started_at,
+    })
+    .map_err(|e| e.to_string())?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let tmp = path.with_extension(format!("{}.{nanos}.tmp", std::process::id()));
+    std::fs::write(&tmp, body).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("rename to {}: {e}", path.display()));
+    }
+    Ok(true)
+}
+
+/// Remove the lock only if it is still ours (never another process's lock).
+pub fn remove_gpu_lock_if_ours(path: &Path, pid: u32) {
+    if read_gpu_lock(path).is_some_and(|l| l.pid == pid) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -809,19 +1096,21 @@ fn run_cli_with_timeout(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("Failed to spawn {}: {e}", bin.display()))?;
+        .map_err(|e| format!("Failed to run {}: {e}", bin.display()))?;
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-
-    let out_handle = std::thread::spawn(move || {
-        let mut buf = String::new();
-        if let Some(mut p) = stdout_pipe {
-            use std::io::Read;
-            let _ = p.read_to_string(&mut buf);
-        }
-        buf
-    });
+    let read_all = |pipe: Option<std::process::ChildStdout>| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            if let Some(mut p) = pipe {
+                use std::io::Read;
+                let _ = p.read_to_string(&mut buf);
+            }
+            buf
+        })
+    };
+    let out_handle = read_all(stdout_pipe);
     let err_handle = std::thread::spawn(move || {
         let mut buf = String::new();
         if let Some(mut p) = stderr_pipe {
@@ -862,89 +1151,142 @@ fn run_cli_with_timeout(
     Ok((status.success(), stdout, stderr))
 }
 
+fn cli_failure_detail(stdout: &str, stderr: &str) -> String {
+    let detail = if !stderr.trim().is_empty() {
+        stderr.trim()
+    } else {
+        stdout.trim()
+    };
+    if detail.is_empty() {
+        "no output".to_string()
+    } else {
+        detail.to_string()
+    }
+}
+
+/// `sleap-connect status --json` across every worker on this machine. Errors
+/// (spawn failure, timeout, non-zero exit, unparseable output) are returned,
+/// never turned into "no workers".
 fn query_cli_status(bin: &Path) -> Result<CliStatusOutput, String> {
     let args = vec!["status".to_string(), "--json".to_string()];
     let (ok, stdout, stderr) = run_cli_with_timeout(bin, &args, CLI_CMD_TIMEOUT)?;
     if !ok {
-        let detail = if !stderr.trim().is_empty() {
-            stderr.trim()
-        } else {
-            stdout.trim()
-        };
-        return Err(format!("sleap-connect status failed: {detail}"));
+        return Err(format!(
+            "sleap-connect status --json failed: {}",
+            cli_failure_detail(&stdout, &stderr)
+        ));
     }
     parse_cli_status_json(&stdout)
 }
 
-/// Gracefully stop a `ManagedChild`, escalating to SIGKILL / hard kill after 5s.
-fn terminate_managed_child(mut managed: ManagedChild, cancel_jobs: bool, bin: Option<&Path>) {
-    // When cancelling jobs (or graceful Windows shutdown), ask `sleap-connect stop`
-    // to cleanly cancel detached jobs via its local admin channel first.
+/// Find a worker's data dir in `status --json` by its pid.
+fn lookup_data_dir(bin: &Path, worker_pid: u32) -> Option<String> {
+    query_cli_status(bin).ok().and_then(|cli| {
+        cli.workers
+            .into_iter()
+            .find(|w| w.pid == worker_pid && !w.different_host)
+            .map(|w| w.data_dir)
+            .filter(|d| !d.trim().is_empty())
+    })
+}
+
+fn run_targeted_stop(bin: &Path, data_dir: &str, cancel_jobs: bool) -> Result<(), String> {
+    let args = build_stop_args(data_dir, cancel_jobs);
+    match run_cli_with_timeout(bin, &args, CLI_STOP_TIMEOUT)? {
+        (true, _, _) => Ok(()),
+        (false, stdout, stderr) => Err(cli_failure_detail(&stdout, &stderr)),
+    }
+}
+
+fn wait_for_exit(child: &mut Child, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => return true,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(STOP_POLL_INTERVAL),
+            Ok(None) => return false,
+            Err(_) => return false,
+        }
+    }
+}
+
+/// Stop the managed child. With `cancel_jobs`, first ask the worker (through
+/// `stop --data-dir <its dir> --cancel-jobs`) to cancel its jobs; without it,
+/// running jobs are left detached. Returns a user-facing problem if the jobs
+/// could not be cancelled as asked; the worker itself is always stopped.
+fn terminate_managed_child(
+    mut managed: ManagedChild,
+    cancel_jobs: bool,
+    env: &WorkerEnv,
+    data_dir: Option<String>,
+    worker_pid: Option<u32>,
+) -> Result<(), String> {
+    let mut problem: Option<String> = None;
+    let known_dir = || -> Option<String> {
+        data_dir.clone().or_else(|| {
+            let (bin, pid) = (env.bin.as_ref()?, worker_pid?);
+            lookup_data_dir(bin, pid)
+        })
+    };
+
     if cancel_jobs {
-        if let Some(b) = bin {
-            let args = vec![
-                "stop".to_string(),
-                "--cancel-jobs".to_string(),
-                "--json".to_string(),
-            ];
-            let _ = run_cli_with_timeout(b, &args, CLI_STOP_TIMEOUT);
+        match (env.bin.as_ref(), known_dir()) {
+            (Some(bin), Some(dir)) => {
+                if let Err(e) = run_targeted_stop(bin, &dir, true) {
+                    problem = Some(format!("Couldn't cancel the worker's jobs: {e}"));
+                }
+            }
+            _ => {
+                problem = Some(
+                    "Couldn't find this worker's data folder, so its running jobs were not \
+                     cancelled. They may still be running."
+                        .to_string(),
+                );
+            }
         }
     }
 
-    // Check if the child already exited (e.g. via `stop --cancel-jobs`).
     if matches!(managed.child.try_wait(), Ok(Some(_))) {
-        return;
+        return problem.map_or(Ok(()), Err);
     }
 
     #[cfg(unix)]
     {
-        let pgid = -(managed.pid as i32);
-        // Send SIGTERM to the child's own process group (detached GPU jobs live in
-        // their own session via start_new_session=True, so they survive unless
-        // cancelled above).
+        // The worker leads its own process group (setpgid at spawn). Detached
+        // GPU jobs run in their own session, so they survive this unless they
+        // were cancelled above.
+        let pgid = -(managed.spawn_pid as i32);
+        // SAFETY: plain kill(2) on the worker's process group.
         unsafe {
             libc::kill(pgid, libc::SIGTERM);
         }
-        let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
-        loop {
-            match managed.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(STOP_POLL_INTERVAL);
-                }
-                _ => break,
+        if !wait_for_exit(&mut managed.child, env.stop_grace) {
+            unsafe {
+                libc::kill(pgid, libc::SIGKILL);
             }
+            let _ = managed.child.kill();
+            let _ = managed.child.wait();
         }
-        // Escalate to SIGKILL on process group + direct kill.
-        unsafe {
-            libc::kill(pgid, libc::SIGKILL);
-        }
-        let _ = managed.child.kill();
-        let _ = managed.child.wait();
     }
 
     #[cfg(windows)]
     {
+        // No signals: ask the worker to stop through its own admin channel
+        // (targeted; never a bare `stop`). If that fails or we don't know the
+        // data dir, kill the process we spawned; `--parent-pid` still stops a
+        // worker that outlives its launcher once this app exits.
         if !cancel_jobs {
-            if let Some(b) = bin {
-                let args = vec!["stop".to_string(), "--json".to_string()];
-                let _ = run_cli_with_timeout(b, &args, STOP_GRACE_TIMEOUT);
+            if let (Some(bin), Some(dir)) = (env.bin.as_ref(), known_dir()) {
+                let _ = run_targeted_stop(bin, &dir, false);
             }
         }
-        let deadline = Instant::now() + STOP_GRACE_TIMEOUT;
-        loop {
-            match managed.child.try_wait() {
-                Ok(Some(_)) => return,
-                Ok(None) if Instant::now() < deadline => {
-                    std::thread::sleep(STOP_POLL_INTERVAL);
-                }
-                _ => break,
-            }
+        if !wait_for_exit(&mut managed.child, env.stop_grace) {
+            let _ = managed.child.kill();
+            let _ = managed.child.wait();
         }
-        let _ = managed.child.kill();
-        let _ = managed.child.wait();
-        // Dropping `managed._job` closes the Job Object handle (KILL_ON_JOB_CLOSE).
     }
+
+    problem.map_or(Ok(()), Err)
 }
 
 fn spawn_log_reader<R: std::io::Read + Send + 'static>(pipe: R, logs: Arc<Mutex<LogRing>>) {
@@ -963,318 +1305,225 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(pipe: R, logs: Arc<Mutex<
     });
 }
 
-fn unique_ready_file_path(generation: u64) -> PathBuf {
+fn unique_ready_file_path(env: &WorkerEnv, generation: u64) -> PathBuf {
     let mut nonce = [0u8; 6];
     let _ = getrandom::getrandom(&mut nonce);
     let hex: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
-    std::env::temp_dir().join(format!(
+    env.ready_dir.join(format!(
         "sleap-managed-worker-ready-{}-{}-{}.json",
-        std::process::id(),
-        generation,
-        hex
+        env.app_pid, generation, hex
     ))
 }
 
-fn is_local_gpu_busy<R: Runtime>(app: &AppHandle<R>) -> bool {
-    app.try_state::<crate::RunningProcess>()
-        .and_then(|rp| rp.0.lock().ok().map(|g| g.is_some()))
-        .unwrap_or(false)
-}
-
-fn emit_and_sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) {
-    crate::tray::sync_tray(app, status);
-    let _ = app.emit(STATUS_EVENT, status);
-}
-
-/// Check if our tracked child has already exited and update state if so.
-/// Returns `true` if the child transitioned out of running unexpectedly.
-fn reap_if_exited(inner: &mut ManagedWorkerInner) -> bool {
-    let exited = if let Some(ref mut mc) = inner.child {
-        match mc.child.try_wait() {
+/// If our tracked child has exited, record it. Returns `true` when that was
+/// unexpected (it was `starting`/`running`).
+fn reap_if_exited(inner: &mut ManagedWorkerInner, app_pid: u32) -> bool {
+    let exited = match inner.child.as_mut() {
+        Some(mc) => match mc.child.try_wait() {
             Ok(Some(status)) => Some(status.code()),
             Ok(None) => None,
             Err(_) => Some(None),
-        }
-    } else {
-        None
+        },
+        None => None,
     };
-
-    if let Some(code) = exited {
-        inner.child = None;
-        inner.clear_runtime_fields();
-        if inner.state == "running" || inner.state == "starting" {
-            inner.state = "error".to_string();
-            inner.error = Some(match code {
-                Some(c) => format!("Managed worker exited unexpectedly (exit code {c})."),
-                None => "Managed worker exited unexpectedly.".to_string(),
-            });
-            return true;
-        }
+    let Some(code) = exited else { return false };
+    inner.child = None;
+    let was_active = inner.is_active();
+    inner.clear_runtime_fields();
+    inner.sync_gpu_lock(app_pid);
+    if was_active {
+        inner.state = STATE_ERROR.to_string();
+        let tail = inner.logs.lock().map(|r| r.tail(3)).unwrap_or_default();
+        let base = match code {
+            Some(c) => format!("The sharing worker exited unexpectedly (exit code {c})."),
+            None => "The sharing worker exited unexpectedly.".to_string(),
+        };
+        inner.error = Some(if tail.is_empty() { base } else { format!("{base} {tail}") });
+        return true;
     }
     false
 }
 
-/// Spawn a lightweight watcher that detects unexpected child crashes while running.
-fn spawn_liveness_watcher<R: Runtime>(app: AppHandle<R>, worker: ManagedWorker, generation: u64) {
-    tauri::async_runtime::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(1));
-        loop {
-            interval.tick().await;
-            let bin = resolve_sleap_connect_bin().map(|p| p.to_string_lossy().into_owned());
-            let local_busy = is_local_gpu_busy(&app);
-            let maybe_status = {
-                let mut guard = worker.0.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.generation != generation || guard.state != "running" {
-                    break;
+// ---------------------------------------------------------------------------
+// Supervisor operations (blocking; run them off the async executor)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+pub struct StartRequest {
+    pub network_scope: String,
+    pub shared_folders: Vec<String>,
+    pub worker_name: Option<String>,
+}
+
+/// Apply a `status --json` result to the state (workers, API level, errors).
+fn apply_cli_status(g: &mut ManagedWorkerInner, cli: Result<CliStatusOutput, String>) {
+    g.api_checked = true;
+    match cli {
+        Ok(cli) => {
+            g.managed_api = cli.managed_api;
+            g.status_error = None;
+            let parts = partition_cli_workers(cli.workers, g.pid);
+            g.external_workers = parts.external;
+            g.orphaned_workers = parts.orphaned;
+            if let Some(entry) = parts.ours {
+                if !entry.data_dir.trim().is_empty() {
+                    g.data_dir = Some(entry.data_dir);
                 }
-                if reap_if_exited(&mut guard) {
-                    Some(guard.snapshot(bin, local_busy))
-                } else {
-                    None
+                if entry.worker_name.is_some() {
+                    g.worker_name = entry.worker_name;
                 }
-            };
-            if let Some(status) = maybe_status {
-                log::warn!("[managed-worker] child exited unexpectedly: {:?}", status.error);
-                emit_and_sync_tray(&app, &status);
-                break;
+                if entry.node_id.is_some() {
+                    g.node_id = entry.node_id;
+                }
+                if entry.network_scope.is_some() {
+                    g.network_scope = entry.network_scope;
+                }
+                g.relay_host = entry.relay_host;
+                if entry.port.is_some() {
+                    g.port = entry.port;
+                }
+                g.shared_folders = entry.shared_folders;
+                g.paired_devices = entry.paired_devices;
+                g.running_jobs = entry.jobs.running;
+                g.queued_jobs = entry.jobs.queued;
             }
         }
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Internal lifecycle helpers (used by commands, tray, and quit cleanup)
-// ---------------------------------------------------------------------------
-
-/// Stop the managed worker cleanly, update tray, and emit status.
-pub async fn stop_managed_worker_internal<R: Runtime>(
-    app: &AppHandle<R>,
-    cancel_jobs: bool,
-) -> Result<ManagedWorkerStatus, String> {
-    let worker = app.state::<ManagedWorker>().inner().clone();
-    let bin_path = resolve_sleap_connect_bin();
-
-    let child_to_stop = {
-        let mut guard = worker.0.lock().map_err(|e| e.to_string())?;
-        guard.generation = guard.generation.wrapping_add(1);
-        guard.state = "stopped".to_string();
-        guard.error = None;
-        guard.clear_runtime_fields();
-        guard.child.take()
-    };
-
-    if let Some(mc) = child_to_stop {
-        let bin_clone = bin_path.clone();
-        let _ = tauri::async_runtime::spawn_blocking(move || {
-            terminate_managed_child(mc, cancel_jobs, bin_clone.as_deref());
-        })
-        .await;
+        Err(e) => {
+            // Contract: a failing `status --json` means "too old to manage".
+            g.managed_api = None;
+            g.status_error = Some(e);
+        }
     }
-
-    let bin_str = bin_path.map(|p| p.to_string_lossy().into_owned());
-    let local_busy = is_local_gpu_busy(app);
-    let status = {
-        let guard = worker.0.lock().map_err(|e| e.to_string())?;
-        guard.snapshot(bin_str, local_busy)
-    };
-    emit_and_sync_tray(app, &status);
-    Ok(status)
 }
 
-/// Synchronous teardown called from `RunEvent::Exit` (and fallback shutdown paths)
-/// so native Cmd+Q or OS exit never leaks the worker child process.
-pub fn teardown_sync<R: Runtime>(app: &AppHandle<R>) {
-    let Some(worker) = app.try_state::<ManagedWorker>() else {
-        return;
-    };
-    let child_to_stop = {
-        let mut guard = worker.0.lock().unwrap_or_else(|e| e.into_inner());
-        guard.generation = guard.generation.wrapping_add(1);
-        guard.state = "stopped".to_string();
-        guard.clear_runtime_fields();
-        guard.child.take()
-    };
-    if let Some(mc) = child_to_stop {
-        let bin = resolve_sleap_connect_bin();
-        terminate_managed_child(mc, false, bin.as_deref());
-    }
-    crate::tray::remove_tray(app);
-}
-
-// ---------------------------------------------------------------------------
-// Tauri commands (registered in BOTH src-tauri/src/lib.rs and build.rs)
-// ---------------------------------------------------------------------------
-
-#[tauri::command]
-pub async fn managed_worker_status<R: Runtime>(
-    app: AppHandle<R>,
-    worker: tauri::State<'_, ManagedWorker>,
+/// Start the managed worker and wait (up to the startup timeout) for its ready
+/// file. Blocking.
+pub fn start_blocking(
+    worker: &ManagedWorker,
+    env: &WorkerEnv,
+    req: &StartRequest,
+    notify: Notify,
 ) -> Result<ManagedWorkerStatus, String> {
-    let worker_arc = worker.inner().clone();
-    let bin_path = resolve_sleap_connect_bin();
-    let bin_str = bin_path
-        .as_ref()
-        .map(|p| p.to_string_lossy().into_owned());
+    let scope_flag = validate_network_scope(&req.network_scope)?;
+    let folders = validate_shared_folders(&req.shared_folders, env.home.as_deref())?;
+    let bin = env.bin.clone().ok_or_else(|| NOT_INSTALLED.to_string())?;
 
-    // First check if our child already died unexpectedly.
-    let managed_pid = {
-        let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-        reap_if_exited(&mut guard);
-        guard.pid
-    };
-
-    // Query `sleap-connect status --json` off the async executor when installed.
-    let cli_status = if let Some(bin) = bin_path {
-        tauri::async_runtime::spawn_blocking(move || query_cli_status(&bin))
-            .await
-            .ok()
-            .and_then(Result::ok)
-    } else {
-        None
-    };
-
-    let local_busy = is_local_gpu_busy(&app);
-    let status = {
-        let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-        reap_if_exited(&mut guard);
-        if let Some(cli) = cli_status {
-            let (ours, externals) = partition_cli_workers(cli.workers, managed_pid);
-            guard.external_workers = externals;
-            if let Some(entry) = ours {
-                if let Some(name) = entry.worker_name {
-                    guard.worker_name = Some(name);
-                }
-                if let Some(nid) = entry.node_id {
-                    guard.node_id = Some(nid);
-                }
-                if let Some(scope) = entry.network_scope {
-                    guard.network_scope = Some(scope);
-                }
-                guard.relay_host = entry.relay_host;
-                if let Some(port) = entry.port {
-                    guard.port = Some(port);
-                }
-                guard.shared_folders = entry.shared_folders;
-                guard.paired_devices = entry.paired_devices;
-                guard.running_jobs = entry.jobs.running;
-                guard.queued_jobs = entry.jobs.queued;
+    // 1. Claim `starting` atomically, before anything slow.
+    let (generation, logs) = {
+        let mut g = worker.lock();
+        reap_if_exited(&mut g, env.app_pid);
+        match g.state.as_str() {
+            STATE_STARTING | STATE_RUNNING => {
+                return Err("Sharing is already running.".to_string());
             }
+            STATE_STOPPING => {
+                return Err("Sharing is still stopping. Try again in a moment.".to_string());
+            }
+            _ => {}
         }
-        guard.snapshot(bin_str, local_busy)
-    };
-
-    crate::tray::sync_tray(&app, &status);
-    Ok(status)
-}
-
-#[tauri::command]
-pub async fn managed_worker_start<R: Runtime>(
-    app: AppHandle<R>,
-    worker: tauri::State<'_, ManagedWorker>,
-    network_scope: String,
-    shared_folders: Vec<String>,
-    worker_name: Option<String>,
-) -> Result<ManagedWorkerStatus, String> {
-    let scope_flag = validate_network_scope(&network_scope)?;
-    let validated_folders = validate_shared_folders(&shared_folders, dirs::home_dir().as_deref())?;
-
-    let bin_path = resolve_sleap_connect_bin().ok_or_else(|| {
-        "sleap-connect is not installed. Install sleap-connect first to share this computer."
-            .to_string()
-    })?;
-    let bin_str = bin_path.to_string_lossy().into_owned();
-    let worker_arc = worker.inner().clone();
-
-    // Refuse if already starting or running.
-    {
-        let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-        reap_if_exited(&mut guard);
-        if guard.state == "running" || guard.state == "starting" {
-            return Err("Managed worker is already running.".to_string());
-        }
-    }
-
-    // Refuse if an external CLI worker already holds this host's default data dir.
-    let bin_probe = bin_path.clone();
-    if let Ok(Ok(cli)) =
-        tauri::async_runtime::spawn_blocking(move || query_cli_status(&bin_probe)).await
-    {
-        let (_ours, externals) = partition_cli_workers(cli.workers, None);
-        if has_local_external_worker(&externals) {
-            let local_busy = is_local_gpu_busy(&app);
-            let status = {
-                let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-                guard.external_workers = externals;
-                guard.error = Some(
-                    "An external sleap-connect CLI worker is already running on this computer. Stop it first before starting Desktop sharing."
-                        .to_string(),
-                );
-                guard.snapshot(Some(bin_str), local_busy)
-            };
-            emit_and_sync_tray(&app, &status);
-            return Err(status.error.unwrap_or_else(|| "External CLI worker running".into()));
-        }
-    }
-
-    // Transition to "starting" and allocate a new generation + log ring.
-    let (generation, logs_arc) = {
-        let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-        guard.generation = guard.generation.wrapping_add(1);
-        let gen = guard.generation;
-        guard.state = "starting".to_string();
-        guard.error = None;
-        guard.clear_runtime_fields();
-        guard.network_scope = Some(network_scope.trim().to_string());
-        guard.shared_folders = validated_folders.clone();
-        guard.worker_name = worker_name
+        g.generation = g.generation.wrapping_add(1);
+        g.state = STATE_STARTING.to_string();
+        g.error = None;
+        g.clear_runtime_fields();
+        g.network_scope = Some(req.network_scope.trim().to_string());
+        g.shared_folders = folders.clone();
+        g.worker_name = req
+            .worker_name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string);
-        if let Ok(mut ring) = guard.logs.lock() {
+        if let Ok(mut ring) = g.logs.lock() {
             ring.clear();
         }
-        (gen, Arc::clone(&guard.logs))
+        (g.generation, Arc::clone(&g.logs))
+    };
+    notify(&worker.snapshot(env));
+
+    // Record a failure for THIS start (unless a stop/teardown superseded it).
+    let fail = |msg: String| -> Result<ManagedWorkerStatus, String> {
+        let status = {
+            let mut g = worker.lock();
+            if g.generation == generation {
+                g.state = STATE_ERROR.to_string();
+                g.error = Some(msg.clone());
+                g.clear_runtime_fields();
+            }
+            g.snapshot(env)
+        };
+        notify(&status);
+        Err(msg)
     };
 
-    {
-        let local_busy = is_local_gpu_busy(&app);
-        let starting_snapshot = worker_arc
-            .0
-            .lock()
-            .map_err(|e| e.to_string())?
-            .snapshot(Some(bin_str.clone()), local_busy);
-        emit_and_sync_tray(&app, &starting_snapshot);
+    // 2. API level + other workers. Fails closed: if we can't see what is
+    //    running, we don't start a second worker next to it.
+    let probe = query_cli_status(&bin);
+    let probe_err = probe.as_ref().err().cloned();
+    let blocker = {
+        let mut g = worker.lock();
+        if g.generation != generation {
+            return Err(START_CANCELLED.to_string());
+        }
+        apply_cli_status(&mut g, probe);
+        if let Some(e) = probe_err {
+            Some(format!(
+                "sleap-connect on this computer needs updating to share it from SLEAP \
+                 (its `status --json` failed: {e}). Without it SLEAP also can't check for \
+                 other workers, so it won't start one."
+            ))
+        } else if g.managed_api.unwrap_or(0) < MANAGED_API_REQUIRED {
+            Some(
+                "sleap-connect on this computer needs updating to share it from SLEAP \
+                 (it doesn't support app-managed workers yet)."
+                    .to_string(),
+            )
+        } else if !g.orphaned_workers.is_empty() {
+            Some(
+                "A sharing worker from an earlier SLEAP session is still running. Stop it \
+                 (or take it over) before starting a new one."
+                    .to_string(),
+            )
+        } else if has_local_worker(&g.external_workers) {
+            Some(
+                "Another sleap-connect worker is already running on this computer. Stop it \
+                 first before starting sharing from SLEAP."
+                    .to_string(),
+            )
+        } else {
+            None
+        }
+    };
+    if let Some(msg) = blocker {
+        return fail(msg);
     }
 
-    let ready_file = unique_ready_file_path(generation);
+    // 3. Spawn UNDER the state lock, so from the instant the process exists it
+    //    is reachable by stop / quit / teardown.
+    let ready_file = unique_ready_file_path(env, generation);
     let _ = std::fs::remove_file(&ready_file);
     let args = build_serve_args(
         &ready_file,
         scope_flag,
-        &validated_folders,
-        worker_name.as_deref(),
+        &folders,
+        req.worker_name.as_deref(),
+        env.app_pid,
     );
-
-    let bin_spawn = bin_path.clone();
-    let ready_for_spawn = ready_file.clone();
-    let logs_for_spawn = Arc::clone(&logs_arc);
-
-    // Spawn the foreground managed worker child.
-    let spawn_result = tauri::async_runtime::spawn_blocking(move || -> Result<ManagedChild, String> {
-        let mut cmd = Command::new(&bin_spawn);
+    let spawn_err = {
+        let mut g = worker.lock();
+        if g.generation != generation || g.state != STATE_STARTING {
+            return Err(START_CANCELLED.to_string());
+        }
+        let mut cmd = Command::new(&bin);
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         configure_command_env(&mut cmd);
-
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            // SAFETY: setpgid(0, 0) is async-signal-safe and places the worker in
-            // its own process group so SIGTERM/SIGKILL cleanly stop it without
-            // affecting detached GPU jobs (which start their own session).
+            // SAFETY: setpgid(0, 0) is async-signal-safe; it makes the worker
+            // lead its own process group so stop can signal the group.
             unsafe {
                 cmd.pre_exec(|| {
                     if libc::setpgid(0, 0) != 0 {
@@ -1284,189 +1533,497 @@ pub async fn managed_worker_start<R: Runtime>(
                 });
             }
         }
-
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to start sleap-connect: {e}"))?;
-        let pid = child.id();
-
-        #[cfg(windows)]
-        let job = win_job::assign_kill_on_close(&child);
-
-        if let Some(stdout) = child.stdout.take() {
-            spawn_log_reader(stdout, Arc::clone(&logs_for_spawn));
-        }
-        if let Some(stderr) = child.stderr.take() {
-            spawn_log_reader(stderr, Arc::clone(&logs_for_spawn));
-        }
-
-        Ok(ManagedChild {
-            child,
-            pid,
-            #[cfg(windows)]
-            _job: job,
-        })
-    })
-    .await
-    .map_err(|e| format!("Spawn task failed: {e}"))?;
-
-    let mut managed_child = match spawn_result {
-        Ok(mc) => mc,
-        Err(err_msg) => {
-            let _ = std::fs::remove_file(&ready_for_spawn);
-            let local_busy = is_local_gpu_busy(&app);
-            let status = {
-                let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-                if guard.generation == generation {
-                    guard.state = "error".to_string();
-                    guard.error = Some(err_msg.clone());
-                    guard.clear_runtime_fields();
+        match cmd.spawn() {
+            Ok(mut child) => {
+                if let Some(stdout) = child.stdout.take() {
+                    spawn_log_reader(stdout, Arc::clone(&logs));
                 }
-                guard.snapshot(Some(bin_str), local_busy)
-            };
-            emit_and_sync_tray(&app, &status);
-            return Err(err_msg);
+                if let Some(stderr) = child.stderr.take() {
+                    spawn_log_reader(stderr, Arc::clone(&logs));
+                }
+                let spawn_pid = child.id();
+                g.child = Some(ManagedChild { child, spawn_pid });
+                None
+            }
+            Err(e) => Some(format!("Failed to start sleap-connect: {e}")),
         }
     };
+    if let Some(msg) = spawn_err {
+        return fail(msg);
+    }
 
-    // Poll for `--ready-file` JSON up to 20s, watching for early exit or stop.
-    let worker_for_wait = worker_arc.clone();
-    let bin_for_kill = bin_path.clone();
-    let wait_result = tauri::async_runtime::spawn_blocking(
-        move || -> Result<(ManagedChild, ReadyFilePayload), String> {
-            let deadline = Instant::now() + STARTUP_TIMEOUT;
-            loop {
-                // Check if caller cancelled/stopped while starting.
-                let cancelled = worker_for_wait
-                    .0
-                    .lock()
-                    .map(|g| g.generation != generation)
-                    .unwrap_or(true);
-                if cancelled {
-                    terminate_managed_child(managed_child, false, Some(&bin_for_kill));
-                    let _ = std::fs::remove_file(&ready_file);
-                    return Err("Managed worker startup cancelled.".to_string());
-                }
-
-                // Check ready-file atomically written by sleap-connect.
-                if let Ok(raw) = std::fs::read_to_string(&ready_file) {
-                    if !raw.trim().is_empty() {
-                        match parse_ready_file_json(&raw) {
-                            Ok(payload) => {
-                                let _ = std::fs::remove_file(&ready_file);
-                                return Ok((managed_child, payload));
-                            }
-                            Err(_) => {
-                                // Still being written (unlikely with atomic rename) — retry briefly.
-                            }
-                        }
-                    }
-                }
-
-                // Check for early process exit.
-                if let Ok(Some(exit_status)) = managed_child.child.try_wait() {
-                    let _ = std::fs::remove_file(&ready_file);
-                    // Give log reader threads a tiny moment to flush final lines.
-                    std::thread::sleep(Duration::from_millis(50));
-                    let tail = logs_arc
-                        .lock()
-                        .ok()
-                        .and_then(|r| {
-                            let all = r.snapshot();
-                            let last: Vec<String> = all.into_iter().rev().take(3).collect();
-                            if last.is_empty() {
-                                None
-                            } else {
-                                Some(last.into_iter().rev().collect::<Vec<_>>().join(" | "))
-                            }
-                        })
-                        .unwrap_or_default();
-                    let code_str = exit_status
-                        .code()
-                        .map(|c| format!("exit code {c}"))
-                        .unwrap_or_else(|| "terminated by signal".to_string());
-                    return Err(if tail.is_empty() {
-                        format!("sleap-connect exited before becoming ready ({code_str}).")
-                    } else {
-                        format!("sleap-connect exited before becoming ready ({code_str}): {tail}")
-                    });
-                }
-
-                if Instant::now() >= deadline {
-                    terminate_managed_child(managed_child, false, Some(&bin_for_kill));
-                    let _ = std::fs::remove_file(&ready_file);
-                    return Err(format!(
-                        "Timed out after {}s waiting for sleap-connect to become ready.",
-                        STARTUP_TIMEOUT.as_secs()
-                    ));
-                }
-
-                std::thread::sleep(STARTUP_POLL_INTERVAL);
-            }
-        },
-    )
-    .await
-    .map_err(|e| format!("Startup wait task failed: {e}"))?;
-
-    match wait_result {
-        Ok((mc, ready)) => {
-            let local_busy = is_local_gpu_busy(&app);
-            let commit_result: Result<ManagedWorkerStatus, ManagedChild> = {
-                let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-                if guard.generation != generation {
-                    Err(mc)
-                } else {
-                    guard.pid = Some(if ready.pid != 0 { ready.pid } else { mc.pid });
-                    guard.child = Some(mc);
-                    guard.state = "running".to_string();
-                    guard.error = None;
-                    guard.node_id = ready.node_id;
-                    if ready.worker_name.is_some() {
-                        guard.worker_name = ready.worker_name;
-                    }
-                    if ready.network_scope.is_some() {
-                        guard.network_scope = ready.network_scope;
-                    }
-                    guard.relay_host = ready.relay_host;
-                    guard.port = ready.port;
-                    guard.shared_folders = ready.shared_folders;
-                    guard.external_workers.clear();
-                    Ok(guard.snapshot(Some(bin_str), local_busy))
-                }
-            };
-
-            let status = match commit_result {
-                Ok(s) => s,
-                Err(stale_mc) => {
-                    // Stopped right as it became ready — terminate immediately without holding the lock.
-                    let bin_c = bin_path.clone();
-                    let _ = tauri::async_runtime::spawn_blocking(move || {
-                        terminate_managed_child(stale_mc, false, Some(&bin_c));
-                    })
-                    .await;
-                    return Err("Managed worker startup cancelled.".to_string());
-                }
-            };
-
-            emit_and_sync_tray(&app, &status);
-            spawn_liveness_watcher(app.clone(), worker_arc, generation);
-            Ok(status)
+    // 4. Wait for the ready file. The child stays in the state; this loop only
+    //    polls it, so a stop meanwhile takes it and we just notice.
+    let deadline = Instant::now() + env.startup_timeout;
+    let ready = loop {
+        let ready = std::fs::read_to_string(&ready_file)
+            .ok()
+            .filter(|raw| !raw.trim().is_empty())
+            .and_then(|raw| parse_ready_file_json(&raw).ok());
+        let mut g = worker.lock();
+        if g.generation != generation {
+            let _ = std::fs::remove_file(&ready_file);
+            return Err(START_CANCELLED.to_string());
         }
-        Err(err_msg) => {
-            let local_busy = is_local_gpu_busy(&app);
-            let status = {
-                let mut guard = worker_arc.0.lock().map_err(|e| e.to_string())?;
-                if guard.generation == generation {
-                    guard.state = "error".to_string();
-                    guard.error = Some(err_msg.clone());
-                    guard.clear_runtime_fields();
-                }
-                guard.snapshot(Some(bin_str), local_busy)
-            };
-            emit_and_sync_tray(&app, &status);
-            Err(err_msg)
+        let exited = match g.child.as_mut() {
+            None => {
+                drop(g);
+                let _ = std::fs::remove_file(&ready_file);
+                return Err(START_CANCELLED.to_string());
+            }
+            Some(mc) => match mc.child.try_wait() {
+                Ok(Some(st)) => Some(
+                    st.code()
+                        .map(|c| format!("exit code {c}"))
+                        .unwrap_or_else(|| "terminated by signal".to_string()),
+                ),
+                Err(e) => Some(e.to_string()),
+                Ok(None) => None,
+            },
+        };
+        if let Some(how) = exited {
+            g.child = None;
+            drop(g);
+            let _ = std::fs::remove_file(&ready_file);
+            // Let the log readers flush the last lines.
+            std::thread::sleep(Duration::from_millis(50));
+            let tail = logs.lock().map(|r| r.tail(3)).unwrap_or_default();
+            return fail(if tail.is_empty() {
+                format!("sleap-connect exited before becoming ready ({how}).")
+            } else {
+                format!("sleap-connect exited before becoming ready ({how}): {tail}")
+            });
+        }
+        if let Some(payload) = ready {
+            // Commit `running` while still holding the lock.
+            g.state = STATE_RUNNING.to_string();
+            g.error = None;
+            g.pid = Some(payload.pid);
+            g.node_id = payload.node_id.clone();
+            if payload.worker_name.is_some() {
+                g.worker_name = payload.worker_name.clone();
+            }
+            if payload.network_scope.is_some() {
+                g.network_scope = payload.network_scope.clone();
+            }
+            g.relay_host = payload.relay_host.clone();
+            g.port = payload.port;
+            g.shared_folders = payload.shared_folders.clone();
+            g.external_workers.clear();
+            g.orphaned_workers.clear();
+            g.gpu_lock_path = payload
+                .gpu_lock_path
+                .as_deref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute());
+            if g.gpu_lock_path.is_none() {
+                log::warn!("[managed-worker] ready file has no absolute gpu_lock_path");
+            }
+            g.sync_gpu_lock(env.app_pid);
+            break payload;
+        }
+        if Instant::now() >= deadline {
+            let mc = g.child.take();
+            g.state = STATE_ERROR.to_string();
+            let msg = format!(
+                "Timed out after {}s waiting for sleap-connect to become ready.",
+                env.startup_timeout.as_secs()
+            );
+            g.error = Some(msg.clone());
+            g.clear_runtime_fields();
+            let status = g.snapshot(env);
+            drop(g);
+            if let Some(mc) = mc {
+                let _ = terminate_managed_child(mc, false, env, None, None);
+            }
+            let _ = std::fs::remove_file(&ready_file);
+            notify(&status);
+            return Err(msg);
+        }
+        drop(g);
+        std::thread::sleep(STARTUP_POLL_INTERVAL);
+    };
+    let _ = std::fs::remove_file(&ready_file);
+    notify(&worker.snapshot(env));
+
+    // 5. Learn the worker's data dir (needed for targeted stop/pair/revoke).
+    let cli = query_cli_status(&bin);
+    let status = {
+        let mut g = worker.lock();
+        if g.generation == generation && g.state == STATE_RUNNING {
+            apply_cli_status(&mut g, cli);
+            if g.data_dir.is_none() {
+                log::warn!(
+                    "[managed-worker] worker pid {} not found in status --json; data dir unknown",
+                    ready.pid
+                );
+            }
+        }
+        g.snapshot(env)
+    };
+    notify(&status);
+    Ok(status)
+}
+
+/// Stop the managed worker. Running jobs are left detached unless
+/// `cancel_jobs`. Blocking. Always ends with the worker stopped; a failure to
+/// cancel jobs as asked is reported in `error`.
+pub fn stop_blocking(
+    worker: &ManagedWorker,
+    env: &WorkerEnv,
+    cancel_jobs: bool,
+    notify: Notify,
+) -> ManagedWorkerStatus {
+    let (my_gen, child, data_dir, worker_pid) = {
+        let mut g = worker.lock();
+        if g.state == STATE_STOPPING {
+            // Another stop owns the child and is already terminating it.
+            return g.snapshot(env);
+        }
+        g.generation = g.generation.wrapping_add(1);
+        let child = g.child.take();
+        let data_dir = g.data_dir.clone();
+        let worker_pid = g.pid;
+        g.state = if child.is_some() { STATE_STOPPING } else { STATE_STOPPED }.to_string();
+        g.error = None;
+        g.clear_runtime_fields();
+        g.sync_gpu_lock(env.app_pid);
+        (g.generation, child, data_dir, worker_pid)
+    };
+    notify(&worker.snapshot(env));
+
+    let problem = child.and_then(|mc| {
+        terminate_managed_child(mc, cancel_jobs, env, data_dir, worker_pid).err()
+    });
+
+    let status = {
+        let mut g = worker.lock();
+        if g.generation == my_gen {
+            g.state = STATE_STOPPED.to_string();
+            g.error = problem;
+        }
+        g.snapshot(env)
+    };
+    notify(&status);
+    status
+}
+
+/// Exit-path teardown (`RunEvent::Exit`, logout, update relaunch): there is no
+/// one to ask, so take the safe choice — stop serving, leave running jobs
+/// detached. Works in every phase, including `starting`.
+pub fn teardown_blocking(worker: &ManagedWorker, env: &WorkerEnv) {
+    let (child, data_dir, worker_pid) = {
+        let mut g = worker.lock();
+        g.generation = g.generation.wrapping_add(1);
+        let child = g.child.take();
+        let data_dir = g.data_dir.clone();
+        let worker_pid = g.pid;
+        g.state = STATE_STOPPED.to_string();
+        g.clear_runtime_fields();
+        // Local jobs are killed by the exit path too; drop our GPU lock.
+        g.local_gpu_jobs.clear();
+        g.sync_gpu_lock(env.app_pid);
+        (child, data_dir, worker_pid)
+    };
+    if let Some(mc) = child {
+        let _ = terminate_managed_child(mc, false, env, data_dir, worker_pid);
+    }
+}
+
+/// Refresh from `sleap-connect status --json`. Blocking.
+pub fn refresh_blocking(worker: &ManagedWorker, env: &WorkerEnv) -> ManagedWorkerStatus {
+    {
+        let mut g = worker.lock();
+        reap_if_exited(&mut g, env.app_pid);
+    }
+    let cli = env.bin.as_deref().map(query_cli_status);
+    let mut g = worker.lock();
+    reap_if_exited(&mut g, env.app_pid);
+    if let Some(cli) = cli {
+        apply_cli_status(&mut g, cli);
+    }
+    g.snapshot(env)
+}
+
+/// Which non-owned workers [`stop_others_blocking`] should stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OtherWorkers {
+    /// CLI workers on this host.
+    External,
+    /// `--managed` workers on this host that aren't our child.
+    Orphaned,
+}
+
+/// Stop the other local workers of one kind, each by its explicit data dir.
+/// Never touches our own child (it is excluded by pid) and never issues a bare
+/// `stop`. Blocking.
+pub fn stop_others_blocking(
+    worker: &ManagedWorker,
+    env: &WorkerEnv,
+    which: OtherWorkers,
+    cancel_jobs: bool,
+) -> Result<(), String> {
+    let bin = env.bin.clone().ok_or_else(|| NOT_INSTALLED.to_string())?;
+    let (managed_pid, cached) = {
+        let g = worker.lock();
+        let cached = match which {
+            OtherWorkers::External => g.external_workers.clone(),
+            OtherWorkers::Orphaned => g.orphaned_workers.clone(),
+        };
+        (g.pid, cached)
+    };
+    let targets = match query_cli_status(&bin) {
+        Ok(cli) => {
+            let parts = partition_cli_workers(cli.workers, managed_pid);
+            match which {
+                OtherWorkers::External => parts.external,
+                OtherWorkers::Orphaned => parts.orphaned,
+            }
+        }
+        // Cached entries carry explicit data dirs, so they stay targeted.
+        Err(_) => cached,
+    };
+    let own_dir = worker.lock().data_dir.clone();
+    let targets: Vec<ExternalWorkerInfo> = targets
+        .into_iter()
+        .filter(|w| Some(w.pid) != managed_pid)
+        .filter(|w| own_dir.as_deref() != Some(w.data_dir.as_str()))
+        .collect();
+    if !has_local_worker(&targets) {
+        return Ok(());
+    }
+    let invocations = build_stop_external_invocations(&targets, cancel_jobs);
+    if invocations.is_empty() {
+        return Err(
+            "Couldn't tell which data folder that worker uses, so SLEAP didn't stop it. Stop it \
+             from a terminal with `sleap-connect stop --data-dir <folder>`."
+                .to_string(),
+        );
+    }
+    let mut errors = Vec::new();
+    for args in invocations {
+        match run_cli_with_timeout(&bin, &args, CLI_STOP_TIMEOUT) {
+            Ok((true, _, _)) => {}
+            Ok((false, stdout, stderr)) => errors.push(cli_failure_detail(&stdout, &stderr)),
+            Err(e) => errors.push(e),
         }
     }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Failed to stop the other worker: {}", errors.join("; ")))
+    }
+}
+
+/// A local GPU job registered with the supervisor; dropping it releases the
+/// job (and the GPU lock once no local job is left).
+pub struct LocalGpuJobGuard {
+    worker: ManagedWorker,
+    app_pid: u32,
+    id: u64,
+}
+
+impl Drop for LocalGpuJobGuard {
+    fn drop(&mut self) {
+        let mut g = self.worker.lock();
+        g.local_gpu_jobs.retain(|j| j.id != self.id);
+        g.sync_gpu_lock(self.app_pid);
+    }
+}
+
+/// Register a local GPU job (`kind` = `"training"` | `"inference"`).
+///
+/// The lock is taken BEFORE asking the worker whether it is busy, so there is
+/// no window in which both sides start: if the worker started a job before
+/// seeing our lock, the check below sees it and we back out; if it looks after,
+/// the lock keeps its job queued. Refuses (and releases) when the managed
+/// worker reports a running job, or when that can't be checked. Blocking.
+pub fn begin_local_gpu_job(
+    worker: &ManagedWorker,
+    env: &WorkerEnv,
+    kind: &str,
+) -> Result<LocalGpuJobGuard, String> {
+    let (guard, worker_pid, running) = {
+        let mut g = worker.lock();
+        reap_if_exited(&mut g, env.app_pid);
+        let id = g.next_gpu_job_id;
+        g.next_gpu_job_id += 1;
+        g.local_gpu_jobs.push(LocalGpuJob {
+            id,
+            kind: kind.to_string(),
+            started_at: unix_now(),
+        });
+        g.sync_gpu_lock(env.app_pid);
+        let guard = LocalGpuJobGuard {
+            worker: worker.clone(),
+            app_pid: env.app_pid,
+            id,
+        };
+        (guard, g.pid, g.state == STATE_RUNNING)
+    };
+    if !running {
+        return Ok(guard);
+    }
+    let Some(bin) = env.bin.as_deref() else {
+        return Ok(guard);
+    };
+    let busy = match query_cli_status(bin) {
+        Ok(cli) => cli
+            .workers
+            .iter()
+            .find(|w| Some(w.pid) == worker_pid && !w.different_host)
+            .map(|w| w.jobs.running)
+            .unwrap_or(0),
+        Err(e) => {
+            drop(guard);
+            return Err(format!(
+                "Couldn't check whether this computer is running a job for SLEAP Connect ({e}), \
+                 so local {kind} didn't start. Stop sharing this computer to run it anyway."
+            ));
+        }
+    };
+    {
+        let mut g = worker.lock();
+        g.running_jobs = busy;
+    }
+    if busy > 0 {
+        drop(guard);
+        return Err(remote_jobs_busy_message(kind, busy));
+    }
+    Ok(guard)
+}
+
+// ---------------------------------------------------------------------------
+// Tauri glue
+// ---------------------------------------------------------------------------
+
+fn finalize_status<R: Runtime>(app: &AppHandle<R>, mut status: ManagedWorkerStatus) -> ManagedWorkerStatus {
+    status.tray_available = crate::tray::sync_tray(app, &status);
+    status
+}
+
+fn emit_status<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) -> ManagedWorkerStatus {
+    let status = finalize_status(app, status.clone());
+    let _ = app.emit(STATUS_EVENT, &status);
+    status
+}
+
+fn worker_state<R: Runtime>(app: &AppHandle<R>) -> ManagedWorker {
+    app.state::<ManagedWorker>().inner().clone()
+}
+
+/// Watch for the child dying on its own while running.
+fn spawn_liveness_watcher<R: Runtime>(app: AppHandle<R>, worker: ManagedWorker) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(1));
+        let env = WorkerEnv::detect();
+        loop {
+            interval.tick().await;
+            let changed = {
+                let mut g = worker.lock();
+                if g.state != STATE_RUNNING {
+                    break;
+                }
+                if reap_if_exited(&mut g, env.app_pid) {
+                    Some(g.snapshot(&env))
+                } else {
+                    None
+                }
+            };
+            if let Some(status) = changed {
+                log::warn!("[managed-worker] worker exited unexpectedly: {:?}", status.error);
+                emit_status(&app, &status);
+                break;
+            }
+        }
+    });
+}
+
+/// Stop serving (async wrapper used by commands and `app_quit_clean`).
+pub async fn stop_managed_worker_internal<R: Runtime>(
+    app: &AppHandle<R>,
+    cancel_jobs: bool,
+) -> Result<ManagedWorkerStatus, String> {
+    let worker = worker_state(app);
+    let app2 = app.clone();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let env = WorkerEnv::detect();
+        let notify = |s: &ManagedWorkerStatus| {
+            emit_status(&app2, s);
+        };
+        stop_blocking(&worker, &env, cancel_jobs, &notify)
+    })
+    .await
+    .map_err(|e| format!("Stop task failed: {e}"))?;
+    Ok(finalize_status(app, status))
+}
+
+/// Synchronous teardown for `RunEvent::Exit` and other paths with no prompt.
+pub fn teardown_sync<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(worker) = app.try_state::<ManagedWorker>() {
+        teardown_blocking(worker.inner(), &WorkerEnv::detect());
+    }
+    crate::tray::remove_tray(app);
+}
+
+/// Register a local GPU job from an async command (see [`begin_local_gpu_job`]).
+pub async fn begin_local_gpu_job_async<R: Runtime>(
+    app: &AppHandle<R>,
+    kind: &'static str,
+) -> Result<LocalGpuJobGuard, String> {
+    let worker = worker_state(app);
+    let guard = tauri::async_runtime::spawn_blocking(move || {
+        begin_local_gpu_job(&worker, &WorkerEnv::detect(), kind)
+    })
+    .await
+    .map_err(|e| format!("GPU lock task failed: {e}"))??;
+    let status = worker_state(app).snapshot(&WorkerEnv::detect());
+    emit_status(app, &status);
+    Ok(guard)
+}
+
+// ---------------------------------------------------------------------------
+// Tauri commands (registered in BOTH src-tauri/src/lib.rs and build.rs)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn managed_worker_status<R: Runtime>(app: AppHandle<R>) -> Result<ManagedWorkerStatus, String> {
+    let worker = worker_state(&app);
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        refresh_blocking(&worker, &WorkerEnv::detect())
+    })
+    .await
+    .map_err(|e| format!("Status task failed: {e}"))?;
+    Ok(finalize_status(&app, status))
+}
+
+#[tauri::command]
+pub async fn managed_worker_start<R: Runtime>(
+    app: AppHandle<R>,
+    network_scope: String,
+    shared_folders: Vec<String>,
+    worker_name: Option<String>,
+) -> Result<ManagedWorkerStatus, String> {
+    let worker = worker_state(&app);
+    let req = StartRequest {
+        network_scope,
+        shared_folders,
+        worker_name,
+    };
+    let app2 = app.clone();
+    let worker2 = worker.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let env = WorkerEnv::detect();
+        let notify = |s: &ManagedWorkerStatus| {
+            emit_status(&app2, s);
+        };
+        start_blocking(&worker2, &env, &req, &notify)
+    })
+    .await
+    .map_err(|e| format!("Start task failed: {e}"))?;
+    let status = result?;
+    spawn_liveness_watcher(app.clone(), worker);
+    Ok(finalize_status(&app, status))
 }
 
 #[tauri::command]
@@ -1478,34 +2035,30 @@ pub async fn managed_worker_stop<R: Runtime>(
 }
 
 #[tauri::command]
-pub async fn managed_worker_pair_code<R: Runtime>(
-    worker: tauri::State<'_, ManagedWorker>,
-    _app: AppHandle<R>,
-) -> Result<PairCodeResult, String> {
-    let bin = resolve_sleap_connect_bin()
-        .ok_or_else(|| "sleap-connect is not installed.".to_string())?;
-    let fallback_node_id = worker
-        .0
-        .lock()
-        .ok()
-        .and_then(|g| g.node_id.clone());
-
+pub async fn managed_worker_pair_code<R: Runtime>(app: AppHandle<R>) -> Result<PairCodeResult, String> {
+    let worker = worker_state(&app);
+    let (data_dir, fallback_node_id) = {
+        let g = worker.lock();
+        (g.data_dir.clone(), g.node_id.clone())
+    };
+    let bin = resolve_sleap_connect_bin().ok_or_else(|| "sleap-connect is not installed.".to_string())?;
     let (ok, stdout, stderr) = tauri::async_runtime::spawn_blocking(move || {
-        let args = vec!["pair".to_string(), "--json".to_string()];
+        let mut args = vec!["pair".to_string()];
+        if let Some(dir) = data_dir {
+            args.push("--data-dir".to_string());
+            args.push(dir);
+        }
+        args.push("--json".to_string());
         run_cli_with_timeout(&bin, &args, CLI_CMD_TIMEOUT)
     })
     .await
     .map_err(|e| format!("Pair code task failed: {e}"))??;
-
     if !ok {
-        let detail = if !stderr.trim().is_empty() {
-            stderr.trim()
-        } else {
-            stdout.trim()
-        };
-        return Err(format!("Failed to generate pairing code: {detail}"));
+        return Err(format!(
+            "Failed to generate pairing code: {}",
+            cli_failure_detail(&stdout, &stderr)
+        ));
     }
-
     let mut res = parse_pair_code_json(&stdout)?;
     if res.node_id.is_none() {
         res.node_id = fallback_node_id;
@@ -1516,116 +2069,68 @@ pub async fn managed_worker_pair_code<R: Runtime>(
 #[tauri::command]
 pub async fn managed_worker_revoke_client<R: Runtime>(
     app: AppHandle<R>,
-    worker: tauri::State<'_, ManagedWorker>,
     node_id: String,
 ) -> Result<ManagedWorkerStatus, String> {
     let trimmed = node_id.trim().to_string();
     if trimmed.is_empty() {
         return Err("node_id cannot be empty".to_string());
     }
-    let bin = resolve_sleap_connect_bin()
-        .ok_or_else(|| "sleap-connect is not installed.".to_string())?;
-
+    let bin = resolve_sleap_connect_bin().ok_or_else(|| "sleap-connect is not installed.".to_string())?;
+    let data_dir = worker_state(&app).lock().data_dir.clone();
     let (ok, stdout, stderr) = tauri::async_runtime::spawn_blocking(move || {
-        let args = build_revoke_client_args(&trimmed);
+        let args = build_revoke_client_args(&trimmed, data_dir.as_deref());
         run_cli_with_timeout(&bin, &args, CLI_CMD_TIMEOUT)
     })
     .await
     .map_err(|e| format!("Revoke client task failed: {e}"))??;
-
     if !ok {
-        let detail = if !stderr.trim().is_empty() {
-            stderr.trim()
-        } else {
-            stdout.trim()
-        };
-        return Err(format!("Failed to revoke paired device: {detail}"));
+        return Err(format!(
+            "Failed to revoke paired device: {}",
+            cli_failure_detail(&stdout, &stderr)
+        ));
     }
-
-    let status = managed_worker_status(app.clone(), worker).await?;
-    emit_and_sync_tray(&app, &status);
-    Ok(status)
+    let status = managed_worker_status(app.clone()).await?;
+    Ok(emit_status(&app, &status))
 }
 
+/// Stop other local workers: CLI workers (`orphaned: false`, the default) or
+/// managed workers left over from an earlier session (`orphaned: true`).
 #[tauri::command]
 pub async fn managed_worker_stop_external<R: Runtime>(
     app: AppHandle<R>,
-    worker: tauri::State<'_, ManagedWorker>,
     cancel_jobs: Option<bool>,
+    orphaned: Option<bool>,
 ) -> Result<ManagedWorkerStatus, String> {
-    let bin = resolve_sleap_connect_bin()
-        .ok_or_else(|| "sleap-connect is not installed.".to_string())?;
-    let cancel = cancel_jobs.unwrap_or(false);
-
-    let (managed_pid, cached_externals) = {
-        let guard = worker.0.lock().map_err(|e| e.to_string())?;
-        (guard.pid, guard.external_workers.clone())
+    let worker = worker_state(&app);
+    let which = if orphaned.unwrap_or(false) {
+        OtherWorkers::Orphaned
+    } else {
+        OtherWorkers::External
     };
-
-    let stop_result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        // Prefer fresh `status --json` external workers so custom `--data-dir` /
-        // `--ephemeral` workers are targeted accurately without ever touching our
-        // own managed worker. Fall back to cached externals if status probe fails.
-        let externals = match query_cli_status(&bin) {
-            Ok(cli) => partition_cli_workers(cli.workers, managed_pid).1,
-            Err(_) => cached_externals,
-        };
-        let invocations = build_stop_external_invocations(&externals, cancel);
-        let mut errors = Vec::new();
-        for args in invocations {
-            match run_cli_with_timeout(&bin, &args, CLI_STOP_TIMEOUT) {
-                Ok((true, _, _)) => {}
-                Ok((false, stdout, stderr)) => {
-                    let detail = if !stderr.trim().is_empty() {
-                        stderr.trim().to_string()
-                    } else {
-                        stdout.trim().to_string()
-                    };
-                    errors.push(detail);
-                }
-                Err(e) => errors.push(e),
-            }
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(format!(
-                "Failed to stop external CLI worker: {}",
-                errors.join("; ")
-            ))
-        }
+    let cancel = cancel_jobs.unwrap_or(false);
+    let worker2 = worker.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        stop_others_blocking(&worker2, &WorkerEnv::detect(), which, cancel)
     })
     .await
-    .map_err(|e| format!("Stop external worker task failed: {e}"))?;
-
-    stop_result?;
-
-    // Clear stale error banner once external worker is stopped and refresh status.
-    {
-        if let Ok(mut guard) = worker.0.lock() {
-            guard.error = None;
-        }
-    }
-    let status = managed_worker_status(app.clone(), worker).await?;
-    emit_and_sync_tray(&app, &status);
-    Ok(status)
+    .map_err(|e| format!("Stop worker task failed: {e}"))??;
+    worker.lock().error = None;
+    let status = managed_worker_status(app.clone()).await?;
+    Ok(emit_status(&app, &status))
 }
 
 #[tauri::command]
 pub async fn managed_worker_set_close_to_tray<R: Runtime>(
     app: AppHandle<R>,
-    worker: tauri::State<'_, ManagedWorker>,
     enabled: bool,
 ) -> Result<ManagedWorkerStatus, String> {
-    let bin_str = resolve_sleap_connect_bin().map(|p| p.to_string_lossy().into_owned());
-    let local_busy = is_local_gpu_busy(&app);
+    let worker = worker_state(&app);
     let status = {
-        let mut guard = worker.0.lock().map_err(|e| e.to_string())?;
-        guard.close_to_tray = enabled;
-        guard.snapshot(bin_str, local_busy)
+        let mut g = worker.lock();
+        g.close_to_tray = enabled;
+        g.snapshot(&WorkerEnv::detect())
     };
-    emit_and_sync_tray(&app, &status);
-    Ok(status)
+    Ok(emit_status(&app, &status))
 }
 
 // ---------------------------------------------------------------------------
@@ -1633,467 +2138,5 @@ pub async fn managed_worker_set_close_to_tray<R: Runtime>(
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn validate_network_scope_maps_valid_and_rejects_unknown() {
-        assert_eq!(validate_network_scope("local").unwrap(), "--local-only");
-        assert_eq!(validate_network_scope("lan").unwrap(), "--lan");
-        assert_eq!(validate_network_scope("remote").unwrap(), "--remote");
-        assert_eq!(validate_network_scope("  lan ").unwrap(), "--lan");
-        assert!(validate_network_scope("").is_err());
-        assert!(validate_network_scope("public").is_err());
-        assert!(validate_network_scope("--remote").is_err());
-    }
-
-    #[test]
-    fn validate_shared_folders_allows_empty_and_dedups_valid_dirs() {
-        let base = std::env::temp_dir().join(format!("sleap_mw_folders_{}", std::process::id()));
-        let sub = base.join("project_data");
-        std::fs::create_dir_all(&sub).unwrap();
-        let home = base.join("fake_home");
-        std::fs::create_dir_all(&home).unwrap();
-
-        // Empty list is explicitly allowed (--no-auto-share-cwd).
-        assert_eq!(validate_shared_folders(&[], Some(&home)).unwrap(), Vec::<String>::new());
-
-        let s1 = sub.to_string_lossy().into_owned();
-        let s2 = sub.join(".").to_string_lossy().into_owned();
-        let res = validate_shared_folders(&[s1, s2], Some(&home)).unwrap();
-        assert_eq!(res.len(), 1);
-        assert_eq!(PathBuf::from(&res[0]), canonical_or_normalized(&sub));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn validate_shared_folders_rejects_root_home_sensitive_and_missing() {
-        let base = std::env::temp_dir().join(format!("sleap_mw_reject_{}", std::process::id()));
-        let home = base.join("home");
-        let ssh = home.join(".ssh");
-        let connect_dir = home.join(".sleap-connect");
-        let file = base.join("not_a_dir.txt");
-        std::fs::create_dir_all(&ssh).unwrap();
-        std::fs::create_dir_all(&connect_dir).unwrap();
-        std::fs::write(&file, b"hi").unwrap();
-
-        // Root rejected.
-        #[cfg(unix)]
-        assert!(validate_shared_folders(&["/".to_string()], Some(&home)).is_err());
-
-        // Home rejected.
-        assert!(
-            validate_shared_folders(&[home.to_string_lossy().into_owned()], Some(&home)).is_err()
-        );
-
-        // Sensitive dotdirs inside home rejected.
-        assert!(
-            validate_shared_folders(&[ssh.to_string_lossy().into_owned()], Some(&home)).is_err()
-        );
-        assert!(
-            validate_shared_folders(&[connect_dir.to_string_lossy().into_owned()], Some(&home))
-                .is_err()
-        );
-
-        // Non-directory & non-existent & empty rejected.
-        assert!(
-            validate_shared_folders(&[file.to_string_lossy().into_owned()], Some(&home)).is_err()
-        );
-        assert!(
-            validate_shared_folders(
-                &[base.join("does-not-exist").to_string_lossy().into_owned()],
-                Some(&home)
-            )
-            .is_err()
-        );
-        assert!(validate_shared_folders(&["   ".to_string()], Some(&home)).is_err());
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn resolve_sleap_connect_bin_prefers_env_then_path_then_tool_dirs() {
-        let base = std::env::temp_dir().join(format!("sleap_mw_bin_{}", std::process::id()));
-        let env_dir = base.join("env");
-        let path_dir = base.join("path");
-        let tool_dir = base.join("tool");
-        std::fs::create_dir_all(&env_dir).unwrap();
-        std::fs::create_dir_all(&path_dir).unwrap();
-        std::fs::create_dir_all(&tool_dir).unwrap();
-
-        let env_bin = env_dir.join("custom-sleap-connect");
-        let path_bin = path_dir.join("sleap-connect");
-        let tool_bin = tool_dir.join("sleap-connect");
-        std::fs::write(&env_bin, b"").unwrap();
-        std::fs::write(&path_bin, b"").unwrap();
-        std::fs::write(&tool_bin, b"").unwrap();
-
-        // 1. Env override wins.
-        let r1 = resolve_sleap_connect_bin_with(
-            Some(env_bin.to_str().unwrap()),
-            &[path_dir.clone()],
-            &[tool_dir.clone()],
-            "sleap-connect",
-        );
-        assert_eq!(r1.as_deref(), Some(env_bin.as_path()));
-
-        // 2. PATH wins over tool_dirs when env override unset or missing.
-        let r2 = resolve_sleap_connect_bin_with(
-            None,
-            &[path_dir.clone()],
-            &[tool_dir.clone()],
-            "sleap-connect",
-        );
-        assert_eq!(r2.as_deref(), Some(path_bin.as_path()));
-
-        // 3. tool_dirs fallback when PATH lacks it.
-        let r3 = resolve_sleap_connect_bin_with(
-            Some("/nonexistent/sleap-connect"),
-            &[base.join("empty")],
-            &[tool_dir.clone()],
-            "sleap-connect",
-        );
-        assert_eq!(r3.as_deref(), Some(tool_bin.as_path()));
-
-        // 4. None when absent everywhere.
-        let r4 = resolve_sleap_connect_bin_with(None, &[], &[], "sleap-connect");
-        assert_eq!(r4, None);
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn parse_ready_file_json_parses_contract_payload() {
-        let raw = r#"{
-          "pid": 12345,
-          "node_id": "abcDEF123",
-          "worker_name": "Lab-GPU",
-          "address": "ws://127.0.0.1:9631",
-          "port": 9631,
-          "blob_port": 9632,
-          "network_scope": "remote",
-          "relay_host": "us.relay.sleap.ai",
-          "mode": "managed",
-          "shared_folders": ["/data/mice"]
-        }"#;
-        let parsed = parse_ready_file_json(raw).unwrap();
-        assert_eq!(parsed.pid, 12345);
-        assert_eq!(parsed.node_id.as_deref(), Some("abcDEF123"));
-        assert_eq!(parsed.worker_name.as_deref(), Some("Lab-GPU"));
-        assert_eq!(parsed.port, Some(9631));
-        assert_eq!(parsed.network_scope.as_deref(), Some("remote"));
-        assert_eq!(parsed.relay_host.as_deref(), Some("us.relay.sleap.ai"));
-        assert_eq!(parsed.mode.as_deref(), Some("managed"));
-        assert_eq!(parsed.shared_folders, vec!["/data/mice"]);
-
-        assert!(parse_ready_file_json("{}").is_err());
-        assert!(parse_ready_file_json(r#"{"pid":0}"#).is_err());
-    }
-
-    #[test]
-    fn parse_status_json_and_partition_external_workers() {
-        let raw = r#"{
-          "workers": [
-            {
-              "data_dir": "/Users/alice/.sleap-connect",
-              "pid": 1001,
-              "hostname": "macbook.local",
-              "different_host": false,
-              "mode": "managed",
-              "background": false,
-              "worker_name": "Alice MacBook",
-              "node_id": "managed-node",
-              "network_scope": "lan",
-              "relay_host": null,
-              "port": 9631,
-              "shared_folders": ["/Users/alice/Data"],
-              "paired_devices": [
-                {
-                  "node_id": "client-1",
-                  "name": "iPad",
-                  "platform": "web",
-                  "app_version": "0.2.0",
-                  "paired_at": 1764300000.0,
-                  "last_seen_at": 1764300100.0
-                }
-              ],
-              "jobs": { "running": 1, "queued": 2 }
-            },
-            {
-              "data_dir": "/Users/alice/.sleap-connect",
-              "pid": 2002,
-              "hostname": "macbook.local",
-              "different_host": false,
-              "mode": "background",
-              "background": true,
-              "worker_name": "CLI Worker",
-              "node_id": "cli-node",
-              "network_scope": "remote",
-              "relay_host": "us.relay.sleap.ai",
-              "port": 9633,
-              "shared_folders": [],
-              "paired_devices": [],
-              "jobs": { "running": 0, "queued": 0 }
-            }
-          ]
-        }"#;
-        let parsed = parse_cli_status_json(raw).unwrap();
-        assert_eq!(parsed.workers.len(), 2);
-
-        let (ours, externals) = partition_cli_workers(parsed.workers.clone(), Some(1001));
-        let ours = ours.expect("should match managed worker pid");
-        assert_eq!(ours.pid, 1001);
-        assert_eq!(ours.jobs.running, 1);
-        assert_eq!(ours.jobs.queued, 2);
-        assert_eq!(ours.paired_devices.len(), 1);
-        assert_eq!(ours.paired_devices[0].name, "iPad");
-
-        assert_eq!(externals.len(), 1);
-        assert_eq!(externals[0].pid, 2002);
-        assert_eq!(externals[0].mode, "background");
-        assert!(has_local_external_worker(&externals));
-
-        // When no managed pid is tracked, BOTH workers look external.
-        let (ours_none, externals_all) = partition_cli_workers(parsed.workers, None);
-        assert!(ours_none.is_none());
-        assert_eq!(externals_all.len(), 2);
-    }
-
-    #[test]
-    fn parse_pair_code_json_handles_valid_and_missing_code() {
-        let ok = parse_pair_code_json(
-            r#"{"code":"sleap1abc123","expires_at":1764300600.5,"node_id":"node-xyz"}"#,
-        )
-        .unwrap();
-        assert_eq!(ok.code, "sleap1abc123");
-        assert_eq!(ok.expires_at, Some(1764300600.5));
-        assert_eq!(ok.node_id.as_deref(), Some("node-xyz"));
-
-        assert!(parse_pair_code_json(r#"{"expires_at":123}"#).is_err());
-        assert!(parse_pair_code_json(r#"{"code":"   "}"#).is_err());
-    }
-
-    #[test]
-    fn build_serve_args_includes_managed_and_no_auto_share_cwd() {
-        let args = build_serve_args(
-            Path::new("/tmp/ready.json"),
-            "--remote",
-            &["/data/a".to_string(), "/data/b".to_string()],
-            Some("My Workstation"),
-        );
-        assert_eq!(
-            args,
-            vec![
-                "serve",
-                "--foreground",
-                "--managed",
-                "--no-auto-share-cwd",
-                "--ready-file",
-                "/tmp/ready.json",
-                "--remote",
-                "--worker-name",
-                "My Workstation",
-                "--share",
-                "/data/a",
-                "--share",
-                "/data/b",
-            ]
-        );
-
-        let minimal = build_serve_args(Path::new("/tmp/r.json"), "--local-only", &[], Some("  "));
-        assert_eq!(
-            minimal,
-            vec![
-                "serve",
-                "--foreground",
-                "--managed",
-                "--no-auto-share-cwd",
-                "--ready-file",
-                "/tmp/r.json",
-                "--local-only",
-            ]
-        );
-    }
-
-    #[test]
-    fn log_ring_stays_bounded_at_max_lines() {
-        let mut ring = LogRing::default();
-        for i in 0..(MAX_LOG_LINES + 35) {
-            ring.push(format!("line-{i}"));
-        }
-        let snap = ring.snapshot();
-        assert_eq!(snap.len(), MAX_LOG_LINES);
-        assert_eq!(snap.first().map(String::as_str), Some("line-35"));
-        assert_eq!(
-            snap.last().map(String::as_str),
-            Some(format!("line-{}", MAX_LOG_LINES + 34).as_str())
-        );
-    }
-
-    #[test]
-    fn should_hide_to_tray_requires_both_active_state_and_opt_in() {
-        assert!(!should_hide_to_tray_state("stopped", false));
-        assert!(!should_hide_to_tray_state("stopped", true));
-        assert!(!should_hide_to_tray_state("error", true));
-        assert!(!should_hide_to_tray_state("running", false));
-        assert!(!should_hide_to_tray_state("starting", false));
-        assert!(should_hide_to_tray_state("running", true));
-        assert!(should_hide_to_tray_state("starting", true));
-    }
-
-    #[test]
-    fn parse_cli_status_json_handles_explicit_null_optional_fields() {
-        let raw = r#"{
-          "workers": [
-            {
-              "data_dir": "/tmp/custom-worker",
-              "pid": 3003,
-              "hostname": null,
-              "different_host": false,
-              "mode": "managed",
-              "background": false,
-              "worker_name": null,
-              "node_id": null,
-              "network_scope": "local",
-              "relay_host": null,
-              "port": 9631,
-              "shared_folders": null,
-              "paired_devices": [
-                {
-                  "node_id": "-bLOqMJ4bFrRwFgFZas-0gfkqsmzJe-7TCaDz_AT3jY",
-                  "name": null,
-                  "platform": null,
-                  "app_version": null,
-                  "paired_at": null,
-                  "last_seen_at": null
-                }
-              ],
-              "jobs": { "running": null, "queued": null }
-            }
-          ]
-        }"#;
-        let parsed = parse_cli_status_json(raw).expect("null optional fields must deserialize");
-        assert_eq!(parsed.workers.len(), 1);
-        let w = &parsed.workers[0];
-        assert_eq!(w.hostname, "");
-        assert_eq!(w.shared_folders, Vec::<String>::new());
-        assert_eq!(w.jobs.running, 0);
-        assert_eq!(w.jobs.queued, 0);
-        assert_eq!(w.paired_devices.len(), 1);
-        let d = &w.paired_devices[0];
-        assert_eq!(d.node_id, "-bLOqMJ4bFrRwFgFZas-0gfkqsmzJe-7TCaDz_AT3jY");
-        assert_eq!(d.name, "");
-        assert_eq!(d.platform, "");
-        assert_eq!(d.app_version, "");
-        assert_eq!(d.paired_at, 0.0);
-        assert_eq!(d.last_seen_at, 0.0);
-    }
-
-    #[test]
-    fn build_revoke_client_args_inserts_double_dash_for_hyphen_node_ids() {
-        let key = "-bLOqMJ4bFrRwFgFZas-0gfkqsmzJe-7TCaDz_AT3jY";
-        assert_eq!(
-            build_revoke_client_args(key),
-            vec!["clients", "remove", "--yes", "--", key]
-        );
-    }
-
-    #[test]
-    fn build_stop_external_invocations_targets_each_local_data_dir_and_skips_remote_hosts() {
-        let externals = vec![
-            ExternalWorkerInfo {
-                data_dir: "/tmp/ephemeral-a".into(),
-                pid: 101,
-                hostname: "local".into(),
-                different_host: false,
-                mode: "background".into(),
-                background: true,
-                worker_name: None,
-                node_id: None,
-                network_scope: None,
-                relay_host: None,
-                port: None,
-                running_jobs: 0,
-                queued_jobs: 0,
-            },
-            // Duplicate data_dir should only be stopped once.
-            ExternalWorkerInfo {
-                data_dir: "/tmp/ephemeral-a".into(),
-                pid: 102,
-                hostname: "local".into(),
-                different_host: false,
-                mode: "background".into(),
-                background: true,
-                worker_name: None,
-                node_id: None,
-                network_scope: None,
-                relay_host: None,
-                port: None,
-                running_jobs: 0,
-                queued_jobs: 0,
-            },
-            ExternalWorkerInfo {
-                data_dir: "/Users/alice/.sleap-connect".into(),
-                pid: 103,
-                hostname: "local".into(),
-                different_host: false,
-                mode: "foreground".into(),
-                background: false,
-                worker_name: None,
-                node_id: None,
-                network_scope: None,
-                relay_host: None,
-                port: None,
-                running_jobs: 1,
-                queued_jobs: 0,
-            },
-            // Remote host worker must be ignored.
-            ExternalWorkerInfo {
-                data_dir: "/nfs/other-host".into(),
-                pid: 204,
-                hostname: "cluster-node-9".into(),
-                different_host: true,
-                mode: "background".into(),
-                background: true,
-                worker_name: None,
-                node_id: None,
-                network_scope: None,
-                relay_host: None,
-                port: None,
-                running_jobs: 0,
-                queued_jobs: 0,
-            },
-        ];
-
-        assert_eq!(
-            build_stop_external_invocations(&externals, false),
-            vec![
-                vec!["stop", "--data-dir", "/tmp/ephemeral-a", "--json"],
-                vec!["stop", "--data-dir", "/Users/alice/.sleap-connect", "--json"],
-            ]
-        );
-        assert_eq!(
-            build_stop_external_invocations(&externals, true),
-            vec![
-                vec!["stop", "--data-dir", "/tmp/ephemeral-a", "--cancel-jobs", "--json"],
-                vec![
-                    "stop",
-                    "--data-dir",
-                    "/Users/alice/.sleap-connect",
-                    "--cancel-jobs",
-                    "--json"
-                ],
-            ]
-        );
-        // Empty fallback uses default stop invocation.
-        assert_eq!(
-            build_stop_external_invocations(&[], false),
-            vec![vec!["stop", "--json"]]
-        );
-        assert_eq!(
-            build_stop_external_invocations(&[], true),
-            vec![vec!["stop", "--cancel-jobs", "--json"]]
-        );
-    }
-}
+#[path = "managed_worker_tests.rs"]
+mod tests;

@@ -726,7 +726,9 @@ pub(crate) fn cleanup_all_sidecars_sync<R: tauri::Runtime>(app: &tauri::AppHandl
 }
 
 /// Cleanly stop the managed worker, remove the tray icon, tear down all sidecars,
-/// remove `session.running`, and exit the app process.
+/// remove `session.running`, and exit the app process. Callers decide
+/// `cancel_worker_jobs` AFTER asking the user (frontend `quitApp`); this never
+/// prompts.
 pub(crate) async fn quit_app_clean_internal<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     cancel_worker_jobs: bool,
@@ -1176,10 +1178,13 @@ pub fn run() {
       use tauri::{Emitter, Manager};
       match event {
         tauri::WindowEvent::CloseRequested { api, .. } => {
-          // Close-to-tray (opt-in): ONLY when closing the last window AND both
-          // the managed worker is active and close_to_tray is explicitly enabled.
+          // Close-to-tray (opt-in): ONLY when closing the last window, the
+          // managed worker is active, close_to_tray is explicitly enabled, AND a
+          // tray icon actually exists to bring the window back. Without an icon
+          // the close proceeds and the frontend's quit flow (with its running-
+          // job prompt) decides; it never hides into nothing.
           let is_last = window.app_handle().webview_windows().len() <= 1;
-          if is_last && window.state::<managed_worker::ManagedWorker>().should_hide_to_tray() {
+          if is_last && tray::can_hide_to_tray(window.app_handle()) {
             api.prevent_close();
             let _ = window.hide();
             let _ = window.app_handle().emit("managed-worker-hidden-to-tray", ());
@@ -1343,6 +1348,12 @@ pub fn run() {
     // RunningProcess) and clear the diagnostics "running" sentinel on EVERY exit path
     // — including macOS native Cmd+Q — so quitting never leaks child processes or
     // falsely re-triggers crash-recovery on next launch.
+    //
+    // Exits that reach here without our quit prompt (Dock ▸ Quit and logout on
+    // macOS go straight to applicationWillTerminate, which can't be cancelled;
+    // OS shutdown elsewhere) take the safe choice: stop serving, leave any
+    // remote job running detached (teardown never cancels jobs). In-app quits
+    // (menu, window close, tray, update-and-relaunch) ask first in the frontend.
     if matches!(&event, tauri::RunEvent::Exit) {
       managed_worker::teardown_sync(app_handle);
       cleanup_all_sidecars_sync(app_handle);
