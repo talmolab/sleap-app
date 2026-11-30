@@ -26,13 +26,18 @@
 //! path checks, so such script can already read and write arbitrary files,
 //! including the trusted-project record.
 //!
-//! Every path is canonicalized ONCE ([`resolve_existing`] /
-//! [`resolve_target`]) and that same canonical path is used for the record
-//! check, the root/home check and the grant, so `..`, `.`, symlinks or a case
-//! variant can't make a project's folder look like something narrower than the
-//! directory the grant really covers (`allow_directory` canonicalizes the
-//! pattern it adds, so a `~/x/../labels.slp` parent would otherwise become
-//! `~/**`).
+//! Each grant is DECIDED once, from one resolution of the path, before anything
+//! is granted: the record check, the root/home check and the grant all use the
+//! same resolved path, so `..`, `.`, symlinks or a case variant can't make a
+//! folder look narrower than what `allow_directory` (which canonicalizes the
+//! pattern it adds) really covers. Paths from an OS event (dialog, drop, OS
+//! open) fall back to their clean raw spelling when they can't be canonicalized
+//! (some Windows RAM disks / redirectors); the JS-supplied re-grant path never
+//! does. For OS-event paths the folder of the spelling the user picked (e.g. a
+//! symlink's folder, `/tmp` vs `/private/tmp`) is granted too, under the same
+//! root/home refusal. Residual TOCTOU: Tauri's `allow_directory` re-resolves
+//! the directory when it builds its pattern, so a symlink swapped in between
+//! our decision and that call is outside what this module can prevent.
 //!
 //! The grant itself ([`grant_file`]) is the file plus its parent directory
 //! (recursively), so the sibling `*.sleap-tmp-*` file of the atomic save,
@@ -92,10 +97,30 @@ pub(crate) fn resolve_target(path: &Path) -> Option<PathBuf> {
     Some(resolve_existing(path.parent()?)?.join(name))
 }
 
-/// The user's home directory, canonicalized so it compares against canonical
-/// paths (falls back to the raw value if it can't be resolved).
-fn canonical_home(home: Option<&Path>) -> Option<PathBuf> {
-    home.map(|h| resolve_existing(h).unwrap_or_else(|| h.to_path_buf()))
+/// Every spelling of the user's home directory to refuse: as given and
+/// canonicalized.
+fn home_spellings(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Some(h) = home {
+        out.push(h.to_path_buf());
+        if let Some(c) = resolve_existing(h) {
+            if c != h {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// Resolution for a path that came from an OS event the page can't forge
+/// (dialog result, native drop, OS open): canonical if possible, otherwise the
+/// clean absolute raw spelling (canonicalize fails on some Windows volumes).
+fn resolve_trusted_file(raw: &Path) -> Option<PathBuf> {
+    resolve_target(raw).or_else(|| is_clean_absolute(raw).then(|| raw.to_path_buf()))
+}
+
+fn resolve_trusted_dir(raw: &Path) -> Option<PathBuf> {
+    resolve_existing(raw).or_else(|| is_clean_absolute(raw).then(|| raw.to_path_buf()))
 }
 
 // ---------------------------------------------------------------------------
@@ -114,21 +139,10 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// A directory too broad to grant recursively: a filesystem root (`/`, `C:\`,
-/// a UNC share root `\\server\share\`) or the user's home directory. Callers
-/// pass CANONICAL paths (see the module docs).
+/// a UNC share root `\\server\share\`) or the user's home directory, compared
+/// as spelled (see [`dir_is_grantable`] for the resolved comparison).
 pub(crate) fn is_root_or_home(dir: &Path, home: Option<&Path>) -> bool {
     dir.parent().is_none() || home.is_some_and(|h| same_dir(dir, h))
-}
-
-/// The directory to grant (recursively) alongside a user-opened file, given its
-/// CANONICAL path: its parent, unless that parent is a root or the home
-/// directory (or the path has no parent at all).
-pub(crate) fn parent_dir_to_grant(file: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    let parent = file.parent()?;
-    if parent.as_os_str().is_empty() || is_root_or_home(parent, home) {
-        return None;
-    }
-    Some(parent.to_path_buf())
 }
 
 /// Whether a path names a SLEAP project file (`.slp`, incl. `.pkg.slp`) — the
@@ -139,62 +153,82 @@ pub(crate) fn is_project_file(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("slp"))
 }
 
-/// Also allow `raw` (the spelling the frontend will use, e.g. `/tmp/...` for
-/// `/private/tmp/...`) when it is clean and resolves to exactly `canonical`:
-/// the fs plugin only canonicalizes paths that EXIST, so a not-yet-written
-/// sibling temp file is matched by spelling.
-fn also_allow_spelling(
-    scope: &tauri::fs::Scope,
-    raw: &Path,
-    canonical: &Path,
-    allow: impl Fn(&tauri::fs::Scope, &Path),
-) {
-    if raw != canonical
-        && is_clean_absolute(raw)
-        && resolve_existing(raw).is_some_and(|r| r == canonical)
-    {
-        allow(scope, raw);
-    }
+/// Whether `dir` may be granted recursively: neither it nor what it resolves to
+/// is a filesystem root or any spelling of home.
+fn dir_is_grantable(dir: &Path, homes: &[PathBuf]) -> bool {
+    let resolved = resolve_existing(dir);
+    [Some(dir.to_path_buf()), resolved]
+        .iter()
+        .flatten()
+        .all(|d| d.parent().is_some() && !homes.iter().any(|h| is_root_or_home(d, Some(h))))
 }
 
-/// Grant a user-opened FILE (an existing file or a save target): the file, plus
-/// its parent directory recursively unless that is a root or home. Everything is
-/// decided on the canonical path. Returns the canonical file and the granted
-/// directory, or `None` (nothing granted) if the path can't be resolved.
-pub(crate) fn grant_file(
+/// What a file grant covered.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FileGrant {
+    /// The resolved file (canonical, or the clean raw spelling as a fallback).
+    pub file: PathBuf,
+    /// Directories granted recursively.
+    pub dirs: Vec<PathBuf>,
+}
+
+/// Grant an ALREADY-RESOLVED file — no further resolution of the file itself:
+/// the file, plus its parent recursively unless that is a root or home. With
+/// `picked` (a clean absolute spelling the user picked, different from
+/// `resolved`, e.g. a symlink or `/tmp/...`), also that spelling and ITS parent
+/// (same refusal), because the frontend keeps using the picked spelling for the
+/// sibling temp file and `models/`.
+pub(crate) fn grant_resolved_file(
     scope: &tauri::fs::Scope,
-    file: &Path,
+    resolved: &Path,
+    picked: Option<&Path>,
     home: Option<&Path>,
-) -> Option<(PathBuf, Option<PathBuf>)> {
-    let target = resolve_target(file)?;
-    let _ = scope.allow_file(&target);
-    if file != target && is_clean_absolute(file) && resolve_target(file).as_ref() == Some(&target) {
-        let _ = scope.allow_file(file);
-    }
-    let home = canonical_home(home);
-    let dir = parent_dir_to_grant(&target, home.as_deref());
-    if let Some(d) = &dir {
-        let _ = scope.allow_directory(d, true);
-        if let Some(raw_parent) = file.parent() {
-            also_allow_spelling(scope, raw_parent, d, |s, p| {
-                let _ = s.allow_directory(p, true);
-            });
+) -> FileGrant {
+    let homes = home_spellings(home);
+    let _ = scope.allow_file(resolved);
+    let mut dirs = Vec::new();
+    if let Some(parent) = resolved.parent().filter(|p| !p.as_os_str().is_empty()) {
+        if dir_is_grantable(parent, &homes) {
+            let _ = scope.allow_directory(parent, true);
+            dirs.push(parent.to_path_buf());
         }
     }
-    Some((target, dir))
+    if let Some(picked) = picked.filter(|p| *p != resolved && is_clean_absolute(p)) {
+        let _ = scope.allow_file(picked);
+        if let Some(parent) = picked.parent() {
+            if !dirs.iter().any(|d| d == parent) && dir_is_grantable(parent, &homes) {
+                let _ = scope.allow_directory(parent, true);
+                dirs.push(parent.to_path_buf());
+            }
+        }
+    }
+    FileGrant { file: resolved.to_path_buf(), dirs }
 }
 
-/// Grant a user-picked FOLDER: recursively, unless (canonically) it is a root or
-/// home — then only its direct children, which is what the dialog plugin granted
-/// before. Returns whether the grant was recursive, or `None` if unresolvable.
-pub(crate) fn grant_dir(scope: &tauri::fs::Scope, dir: &Path, home: Option<&Path>) -> Option<bool> {
-    let canonical = resolve_existing(dir)?;
-    let home = canonical_home(home);
-    let recursive = !is_root_or_home(&canonical, home.as_deref());
-    let _ = scope.allow_directory(&canonical, recursive);
-    also_allow_spelling(scope, dir, &canonical, |s, p| {
-        let _ = s.allow_directory(p, recursive);
-    });
+/// Grant a file from an OS event (dialog pick, save target, drop, OS open).
+/// `None` (nothing granted) only if the path is neither resolvable nor a clean
+/// absolute spelling.
+pub(crate) fn grant_file(
+    scope: &tauri::fs::Scope,
+    raw: &Path,
+    home: Option<&Path>,
+) -> Option<FileGrant> {
+    let resolved = resolve_trusted_file(raw)?;
+    Some(grant_resolved_file(scope, &resolved, Some(raw), home))
+}
+
+/// Grant a folder from an OS event: recursively, unless it (as resolved or as
+/// spelled) is a root or home — then only its direct children, which is what the
+/// dialog plugin granted before. The picked spelling is added alongside.
+/// Returns whether the grant was recursive, or `None` if unresolvable.
+pub(crate) fn grant_dir(scope: &tauri::fs::Scope, raw: &Path, home: Option<&Path>) -> Option<bool> {
+    let resolved = resolve_trusted_dir(raw)?;
+    let homes = home_spellings(home);
+    let recursive = dir_is_grantable(&resolved, &homes) && dir_is_grantable(raw, &homes);
+    let _ = scope.allow_directory(&resolved, recursive);
+    if raw != resolved && is_clean_absolute(raw) {
+        let _ = scope.allow_directory(raw, recursive);
+    }
     Some(recursive)
 }
 
@@ -285,15 +319,26 @@ impl Default for TrustedProjects {
     }
 }
 
-/// Unique sibling temp name for an atomic write of `store`.
-fn temp_name_for(store: &Path) -> PathBuf {
+/// Unique suffix for temp / moved-aside names.
+fn unique_suffix() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
+    format!("{}.{nanos}", std::process::id())
+}
+
+fn sibling_with_suffix(store: &Path, suffix: &str) -> PathBuf {
     let mut name = store.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".{}.{nanos}.tmp", std::process::id()));
+    name.push(format!(".{suffix}"));
     store.with_file_name(name)
+}
+
+/// Outcome of reading the record file.
+enum ReadOutcome {
+    List(Vec<String>),
+    /// Exists but can't be read right now (permissions, I/O): don't overwrite.
+    Unreadable,
 }
 
 impl TrustedProjects {
@@ -301,19 +346,25 @@ impl TrustedProjects {
         Self { store, lock: Mutex::new(()) }
     }
 
-    /// Read the record. A missing file is an empty record; a garbled one is
-    /// moved aside (`*.corrupt`) so it is kept for inspection, then treated as
-    /// empty.
-    fn read(&self, store: &Path) -> Vec<String> {
-        let Ok(raw) = std::fs::read_to_string(store) else {
-            return Vec::new();
+    /// Read the record. Missing → empty. Garbled (not UTF-8, not a JSON array
+    /// of strings) → moved aside to a uniquely named `*.corrupt-…` (kept for
+    /// inspection, never overwritten), then empty.
+    fn read(store: &Path) -> ReadOutcome {
+        let bytes = match std::fs::read(store) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ReadOutcome::List(Vec::new()),
+            Err(e) => {
+                eprintln!("[fs-grants] trusted-projects record unreadable: {e}");
+                return ReadOutcome::Unreadable;
+            }
         };
-        match parse_trusted(&raw) {
-            Some(list) => list,
+        match std::str::from_utf8(&bytes).ok().and_then(parse_trusted) {
+            Some(list) => ReadOutcome::List(list),
             None => {
-                eprintln!("[fs-grants] trusted-projects record is garbled; moving it aside");
-                let _ = std::fs::rename(store, store.with_extension("json.corrupt"));
-                Vec::new()
+                let aside = sibling_with_suffix(store, &format!("corrupt-{}", unique_suffix()));
+                eprintln!("[fs-grants] trusted-projects record is garbled; moved to {}", aside.display());
+                let _ = std::fs::rename(store, aside);
+                ReadOutcome::List(Vec::new())
             }
         }
     }
@@ -330,7 +381,7 @@ impl TrustedProjects {
         if round_trip.as_deref() != Some(list) {
             return Err(std::io::Error::other("trusted-projects record failed to round-trip"));
         }
-        let tmp = temp_name_for(store);
+        let tmp = sibling_with_suffix(store, &format!("{}.tmp", unique_suffix()));
         if let Err(e) = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, store)) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -338,13 +389,19 @@ impl TrustedProjects {
         Ok(())
     }
 
-    /// Read-modify-write under the lock. `f` returns whether it changed the list.
+    /// Read-modify-write under the lock. `f` must be pure list work: callers
+    /// resolve paths BEFORE calling this, so no slow filesystem call (a dead
+    /// network mount) ever runs while the main thread may be waiting on the lock.
+    /// Cross-process writers (a dev build next to the release app) are
+    /// last-writer-wins for a racing write.
     fn update(&self, f: impl FnOnce(&mut Vec<String>) -> bool) {
         let Some(store) = self.store.as_deref() else {
             return;
         };
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut list = self.read(store);
+        let ReadOutcome::List(mut list) = Self::read(store) else {
+            return;
+        };
         if f(&mut list) {
             if let Err(e) = Self::write(store, &list) {
                 eprintln!("[fs-grants] could not persist trusted projects: {e}");
@@ -352,37 +409,49 @@ impl TrustedProjects {
         }
     }
 
-    /// Record a trusted open of the CANONICAL `path` (no-op unless it is an
-    /// absolute `.slp`).
-    pub(crate) fn record(&self, path: &Path) {
-        if !path.is_absolute() || !is_project_file(path) {
+    /// Record a trusted open: the resolved path, plus the clean picked spelling
+    /// when it differs (so Recent Projects, which keeps that spelling, can
+    /// re-grant its folder too). Only absolute `.slp` paths are recorded.
+    pub(crate) fn record(&self, resolved: &Path, picked: Option<&Path>) {
+        let mut entries: Vec<String> = Vec::new();
+        for p in [Some(resolved), picked].into_iter().flatten() {
+            if p.is_absolute() && is_project_file(p) && (p == resolved || is_clean_absolute(p)) {
+                entries.push(p.to_string_lossy().into_owned());
+            }
+        }
+        if entries.is_empty() {
             return;
         }
-        let path = path.to_string_lossy().into_owned();
-        self.update(|list| record_in_list(list, &path));
+        self.update(|list| {
+            let mut changed = false;
+            // Picked spelling first, so the resolved one ends up most recent.
+            for e in entries.iter().rev() {
+                changed |= record_in_list(list, e);
+            }
+            changed
+        });
     }
 
-    /// Forget `paths` (each matched as given and, if it or its folder resolves,
-    /// canonically),
-    /// or every entry when `paths` is `None`.
+    /// Forget `paths` (as given, and canonically when they resolve), or every
+    /// entry when `None`. Paths are resolved before the lock is taken.
     pub(crate) fn forget(&self, paths: Option<&[String]>) {
-        self.update(|list| match paths {
+        let keys: Option<Vec<String>> = paths.map(|paths| {
+            let mut keys = Vec::new();
+            for p in paths {
+                keys.push(p.trim().to_string());
+                if let Some(c) = resolve_target(Path::new(p.trim())) {
+                    keys.push(c.to_string_lossy().into_owned());
+                }
+            }
+            keys
+        });
+        self.update(|list| match &keys {
             None => {
                 let changed = !list.is_empty();
                 list.clear();
                 changed
             }
-            Some(paths) => {
-                let mut changed = false;
-                for p in paths {
-                    changed |= remove_from_list(list, p);
-                    // Canonical spelling too (via the parent if the file is gone).
-                    if let Some(c) = resolve_target(Path::new(p.trim())) {
-                        changed |= remove_from_list(list, &c.to_string_lossy());
-                    }
-                }
-                changed
-            }
+            Some(keys) => keys.iter().fold(false, |changed, k| remove_from_list(list, k) | changed),
         });
     }
 
@@ -391,7 +460,10 @@ impl TrustedProjects {
             return false;
         };
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        is_in_list(&self.read(store), path)
+        match Self::read(store) {
+            ReadOutcome::List(list) => is_in_list(&list, path),
+            ReadOutcome::Unreadable => false,
+        }
     }
 }
 
@@ -399,11 +471,11 @@ impl TrustedProjects {
 // App-level grant entry points
 // ---------------------------------------------------------------------------
 
-/// Grant a path the user opened through a trusted channel (dialog pick or save
+/// Grant a path the user opened through an OS event (dialog pick or save
 /// target, drag-drop, OS file association / CLI / single-instance forward) and,
-/// for a `.slp` file, record its canonical path for later re-grants. An existing
-/// directory gets a folder grant; anything else (including a save target that
-/// doesn't exist yet) a file grant.
+/// for a `.slp` file, record it for later re-grants. An existing directory gets
+/// a folder grant; anything else (including a save target that doesn't exist
+/// yet) a file grant.
 pub(crate) fn grant_user_opened_path<R: Runtime, M: Manager<R>>(app: &M, path: &Path) {
     let Some(scope) = app.try_fs_scope() else {
         return;
@@ -413,11 +485,11 @@ pub(crate) fn grant_user_opened_path<R: Runtime, M: Manager<R>>(app: &M, path: &
         grant_dir(&scope, path, home.as_deref());
         return;
     }
-    let Some((target, _)) = grant_file(&scope, path, home.as_deref()) else {
+    let Some(grant) = grant_file(&scope, path, home.as_deref()) else {
         return;
     };
     if let Some(trusted) = app.try_state::<TrustedProjects>() {
-        trusted.record(&target);
+        trusted.record(&grant.file, Some(path));
     }
 }
 
@@ -593,10 +665,13 @@ pub async fn pick_save_path<R: Runtime>(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
-/// The blocking body of [`regrant_trusted_project`]. Refuses (grants nothing)
-/// unless `path` is a clean absolute `.slp` spelling (no `.`/`..`) of an
-/// existing regular file whose CANONICAL path is in the record. A recorded
-/// entry whose file is gone is dropped from the record.
+/// The blocking body of [`regrant_trusted_project`]. Everything is decided
+/// BEFORE anything is granted, from ONE resolution of `path`: refused (nothing
+/// granted, nothing forgotten) unless `path` is a clean absolute `.slp` spelling
+/// (no `.`/`..`) that resolves to an existing regular `.slp` file whose resolved
+/// path is in the record. No raw-spelling fallback here — this path comes from
+/// JS. Then the resolved file and its folder are granted, plus the spelling's
+/// own folder only if that exact spelling was recorded at a trusted open.
 pub(crate) fn regrant_trusted_project_blocking<R: Runtime, M: Manager<R>>(app: &M, path: &str) -> bool {
     let Some(trusted) = app.try_state::<TrustedProjects>() else {
         return false;
@@ -605,27 +680,24 @@ pub(crate) fn regrant_trusted_project_blocking<R: Runtime, M: Manager<R>>(app: &
     if !is_clean_absolute(&raw) || !is_project_file(&raw) {
         return false;
     }
-    let Some(canonical) = resolve_existing(&raw) else {
-        // Missing file: forget it if it was recorded under this spelling.
-        trusted.forget(Some(&[path.trim().to_string()]));
+    // Unreachable right now (unplugged drive, disconnected share): just refuse.
+    // Trust is only dropped by an explicit Remove / Clear.
+    let Some(resolved) = resolve_existing(&raw) else {
         return false;
     };
-    if !canonical.is_file() || !is_project_file(&canonical) {
+    if !resolved.is_file() || !is_project_file(&resolved) {
         return false;
     }
-    if !trusted.contains(&canonical.to_string_lossy()) {
+    if !trusted.contains(&resolved.to_string_lossy()) {
         return false;
     }
+    let picked = (raw != resolved && trusted.contains(&raw.to_string_lossy())).then_some(raw.as_path());
     let Some(scope) = app.try_fs_scope() else {
         return false;
     };
     let home = dirs::home_dir();
-    // Grant from the SAME canonical path the record check used; the clean raw
-    // spelling is added only if it resolves to it (see `grant_file`).
-    if grant_file(&scope, &raw, home.as_deref()).map(|(t, _)| t) != Some(canonical.clone()) {
-        return false;
-    }
-    trusted.record(&canonical);
+    let grant = grant_resolved_file(&scope, &resolved, picked, home.as_deref());
+    trusted.record(&grant.file, picked);
     true
 }
 
@@ -636,14 +708,19 @@ pub(crate) fn regrant_trusted_project_blocking<R: Runtime, M: Manager<R>>(app: &
 /// mount can't freeze the UI (sync commands run on the main thread).
 #[tauri::command]
 pub async fn regrant_trusted_project<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
-    tauri::async_runtime::spawn_blocking(move || regrant_trusted_project_blocking(&app, &path))
-        .await
-        .unwrap_or(false)
+    match tauri::async_runtime::spawn_blocking(move || regrant_trusted_project_blocking(&app, &path)).await {
+        Ok(granted) => granted,
+        Err(e) => {
+            eprintln!("[fs-grants] regrant_trusted_project task failed: {e}");
+            false
+        }
+    }
 }
 
-/// Forget projects from the trusted record (Recent Projects ▸ Remove / Clear):
-/// `paths` = those entries, `None` = everything. Only ever narrows what can be
-/// re-granted, so taking paths from the WebView is fine.
+/// Forget projects from the trusted record — ONLY for an explicit user action
+/// (Recent Projects ▸ Remove / Clear): `paths` = those entries, `None` =
+/// everything. Only ever narrows what can be re-granted, so taking paths from
+/// the WebView is fine.
 #[tauri::command]
 pub async fn forget_trusted_projects<R: Runtime>(
     app: tauri::AppHandle<R>,
@@ -655,7 +732,10 @@ pub async fn forget_trusted_projects<R: Runtime>(
         }
     })
     .await
-    .map_err(|e| e.to_string())
+    .map_err(|e| {
+        eprintln!("[fs-grants] forget_trusted_projects task failed: {e}");
+        e.to_string()
+    })
 }
 
 #[cfg(test)]
@@ -750,8 +830,12 @@ mod tests {
     /// A RE-IMPLEMENTATION (not a call) of the decision in tauri-plugin-fs
     /// 2.5.1 `commands::resolve_path`: usable when neither the runtime scope nor
     /// the capability scope forbids the path and either allows it — forbidden
-    /// always wins. The plugin's function needs a live webview, so it isn't
-    /// called; if the plugin changes its order of checks this must follow.
+    /// always wins. It matches with `tauri::fs::Scope`'s own options
+    /// (`require_literal_separator: true`, leading dot per platform default),
+    /// whereas the plugin's `is_forbidden` passes its own MatchOptions (same
+    /// values by default, but configured separately). The plugin's function
+    /// needs a live webview, so it isn't called; if the plugin changes its
+    /// checks this must follow.
     fn plugin_allows(runtime: &tauri::fs::Scope, cap: &tauri::fs::Scope, path: &Path) -> bool {
         if runtime.is_forbidden(path) || cap.is_forbidden(path) {
             return false;
@@ -762,33 +846,25 @@ mod tests {
     // --- pure planning -----------------------------------------------------
 
     #[test]
-    fn parent_is_granted_for_a_project_in_a_non_standard_folder() {
-        let file = PathBuf::from(if cfg!(windows) { r"C:\lab\proj\labels.slp" } else { "/lab/proj/labels.slp" });
-        assert_eq!(parent_dir_to_grant(&file, Some(&home())), file.parent().map(Path::to_path_buf));
-    }
-
-    #[test]
-    fn parent_is_not_granted_at_a_root_or_home() {
-        let root = if cfg!(windows) { PathBuf::from("C:\\labels.slp") } else { PathBuf::from("/labels.slp") };
-        assert_eq!(parent_dir_to_grant(&root, Some(&home())), None);
-        assert_eq!(parent_dir_to_grant(&home().join("labels.slp"), Some(&home())), None);
-        assert_eq!(parent_dir_to_grant(&root, None), None);
-        assert_eq!(parent_dir_to_grant(Path::new("labels.slp"), None), None);
+    fn root_and_home_are_too_broad_to_grant() {
+        let proj = PathBuf::from(if cfg!(windows) { r"C:\lab\proj" } else { "/lab/proj" });
+        let root = PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" });
+        assert!(!is_root_or_home(&proj, Some(&home())));
+        assert!(is_root_or_home(&root, Some(&home())));
+        assert!(is_root_or_home(&root, None));
+        assert!(is_root_or_home(&home(), Some(&home())));
     }
 
     #[cfg(windows)]
     #[test]
     fn windows_drive_and_share_roots_are_not_granted() {
         let h = home();
-        assert_eq!(parent_dir_to_grant(Path::new(r"D:\labels.slp"), Some(&h)), None);
-        assert_eq!(parent_dir_to_grant(Path::new(r"\\server\share\labels.slp"), Some(&h)), None);
-        assert_eq!(parent_dir_to_grant(Path::new(r"\\?\UNC\server\share\labels.slp"), Some(&h)), None);
-        assert_eq!(
-            parent_dir_to_grant(Path::new(r"\\server\share\lab\labels.slp"), Some(&h)),
-            Some(PathBuf::from(r"\\server\share\lab"))
-        );
-        let upper = PathBuf::from(h.to_string_lossy().to_uppercase()).join("labels.slp");
-        assert_eq!(parent_dir_to_grant(&upper, Some(&h)), None);
+        assert!(is_root_or_home(Path::new(r"D:\"), Some(&h)));
+        assert!(is_root_or_home(Path::new(r"\\server\share\"), Some(&h)));
+        assert!(is_root_or_home(Path::new(r"\\?\UNC\server\share\"), Some(&h)));
+        assert!(!is_root_or_home(Path::new(r"\\server\share\lab"), Some(&h)));
+        let upper = PathBuf::from(h.to_string_lossy().to_uppercase());
+        assert!(is_root_or_home(&upper, Some(&h)));
     }
 
     #[test]
@@ -817,9 +893,9 @@ mod tests {
         let app = mock_app();
         let rt = runtime_scope(&app);
 
-        let (target, dir) = grant_file(&rt, &file, Some(&home())).unwrap();
-        assert_eq!(target, t.canon().join("lab/proj/labels.slp"));
-        assert_eq!(dir, Some(t.canon().join("lab/proj")));
+        let g = grant_file(&rt, &file, Some(&home())).unwrap();
+        assert_eq!(g.file, t.canon().join("lab/proj/labels.slp"));
+        assert!(g.dirs.contains(&t.canon().join("lab/proj")));
         // Spelled the way the frontend spells them (raw, e.g. /var/... on macOS
         // where the canonical form is /private/var/...), existing or not.
         for reachable in [
@@ -847,13 +923,31 @@ mod tests {
         let target = t.0.join("out/new.slp");
         let app = mock_app();
         let rt = runtime_scope(&app);
-        let (canonical, dir) = grant_file(&rt, &target, Some(&home())).unwrap();
-        assert_eq!(canonical, t.canon().join("out/new.slp"));
-        assert_eq!(dir, Some(t.canon().join("out")));
+        let g = grant_file(&rt, &target, Some(&home())).unwrap();
+        assert_eq!(g.file, t.canon().join("out/new.slp"));
+        assert!(g.dirs.contains(&t.canon().join("out")));
         assert!(rt.is_allowed(&target));
         assert!(rt.is_allowed(t.0.join("out/new.slp.sleap-tmp-1")));
-        // A target whose folder doesn't exist grants nothing.
-        assert!(grant_file(&rt, &t.0.join("missing-dir/new.slp"), Some(&home())).is_none());
+    }
+
+    /// Review 2, finding 2: when canonicalize fails (some Windows volumes), an
+    /// OS-event path still gets its clean raw spelling granted — but never an
+    /// unclean one.
+    #[test]
+    fn unresolvable_os_event_paths_fall_back_to_the_clean_raw_spelling() {
+        let t = Tree::new("fallback");
+        let app = mock_app();
+        let rt = runtime_scope(&app);
+        let raw = t.0.join("not-mounted/proj/labels.slp"); // nothing resolves
+        let g = grant_file(&rt, &raw, Some(&home())).unwrap();
+        assert_eq!(g.file, raw);
+        assert_eq!(g.dirs, vec![t.0.join("not-mounted/proj")]);
+        assert!(rt.is_allowed(t.0.join("not-mounted/proj/models/x.yaml")));
+
+        let unclean = t.0.join("not-mounted/x/../labels.slp");
+        assert!(grant_file(&rt, &unclean, Some(&home())).is_none());
+        assert_eq!(grant_dir(&rt, &t.0.join("not-mounted/dir"), Some(&home())), Some(true));
+        assert_eq!(grant_dir(&rt, &t.0.join("not-mounted/../dir"), Some(&home())), None);
     }
 
     #[test]
@@ -862,14 +956,14 @@ mod tests {
         let file = h.file("labels.slp");
         let app = mock_app();
         let rt = runtime_scope(&app);
-        assert_eq!(grant_file(&rt, &file, Some(&h.0)).unwrap().1, None);
+        assert!(grant_file(&rt, &file, Some(&h.0)).unwrap().dirs.is_empty());
         assert!(rt.is_allowed(&file));
         assert!(!rt.is_allowed(h.0.join("other.txt")));
         assert!(!rt.is_allowed(h.0.join("models/x.yaml")));
         assert!(!rt.is_allowed(h.0.join("labels.slp.sleap-tmp-1")));
     }
 
-    /// Review finding: a `..` spelling of a home-level project used to make the
+    /// Review 1: a `..` spelling of a home-level project used to make the
     /// parent look like `~/Documents/..` (≠ home), and `allow_directory`'s
     /// canonicalized pattern then granted all of `~/**`.
     #[test]
@@ -883,38 +977,65 @@ mod tests {
         ] {
             let app = mock_app();
             let rt = runtime_scope(&app);
-            let (target, dir) = grant_file(&rt, &spelling, Some(&h.0)).unwrap();
-            assert_eq!(target, h.canon().join("labels.slp"));
-            assert_eq!(dir, None, "{} must grant the file only", spelling.display());
+            let g = grant_file(&rt, &spelling, Some(&h.0)).unwrap();
+            assert_eq!(g.file, h.canon().join("labels.slp"));
+            assert!(g.dirs.is_empty(), "{} must grant the file only", spelling.display());
             assert!(!rt.is_allowed(h.0.join("secret.txt")));
             assert!(!rt.is_allowed(h.canon().join("secret.txt")));
             assert!(!rt.is_allowed(h.0.join("Documents/x.txt")));
         }
-        // Same for a folder pick spelled through `..`.
         let app = mock_app();
         let rt = runtime_scope(&app);
         assert_eq!(grant_dir(&rt, &h.0.join("Documents").join(".."), Some(&h.0)), Some(false));
         assert!(!rt.is_allowed(h.0.join("Documents/nested/x.txt")));
     }
 
-    /// A symlinked project whose REAL parent is home gets the file only, and the
-    /// link's own folder isn't granted either (it isn't where the file lives).
+    /// Review 2, finding 3: a project opened through a file symlink keeps
+    /// working under the link's spelling (sibling temp, `models/` next to the
+    /// link), while a link whose real file sits in home still can't widen to home.
     #[cfg(unix)]
     #[test]
-    fn symlink_to_a_home_level_file_grants_only_the_file() {
+    fn symlinked_project_grants_the_links_folder_and_the_real_one() {
+        let real_dir = Tree::new("symreal");
+        let real = real_dir.file("proj/labels.slp");
+        let links = Tree::new("symlinks");
+        let link = links.dir("lab").join("labels.slp");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let app = mock_app();
+        let rt = runtime_scope(&app);
+        let g = grant_file(&rt, &link, Some(&home())).unwrap();
+        assert_eq!(g.file, real_dir.canon().join("proj/labels.slp"));
+        assert!(rt.is_allowed(real_dir.canon().join("proj/models/x.yaml")));
+        assert!(rt.is_allowed(links.0.join("lab/labels.slp.sleap-tmp-1")));
+        assert!(rt.is_allowed(links.0.join("lab/models/run1/training_config.yaml")));
+        assert!(!rt.is_allowed(links.0.join("elsewhere.txt")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_to_a_home_level_file_never_grants_home() {
         let h = Tree::new("symhome");
         let real = h.file("labels.slp");
         let other = Tree::new("symlinkdir");
         let link = other.dir("proj").join("link.slp");
         std::os::unix::fs::symlink(&real, &link).unwrap();
+        // And a symlinked FOLDER that is home under another name.
+        let homelink = other.0.join("homelink");
+        std::os::unix::fs::symlink(&h.0, &homelink).unwrap();
+
         let app = mock_app();
         let rt = runtime_scope(&app);
-        let (target, dir) = grant_file(&rt, &link, Some(&h.0)).unwrap();
-        assert_eq!(target, h.canon().join("labels.slp"));
-        assert_eq!(dir, None);
+        let g = grant_file(&rt, &link, Some(&h.0)).unwrap();
+        assert_eq!(g.file, h.canon().join("labels.slp"));
+        assert_eq!(g.dirs, vec![other.0.join("proj")], "only the link's own folder");
         assert!(rt.is_allowed(&real));
         assert!(!rt.is_allowed(h.0.join("secret.txt")));
-        assert!(!rt.is_allowed(other.0.join("proj/other.slp")));
+
+        let g = grant_file(&rt, &homelink.join("labels.slp"), Some(&h.0)).unwrap();
+        assert!(g.dirs.is_empty(), "a folder that resolves to home is refused");
+        assert!(!rt.is_allowed(homelink.join("secret.txt")));
+        assert!(!rt.is_allowed(h.canon().join("secret.txt")));
+        assert_eq!(grant_dir(&rt, &homelink, Some(&h.0)), Some(false));
     }
 
     /// On a case-insensitive filesystem (macOS default) a case variant of home
@@ -930,8 +1051,8 @@ mod tests {
         }
         let app = mock_app();
         let rt = runtime_scope(&app);
-        let (_, dir) = grant_file(&rt, &variant.join("labels.slp"), Some(&h.0)).unwrap();
-        assert_eq!(dir, None);
+        let g = grant_file(&rt, &variant.join("labels.slp"), Some(&h.0)).unwrap();
+        assert!(g.dirs.is_empty());
         assert!(!rt.is_allowed(h.0.join("secret.txt")));
         assert!(!rt.is_allowed(h.canon().join("secret.txt")));
     }
@@ -949,7 +1070,6 @@ mod tests {
         assert_eq!(grant_dir(&rt, &h.0, Some(&h.0)), Some(false));
         assert!(rt.is_allowed(h.0.join("direct-child.txt")));
         assert!(!rt.is_allowed(h.0.join("dir/nested.txt")));
-        assert_eq!(grant_dir(&rt, &t.0.join("does-not-exist"), Some(&home())), None);
     }
 
     // --- properties of the capability (hold with or without this module) ----
@@ -960,7 +1080,6 @@ mod tests {
         let rt = runtime_scope(&app);
         let cap = capability_scope(&app);
         let h = home();
-        // Granted directly (these folders may not exist on the test machine).
         for (dir, secret) in [
             (h.join(".ssh"), h.join(".ssh").join("id_ed25519")),
             (h.join(".aws"), h.join(".aws").join("credentials")),
@@ -1026,29 +1145,27 @@ mod tests {
     fn trusted_projects_persist_and_can_be_forgotten() {
         let t = Tree::new("persist");
         let store = t.0.join("store").join(TRUSTED_FILE_NAME);
-        let a = t.canon().join("a.slp");
+        let a = t.file("a.slp");
         let b = t.canon().join("b.slp");
         {
             let tp = TrustedProjects::with_store(Some(store.clone()));
-            tp.record(&a);
-            tp.record(&b);
-            tp.record(&t.canon().join("video.mp4")); // not a project: ignored
-            tp.record(Path::new("relative.slp")); // not absolute: ignored
+            tp.record(&t.canon().join("a.slp"), None);
+            tp.record(&b, None);
+            tp.record(&t.canon().join("video.mp4"), None); // not a project: ignored
+            tp.record(Path::new("relative.slp"), None); // not absolute: ignored
         }
         let tp = TrustedProjects::with_store(Some(store.clone()));
-        assert!(tp.contains(&a.to_string_lossy()));
+        assert!(tp.contains(&t.canon().join("a.slp").to_string_lossy()));
         assert!(tp.contains(&b.to_string_lossy()));
         assert!(!tp.contains(&t.canon().join("video.mp4").to_string_lossy()));
+        // Forgetting by the frontend's (raw) spelling also drops the canonical entry.
         tp.forget(Some(&[a.to_string_lossy().into_owned()]));
-        assert!(!tp.contains(&a.to_string_lossy()));
+        assert!(!tp.contains(&t.canon().join("a.slp").to_string_lossy()));
         assert!(tp.contains(&b.to_string_lossy()));
         tp.forget(None);
         assert!(!tp.contains(&b.to_string_lossy()));
     }
 
-    /// Review finding: concurrent records (several windows) must not lose each
-    /// other's entries or leave temp files behind; a garbled record is moved
-    /// aside rather than silently overwritten.
     #[test]
     fn concurrent_records_are_all_kept_and_garbage_is_moved_aside() {
         let t = Tree::new("race");
@@ -1061,7 +1178,7 @@ mod tests {
                 let root = root.clone();
                 std::thread::spawn(move || {
                     for i in 0..10 {
-                        tp.record(&root.join(format!("w{w}-{i}.slp")));
+                        tp.record(&root.join(format!("w{w}-{i}.slp")), None);
                     }
                 })
             })
@@ -1074,27 +1191,47 @@ mod tests {
                 assert!(tp.contains(&root.join(format!("w{w}-{i}.slp")).to_string_lossy()));
             }
         }
-        let leftovers: Vec<_> = std::fs::read_dir(&t.0)
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
-            .collect();
-        assert!(leftovers.is_empty(), "temp files left behind");
+        let names = || -> Vec<String> {
+            std::fs::read_dir(&t.0)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        };
+        assert!(!names().iter().any(|n| n.ends_with(".tmp")), "temp files left behind");
 
+        // Garbled JSON and non-UTF-8 bytes are both moved aside (each to its own
+        // file, never overwriting an earlier one), then the record starts over.
         std::fs::write(&store, b"{garbled").unwrap();
-        tp.record(&root.join("after.slp"));
-        assert!(tp.contains(&root.join("after.slp").to_string_lossy()));
-        assert_eq!(
-            std::fs::read_to_string(store.with_extension("json.corrupt")).unwrap(),
-            "{garbled"
-        );
+        tp.record(&root.join("after1.slp"), None);
+        std::fs::write(&store, [0xff_u8, 0xfe, 0x00]).unwrap();
+        tp.record(&root.join("after2.slp"), None);
+        assert!(tp.contains(&root.join("after2.slp").to_string_lossy()));
+        let corrupt: Vec<String> = names()
+            .into_iter()
+            .filter(|n| n.starts_with(&format!("{TRUSTED_FILE_NAME}.corrupt-")))
+            .collect();
+        assert_eq!(corrupt.len(), 2, "{corrupt:?}");
+        let contents: Vec<Vec<u8>> = corrupt.iter().map(|n| std::fs::read(t.0.join(n)).unwrap()).collect();
+        assert!(contents.contains(&b"{garbled".to_vec()));
+        assert!(contents.contains(&vec![0xff_u8, 0xfe, 0x00]));
     }
 
     // --- app-level flows -----------------------------------------------------
 
-    /// An untrusted (JS-supplied) path is refused; a path recorded by a trusted
-    /// open is re-granted with its folder after a "restart"; `.`/`..` spellings
-    /// are refused outright; a recorded file that disappeared is forgotten.
+    fn app_with_store(store: &Path) -> tauri::App<tauri::test::MockRuntime> {
+        let app = mock_app();
+        app.manage(TrustedProjects::with_store(Some(store.to_path_buf())));
+        app
+    }
+
+    fn s(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    /// An untrusted (JS-supplied) path is refused; a recorded one is re-granted
+    /// with its folder after a "restart"; `.`/`..` spellings are refused; a
+    /// recorded file that is unreachable is refused but NOT forgotten.
     #[test]
     fn regrant_only_honours_clean_spellings_of_recorded_projects() {
         let t = Tree::new("regrant");
@@ -1104,19 +1241,15 @@ mod tests {
         t.dir("proj/sub");
 
         {
-            let app = mock_app();
-            app.manage(TrustedProjects::with_store(Some(store.clone())));
+            let app = app_with_store(&store);
             grant_user_opened_path(app.handle(), &trusted_file);
             assert!(app.fs_scope().is_allowed(&trusted_file));
             assert!(app.fs_scope().is_allowed(t.0.join("proj/models/x.yaml")));
         }
 
-        let app = mock_app();
-        app.manage(TrustedProjects::with_store(Some(store.clone())));
+        let app = app_with_store(&store);
         let scope = app.fs_scope();
-        assert!(!scope.is_allowed(&untrusted_file));
-
-        let s = |p: &Path| p.to_string_lossy().into_owned();
+        let before = scope.allowed_patterns();
         assert!(!regrant_trusted_project_blocking(app.handle(), &s(&untrusted_file)));
         for bad in [
             s(&t.0.join("proj/sub/../labels.slp")),
@@ -1126,61 +1259,97 @@ mod tests {
         ] {
             assert!(!regrant_trusted_project_blocking(app.handle(), &bad), "{bad}");
         }
-        assert!(!scope.is_allowed(&untrusted_file), "refusals grant nothing");
+        assert_eq!(scope.allowed_patterns(), before, "refusals grant nothing");
 
         assert!(regrant_trusted_project_blocking(app.handle(), &s(&trusted_file)));
         assert!(scope.is_allowed(&trusted_file));
         assert!(scope.is_allowed(&untrusted_file), "folder grant covers siblings");
 
-        // The recorded file disappears: refused and dropped from the record.
+        // Review 2, finding 5: the drive goes away — refused, but still trusted,
+        // so it re-grants once the file is back.
+        let bytes = std::fs::read(&trusted_file).unwrap();
         std::fs::remove_file(&trusted_file).unwrap();
         assert!(!regrant_trusted_project_blocking(app.handle(), &s(&trusted_file)));
-        assert!(!app
-            .state::<TrustedProjects>()
-            .contains(&t.canon().join("proj/labels.slp").to_string_lossy()));
+        assert!(app.state::<TrustedProjects>().contains(&s(&t.canon().join("proj/labels.slp"))));
+        std::fs::write(&trusted_file, bytes).unwrap();
+        let app2 = app_with_store(&store);
+        assert!(regrant_trusted_project_blocking(app2.handle(), &s(&trusted_file)));
     }
 
+    /// Review 2, finding 1: the decision is made from ONE resolution before
+    /// anything is granted. A recorded link spelling that now resolves to an
+    /// unrecorded project is refused with the scope left exactly as it was.
     #[cfg(unix)]
     #[test]
-    fn regrant_through_a_symlink_grants_the_real_folder_not_the_links() {
+    fn regrant_is_decided_before_granting_and_a_retargeted_link_grants_nothing() {
+        let t = Tree::new("retarget");
+        let store = t.0.join("store").join(TRUSTED_FILE_NAME);
+        let a = t.file("a/labels.slp");
+        let b = t.file("b/labels.slp");
+        let link = t.dir("links").join("labels.slp");
+        std::os::unix::fs::symlink(&a, &link).unwrap();
+        {
+            let app = app_with_store(&store);
+            grant_user_opened_path(app.handle(), &link); // records a + the link spelling
+        }
+        std::fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&b, &link).unwrap();
+
+        let app = app_with_store(&store);
+        let scope = app.fs_scope();
+        let before = scope.allowed_patterns();
+        assert!(!regrant_trusted_project_blocking(app.handle(), &s(&link)));
+        assert_eq!(scope.allowed_patterns(), before, "scope unchanged on refusal");
+        assert!(!scope.is_allowed(t.canon().join("b/models/x.yaml")));
+    }
+
+    /// Review 2, finding 3: the link spelling is recorded at a trusted open, so
+    /// Recent Projects (which keeps that spelling) re-grants the link's folder
+    /// too; an unrecorded spelling of the same file gets only the real folder.
+    #[cfg(unix)]
+    #[test]
+    fn regrant_through_a_recorded_symlink_grants_both_folders() {
         let t = Tree::new("regrantlink");
         let store = t.0.join("store").join(TRUSTED_FILE_NAME);
         let real = t.file("real/labels.slp");
         let link = t.dir("links").join("labels.slp");
+        let other_link = t.dir("other").join("labels.slp");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let app = mock_app();
-        app.manage(TrustedProjects::with_store(Some(store)));
-        grant_user_opened_path(app.handle(), &real);
+        std::os::unix::fs::symlink(&real, &other_link).unwrap();
+        {
+            let app = app_with_store(&store);
+            grant_user_opened_path(app.handle(), &link);
+        }
+        let app = app_with_store(&store);
+        assert!(regrant_trusted_project_blocking(app.handle(), &s(&link)));
+        assert!(app.fs_scope().is_allowed(t.canon().join("real/models/x.yaml")));
+        assert!(app.fs_scope().is_allowed(t.0.join("links/labels.slp.sleap-tmp-1")));
 
-        let app2 = mock_app();
-        app2.manage(TrustedProjects::with_store(Some(t.0.join("store").join(TRUSTED_FILE_NAME))));
-        assert!(regrant_trusted_project_blocking(app2.handle(), &link.to_string_lossy()));
-        // The real folder is granted (by its canonical spelling; the link's
-        // folder resolves elsewhere so its spelling isn't added).
-        assert!(app2.fs_scope().is_allowed(t.canon().join("real/models/x.yaml")));
-        assert!(!app2.fs_scope().is_allowed(t.0.join("links/other.txt")));
+        let app = app_with_store(&store);
+        assert!(regrant_trusted_project_blocking(app.handle(), &s(&other_link)));
+        assert!(app.fs_scope().is_allowed(t.canon().join("real/models/x.yaml")));
+        assert!(!app.fs_scope().is_allowed(t.0.join("other/elsewhere.txt")));
     }
 
     #[test]
     fn a_dropped_or_picked_directory_gets_a_folder_grant_not_a_file_grant() {
         let t = Tree::new("dropdir");
         let dir = t.dir("images/sub");
-        let app = mock_app();
-        app.manage(TrustedProjects::with_store(Some(t.0.join(TRUSTED_FILE_NAME))));
+        let app = app_with_store(&t.0.join(TRUSTED_FILE_NAME));
         grant_dropped_paths(app.handle(), &[t.0.join("images")]);
         assert!(app.fs_scope().is_allowed(dir.join("frame0.png")));
-        assert!(!app.state::<TrustedProjects>().contains(&t.canon().join("images").to_string_lossy()));
+        assert!(!app.state::<TrustedProjects>().contains(&s(&t.canon().join("images"))));
     }
 
-    /// Review finding (blocker): drops on a `WebviewWindow` arrive as a WINDOW
-    /// event. The hook must grant on `WindowEvent::DragDrop(Drop)` (and only on
-    /// Drop), and lib.rs must call it from `on_window_event`.
+    /// Review 1 (blocker): drops on a `WebviewWindow` arrive as a WINDOW event.
+    /// The hook must grant on `WindowEvent::DragDrop(Drop)` (and only on Drop).
+    /// This calls the hook directly; that the runtime delivers drops as window
+    /// events is established by reading tauri-runtime-wry, not by this test.
     #[test]
     fn window_drag_drop_event_grants_the_dropped_project() {
         let t = Tree::new("windowdrop");
         let file = t.file("proj/labels.slp");
-        let app = mock_app();
-        app.manage(TrustedProjects::with_store(Some(t.0.join(TRUSTED_FILE_NAME))));
+        let app = app_with_store(&t.0.join(TRUSTED_FILE_NAME));
         let ww = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
             .build()
             .unwrap();
@@ -1200,9 +1369,11 @@ mod tests {
         grant_on_window_drop(&window, &drop);
         assert!(app.fs_scope().is_allowed(&file));
         assert!(app.fs_scope().is_allowed(t.0.join("proj/labels.slp.sleap-tmp-1")));
-        assert!(app.state::<TrustedProjects>().contains(&t.canon().join("proj/labels.slp").to_string_lossy()));
+        assert!(app.state::<TrustedProjects>().contains(&s(&t.canon().join("proj/labels.slp"))));
     }
 
+    /// A TEXT check of lib.rs (not a runtime test): `on_window_event` must keep
+    /// calling the drop hook.
     #[test]
     fn lib_rs_wires_the_drop_grant_into_on_window_event() {
         let lib_rs = include_str!("lib.rs");

@@ -297,11 +297,39 @@ describe("openRecentProject", () => {
     mockRegrantResult = true;
   });
 
-  it("does not regrant a missing file", async () => {
+  it("does not regrant a missing file, and keeps it trusted (drive may be unplugged)", async () => {
     openSequence.length = 0;
+    forgotten.length = 0;
+    useAppStore.getState().addRecentProject("/data/lab/gone/labels.slp");
     mockExistsResult = false;
     expect(await openRecentProject("/data/lab/gone/labels.slp")).toBe(false);
     expect(openSequence).toEqual([]);
+    // Removed from the menu automatically, but NOT forgotten in the Rust record.
+    expect(useAppStore.getState().recentProjects).toEqual([]);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([]);
+  });
+
+  it("the not-found-after-open path also keeps trust; the explicit Remove toast action forgets", async () => {
+    forgotten.length = 0;
+    useAppStore.getState().addRecentProject("/data/lab/vanish/labels.slp");
+    mockExistsResult = true;
+    mockOpenError = new Error("No such file or directory (os error 2)");
+    expect(await openRecentProject("/data/lab/vanish/labels.slp")).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([]);
+
+    useAppStore.getState().addRecentProject("/data/lab/locked/labels.slp");
+    mockOpenError = new Error("Permission denied");
+    expect(await openRecentProject("/data/lab/locked/labels.slp")).toBe(false);
+    const call = toastError.mock.calls.at(-1) as [string, { action?: { onClick: () => void } }];
+    call[1].action?.onClick();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([["/data/lab/locked/labels.slp"]]);
+    mockOpenError = null;
   });
 
   it("uses an injected regrant dep", async () => {

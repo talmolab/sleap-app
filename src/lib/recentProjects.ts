@@ -201,11 +201,14 @@ export async function openRecentProject(
   const folder = formatRecentProjectFolder(trimmed);
   const locationLabel = folder || trimmed;
 
+  // Automatic removal (file not found): drop it from the menu but keep the
+  // desktop's trusted-project record, since the file may only be on a drive or
+  // share that is disconnected right now. Only an explicit Remove/Clear forgets.
   const remove =
     deps?.removeRecent ??
     (async (target: string) => {
       const { useAppStore } = await import("@/stores/appStore");
-      useAppStore.getState().removeRecentProject(target);
+      useAppStore.getState().removeRecentProject(target, { forgetTrust: false });
     });
 
   let platformIsTauri = true;
