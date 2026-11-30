@@ -314,3 +314,32 @@ describe("localGpuBlockReason (local training/inference vs. remote jobs)", () =>
     expect(reason).toMatch(/local inference can't start/);
   });
 });
+
+describe("stop while sharing is still starting", () => {
+  it("reaches the backend even though start() is still in flight (busy)", async () => {
+    const fake = makeFakeBackend(makeStatus());
+    let finishStart!: () => void;
+    const startGate = new Promise<void>((r) => (finishStart = r));
+    const stops: string[] = [];
+    setManagedWorkerBackend({
+      ...fake.backend,
+      async start() {
+        await startGate;
+        throw new Error("Sharing was stopped before the worker finished starting.");
+      },
+      async stop(opts) {
+        stops.push(opts?.cancelJobs ? "cancel" : "keep-jobs");
+        finishStart();
+        return makeStatus({ state: "stopped" });
+      },
+    });
+    const store = useManagedWorkerStore.getState();
+    const starting = store.start();
+    expect(useManagedWorkerStore.getState().busy).toBe(true);
+    expect(await useManagedWorkerStore.getState().stop()).toBe(true);
+    expect(stops).toEqual(["keep-jobs"]);
+    expect(await starting).toBe(false);
+    // The user's own stop isn't shown as a start error.
+    expect(useManagedWorkerStore.getState().error).toBeNull();
+  });
+});

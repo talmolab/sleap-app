@@ -111,7 +111,7 @@ export async function decideBeforeStoppingWorker(
 
 /**
  * Stop sharing on the user's behalf (toggle, Stop button, tray Stop Serving).
- * Returns false when the user chose to keep sharing.
+ * Returns false when the user chose to keep sharing or the stop failed.
  */
 export async function requestStopServing(
   context: "stop" | "restart" = "stop",
@@ -120,7 +120,7 @@ export async function requestStopServing(
   const plan = await decideBeforeStoppingWorker(context, prompt);
   if (!plan.proceed) return false;
   if (plan.active) {
-    await useManagedWorkerStore.getState().stop({ cancelJobs: plan.cancelJobs });
+    return useManagedWorkerStore.getState().stop({ cancelJobs: plan.cancelJobs });
   }
   return true;
 }
@@ -140,7 +140,7 @@ export async function stopServingBeforeAppRestart(prompt?: WorkerStopPrompt): Pr
   const plan = await decideBeforeStoppingWorker("update", prompt);
   if (!plan.proceed) return false;
   if (plan.active) {
-    await useManagedWorkerStore.getState().stop({ cancelJobs: plan.cancelJobs });
+    return useManagedWorkerStore.getState().stop({ cancelJobs: plan.cancelJobs });
   }
   return true;
 }

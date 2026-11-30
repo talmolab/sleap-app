@@ -436,6 +436,9 @@ pub struct ManagedWorkerInner {
     gpu_lock_held: Option<PathBuf>,
     local_gpu_jobs: Vec<LocalGpuJob>,
     next_gpu_job_id: u64,
+    /// Worker pid of a stop in flight, so a status probe meanwhile doesn't
+    /// report our own dying worker as a left-over one.
+    stopping_pid: Option<u32>,
 }
 
 impl Default for ManagedWorkerInner {
@@ -467,6 +470,7 @@ impl Default for ManagedWorkerInner {
             gpu_lock_held: None,
             local_gpu_jobs: Vec::new(),
             next_gpu_job_id: 1,
+            stopping_pid: None,
         }
     }
 }
@@ -529,31 +533,48 @@ impl ManagedWorkerInner {
     /// where the lock goes". Keeps holding the last path after the worker stops
     /// while a local job still runs, so a worker restarted on the same data dir
     /// still sees it. Runs under the state lock: tiny local-file writes only.
-    fn sync_gpu_lock(&mut self, app_pid: u32) {
+    ///
+    /// Returns an error when a lock is wanted but neither ours nor another live
+    /// process's lock is in place, i.e. the worker would NOT hold its remote
+    /// jobs back; callers starting a local job fail closed on it.
+    fn sync_gpu_lock(&mut self, app_pid: u32) -> Result<(), String> {
         let desired = match self.local_gpu_jobs.last() {
             Some(_) => self.gpu_lock_path.clone().or_else(|| self.gpu_lock_held.clone()),
             None => None,
         };
         if self.gpu_lock_held == desired {
-            return;
+            return Ok(());
         }
         if let Some(old) = self.gpu_lock_held.take() {
-            remove_gpu_lock_if_ours(&old, app_pid);
+            if !remove_gpu_lock_if_ours(&old, app_pid) && desired.is_none() {
+                // Keep tracking it so the next sync retries the removal.
+                self.gpu_lock_held = Some(old);
+                return Ok(());
+            }
         }
         if let (Some(path), Some(job)) = (desired, self.local_gpu_jobs.last()) {
             match write_gpu_lock(&path, app_pid, &job.kind, job.started_at) {
                 Ok(true) => self.gpu_lock_held = Some(path),
                 Ok(false) => {
+                    // Another live process already holds the GPU: the worker
+                    // keeps its jobs queued either way.
                     log::info!(
                         "[managed-worker] GPU lock {} is held by another live process; leaving it",
                         path.display()
                     );
                 }
-                Err(e) => log::warn!(
-                    "[managed-worker] couldn't write GPU lock {}: {e}",
-                    path.display()
-                ),
+                Err(e) => {
+                    return Err(format!("couldn't write the GPU lock {}: {e}", path.display()));
+                }
             }
+        }
+        Ok(())
+    }
+
+    /// `sync_gpu_lock` where a failure can only be logged.
+    fn sync_gpu_lock_logged(&mut self, app_pid: u32) {
+        if let Err(e) = self.sync_gpu_lock(app_pid) {
+            log::warn!("[managed-worker] {e}");
         }
     }
 }
@@ -710,7 +731,9 @@ pub fn validate_shared_folders(
             }
             for sub in BLOCKED_HOME_SUBDIRS {
                 let blocked = home.join(sub);
-                if is_within(&canon, &blocked) {
+                // Inside a sensitive dir, or containing one (`~/.config`
+                // contains `~/.config/gcloud`).
+                if is_within(&canon, &blocked) || is_within(&blocked, &canon) {
                     return Err(format!(
                         "Refusing to share sensitive directory ({}).",
                         canon.display()
@@ -1000,23 +1023,55 @@ pub fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether `pid` names a live process. Unix asks the kernel; on Windows this is
-/// not implemented and reports `false` (single-instance there means any other
-/// app pid in a lock file is from a previous, dead instance).
+/// Whether `pid` names a live process: `kill(pid, 0)` on Unix (EPERM = alive),
+/// `OpenProcess` + `GetExitCodeProcess` on Windows (access denied = alive), the
+/// same rule the worker applies to the lock. A reused pid is an accepted risk.
 pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
     #[cfg(unix)]
     {
-        if pid == 0 || pid > i32::MAX as u32 {
+        if pid > i32::MAX as u32 {
             return false;
         }
         // SAFETY: signal 0 performs only the existence/permission check.
         let rc = unsafe { libc::kill(pid as i32, 0) };
         rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = pid;
-        false
+        win_pid::alive(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        true
+    }
+}
+
+#[cfg(windows)]
+mod win_pid {
+    use std::ffi::c_void;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    pub fn alive(pid: u32) -> bool {
+        // SAFETY: plain Win32 calls; the handle is closed before returning.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code);
+            CloseHandle(h);
+            ok == 0 || code == STILL_ACTIVE
+        }
     }
 }
 
@@ -1059,10 +1114,17 @@ pub fn write_gpu_lock(path: &Path, pid: u32, kind: &str, started_at: u64) -> Res
 }
 
 /// Remove the lock only if it is still ours (never another process's lock).
-pub fn remove_gpu_lock_if_ours(path: &Path, pid: u32) {
+/// Returns false if our lock is still there (the removal failed).
+pub fn remove_gpu_lock_if_ours(path: &Path, pid: u32) -> bool {
     if read_gpu_lock(path).is_some_and(|l| l.pid == pid) {
-        let _ = std::fs::remove_file(path);
+        if let Err(e) = std::fs::remove_file(path) {
+            if path.exists() {
+                log::warn!("[managed-worker] couldn't remove GPU lock {}: {e}", path.display());
+                return false;
+            }
+        }
     }
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -1231,11 +1293,14 @@ fn terminate_managed_child(
 
     if cancel_jobs {
         match (env.bin.as_ref(), known_dir()) {
-            (Some(bin), Some(dir)) => {
-                if let Err(e) = run_targeted_stop(bin, &dir, true) {
-                    problem = Some(format!("Couldn't cancel the worker's jobs: {e}"));
+            (Some(bin), Some(dir)) => match run_targeted_stop(bin, &dir, true) {
+                // The worker is now cancelling its jobs and stopping; give it
+                // the grace period before any signal could cut that short.
+                Ok(()) => {
+                    wait_for_exit(&mut managed.child, env.stop_grace);
                 }
-            }
+                Err(e) => problem = Some(format!("Couldn't cancel the worker's jobs: {e}")),
+            },
             _ => {
                 problem = Some(
                     "Couldn't find this worker's data folder, so its running jobs were not \
@@ -1318,6 +1383,11 @@ fn unique_ready_file_path(env: &WorkerEnv, generation: u64) -> PathBuf {
 /// If our tracked child has exited, record it. Returns `true` when that was
 /// unexpected (it was `starting`/`running`).
 fn reap_if_exited(inner: &mut ManagedWorkerInner, app_pid: u32) -> bool {
+    if inner.state == STATE_STARTING {
+        // The start loop watches the child while starting and reports the
+        // exit with the worker's last output; reaping here would hide it.
+        return false;
+    }
     let exited = match inner.child.as_mut() {
         Some(mc) => match mc.child.try_wait() {
             Ok(Some(status)) => Some(status.code()),
@@ -1330,7 +1400,7 @@ fn reap_if_exited(inner: &mut ManagedWorkerInner, app_pid: u32) -> bool {
     inner.child = None;
     let was_active = inner.is_active();
     inner.clear_runtime_fields();
-    inner.sync_gpu_lock(app_pid);
+    inner.sync_gpu_lock_logged(app_pid);
     if was_active {
         inner.state = STATE_ERROR.to_string();
         let tail = inner.logs.lock().map(|r| r.tail(3)).unwrap_or_default();
@@ -1362,7 +1432,13 @@ fn apply_cli_status(g: &mut ManagedWorkerInner, cli: Result<CliStatusOutput, Str
         Ok(cli) => {
             g.managed_api = cli.managed_api;
             g.status_error = None;
-            let parts = partition_cli_workers(cli.workers, g.pid);
+            let stopping = g.stopping_pid;
+            let workers = cli
+                .workers
+                .into_iter()
+                .filter(|w| stopping.is_none() || Some(w.pid) != stopping)
+                .collect();
+            let parts = partition_cli_workers(workers, g.pid);
             g.external_workers = parts.external;
             g.orphaned_workers = parts.orphaned;
             if let Some(entry) = parts.ours {
@@ -1619,7 +1695,7 @@ pub fn start_blocking(
             if g.gpu_lock_path.is_none() {
                 log::warn!("[managed-worker] ready file has no absolute gpu_lock_path");
             }
-            g.sync_gpu_lock(env.app_pid);
+            g.sync_gpu_lock_logged(env.app_pid);
             break payload;
         }
         if Instant::now() >= deadline {
@@ -1674,20 +1750,21 @@ pub fn stop_blocking(
     cancel_jobs: bool,
     notify: Notify,
 ) -> ManagedWorkerStatus {
+    if wait_while_stopping(worker, env) {
+        // Another stop owned the child and has finished terminating it.
+        return worker.snapshot(env);
+    }
     let (my_gen, child, data_dir, worker_pid) = {
         let mut g = worker.lock();
-        if g.state == STATE_STOPPING {
-            // Another stop owns the child and is already terminating it.
-            return g.snapshot(env);
-        }
         g.generation = g.generation.wrapping_add(1);
         let child = g.child.take();
         let data_dir = g.data_dir.clone();
         let worker_pid = g.pid;
+        g.stopping_pid = if child.is_some() { worker_pid } else { None };
         g.state = if child.is_some() { STATE_STOPPING } else { STATE_STOPPED }.to_string();
         g.error = None;
         g.clear_runtime_fields();
-        g.sync_gpu_lock(env.app_pid);
+        g.sync_gpu_lock_logged(env.app_pid);
         (g.generation, child, data_dir, worker_pid)
     };
     notify(&worker.snapshot(env));
@@ -1698,6 +1775,7 @@ pub fn stop_blocking(
 
     let status = {
         let mut g = worker.lock();
+        g.stopping_pid = None;
         if g.generation == my_gen {
             g.state = STATE_STOPPED.to_string();
             g.error = problem;
@@ -1708,10 +1786,25 @@ pub fn stop_blocking(
     status
 }
 
+/// If a stop is already terminating the worker, wait for it (bounded by how
+/// long a stop can take) instead of racing it. True if one was in flight.
+fn wait_while_stopping(worker: &ManagedWorker, env: &WorkerEnv) -> bool {
+    let deadline = Instant::now() + CLI_STOP_TIMEOUT + env.stop_grace * 2;
+    let mut waited = false;
+    while worker.lock().state == STATE_STOPPING && Instant::now() < deadline {
+        waited = true;
+        std::thread::sleep(STOP_POLL_INTERVAL);
+    }
+    waited
+}
+
 /// Exit-path teardown (`RunEvent::Exit`, logout, update relaunch): there is no
 /// one to ask, so take the safe choice — stop serving, leave running jobs
 /// detached. Works in every phase, including `starting`.
 pub fn teardown_blocking(worker: &ManagedWorker, env: &WorkerEnv) {
+    // A stop already in flight owns the child: let it finish (bounded), so
+    // the exit doesn't cut its terminate short. `--parent-pid` is the backstop.
+    wait_while_stopping(worker, env);
     let (child, data_dir, worker_pid) = {
         let mut g = worker.lock();
         g.generation = g.generation.wrapping_add(1);
@@ -1722,7 +1815,7 @@ pub fn teardown_blocking(worker: &ManagedWorker, env: &WorkerEnv) {
         g.clear_runtime_fields();
         // Local jobs are killed by the exit path too; drop our GPU lock.
         g.local_gpu_jobs.clear();
-        g.sync_gpu_lock(env.app_pid);
+        g.sync_gpu_lock_logged(env.app_pid);
         (child, data_dir, worker_pid)
     };
     if let Some(mc) = child {
@@ -1827,7 +1920,7 @@ impl Drop for LocalGpuJobGuard {
     fn drop(&mut self) {
         let mut g = self.worker.lock();
         g.local_gpu_jobs.retain(|j| j.id != self.id);
-        g.sync_gpu_lock(self.app_pid);
+        g.sync_gpu_lock_logged(self.app_pid);
     }
 }
 
@@ -1853,12 +1946,20 @@ pub fn begin_local_gpu_job(
             kind: kind.to_string(),
             started_at: unix_now(),
         });
-        g.sync_gpu_lock(env.app_pid);
+        let locked = g.sync_gpu_lock(env.app_pid);
         let guard = LocalGpuJobGuard {
             worker: worker.clone(),
             app_pid: env.app_pid,
             id,
         };
+        if let Err(e) = locked {
+            drop(g);
+            drop(guard);
+            return Err(format!(
+                "Local {kind} didn't start: SLEAP {e}, so this computer's sharing worker could \
+                 start a remote job at the same time. Stop sharing this computer to run it anyway."
+            ));
+        }
         (guard, g.pid, g.state == STATE_RUNNING)
     };
     if !running {
@@ -1980,6 +2081,25 @@ pub async fn begin_local_gpu_job_async<R: Runtime>(
     let status = worker_state(app).snapshot(&WorkerEnv::detect());
     emit_status(app, &status);
     Ok(guard)
+}
+
+/// GPU holds taken by the frontend around a whole multi-step local job (a
+/// top-down training runs one `sleap-nn` per model, then inference; without a
+/// hold spanning them, the lock would drop between steps and the worker could
+/// start a remote job in the gap). Keyed by id, tagged with the window that
+/// took it so a reload or close releases it.
+#[derive(Default)]
+pub struct GpuHolds(Mutex<(u64, std::collections::HashMap<u64, (String, LocalGpuJobGuard)>)>);
+
+/// Release every hold a window took (it closed or reloaded).
+pub fn release_gpu_holds_for<R: Runtime>(app: &AppHandle<R>, label: &str) {
+    let Some(holds) = app.try_state::<GpuHolds>() else { return };
+    let dropped: Vec<LocalGpuJobGuard> = {
+        let mut g = holds.0.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = g.1.iter().filter(|(_, (l, _))| l == label).map(|(id, _)| *id).collect();
+        ids.into_iter().filter_map(|id| g.1.remove(&id)).map(|(_, guard)| guard).collect()
+    };
+    drop(dropped); // guards take the worker lock in Drop: outside the holds lock
 }
 
 // ---------------------------------------------------------------------------
@@ -2117,6 +2237,39 @@ pub async fn managed_worker_stop_external<R: Runtime>(
     worker.lock().error = None;
     let status = managed_worker_status(app.clone()).await?;
     Ok(emit_status(&app, &status))
+}
+
+/// Take a GPU hold for a local job (`kind` = "training" | "inference"): the
+/// same check and lock as `run_python_command`, held until
+/// `managed_worker_gpu_hold_end` (or the window closes / reloads).
+#[tauri::command]
+pub async fn managed_worker_gpu_hold_begin<R: Runtime>(
+    app: AppHandle<R>,
+    window: tauri::Window<R>,
+    kind: String,
+) -> Result<u64, String> {
+    let kind = classify_gpu_job(Some(&kind), "", &[])?
+        .ok_or_else(|| "GPU hold needs a kind".to_string())?;
+    let guard = begin_local_gpu_job_async(&app, kind).await?;
+    let holds = app.state::<GpuHolds>();
+    let mut g = holds.0.lock().unwrap_or_else(|e| e.into_inner());
+    g.0 += 1;
+    let id = g.0;
+    g.1.insert(id, (window.label().to_string(), guard));
+    Ok(id)
+}
+
+#[tauri::command]
+pub async fn managed_worker_gpu_hold_end<R: Runtime>(app: AppHandle<R>, id: u64) -> Result<(), String> {
+    let guard = {
+        let holds = app.state::<GpuHolds>();
+        let mut g = holds.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.1.remove(&id)
+    };
+    drop(guard);
+    let status = worker_state(&app).snapshot(&WorkerEnv::detect());
+    emit_status(&app, &status);
+    Ok(())
 }
 
 #[tauri::command]

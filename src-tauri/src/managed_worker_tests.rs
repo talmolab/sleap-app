@@ -92,9 +92,10 @@ fn validate_shared_folders_rejects_root_home_ancestors_sensitive_and_missing() {
     let ssh = home.join(".ssh");
     let ssh_sub = ssh.join("keys");
     let connect_dir = home.join(".sleap-connect");
+    let gcloud = home.join(".config").join("gcloud");
     let ok = home.join("Data");
     let file = base.join("not_a_dir.txt");
-    for d in [&ssh_sub, &connect_dir, &ok] {
+    for d in [&ssh_sub, &connect_dir, &ok, &gcloud] {
         std::fs::create_dir_all(d).unwrap();
     }
     std::fs::write(&file, b"hi").unwrap();
@@ -119,6 +120,9 @@ fn validate_shared_folders_rejects_root_home_ancestors_sensitive_and_missing() {
     assert!(validate_shared_folders(&[s(&ssh)], Some(&home)).is_err());
     assert!(validate_shared_folders(&[s(&ssh_sub)], Some(&home)).is_err());
     assert!(validate_shared_folders(&[s(&connect_dir)], Some(&home)).is_err());
+    // ...and anything that CONTAINS one: ~/.config exposes ~/.config/gcloud.
+    assert!(validate_shared_folders(&[s(&home.join(".config"))], Some(&home)).is_err());
+    assert!(validate_shared_folders(&[s(&gcloud)], Some(&home)).is_err());
     // Non-directory, non-existent, empty.
     assert!(validate_shared_folders(&[s(&file)], Some(&home)).is_err());
     assert!(validate_shared_folders(&[s(&base.join("nope"))], Some(&home)).is_err());
@@ -812,6 +816,65 @@ esac
         assert!(seen.contains(&STATE_RUNNING.to_string()));
         assert!(seen.contains(&STATE_STOPPING.to_string()));
         assert_eq!(seen.last().map(String::as_str), Some(STATE_STOPPED));
+    }
+
+    #[test]
+    fn status_polls_during_startup_dont_hide_why_it_failed() {
+        let fake = FakeWorker::new("pollstart");
+        fake.set("ready_delay", "0.5");
+        fake.set("exit_before_ready", "");
+        let worker = ManagedWorker::default();
+        let env = fake.env();
+        let (w2, env2) = (worker.clone(), env.clone());
+        let starter = std::thread::spawn(move || start_blocking(&w2, &env2, &req(), &quiet));
+        // Poll like the UI does while the worker is starting and dying.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !starter.is_finished() && Instant::now() < deadline {
+            refresh_blocking(&worker, &env);
+            let _ = begin_local_gpu_job(&worker, &env, "training");
+        }
+        let err = starter.join().unwrap().unwrap_err();
+        assert!(err.contains("exit code 7"), "{err}");
+    }
+
+    #[test]
+    fn a_stop_during_a_stop_waits_and_teardown_finds_nothing_left() {
+        let fake = FakeWorker::new("doublestop");
+        let worker = ManagedWorker::default();
+        let env = fake.env();
+        let pid = start_blocking(&worker, &env, &req(), &quiet).unwrap().pid.unwrap();
+        let handles: Vec<_> = (0..2)
+            .map(|i| {
+                let (w, e) = (worker.clone(), env.clone());
+                std::thread::spawn(move || {
+                    if i == 0 {
+                        stop_blocking(&w, &e, false, &quiet).state
+                    } else {
+                        std::thread::sleep(Duration::from_millis(5));
+                        teardown_blocking(&w, &e);
+                        w.lock().state.clone()
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            assert_eq!(h.join().unwrap(), STATE_STOPPED);
+        }
+        assert!(gone(pid));
+    }
+
+    #[test]
+    fn a_gpu_lock_that_cant_be_written_refuses_the_local_job() {
+        let fake = FakeWorker::new("lockfail");
+        let worker = ManagedWorker::default();
+        let env = fake.env();
+        let pid = start_blocking(&worker, &env, &req(), &quiet).unwrap().pid.unwrap();
+        fake.report_ours(pid, 0);
+        worker.lock().gpu_lock_path = Some(fake.dir.join("no-such-dir").join("gpu.lock"));
+        let err = begin_local_gpu_job(&worker, &env, "training").err().unwrap();
+        assert!(err.contains("couldn't write the GPU lock"), "{err}");
+        assert!(worker.lock().local_gpu_jobs.is_empty(), "refused job left registered");
+        stop_blocking(&worker, &env, false, &quiet);
     }
 
     #[test]

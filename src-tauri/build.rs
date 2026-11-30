@@ -120,6 +120,8 @@ fn main() {
                     "managed_worker_revoke_client",
                     "managed_worker_stop_external",
                     "managed_worker_set_close_to_tray",
+                    "managed_worker_gpu_hold_begin",
+                    "managed_worker_gpu_hold_end",
                     "app_quit_clean",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),

@@ -270,6 +270,8 @@ interface ManagedWorkerState {
   // Live runtime state (from Rust supervisor)
   status: ManagedWorkerStatus | null;
   busy: boolean;
+  /** A stop is in flight. */
+  stopping: boolean;
   error: string | null;
   folderWarning: string | null;
   pairCode: PairCodeResult | null;
@@ -280,7 +282,8 @@ interface ManagedWorkerState {
   // Actions
   refresh: () => Promise<ManagedWorkerStatus | null>;
   start: (opts?: { workerName?: string | null }) => Promise<boolean>;
-  stop: (opts?: { cancelJobs?: boolean }) => Promise<void>;
+  /** Resolves true once the worker is stopped. */
+  stop: (opts?: { cancelJobs?: boolean }) => Promise<boolean>;
   setNetworkScope: (scope: ManagedWorkerScope) => void;
   addSharedFolder: (folder: string, homeDir?: string | null) => boolean;
   removeSharedFolder: (folder: string) => void;
@@ -304,6 +307,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
 
       status: null,
       busy: false,
+      stopping: false,
       error: null,
       folderWarning: null,
       pairCode: null,
@@ -355,12 +359,14 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
           return true;
         } catch (e) {
           const msg = errMessage(e);
+          // A stop during startup is the user's choice, not an error.
+          const cancelledByStop = msg.startsWith("Sharing was stopped before");
           // Refresh status so external_workers or error state stay current.
           try {
             const latest = await backend.status();
-            set({ status: latest, error: msg });
+            set({ status: latest, error: cancelledByStop ? null : msg });
           } catch {
-            set({ error: msg });
+            set({ error: cancelledByStop ? null : msg });
           }
           return false;
         } finally {
@@ -368,16 +374,21 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
         }
       },
 
+      // Not gated on `busy`: `start()` holds busy for the whole startup (up to
+      // 20 s) and a stop during "starting" must still reach Rust, which owns
+      // the child from the moment it is spawned and kills it. Concurrent stops
+      // are fine: Rust serializes them. Resolves false if the stop failed.
       stop: async (opts) => {
-        if (get().busy) return;
-        set({ busy: true, error: null });
+        set({ stopping: true, error: null });
         try {
           const status = await backend.stop(opts);
-          set({ status, pairCode: null, error: null });
+          set({ status, pairCode: null, error: status.error ?? null });
+          return !isManagedWorkerActive(status) && status.state !== "stopping";
         } catch (e) {
           set({ error: errMessage(e) });
+          return false;
         } finally {
-          set({ busy: false });
+          set({ stopping: false });
         }
       },
 

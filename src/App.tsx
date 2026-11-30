@@ -98,8 +98,11 @@ export default function App() {
     let active = true;
     let unlistenTray: (() => void) | undefined;
     (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      const fn = await listen<string>("managed-worker-tray-action", async (event) => {
+      // Listen on THIS window only: Rust emit_to()s tray actions to the one
+      // window it brought forward, but a global listen() (target Any) would
+      // receive them in every window and prompt / quit once per window.
+      const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+      const fn = await getCurrentWebviewWindow().listen<string>("managed-worker-tray-action", async (event) => {
         // Tray Stop Serving / Stop Serving & Quit: Rust has already brought the
         // window forward; the stop goes through the one path that asks first
         // when a remote job is running.

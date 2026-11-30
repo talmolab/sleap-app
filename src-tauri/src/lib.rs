@@ -842,6 +842,8 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             managed_worker::managed_worker_revoke_client,
             managed_worker::managed_worker_stop_external,
             managed_worker::managed_worker_set_close_to_tray,
+            managed_worker::managed_worker_gpu_hold_begin,
+            managed_worker::managed_worker_gpu_hold_end,
             app_quit_clean,
         ])
         .build()
@@ -1143,6 +1145,7 @@ pub fn run() {
     .manage(iroh_client::IrohClients::default())
     .manage(iroh_client::IrohPairInvites::default())
     .manage(managed_worker::ManagedWorker::default())
+    .manage(managed_worker::GpuHolds::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
     // crashed) drop its claim so a later open can't be mis-routed to a dead
     // window. The frontend keeps the map otherwise (window_set_file).
@@ -1152,6 +1155,8 @@ pub fn run() {
     .on_page_load(|webview, payload| {
       if payload.event() == tauri::webview::PageLoadEvent::Started {
         use tauri::Manager;
+        // A reload abandons the page's GPU holds (its finally{} never runs).
+        managed_worker::release_gpu_holds_for(webview.app_handle(), webview.label());
         close_iroh_connections(
           webview.state::<iroh_client::IrohClients>().inner(),
           webview.state::<iroh_client::IrohPairInvites>().inner(),
@@ -1191,6 +1196,7 @@ pub fn run() {
           }
         }
         tauri::WindowEvent::Destroyed => {
+          managed_worker::release_gpu_holds_for(window.app_handle(), window.label());
           window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());
           close_iroh_connections(
             window.state::<iroh_client::IrohClients>().inner(),

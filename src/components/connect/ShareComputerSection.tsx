@@ -279,7 +279,9 @@ export function ShareComputerSection({
           <Checkbox
             checked={isActive}
             disabled={
-              busy ||
+              // While starting, `busy` is set but unchecking must still work:
+              // it stops (kills) the starting worker.
+              (busy && !isActive) ||
               isStopping ||
               !installed ||
               (!isActive && (needsUpdate || hasLocalExternal || hasOrphan))

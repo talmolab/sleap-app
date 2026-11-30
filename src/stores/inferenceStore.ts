@@ -932,7 +932,10 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       const labelsCopy = createJobLabelsCopy("inference", (line) =>
         set((s) => ({ log: [...s.log, line] })),
       );
+      // Hold "Share This Computer"'s GPU lock across every per-video run.
+      let gpuHold: import("@/lib/localGpuHold").LocalGpuHold | null = null;
       try {
+        gpuHold = await (await import("@/lib/localGpuHold")).beginLocalGpuHold("inference");
         if (multiSkeleton) {
           await runLocalSkeletonRuns(config, projectPath, labels, set, labelsCopy);
           return;
@@ -1065,6 +1068,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
         });
       } finally {
         await labelsCopy.release();
+        await gpuHold?.release();
       }
     }
   },
