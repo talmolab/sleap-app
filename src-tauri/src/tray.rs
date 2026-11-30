@@ -1,0 +1,323 @@
+//! Native menu-bar / system-tray icon for the Desktop-managed `sleap-connect` worker.
+//!
+//! Design principles:
+//! - Zero menu-bar clutter when idle: the tray icon is created lazily ONLY while
+//!   the managed worker is `starting` or `running`, and removed as soon as it stops.
+//! - Live menu reflects current activity, network scope / relay host, and paired
+//!   device count.
+//! - Provides quick actions: Open SLEAP, Copy Pairing Code, Stop Serving, and
+//!   Stop Serving & Quit.
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+
+use crate::managed_worker::ManagedWorkerStatus;
+
+/// Stable tray icon id so we update or remove the same icon cleanly.
+pub const TRAY_ID: &str = "sleap-managed-worker";
+
+/// Event emitted to the frontend for tray actions handled in the UI (e.g. Copy Pairing Code).
+pub const TRAY_ACTION_EVENT: &str = "managed-worker-tray-action";
+
+pub const MENU_STATUS_ID: &str = "tray.status";
+pub const MENU_OPEN_ID: &str = "tray.open";
+pub const MENU_COPY_PAIR_ID: &str = "tray.copy_pair_code";
+pub const MENU_STOP_ID: &str = "tray.stop_serving";
+pub const MENU_STOP_QUIT_ID: &str = "tray.stop_and_quit";
+
+/// Stored main window URL so `show_or_recreate_main_window` can rebuild `"main"`
+/// with the exact same localhost / app URL if every window was somehow closed.
+#[derive(Clone)]
+pub struct MainWindowUrl(pub tauri::WebviewUrl);
+
+/// True when the tray icon should be visible (only while the managed worker is active).
+pub fn should_show_tray(state: &str) -> bool {
+    matches!(state, "starting" | "running")
+}
+
+/// Format the disabled status header shown at the top of the tray menu.
+pub fn format_tray_status_label(status: &ManagedWorkerStatus) -> String {
+    if status.state == "starting" {
+        return "SLEAP Worker: Starting…".to_string();
+    }
+    if status.state != "running" {
+        return "SLEAP Worker: Stopped".to_string();
+    }
+
+    let activity = if status.running_jobs > 0 {
+        let s = if status.running_jobs == 1 { "" } else { "s" };
+        if status.queued_jobs > 0 {
+            format!("Busy ({} job{}, {} queued)", status.running_jobs, s, status.queued_jobs)
+        } else {
+            format!("Busy ({} job{})", status.running_jobs, s)
+        }
+    } else if status.queued_jobs > 0 {
+        format!("Queued ({})", status.queued_jobs)
+    } else {
+        "Idle".to_string()
+    };
+
+    let scope = match status.network_scope.as_deref() {
+        Some("remote") => match status.relay_host.as_deref().filter(|h| !h.is_empty()) {
+            Some(host) => Some(format!("Remote ({host})")),
+            None => Some("Remote".to_string()),
+        },
+        Some("lan") => Some("LAN".to_string()),
+        Some("local") => Some("Local".to_string()),
+        _ => None,
+    };
+
+    let devices = if !status.paired_devices.is_empty() {
+        let n = status.paired_devices.len();
+        Some(format!("{} device{}", n, if n == 1 { "" } else { "s" }))
+    } else {
+        None
+    };
+
+    let mut parts = vec![activity];
+    if let Some(sc) = scope {
+        parts.push(sc);
+    }
+    if let Some(dev) = devices {
+        parts.push(dev);
+    }
+
+    format!("SLEAP Worker: {}", parts.join(" · "))
+}
+
+/// Build the tray context menu for the current worker status.
+fn build_tray_menu<R: Runtime>(
+    app: &AppHandle<R>,
+    status: &ManagedWorkerStatus,
+) -> tauri::Result<Menu<R>> {
+    let header_label = format_tray_status_label(status);
+    let menu = Menu::new(app)?;
+    let status_item = MenuItem::with_id(app, MENU_STATUS_ID, &header_label, false, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, MENU_OPEN_ID, "Open SLEAP", true, None::<&str>)?;
+    let copy_enabled = status.state == "running";
+    let copy_item = MenuItem::with_id(
+        app,
+        MENU_COPY_PAIR_ID,
+        "Copy Pairing Code",
+        copy_enabled,
+        None::<&str>,
+    )?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let stop_item = MenuItem::with_id(app, MENU_STOP_ID, "Stop Serving", true, None::<&str>)?;
+    let stop_quit_item =
+        MenuItem::with_id(app, MENU_STOP_QUIT_ID, "Stop Serving & Quit", true, None::<&str>)?;
+
+    menu.append(&status_item)?;
+    menu.append(&open_item)?;
+    menu.append(&copy_item)?;
+    menu.append(&sep)?;
+    menu.append(&stop_item)?;
+    menu.append(&stop_quit_item)?;
+    Ok(menu)
+}
+
+/// Show, unminimize, and focus the main window (or recreate it if no windows exist).
+pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) {
+    let windows = app.webview_windows();
+    if let Some(win) = windows.get("main").or_else(|| windows.values().next()) {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+
+    let url = app
+        .try_state::<MainWindowUrl>()
+        .map(|u| u.0.clone())
+        .unwrap_or_else(|| tauri::WebviewUrl::App("index.html".into()));
+
+    if let Ok(win) = tauri::WebviewWindowBuilder::new(app, "main", url)
+        .title("SLEAP")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(800.0, 600.0)
+        .resizable(true)
+        .build()
+    {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+/// Remove the managed-worker tray icon if currently shown.
+pub fn remove_tray<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_visible(false);
+    }
+    let _ = app.remove_tray_by_id(TRAY_ID);
+}
+
+/// Lazily create/update the tray icon while the managed worker is active,
+/// or remove it completely when stopped/error so idle SLEAP has zero tray clutter.
+pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) {
+    if !should_show_tray(&status.state) {
+        remove_tray(app);
+        return;
+    }
+
+    let menu = match build_tray_menu(app, status) {
+        Ok(m) => m,
+        Err(e) => {
+            log::warn!("[tray] failed to build tray menu: {e}");
+            return;
+        }
+    };
+    let tooltip = format_tray_status_label(status);
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_tooltip(Some(&tooltip));
+        let _ = tray.set_visible(true);
+        return;
+    }
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .menu(&menu)
+        .tooltip(&tooltip)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app_handle, event| {
+            handle_tray_menu_event(app_handle, event.id().as_ref());
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+
+    if let Err(e) = builder.build(app) {
+        log::warn!("[tray] failed to create managed worker tray icon: {e}");
+    }
+}
+
+/// Handle a click on one of the managed worker tray menu items.
+pub fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    match id {
+        MENU_OPEN_ID => {
+            show_or_recreate_main_window(app);
+        }
+        MENU_COPY_PAIR_ID => {
+            show_or_recreate_main_window(app);
+            let _ = app.emit(TRAY_ACTION_EVENT, "copy-pair-code");
+        }
+        MENU_STOP_ID => {
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = crate::managed_worker::stop_managed_worker_internal(&app_handle, false).await;
+                // If every window was hidden to tray, bring the main window back so
+                // stopping the worker never leaves a headless/unreachable app.
+                let any_visible = app_handle
+                    .webview_windows()
+                    .values()
+                    .any(|w| w.is_visible().unwrap_or(false));
+                if !any_visible {
+                    show_or_recreate_main_window(&app_handle);
+                }
+            });
+        }
+        MENU_STOP_QUIT_ID => {
+            let app_handle = app.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::quit_app_clean_internal(&app_handle, false).await;
+            });
+        }
+        _ => {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Unit tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::managed_worker::PairedDeviceInfo;
+
+    fn sample_status(state: &str) -> ManagedWorkerStatus {
+        ManagedWorkerStatus {
+            state: state.to_string(),
+            pid: Some(42),
+            worker_name: Some("Lab Mac".to_string()),
+            node_id: Some("node123".to_string()),
+            network_scope: Some("lan".to_string()),
+            relay_host: None,
+            port: Some(9631),
+            shared_folders: vec![],
+            paired_devices: vec![],
+            running_jobs: 0,
+            queued_jobs: 0,
+            logs: vec![],
+            external_workers: vec![],
+            error: None,
+            installed: true,
+            sleap_connect_bin: Some("/usr/local/bin/sleap-connect".to_string()),
+            close_to_tray: false,
+            local_gpu_busy: false,
+        }
+    }
+
+    #[test]
+    fn tray_only_shows_while_starting_or_running() {
+        assert!(!should_show_tray("stopped"));
+        assert!(!should_show_tray("error"));
+        assert!(should_show_tray("starting"));
+        assert!(should_show_tray("running"));
+    }
+
+    #[test]
+    fn status_label_formats_idle_remote_and_busy_devices() {
+        assert_eq!(
+            format_tray_status_label(&sample_status("starting")),
+            "SLEAP Worker: Starting…"
+        );
+        assert_eq!(
+            format_tray_status_label(&sample_status("stopped")),
+            "SLEAP Worker: Stopped"
+        );
+
+        let mut remote = sample_status("running");
+        remote.network_scope = Some("remote".to_string());
+        remote.relay_host = Some("us.relay.sleap.ai".to_string());
+        assert_eq!(
+            format_tray_status_label(&remote),
+            "SLEAP Worker: Idle · Remote (us.relay.sleap.ai)"
+        );
+
+        let mut busy = sample_status("running");
+        busy.running_jobs = 1;
+        busy.paired_devices = vec![
+            PairedDeviceInfo {
+                node_id: "d1".into(),
+                name: "Laptop".into(),
+                platform: "tauri".into(),
+                app_version: "0.2.0".into(),
+                paired_at: 0.0,
+                last_seen_at: 0.0,
+            },
+            PairedDeviceInfo {
+                node_id: "d2".into(),
+                name: "Browser".into(),
+                platform: "web".into(),
+                app_version: "0.2.0".into(),
+                paired_at: 0.0,
+                last_seen_at: 0.0,
+            },
+        ];
+        assert_eq!(
+            format_tray_status_label(&busy),
+            "SLEAP Worker: Busy (1 job) · LAN · 2 devices"
+        );
+
+        busy.running_jobs = 2;
+        busy.queued_jobs = 3;
+        busy.network_scope = Some("local".to_string());
+        assert_eq!(
+            format_tray_status_label(&busy),
+            "SLEAP Worker: Busy (2 jobs, 3 queued) · Local · 2 devices"
+        );
+    }
+}

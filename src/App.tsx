@@ -8,6 +8,10 @@ import { useWindowTitle } from "./hooks/useWindowTitle";
 import { useAppStore } from "./stores/appStore";
 import { useEnvironmentStore } from "./stores/environmentStore";
 import { useSleapShareStore } from "./stores/sleapShareStore";
+import {
+  startManagedWorkerStatusListener,
+  useManagedWorkerStore,
+} from "./stores/managedWorkerStore";
 import { applyHashState, initUrlStateSync } from "./lib/urlState";
 import { loadProjectFromPath, loadProjectFromUrl } from "./lib/loadProject";
 import {
@@ -81,6 +85,37 @@ export default function App() {
 
   useEffect(() => {
     setupCloseHandler();
+  }, []);
+
+  // Desktop managed worker status listener + tray menu actions (e.g. Copy Pairing Code).
+  useEffect(() => {
+    if (!isTauri) return;
+    const stopStatus = startManagedWorkerStatusListener();
+    let active = true;
+    let unlistenTray: (() => void) | undefined;
+    (async () => {
+      const { listen } = await import("@tauri-apps/api/event");
+      const fn = await listen<string>("managed-worker-tray-action", async (event) => {
+        if (event.payload !== "copy-pair-code") return;
+        useAppStore.getState().setConnectWindowOpen(true, "this-computer");
+        const res = await useManagedWorkerStore.getState().fetchPairCode();
+        if (res?.code) {
+          try {
+            await navigator.clipboard?.writeText(res.code);
+            toast.success("Pairing code copied to clipboard");
+          } catch {
+            toast.info("Pairing code ready in Connect → This Computer");
+          }
+        }
+      });
+      if (active) unlistenTray = fn;
+      else fn();
+    })();
+    return () => {
+      active = false;
+      stopStatus();
+      unlistenTray?.();
+    };
   }, []);
 
   // Re-apply the persisted UI scale to the CSS var on boot. uiScale is restored

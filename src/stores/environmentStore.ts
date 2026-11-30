@@ -164,6 +164,11 @@ export interface EnvironmentState {
    * executables. The worker's settings (~/.sleap-connect) aren't touched.
    */
   switchToSleapConnect: () => Promise<void>;
+  /**
+   * 1-click install of `sleap-connect` via `uv tool install` (or migrates an
+   * existing `sleap-rtc` install cleanly). Used by Share This Computer CTA.
+   */
+  installSleapConnect: () => Promise<void>;
   doUpdateUv: () => Promise<void>;
   doInstallUv: () => Promise<void>;
   clearInstallLog: () => void;
@@ -947,6 +952,15 @@ export const useEnvironmentStore = create<EnvironmentState>()(
             installStatus: "error",
             installLog: [...state.installLog, `Error: ${msg}`],
           }));
+        }
+      },
+
+      installSleapConnect: async () => {
+        const hasLegacy = get().tools.some((t) => t.name === "sleap-rtc");
+        if (hasLegacy) {
+          await get().switchToSleapConnect();
+        } else {
+          await get().doInstallTool("sleap-connect");
         }
       },
 

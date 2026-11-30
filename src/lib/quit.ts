@@ -3,14 +3,34 @@ import { useAppStore } from "../stores/appStore";
 import { hasUnsavedWork } from "./unsavedGuard";
 import { markCleanShutdown } from "./diagnostics/sessionLog";
 import { flushAnalyticsBeforeQuit, sealAnalyticsSync } from "./analytics";
+import { sleapCmd } from "./sleapPlugin";
+import { toast } from "./notify";
+import {
+  isManagedWorkerActive,
+  shouldHideToTray,
+  useManagedWorkerStore,
+  type ManagedWorkerStatus,
+} from "../stores/managedWorkerStore";
 
 let pendingQuitResolve: ((confirmed: boolean) => void) | null = null;
 
-/** Resolve the pending quit confirmation. Called by the UI. */
+/** Resolve the pending unsaved-changes quit confirmation. Called by the UI. */
 export function resolveQuitConfirm(confirmed: boolean) {
   if (pendingQuitResolve) {
     pendingQuitResolve(confirmed);
     pendingQuitResolve = null;
+  }
+}
+
+export type WorkerQuitDecision = "stop-let-finish" | "cancel-and-quit" | "stay-open";
+
+let pendingWorkerQuitResolve: ((decision: WorkerQuitDecision) => void) | null = null;
+
+/** Resolve the pending active-worker-job quit confirmation. Called by the UI. */
+export function resolveWorkerQuitConfirm(decision: WorkerQuitDecision) {
+  if (pendingWorkerQuitResolve) {
+    pendingWorkerQuitResolve(decision);
+    pendingWorkerQuitResolve = null;
   }
 }
 
@@ -28,47 +48,135 @@ async function confirmUnsaved(): Promise<boolean> {
   });
 }
 
-async function forceQuit(): Promise<void> {
+async function confirmActiveWorkerJobs(runningJobs: number): Promise<WorkerQuitDecision> {
+  const store = useAppStore.getState();
+  store.set("workerQuitRunningJobs", runningJobs);
+  store.set("workerQuitConfirmOpen", true);
+  return new Promise<WorkerQuitDecision>((resolve) => {
+    pendingWorkerQuitResolve = resolve;
+  });
+}
+
+/** Injectable desktop lifecycle hooks (seam for unit tests). */
+export interface QuitDesktopHooks {
+  isTauri: boolean;
+  windowCount(): Promise<number>;
+  getManagedWorkerStatus(): Promise<ManagedWorkerStatus | null>;
+  getCloseToTrayPref(): boolean;
+  confirmUnsaved(): Promise<boolean>;
+  confirmOtherWindows(): Promise<boolean>;
+  confirmActiveWorkerJobs(runningJobs: number): Promise<WorkerQuitDecision>;
+  hideCurrentWindow(): Promise<void>;
+  destroyCurrentWindow(): Promise<void>;
+  invokeCleanQuit(cancelWorkerJobs: boolean): Promise<void>;
+  notifyHiddenToTray(): void;
+}
+
+/** Minimal CloseRequested event shape for `handleWindowCloseRequest`. */
+export interface CloseRequestEventLike {
+  preventDefault(): void;
+  isPreventDefault?(): boolean;
+}
+
+function defaultDesktopHooks(): QuitDesktopHooks {
+  return {
+    isTauri,
+    async windowCount() {
+      try {
+        const { getAllWebviewWindows } = await import("@tauri-apps/api/webviewWindow");
+        return (await getAllWebviewWindows()).length;
+      } catch {
+        return 1;
+      }
+    },
+    async getManagedWorkerStatus() {
+      const store = useManagedWorkerStore.getState();
+      // Only pay an IPC refresh when the worker is known active (or not yet queried);
+      // avoids stalling close when the worker is stopped.
+      if (store.status && !isManagedWorkerActive(store.status)) {
+        return store.status;
+      }
+      return store.refresh();
+    },
+    getCloseToTrayPref() {
+      return useManagedWorkerStore.getState().closeToTray;
+    },
+    confirmUnsaved,
+    async confirmOtherWindows() {
+      return confirmOtherWindows(await tauriQuitPeers());
+    },
+    confirmActiveWorkerJobs,
+    async hideCurrentWindow() {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().hide();
+    },
+    async destroyCurrentWindow() {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().destroy();
+    },
+    async invokeCleanQuit(cancelWorkerJobs: boolean) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke(sleapCmd("app_quit_clean"), { cancelWorkerJobs });
+    },
+    notifyHiddenToTray() {
+      toast.info("SLEAP is still sharing this computer in the menu bar / system tray.");
+    },
+  };
+}
+
+let customHooks: QuitDesktopHooks | null = null;
+
+/** Override desktop quit hooks in unit tests (pass `null` to restore defaults). */
+export function setQuitDesktopHooks(hooks: QuitDesktopHooks | null): void {
+  customHooks = hooks;
+}
+
+function activeHooks(): QuitDesktopHooks {
+  return customHooks ?? defaultDesktopHooks();
+}
+
+async function forceQuit(opts?: {
+  cancelWorkerJobs?: boolean;
+  hooks?: QuitDesktopHooks;
+}): Promise<void> {
+  const hooks = opts?.hooks ?? activeHooks();
+  const cancelWorkerJobs = opts?.cancelWorkerJobs ?? false;
   // Mark the diagnostics session clean and run a bounded analytics flush
   // BEFORE exiting so intentional quits never look like crashes and short
   // sessions deliver their final batch promptly.
   await Promise.all([markCleanShutdown(), flushAnalyticsBeforeQuit()]);
-  if (isTauri) {
-    const { exit } = await import("@tauri-apps/plugin-process");
-    await exit(0);
+  if (hooks.isTauri) {
+    // Route through Rust `app_quit_clean` (instead of plugin-process `exit(0)`)
+    // so ManagedWorker + OverlayServe/ZmqRelay/ProgressRelay + session.running
+    // are torn down cleanly before process exit.
+    await hooks.invokeCleanQuit(cancelWorkerJobs);
   } else {
     window.close();
   }
 }
 
 /**
- * Close ONLY this window — unless it's the last one, in which case quit the app.
- * Uses `destroy()` (not `close()`) so it doesn't re-fire onCloseRequested and
- * re-prompt after the user already confirmed. With multiple windows open,
- * closing one must not tear down the whole process (each window is its own
- * isolated project).
+ * Resolve what to do if the Desktop managed worker has active running jobs
+ * before quitting. Returns `{ proceed: false }` if the user chose "Stay open",
+ * or `{ proceed: true, cancelWorkerJobs }` otherwise.
  */
-async function closeThisWindow(): Promise<void> {
-  if (!isTauri) {
-    sealAnalyticsSync();
-    window.close();
-    return;
-  }
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  try {
-    const { getAllWebviewWindows } = await import("@tauri-apps/api/webviewWindow");
-    const all = await getAllWebviewWindows();
-    if (all.length <= 1) {
-      await forceQuit(); // last window → quit the process
-      return;
+async function resolveManagedWorkerBeforeQuit(
+  hooks: QuitDesktopHooks,
+  prefetchedStatus?: ManagedWorkerStatus | null,
+): Promise<{ proceed: boolean; cancelWorkerJobs: boolean }> {
+  if (!hooks.isTauri) return { proceed: true, cancelWorkerJobs: false };
+  const status =
+    prefetchedStatus !== undefined
+      ? prefetchedStatus
+      : await hooks.getManagedWorkerStatus().catch(() => null);
+  if (isManagedWorkerActive(status) && (status?.running_jobs ?? 0) > 0) {
+    const decision = await hooks.confirmActiveWorkerJobs(status!.running_jobs);
+    if (decision === "stay-open") {
+      return { proceed: false, cancelWorkerJobs: false };
     }
-  } catch (err) {
-    // Enumeration unavailable → fall through to destroying just this window; if
-    // it was the last one, Tauri exits the app by default anyway.
-    console.warn("[quit] window enumeration failed; closing this window:", err);
+    return { proceed: true, cancelWorkerJobs: decision === "cancel-and-quit" };
   }
-  await flushAnalyticsBeforeQuit();
-  await getCurrentWindow().destroy();
+  return { proceed: true, cancelWorkerJobs: false };
 }
 
 // ── Quit across windows ─────────────────────────────────────────────────────
@@ -175,19 +283,82 @@ async function setupQuitPeerListener(): Promise<void> {
   });
 }
 
-/** Quit the WHOLE app, prompting in every window that has unsaved changes. */
-export async function quitApp(): Promise<void> {
-  if (!(await confirmUnsaved())) return;
-  if (isTauri && !(await confirmOtherWindows(await tauriQuitPeers()))) return;
-  await forceQuit();
+/**
+ * Quit the WHOLE app, prompting in every window that has unsaved changes AND
+ * prompting if the Desktop-managed worker has active running GPU jobs.
+ */
+export async function quitApp(hooksOverride?: QuitDesktopHooks): Promise<void> {
+  const hooks = hooksOverride ?? activeHooks();
+  if (!(await hooks.confirmUnsaved())) return;
+  if (hooks.isTauri && !(await hooks.confirmOtherWindows())) return;
+  const { proceed, cancelWorkerJobs } = await resolveManagedWorkerBeforeQuit(hooks);
+  if (!proceed) return;
+  await forceQuit({ cancelWorkerJobs, hooks });
 }
 
 /**
- * Listen for the native window close event (title bar X) and intercept it to
- * prompt for unsaved changes. Call once at app startup. Closing a window only
- * closes THAT window (the app keeps running while other windows are open); the
- * last window's close quits the app. The Rust `Destroyed` handler drops the
- * window's entry from the open-file registry either way.
+ * Handle a single window's native close request (title bar X / Cmd+W).
+ *
+ * - If other windows are open: only check unsaved work in this window and close
+ *   just this window (never stop the shared managed worker or hide to tray).
+ * - If this is the LAST window:
+ *   1. If BOTH managed worker is active AND `close_to_tray` is enabled: hide to
+ *      tray (`window.hide()`) preserving all unsaved edits in memory!
+ *   2. Otherwise: prompt unsaved work (if dirty), prompt active managed-worker
+ *      GPU jobs (if `running_jobs > 0`), and route through `app_quit_clean`!
+ */
+export async function handleWindowCloseRequest(
+  event: CloseRequestEventLike,
+  hooksOverride?: QuitDesktopHooks,
+): Promise<void> {
+  const hooks = hooksOverride ?? activeHooks();
+  sealAnalyticsSync();
+
+  if (!hooks.isTauri) {
+    if (hasUnsavedWork(useAppStore.getState())) {
+      event.preventDefault();
+      if (await hooks.confirmUnsaved()) {
+        window.close();
+      }
+    }
+    return;
+  }
+
+  const count = await hooks.windowCount();
+  if (count > 1) {
+    // Sibling windows remain open: only guard this window's unsaved work.
+    if (!hasUnsavedWork(useAppStore.getState())) return;
+    event.preventDefault();
+    if (await hooks.confirmUnsaved()) {
+      await flushAnalyticsBeforeQuit();
+      await hooks.destroyCurrentWindow();
+    }
+    return;
+  }
+
+  // Last window: always prevent the default raw destroy so we control close-to-tray,
+  // active-job confirmation, and clean Rust teardown (`app_quit_clean`).
+  event.preventDefault();
+
+  const status = await hooks.getManagedWorkerStatus().catch(() => null);
+  if (shouldHideToTray(status, hooks.getCloseToTrayPref())) {
+    await hooks.hideCurrentWindow();
+    hooks.notifyHiddenToTray();
+    return;
+  }
+
+  if (!(await hooks.confirmUnsaved())) return;
+
+  const { proceed, cancelWorkerJobs } = await resolveManagedWorkerBeforeQuit(hooks, status);
+  if (!proceed) return;
+
+  await forceQuit({ cancelWorkerJobs, hooks });
+}
+
+/**
+ * Listen for the native window close event (title bar X) and intercept it for
+ * close-to-tray, unsaved-changes confirmation, active managed-worker jobs, and
+ * clean sidecar teardown. Call once at app startup.
  */
 export async function setupCloseHandler(): Promise<void> {
   if (!isTauri) return;
@@ -200,15 +371,6 @@ export async function setupCloseHandler(): Promise<void> {
   const appWindow = getCurrentWindow();
 
   await appWindow.onCloseRequested(async (event) => {
-    // Seal any pending analytics synchronously so even a fast close without
-    // unsaved work persists the batch to localStorage for delivery.
-    sealAnalyticsSync();
-    // No unsaved work: let the default close proceed (Tauri closes just this
-    // window, or exits if it's the last one).
-    if (!hasUnsavedWork(useAppStore.getState())) return;
-    event.preventDefault();
-    if (await confirmUnsaved()) {
-      await closeThisWindow();
-    }
+    await handleWindowCloseRequest(event);
   });
 }

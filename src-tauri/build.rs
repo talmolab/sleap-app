@@ -107,6 +107,15 @@ fn main() {
                     "sleap_share_temp_path",
                     "sleap_share_upload_file",
                     "sleap_share_cancel_upload",
+                    // Desktop-managed sleap-connect worker ("Share This Computer") + clean quit
+                    "managed_worker_status",
+                    "managed_worker_start",
+                    "managed_worker_stop",
+                    "managed_worker_pair_code",
+                    "managed_worker_revoke_client",
+                    "managed_worker_stop_external",
+                    "managed_worker_set_close_to_tray",
+                    "app_quit_clean",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         ),

@@ -116,7 +116,7 @@ const UV_EXE: &str = "uv";
 ///
 /// Order: `~/.local/bin` first — the astral installer default AND where our own
 /// Environment-tab install button puts uv — then cargo, then Homebrew/system.
-fn tool_bin_dirs() -> Vec<PathBuf> {
+pub(crate) fn tool_bin_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = dirs::home_dir() {
         dirs.push(home.join(".local").join("bin")); // astral default + uv-tool shims
@@ -151,7 +151,7 @@ fn augmented_path() -> std::ffi::OsString {
 /// those two ($APPDIR-based), which a spawned venv python would otherwise
 /// inherit and die on (`ModuleNotFoundError: No module named 'encodings'`).
 /// No-op on macOS/Windows, where neither is set.
-fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     use std::ffi::OsStr;
     let mut env: Vec<_> = std::env::vars_os()
         .filter(|(k, _)| k != OsStr::new("PYTHONHOME") && k != OsStr::new("PYTHONPATH"))

@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, ExternalLink, Loader2, Plug, Power, Trash2, Unplug } from "lucide-react";
+import { BookOpen, ExternalLink, Laptop, Loader2, Plug, Power, Trash2, Unplug } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useDocsUrl } from "@/lib/docsUrl";
 import { openExternal } from "@/lib/openExternal";
+import { isTauri } from "@/platform/index";
 import { preferredTransport } from "@/lib/protocolV1/pairingPlan";
 import { irohTransportAvailable, transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
 import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { useAppStore } from "@/stores/appStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { PairWorkerForm, remoteComputeDocsUrl } from "@/components/connect/PairWorkerForm";
 import { forgetWorkerWithConfirm, stopWorkerWithConfirm } from "@/components/connect/forgetWorker";
 import {
@@ -32,6 +34,8 @@ export function ConnectPanel() {
   const connectToWorker = useConnectStore((s) => s.connectToWorker);
   const disconnect = useConnectStore((s) => s.disconnect);
   const pruneOfflineEphemeralWorkers = useConnectStore((s) => s.pruneOfflineEphemeralWorkers);
+  const managedStatus = useManagedWorkerStore((s) => s.status);
+  const managedActive = isManagedWorkerActive(managedStatus);
 
   const offlineEphemeralCount = pairedWorkers.filter((w) =>
     isPrunableOfflineEphemeral(w, connections[w.nodeId], trackedJobs),
@@ -103,6 +107,55 @@ export function ConnectPanel() {
           </Button>
         )}
       </div>
+
+      {isTauri && (
+        <div
+          data-testid="connect-panel-this-computer"
+          className="rounded-md border border-border bg-card/60 p-2 space-y-1.5"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-medium">
+            <Laptop className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+            <span className="truncate">This Computer</span>
+            <span
+              className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-normal ${
+                managedActive
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "bg-zinc-700/70 text-muted-foreground border border-zinc-600/40"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  managedActive ? "bg-emerald-400" : "bg-zinc-500"
+                }`}
+              />
+              {managedStatus?.state === "starting"
+                ? "Starting…"
+                : managedStatus?.state === "running"
+                  ? managedStatus.running_jobs > 0
+                    ? `${managedStatus.running_jobs} job${managedStatus.running_jobs === 1 ? "" : "s"}`
+                    : "Sharing"
+                  : "Off"}
+            </span>
+          </div>
+          <p className="text-[10px] text-muted-foreground leading-snug">
+            {managedStatus?.state === "running"
+              ? managedStatus.network_scope === "remote"
+                ? `Remote via ${managedStatus.relay_host || "relay.sleap.ai"} · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`
+                : managedStatus.network_scope === "lan"
+                  ? `LAN direct · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`
+                  : `Local / SSH · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`
+              : "Share this computer's GPU for remote training & inference."}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            className="w-full h-6 text-[11px]"
+            onClick={() => setConnectWindowOpen(true, "this-computer")}
+          >
+            {managedActive ? "Manage sharing…" : "Share this computer…"}
+          </Button>
+        </div>
+      )}
 
       {connectionStatus === "error" && connectionError && (
         <div className="bg-red-500/8 border border-red-500/20 rounded-md p-2 text-[11px] text-red-400">
