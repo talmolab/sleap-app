@@ -23,7 +23,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use futures_util::StreamExt;
 use iroh::{
-    endpoint::{presets, Connection, PathList, RecvStream, SendStream},
+    endpoint::{presets, Connection, ConnectionError, PathList, RecvStream, SendStream},
     Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayMode, RelayUrl, TransportAddr,
 };
 use serde::{Deserialize, Serialize};
@@ -100,7 +100,14 @@ pub enum IrohClientEvent {
         rtt_ms: Option<u64>,
         relay_url: Option<String>,
     },
-    Closed,
+    /// The control stream ended. `code`/`reason` are the worker's QUIC
+    /// `APPLICATION_CLOSE` (it closes with the same codes and reasons as over
+    /// WebSocket, e.g. 1002 "proto.mismatch"); both are `None` when the
+    /// connection ended any other way (our own close, a timeout, a reset).
+    Closed {
+        code: Option<u64>,
+        reason: Option<String>,
+    },
     Error {
         message: String,
     },
@@ -661,6 +668,7 @@ pub async fn iroh_connect<R: tauri::Runtime>(
         )
         .await;
 
+    let reader_connection = connection.clone();
     let path_channel = on_message.clone();
     let path_webview = webview.clone();
     let path_task = spawn_path_watcher(connection, move |info| {
@@ -681,7 +689,13 @@ pub async fn iroh_connect<R: tauri::Runtime>(
     });
     clients.set_path_task(id, path_task).await;
 
-    spawn_reader(recv, on_message, clients.inner().clone(), id);
+    spawn_reader(
+        recv,
+        reader_connection,
+        on_message,
+        clients.inner().clone(),
+        id,
+    );
     Ok(id)
 }
 
@@ -722,8 +736,37 @@ async fn read_frame(recv: &mut RecvStream, max_bytes: usize) -> Result<Option<St
         .map_err(|e| format!("Received non-UTF-8 frame: {e}"))
 }
 
+/// How long the reader waits, after the control stream ends, for the
+/// connection-level close that says why (the stream can end a moment before
+/// the peer's `APPLICATION_CLOSE` is processed).
+const PEER_CLOSE_GRACE: Duration = Duration::from_millis(250);
+
+/// The worker's close code and reason, if `err` is its `APPLICATION_CLOSE`.
+/// The reason is decoded lossily and is untrusted text (the frontend
+/// sanitises and length-caps it before showing it).
+fn peer_close_info(err: Option<&ConnectionError>) -> (Option<u64>, Option<String>) {
+    match err {
+        Some(ConnectionError::ApplicationClosed(close)) => (
+            Some(close.error_code.into_inner()),
+            Some(String::from_utf8_lossy(&close.reason).into_owned()),
+        ),
+        _ => (None, None),
+    }
+}
+
+/// Why `connection` closed, waiting briefly if it hasn't yet. Must run
+/// before the registry closes the connection locally, which would otherwise
+/// record `LocallyClosed` instead of the peer's reason.
+async fn peer_close_reason(connection: &Connection) -> Option<ConnectionError> {
+    match connection.close_reason() {
+        Some(err) => Some(err),
+        None => timeout(PEER_CLOSE_GRACE, connection.closed()).await.ok(),
+    }
+}
+
 fn spawn_reader(
     mut recv: RecvStream,
+    connection: Connection,
     on_message: tauri::ipc::Channel<IrohClientEvent>,
     clients: IrohClients,
     id: ConnId,
@@ -746,8 +789,9 @@ fn spawn_reader(
                 }
             }
         }
+        let (code, reason) = peer_close_info(peer_close_reason(&connection).await.as_ref());
         clients.close(id).await;
-        let _ = on_message.send(IrohClientEvent::Closed);
+        let _ = on_message.send(IrohClientEvent::Closed { code, reason });
     });
 }
 
@@ -1364,6 +1408,89 @@ mod tests {
 
         watcher.abort();
         client_endpoint.close().await;
+    }
+
+    /// A fake worker that reads the client's first frame (QUIC opens the
+    /// stream lazily), then closes the connection the way a refusing
+    /// sleap-connect worker does (`IrohStreamTransport.close`).
+    async fn spawn_refusing_worker(code: u32, reason: &'static [u8]) -> EndpointAddr {
+        let endpoint = Endpoint::builder(Minimal)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .expect("refusing worker bind");
+        let addr = timeout(Duration::from_secs(5), wait_for_direct_address(&endpoint))
+            .await
+            .expect("refusing worker addr");
+        tokio::spawn(async move {
+            let incoming = endpoint.accept().await.expect("no incoming connection");
+            let conn = incoming.accept().unwrap().await.expect("handshake");
+            let (_send, mut recv) = conn.accept_bi().await.expect("accept_bi");
+            let _ = read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES).await;
+            conn.close(iroh::endpoint::VarInt::from_u32(code), reason);
+            sleep(Duration::from_millis(500)).await;
+            endpoint.close().await;
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn reader_sees_the_workers_close_code_and_reason() {
+        let worker_addr = spawn_refusing_worker(1002, b"proto.mismatch").await;
+        let (client_endpoint, connection, mut send, mut recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+        write_frame(&mut send, "hello").await.expect("write_frame");
+
+        let frame = read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES)
+            .await
+            .expect("read_frame");
+        assert_eq!(frame, None, "the worker closes without replying");
+
+        let reason = timeout(Duration::from_secs(3), peer_close_reason(&connection))
+            .await
+            .expect("peer_close_reason timed out");
+        assert_eq!(
+            peer_close_info(reason.as_ref()),
+            (Some(1002), Some("proto.mismatch".to_string()))
+        );
+        client_endpoint.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_close_reports_no_peer_reason() {
+        let worker_addr = spawn_fake_worker().await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+        connection.close(0u32.into(), b"client going away");
+        let reason = peer_close_reason(&connection).await;
+        assert_eq!(peer_close_info(reason.as_ref()), (None, None));
+        client_endpoint.close().await;
+    }
+
+    #[test]
+    fn closed_event_serializes_code_and_reason_for_the_frontend() {
+        let json = serde_json::to_value(IrohClientEvent::Closed {
+            code: Some(4001),
+            reason: Some("auth.untrusted".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "closed", "code": 4001, "reason": "auth.untrusted"})
+        );
+        let json = serde_json::to_value(IrohClientEvent::Closed {
+            code: None,
+            reason: None,
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "closed", "code": null, "reason": null})
+        );
     }
 
     #[tokio::test]

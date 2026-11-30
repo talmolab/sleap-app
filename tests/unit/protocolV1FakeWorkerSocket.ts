@@ -56,6 +56,12 @@ export interface FakeWorkerOptions {
    * A string: send that literal value instead.
    */
   proofOverride?: string | null;
+  /**
+   * Refuse the client's hello the way a worker does on a protocol mismatch:
+   * close with this code/reason and never send a hello back
+   * (`server.py` `_do_hello`).
+   */
+  refuseHelloWith?: { code: number; reason: string };
 }
 
 const CONNECTING = 0;
@@ -82,6 +88,7 @@ export class FakeWorkerSocket implements WebSocketLike {
   private readonly _usingDefaultKeyPair: boolean;
   private readonly _proofOverride: string | null | undefined;
   private readonly _handleRequest: FakeRequestHandler;
+  private readonly _refuseHelloWith: { code: number; reason: string } | undefined;
 
   constructor(opts: FakeWorkerOptions = {}) {
     this._usingDefaultKeyPair = opts.workerNodeId === undefined;
@@ -92,6 +99,7 @@ export class FakeWorkerSocket implements WebSocketLike {
     this.protoMax = opts.protoMax ?? 2;
     this.blobPort = opts.blobPort;
     this._handleRequest = opts.handleRequest ?? defaultHandleRequest;
+    this._refuseHelloWith = opts.refuseHelloWith;
   }
 
   simulateOpen(): void {
@@ -110,6 +118,13 @@ export class FakeWorkerSocket implements WebSocketLike {
     this.onclose?.(undefined);
   }
 
+  /** The worker closing the connection, with a close code and reason like a real `CloseEvent`. */
+  closeFromWorker(code: number, reason: string): void {
+    if (this.readyState === CLOSED) return;
+    this.readyState = CLOSED;
+    this.onclose?.({ code, reason, wasClean: true });
+  }
+
   emitEvent(topic: string, jobId: string, seq: number, data: Record<string, unknown>): void {
     this.onmessage?.({
       data: JSON.stringify({ v: 2, type: "event", topic, seq, job_id: jobId, data }),
@@ -118,6 +133,11 @@ export class FakeWorkerSocket implements WebSocketLike {
 
   private async _respond(frame: Record<string, unknown>): Promise<void> {
     if (frame.type === "hello") {
+      if (this._refuseHelloWith) {
+        const { code, reason } = this._refuseHelloWith;
+        queueMicrotask(() => this.closeFromWorker(code, reason));
+        return;
+      }
       this.clientNodeId = frame.node_id as string;
       let proof: string | null | undefined = this._proofOverride;
       if (proof === undefined && this._usingDefaultKeyPair) {

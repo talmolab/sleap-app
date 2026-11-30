@@ -77,7 +77,10 @@ export interface IrohPathUpdate {
 type IrohClientEvent =
   | { kind: "message"; data: string }
   | { kind: "path_changed"; path: string; rtt_ms?: number | null; relay_url?: string | null }
-  | { kind: "closed" }
+  // code/reason: the worker's QUIC APPLICATION_CLOSE, when it sent one
+  // (iroh_client.rs `peer_close_info`); WorkerClient reads them like a
+  // WebSocket CloseEvent's.
+  | { kind: "closed"; code?: number | null; reason?: string | null }
   | { kind: "error"; message: string };
 
 interface ChannelLike<T> {

@@ -110,6 +110,14 @@ instances' tracks. To find where it goes wrong, set the seekbar header to
 - **Has a new identity** — the address now answers as a different worker (it
   was reinstalled, or the IP moved). Click **Re-pair** on its card and paste a
   fresh code from `sleap-connect pair`.
+- **This worker runs an older sleap-connect** — the worker is a release this
+  app can't talk to (for example the 0.0.x releases a bare
+  `uvx sleap-connect` installs). Stop it and start it again with the
+  **Pre-release (0.4)** command from the Connect panel; the message includes
+  that command.
+- **This worker runs a newer sleap-connect** — update SLEAP.
+- **Connection closed by the worker: …** — the text after the colon is the
+  worker's own reason for closing the connection.
 - **Reconnecting…** — the app retries on its own. Jobs keep running on the
   worker meanwhile.
 - **Busy** is not an error: the worker is running a job, and new jobs wait in

@@ -1283,7 +1283,10 @@ describe("protocolV1 WorkerClient", () => {
       const err = await rejection(connectPromise);
 
       expect(err.code).toBe(CLIENT_PROTO_MISMATCH);
-      expect(err.message).toMatch(/Update sleap-connect on the worker/i);
+      // Same wording (and Pre-release command) as when the worker refuses
+      // our hello first — see connectCloseReason.test.ts.
+      expect(err.message).toMatch(/older sleap-connect \(protocol v1\)/i);
+      expect(err.message).toContain('sleap-connect[nn]>=0.1.0a0');
     });
 
   });
