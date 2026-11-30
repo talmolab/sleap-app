@@ -47,6 +47,7 @@ import { isSourceChanged } from "@/lib/draftStaleness";
 import { makeTauriJournalStore } from "@/lib/tauriDraft";
 import { replayJournal, baseBakPath } from "@/lib/incrementalAutosave";
 import type { TauriDraftManifestEntry } from "@/lib/tauriDraftManifest";
+import { nativePathExists, regrantTrustedProject } from "@/lib/fsGrants";
 
 // Same threshold + h5wasm URL as loadProject.ts: files over ~1 GB open via the
 // native range reader (lazy, on-disk) instead of being read whole into WASM.
@@ -194,9 +195,18 @@ export async function restoreTauriDraft(
     }
   }
 
+  // Runtime fs-scope grants don't survive the restart that usually precedes a
+  // recovery: re-grant the original project (Rust only honours paths it recorded
+  // at a trusted open) so the stat below, the embedded original's re-open and a
+  // later in-place ⌘S can reach it again.
+  if (entry.projectPath) await regrantTrustedProject(entry.projectPath);
+
   store.setLoading(true, "Recovering unsaved work...");
   try {
-    const { readFile, exists } = await import("@tauri-apps/plugin-fs");
+    const { readFile } = await import("@tauri-apps/plugin-fs");
+    // Native probe: plugin-fs `exists` throws for out-of-scope paths (videos
+    // stored outside the project folder), which would abort video resolution.
+    const exists = nativePathExists;
     // Resolve external / image-sequence sources against disk (same as an open).
     installTauriFsResolver(exists);
     await installTauriImageReader();

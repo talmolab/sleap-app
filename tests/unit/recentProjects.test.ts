@@ -32,11 +32,25 @@ vi.mock("@/platform/index", () => ({
   }),
 }));
 
+/** Ordered log of regrant + routing calls, to check the regrant happens first. */
+const openSequence: string[] = [];
+let mockRegrantResult: boolean | Error = true;
+
 vi.mock("@/lib/windowRouting", () => ({
   openOrFocusPath: async (path: string) => {
+    openSequence.push(`open:${path}`);
     openedViaRouting.push(path);
     if (mockOpenError) throw mockOpenError;
   },
+}));
+
+vi.mock("@/lib/fsGrants", () => ({
+  regrantTrustedProject: async (path: string) => {
+    openSequence.push(`regrant:${path}`);
+    if (mockRegrantResult instanceof Error) throw mockRegrantResult;
+    return mockRegrantResult;
+  },
+  nativePathExists: async () => true,
 }));
 
 vi.mock("@/lib/notify", () => ({
@@ -250,6 +264,57 @@ describe("isRecordableRecentPath & sanitization", () => {
 });
 
 describe("openRecentProject", () => {
+  it("re-grants the project's fs scope (Rust-recorded paths only) before opening it", async () => {
+    openSequence.length = 0;
+    mockExistsResult = true;
+    mockRegrantResult = true;
+
+    const ok = await openRecentProject("/data/lab/proj/labels.slp");
+    expect(ok).toBe(true);
+    expect(openSequence).toEqual([
+      "regrant:/data/lab/proj/labels.slp",
+      "open:/data/lab/proj/labels.slp",
+    ]);
+  });
+
+  it("still opens when Rust refuses the regrant (e.g. an entry recorded before this version)", async () => {
+    openSequence.length = 0;
+    mockExistsResult = true;
+    mockRegrantResult = false;
+    expect(await openRecentProject("/data/lab/old/labels.slp")).toBe(true);
+    expect(openSequence).toEqual(["regrant:/data/lab/old/labels.slp", "open:/data/lab/old/labels.slp"]);
+
+    openSequence.length = 0;
+    mockRegrantResult = new Error("command not found");
+    expect(await openRecentProject("/data/lab/old/labels.slp")).toBe(true);
+    expect(openSequence).toEqual(["regrant:/data/lab/old/labels.slp", "open:/data/lab/old/labels.slp"]);
+    mockRegrantResult = true;
+  });
+
+  it("does not regrant a missing file", async () => {
+    openSequence.length = 0;
+    mockExistsResult = false;
+    expect(await openRecentProject("/data/lab/gone/labels.slp")).toBe(false);
+    expect(openSequence).toEqual([]);
+  });
+
+  it("uses an injected regrant dep", async () => {
+    const calls: string[] = [];
+    const ok = await openRecentProject("/data/x/labels.slp", {
+      exists: async () => true,
+      openPath: async (p) => {
+        calls.push(`open:${p}`);
+      },
+      removeRecent: () => {},
+      regrant: async (p) => {
+        calls.push(`regrant:${p}`);
+        return true;
+      },
+    });
+    expect(ok).toBe(true);
+    expect(calls).toEqual(["regrant:/data/x/labels.slp", "open:/data/x/labels.slp"]);
+  });
+
   it("routes existing projects through openOrFocusPath", async () => {
     useAppStore.getState().addRecentProject("/Users/alice/exp/labels.slp");
     mockExistsResult = true;

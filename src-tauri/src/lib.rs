@@ -2,6 +2,7 @@ mod analytics;
 mod app_menu;
 mod connect_identity;
 mod environment;
+mod fs_grants;
 mod iroh_client;
 mod mcp_bridge;
 mod sleap_share;
@@ -53,24 +54,12 @@ fn is_sleap_deep_link(arg: &str) -> bool {
 
 /// Grant runtime `tauri-plugin-fs` scope to a project file explicitly opened via
 /// OS file association (macOS Finder `RunEvent::Opened`), CLI argument, or
-/// Windows/Linux single-instance forwarding. Also scopes the file's immediate
-/// parent directory when it is a non-root project folder so sibling videos and
-/// `models/`/`predictions/` remain accessible without a blanket `**` fs scope.
-/// Any `deny` rules in `capabilities/default.json` still take precedence.
+/// Windows/Linux single-instance forwarding: the file plus its parent folder
+/// unless that is a root or home, and record it for Recent Projects re-grants.
+/// Same grant as dialog picks and drag-drop — see `fs_grants`. Any `deny` rules
+/// in `capabilities/default.json` still take precedence.
 fn allow_opened_file_in_fs_scope<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: &str) {
-    use tauri_plugin_fs::FsExt;
-    let p = PathBuf::from(path);
-    let Some(scope) = app.try_fs_scope() else {
-        return;
-    };
-    let _ = scope.allow_file(&p);
-    if let Some(parent) = p.parent() {
-        let is_root_or_home = parent.parent().is_none()
-            || dirs::home_dir().is_some_and(|home| parent == home);
-        if !is_root_or_home {
-            let _ = scope.allow_directory(parent, true);
-        }
-    }
+    fs_grants::grant_user_opened_path(app, std::path::Path::new(path));
 }
 
 /// Read a file's raw bytes natively (`std::fs::read`), bypassing the fs plugin's
@@ -722,6 +711,9 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             open_in_default_app,
             open_preferences_directory,
             computer_name,
+            fs_grants::pick_open_paths,
+            fs_grants::pick_save_path,
+            fs_grants::regrant_trusted_project,
             environment::detect_uv,
             environment::detect_gpu,
             environment::detect_accelerator,
@@ -1063,6 +1055,7 @@ pub fn run() {
   builder = builder
     .manage(InitialFile(Mutex::new(file_arg)))
     .manage(InitialUrl(Mutex::new(url_arg)))
+    .manage(fs_grants::TrustedProjects::default())
     .manage(sleap_share::SleapShareUploads::default())
     .manage(RunningProcess(Mutex::new(None)))
     .manage(ZmqRelay(Mutex::new(None)))
@@ -1087,6 +1080,16 @@ pub fn run() {
           webview.state::<iroh_client::IrohPairInvites>().inner(),
           webview.label(),
         );
+      }
+    })
+    // OS drag-and-drop onto a window: grant the dropped files/folders their fs
+    // scope here, on the Rust side, from the native event the WebView can't forge.
+    // Global webview-event handlers run synchronously on the event loop before the
+    // frontend's `onDragDropEvent` callback can run, so the grant is in place by
+    // the time it reads or saves the dropped project.
+    .on_webview_event(|webview, event| {
+      if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        fs_grants::grant_dropped_paths(webview, paths);
       }
     })
     // Native menu bar clicks (macOS): the web app runs the item by its id.

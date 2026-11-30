@@ -529,7 +529,7 @@ function HeadTabContent({
 
   const handleBrowseCheckpoint = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         title: "Select Checkpoint File",
         filters: [

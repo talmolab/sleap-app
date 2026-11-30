@@ -168,7 +168,7 @@ function createWebPlatform(): PlatformAPI {
 async function createTauriPlatform(): Promise<PlatformAPI> {
   // Dynamic imports so these don't fail in browser mode
   const { readFile, writeFile, exists } = await import("@tauri-apps/plugin-fs");
-  const { open, save } = await import("@tauri-apps/plugin-dialog");
+  const { open, save } = await import("@/lib/nativeDialog");
   const { invoke } = await import("@tauri-apps/api/core");
   const { sleapCmd } = await import("@/lib/sleapPlugin");
 
