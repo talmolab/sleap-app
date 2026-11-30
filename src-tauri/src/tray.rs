@@ -126,14 +126,15 @@ fn build_tray_menu<R: Runtime>(
     Ok(menu)
 }
 
-/// Show, unminimize, and focus the main window (or recreate it if no windows exist).
-pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) {
+/// Show, unminimize, and focus the main window (or recreate it if no windows
+/// exist). Returns the label of the window brought forward.
+pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     let windows = app.webview_windows();
     if let Some(win) = windows.get("main").or_else(|| windows.values().next()) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-        return;
+        return Some(win.label().to_string());
     }
 
     let url = app
@@ -150,6 +151,20 @@ pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) {
     {
         let _ = win.show();
         let _ = win.set_focus();
+        return Some(win.label().to_string());
+    }
+    None
+}
+
+/// Hand a tray action to ONE window — the one just brought forward — so a
+/// prompt it triggers (running-job confirmation, quit) appears once, not in
+/// every open window.
+fn send_tray_action<R: Runtime>(app: &AppHandle<R>, action: &str) {
+    match show_or_recreate_main_window(app) {
+        Some(label) => {
+            let _ = app.emit_to(label.as_str(), TRAY_ACTION_EVENT, action);
+        }
+        None => log::warn!("[tray] no window to handle tray action {action}"),
     }
 }
 
@@ -185,7 +200,7 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) -
         if app.tray_by_id(TRAY_ID).is_some() && !any_window_visible(app) {
             // Serving stopped while hidden to the tray: bring the window back
             // before the icon (the only way back to it) goes away.
-            show_or_recreate_main_window(app);
+            let _ = show_or_recreate_main_window(app);
         }
         remove_tray(app);
         return false;
@@ -235,23 +250,14 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) -
 pub fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     match id {
         MENU_OPEN_ID => {
-            show_or_recreate_main_window(app);
+            let _ = show_or_recreate_main_window(app);
         }
-        MENU_COPY_PAIR_ID => {
-            show_or_recreate_main_window(app);
-            let _ = app.emit(TRAY_ACTION_EVENT, "copy-pair-code");
-        }
+        MENU_COPY_PAIR_ID => send_tray_action(app, "copy-pair-code"),
         // Both stops go through the frontend's single stop path, which checks
         // for running remote jobs and asks before stopping (or quitting). The
         // window comes forward first so that prompt is visible.
-        MENU_STOP_ID => {
-            show_or_recreate_main_window(app);
-            let _ = app.emit(TRAY_ACTION_EVENT, "stop-serving");
-        }
-        MENU_STOP_QUIT_ID => {
-            show_or_recreate_main_window(app);
-            let _ = app.emit(TRAY_ACTION_EVENT, "stop-and-quit");
-        }
+        MENU_STOP_ID => send_tray_action(app, "stop-serving"),
+        MENU_STOP_QUIT_ID => send_tray_action(app, "stop-and-quit"),
         _ => {}
     }
 }

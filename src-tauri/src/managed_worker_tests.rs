@@ -829,3 +829,200 @@ esac
         assert!(worker.snapshot(&env).error.unwrap().contains("exited unexpectedly"));
     }
 }
+
+// ---------------------------------------------------------------------------
+// Against a REAL sleap-connect worker (opt-in)
+// ---------------------------------------------------------------------------
+
+/// Runs the supervisor against a real `sleap-connect` that implements the
+/// managed contract. Not run by default (needs that build installed):
+///
+/// ```text
+/// SLEAP_CONNECT_IT_BIN=/path/to/sleap-connect SLEAP_CONNECT_IT_HOME=/isolated/home \
+///   cargo test --lib managed_worker::tests::real_worker -- --ignored --nocapture --test-threads=1
+/// ```
+///
+/// `SLEAP_CONNECT_IT_HOME` becomes the worker's `HOME` (so its data dir and
+/// trust store are throwaway) via a small wrapper script.
+#[cfg(unix)]
+mod real_worker {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+
+    struct Real {
+        env: WorkerEnv,
+        home: PathBuf,
+        bin: PathBuf,
+    }
+
+    fn real() -> Real {
+        let bin = PathBuf::from(std::env::var("SLEAP_CONNECT_IT_BIN").expect("SLEAP_CONNECT_IT_BIN"));
+        let home = PathBuf::from(std::env::var("SLEAP_CONNECT_IT_HOME").expect("SLEAP_CONNECT_IT_HOME"));
+        std::fs::create_dir_all(&home).unwrap();
+        let home = std::fs::canonicalize(home).unwrap();
+        let dir = scratch("real");
+        let wrapper = dir.join("sleap-connect");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> \"{}/calls.log\"\nHOME=\"{}\" exec \"{}\" \"$@\"\n",
+                dir.display(),
+                home.display(),
+                bin.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Real {
+            env: WorkerEnv {
+                bin: Some(wrapper),
+                app_pid: std::process::id(),
+                home: Some(home.clone()),
+                ready_dir: dir,
+                startup_timeout: Duration::from_secs(60),
+                stop_grace: Duration::from_secs(10),
+            },
+            home,
+            bin,
+        }
+    }
+
+    fn quiet(_: &ManagedWorkerStatus) {}
+
+    fn status(r: &Real) -> CliStatusOutput {
+        query_cli_status(r.env.bin.as_ref().unwrap()).expect("status --json")
+    }
+
+    fn wait_exit(child: &mut Child, timeout: Duration) -> Option<std::process::ExitStatus> {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if let Ok(Some(st)) = child.try_wait() {
+                return Some(st);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        None
+    }
+
+    #[test]
+    #[ignore]
+    fn real_worker_lifecycle_gpu_hold_and_targeted_cancel() {
+        let r = real();
+        let cli = status(&r);
+        assert_eq!(cli.managed_api, Some(1), "worker lacks managed_api");
+        assert!(cli.workers.is_empty(), "isolated HOME already has a worker: {:?}", cli.workers);
+
+        // A folder whose name has ':' must be shared as ONE literal path.
+        let shared = r.home.join("mice:2026");
+        std::fs::create_dir_all(&shared).unwrap();
+        let worker = ManagedWorker::default();
+        let req = StartRequest {
+            network_scope: "local".into(),
+            shared_folders: vec![shared.to_string_lossy().into_owned()],
+            worker_name: Some("IT worker".into()),
+        };
+        let t0 = Instant::now();
+        let st = start_blocking(&worker, &r.env, &req, &quiet).expect("start");
+        eprintln!("ready after {:?}: pid {:?} data_dir {:?}", t0.elapsed(), st.pid, st.data_dir);
+        let pid = st.pid.unwrap();
+        let st = if st.data_dir.is_some() { st } else { refresh_blocking(&worker, &r.env) };
+        let data_dir = st.data_dir.clone().expect("data dir learned from status --json");
+        assert_eq!(st.shared_folders, vec![shared.to_string_lossy().into_owned()], "{st:?}");
+        let lock = worker.lock().gpu_lock_path.clone().expect("ready file gpu_lock_path");
+        assert!(lock.is_absolute());
+        eprintln!("gpu_lock_path {}", lock.display());
+
+        // Local job → the worker sees a live hold; job ends → hold gone.
+        let ours = |cli: &CliStatusOutput| cli.workers.iter().find(|w| w.pid == pid).cloned().unwrap();
+        assert!(!ours(&status(&r)).gpu_hold);
+        let job = begin_local_gpu_job(&worker, &r.env, "training").expect("no remote job running");
+        assert!(lock.exists());
+        assert!(ours(&status(&r)).gpu_hold, "worker doesn't see the GPU hold");
+        drop(job);
+        assert!(!lock.exists());
+        assert!(!ours(&status(&r)).gpu_hold);
+
+        // Stop with cancel: one targeted stop, worker gone, nothing left running.
+        let stopped = stop_blocking(&worker, &r.env, true, &quiet);
+        assert!(stopped.error.is_none(), "{:?}", stopped.error);
+        assert!(!pid_alive(pid));
+        assert!(status(&r).workers.is_empty());
+        let calls = std::fs::read_to_string(r.env.ready_dir.join("calls.log")).unwrap();
+        let stops: Vec<&str> = calls.lines().filter(|l| l.starts_with("stop")).collect();
+        assert_eq!(stops, vec![format!("stop --data-dir {data_dir} --cancel-jobs --json").as_str()]);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_worker_exits_when_its_parent_dies_and_is_seen_as_orphaned_meanwhile() {
+        let r = real();
+        assert!(status(&r).workers.is_empty());
+        // A stand-in "app" process the worker watches.
+        let mut parent = Command::new("sleep").arg("600").spawn().unwrap();
+        let ready = r.env.ready_dir.join("ready.json");
+        let mut w = Command::new(&r.bin);
+        w.args(build_serve_args(&ready, "--local-only", &[], None, parent.id()))
+            .env("HOME", &r.home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut worker_proc = w.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !ready.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let payload = parse_ready_file_json(&std::fs::read_to_string(&ready).unwrap()).unwrap();
+
+        // To an app that didn't start it, it's a left-over managed worker.
+        let sup = ManagedWorker::default();
+        let st = refresh_blocking(&sup, &r.env);
+        assert_eq!(st.orphaned_workers.iter().map(|w| w.pid).collect::<Vec<_>>(), vec![payload.pid]);
+        assert!(st.external_workers.is_empty());
+        assert!(start_blocking(&sup, &r.env, &StartRequest {
+            network_scope: "local".into(),
+            shared_folders: vec![],
+            worker_name: None,
+        }, &quiet)
+        .unwrap_err()
+        .contains("earlier SLEAP session"));
+
+        // Kill the "app" hard: the worker must stop on its own, exit 0.
+        let _ = parent.kill();
+        let _ = parent.wait();
+        let t0 = Instant::now();
+        let exit = wait_exit(&mut worker_proc, Duration::from_secs(20));
+        eprintln!("worker exit after parent death: {:?} in {:?}", exit, t0.elapsed());
+        let exit = exit.expect("worker kept running after its parent died");
+        assert_eq!(exit.code(), Some(0), "signal: {:?}", exit.signal());
+        assert!(status(&r).workers.is_empty());
+    }
+
+    #[test]
+    #[ignore]
+    fn real_worker_stop_others_targets_the_orphan_by_data_dir() {
+        let r = real();
+        assert!(status(&r).workers.is_empty());
+        let ready = r.env.ready_dir.join("ready2.json");
+        let mut w = Command::new(&r.bin);
+        // Parent = this test process: alive throughout, so only our stop ends it.
+        w.args(build_serve_args(&ready, "--local-only", &[], None, std::process::id()))
+            .env("HOME", &r.home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let mut worker_proc = w.spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !ready.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let sup = ManagedWorker::default();
+        stop_others_blocking(&sup, &r.env, OtherWorkers::Orphaned, false).expect("stop orphan");
+        assert!(wait_exit(&mut worker_proc, Duration::from_secs(15)).is_some(), "orphan still running");
+        assert!(status(&r).workers.is_empty());
+        let calls = std::fs::read_to_string(r.env.ready_dir.join("calls.log")).unwrap();
+        for l in calls.lines().filter(|l| l.starts_with("stop")) {
+            assert!(l.contains("--data-dir "), "untargeted: {l}");
+        }
+    }
+}
