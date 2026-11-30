@@ -21,6 +21,7 @@ import { confirmAndResetPreferences } from "@/lib/preferences";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { DeleteMask } from "@/commands/maskCommands";
+import { DeleteRoi } from "@/commands/roiCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
 import {
   confirmDeleteInstanceAndTrack,
@@ -132,7 +133,14 @@ export interface MenuSnapshot {
   showPoseBboxes: boolean;
   showMasks: boolean;
   bboxDrawMode: boolean;
-  maskPolygonMode: boolean;
+  polygonToolMode: boolean;
+  showRois: boolean;
+  /** The polygon tool draws polylines (else polygons). */
+  roiPolyline: boolean;
+  /** New ROIs go on the whole video (else on the current frame). */
+  roiWholeVideo: boolean;
+  /** An ROI is selected. */
+  hasSelectedRoi: boolean;
   /** A mask on the current frame is selected. */
   hasSelectedMask: boolean;
   showCrosshair: boolean;
@@ -468,6 +476,7 @@ function viewMenu(s: MenuSnapshot): TopMenu {
       { kind: "check", id: "view.showCentroids", label: "Show Centroids", checked: s.showCentroids, run: toggle("showCentroids") },
       { kind: "check", id: "view.showPoseBboxes", label: "Show Boxes Around Poses", checked: s.showPoseBboxes, run: toggle("showPoseBboxes") },
       { kind: "check", id: "view.showMasks", label: "Show Masks", checked: s.showMasks, run: toggle("showMasks") },
+      { kind: "check", id: "view.showRois", label: "Show ROIs", checked: s.showRois, run: toggle("showRois") },
       { kind: "check", id: "view.crosshair", label: "Crosshair When Zoomed", checked: s.showCrosshair, run: toggle("showCrosshair") },
       { kind: "check", id: "view.magnifier", label: "Magnifier When Moving Nodes", checked: s.showInset, run: toggle("showInset") },
       { kind: "check", id: "view.temporalLoupe", label: "Play Neighboring Frames in Magnifier", checked: s.temporalLoupe, run: toggle("temporalLoupe") },
@@ -803,9 +812,34 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
       {
         kind: "submenu",
         id: "labels.masks",
-        label: "Masks",
+        label: "ROIs and Masks",
         items: [
-          { kind: "check", id: "labels.masks.polygon", label: "Polygon Tool", shortcut: "KeyL", checked: s.maskPolygonMode, enabled: loaded, run: () => store().toggle("maskPolygonMode") },
+          { kind: "check", id: "labels.masks.polygon", label: "Polygon Tool", shortcut: "KeyL", checked: s.polygonToolMode, enabled: loaded, run: () => store().toggle("polygonToolMode") },
+          {
+            kind: "check",
+            id: "labels.rois.polyline",
+            label: "Draw Polylines",
+            checked: s.roiPolyline,
+            run: () => store().set("roiShape", s.roiPolyline ? "polygon" : "polyline"),
+          },
+          {
+            kind: "check",
+            id: "labels.rois.wholeVideo",
+            label: "New ROIs on Whole Video",
+            checked: s.roiWholeVideo,
+            run: () => store().toggle("roiWholeVideo"),
+          },
+          SEP,
+          {
+            kind: "item",
+            id: "labels.rois.delete",
+            label: "Delete Selected ROI",
+            enabled: s.hasSelectedRoi,
+            run: () => {
+              const key = store().selectedRoiKey;
+              if (key !== null) commandContext.execute(DeleteRoi, { key });
+            },
+          },
           {
             kind: "item",
             id: "labels.masks.delete",

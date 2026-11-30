@@ -59,6 +59,7 @@ import { instanceNamedPoints } from "@/lib/instancePoints";
 import { meanNodeScore } from "@/lib/meanNodeScore";
 import { BboxList } from "./BboxList";
 import { MaskList } from "./MaskList";
+import { RoiList } from "./RoiList";
 import type { Instance, Labels } from "../../types";
 
 function isPredicted(instance: Instance): instance is PredictedInstance {
@@ -776,6 +777,7 @@ export function InstancesPanel() {
       </div>
 
       <BboxList labeledFrame={labeledFrame} />
+      <RoiList labeledFrame={labeledFrame} />
       <MaskList labeledFrame={labeledFrame} />
 
       {currentInstance && (
