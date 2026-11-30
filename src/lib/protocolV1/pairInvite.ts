@@ -289,6 +289,8 @@ export interface StartPairInviteOptions {
   pollIntervalMs?: number;
   /** Overrides {@link INVITE_ACK_WAIT_MS}. */
   ackWaitMs?: number;
+  /** Clock in ms (default `Date.now`), for the invite's expiry checks. */
+  now?: () => number;
 }
 
 /** An approved iroh offer whose `invite.accept` went out and awaits the worker's ack. */
@@ -315,7 +317,9 @@ export async function startPairInviteSession(
   const ttlSecs = opts.ttlSecs ?? DEFAULT_INVITE_TTL_SECS;
   const wsPort = opts.wsPort ?? DEFAULT_LOCAL_WS_PORT;
   const secret = randomSecretB64Url();
-  const expiresAt = Math.floor(Date.now() / 1000) + ttlSecs;
+  const now = opts.now ?? Date.now;
+  const expiresAt = Math.floor(now() / 1000) + ttlSecs;
+  const isExpired = () => now() / 1000 > expiresAt;
   const useIroh = opts.irohAvailable ?? irohTransportAvailable();
   const ackWaitMs = opts.ackWaitMs ?? INVITE_ACK_WAIT_MS;
 
@@ -372,7 +376,7 @@ export async function startPairInviteSession(
    */
   const waitUntilClaimable = async (): Promise<boolean> => {
     while (!cancelled && claimed && claimSettled) await claimSettled;
-    return !cancelled && !claimed && Date.now() / 1000 <= expiresAt;
+    return !cancelled && !claimed && !isExpired();
   };
 
   /**
@@ -382,7 +386,7 @@ export async function startPairInviteSession(
    */
   const acquireClaim = async (): Promise<boolean> => {
     while (!cancelled && claimed && claimSettled) await claimSettled;
-    if (cancelled || claimed || Date.now() / 1000 > expiresAt) return false;
+    if (cancelled || claimed || isExpired()) return false;
     beginClaim();
     return true;
   };
@@ -397,7 +401,7 @@ export async function startPairInviteSession(
     claimed = false;
     wakeClaimWaiters();
     if (cancelled) return;
-    if (Date.now() / 1000 > expiresAt) {
+    if (isExpired()) {
       // The expiry timer skipped while this attempt was in flight. The UI's
       // "expired" state replaces the message, which would say to re-run a
       // code that no longer works.
@@ -509,14 +513,14 @@ export async function startPairInviteSession(
       reply({
         v: 2,
         type: "invite.reject",
-        reason: cancelled || Date.now() / 1000 > expiresAt
+        reason: cancelled || isExpired()
           ? "invite is no longer active"
           : "invite already claimed",
       });
 
     // A claim in flight is not checked here: the offer is verified and then
     // held until that claim settles (see `waitUntilClaimable` below).
-    if (cancelled || Date.now() / 1000 > expiresAt) {
+    if (cancelled || isExpired()) {
       await reply({ v: 2, type: "invite.reject", reason: "invite is no longer active" });
       return;
     }
@@ -780,7 +784,7 @@ export async function startPairInviteSession(
 
   const pollLocalOnce = async () => {
     if (cancelled || claimed || pollInFlight || pendingLocalApproval) return;
-    if (Date.now() / 1000 > expiresAt) {
+    if (isExpired()) {
       await cancel();
       opts.onExpired?.();
       return;

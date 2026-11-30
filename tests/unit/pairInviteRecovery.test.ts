@@ -47,7 +47,7 @@ async function signStr(privateKey: CryptoKey, message: string): Promise<string> 
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {
+async function waitFor(predicate: () => boolean, timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate() && Date.now() < deadline) await sleep(5);
   if (!predicate()) throw new Error("waitFor: condition not met in time");
@@ -212,7 +212,7 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
   });
 
   it("recovers when sending invite.accept itself fails, and reports why", async () => {
-    const h = await startHarness({ ackWaitMs: 5000 });
+    const h = await startHarness({ ackWaitMs: 60_000 });
     h.failReplyFor.set(1, "Pairing offer already completed or timed out");
     await h.sendOffer(1, "worker-a");
     await waitFor(() => h.offers.length === 1);
@@ -227,7 +227,7 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
   });
 
   it("recovers when the worker closes the stream instead of acking", async () => {
-    const h = await startHarness({ ackWaitMs: 5000 });
+    const h = await startHarness({ ackWaitMs: 60_000 });
     await h.sendOffer(1, "worker-a");
     await waitFor(() => h.offers.length === 1);
     await h.offers[0]!.approve();
@@ -254,7 +254,7 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
   });
 
   it("holds an offer that arrives while an approval awaits its ack, then surfaces it if that approval fails", async () => {
-    const h = await startHarness({ ackWaitMs: 5000 });
+    const h = await startHarness({ ackWaitMs: 60_000 });
     await h.sendOffer(1, "worker-a");
     await waitFor(() => h.offers.length === 1);
     await h.offers[0]!.approve();
@@ -271,11 +271,13 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
     h.ackOk(2);
     await waitFor(() => h.paired.length === 1);
     expect(h.paired[0]!.label).toBe("worker-b");
+    // However long verification took, offer 2 was only ever accepted, never rejected.
+    expect(h.repliesFor(2).map((r) => r.body.type)).toEqual(["invite.accept"]);
     await h.session.cancel();
   });
 
   it("rejects a held offer once the in-flight approval succeeds (single use)", async () => {
-    const h = await startHarness({ ackWaitMs: 5000 });
+    const h = await startHarness({ ackWaitMs: 60_000 });
     await h.sendOffer(1, "worker-a");
     await waitFor(() => h.offers.length === 1);
     await h.offers[0]!.approve();
@@ -283,13 +285,15 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
     await sleep(30);
     h.ackOk(1);
     await waitFor(() => h.repliesFor(2).length === 1);
-    expect(h.repliesFor(2)[0]!.body.type).toBe("invite.reject");
+    await sleep(20);
+    expect(h.repliesFor(2).map((r) => r.body.type)).toEqual(["invite.reject"]);
     expect(h.paired.map((w) => w.label)).toEqual(["worker-a"]);
     expect(h.offers).toHaveLength(1);
+    await h.session.cancel();
   });
 
   it("never accepts two surfaced offers, even when both are approved at once", async () => {
-    const h = await startHarness({ ackWaitMs: 5000 });
+    const h = await startHarness({ ackWaitMs: 60_000 });
     await h.sendOffer(1, "worker-a");
     await h.sendOffer(2, "worker-b");
     await waitFor(() => h.offers.length === 2);
@@ -306,10 +310,11 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
     await approvals;
     expect(h.repliesFor(second).map((r) => r.body.type)).toEqual(["invite.reject"]);
     expect(h.paired).toHaveLength(1);
+    await h.session.cancel();
   });
 
   it("lets the second approval through when the first one fails", async () => {
-    const h = await startHarness({ ackWaitMs: 5000 });
+    const h = await startHarness({ ackWaitMs: 60_000 });
     await h.sendOffer(1, "worker-a");
     await h.sendOffer(2, "worker-b");
     await waitFor(() => h.offers.length === 2);
@@ -326,6 +331,7 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
     h.ackOk(2);
     await waitFor(() => h.paired.length === 1);
     expect(h.paired[0]!.label).toBe("worker-b");
+    await h.session.cancel();
   });
 
   it("tells the user when a worker stops waiting before they approve", async () => {
@@ -337,14 +343,22 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
     expect(h.closed).toEqual(["iroh-1"]);
     expect(h.errors.some((e) => /run the command on the worker again/i.test(e))).toBe(true);
     await expectSecondWorkerCanPair(h);
+    await h.session.cancel();
   });
 
   it("expires instead of reopening when the failed approval outlived the invite", async () => {
-    const h = await startHarness({ ttlSecs: 1, ackWaitMs: 1100 });
+    // An injected clock, not a short real TTL: with `ttlSecs: 1` the invite's
+    // real life is 0–1 s (expiresAt is floored), which a slow runner can miss.
+    let clockMs = Date.now();
+    const h = await startHarness({ ttlSecs: 3600, ackWaitMs: 60_000, now: () => clockMs });
     await h.sendOffer(1, "worker-a");
     await waitFor(() => h.offers.length === 1);
     await h.offers[0]!.approve();
-    await waitFor(() => h.expiredCount() === 1, 3000);
+    expect(h.replies.map((r) => r.body.type)).toEqual(["invite.accept"]);
+
+    clockMs += 3601 * 1000; // the TTL runs out while the approval awaits its ack
+    h.emit({ kind: "closed", offer_id: 1 }); // ...and then the approval fails
+    expect(h.expiredCount()).toBe(1);
     // The code no longer works, so the user is not told to re-run it.
     expect(h.errors.some((e) => /run the command on the worker again/i.test(e))).toBe(false);
 
@@ -353,6 +367,7 @@ describe("pairInvite: a failed approval leaves the invite claimable", () => {
     await sleep(30);
     expect(h.offers).toHaveLength(1);
     expect(h.replies.map((r) => r.body.type)).toEqual(["invite.accept"]);
+    await h.session.cancel();
   });
 });
 
@@ -395,13 +410,14 @@ describe("pairInvite: local WebSocket claim", () => {
     });
     session.armLocalPolling();
 
-    await waitFor(() => offers.length === 1);
+    await waitFor(() => offers.length === 1, 10_000);
     await expect(offers[0]!.approve()).rejects.toThrow();
     expect(errors.some((e) => /pairing window closed/.test(e))).toBe(true);
 
-    await waitFor(() => offers.length === 2);
+    await waitFor(() => offers.length === 2, 10_000);
     await offers[1]!.approve();
     expect(paired).toHaveLength(1);
+    await session.cancel();
     expect(paired[0]!.transport).toBe("ws");
   });
 });
