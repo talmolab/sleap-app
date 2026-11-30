@@ -19,7 +19,6 @@ import {
 import { CommandContext } from "@/commands/CommandContext";
 import {
   AcceptMask,
-  AddMaskPolygon,
   AddMaskTrack,
   DeleteMask,
   EditMaskPolygon,
@@ -193,43 +192,15 @@ describe("mask commands", () => {
     return { labels, lf, inst, track, video };
   }
 
-  it("AddMaskPolygon adds a user mask on the frame's grid, links the instance and its track, leaves nothing selected", async () => {
-    const { lf, inst, track } = setup();
-    await ctx.execute(AddMaskPolygon, { points: square(5, 5, 25, 25), height: 40, width: 50, instance: inst });
-    expect(lf.masks).toHaveLength(1);
-    const m = lf.masks[0];
-    expect(m).toBeInstanceOf(UserSegmentationMask);
-    expect([m.height, m.width]).toEqual([40, 50]);
-    expect(m.area).toBe(400);
-    expect(m.instance).toBe(inst);
-    expect(m.track).toBe(track);
-    expect(m.source).toBe("polygon");
-    expect(useAppStore.getState().selectedMaskIdx).toBeNull();
-    expect(useAppStore.getState().hasChanges).toBe(true);
-    expect(ctx.undo()).toBe(true);
-    expect(lf.masks).toHaveLength(0);
-  });
-
-  it("AddMaskPolygon places the grid at the given offset (a cropped video's origin)", async () => {
-    const { lf } = setup();
-    await ctx.execute(AddMaskPolygon, { points: square(105, 205, 115, 215), height: 40, width: 50, offset: [100, 200] });
-    const m = lf.masks[0];
-    expect(m.offset).toEqual([100, 200]);
-    expect(m.bbox).toEqual({ x: 105, y: 205, width: 10, height: 10 });
-  });
-
-  it("AddMaskPolygon creates the frame on an unlabeled frame, and ignores a polygon that fills nothing", async () => {
-    const { labels } = setup(false);
-    await ctx.execute(AddMaskPolygon, { points: [[1, 1], [1.2, 1], [1.1, 1.05]], height: 40, width: 50 });
-    expect(labels.labeledFrames).toHaveLength(0);
-    await ctx.execute(AddMaskPolygon, { points: square(0, 0, 4, 4), height: 40, width: 50 });
-    expect(labels.labeledFrames).toHaveLength(1);
-    expect(labels.labeledFrames[0].masks).toHaveLength(1);
-  });
+  /** A user mask filling a square, on the 40×50 frame grid. */
+  function addSquareMask(lf: LabeledFrame, x0: number, y0: number, x1: number, y1: number) {
+    const grid = { ...GRID, height: 40, width: 50 };
+    lf.masks.push(UserSegmentationMask.fromArray(polygonRaster(square(x0, y0, x1, y1), grid), 40, 50));
+  }
 
   it("EditMaskPolygon adds and cuts with a new rleCounts array; undo restores the old raster", async () => {
     const { lf } = setup();
-    await ctx.execute(AddMaskPolygon, { points: square(0, 0, 10, 10), height: 40, width: 50 });
+    addSquareMask(lf, 0, 0, 10, 10);
     const before = lf.masks[0].rleCounts;
     await ctx.execute(EditMaskPolygon, { index: 0, points: square(10, 0, 20, 10), op: "add" });
     expect(lf.masks[0].area).toBe(200);
@@ -244,7 +215,7 @@ describe("mask commands", () => {
 
   it("cutting a mask down to nothing deletes it", async () => {
     const { lf } = setup();
-    await ctx.execute(AddMaskPolygon, { points: square(0, 0, 10, 10), height: 40, width: 50 });
+    addSquareMask(lf, 0, 0, 10, 10);
     await ctx.execute(EditMaskPolygon, { index: 0, points: square(-1, -1, 11, 11), op: "cut" });
     expect(lf.masks).toHaveLength(0);
     expect(useAppStore.getState().selectedMaskIdx).toBeNull();
@@ -270,7 +241,7 @@ describe("mask commands", () => {
 
   it("DeleteMask removes the mask and undo brings it back", async () => {
     const { lf } = setup();
-    await ctx.execute(AddMaskPolygon, { points: square(0, 0, 10, 10), height: 40, width: 50 });
+    addSquareMask(lf, 0, 0, 10, 10);
     await ctx.execute(DeleteMask, { index: 0 });
     expect(lf.masks).toHaveLength(0);
     expect(ctx.undo()).toBe(true);
@@ -280,7 +251,6 @@ describe("mask commands", () => {
 
   it("bad params are no-ops", async () => {
     const { lf } = setup();
-    await ctx.execute(AddMaskPolygon, { points: [[0, 0], [1, 1]], height: 40, width: 50 });
     await ctx.execute(EditMaskPolygon, { index: 3, points: square(0, 0, 5, 5), op: "add" });
     await ctx.execute(DeleteMask, { index: 0 });
     expect(lf.masks).toHaveLength(0);
@@ -288,7 +258,7 @@ describe("mask commands", () => {
 
   it("mask commands are frame-level edits for the incremental autosave", async () => {
     setup();
-    for (const name of ["AddMaskPolygon", "EditMaskPolygon", "DeleteMask"]) {
+    for (const name of ["EditMaskPolygon", "DeleteMask"]) {
       const snap = ctx.takeSnapshot(name);
       expect(classifyDirty(snap).kind).toBe("frames");
     }
