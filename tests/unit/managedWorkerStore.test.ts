@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from "../bun-test";
 import {
   _resetManagedWorkerSyncFlagForTests,
   isManagedWorkerActive,
+  localGpuBlockReason,
   resetManagedWorkerBackend,
   setManagedWorkerBackend,
   shortWorkerFingerprint,
@@ -114,7 +115,7 @@ function makeFakeBackend(
 beforeEach(() => {
   _resetManagedWorkerSyncFlagForTests();
   useManagedWorkerStore.setState({
-    networkScope: "lan",
+    networkScope: useManagedWorkerStore.getInitialState().networkScope,
     sharedFolders: [],
     closeToTray: false,
     status: null,
@@ -159,7 +160,14 @@ describe("managedWorkerStore pure helpers", () => {
 
     expect(shouldHideToTray(makeStatus({ state: "stopped", close_to_tray: true }), true)).toBe(false);
     expect(shouldHideToTray(makeStatus({ state: "running", close_to_tray: false }), false)).toBe(false);
-    expect(shouldHideToTray(makeStatus({ state: "running", close_to_tray: true }), true)).toBe(true);
+    expect(
+      shouldHideToTray(makeStatus({ state: "running", close_to_tray: true, tray_available: true }), true),
+    ).toBe(true);
+    // No tray icon (it failed to build, or this desktop has no tray): never hide.
+    expect(
+      shouldHideToTray(makeStatus({ state: "running", close_to_tray: true, tray_available: false }), true),
+    ).toBe(false);
+    expect(shouldHideToTray(makeStatus({ state: "running", close_to_tray: true }), true)).toBe(false);
 
     expect(shortWorkerFingerprint("ABCD-EFGH_1234xyz")).toBe("ABCD EFGH 1234");
     expect(shortWorkerFingerprint(null)).toBe("");
@@ -185,7 +193,9 @@ describe("managedWorkerStore actions", () => {
     setManagedWorkerBackend(fake.backend);
 
     const store = useManagedWorkerStore.getState();
-    expect(store.networkScope).toBe("lan");
+    // Least exposure by default: LAN / remote need an explicit choice.
+    expect(useManagedWorkerStore.getInitialState().networkScope).toBe("local");
+    expect(store.networkScope).toBe("local");
     expect(store.sharedFolders).toEqual([]);
     expect(store.closeToTray).toBe(false);
 
@@ -283,5 +293,24 @@ describe("workerBadges managed mode", () => {
     const badge = workerLifecycleBadge(info);
     expect(badge?.label).toBe("Desktop");
     expect(badge?.tone).toBe("neutral");
+  });
+});
+
+describe("localGpuBlockReason (local training/inference vs. remote jobs)", () => {
+  it("blocks only while the managed worker reports a running job, refreshing first", async () => {
+    const fake = makeFakeBackend(makeStatus({ state: "running", pid: 1, running_jobs: 0 }));
+    setManagedWorkerBackend(fake.backend);
+
+    useManagedWorkerStore.setState({ status: makeStatus({ state: "stopped" }) });
+    expect(await localGpuBlockReason("training")).toBeNull();
+
+    useManagedWorkerStore.setState({ status: makeStatus({ state: "running", pid: 1 }) });
+    expect(await localGpuBlockReason("training")).toBeNull();
+
+    // A remote job started since the last poll: the refresh sees it.
+    fake.setCurrent(makeStatus({ state: "running", pid: 1, running_jobs: 2 }));
+    const reason = await localGpuBlockReason("inference");
+    expect(reason).toMatch(/running 2 jobs for SLEAP Connect/);
+    expect(reason).toMatch(/local inference can't start/);
   });
 });

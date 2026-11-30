@@ -23,7 +23,8 @@ import {
 import { getSleapShareBaseUrl } from "./lib/sleapShare/config";
 import { readOpenFileParam } from "./lib/windowRouting";
 import { isTauri } from "./platform";
-import { setupCloseHandler } from "./lib/quit";
+import { quitApp, setupCloseHandler } from "./lib/quit";
+import { requestStopServing } from "./lib/managedWorkerStop";
 import { toast } from "./lib/notify";
 import {
   configureLibavDecoder,
@@ -99,6 +100,17 @@ export default function App() {
     (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       const fn = await listen<string>("managed-worker-tray-action", async (event) => {
+        // Tray Stop Serving / Stop Serving & Quit: Rust has already brought the
+        // window forward; the stop goes through the one path that asks first
+        // when a remote job is running.
+        if (event.payload === "stop-serving") {
+          await requestStopServing("stop");
+          return;
+        }
+        if (event.payload === "stop-and-quit") {
+          await quitApp();
+          return;
+        }
         if (event.payload !== "copy-pair-code") return;
         useAppStore.getState().setConnectWindowOpen(true, "this-computer");
         const res = await useManagedWorkerStore.getState().fetchPairCode();

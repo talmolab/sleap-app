@@ -3073,6 +3073,16 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         set({ status: "error", error: "Training requires the desktop app" });
         return;
       }
+      // "Share This Computer" running a remote job holds the GPU: refuse local
+      // training up front (Rust's run_python_command enforces it too).
+      {
+        const { localGpuBlockReason } = await import("@/stores/managedWorkerStore");
+        const blocked = await localGpuBlockReason("training");
+        if (blocked) {
+          set({ status: "error", error: blocked });
+          return;
+        }
+      }
 
       const { runTraining, startZmqRelay, stopZmqRelay, startProgressRelay, stopProgressRelay, listenTrainingProgress } = await import("@/platform/backend");
       const labelsPath = await localTrainingLabelsPath(config);

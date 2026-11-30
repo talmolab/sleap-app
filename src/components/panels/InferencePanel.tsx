@@ -1698,7 +1698,9 @@ function InferencePanelContent() {
                   {managedWorkerStatus.running_jobs} remote job
                   {managedWorkerStatus.running_jobs === 1 ? "" : "s"}
                 </strong>{" "}
-                via SLEAP Connect. Running local inference now may compete for GPU memory (OOM).
+                for SLEAP Connect, so local inference can&apos;t start until{" "}
+                {managedWorkerStatus.running_jobs === 1 ? "it finishes" : "they finish"} (both
+                would compete for the GPU). Run it on a worker instead, or stop sharing.
               </p>
               <button
                 type="button"
@@ -1715,7 +1717,7 @@ function InferencePanelContent() {
         <Button
           className="w-full h-8 text-xs"
           onClick={handleRunInference}
-          disabled={!canRun}
+          disabled={!canRun || (!remoteEnabled && workerGpuBusy)}
           data-tutorial="run-inference-button"
         >
           <Play className="h-3.5 w-3.5 mr-1.5" /> {remoteEnabled ? "Run Remote Inference" : "Run Inference"}

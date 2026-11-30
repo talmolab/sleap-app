@@ -851,6 +851,11 @@ export function AppUpdateSection() {
       });
       if (!proceed) return;
     }
+    // The restart also stops "Share This Computer": ask first if it is running
+    // a remote job, and stop it cleanly before the installer swaps the files
+    // (the same prompt every user-initiated stop goes through).
+    const { stopServingBeforeAppRestart } = await import("@/lib/managedWorkerStop");
+    if (!(await stopServingBeforeAppRestart())) return;
     setUpdating(true);
     try {
       const { invoke } = await import("@tauri-apps/api/core");

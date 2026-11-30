@@ -1,11 +1,16 @@
 /**
  * "Share This Computer" — Desktop-managed `sleap-connect` worker section.
  *
- * Mirrors `ClaudeConnectorSection.tsx` styling: off by default, clear exposure
- * controls, native folder picker with `/` and `$HOME` guardrails, external CLI
- * worker detection + 1-click stop, opt-in menu-bar/system-tray mode, pairing
- * code copy with fingerprint, paired-device revocation, GPU contention notice,
- * and collapsible live log tail.
+ * Mirrors `ClaudeConnectorSection.tsx` styling: off by default, local-only
+ * exposure by default, native folder picker with `/` and `$HOME` guardrails,
+ * external CLI worker detection + targeted stop, left-over worker detection,
+ * an "update sleap-connect" state when it is too old to be managed, opt-in
+ * menu-bar/system-tray mode, pairing code copy with fingerprint,
+ * paired-device revocation, GPU contention notice, and a live log tail.
+ *
+ * Every stop here (toggle off, Stop, Restart) goes through
+ * `requestStopServing` / `requestRestartSharing`, which ask first when the
+ * worker is running a remote job.
  *
  * Desktop only (`isTauri`).
  */
@@ -32,6 +37,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { isTauri } from "@/platform/index";
+import { requestRestartSharing, requestStopServing } from "@/lib/managedWorkerStop";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useTrainingStore } from "@/stores/trainingStore";
 import { useInferenceStore } from "@/stores/inferenceStore";
@@ -117,7 +123,6 @@ export function ShareComputerSection({
   const stoppingExternal = useManagedWorkerStore((s) => s.stoppingExternal);
 
   const start = useManagedWorkerStore((s) => s.start);
-  const stop = useManagedWorkerStore((s) => s.stop);
   const setNetworkScope = useManagedWorkerStore((s) => s.setNetworkScope);
   const addSharedFolder = useManagedWorkerStore((s) => s.addSharedFolder);
   const removeSharedFolder = useManagedWorkerStore((s) => s.removeSharedFolder);
@@ -160,9 +165,13 @@ export function ShareComputerSection({
   const isActive = isManagedWorkerActive(status);
   const isRunning = status?.state === "running";
   const isStarting = status?.state === "starting";
+  const isStopping = status?.state === "stopping";
   const installed = status?.installed ?? true;
+  const needsUpdate = installed && Boolean(status?.needs_update) && !isActive;
   const externalWorkers = status?.external_workers ?? [];
+  const orphanedWorkers = status?.orphaned_workers ?? [];
   const hasLocalExternal = externalWorkers.some((w) => !w.different_host);
+  const hasOrphan = orphanedWorkers.length > 0;
   const localGpuBusy =
     Boolean(status?.local_gpu_busy) || localTrainingRunning || localInferenceRunning;
   const isInstallingSleapConnect =
@@ -182,7 +191,14 @@ export function ShareComputerSection({
     if (checked) {
       await start();
     } else {
-      await stop({ cancelJobs: false });
+      await requestStopServing("stop");
+    }
+  };
+
+  const handleTakeOverOrphan = async () => {
+    await stopExternal({ orphaned: true });
+    if (!(useManagedWorkerStore.getState().status?.orphaned_workers ?? []).length) {
+      await start();
     }
   };
 
@@ -218,8 +234,7 @@ export function ShareComputerSection({
   };
 
   const handleRestartWithChanges = async () => {
-    await stop({ cancelJobs: false });
-    await start();
+    await requestRestartSharing();
   };
 
   const fingerprint = shortWorkerFingerprint(pairCode?.node_id ?? status?.node_id);
@@ -249,7 +264,13 @@ export function ShareComputerSection({
               Starting…
             </span>
           )}
-          {(busy || isStarting) && (
+          {isStopping && (
+            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] bg-muted text-muted-foreground border border-border">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              Stopping…
+            </span>
+          )}
+          {(busy || isStarting || isStopping) && (
             <Loader2 className="ml-auto h-3.5 w-3.5 animate-spin text-muted-foreground" />
           )}
         </div>
@@ -257,7 +278,12 @@ export function ShareComputerSection({
         <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border bg-card/60 p-3">
           <Checkbox
             checked={isActive}
-            disabled={busy || !installed || hasLocalExternal}
+            disabled={
+              busy ||
+              isStopping ||
+              !installed ||
+              (!isActive && (needsUpdate || hasLocalExternal || hasOrphan))
+            }
             onCheckedChange={(v) => void handleToggleShare(v === true)}
             aria-label="Share this computer for remote training & inference"
             className="mt-0.5"
@@ -268,8 +294,8 @@ export function ShareComputerSection({
             </span>
             <span className="block text-[11px] text-muted-foreground leading-snug">
               Runs a SLEAP Connect worker owned by this desktop app so your other devices can
-              submit training and inference jobs to this computer&apos;s GPU. Stops automatically when
-              SLEAP closes unless menu-bar mode is enabled below.
+              submit training and inference jobs to this computer&apos;s GPU. Stops when SLEAP
+              quits (or within seconds if SLEAP crashes) unless menu-bar mode is enabled below.
             </span>
           </span>
         </label>
@@ -313,6 +339,97 @@ export function ShareComputerSection({
         </div>
       )}
 
+      {/* Installed but too old to be managed (no managed API) */}
+      {status && needsUpdate && (
+        <div
+          data-testid="share-computer-update-cta"
+          className="rounded-md border border-sky-500/30 bg-sky-500/10 p-3 space-y-2"
+        >
+          <div className="flex items-start gap-2">
+            <Download className="h-4 w-4 text-sky-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-medium text-foreground">
+                sleap-connect on this computer needs updating
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                The installed <code className="font-mono">sleap-connect</code> can&apos;t be run
+                by SLEAP yet. Update it to share this computer.
+                {status.status_error ? ` (${status.status_error})` : ""}
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="default"
+            className="h-7 text-xs"
+            disabled={isInstallingSleapConnect}
+            onClick={() => void handleInstallSleapConnect()}
+          >
+            {isInstallingSleapConnect ? (
+              <>
+                <Loader2 className="h-3 w-3 mr-1.5 animate-spin" />
+                Updating sleap-connect…
+              </>
+            ) : (
+              <>
+                <Download className="h-3 w-3 mr-1.5" />
+                Update sleap-connect
+              </>
+            )}
+          </Button>
+        </div>
+      )}
+
+      {/* Managed worker left over from an earlier SLEAP session */}
+      {hasOrphan && !isActive && (
+        <div
+          data-testid="orphaned-worker-banner"
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 space-y-2"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1 min-w-0">
+              <p className="font-medium text-amber-200">
+                A sharing worker from an earlier SLEAP session is still running
+              </p>
+              <p className="text-[11px] text-amber-200/80 leading-snug">
+                SLEAP started it before (PID{" "}
+                {orphanedWorkers
+                  .map(
+                    (w) =>
+                      `${w.pid}${w.running_jobs > 0 ? ` · ${w.running_jobs} job${w.running_jobs === 1 ? "" : "s"} running` : ""}`,
+                  )
+                  .join(", ")}
+                ) but no longer controls it. Stop it, or stop it and share from this SLEAP window.
+                Running jobs keep running either way.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+              disabled={stoppingExternal || busy}
+              onClick={() => void stopExternal({ orphaned: true })}
+            >
+              <Power className="h-3 w-3 mr-1.5" />
+              Stop it
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7 text-xs border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+              disabled={stoppingExternal || busy || needsUpdate}
+              onClick={() => void handleTakeOverOrphan()}
+            >
+              <RefreshCw className="h-3 w-3 mr-1.5" />
+              Stop it and share from here
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* External CLI worker warning banner */}
       {externalWorkers.length > 0 && (
         <div
@@ -333,8 +450,8 @@ export function ShareComputerSection({
                       `${w.mode || "cli"} · PID ${w.pid}${w.running_jobs > 0 ? ` · ${w.running_jobs} job${w.running_jobs === 1 ? "" : "s"}` : ""}`,
                   )
                   .join(", ")}
-                ) is currently using this computer&apos;s worker directory. Stop it first to manage
-                sharing from SLEAP Desktop.
+                ) is running on this computer. Stop it first to manage sharing from SLEAP
+                Desktop. Stopping it leaves its running jobs running.
               </p>
             </div>
           </div>
@@ -370,8 +487,8 @@ export function ShareComputerSection({
         >
           <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
           <span>
-            Local training or inference is currently using this computer&apos;s GPU. Running remote
-            jobs at the same time may compete for GPU memory and cause out-of-memory errors.
+            Local training or inference is using this computer&apos;s GPU. While it runs, remote
+            jobs wait in the queue so the two don&apos;t compete for GPU memory.
           </span>
         </div>
       )}
@@ -383,6 +500,15 @@ export function ShareComputerSection({
           className="rounded-md border border-red-500/30 bg-red-500/10 p-2.5 text-[11px] text-red-300"
         >
           {error ?? status?.error}
+        </div>
+      )}
+      {isActive && status?.status_error && (
+        <div
+          data-testid="share-computer-status-error"
+          className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200"
+        >
+          Couldn&apos;t read the worker&apos;s status, so job counts may be out of date:{" "}
+          {status.status_error}
         </div>
       )}
 
@@ -517,7 +643,8 @@ export function ShareComputerSection({
           <span className="block text-[10px] text-muted-foreground">
             When enabled and sharing is active, closing the last SLEAP window hides it to the menu
             bar / system tray instead of quitting. Use <strong>Stop Serving &amp; Quit</strong> from
-            the tray menu to exit completely.
+            the tray menu to exit completely. If this desktop can&apos;t show a tray icon, closing
+            the window quits as usual.
           </span>
         </span>
       </label>
@@ -570,7 +697,7 @@ export function ShareComputerSection({
                 variant="outline"
                 className="h-7 text-xs text-muted-foreground hover:text-amber-400"
                 disabled={busy}
-                onClick={() => void stop({ cancelJobs: false })}
+                onClick={() => void requestStopServing("stop")}
               >
                 <Power className="h-3 w-3 mr-1" />
                 Stop

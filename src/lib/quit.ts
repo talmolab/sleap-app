@@ -11,6 +11,12 @@ import {
   useManagedWorkerStore,
   type ManagedWorkerStatus,
 } from "../stores/managedWorkerStore";
+import {
+  planWorkerStop,
+  showWorkerStopPrompt,
+  type WorkerStopDecision,
+  type WorkerStopPromptRequest,
+} from "./managedWorkerStop";
 
 let pendingQuitResolve: ((confirmed: boolean) => void) | null = null;
 
@@ -22,17 +28,6 @@ export function resolveQuitConfirm(confirmed: boolean) {
   }
 }
 
-export type WorkerQuitDecision = "stop-let-finish" | "cancel-and-quit" | "stay-open";
-
-let pendingWorkerQuitResolve: ((decision: WorkerQuitDecision) => void) | null = null;
-
-/** Resolve the pending active-worker-job quit confirmation. Called by the UI. */
-export function resolveWorkerQuitConfirm(decision: WorkerQuitDecision) {
-  if (pendingWorkerQuitResolve) {
-    pendingWorkerQuitResolve(decision);
-    pendingWorkerQuitResolve = null;
-  }
-}
 
 async function confirmUnsaved(): Promise<boolean> {
   const store = useAppStore.getState();
@@ -48,14 +43,6 @@ async function confirmUnsaved(): Promise<boolean> {
   });
 }
 
-async function confirmActiveWorkerJobs(runningJobs: number): Promise<WorkerQuitDecision> {
-  const store = useAppStore.getState();
-  store.set("workerQuitRunningJobs", runningJobs);
-  store.set("workerQuitConfirmOpen", true);
-  return new Promise<WorkerQuitDecision>((resolve) => {
-    pendingWorkerQuitResolve = resolve;
-  });
-}
 
 /** Injectable desktop lifecycle hooks (seam for unit tests). */
 export interface QuitDesktopHooks {
@@ -65,7 +52,8 @@ export interface QuitDesktopHooks {
   getCloseToTrayPref(): boolean;
   confirmUnsaved(): Promise<boolean>;
   confirmOtherWindows(): Promise<boolean>;
-  confirmActiveWorkerJobs(runningJobs: number): Promise<WorkerQuitDecision>;
+  /** The shared running-remote-job prompt (src/lib/managedWorkerStop.ts). */
+  confirmActiveWorkerJobs(req: WorkerStopPromptRequest): Promise<WorkerStopDecision>;
   hideCurrentWindow(): Promise<void>;
   destroyCurrentWindow(): Promise<void>;
   invokeCleanQuit(cancelWorkerJobs: boolean): Promise<void>;
@@ -105,7 +93,7 @@ function defaultDesktopHooks(): QuitDesktopHooks {
     async confirmOtherWindows() {
       return confirmOtherWindows(await tauriQuitPeers());
     },
-    confirmActiveWorkerJobs,
+    confirmActiveWorkerJobs: showWorkerStopPrompt,
     async hideCurrentWindow() {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       await getCurrentWindow().hide();
@@ -156,9 +144,9 @@ async function forceQuit(opts?: {
 }
 
 /**
- * Resolve what to do if the Desktop managed worker has active running jobs
- * before quitting. Returns `{ proceed: false }` if the user chose "Stay open",
- * or `{ proceed: true, cancelWorkerJobs }` otherwise.
+ * Resolve what to do if the Desktop managed worker has running remote jobs
+ * before quitting — the same decision every user-initiated stop makes
+ * (`planWorkerStop`). `{ proceed: false }` = the user chose "Stay open".
  */
 async function resolveManagedWorkerBeforeQuit(
   hooks: QuitDesktopHooks,
@@ -169,14 +157,8 @@ async function resolveManagedWorkerBeforeQuit(
     prefetchedStatus !== undefined
       ? prefetchedStatus
       : await hooks.getManagedWorkerStatus().catch(() => null);
-  if (isManagedWorkerActive(status) && (status?.running_jobs ?? 0) > 0) {
-    const decision = await hooks.confirmActiveWorkerJobs(status!.running_jobs);
-    if (decision === "stay-open") {
-      return { proceed: false, cancelWorkerJobs: false };
-    }
-    return { proceed: true, cancelWorkerJobs: decision === "cancel-and-quit" };
-  }
-  return { proceed: true, cancelWorkerJobs: false };
+  const plan = await planWorkerStop(status, "quit", (req) => hooks.confirmActiveWorkerJobs(req));
+  return { proceed: plan.proceed, cancelWorkerJobs: plan.cancelJobs };
 }
 
 // ── Quit across windows ─────────────────────────────────────────────────────
@@ -302,8 +284,9 @@ export async function quitApp(hooksOverride?: QuitDesktopHooks): Promise<void> {
  * - If other windows are open: only check unsaved work in this window and close
  *   just this window (never stop the shared managed worker or hide to tray).
  * - If this is the LAST window:
- *   1. If BOTH managed worker is active AND `close_to_tray` is enabled: hide to
- *      tray (`window.hide()`) preserving all unsaved edits in memory!
+ *   1. If the managed worker is active, `close_to_tray` is enabled AND a tray
+ *      icon exists (`tray_available`): hide to tray (`window.hide()`)
+ *      preserving all unsaved edits in memory. With no icon it never hides.
  *   2. Otherwise: prompt unsaved work (if dirty), prompt active managed-worker
  *      GPU jobs (if `running_jobs > 0`), and route through `app_quit_clean`!
  */

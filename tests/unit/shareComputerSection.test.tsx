@@ -13,6 +13,8 @@ import {
   type ManagedWorkerStatus,
 } from "@/stores/managedWorkerStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
+import { useAppStore } from "@/stores/appStore";
+import { QuitConfirmDialog } from "@/components/dialogs/QuitConfirmDialog";
 
 vi.mock("@/platform/index", () => ({
   isTauri: true,
@@ -85,8 +87,8 @@ function makeBackend(initial: ManagedWorkerStatus) {
       };
       return { ...current };
     },
-    async stop() {
-      calls.push("stop");
+    async stop(opts) {
+      calls.push(`stop:${opts?.cancelJobs ? "cancel" : "keep-jobs"}`);
       current = makeStatus({ close_to_tray: current.close_to_tray });
       return { ...current };
     },
@@ -106,9 +108,11 @@ function makeBackend(initial: ManagedWorkerStatus) {
       };
       return { ...current };
     },
-    async stopExternal() {
-      calls.push("stopExternal");
-      current = { ...current, external_workers: [] };
+    async stopExternal(opts) {
+      calls.push(opts?.orphaned ? "stopOrphaned" : "stopExternal");
+      current = opts?.orphaned
+        ? { ...current, orphaned_workers: [] }
+        : { ...current, external_workers: [] };
       return { ...current };
     },
     async setCloseToTray(enabled) {
@@ -133,8 +137,9 @@ beforeEach(() => {
   cleanup();
   clipboardText = null;
   _resetManagedWorkerSyncFlagForTests();
+  useAppStore.setState(useAppStore.getInitialState());
   useManagedWorkerStore.setState({
-    networkScope: "lan",
+    networkScope: "local",
     sharedFolders: [],
     closeToTray: false,
     status: null,
@@ -310,5 +315,145 @@ describe("ShareComputerSection", () => {
     expect(screen.getByTestId("managed-worker-logs").textContent).toContain(
       "accepted client MacBook",
     );
+  });
+  it("Stop with no remote job stops at once, leaving nothing to ask", async () => {
+    const fake = makeBackend(makeStatus({ state: "running", pid: 1, running_jobs: 0 }));
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(
+      <>
+        <ShareComputerSection />
+        <QuitConfirmDialog />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Stop$/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Stop$/ }));
+    await waitFor(() => expect(fake.calls).toContain("stop:keep-jobs"));
+    expect(screen.queryByTestId("worker-stop-confirm-dialog")).not.toBeInTheDocument();
+  });
+
+  it("Stop, the toggle and Restart all ask first while a remote job runs", async () => {
+    const fake = makeBackend(
+      makeStatus({ state: "running", pid: 1, running_jobs: 1, network_scope: "local" }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(
+      <>
+        <ShareComputerSection />
+        <QuitConfirmDialog />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Stop$/ })).toBeInTheDocument());
+
+    // Stop button → prompt → Keep sharing: nothing stops.
+    fireEvent.click(screen.getByRole("button", { name: /^Stop$/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Keep sharing/i }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("worker-stop-confirm-dialog")).not.toBeInTheDocument(),
+    );
+    expect(fake.calls.some((c) => c.startsWith("stop:"))).toBe(false);
+
+    // Toggle off → prompt → let the job finish: stop without cancelling.
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Share this computer for remote training & inference/i }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /let the job finish/i }));
+    await waitFor(() => expect(fake.calls).toContain("stop:keep-jobs"));
+  });
+
+  it("Restart after a settings change asks, and cancelling the job restarts", async () => {
+    const fake = makeBackend(
+      makeStatus({ state: "running", pid: 1, running_jobs: 2, network_scope: "local" }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    useManagedWorkerStore.setState({ networkScope: "lan" });
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(
+      <>
+        <ShareComputerSection />
+        <QuitConfirmDialog />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByTestId("share-restart-needed")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /^Restart$/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/running 2 jobs/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Cancel the job and restart/i }));
+    await waitFor(() => expect(fake.calls).toContain("start:lan"));
+    const stopIdx = fake.calls.indexOf("stop:cancel");
+    expect(stopIdx).toBeGreaterThan(-1);
+    expect(fake.calls.indexOf("start:lan")).toBeGreaterThan(stopIdx);
+  });
+
+  it("an installed but too-old sleap-connect shows the update state, not the toggle", async () => {
+    const fake = makeBackend(makeStatus({ needs_update: true, managed_api: null }));
+    setManagedWorkerBackend(fake.backend);
+    let installCalls = 0;
+    useEnvironmentStore.setState({
+      installSleapConnect: async () => {
+        installCalls += 1;
+        fake.setStatus(makeStatus({ needs_update: false, managed_api: 1 }));
+      },
+    });
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(<ShareComputerSection />);
+    await waitFor(() =>
+      expect(screen.getByTestId("share-computer-update-cta")).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/needs updating/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: /Share this computer for remote training & inference/i }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Update sleap-connect/i }));
+    await waitFor(() => expect(installCalls).toBe(1));
+    await waitFor(() =>
+      expect(screen.queryByTestId("share-computer-update-cta")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("a managed worker left over from an earlier session is offered stop / take over", async () => {
+    const fake = makeBackend(
+      makeStatus({
+        orphaned_workers: [
+          {
+            data_dir: "/Users/alice/.sleap-connect",
+            pid: 4242,
+            hostname: "alice.local",
+            different_host: false,
+            mode: "managed",
+            background: false,
+            worker_name: null,
+            node_id: null,
+            network_scope: "local",
+            relay_host: null,
+            port: 9631,
+            running_jobs: 1,
+            queued_jobs: 0,
+          },
+        ],
+      }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(<ShareComputerSection />);
+    await waitFor(() => expect(screen.getByTestId("orphaned-worker-banner")).toBeInTheDocument());
+    // Not mislabelled as an external CLI worker.
+    expect(screen.queryByTestId("external-worker-banner")).not.toBeInTheDocument();
+    expect(screen.getByText(/4242 · 1 job running/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: /Share this computer for remote training & inference/i }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: /Stop it and share from here/i }));
+    await waitFor(() => expect(fake.calls).toContain("start:local"));
+    expect(fake.calls.indexOf("stopOrphaned")).toBeLessThan(fake.calls.indexOf("start:local"));
   });
 });

@@ -1,26 +1,69 @@
 import { useAppStore } from "../../stores/appStore";
+import { resolveQuitConfirm } from "../../lib/quit";
 import {
-  resolveQuitConfirm,
-  resolveWorkerQuitConfirm,
-  type WorkerQuitDecision,
-} from "../../lib/quit";
+  resolveWorkerStopConfirm,
+  type WorkerStopContext,
+  type WorkerStopDecision,
+} from "../../lib/managedWorkerStop";
+
+/** Wording for the running-remote-job prompt, per action. */
+export function workerStopCopy(
+  context: WorkerStopContext,
+  runningJobs: number,
+  canLetFinish: boolean,
+  jobsUncertain: boolean,
+): { title: string; body: string; letFinish: string; cancel: string; keep: string } {
+  const plural = runningJobs === 1 ? "" : "s";
+  const jobs =
+    runningJobs > 0
+      ? `${runningJobs} job${plural}`
+      : "a job";
+  const running = jobsUncertain
+    ? `This computer may be running ${jobs} for SLEAP Connect (SLEAP couldn't check just now).`
+    : `This computer is running ${jobs} for SLEAP Connect.`;
+  const action = {
+    stop: "Stopping sharing closes this computer to your paired devices.",
+    restart: "Restarting sharing stops the worker first.",
+    quit: "Quitting SLEAP stops sharing this computer.",
+    update: "Installing the update restarts SLEAP, which stops sharing this computer.",
+  }[context];
+  const windowsNote = canLetFinish
+    ? ""
+    : " On this computer SLEAP can't keep a job running once sharing stops, so stopping cancels it.";
+  const verb = { stop: "stop", restart: "restart", quit: "quit", update: "update" }[context];
+  return {
+    title: `Remote job${plural} running`,
+    body: `${running} ${action}${windowsNote}`,
+    letFinish: context === "quit" ? "Quit, let the job finish" : `Stop sharing, let the job finish`,
+    cancel: `Cancel the job and ${verb}`,
+    keep: {
+      stop: "Keep sharing",
+      restart: "Don't restart",
+      quit: "Stay open",
+      update: "Not now",
+    }[context],
+  };
+}
 
 export function QuitConfirmDialog() {
   const open = useAppStore((s) => s.quitConfirmOpen);
-  const workerOpen = useAppStore((s) => s.workerQuitConfirmOpen);
-  const runningJobs = useAppStore((s) => s.workerQuitRunningJobs);
+  const workerOpen = useAppStore((s) => s.workerStopConfirmOpen);
+  const runningJobs = useAppStore((s) => s.workerStopRunningJobs);
+  const context = useAppStore((s) => s.workerStopContext);
+  const canLetFinish = useAppStore((s) => s.workerStopCanLetFinish);
+  const jobsUncertain = useAppStore((s) => s.workerStopJobsUncertain);
 
   const handleResponse = (confirmed: boolean) => {
     useAppStore.getState().set("quitConfirmOpen", false);
     resolveQuitConfirm(confirmed);
   };
 
-  const handleWorkerResponse = (decision: WorkerQuitDecision) => {
-    useAppStore.getState().set("workerQuitConfirmOpen", false);
-    resolveWorkerQuitConfirm(decision);
+  const handleWorkerResponse = (decision: WorkerStopDecision) => {
+    resolveWorkerStopConfirm(decision);
   };
 
   if (!open && !workerOpen) return null;
+  const copy = workerStopCopy(context, runningJobs, canLetFinish, jobsUncertain);
 
   return (
     <>
@@ -52,41 +95,36 @@ export function QuitConfirmDialog() {
       {workerOpen && (
         <div
           className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50"
-          data-testid="worker-quit-confirm-dialog"
+          data-testid="worker-stop-confirm-dialog"
+          role="dialog"
+          aria-label={copy.title}
         >
           <div className="bg-card border border-border rounded-lg p-6 shadow-lg max-w-md mx-4">
-            <h3 className="text-sm font-semibold mb-2">
-              Remote GPU Job{runningJobs === 1 ? "" : "s"} Running
-            </h3>
-            <p className="text-sm text-muted-foreground mb-4">
-              This computer is currently running{" "}
-              <strong className="text-foreground">
-                {runningJobs} remote GPU job{runningJobs === 1 ? "" : "s"}
-              </strong>{" "}
-              for SLEAP Connect. Stopping the worker closes network access immediately; you can
-              either let the active GPU job finish on its own or cancel it now.
-            </p>
+            <h3 className="text-sm font-semibold mb-2">{copy.title}</h3>
+            <p className="text-sm text-muted-foreground mb-4">{copy.body}</p>
             <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                className="w-full px-3 py-2 text-xs font-medium rounded bg-primary text-primary-foreground hover:bg-primary/90 text-left"
-                onClick={() => handleWorkerResponse("stop-let-finish")}
-              >
-                Stop serving &amp; let GPU job finish
-              </button>
+              {canLetFinish && (
+                <button
+                  type="button"
+                  className="w-full px-3 py-2 text-xs font-medium rounded bg-primary text-primary-foreground hover:bg-primary/90 text-left"
+                  onClick={() => handleWorkerResponse("let-finish")}
+                >
+                  {copy.letFinish}
+                </button>
+              )}
               <button
                 type="button"
                 className="w-full px-3 py-2 text-xs font-medium rounded bg-destructive text-destructive-foreground hover:bg-destructive/90 text-left"
-                onClick={() => handleWorkerResponse("cancel-and-quit")}
+                onClick={() => handleWorkerResponse("cancel-jobs")}
               >
-                Cancel job &amp; quit
+                {copy.cancel}
               </button>
               <button
                 type="button"
                 className="w-full px-3 py-2 text-xs rounded bg-secondary text-secondary-foreground hover:bg-secondary/80 text-left"
-                onClick={() => handleWorkerResponse("stay-open")}
+                onClick={() => handleWorkerResponse("keep")}
               >
-                Stay open
+                {copy.keep}
               </button>
             </div>
           </div>

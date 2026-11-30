@@ -2,18 +2,16 @@
  * Unit tests for Desktop quit & close-to-tray flows (`src/lib/quit.ts` +
  * `src/components/dialogs/QuitConfirmDialog.tsx`):
  * - Clean quit routes through `invokeCleanQuit` (`app_quit_clean`), never raw exit(0)
- * - Active managed-worker GPU jobs prompt the 3-option QuitConfirmDialog
- * - Close-to-tray intercepts last-window close ONLY when BOTH worker active AND close_to_tray enabled
+ * - Active managed-worker GPU jobs prompt the shared running-job dialog
+ *   (src/lib/managedWorkerStop.ts), 3 options; 2 where "let finish" is unsupported (Windows)
+ * - Close-to-tray intercepts last-window close ONLY when the worker is active,
+ *   close_to_tray is enabled AND a tray icon exists (tray_available)
  * - Multi-window close never hides to tray or kills the shared managed worker
  */
 import { describe, it, expect, beforeEach, afterEach } from "../bun-test";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
-import {
-  handleWindowCloseRequest,
-  quitApp,
-  type QuitDesktopHooks,
-  type WorkerQuitDecision,
-} from "@/lib/quit";
+import { handleWindowCloseRequest, quitApp, type QuitDesktopHooks } from "@/lib/quit";
+import { showWorkerStopPrompt, type WorkerStopPromptRequest } from "@/lib/managedWorkerStop";
 import { QuitConfirmDialog } from "@/components/dialogs/QuitConfirmDialog";
 import { useAppStore } from "@/stores/appStore";
 import type { ManagedWorkerStatus } from "@/stores/managedWorkerStore";
@@ -37,7 +35,9 @@ function makeStatus(overrides: Partial<ManagedWorkerStatus> = {}): ManagedWorker
     installed: true,
     sleap_connect_bin: "/usr/local/bin/sleap-connect",
     close_to_tray: false,
+    tray_available: true,
     local_gpu_busy: false,
+    let_jobs_finish_supported: true,
     ...overrides,
   };
 }
@@ -48,7 +48,8 @@ function makeHooks(overrides: Partial<QuitDesktopHooks> = {}) {
   let destroyCalls = 0;
   let notifyCalls = 0;
   let confirmUnsavedCalls = 0;
-  let confirmWorkerJobsCalls: number[] = [];
+  const confirmWorkerJobsCalls: number[] = [];
+  const confirmWorkerJobsRequests: WorkerStopPromptRequest[] = [];
 
   const hooks: QuitDesktopHooks = {
     isTauri: true,
@@ -68,9 +69,10 @@ function makeHooks(overrides: Partial<QuitDesktopHooks> = {}) {
     async confirmOtherWindows() {
       return true;
     },
-    async confirmActiveWorkerJobs(n) {
-      confirmWorkerJobsCalls.push(n);
-      return "stop-let-finish";
+    async confirmActiveWorkerJobs(req) {
+      confirmWorkerJobsCalls.push(req.runningJobs);
+      confirmWorkerJobsRequests.push(req);
+      return "let-finish";
     },
     async hideCurrentWindow() {
       hideCalls += 1;
@@ -103,6 +105,7 @@ function makeHooks(overrides: Partial<QuitDesktopHooks> = {}) {
       return confirmUnsavedCalls;
     },
     confirmWorkerJobsCalls,
+    confirmWorkerJobsRequests,
   };
 }
 
@@ -127,7 +130,7 @@ describe("quitApp active-worker-job flows", () => {
     // 1. Stop serving & let GPU job finish -> cancelWorkerJobs = false
     const h1 = makeHooks({
       getManagedWorkerStatus: async () => makeStatus({ state: "running", running_jobs: 1 }),
-      confirmActiveWorkerJobs: async () => "stop-let-finish",
+      confirmActiveWorkerJobs: async () => "let-finish",
     });
     await quitApp(h1.hooks);
     expect(h1.cleanQuitCalls).toEqual([false]);
@@ -135,7 +138,7 @@ describe("quitApp active-worker-job flows", () => {
     // 2. Cancel job & quit -> cancelWorkerJobs = true
     const h2 = makeHooks({
       getManagedWorkerStatus: async () => makeStatus({ state: "running", running_jobs: 2 }),
-      confirmActiveWorkerJobs: async () => "cancel-and-quit",
+      confirmActiveWorkerJobs: async () => "cancel-jobs",
     });
     await quitApp(h2.hooks);
     expect(h2.cleanQuitCalls).toEqual([true]);
@@ -143,50 +146,79 @@ describe("quitApp active-worker-job flows", () => {
     // 3. Stay open -> does NOT quit
     const h3 = makeHooks({
       getManagedWorkerStatus: async () => makeStatus({ state: "running", running_jobs: 1 }),
-      confirmActiveWorkerJobs: async () => "stay-open",
+      confirmActiveWorkerJobs: async () => "keep",
     });
     await quitApp(h3.hooks);
     expect(h3.cleanQuitCalls).toEqual([]);
   });
 
-  it("wires the 3-option QuitConfirmDialog UI buttons cleanly into quitApp", async () => {
+  it("wires the real 3-option dialog (the shared stop prompt) into quitApp", async () => {
     render(<QuitConfirmDialog />);
     const h = makeHooks({
       getManagedWorkerStatus: async () => makeStatus({ state: "running", running_jobs: 2 }),
-      confirmActiveWorkerJobs: async (n) => {
-        useAppStore.getState().set("workerQuitRunningJobs", n);
-        useAppStore.getState().set("workerQuitConfirmOpen", true);
-        return new Promise<WorkerQuitDecision>((resolve) => {
-          const unsub = useAppStore.subscribe((s) => {
-            if (!s.workerQuitConfirmOpen) {
-              unsub();
-              resolve("cancel-and-quit");
-            }
-          });
-        });
-      },
+      confirmActiveWorkerJobs: showWorkerStopPrompt,
     });
 
     const quitPromise = quitApp(h.hooks);
 
     await waitFor(() =>
-      expect(screen.getByTestId("worker-quit-confirm-dialog")).toBeInTheDocument(),
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
     );
-    expect(
-      screen.getByRole("button", { name: /Stop serving & let GPU job finish/i }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Cancel job & quit/i })).toBeInTheDocument();
+    expect(screen.getByText(/running 2 jobs for SLEAP Connect/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Quit, let the job finish/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Cancel the job and quit/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Stay open/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Cancel job & quit/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Cancel the job and quit/i }));
     await quitPromise;
-    expect(useAppStore.getState().workerQuitConfirmOpen).toBe(false);
+    expect(useAppStore.getState().workerStopConfirmOpen).toBe(false);
     expect(h.cleanQuitCalls).toEqual([true]);
+  });
+
+  it("where letting the job finish isn't supported (Windows), offers only cancel or stay", async () => {
+    render(<QuitConfirmDialog />);
+    const h = makeHooks({
+      getManagedWorkerStatus: async () =>
+        makeStatus({ state: "running", running_jobs: 1, let_jobs_finish_supported: false }),
+      confirmActiveWorkerJobs: showWorkerStopPrompt,
+    });
+    const quitPromise = quitApp(h.hooks);
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    expect(screen.queryByRole("button", { name: /let the job finish/i })).toBeNull();
+    expect(screen.getByText(/stopping cancels it/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Stay open/i }));
+    await quitPromise;
+    expect(h.cleanQuitCalls).toEqual([]);
+  });
+
+  it("a stray let-finish where unsupported still cancels, matching what the prompt said", async () => {
+    const h = makeHooks({
+      getManagedWorkerStatus: async () =>
+        makeStatus({ state: "running", running_jobs: 1, let_jobs_finish_supported: false }),
+      confirmActiveWorkerJobs: async () => "let-finish",
+    });
+    await quitApp(h.hooks);
+    expect(h.cleanQuitCalls).toEqual([true]);
+  });
+
+  it("asks even with 0 known jobs when the last status check failed", async () => {
+    const h = makeHooks({
+      getManagedWorkerStatus: async () =>
+        makeStatus({ state: "running", running_jobs: 0, status_error: "timed out" }),
+      confirmActiveWorkerJobs: async (req) => {
+        expect(req.jobsUncertain).toBe(true);
+        return "keep";
+      },
+    });
+    await quitApp(h.hooks);
+    expect(h.cleanQuitCalls).toEqual([]);
   });
 });
 
 describe("handleWindowCloseRequest close-to-tray and active-job flows", () => {
-  it("hides the last window to tray ONLY when BOTH worker is running AND close_to_tray is enabled", async () => {
+  it("hides the last window to tray ONLY when the worker runs, close_to_tray is on AND a tray icon exists", async () => {
     let prevented = 0;
     const h = makeHooks({
       windowCount: async () => 1,
@@ -203,6 +235,23 @@ describe("handleWindowCloseRequest close-to-tray and active-job flows", () => {
     expect(h.confirmUnsavedCalls).toBe(0);
     expect(h.confirmWorkerJobsCalls).toEqual([]);
     expect(h.cleanQuitCalls).toEqual([]);
+  });
+
+  it("never hides when no tray icon exists: it goes through the quit prompt instead", async () => {
+    let prevented = 0;
+    const h = makeHooks({
+      windowCount: async () => 1,
+      getManagedWorkerStatus: async () =>
+        makeStatus({ state: "running", running_jobs: 1, close_to_tray: true, tray_available: false }),
+      getCloseToTrayPref: () => true,
+    });
+
+    await handleWindowCloseRequest({ preventDefault: () => void (prevented += 1) }, h.hooks);
+
+    expect(prevented).toBe(1);
+    expect(h.hideCalls).toBe(0);
+    expect(h.confirmWorkerJobsCalls).toEqual([1]);
+    expect(h.cleanQuitCalls).toEqual([false]);
   });
 
   it("does NOT hide to tray when worker is stopped even if close_to_tray pref is true", async () => {
@@ -227,7 +276,7 @@ describe("handleWindowCloseRequest close-to-tray and active-job flows", () => {
       getManagedWorkerStatus: async () =>
         makeStatus({ state: "running", running_jobs: 1, close_to_tray: false }),
       getCloseToTrayPref: () => false,
-      confirmActiveWorkerJobs: async () => "cancel-and-quit",
+      confirmActiveWorkerJobs: async () => "cancel-jobs",
     });
 
     await handleWindowCloseRequest({ preventDefault: () => void (prevented += 1) }, h.hooks);

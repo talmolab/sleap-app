@@ -11,7 +11,7 @@ import { persist } from "zustand/middleware";
 import { sleapCmd } from "@/lib/sleapPlugin";
 
 export type ManagedWorkerScope = "local" | "lan" | "remote";
-export type ManagedWorkerRunState = "stopped" | "starting" | "running" | "error";
+export type ManagedWorkerRunState = "stopped" | "starting" | "running" | "stopping" | "error";
 
 export interface ManagedPairedDevice {
   node_id: string;
@@ -51,12 +51,26 @@ export interface ManagedWorkerStatus {
   running_jobs: number;
   queued_jobs: number;
   logs: string[];
+  /** Other sleap-connect workers (CLI, or another host sharing this data dir). */
   external_workers: ExternalWorkerInfo[];
+  /** Local `--managed` workers that aren't this app's child (left over from an earlier session). */
+  orphaned_workers?: ExternalWorkerInfo[];
   error: string | null;
+  /** Last `sleap-connect status --json` failure (surfaced, not swallowed). */
+  status_error?: string | null;
   installed: boolean;
   sleap_connect_bin: string | null;
+  /** `managed_api` from `status --json`; null = absent or the command failed. */
+  managed_api?: number | null;
+  /** Installed, but too old to be managed by this app. */
+  needs_update?: boolean;
+  data_dir?: string | null;
   close_to_tray: boolean;
+  /** A tray icon actually exists right now; hiding to the tray requires it. */
+  tray_available?: boolean;
   local_gpu_busy: boolean;
+  /** False on Windows: the stop prompt then offers only cancel / keep. */
+  let_jobs_finish_supported?: boolean;
 }
 
 export interface PairCodeResult {
@@ -76,7 +90,9 @@ export interface ManagedWorkerBackend {
   stop(opts?: { cancelJobs?: boolean }): Promise<ManagedWorkerStatus>;
   pairCode(): Promise<PairCodeResult>;
   revokeClient(nodeId: string): Promise<ManagedWorkerStatus>;
-  stopExternal(opts?: { cancelJobs?: boolean }): Promise<ManagedWorkerStatus>;
+  /** Stop other local workers, always by explicit data dir: CLI workers, or
+   *  (`orphaned: true`) managed workers left over from an earlier session. */
+  stopExternal(opts?: { cancelJobs?: boolean; orphaned?: boolean }): Promise<ManagedWorkerStatus>;
   setCloseToTray(enabled: boolean): Promise<ManagedWorkerStatus>;
   listenStatus(cb: (status: ManagedWorkerStatus) => void): Promise<() => void>;
 }
@@ -112,6 +128,7 @@ const tauriBackend: ManagedWorkerBackend = {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ManagedWorkerStatus>(sleapCmd("managed_worker_stop_external"), {
       cancelJobs: opts?.cancelJobs ?? false,
+      orphaned: opts?.orphaned ?? false,
     });
   },
   async setCloseToTray(enabled) {
@@ -200,12 +217,40 @@ export function isManagedWorkerActive(status: ManagedWorkerStatus | null | undef
   return status?.state === "starting" || status?.state === "running";
 }
 
-/** True ONLY when both the worker is active AND opt-in close-to-tray is enabled. */
+/**
+ * True ONLY when the worker is active, opt-in close-to-tray is enabled, AND a
+ * tray icon actually exists (Rust reports `tray_available`). With no icon the
+ * window is never hidden: there would be no way back to it.
+ */
 export function shouldHideToTray(
   status: ManagedWorkerStatus | null | undefined,
   closeToTrayPref: boolean,
 ): boolean {
-  return isManagedWorkerActive(status) && (status?.close_to_tray ?? closeToTrayPref);
+  return (
+    isManagedWorkerActive(status) &&
+    status?.tray_available === true &&
+    (status?.close_to_tray ?? closeToTrayPref)
+  );
+}
+
+/**
+ * Why a local training/inference job can't start right now, or null. The Rust
+ * command that launches the job enforces the same rule (and holds the GPU lock
+ * while it runs); this is the friendly early refusal in the stores.
+ */
+export async function localGpuBlockReason(kind: "training" | "inference"): Promise<string | null> {
+  const store = useManagedWorkerStore.getState();
+  if (!isManagedWorkerActive(store.status)) return null;
+  const status = (await store.refresh()) ?? store.status;
+  if (!isManagedWorkerActive(status) || !status) return null;
+  const n = status.running_jobs ?? 0;
+  if (n <= 0) return null;
+  const what = kind === "training" ? "training" : "inference";
+  return (
+    `This computer is running ${n} job${n === 1 ? "" : "s"} for SLEAP Connect, so local ${what} ` +
+    `can't start now (both would compete for the GPU). Wait for ${n === 1 ? "it" : "them"} to ` +
+    "finish, or stop sharing this computer in Connect → This Computer."
+  );
 }
 
 /** Short human-readable device/worker fingerprint matching PairWorkerForm. */
@@ -242,7 +287,7 @@ interface ManagedWorkerState {
   setCloseToTray: (enabled: boolean) => Promise<void>;
   fetchPairCode: () => Promise<PairCodeResult | null>;
   revokeClient: (nodeId: string) => Promise<void>;
-  stopExternal: (opts?: { cancelJobs?: boolean }) => Promise<void>;
+  stopExternal: (opts?: { cancelJobs?: boolean; orphaned?: boolean }) => Promise<void>;
   clearError: () => void;
   clearFolderWarning: () => void;
 }
@@ -252,7 +297,8 @@ let syncedCloseToTrayOnce = false;
 export const useManagedWorkerStore = create<ManagedWorkerState>()(
   persist(
     (set, get) => ({
-      networkScope: "lan",
+      // Least exposure by default: LAN / remote need an explicit choice.
+      networkScope: "local",
       sharedFolders: [],
       closeToTray: false,
 
@@ -419,6 +465,14 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
     }),
     {
       name: "sleap-managed-worker",
+      // v1: the default exposure became "local". Pre-release builds persisted
+      // "lan" without the user ever choosing it, so reset that once.
+      version: 1,
+      migrate: (persisted, version) => {
+        const p = (persisted ?? {}) as Partial<ManagedWorkerState>;
+        if (version < 1) return { ...p, networkScope: "local" } as ManagedWorkerState;
+        return p as ManagedWorkerState;
+      },
       partialize: (s) => ({
         networkScope: s.networkScope,
         sharedFolders: s.sharedFolders,

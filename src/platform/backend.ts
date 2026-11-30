@@ -356,17 +356,27 @@ export async function installUv(
 /**
  * Spawn a long-running command and stream stdout/stderr via Channel.
  * Returns true if the process exited successfully.
+ *
+ * `gpuJob` marks local training/inference: Rust refuses it while "Share This
+ * Computer" runs a remote job, and holds the worker's GPU lock while it runs
+ * (src-tauri/src/managed_worker.rs, `begin_local_gpu_job`). Rust also infers
+ * it for `sleap-nn train|track|predict` when not given.
  */
 export async function runPythonCommand(
   program: string,
   args: string[],
-  onEvent: (event: ProcessEvent) => void
+  onEvent: (event: ProcessEvent) => void,
+  gpuJob?: "training" | "inference",
 ): Promise<boolean> {
   if (!isTauri) {
     console.warn("runPythonCommand is only available in Tauri");
     return false;
   }
-  return streamingInvoke<boolean>("run_python_command", { program, args }, onEvent);
+  return streamingInvoke<boolean>(
+    "run_python_command",
+    { program, args, gpuJob: gpuJob ?? null },
+    onEvent,
+  );
 }
 
 /**
@@ -520,7 +530,7 @@ export async function runTraining(
   console.log("[training] Running:", command);
   console.log("[training] Model will be saved to:", modelPath);
 
-  const success = await runPythonCommand("sleap-nn", args, onEvent);
+  const success = await runPythonCommand("sleap-nn", args, onEvent, "training");
   console.log("[training] Process finished: success=%s", success);
 
   return { success, command, modelPath };
@@ -813,7 +823,7 @@ export async function runInference(
 
     const command = `${program} ${args.join(" ")}`;
     console.log("[inference] Running:", command);
-    const success = await runPythonCommand(program, args, onEvent);
+    const success = await runPythonCommand(program, args, onEvent, "inference");
     console.log("[inference] Process finished: success=%s, output=%s", success, outputPath);
     return { success, outputPath, command };
   } finally {

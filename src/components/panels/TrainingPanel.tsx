@@ -1891,8 +1891,9 @@ function TrainingPanelContent() {
                       {managedWorkerStatus.running_jobs} remote job
                       {managedWorkerStatus.running_jobs === 1 ? "" : "s"}
                     </strong>{" "}
-                    via SLEAP Connect. Starting local training now may cause GPU memory (OOM)
-                    collisions.
+                    for SLEAP Connect, so local training can&apos;t start until{" "}
+                    {managedWorkerStatus.running_jobs === 1 ? "it finishes" : "they finish"} (both
+                    would compete for the GPU). Train on a worker instead, or stop sharing.
                   </p>
                   <button
                     type="button"
@@ -1910,7 +1911,7 @@ function TrainingPanelContent() {
               <Button
                 className="flex-1 h-8 text-xs"
                 onClick={handleStart}
-                disabled={!canStart || dryRunning}
+                disabled={!canStart || dryRunning || (!remoteEnabled && workerGpuBusy)}
                 data-tutorial="start-training-button"
               >
                 <Upload className="h-3.5 w-3.5 mr-1.5" />

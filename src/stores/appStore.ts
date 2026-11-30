@@ -634,9 +634,13 @@ export interface AppState {
   /** Which Connect view section to show when opening ConnectDialog (desktop). */
   connectWindowTab: "workers" | "this-computer";
   quitConfirmOpen: boolean;
-  /** Active remote GPU job prompt on Quit when Desktop managed worker is busy. */
-  workerQuitConfirmOpen: boolean;
-  workerQuitRunningJobs: number;
+  /** Running-remote-job prompt before stopping "Share This Computer"
+   *  (see src/lib/managedWorkerStop.ts). */
+  workerStopConfirmOpen: boolean;
+  workerStopRunningJobs: number;
+  workerStopContext: "stop" | "restart" | "quit" | "update";
+  workerStopCanLetFinish: boolean;
+  workerStopJobsUncertain: boolean;
 
   // === Getting-started tutorial (transient, not persisted) ===
   tutorialActive: boolean;
@@ -1183,8 +1187,11 @@ export const useAppStore = create<AppState>()(
       connectWindowOpen: false,
       connectWindowTab: "workers",
       quitConfirmOpen: false,
-      workerQuitConfirmOpen: false,
-      workerQuitRunningJobs: 0,
+      workerStopConfirmOpen: false,
+      workerStopRunningJobs: 0,
+      workerStopContext: "stop",
+      workerStopCanLetFinish: true,
+      workerStopJobsUncertain: false,
 
       tutorialActive: false,
       tutorialStepIndex: 0,
