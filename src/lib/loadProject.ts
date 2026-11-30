@@ -16,7 +16,6 @@ import {
   readCoco,
   isCocoData,
   RemoteIOError,
-  SlpFormatError,
   redactUrl,
   redactedCauseSummary,
   type CocoJson,
@@ -34,14 +33,36 @@ import {
   enumerateTauriDlcDir,
   joinPosix,
 } from "./dlcFileSystem";
-import { consumeLastBrowserFileHandle } from "../platform/index";
+import { consumeLastBrowserFileHandle, isTauri } from "../platform/index";
+import { isRecordableRecentPath } from "./recentProjects";
 import { toast } from "@/lib/notify";
 import { confirmDiscardUnsavedWork } from "./unsavedGuard";
 import { resolveExternalVideos } from "./resolveVideos";
 import { installTauriFsResolver } from "./fsResolver";
 import { fileSize, readRange } from "./nativeRange";
 import { sleapCmd } from "./sleapPlugin";
-import { basenameFromUrl } from "./urlOpen";
+import {
+  basenameFromUrl,
+  confirmExternalRemoteUrl,
+  isSafeRemoteUrl,
+} from "./urlOpen";
+import { applyHashState } from "./urlState";
+import { isReportedSlpError, toastLoadError, type Format3Policy } from "./slpAccess";
+import { isStreamingIncompleteError } from "./slpFormat";
+import {
+  detectSleapShareUrl,
+  fetchShareMembers,
+  fetchShareMetadata,
+  redeemHandoffTicket,
+  resolveShareCompanionVideos,
+} from "./sleapShare/openFromShare";
+import {
+  isCredentialOriginAllowedForTarget,
+  isLoopbackHost,
+  isSameShareOrigin,
+} from "./sleapShare/config";
+import { createAuthenticatedHttpRangeSource } from "./sleapShare/httpRangeSource";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 
 // Files larger than this open via the B-seam native range reader (lazy, on-disk)
 // instead of reading the whole file into WASM memory. Below it, eager is simpler
@@ -201,9 +222,10 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
     useEnvironmentStore.getState().checkSleapNnUpdateAndNotify();
     return true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    toast.error("Failed to load project", { description: msg });
-    console.error("Failed to load project:", err);
+    // A refused file or a cancelled format 3.0 choice was already shown in
+    // its own dialog (slpRead.ts).
+    toastLoadError("Failed to load project", err);
+    if (!isReportedSlpError(err)) console.error("Failed to load project:", err);
     return false;
   } finally {
     store.setLoading(false);
@@ -219,55 +241,264 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
  * a full buffered download). The remotely-opened project has no local path/handle,
  * so it is Save-As only.
  */
-export async function loadProjectFromUrl(url: string): Promise<boolean> {
+export interface LoadProjectFromUrlOptions {
+  /** Friendly display name (e.g. from `?name=` or SLEAP Share metadata). */
+  displayName?: string;
+  /** Single-use private handoff ticket (`ds_tkt_*`) minted by `slp.sh`. */
+  ticket?: string;
+  /** Optional explicit Bearer token (e.g. user's SLEAP Share API token). */
+  token?: string;
+  /** Optional initial view state to restore after load (overrides first-labeled-frame). */
+  viewState?: { videoIdx?: number; frameIdx?: number };
+  /**
+   * When true (external deep links: `sleap://open` and web `?open=`), prompt
+   * the user before fetching any remote URL outside recognized SLEAP Share origins.
+   */
+  confirmExternalOrigin?: boolean;
+  /** Override dev-mode loopback allowance (primarily for unit tests). */
+  allowLocalhost?: boolean;
+}
+
+/**
+ * Load an SLP project from a remote http(s) URL (browser `?open=`, desktop
+ * `sleap://open?url=`, or `File ▸ Open from SLEAP Share / URL…`, issue #217).
+ *
+ * - Public URLs stream directly via sleap-io.js's worker-native HTTP Range
+ *   reader (no full download needed).
+ * - Private SLEAP Share datasets redeem their 1-time `#ticket=` (or reuse the
+ *   user's signed-in SLEAP Share Bearer token) and stream lazily through an
+ *   authenticated `HttpRangeSource` (never putting account tokens in URLs).
+ * - For SLEAP Share multi-file datasets, companion video members are matched
+ *   and attached as streaming URL video backends automatically.
+ * - Restores `#v=&f=` (or explicit `viewState`) when supplied.
+ */
+export async function loadProjectFromUrl(
+  url: string,
+  opts?: LoadProjectFromUrlOptions
+): Promise<boolean> {
   const store = useAppStore.getState();
+
+  const urlCheckOpts =
+    opts?.allowLocalhost !== undefined ? { allowLocalhost: opts.allowLocalhost } : undefined;
+  if (!isSafeRemoteUrl(url, urlCheckOpts)) {
+    toast.error("Blocked unsafe remote URL", {
+      description:
+        "Local, link-local, and private network URLs cannot be opened remotely.",
+    });
+    return false;
+  }
+
+  if (opts?.confirmExternalOrigin) {
+    const confirmed = await confirmExternalRemoteUrl(url, undefined, urlCheckOpts);
+    if (!confirmed) return false;
+  }
 
   if (!(await confirmDiscardUnsavedWork("Opening a new project"))) return false;
 
-  const name = basenameFromUrl(url);
-  store.setLoading(true, `Streaming ${name}...`);
+  const urlBasename = basenameFromUrl(url);
+  let displayName = opts?.displayName?.trim() || urlBasename;
+  const shareInfo = detectSleapShareUrl(url);
+
+  store.setLoading(true, `Streaming ${displayName}...`);
 
   try {
-    const labels = await readSlpStreaming(url, {
-      openVideos: !LAZY_VIDEO_METADATA,
-      lazyVideoMetadata: LAZY_VIDEO_METADATA,
-      // Must be a bare basename, NOT the URL: io's streaming worker uses
-      // filenameHint as the in-FS (Emscripten) filename, and a value with
-      // "://" and "/" builds an invalid FS path → ENOENT before any range read.
-      filenameHint: name,
-      h5wasmUrl: H5WASM_URL,
-      onProgress: reportParseProgress,
-    });
+    // 1. Resolve Bearer auth if private ticket was supplied OR if the user is
+    //    signed in to this SLEAP Share origin (never leak tokens over plaintext
+    //    non-loopback HTTP or across environments).
+    let bearerToken: string | undefined;
+    if (opts?.token) {
+      const targetParsed = new URL(url);
+      if (
+        targetParsed.protocol === "https:" ||
+        (targetParsed.protocol === "http:" && isLoopbackHost(targetParsed.hostname))
+      ) {
+        bearerToken = opts.token;
+      }
+    }
+    if (!bearerToken && opts?.ticket && shareInfo) {
+      store.setLoading(true, "Authorizing private dataset...");
+      const redeemed = await redeemHandoffTicket(
+        shareInfo.origin,
+        shareInfo.shortcode,
+        opts.ticket
+      );
+      bearerToken = redeemed.token;
+    } else if (!bearerToken && shareInfo) {
+      const shareState = useSleapShareStore.getState();
+      if (!shareState.authChecked) {
+        await shareState.hydrateAuth().catch(() => {});
+      }
+      const creds = useSleapShareStore.getState().credentials;
+      if (
+        creds &&
+        isSameShareOrigin(creds.baseUrl, shareInfo.origin) &&
+        isCredentialOriginAllowedForTarget(creds.baseUrl, url)
+      ) {
+        bearerToken = creds.token;
+      }
+    }
+
+    const authHeaders = bearerToken
+      ? { Authorization: `Bearer ${bearerToken}` }
+      : undefined;
+
+    // 2. For recognized SLEAP Share URLs, fetch members & metadata in parallel
+    //    (best-effort; never blocks opening a plain URL). Always fetch metadata
+    //    so we know whether the dataset is public vs private before deciding
+    //    whether to keep Authorization in `activeRemoteHeaders`.
+    const shareExtrasPromise = shareInfo
+      ? Promise.all([
+          fetchShareMembers(shareInfo.origin, shareInfo.shortcode, bearerToken),
+          fetchShareMetadata(shareInfo.origin, shareInfo.shortcode, bearerToken),
+        ])
+      : null;
+
+    // 3. Stream the .slp (worker-native URL for public, authenticated
+    //    HttpRangeSource for private/authenticated so large files stay lazy).
+    store.setLoading(true, `Streaming ${displayName}...`);
+    let labels: Labels;
+    let httpRangeSource: Awaited<
+      ReturnType<typeof createAuthenticatedHttpRangeSource>
+    > | null = null;
+    try {
+      const streamSource = authHeaders
+        ? (httpRangeSource = await createAuthenticatedHttpRangeSource(url, {
+            headers: authHeaders,
+          }))
+        : url;
+
+      labels = await readSlpStreaming(streamSource, {
+        openVideos: !LAZY_VIDEO_METADATA,
+        lazyVideoMetadata: LAZY_VIDEO_METADATA,
+        // Must be a bare basename, NOT the URL: io's streaming worker uses
+        // filenameHint as the in-FS (Emscripten) filename, and a value with
+        // "://" and "/" builds an invalid FS path → ENOENT before any range read.
+        filenameHint: urlBasename,
+        h5wasmUrl: H5WASM_URL,
+        onProgress: reportParseProgress,
+        // The URL can carry an access token: dialogs name the file only.
+        fileName: displayName,
+        // Format 3.0 files holding non-pose tables (ROIs, masks, label images,
+        // session links) fall back to the full reader below so those tables are
+        // never silently dropped.
+        failIfIncomplete: true,
+      });
+    } catch (streamErr) {
+      if (httpRangeSource?.lastError && !isStreamingIncompleteError(streamErr)) {
+        throw httpRangeSource.lastError;
+      }
+      if (!isStreamingIncompleteError(streamErr)) throw streamErr;
+      store.setLoading(true, `Downloading ${displayName}...`);
+      labels = await loadSlp(url, {
+        openVideos: true,
+        h5: {
+          stream: "download",
+          filenameHint: urlBasename,
+          h5wasmUrl: H5WASM_URL,
+          ...(authHeaders ? { headers: authHeaders } : {}),
+        },
+        onProgress: reportParseProgress,
+        fileName: displayName,
+      });
+    }
+
+    // 4. Resolve friendly dataset name + companion videos from SLEAP Share.
+    let shareIsPrivate: boolean | undefined;
+    if (shareExtrasPromise) {
+      const [membersResp, metaResp] = await shareExtrasPromise;
+      if (metaResp) {
+        shareIsPrivate = metaResp.isPrivate;
+        if (!opts?.displayName) {
+          displayName = metaResp.name || metaResp.originalFilename || displayName;
+        }
+      }
+      if (membersResp && membersResp.members.length > 1) {
+        store.setLoading(true, "Connecting companion videos...");
+        await resolveShareCompanionVideos(
+          labels,
+          url,
+          membersResp.members,
+          authHeaders
+        );
+      }
+    }
+
     store.setLoading(true, "Locating videos...");
     await resolveExternalVideos(labels);
     // No projectPath/handle → plain Save is disabled; user must Save As.
-    store.setLabels(labels, name);
+    store.setLabels(labels, displayName);
+    const shareStore = useSleapShareStore.getState();
+    shareStore.setActiveRemoteUrl(url);
+    // Do NOT retain Authorization headers for public SLEAP Share datasets —
+    // signed-in users opening public `slp.sh` links don't need auth headers
+    // persisted in store state or ever attached to downstream requests.
+    const effectiveRemoteHeaders =
+      shareInfo && shareIsPrivate === false ? null : (authHeaders ?? null);
+    shareStore.setActiveRemoteHeaders(effectiveRemoteHeaders);
+    shareStore.setActiveShareSource(
+      shareInfo
+        ? {
+            origin: shareInfo.origin,
+            shortcode: shareInfo.shortcode,
+            member: shareInfo.member,
+            displayName,
+            isPrivate: shareIsPrivate,
+          }
+        : null
+    );
+
     await openFirstLabeledFrame(labels);
-    toast.success(`Loaded ${name}`, {
+
+    // Restore explicit viewState (from sleap:// or #v=&f= handoff) if provided.
+    if (opts?.viewState) {
+      const st = useAppStore.getState();
+      if (opts.viewState.videoIdx !== undefined) {
+        const targetVideo = labels.videos[opts.viewState.videoIdx];
+        if (targetVideo) st.setVideo(targetVideo);
+      }
+      if (opts.viewState.frameIdx !== undefined) {
+        useAppStore.getState().setFrameIdx(opts.viewState.frameIdx);
+      }
+    } else if (typeof location !== "undefined" && location.hash) {
+      applyHashState();
+    }
+
+    toast.success(`Loaded ${displayName}`, {
       description: `${labels.videos.length} video(s), ${labels.labeledFrames.length} labeled frames`,
     });
     return true;
   } catch (err) {
     // A RemoteIOError's message is already human-readable AND URL/token-redacted
-    // (expired/invalid token, 404, network/CORS). So is an SlpFormatError's (a
-    // file in an SLP format this sleap-io.js can't read): it names the file by
-    // the bare filenameHint and says which tool reads it. Show those as they
-    // are; redactedCauseSummary would prefix the class name, which the
-    // production build minifies. For any other failure (e.g. a corrupt/non-SLP
-    // file, an h5wasm parse error) fall back to io's redactedCauseSummary — an
-    // accurate, credential-scrubbed one-liner — rather than mislabelling
-    // everything "network/CORS". Never log the raw URL or raw error: both can
-    // carry the access token, so redact on the way out.
+    // (expired/invalid token, 404, network/CORS). For any other failure (e.g. a
+    // corrupt/non-SLP file, an h5wasm parse error) fall back to io's
+    // redactedCauseSummary — an accurate, credential-scrubbed one-liner —
+    // rather than mislabelling everything "network/CORS". Never log the raw URL
+    // or raw error: both can carry the access token, so redact on the way out.
     const msg =
-      err instanceof RemoteIOError || err instanceof SlpFormatError
+      err instanceof RemoteIOError
         ? err.message
         : redactedCauseSummary(err);
-    toast.error("Failed to open dataset", { description: msg });
-    console.error(
-      "Failed to open dataset from URL:",
-      redactUrl(url),
-      redactedCauseSummary(err)
-    );
+    const isLikelyPrivateShare =
+      !!shareInfo &&
+      !opts?.ticket &&
+      !useSleapShareStore.getState().credentials &&
+      err instanceof RemoteIOError &&
+      (err.status === 404 || err.status === 401 || err.status === 403);
+    if (isLikelyPrivateShare) {
+      toast.error("Dataset not found or private", {
+        description:
+          "If this is a private SLEAP Share dataset, sign in via File ▸ Open from SLEAP Share / URL… or open it from slp.sh.",
+      });
+    } else {
+      toastLoadError("Failed to open dataset", err, msg);
+    }
+    if (!isReportedSlpError(err)) {
+      console.error(
+        "Failed to open dataset from URL:",
+        redactUrl(url),
+        redactedCauseSummary(err),
+      );
+    }
     return false;
   } finally {
     store.setLoading(false);
@@ -317,6 +548,17 @@ export async function loadProjectFromPath(
       fileBytes = 0;
     }
 
+    const loadEager = async (): Promise<Labels> => {
+      const bytes = await readFile(path);
+      store.setLoading(true, `Parsing ${filename}...`);
+      return loadSlp(bytes, {
+        openVideos: true,
+        h5: { filenameHint: path, h5wasmUrl: H5WASM_URL },
+        onProgress: reportParseProgress,
+        fileName: path,
+      });
+    };
+
     let labels: Labels;
     if (fileBytes > RANGE_READER_THRESHOLD) {
       store.setLoading(true, `Streaming ${filename}...`);
@@ -325,24 +567,26 @@ export async function loadProjectFromPath(
         readRange: (offset: number, length: number) =>
           readRange(path, offset, length),
       };
-      labels = await readSlpStreaming(rangeSource, {
-        // Embedded (pkg.slp) videos: build from videos_json and open each video's
-        // backend on first view (LAZY_VIDEO_METADATA) so a many-video package
-        // opens fast. Eager path (openVideos) reads all per-video metadata now.
-        openVideos: !LAZY_VIDEO_METADATA,
-        lazyVideoMetadata: LAZY_VIDEO_METADATA,
-        filenameHint: path,
-        h5wasmUrl: H5WASM_URL,
-        onProgress: reportParseProgress,
-      });
+      try {
+        labels = await readSlpStreaming(rangeSource, {
+          fileName: path,
+          // Embedded (pkg.slp) videos: build from videos_json and open each video's
+          // backend on first view (LAZY_VIDEO_METADATA) so a many-video package
+          // opens fast. Eager path (openVideos) reads all per-video metadata now.
+          openVideos: !LAZY_VIDEO_METADATA,
+          lazyVideoMetadata: LAZY_VIDEO_METADATA,
+          filenameHint: path,
+          h5wasmUrl: H5WASM_URL,
+          onProgress: reportParseProgress,
+          failIfIncomplete: true,
+        });
+      } catch (streamErr) {
+        if (!isStreamingIncompleteError(streamErr)) throw streamErr;
+        store.setLoading(true, `Reading ${filename}...`);
+        labels = await loadEager();
+      }
     } else {
-      const bytes = await readFile(path);
-      store.setLoading(true, `Parsing ${filename}...`);
-      labels = await loadSlp(bytes, {
-        openVideos: true,
-        h5: { filenameHint: path, h5wasmUrl: H5WASM_URL },
-        onProgress: reportParseProgress,
-      });
+      labels = await loadEager();
     }
 
     store.setLoading(true, "Locating videos...");
@@ -360,6 +604,9 @@ export async function loadProjectFromPath(
 
     store.setLabels(labels, filename, path);
     await openFirstLabeledFrame(labels);
+    if (isTauri && isRecordableRecentPath(path)) {
+      useAppStore.getState().addRecentProject(path);
+    }
 
     toast.success(`Loaded ${filename}`, {
       description: `${labels.videos.length} video(s), ${labels.labeledFrames.length} labeled frames`,
@@ -373,9 +620,10 @@ export async function loadProjectFromPath(
     // resolveExternalVideos above — no separate toast here (avoids a duplicate).
     return true;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    toast.error("Failed to load project", { description: msg });
-    console.error("Failed to load project:", err);
+    // A refused file or a cancelled format 3.0 choice was already shown in
+    // its own dialog (slpRead.ts).
+    toastLoadError("Failed to load project", err);
+    if (!isReportedSlpError(err)) console.error("Failed to load project:", err);
     return false;
   } finally {
     store.setLoading(false);
@@ -403,22 +651,35 @@ export async function loadProjectFromPath(
  *     external video). This avoids hanging on an unreachable external video.
  * The dialog shows its own "Reading & matching…" indicator during this.
  */
-export async function loadLabelsFromSlpFile(file: File): Promise<Labels> {
+export async function loadLabelsFromSlpFile(
+  file: File,
+  format3: Format3Policy = "merge"
+): Promise<Labels> {
   return await loadSlp(file, {
     openVideos: false,
     h5: { h5wasmUrl: H5WASM_URL },
+    format3,
   });
 }
 
-/** Tauri path variant of {@link loadLabelsFromSlpFile} (load-to-Labels, no activate). */
+/**
+ * Tauri path variant of {@link loadLabelsFromSlpFile} (load-to-Labels, no activate).
+ *
+ * `format3` says how to read an SLP format 3.0 file: `"merge"` (default) asks
+ * whether to merge it, showing what the project's 2.x save drops; a caller
+ * that only reads it (never merges or writes it) passes `"view"`.
+ */
 export async function loadLabelsFromSlpPath(
   path: string,
-  readFile: (path: string) => Promise<Uint8Array>
+  readFile: (path: string) => Promise<Uint8Array>,
+  format3: Format3Policy = "merge"
 ): Promise<Labels> {
   const bytes = await readFile(path);
   return await loadSlp(bytes, {
     openVideos: false,
     h5: { filenameHint: path, h5wasmUrl: H5WASM_URL },
+    format3,
+    fileName: path,
   });
 }
 

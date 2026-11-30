@@ -4,10 +4,12 @@
  * PyQt parity: choose one of three "levels" and export a self-contained
  * embedded-image `.pkg.slp` (see exportPackageCommands.ts for the io mapping and
  * the continuous-video embedding gap). Each option previews a LIVE frame count
- * from the current project.
+ * from the current project. The frame images are stored as PNG (the default)
+ * or JPEG at a chosen quality (`PackageImageFormatFields`); the dialog opens
+ * on the user's last choice.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAppStore } from "../../stores/appStore";
 import { commandContext } from "../../commands/CommandContext";
 import {
@@ -18,6 +20,7 @@ import {
   type ExportPackageLevel,
 } from "../../commands/exportPackageCommands";
 import type { Command } from "../../commands/types";
+import { inspectProjectFormat } from "@/lib/slpFormatStatus";
 import {
   Dialog,
   DialogContent,
@@ -26,6 +29,12 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { PackageImageFormatFields, usePackageImageChoice } from "./PackageImageFormatFields";
+import {
+  DEFAULT_SLP_FORMAT_CHOICE,
+  SlpFormatFields,
+  type SlpFormatExportChoice,
+} from "./SlpFormatFields";
 
 interface ExportPackageDialogProps {
   open: boolean;
@@ -67,14 +76,39 @@ export function ExportPackageDialog({
   onOpenChange,
 }: ExportPackageDialogProps) {
   const labels = useAppStore((s) => s.labels);
+  const editSeq = useAppStore((s) => s.editSeq);
   const [level, setLevel] = useState<ExportPackageLevel>("training");
+  const image = usePackageImageChoice(open);
+  const { choice, valid, remember } = image;
+  const [slpFormat, setSlpFormat] = useState<SlpFormatExportChoice>(
+    DEFAULT_SLP_FORMAT_CHOICE,
+  );
+
+  useEffect(() => {
+    if (open) setSlpFormat(DEFAULT_SLP_FORMAT_CHOICE);
+  }, [open]);
+
+  const formatStatus = useMemo(
+    () => (open ? inspectProjectFormat(labels) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open, labels, editSeq],
+  );
 
   const handleExport = useCallback(async () => {
+    if (!valid) return;
+    remember();
     // Close first, as PyQt does: the export's progress overlay (with Cancel)
     // sits below dialogs, so an open dialog would hide it for the whole export.
     onOpenChange(false);
-    await commandContext.execute(COMMAND_BY_LEVEL[level]);
-  }, [level, onOpenChange]);
+    const params: Record<string, unknown> = { image: choice };
+    if (slpFormat.slpVersion !== "auto") {
+      params.slpVersion = slpFormat.slpVersion;
+      if (slpFormat.slpVersion === "v2") {
+        params.unlabeledAs = slpFormat.unlabeledAs;
+      }
+    }
+    await commandContext.execute(COMMAND_BY_LEVEL[level], params);
+  }, [level, choice, valid, remember, slpFormat, onOpenChange]);
 
   if (!labels) return null;
 
@@ -127,11 +161,28 @@ export function ExportPackageDialog({
           })}
         </RadioGroup>
 
+        <PackageImageFormatFields
+          value={choice}
+          onChange={image.setChoice}
+          idPrefix="pkg"
+        />
+
+        <SlpFormatFields
+          value={slpFormat}
+          onChange={setSlpFormat}
+          summary={formatStatus?.summary ?? null}
+          effectiveAutoVersion={formatStatus?.willWriteFormat3 ? "v3" : "v2"}
+          idPrefix="pkg-slp"
+          collapsible
+        />
+
         <div className="flex justify-end gap-2">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleExport}>Export</Button>
+          <Button onClick={handleExport} disabled={!valid}>
+            Export
+          </Button>
         </div>
       </DialogContent>
     </Dialog>

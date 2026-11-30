@@ -21,11 +21,12 @@ import {
 } from "@/components/ui/select";
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
-import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode } from "@/stores/trainingStore";
+import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { getSlotLabel, getConfigSlots, useTrainingStore, BACKBONE_SIZES, resolveBackboneSize } from "@/stores/trainingStore";
 import { checkWandbAuth, detectGpu, type WandbAuth } from "@/platform/backend";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { useAppStore } from "@/stores/appStore";
+import { useEnvironmentStore } from "@/stores/environmentStore";
 import { ModelStatsPreview } from "@/components/dialogs/ModelStatsPreview";
 import type { PreviewFrame } from "@/lib/workerLabels";
 import { getBaselineProfilesForHead, getRecommendedProfileForHead, slotToHeadType } from "@/lib/trainingProfiles";
@@ -43,6 +44,8 @@ import { cropSizeWarnings, isCropHead, negativeFramesWarning, usesNegativeFrames
 import { confirmDialog } from "@/stores/confirmStore";
 import { headTypeMatches } from "@/lib/bboxModels";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
+import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
+import { reusePinNote } from "@/lib/reuseTrainedModel";
 
 /** Tailwind text color per visibility tier, matching the Training panel's log coloring. */
 const VISIBILITY_COLOR: Record<ReturnType<typeof visibilityTier>, string> = {
@@ -84,6 +87,12 @@ interface TrainingConfigDialogProps {
   onSkipUserLabeledChange: (v: boolean) => void;
   existingPredictions: "clear_all" | "replace" | "keep";
   onExistingPredictionsChange: (v: "clear_all" | "replace" | "keep") => void;
+  /**
+   * Max instances and overlap filtering for the inference after training.
+   * Without it (the Connect launcher) the two controls stay disabled.
+   */
+  postInference?: PostTrainingInferenceSettings;
+  onPostInferenceChange?: (v: PostTrainingInferenceSettings) => void;
   /** Client-side only — no sleap-nn schema field for this, see trainingStore.ts. */
   autoOpenWandb: boolean;
   onAutoOpenWandbChange: (v: boolean) => void;
@@ -379,11 +388,14 @@ function PipelineAnchorPartField({
   onUpdate,
   skeletonNodes,
   nodeVisibility,
+  lockedReason = null,
 }: {
   hp: ConfigHyperparams;
   onUpdate: (updates: Partial<ConfigHyperparams>) => void;
   skeletonNodes: string[];
   nodeVisibility: Map<string, NodeVisibility>;
+  /** A reused stage's model fixes the anchor part (lib/reuseTrainedModel.ts): locked, with this note. */
+  lockedReason?: string | null;
 }) {
   return (
     <div id={PIPELINE_FIELD_DEFS.anchorPart.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
@@ -391,8 +403,8 @@ function PipelineAnchorPartField({
         {PIPELINE_FIELD_DEFS.anchorPart.label}
         <HintBubble text="The body part used to center the crop around each animal. Choose one that is consistently visible and near the center of the animal." />
       </span>
-      <Select value={hp.anchorPart ?? "__auto__"} onValueChange={(v) => onUpdate({ anchorPart: v === "__auto__" ? null : v })}>
-        <SelectTrigger className="h-8 text-sm w-40"><SelectValue placeholder="Auto" /></SelectTrigger>
+      <Select value={hp.anchorPart ?? "__auto__"} onValueChange={(v) => onUpdate({ anchorPart: v === "__auto__" ? null : v })} disabled={!!lockedReason}>
+        <SelectTrigger className="h-8 text-sm w-40" aria-label={PIPELINE_FIELD_DEFS.anchorPart.label}><SelectValue placeholder="Auto" /></SelectTrigger>
         <SelectContent>
           <SelectItem value="__auto__">Auto (bbox center)</SelectItem>
           {skeletonNodes.map((n) => {
@@ -412,6 +424,7 @@ function PipelineAnchorPartField({
           })}
         </SelectContent>
       </Select>
+      {lockedReason && <span className="text-xs text-muted-foreground" data-testid="anchor-part-locked">{lockedReason}</span>}
     </div>
   );
 }
@@ -437,6 +450,7 @@ function HeadTabContent({
   remoteFrame,
   configActions,
   mode = "project",
+  skeletonNodes = [],
 }: {
   slot: string;
   modelType: ModelType;
@@ -448,9 +462,12 @@ function HeadTabContent({
   remoteFrame?: (videoIndex: number, frameIdx: number) => Promise<PreviewFrame>;
   configActions?: Pick<TrainingConfigActions, "addConfigFile" | "updateConfigCheckpointPath">;
   mode?: "project" | "worker-file";
+  skeletonNodes?: string[];
 }) {
   const headType = slotToHeadType(modelType, slot);
   const baselineProfiles = getBaselineProfilesForHead(headType);
+  const sleapNnExtras = useEnvironmentStore((s) => s.extras);
+  const backbonesMissing = sleapNnExtras !== null && !sleapNnExtras.backbones;
   // Detectors and centroid models see the whole frame: no crop.
   const showCropSize = slot !== "centroid" && slot !== "bbox";
   const showNegativeFrames = usesNegativeFrames(headType);
@@ -494,8 +511,13 @@ function HeadTabContent({
     [showNegativeFrames, hp.useNegativeFrames, labels],
   );
   const trainingMode = hp.trainingMode ?? "reuse_config";
-  const modelLocked = trainingMode === "resume" || trainingMode === "finetune";
-  const allLocked = trainingMode === "resume";
+  // "Use a trained model": this stage isn't trained, so none of its training
+  // settings apply (PyQt disables every form in that mode).
+  const reused = !!configFile?.reuse;
+  // Lists/browses local model folders, so desktop project mode only.
+  const canReuse = isTauri && mode !== "worker-file";
+  const modelLocked = trainingMode === "resume" || trainingMode === "finetune" || reused;
+  const allLocked = trainingMode === "resume" || reused;
   const {
     parseYamlConfig,
     addConfigFile: storeAddConfigFile,
@@ -507,7 +529,7 @@ function HeadTabContent({
 
   const handleBrowseCheckpoint = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         title: "Select Checkpoint File",
         filters: [
@@ -562,9 +584,9 @@ function HeadTabContent({
           const text = reader.result as string;
           const parsed = parseYamlConfig(text, file.name, slot);
           if (parsed) {
-            if (parsed.modelType !== slot && parsed.modelType !== "unknown") {
+            if (parsed.modelType !== "unknown" && !headTypeMatches(headType, { headKey: parsed.modelType })) {
               toast.error("Wrong model type", {
-                description: `The file you selected was a training config for ${parsed.modelType} and cannot be used for ${slot}.`,
+                description: `The file you selected was a training config for ${parsed.modelType} and cannot be used for ${headType}.`,
               });
             }
             addConfigFile(parsed);
@@ -600,11 +622,19 @@ function HeadTabContent({
             <SelectValue placeholder="Select training config file..." />
           </SelectTrigger>
           <SelectContent>
-            {baselineProfiles.map((p) => (
-              <SelectItem key={p.filename} value={p.filename}>
-                {p.label}
-              </SelectItem>
-            ))}
+            {baselineProfiles.map((p) => {
+              const needsBackbones = Boolean(p.requiresBackbones) && backbonesMissing;
+              return (
+                <SelectItem
+                  key={p.filename}
+                  value={p.filename}
+                  disabled={needsBackbones && configFile?.filename !== p.filename}
+                >
+                  {p.label}
+                  {needsBackbones ? " (install Pretrained backbones extra)" : ""}
+                </SelectItem>
+              );
+            })}
             {configFile && !baselineProfiles.some((p) => p.filename === configFile.filename) && (
               <SelectItem value={configFile.filename}>
                 {(() => {
@@ -637,8 +667,18 @@ function HeadTabContent({
         })()}
       </div>
 
+      {/* ── Use a trained model (PyQt's per-tab "Reuse model") ── */}
+      {configFile && canReuse && (
+        <ReuseTrainedModelSection
+          slot={slot}
+          modelType={modelType}
+          configFile={configFile}
+          skeletonNodes={skeletonNodes}
+        />
+      )}
+
       {/* ── Training mode ── */}
-      {configFile && (
+      {configFile && !reused && (
         <div className="mb-5 pb-4 border-b">
           <div className="flex items-center gap-5">
             {([
@@ -1088,9 +1128,22 @@ function HeadTabContent({
             <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="From config..." /></SelectTrigger>
             <SelectContent>
               {BACKBONE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+              {hp.backbone === "pretrained" && (
+                <SelectItem value="pretrained">Pretrained (HuggingFace / timm)</SelectItem>
+              )}
+              {hp.backbone === "dinov2_windowed" && (
+                <SelectItem value="dinov2_windowed">DINOv2 Windowed (RF-DETR)</SelectItem>
+              )}
             </SelectContent>
           </Select>
         </Field>
+        {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && (
+          <p className="text-[10px] text-muted-foreground pl-1">
+            <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
+            Backbone architecture and weights are preserved from the YAML config (requires the{" "}
+            <code className="font-mono">backbones</code> extra in Environment).
+          </p>
+        )}
         {(hp.backbone === "convnext" || hp.backbone === "swint") && (
           <>
             <Field {...HEAD_FIELD_DEFS.backboneSize}>
@@ -1273,6 +1326,8 @@ export function TrainingConfigDialog({
   onSkipUserLabeledChange,
   existingPredictions,
   onExistingPredictionsChange,
+  postInference,
+  onPostInferenceChange,
   autoOpenWandb,
   onAutoOpenWandbChange,
   exportFormat,
@@ -1284,6 +1339,10 @@ export function TrainingConfigDialog({
   configActions,
   mode = "project",
 }: TrainingConfigDialogProps) {
+  const post = onPostInferenceChange ? postInference : undefined;
+  const setPost = (patch: Partial<PostTrainingInferenceSettings>) => {
+    if (post && onPostInferenceChange) onPostInferenceChange({ ...post, ...patch });
+  };
   const pipelineScrollRef = useRef<HTMLDivElement>(null);
   const headScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [activeTab, setActiveTab] = useState("pipeline");
@@ -1417,7 +1476,7 @@ export function TrainingConfigDialog({
     const isPipeline = activeTab === "pipeline";
     const scope = isPipeline
       ? "all model configs"
-      : `the ${getSlotLabel(activeTab).replace(" Config", "")} config`;
+      : `the ${getSlotLabel(activeTab, modelType).replace(" Config", "")} config`;
     const ok = await confirmDialog({
       title: "Reset to profile defaults?",
       message: `This restores ${scope} to the values loaded from the baseline profile, discarding your edits.`,
@@ -1450,7 +1509,7 @@ export function TrainingConfigDialog({
                 <TabsTrigger value="pipeline" className="text-sm px-4 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground">Pipeline</TabsTrigger>
                 {sortedConfigs.map((cf) => (
                   <TabsTrigger key={cf.slot} value={cf.slot} className="text-sm px-4 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground">
-                    {getSlotLabel(cf.slot).replace(" Config", "")}
+                    {getSlotLabel(cf.slot, modelType).replace(" Config", "")}
                   </TabsTrigger>
                 ))}
               </TabsList>
@@ -1526,6 +1585,7 @@ export function TrainingConfigDialog({
                             onUpdate={(updates) => onUpdateSlot("centered_instance", updates)}
                             skeletonNodes={skeletonNodes}
                             nodeVisibility={nodeVisibility}
+                            lockedReason={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
                           />
                         ) : null;
                       })()}
@@ -1562,6 +1622,7 @@ export function TrainingConfigDialog({
                         configs={configs}
                         onUpdateSlot={onUpdateSlot}
                         size="md"
+                        boxSettingsLockedBy={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
                       />
                     </div>
                   )}
@@ -1712,33 +1773,60 @@ export function TrainingConfigDialog({
                           </SelectContent>
                         </Select>
                       </div>
-                      {/* Max Instances and Filter Overlapping Instances are inference-time
-                          post-processing concepts (max detections per frame, NMS/IOU/OKS
-                          overlap filtering) with no sleap-nn training key — disabled here so
-                          the training dialog doesn't imply they affect training. */}
-                      <div id={PIPELINE_FIELD_DEFS.maxInstances.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4 opacity-50">
+                      {/* Max Instances and Filter Overlapping Instances have no sleap-nn
+                          training key: like PyQt's training dialog, they apply to the
+                          inference run after training. */}
+                      <div id={PIPELINE_FIELD_DEFS.maxInstances.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${post ? "" : "opacity-50"}`}>
                         <span className="text-sm text-muted-foreground flex items-center gap-1.5">
                           {PIPELINE_FIELD_DEFS.maxInstances.label}
-                          <HintBubble text="Maximum number of animal instances to detect per frame. Leave empty or check 'No max' for no limit." />
+                          <HintBubble text="Maximum number of animal instances to detect per frame in the inference after training. Check 'No max' for no limit." />
                         </span>
-                        <Input type="number" placeholder="1" disabled className="h-8 text-sm w-16" />
+                        <Input
+                          type="number"
+                          min={1}
+                          placeholder="1"
+                          disabled={!post || post.maxInstances === null}
+                          value={post?.maxInstances ?? ""}
+                          onChange={(e) => {
+                            const n = Math.floor(Number(e.target.value));
+                            if (post && Number.isFinite(n) && n >= 1) setPost({ maxInstances: n });
+                          }}
+                          className="h-8 text-sm w-16"
+                          aria-label="Max instances after training"
+                        />
                       </div>
-                      <label className="flex items-center gap-1.5 opacity-50">
-                        <input type="checkbox" defaultChecked disabled className="accent-primary" />
+                      <label className={`flex items-center gap-1.5 ${post ? "" : "opacity-50"}`}>
+                        <input
+                          type="checkbox"
+                          checked={!post || post.maxInstances === null}
+                          disabled={!post}
+                          onChange={(e) => setPost({ maxInstances: e.target.checked ? null : 2 })}
+                          className="accent-primary"
+                        />
                         <span className="text-sm">No max</span>
                       </label>
                     </div>
                     <div className="flex items-center gap-4">
-                      <label id={PIPELINE_FIELD_DEFS.filterOverlapping.id} data-search-field="" className="flex items-center gap-1.5 scroll-mt-4 opacity-50">
-                        <input type="checkbox" disabled className="accent-primary" />
+                      <label id={PIPELINE_FIELD_DEFS.filterOverlapping.id} data-search-field="" className={`flex items-center gap-1.5 scroll-mt-4 ${post ? "" : "opacity-50"}`}>
+                        <input
+                          type="checkbox"
+                          checked={!!post?.filterOverlapping}
+                          disabled={!post}
+                          onChange={(e) => setPost({ filterOverlapping: e.target.checked })}
+                          className="accent-primary"
+                        />
                         <span className="text-sm flex items-center gap-1">
                           {PIPELINE_FIELD_DEFS.filterOverlapping.label}
-                          <HintBubble text="Removes duplicate detections of the same animal by bounding-box IOU or pose OKS overlap. This is an inference-time post-processing step, not a training parameter — it's disabled here and configured when running inference instead." />
+                          <HintBubble text="In the inference after training, remove duplicate detections of the same animal by bounding-box IOU or pose OKS overlap." />
                         </span>
                       </label>
-                      <div className="flex items-center gap-2 opacity-50">
+                      <div className={`flex items-center gap-2 ${post?.filterOverlapping ? "" : "opacity-50"}`}>
                         <span className="text-sm text-muted-foreground">Method:</span>
-                        <Select value="iou" disabled>
+                        <Select
+                          value={post?.filterMethod ?? "iou"}
+                          disabled={!post?.filterOverlapping}
+                          onValueChange={(v) => setPost({ filterMethod: v as "iou" | "oks" })}
+                        >
                           <SelectTrigger className="h-8 text-sm w-36"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             <SelectItem value="iou">IOU (bounding box)</SelectItem>
@@ -1746,9 +1834,22 @@ export function TrainingConfigDialog({
                           </SelectContent>
                         </Select>
                       </div>
-                      <div className="flex items-center gap-2 opacity-50">
+                      <div className={`flex items-center gap-2 ${post?.filterOverlapping ? "" : "opacity-50"}`}>
                         <span className="text-sm text-muted-foreground">Threshold:</span>
-                        <Input type="number" value={0.80} disabled step={0.05} className="h-8 text-sm w-16" />
+                        <Input
+                          type="number"
+                          value={post?.filterThreshold ?? 0.8}
+                          disabled={!post?.filterOverlapping}
+                          step={0.05}
+                          min={0}
+                          max={1}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (Number.isFinite(n) && n >= 0 && n <= 1) setPost({ filterThreshold: n });
+                          }}
+                          className="h-8 text-sm w-16"
+                          aria-label="Overlap threshold after training"
+                        />
                       </div>
                     </div>
                   </div>
@@ -2157,6 +2258,7 @@ export function TrainingConfigDialog({
                   remoteFrame={remoteFrame}
                   configActions={configActions}
                   mode={mode}
+                  skeletonNodes={skeletonNodes}
                 />
               </TabsContent>
             ))}

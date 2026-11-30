@@ -3,12 +3,15 @@
  * rebuilt when anything it shows changes.
  */
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { useAppStore, type AppState } from "@/stores/appStore";
+import { PREFERENCES_STORAGE_KEY, useAppStore, type AppState } from "@/stores/appStore";
 import { commandContext } from "@/commands";
 import { isTauri } from "@/lib/platform";
+import { usageDataEnabled } from "@/lib/analytics/consent";
+import { parsePersistedRecentProjects } from "@/lib/recentProjects";
 import { buildAppMenu, type MenuSnapshot } from "./appMenu";
+import { withUserShortcuts, withoutShortcuts } from "./menuShortcuts";
 import type { AppMenu } from "./types";
 
 /**
@@ -18,10 +21,11 @@ import type { AppMenu } from "./types";
  * `overlayVersion` carry no menu text themselves: they change when the undo
  * stack, the skeleton or the frame's instances do, which aren't store fields.
  */
-function pickInputs(s: AppState) {
+export function pickInputs(s: AppState) {
   return {
     projectLoaded: s.projectLoaded,
     projectPath: s.projectPath,
+    recentProjects: s.recentProjects,
     labels: s.labels,
     labeledFrame: s.labeledFrame,
     hasChanges: s.hasChanges,
@@ -43,26 +47,9 @@ function pickInputs(s: AppState) {
     qcDisplayMode: s.qcDisplayMode,
     showLabels: s.showLabels,
     showEdges: s.showEdges,
-    showBboxes: s.showBboxes,
     bboxDrawMode: s.bboxDrawMode,
-    showCrosshair: s.showCrosshair,
     showInset: s.showInset,
-    temporalLoupe: s.temporalLoupe,
-    edgeStyle: s.edgeStyle,
-    markerSize: s.markerSize,
-    poseOpacity: s.poseOpacity,
-    nodeLabelSize: s.nodeLabelSize,
-    trailLength: s.trailLength,
-    trailNode: s.trailNode,
-    trailAlpha: s.trailAlpha,
-    trailFade: s.trailFade,
-    trailWidth: s.trailWidth,
-    boldLines: s.boldLines,
-    showMeanNodeScore: s.showMeanNodeScore,
-    palette: s.palette,
-    distinctlyColor: s.distinctlyColor,
     colorPredicted: s.colorPredicted,
-    showTrackScore: s.showTrackScore,
     scrubProxyEnabled: s.scrubProxyEnabled,
     hiddenPanels: s.hiddenPanels,
     instanceInitMethod: s.instanceInitMethod,
@@ -72,6 +59,9 @@ function pickInputs(s: AppState) {
     overlayModelOutputs: s.overlayModelOutputs,
     propagateTrackLabels: s.propagateTrackLabels,
     seekbarHeaderGraph: s.seekbarHeaderGraph,
+    shareUsageData: s.shareUsageData,
+    shortcutOverrides: s.shortcutOverrides,
+    shortcutCaptureActive: s.shortcutCaptureActive,
   };
 }
 
@@ -88,8 +78,10 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
   const canRedo = commandContext.canRedo;
   return {
     isTauri,
+    shareUsageData: usageDataEnabled(i.shareUsageData),
     projectLoaded: i.projectLoaded,
     hasProjectPath: !!i.projectPath,
+    recentProjects: i.recentProjects,
     videoNames: i.labels?.videos.map(videoName) ?? [],
     trackNames: i.labels?.tracks.map((t) => t.name) ?? [],
     hasInstance: !!i.instance,
@@ -113,27 +105,9 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     qcDisplayMode: i.qcDisplayMode,
     showLabels: i.showLabels,
     showEdges: i.showEdges,
-    showBboxes: i.showBboxes,
     bboxDrawMode: i.bboxDrawMode,
-    showCrosshair: i.showCrosshair,
     showInset: i.showInset,
-    temporalLoupe: i.temporalLoupe,
-    edgeStyle: i.edgeStyle,
-    markerSize: i.markerSize,
-    poseOpacity: i.poseOpacity,
-    nodeLabelSize: i.nodeLabelSize,
-    trailLength: i.trailLength,
-    trailNode: i.trailNode,
-    trailNodeOptions: i.skeleton?.nodes?.map((n) => n.name) ?? [],
-    trailAlpha: i.trailAlpha,
-    trailFade: i.trailFade,
-    trailWidth: i.trailWidth,
-    boldLines: i.boldLines,
-    showMeanNodeScore: i.showMeanNodeScore,
-    palette: i.palette,
-    distinctlyColor: i.distinctlyColor,
     colorPredicted: i.colorPredicted,
-    showTrackScore: i.showTrackScore,
     scrubProxyEnabled: i.scrubProxyEnabled,
     hiddenPanels: i.hiddenPanels,
     instanceInitMethod: i.instanceInitMethod,
@@ -150,25 +124,56 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
   };
 }
 
+/** The menus for these inputs, showing the user's keyboard shortcuts. */
+function menuFrom(i: MenuInputs): AppMenu {
+  const menu = buildAppMenu(snapshotFrom(i));
+  // While the Shortcuts dialog captures a key, no menu item may own one.
+  return i.shortcutCaptureActive ? withoutShortcuts(menu) : withUserShortcuts(menu, i.shortcutOverrides);
+}
+
 /** The menus for the current state (for one-off reads outside React). */
 export function currentAppMenu(): AppMenu {
-  return buildAppMenu(snapshotFrom(pickInputs(useAppStore.getState())));
+  return menuFrom(pickInputs(useAppStore.getState()));
+}
+
+/**
+ * Follow recent-project updates written by another desktop window (all windows
+ * share `PREFERENCES_STORAGE_KEY` in localStorage). Returns unsubscribe.
+ */
+function syncRecentProjectsAcrossWindows(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== PREFERENCES_STORAGE_KEY || !e.newValue) return;
+    const next = parsePersistedRecentProjects(e.newValue);
+    if (!next) return;
+    if (JSON.stringify(next) !== JSON.stringify(useAppStore.getState().recentProjects)) {
+      useAppStore.getState().set("recentProjects", next);
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
 }
 
 export function useAppMenu(): AppMenu {
+  useEffect(() => syncRecentProjectsAcrossWindows(), []);
   const inputs = useAppStore(useShallow(pickInputs));
-  return useMemo(() => buildAppMenu(snapshotFrom(inputs)), [inputs]);
+  return useMemo(() => menuFrom(inputs), [inputs]);
 }
 
 /** Subscribe to the menus outside React (the native menu); returns unsubscribe. */
 export function subscribeAppMenu(onChange: (menu: AppMenu) => void): () => void {
   let last = pickInputs(useAppStore.getState());
-  onChange(buildAppMenu(snapshotFrom(last)));
-  return useAppStore.subscribe((state) => {
+  onChange(menuFrom(last));
+  const unsubSync = syncRecentProjectsAcrossWindows();
+  const unsubStore = useAppStore.subscribe((state) => {
     const next = pickInputs(state);
     const keys = Object.keys(next) as (keyof MenuInputs)[];
     if (keys.every((k) => Object.is(next[k], last[k]))) return;
     last = next;
-    onChange(buildAppMenu(snapshotFrom(next)));
+    onChange(menuFrom(next));
   });
+  return () => {
+    unsubSync();
+    unsubStore();
+  };
 }

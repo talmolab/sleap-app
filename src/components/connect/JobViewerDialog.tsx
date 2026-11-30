@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { LossPlot } from "@/components/monitors/LossPlot";
+import { DownloadProgressBar } from "@/components/connect/DownloadProgressBar";
 import { isErrorLine, logLineClassName } from "@/lib/processLog";
 import type { JobStreamStatus } from "@/lib/jobStream";
 import { toast } from "@/lib/notify";
@@ -24,6 +25,8 @@ import { useJobStream } from "@/hooks/useJobStream";
 import { useConnectStore } from "@/stores/connectStore";
 import { confirmDialog } from "@/stores/confirmStore";
 import { CANCEL_BUTTON_CLASS, STOP_EARLY_BUTTON_CLASS, endJobConfirm } from "./endJobConfirm";
+import { badgeClassName, workerExposureBadge } from "./workerBadges";
+import { isSettledRelayedConnection } from "@/lib/protocolV1/relayGuard";
 import type { TrainingStatus } from "@/stores/trainingStore";
 
 export interface JobViewerDialogProps {
@@ -68,6 +71,14 @@ export function JobViewerDialog({
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [wrap, setWrap] = useState(true);
   const cancelJobOn = useConnectStore((s) => s.cancelJobOn);
+  const workerConn = useConnectStore((s) => s.connections?.[workerId]);
+  const workerPath = useConnectStore((s) => s.connectionPaths?.[workerId]);
+  const workerInfo = useConnectStore((s) => s.workerInfo?.[workerId]);
+  const exposure =
+    workerConn?.status === "connected"
+      ? workerExposureBadge(workerInfo, workerConn.route, workerPath)
+      : null;
+  const isRelayed = isSettledRelayedConnection(workerConn?.route, workerPath);
   const preRef = useRef<HTMLPreElement>(null);
 
   const stream = useJobStream(workerId, jobId, label);
@@ -98,10 +109,20 @@ export function JobViewerDialog({
     >
       <DialogContent className="sm:max-w-[640px]">
         <DialogHeader>
-          <DialogTitle className="text-sm flex items-center justify-between pr-6">
+          <DialogTitle className="text-sm flex items-center justify-between gap-2 pr-6">
             <span className="truncate">{label}</span>
-            <span className="text-[10px] font-normal text-muted-foreground capitalize">
-              {stream.status}
+            <span className="flex items-center gap-1.5 shrink-0">
+              {exposure && (
+                <span
+                  title={exposure.title}
+                  className={`rounded px-1.5 py-0.25 text-[9px] font-normal ${badgeClassName(exposure.tone)}`}
+                >
+                  {exposure.label}
+                </span>
+              )}
+              <span className="text-[10px] font-normal text-muted-foreground capitalize">
+                {stream.status}
+              </span>
             </span>
           </DialogTitle>
           <DialogDescription className="text-[10px]">
@@ -156,9 +177,18 @@ export function JobViewerDialog({
           )}
         </div>
 
+        {isRelayed && (
+          <div className="rounded border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-200">
+            Connected via relay — logs and metrics stream normally, while bulk result downloads over
+            5 MB prompt for a faster path (SLEAP Share, worker files, or SSH tunnel).
+          </div>
+        )}
+
         {stream.detail && (stream.status === "failed" || stream.status === "canceled") && (
           <p className="text-[11px] text-red-400">{stream.detail}</p>
         )}
+
+        {stream.download && <DownloadProgressBar progress={stream.download} />}
 
         {view === "monitor" ? (
           <LossPlot

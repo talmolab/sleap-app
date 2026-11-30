@@ -1,18 +1,22 @@
 /**
- * Whole-window drag-and-drop routing for a LOADED project. When a file is dropped
- * anywhere on the window (not onto an element-scoped dropzone), classify it and
- * prompt:
- *   - a supported video → "Add to project?" (goes through the normal add flow,
- *     which auto-transcodes legacy codecs on desktop),
- *   - an `.slp` → handled by {@link import("./slpDrop").routeSlpDrop} (Merge / open
- *     in a new window / cancel — see that module),
+ * Whole-window drag-and-drop routing. When a file is dropped anywhere on the
+ * window (not onto an element-scoped dropzone), classify it and act:
+ *   - an `.slp` → handled by {@link import("./slpDrop").routeSlpDrop} (open in
+ *     place on Welcome, or Merge / open in a new window / cancel when loaded),
+ *   - a supported video:
+ *     - on Welcome (`!projectLoaded`) → seed {@link import("@/stores/newProjectSeedStore")}
+ *       and open `NewProjectDialog` with the dropped video(s) staged,
+ *     - on a loaded project → "Add to project?" (goes through the normal add
+ *       flow, which auto-transcodes legacy codecs on desktop),
  *   - anything else → a clear "unsupported file" toast.
  *
- * The catcher overlay + drag-active state live in AppShell/appStore; App.tsx wires
- * the Tauri (`onDragDropEvent`) and browser (`drop`) events to these routers.
+ * The catcher overlay + drag-active state live in AppShell/WelcomeScreen/appStore;
+ * App.tsx wires the Tauri (`onDragDropEvent`) and browser (`drop`) events to
+ * these routers.
  */
 
 import { useAppStore } from "@/stores/appStore";
+import { seedNewProjectWithVideos } from "@/stores/newProjectSeedStore";
 import { toast } from "@/lib/notify";
 import { ellipsizeMiddle } from "@/lib/ellipsize";
 import { choiceDialog } from "@/stores/choiceStore";
@@ -23,6 +27,7 @@ import {
   SUPPORTED_VIDEO_EXTS,
   type PickedVideoFile,
 } from "@/lib/resolveVideos";
+import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 
 /** Last path segment (handles both `/` and `\`). */
 function basename(p: string): string {
@@ -42,6 +47,8 @@ export async function addVideosToProject(picked: PickedVideoFile[]): Promise<num
   const st = useAppStore.getState();
   const labels = st.labels;
   if (!labels) return 0;
+  // A project opened View only gets no new videos.
+  if (refuseEditIfViewOnly()) return 0;
   const added = [];
   for (const pv of picked) {
     const video = await addVideoFileToLabels(labels, pv);
@@ -79,26 +86,55 @@ function rejectUnsupported(names: string[]): void {
   toast(`Can't add ${shown} — drop a video (${supportedList()}) or a .slp file.`);
 }
 
+/** Toast when an unsupported file is dropped on the Welcome screen. */
+export function rejectUnsupportedWelcomeDrop(names: string[]): void {
+  if (names.length === 0) return;
+  const shown = ellipsizeMiddle(basename(names[0]));
+  toast(
+    `Can't open "${shown}" — drop a .slp project or a supported video file.`,
+  );
+}
+
+/** Seed NewProjectDialog with dropped video(s) and open it. */
+function openNewProjectWithVideos(videos: PickedVideoFile[]): void {
+  seedNewProjectWithVideos(videos);
+  useAppStore.getState().setNewProjectDialogOpen(true);
+}
+
 /** Desktop: route file PATHS dropped onto the window (from Tauri `onDragDropEvent`). */
 export async function routeDroppedPaths(paths: string[]): Promise<void> {
+  if (paths.length === 0) return;
   const slp = paths.find((p) => p.toLowerCase().endsWith(".slp"));
   if (slp) {
     const { routeSlpDrop } = await import("./slpDrop");
     await routeSlpDrop(slp);
     return;
   }
-  // Non-.slp drops only act on a loaded project; otherwise the Welcome / New
-  // Project dropzones own the empty-window case.
-  if (!useAppStore.getState().projectLoaded) return;
   const videos = pickedFromPaths(paths);
+  if (!useAppStore.getState().projectLoaded) {
+    if (videos.length) {
+      openNewProjectWithVideos(videos);
+      return;
+    }
+    rejectUnsupportedWelcomeDrop(paths);
+    return;
+  }
   if (videos.length) return promptAddVideos(videos);
   rejectUnsupported(paths);
 }
 
-/** Browser: route dropped `File`s (video-add only; `.slp` is handled in App.tsx). */
+/** Browser: route dropped `File`s (video-add / Welcome fallback; `.slp` is handled in App.tsx / WelcomeScreen). */
 export async function routeDroppedFiles(files: File[]): Promise<void> {
-  if (!useAppStore.getState().projectLoaded) return;
+  if (files.length === 0) return;
   const videos = pickedFromFiles(files);
+  if (!useAppStore.getState().projectLoaded) {
+    if (videos.length) {
+      openNewProjectWithVideos(videos);
+      return;
+    }
+    rejectUnsupportedWelcomeDrop(files.map((f) => f.name));
+    return;
+  }
   if (videos.length) return promptAddVideos(videos);
   rejectUnsupported(files.map((f) => f.name));
 }

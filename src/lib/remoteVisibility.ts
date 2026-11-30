@@ -27,9 +27,11 @@ export type HiddenReason = "no-location" | "not-found" | "outside-shares" | "err
 export interface VideoVisibility {
   index: number;
   local: string;
-  /** The worker-side path this video would resolve to, or `null` if none could be computed at all ("no-location"). */
+  /** The worker-side path this video would resolve to, or `null` if none could be computed at all ("no-location") or the video is embedded in a package. */
   worker: string | null;
   visible: boolean;
+  /** True when this video's frames are embedded inside a `.pkg.slp` package (no separate external video file on the worker). */
+  embedded?: boolean;
   reason?: HiddenReason;
   /** False when visible but outside the worker's shared folders (can't be browsed there). */
   shared?: boolean;
@@ -51,11 +53,21 @@ export function projectVideoPaths(labels: Labels): string[] {
   );
 }
 
+/** Indices of videos whose pixels are already embedded inside a `.pkg.slp` package. */
+export function projectEmbeddedIndices(labels: Labels): Set<number> {
+  const out = new Set<number>();
+  labels.videos.forEach((video, index) => {
+    if (video?.hasEmbeddedImages) out.add(index);
+  });
+  return out;
+}
+
 /**
  * Checks every video path against the worker, bounded to `deps.concurrency`
- * (default 8) concurrent `stat` calls. The candidate is the path itself when
- * it's already under a shared folder, else the path-rule translation, else
- * the path as-is (the same path may exist on both machines).
+ * (default 8) concurrent `stat` calls. Embedded package videos (listed in
+ * `deps.embeddedIndices`) already carry their pixels inside the `.pkg.slp`, so
+ * they skip `stat` and are marked `embedded: true`. External videos try their
+ * shared-folder path, then any path-rule translation, then the local path as-is.
  */
 export async function checkVideoVisibility(
   videoPaths: string[],
@@ -63,6 +75,7 @@ export async function checkVideoVisibility(
     rules: PathMapping[];
     mounts: string[];
     stat: (workerPath: string) => Promise<StatProbe>;
+    embeddedIndices?: ReadonlySet<number>;
     concurrency?: number;
   },
 ): Promise<VideoVisibility[]> {
@@ -70,6 +83,10 @@ export async function checkVideoVisibility(
   // bare local path, which says "no-location" rather than "not-found").
   const located: boolean[] = [];
   const results: VideoVisibility[] = videoPaths.map((local, index) => {
+    if (deps.embeddedIndices?.has(index)) {
+      located[index] = false;
+      return { index, local, worker: null, visible: false, embedded: true };
+    }
     const mapped = isWorkerPath(local, deps.mounts) ? local : translatePath(local, deps.rules);
     located[index] = mapped !== null;
     // Pending: needs a `stat` call below. `reason` stays unset as the marker.
@@ -77,7 +94,7 @@ export async function checkVideoVisibility(
   });
 
   const pending = results
-    .map((r, i) => (r.reason === undefined ? i : -1))
+    .map((r, i) => (!r.embedded && r.reason === undefined ? i : -1))
     .filter((i): i is number => i >= 0);
 
   const concurrency = Math.max(1, deps.concurrency ?? DEFAULT_CONCURRENCY);
@@ -107,12 +124,16 @@ export async function checkVideoVisibility(
   return results;
 }
 
-/** `[]` counts as "all" — there's nothing hidden to warn about. */
+/**
+ * Whether every video has pixels available on the worker (visible on disk
+ * there or already embedded in a `.pkg.slp` package), some do, or none do.
+ * `[]` counts as `"all"` — there's nothing missing to warn about.
+ */
 export function classifyVisibility(v: VideoVisibility[]): VisibilityCase {
   if (v.length === 0) return "all";
-  const visibleCount = v.filter((x) => x.visible).length;
-  if (visibleCount === v.length) return "all";
-  if (visibleCount === 0) return "none";
+  const coveredCount = v.filter((x) => x.visible || x.embedded).length;
+  if (coveredCount === v.length) return "all";
+  if (coveredCount === 0) return "none";
   return "some";
 }
 

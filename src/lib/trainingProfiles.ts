@@ -10,6 +10,7 @@ import baselineMultiClassBottomup from "@/assets/training_profiles/baseline.mult
 import baselineMultiClassTopdown from "@/assets/training_profiles/baseline.multi_class_topdown.yaml?raw";
 import baselineBboxCenternet from "@/assets/training_profiles/baseline.bbox_centernet.yaml?raw";
 import baselineBboxSsd from "@/assets/training_profiles/baseline.bbox_ssd.yaml?raw";
+import baselineBboxDetr from "@/assets/training_profiles/baseline.bbox_detr.yaml?raw";
 import baselineMediumRfTopdownBbox from "@/assets/training_profiles/baseline_medium_rf.topdown_bbox.yaml?raw";
 import baselineLargeRfTopdownBbox from "@/assets/training_profiles/baseline_large_rf.topdown_bbox.yaml?raw";
 import type { ModelType } from "@/stores/trainingStore";
@@ -21,6 +22,8 @@ export interface BaselineProfile {
   /** Display label for config-picker dropdowns, e.g. "Preset: Centered Instance (Medium RF)". */
   label: string;
   content: string;
+  /** True when the preset needs sleap-nn's `[backbones]` extra (`timm`, `transformers`). */
+  requiresBackbones?: boolean;
 }
 
 export const BASELINE_PROFILES: BaselineProfile[] = [
@@ -38,23 +41,27 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
   // (CenterNet first, so it's the default).
   { filename: "baseline.bbox_centernet.yaml", headType: "bbox", label: "Preset: Box Detector (CenterNet)", content: baselineBboxCenternet },
   { filename: "baseline.bbox_ssd.yaml", headType: "bbox", label: "Preset: Box Detector (SSD)", content: baselineBboxSsd },
+  { filename: "baseline.bbox_detr.yaml", headType: "bbox", label: "Preset: Box Detector (DETR)", content: baselineBboxDetr, requiresBackbones: true },
   { filename: "baseline_medium_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Medium RF)", content: baselineMediumRfTopdownBbox },
   { filename: "baseline_large_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Large RF)", content: baselineLargeRfTopdownBbox },
 ];
 
 /**
  * Map a (modelType, slot) pair to the headType used for baseline profile lookup.
- * Slot "centroid" maps directly. Slot "centered_instance" is
- * "centered_instance_bbox" (box crops) in a top-down-box pipeline, else
- * "centered_instance"; slot "bbox" is the "bbox" detector family (see
- * lib/bboxModels.ts — match trained runs with `headTypeMatches`).
- * Slot "config" depends on the pipeline modelType.
+ * Slot "centroid" maps directly. Slot "centered_instance" is the crop-stage
+ * model of a two-stage pipeline: "centered_instance_bbox" (box crops) in a
+ * top-down-box pipeline, "multi_class_topdown" (poses + identity) in a
+ * top-down-ID pipeline, else "centered_instance"; slot "bbox" is the "bbox"
+ * detector family (see lib/bboxModels.ts — match trained runs with
+ * `headTypeMatches`). Slot "config" depends on the pipeline modelType.
  */
 export function slotToHeadType(modelType: ModelType, slot: string): string {
   if (slot === "centroid") return "centroid";
   if (slot === "bbox") return "bbox";
   if (slot === "centered_instance") {
-    return modelType === "top_down_bbox" ? "centered_instance_bbox" : "centered_instance";
+    if (modelType === "top_down_bbox") return "centered_instance_bbox";
+    if (modelType === "top_down_id") return "multi_class_topdown";
+    return "centered_instance";
   }
   // slot === "config" — map from the pipeline's model type
   switch (modelType) {
@@ -64,8 +71,6 @@ export function slotToHeadType(modelType: ModelType, slot: string): string {
       return "bottomup";
     case "bottom_up_id":
       return "multi_class_bottomup";
-    case "top_down_id":
-      return "multi_class_topdown";
     default:
       return slot;
   }

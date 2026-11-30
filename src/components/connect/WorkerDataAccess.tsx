@@ -72,7 +72,7 @@ export function WorkerDataAccess({ workerId, refreshToken = 0 }: WorkerDataAcces
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
           <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-            Folders this worker shares (where it was started, plus sleap-connect add-folder)
+            Folders this worker shares (where it was started, plus subfolders)
           </p>
           <Button
             size="xs"
@@ -85,6 +85,13 @@ export function WorkerDataAccess({ workerId, refreshToken = 0 }: WorkerDataAcces
             Browse files
           </Button>
         </div>
+        <p className="text-[10px] text-muted-foreground">
+          To share another folder on this worker, run{" "}
+          <code className="bg-black/30 px-1 py-0.5 rounded font-mono">
+            uvx sleap-connect add-folder /path/to/folder
+          </code>{" "}
+          on the worker.
+        </p>
         {error && <p className="text-[11px] text-red-400">{error}</p>}
         {loading ? (
           <p className="text-xs text-muted-foreground">Loading…</p>

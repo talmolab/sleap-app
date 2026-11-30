@@ -15,9 +15,10 @@ import {
   SKELETON_TEMPLATES,
   type SkeletonTemplate,
 } from "../lib/skeletonTemplates";
-import { remapInstancePoints } from "../lib/skeletonIO";
+import { remapInstancePoints, type UnmappedNodeFill } from "../lib/skeletonIO";
 import { dirtyFrameTracker } from "../lib/autosaveDirty";
 import { sameSkeletonStructure } from "../lib/skeletonStructure";
+import { copyPoint } from "@/lib/slpFormat";
 
 // ---------------------------------------------------------------------------
 // Snapshot helpers
@@ -36,6 +37,11 @@ interface SkeletonSnapshot {
   /** True when the project had at most one skeleton when this was taken. */
   singleSkeleton: boolean;
   nodes: Node[];
+  /**
+   * Each node's name at snapshot time. Rename mutates `node.name` in place, so
+   * the shared Node objects in `nodes` alone can't restore it.
+   */
+  nodeNames: string[];
   edges: Edge[];
   symmetries: Symmetry[];
   /** For each labeled frame, the points arrays for every instance. */
@@ -64,18 +70,29 @@ export function instanceUsesSkeleton(
   return inst.skeleton === skeleton;
 }
 
-/** Deep-clone a single point. */
+/** Count existing instances in `labels` that belong to `skeleton`. */
+export function countInstancesForSkeleton(
+  labels: Labels | null,
+  skeleton: Skeleton | null,
+): number {
+  if (!labels || !skeleton) return 0;
+  let count = 0;
+  for (const lf of labels.labeledFrames) {
+    for (const inst of lf.instances) {
+      if (instanceUsesSkeleton(labels, inst, skeleton)) count += 1;
+    }
+  }
+  return count;
+}
+
+/**
+ * Deep-clone a single point. Keeps the per-point prediction score, so it
+ * survives a skeleton-edit undo/redo round-trip (predicted instances carry it;
+ * user points leave it undefined), and the `labeled` flag of a node not
+ * labelled in an SLP format 3.0 file.
+ */
 function clonePoint(p: Instance["points"][0]): Instance["points"][0] {
-  return {
-    xy: [p.xy[0], p.xy[1]] as [number, number],
-    visible: p.visible,
-    complete: p.complete,
-    // Preserve the per-point prediction score so it survives a skeleton-edit
-    // undo/redo round-trip (predicted instances carry it; user points leave it
-    // undefined). Without this, undoing a skeleton edit silently dropped scores.
-    score: p.score,
-    name: p.name,
-  };
+  return copyPoint(p);
 }
 
 /**
@@ -88,6 +105,7 @@ function takeSkeletonSnapshot(
 ): SkeletonSnapshot {
   const { labels } = ctx.state;
   const nodes = skeleton ? [...skeleton.nodes] : [];
+  const nodeNames = nodes.map((n) => n.name);
   const edges = skeleton ? [...skeleton.edges] : [];
   const symmetries = skeleton ? [...skeleton.symmetries] : [];
 
@@ -109,6 +127,7 @@ function takeSkeletonSnapshot(
     name: skeleton?.name,
     singleSkeleton: !labels || labels.skeletons.length <= 1,
     nodes,
+    nodeNames,
     edges,
     symmetries,
     instancePoints,
@@ -162,9 +181,14 @@ function restoreSkeletonSnapshot(
   if (!skeleton) return;
 
   skeleton.name = snapshot.name;
-  skeleton.nodes = snapshot.nodes;
-  skeleton.edges = snapshot.edges;
-  skeleton.symmetries = snapshot.symmetries;
+  snapshot.nodes.forEach((n, i) => {
+    n.name = snapshot.nodeNames[i];
+  });
+  // Copies, so a later in-place edit (DeleteNode's splice) can't reach back
+  // into a snapshot still held for redo.
+  skeleton.nodes = [...snapshot.nodes];
+  skeleton.edges = [...snapshot.edges];
+  skeleton.symmetries = [...snapshot.symmetries];
   skeleton.rebuildCache(skeleton.nodes);
   // Single-skeleton projects re-point every instance at the skeleton (the
   // original behavior); with several, each instance keeps its own skeleton.
@@ -218,7 +242,7 @@ function restoreSkeletonSnapshot(
  * Also adds a corresponding NaN point to every existing instance so that
  * point arrays stay aligned with the skeleton node list.
  *
- * Params: { name: string }
+ * Params: { name: string, unmapped?: "unlabeled" | "absent" }
  */
 export const AddNodeCommand: Command = {
   name: "AddNode",
@@ -230,6 +254,8 @@ export const AddNodeCommand: Command = {
 
     const name = params?.name as string | undefined;
     if (!name?.trim()) return;
+    const unmapped: UnmappedNodeFill =
+      params?.unmapped === "unlabeled" ? "unlabeled" : "absent";
 
     // Snapshot before mutation
     const before = beginSkeletonEdit(ctx);
@@ -285,15 +311,22 @@ export const AddNodeCommand: Command = {
           // columnar-backed snapshot array, so an in-place `.push()` is dropped.
           // Element writes go through proxies, but structural changes must set
           // `inst.points` to a fresh array.
-          inst.points = [
-            ...inst.points.map(clonePoint),
-            {
-              xy: [NaN, NaN] as [number, number],
-              visible: false,
-              complete: false,
-              name: newNode.name,
-            },
-          ];
+          const addedPoint =
+            unmapped === "unlabeled"
+              ? {
+                  xy: [NaN, NaN] as [number, number],
+                  visible: false,
+                  complete: false,
+                  labeled: false,
+                  name: newNode.name,
+                }
+              : {
+                  xy: [NaN, NaN] as [number, number],
+                  visible: false,
+                  complete: false,
+                  name: newNode.name,
+                };
+          inst.points = [...inst.points.map(clonePoint), addedPoint];
         }
       }
     }
@@ -312,8 +345,8 @@ export const AddNodeCommand: Command = {
 /**
  * Delete a node from the skeleton.
  *
- * Removes the node, any edges referencing it, and the corresponding point
- * from every instance.
+ * Removes the node, any edges and symmetries referencing it, and the
+ * corresponding point from every instance.
  *
  * Params: { nodeIdx: number }
  */
@@ -333,30 +366,36 @@ export const DeleteNodeCommand: Command = {
 
     const node = skeleton.nodes[nodeIdx];
 
-    // Remove edges referencing this node
-    skeleton.edges = skeleton.edges.filter(
-      (e) => e.source !== node && e.destination !== node
-    );
-
-    // Remove the node
-    skeleton.nodes.splice(nodeIdx, 1);
-    skeleton.rebuildCache(skeleton.nodes);
-
-    // Remove corresponding point from every instance of this skeleton
+    // Clone the surviving points BEFORE the skeleton changes: a point's name
+    // is read from the skeleton by index, so cloning afterwards shifts names.
+    const keptPoints = new Map<Instance, Instance["points"]>();
     if (labels) {
       for (const lf of labels.labeledFrames) {
         for (const inst of lf.instances) {
           if (!instanceUsesSkeleton(labels, inst, skeleton)) continue;
           if (nodeIdx < inst.points.length) {
-            // Reassign, don't splice in place: `inst.points` is a columnar
-            // snapshot array since sleap-io.js 0.5.x (see AddNode).
             const kept = inst.points.map(clonePoint);
             kept.splice(nodeIdx, 1);
-            inst.points = kept;
+            keptPoints.set(inst, kept);
           }
         }
       }
     }
+
+    skeleton.edges = skeleton.edges.filter(
+      (e) => e.source !== node && e.destination !== node
+    );
+    // A leftover symmetry would be written with the missing node as index 0.
+    skeleton.symmetries = skeleton.symmetries.filter(
+      (sym) => !sym.nodes.has(node)
+    );
+
+    skeleton.nodes = skeleton.nodes.filter((_, i) => i !== nodeIdx);
+    skeleton.rebuildCache(skeleton.nodes);
+
+    // Reassign, don't splice in place: `inst.points` is a columnar snapshot
+    // array since sleap-io.js 0.5.x (see AddNode).
+    for (const [inst, kept] of keptPoints) inst.points = kept;
 
     const afterSnapshot = takeSkeletonSnapshot(ctx);
     storeSkeletonUndo(ctx, "DeleteNode", before, afterSnapshot);
@@ -592,6 +631,8 @@ export const LoadSkeletonTemplateCommand: Command = {
  * Params:
  *   - `newSkeleton: Skeleton`  — the parsed skeleton to import.
  *   - `linkMap?: Map<string,string>` — newName → oldName explicit links (rename).
+ *   - `unmapped?: "unlabeled" | "absent"` — how newly added (unlinked) nodes are
+ *     populated on existing instances (default `"absent"`).
  */
 export const OpenSkeletonCommand: Command = {
   name: "OpenSkeleton",
@@ -605,6 +646,8 @@ export const OpenSkeletonCommand: Command = {
     if (!newSkeleton) return;
     const linkMap =
       (params?.linkMap as Map<string, string> | undefined) ?? new Map();
+    const unmapped: UnmappedNodeFill =
+      params?.unmapped === "unlabeled" ? "unlabeled" : "absent";
 
     const before = beginSkeletonEdit(ctx);
 
@@ -651,7 +694,7 @@ export const OpenSkeletonCommand: Command = {
     for (const lf of labels.labeledFrames) {
       for (const inst of lf.instances) {
         if (!instanceUsesSkeleton(labels, inst, skeleton)) continue;
-        inst.points = remapInstancePoints(inst, oldNodes, newNodes, linkMap);
+        inst.points = remapInstancePoints(inst, oldNodes, newNodes, linkMap, unmapped);
         inst.skeleton = skeleton;
       }
     }
@@ -760,14 +803,32 @@ function storeSkeletonUndo(
  * Used by the skeleton undo interceptor.
  */
 const skeletonUndoMap = new WeakMap<object, SkeletonSnapshot>();
+const installedUndoContexts = new WeakSet<CommandContext>();
+
+/**
+ * Attach a pre-mutation skeleton snapshot to an existing `CommandContext`
+ * undo snapshot (e.g. for `MergeConflictsCommand` when unifying skeletons in
+ * place). Ensures the skeleton undo/redo interceptor is installed on `ctx`.
+ */
+export function attachSkeletonUndoToSnapshot(
+  ctx: CommandContext,
+  snapshot: object,
+  skeleton: Skeleton | null = ctx.state.skeleton,
+): void {
+  installSkeletonUndoInterceptor(ctx);
+  skeletonUndoMap.set(snapshot, takeSkeletonSnapshot(ctx, skeleton));
+}
 
 /**
  * Install a skeleton-aware undo/redo interceptor on the CommandContext.
  *
- * This wraps the undo() and redo() methods to also restore skeleton state
- * when skeleton-related commands are undone/redone.
+ * Idempotent per `CommandContext`: wraps `undo()` and `redo()` at most once
+ * so commands that mutate skeleton structure in place can safely ensure it is
+ * installed even before `SkeletonPanel` mounts.
  */
 export function installSkeletonUndoInterceptor(ctx: CommandContext): void {
+  if (installedUndoContexts.has(ctx)) return;
+  installedUndoContexts.add(ctx);
   const originalUndo = ctx.undo.bind(ctx);
   const originalRedo = ctx.redo.bind(ctx);
 

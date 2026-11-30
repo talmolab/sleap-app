@@ -381,12 +381,12 @@ describe("WorkerJobs rendering", () => {
     expect(screen.queryByText(/exit code 1/)).not.toBeInTheDocument();
   });
 
-  it("a running training job owned by this project shows Watch live, Logs, Stop Early and Cancel — not Fetch & Load", async () => {
+  it("a running training job owned by this project shows Monitor, Logs, Stop Early and Cancel — not Fetch & Load", async () => {
     useConnectStore.setState({ listJobs: async () => [job({ state: "running", kind: "train" })] });
     render(
       <WorkerJobs workerId={WORKER_ID} setIntervalImpl={noopSetInterval} clearIntervalImpl={noopClearInterval} />,
     );
-    await waitFor(() => expect(screen.getByRole("button", { name: "Watch live" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Monitor" })).toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Logs" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Stop Early" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeInTheDocument();
@@ -446,7 +446,7 @@ describe("WorkerJobs rendering", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel run" })).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Stop Early" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Watch live" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Monitor" })).not.toBeInTheDocument();
   });
 
   it("a completed track job owned by this project shows View and Fetch & Load", async () => {
@@ -523,7 +523,7 @@ describe("WorkerJobs rendering", () => {
       <WorkerJobs workerId={WORKER_ID} setIntervalImpl={noopSetInterval} clearIntervalImpl={noopClearInterval} />,
     );
     await waitFor(() => expect(screen.getByText("Train centroid")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Watch live" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Monitor" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Logs" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Stop Early" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run again" })).not.toBeInTheDocument();
@@ -572,7 +572,7 @@ describe("WorkerJobs rendering", () => {
     render(
       <WorkerJobs workerId={WORKER_ID} setIntervalImpl={noopSetInterval} clearIntervalImpl={noopClearInterval} />,
     );
-    await waitFor(() => expect(screen.getByRole("button", { name: "Watch live" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Monitor" })).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Remove this run" })).not.toBeInTheDocument();
   });
 

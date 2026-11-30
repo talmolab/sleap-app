@@ -54,7 +54,7 @@ export async function saveDiagnosticsBundle(opts: {
   }
 
   try {
-    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { save } = await import("@/lib/nativeDialog");
     const path = await save({
       defaultPath: defaultName,
       filters: [{ name: "Diagnostics", extensions: ["json"] }],

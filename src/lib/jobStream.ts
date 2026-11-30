@@ -16,6 +16,10 @@
 import type { WorkerEvent } from "@/lib/protocolV1/client";
 import { parseJobTelemetry } from "@/lib/protocolV1/jobTelemetry";
 import {
+  parseDownloadLogLine,
+  type RemoteDownloadProgress,
+} from "@/lib/remoteDownloadProgress";
+import {
   emptyModelProgress,
   mergeLogLines,
   type BatchSample,
@@ -45,6 +49,8 @@ export interface JobStreamState {
   detail: string | null;
   log: string[];
   progressTail: string | null;
+  /** Worker-side `labels_url` download progress before training telemetry begins. */
+  download: RemoteDownloadProgress | null;
   /** For `LossPlot`/`LossViewerDialog` — timing fields stay empty (see module doc). */
   model: ModelProgress;
   result: Record<string, unknown> | null;
@@ -58,6 +64,7 @@ export function initialJobStream(label: string): JobStreamState {
     detail: null,
     log: [],
     progressTail: null,
+    download: null,
     model: emptyModelProgress(label),
     result: null,
     lastSeq: 0,
@@ -136,18 +143,24 @@ function reduceOne(state: JobStreamState, event: WorkerEvent): JobStreamState {
 
   switch (event.topic) {
     case "job.log": {
+      const line = (event.data.line as string) ?? "";
       const { log, progressTail } = mergeLogLines(
         state.log,
-        [{ line: (event.data.line as string) ?? "", progress: event.data.progress === true }],
+        [{ line, progress: event.data.progress === true }],
         state.progressTail,
       );
-      return { ...state, log, progressTail, lastSeq };
+      const download = parseDownloadLogLine(line, state.download);
+      return { ...state, log, progressTail, download, lastSeq };
     }
     case "job.status": {
       const status = parseStatus(event.data.state) ?? state.status;
       const detail = (event.data.detail as string | undefined) ?? null;
       const model = status === "completed" ? withEpochSize(state.model, true) : state.model;
-      return { ...state, status, model, detail: status === "completed" ? null : detail, lastSeq };
+      const download =
+        status === "completed" || status === "failed" || status === "canceled"
+          ? null
+          : state.download;
+      return { ...state, status, model, download, detail: status === "completed" ? null : detail, lastSeq };
     }
     case "job.result":
       return { ...state, result: event.data, lastSeq };
@@ -155,7 +168,12 @@ function reduceOne(state: JobStreamState, event: WorkerEvent): JobStreamState {
       const telemetry = parseJobTelemetry(event);
       if (!telemetry) return { ...state, lastSeq };
       const model = applyTelemetry(state.model, telemetry);
-      return { ...state, model: telemetry.kind === "epoch" ? withEpochSize(model) : model, lastSeq };
+      return {
+        ...state,
+        download: null,
+        model: telemetry.kind === "epoch" ? withEpochSize(model) : model,
+        lastSeq,
+      };
     }
   }
 }

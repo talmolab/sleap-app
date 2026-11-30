@@ -9,8 +9,9 @@
  *
  * Fidelity: a delta captures ONE frame's imageless annotation state at exactly
  * the fidelity the app's own undo system preserves (mirrors CommandContext's
- * `cloneInstances`: skeleton, points {xy, visible, complete, name, score},
- * track, predicted + score, isNegative), plus the frame's bounding boxes. A recovered edited frame therefore
+ * `cloneInstances`: skeleton, points {xy, visible, complete, name, score,
+ * labeled}, track, predicted + score, isNegative, and the instance, frame and
+ * box metadata of SLP format 3.0), plus the frame's bounding boxes. A recovered edited frame therefore
  * matches what an undo would have produced. Instances reference the base's
  * videos/tracks/skeletons BY INDEX — valid because any structural change (new/
  * removed/renamed track, skeleton edit, new video, merge) rewrites the base and
@@ -27,12 +28,22 @@ import {
   LabeledFrame,
   UserBoundingBox,
   PredictedBoundingBox,
+  UserCentroid,
+  PredictedCentroid,
   type BoundingBox,
   type Labels,
   type Video,
   type Track,
   type Skeleton,
 } from "@talmolab/sleap-io.js";
+import {
+  copyPoint,
+  copySourceMark,
+  isPointLabeled,
+  metadataOf,
+  setMetadata,
+  type RecordMetadata,
+} from "@/lib/slpFormat";
 
 /** One keypoint's state (short keys keep the journal compact). */
 export interface PointDelta {
@@ -46,6 +57,11 @@ export interface PointDelta {
   c: boolean;
   /** Point score; null if unscored. */
   s: number | null;
+  /**
+   * `false` for a node not labelled (SLP format 3.0); absent otherwise, so
+   * older journals read as labelled.
+   */
+  l?: false;
 }
 
 /** One instance's state, referencing base track/skeleton by index. */
@@ -59,6 +75,8 @@ export interface InstanceDelta {
   /** Instance-level score (predicted only); null otherwise. */
   s: number | null;
   pts: PointDelta[];
+  /** Instance metadata (SLP format 3.0); absent when none. */
+  md?: RecordMetadata;
 }
 
 /** One bounding box's state. */
@@ -70,6 +88,28 @@ export interface BboxDelta {
   /** Rotation (radians); 0 for axis-aligned. */
   a: number;
   /** Predicted box? */
+  p: boolean;
+  /** Score (predicted only); null otherwise. */
+  s: number | null;
+  /** Index into base.tracks, or -1 if untracked. */
+  t: number;
+  /** Tracking score; null if unrecorded. */
+  ts: number | null;
+  /** Index of the linked instance in this frame's `ins`, or -1. */
+  i: number;
+  /** Category, name, source. */
+  c: string;
+  n: string;
+  src: string;
+  /** Box metadata (SLP format 3.0); absent when none. */
+  md?: RecordMetadata;
+}
+
+/** One centroid's state (e.g. a Centroid Only run's predictions). */
+export interface CentroidDelta {
+  x: number;
+  y: number;
+  /** Predicted centroid? */
   p: boolean;
   /** Score (predicted only); null otherwise. */
   s: number | null;
@@ -99,6 +139,18 @@ export interface FrameDelta {
    * replay then leaves the base frame's boxes as they are.
    */
   bb?: BboxDelta[];
+  /** Frame metadata (SLP format 3.0); absent when none. */
+  md?: RecordMetadata;
+  /**
+   * Centroids. Absent in journals written before centroids were recorded;
+   * replay then leaves the base frame's centroids as they are.
+   */
+  ce?: CentroidDelta[];
+  /**
+   * The frame no longer exists (deleted, or its creation undone); replay
+   * removes it. Absent in journals written before deletions were recorded.
+   */
+  del?: true;
 }
 
 /** Reverse lookups from base entities to their array indices (built per tick). */
@@ -119,20 +171,46 @@ export function buildBaseIndex(labels: Labels): BaseIndex {
   return { videos, tracks, skeletons };
 }
 
+/** A delta recording that (video, frameIdx) no longer has a labeled frame. */
+export function encodeFrameDeletion(
+  video: Video,
+  frameIdx: number,
+  index: BaseIndex,
+): FrameDelta {
+  return { v: index.videos.get(video) ?? -1, f: frameIdx, neg: false, ins: [], del: true };
+}
+
 /** Encode one labeled frame to a delta, referencing base entities by index. */
 export function encodeFrameDelta(frame: LabeledFrame, index: BaseIndex): FrameDelta {
-  return {
+  const delta: FrameDelta = {
     v: index.videos.get(frame.video) ?? -1,
     f: frame.frameIdx,
     neg: frame.isNegative,
     ins: frame.instances.map((inst) => encodeInstance(inst, index)),
     bb: (frame.bboxes ?? []).map((box) => encodeBbox(box, frame, index)),
+    ce: (frame.centroids ?? []).map((c) => ({
+      x: c.x,
+      y: c.y,
+      p: c.isPredicted,
+      s: c instanceof PredictedCentroid ? c.score ?? null : null,
+      t: c.track ? index.tracks.get(c.track) ?? -1 : -1,
+      ts: c.trackingScore ?? null,
+      i: c.instance ? frame.instances.indexOf(c.instance) : -1,
+      c: c.category ?? "",
+      n: c.name ?? "",
+      src: c.source ?? "",
+    })),
   };
+  const md = metadataOf(frame);
+  if (md) delta.md = { ...md };
+  return delta;
 }
 
 function encodeBbox(box: BoundingBox, frame: LabeledFrame, index: BaseIndex): BboxDelta {
   const predicted = box instanceof PredictedBoundingBox;
+  const md = metadataOf(box);
   return {
+    ...(md ? { md: { ...md } } : {}),
     x1: box.x1,
     y1: box.y1,
     x2: box.x2,
@@ -151,6 +229,7 @@ function encodeBbox(box: BoundingBox, frame: LabeledFrame, index: BaseIndex): Bb
 
 function encodeInstance(inst: Instance, index: BaseIndex): InstanceDelta {
   const predicted = inst instanceof PredictedInstance;
+  const md = metadataOf(inst);
   return {
     t: inst.track ? index.tracks.get(inst.track) ?? -1 : -1,
     k: index.skeletons.get(inst.skeleton) ?? -1,
@@ -163,7 +242,9 @@ function encodeInstance(inst: Instance, index: BaseIndex): InstanceDelta {
       v: pt.visible,
       c: pt.complete,
       s: pt.score ?? null,
+      ...(isPointLabeled(pt) ? {} : { l: false as const }),
     })),
+    ...(md ? { md: { ...md } } : {}),
   };
 }
 
@@ -218,8 +299,9 @@ export function decodeJournal(bytes: Uint8Array): {
 /**
  * Apply journal deltas onto a loaded base `Labels`, in order (last write per
  * (video, frameIdx) wins). Existing frames have their instances replaced;
- * frames absent from the base are created. Instances are rebuilt against the
- * base's own track/skeleton objects (by index) so identity is preserved.
+ * frames absent from the base are created; a deletion record removes the
+ * frame. Instances are rebuilt against the base's own track/skeleton objects
+ * (by index) so identity is preserved.
  * Defensive: a delta referencing an out-of-range video/skeleton is skipped
  * rather than throwing (recovery must never crash on a bad record).
  */
@@ -238,6 +320,7 @@ export function applyDeltas(base: Labels, deltas: FrameDelta[]): void {
     m.set(lf.frameIdx, lf);
   }
 
+  const removed = new Set<LabeledFrame>();
   for (const delta of deltas) {
     const video = base.videos[delta.v];
     if (!video) continue; // unknown/out-of-range video — skip defensively
@@ -245,6 +328,12 @@ export function applyDeltas(base: Labels, deltas: FrameDelta[]): void {
     if (!m) {
       m = new Map();
       byVideo.set(video, m);
+    }
+    if (delta.del) {
+      const gone = m.get(delta.f);
+      if (gone) removed.add(gone);
+      m.delete(delta.f);
+      continue;
     }
     let lf = m.get(delta.f);
     if (!lf) {
@@ -257,7 +346,33 @@ export function applyDeltas(base: Labels, deltas: FrameDelta[]): void {
     const slots = delta.ins.map((ins) => rebuildInstance(ins, base));
     lf.instances = slots.filter((inst): inst is Instance => inst !== null);
     lf.isNegative = delta.neg;
+    // Always replace frame metadata so clearing all metadata on an existing
+    // frame in the base draft is not resurrected on replay.
+    lf.metadata = delta.md ? { ...delta.md } : {};
     if (delta.bb) lf.bboxes = delta.bb.map((b) => rebuildBbox(b, base, slots));
+    if (delta.ce) {
+      lf.centroids = delta.ce.map((c) => {
+        const opts = {
+          x: c.x ?? Number.NaN,
+          y: c.y ?? Number.NaN,
+          track: c.t >= 0 ? base.tracks[c.t] ?? null : null,
+          trackingScore: c.ts,
+          instance: c.i >= 0 ? slots[c.i] ?? null : null,
+          category: c.c,
+          name: c.n,
+          source: c.src,
+        };
+        return c.p ? new PredictedCentroid({ ...opts, score: c.s ?? Number.NaN }) : new UserCentroid(opts);
+      });
+    }
+    // Rebuilt records belong to the frame they replay into: they take its
+    // open-time format 3.0 choice, if the base was read from such a file.
+    for (const inst of lf.instances) copySourceMark(lf, inst);
+    for (const box of lf.bboxes) copySourceMark(lf, box);
+    for (const centroid of lf.centroids ?? []) copySourceMark(lf, centroid);
+  }
+  if (removed.size > 0) {
+    base.labeledFrames = base.labeledFrames.filter((lf) => !removed.has(lf));
   }
 
   // We mutated `labeledFrames`/`instances` directly, so io's count-guarded
@@ -283,40 +398,44 @@ function rebuildBbox(
     name: b.n,
     source: b.src,
   };
-  return b.p
+  const box = b.p
     ? new PredictedBoundingBox({ ...opts, score: b.s ?? 0 })
     : new UserBoundingBox(opts);
+  setMetadata(box, b.md);
+  return box;
 }
 
 function rebuildInstance(ins: InstanceDelta, base: Labels): Instance | null {
   const skeleton = base.skeletons[ins.k];
   if (!skeleton) return null; // can't rebuild without a skeleton
   const track = ins.t >= 0 ? base.tracks[ins.t] ?? null : null;
-  if (ins.p) {
-    return new PredictedInstance({
-      skeleton,
-      points: ins.pts.map((p) => ({
-        xy: [p.x, p.y] as [number, number],
-        visible: p.v,
-        complete: p.c,
-        name: p.n ?? undefined,
-        score: p.s ?? 0,
-      })),
-      track,
-      score: ins.s ?? 0,
-    });
-  }
-  return new Instance({
-    skeleton,
-    points: ins.pts.map((p) => ({
-      xy: [p.x, p.y] as [number, number],
+  // JSON stores NaN as null: read a missing coordinate back as NaN.
+  const point = (p: PointDelta, score: number | undefined) =>
+    copyPoint({
+      xy: [p.x ?? Number.NaN, p.y ?? Number.NaN],
       visible: p.v,
       complete: p.c,
       name: p.n ?? undefined,
-      score: p.s ?? undefined,
-    })),
-    track,
-  });
+      score,
+      ...(p.l === false ? { labeled: false } : {}),
+    });
+  let inst: Instance;
+  if (ins.p) {
+    inst = new PredictedInstance({
+      skeleton,
+      points: ins.pts.map((p) => ({ ...point(p, undefined), score: p.s ?? 0 })),
+      track,
+      score: ins.s ?? 0,
+    });
+  } else {
+    inst = new Instance({
+      skeleton,
+      points: ins.pts.map((p) => point(p, p.s ?? undefined)),
+      track,
+    });
+  }
+  setMetadata(inst, ins.md);
+  return inst;
 }
 
 // --- CRC32 (standard IEEE polynomial 0xEDB88320) -----------------------------

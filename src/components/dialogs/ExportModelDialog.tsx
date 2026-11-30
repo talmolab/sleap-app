@@ -72,7 +72,7 @@ export function ExportModelDialog() {
   // top-down bundle (centroid + centered_instance).
   const handleAddModelDir = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         directory: true,
         multiple: true,
@@ -159,6 +159,7 @@ export function ExportModelDialog() {
                 <SelectTrigger className="h-8 w-40 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="fp16">fp16</SelectItem>
+                  <SelectItem value="bf16">bf16</SelectItem>
                   <SelectItem value="fp32">fp32</SelectItem>
                   <SelectItem value="tf32">tf32</SelectItem>
                 </SelectContent>

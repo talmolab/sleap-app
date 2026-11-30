@@ -14,6 +14,20 @@
  */
 
 import type { InferenceConfig } from "@/stores/inferenceStore";
+import { comparePep440Versions } from "@/lib/sleapNnVersion";
+
+export type IntegralRefinementMethod = "auto" | "dark" | "integral" | "local" | "none";
+export type InferencePrecision = "32" | "bf16-encoder" | "bf16" | "fp16";
+export type InferenceSlpVersion = "auto" | "v2" | "v3";
+
+/** Normalize legacy boolean or string integralRefinement to a canonical method. */
+export function normalizeIntegralRefinement(
+  value: IntegralRefinementMethod | boolean | undefined,
+): IntegralRefinementMethod {
+  if (value === true || value === undefined) return "auto";
+  if (value === false) return "none";
+  return value;
+}
 
 /**
  * Minimum `sleap-nn` version the app targets with the `predict` subcommand.
@@ -33,6 +47,20 @@ import type { InferenceConfig } from "@/stores/inferenceStore";
  * user is blocked.
  */
 export const MIN_SLEAP_NN_PREDICT_VERSION = "0.3.2";
+
+/**
+ * Frame count to draw a `"random_video"` sample from: the target video's own
+ * (`config.videoIndex`), which the "Random sample (all videos)" loops set per
+ * video. Only an `"all"` index falls back to the active video. 0 = unknown.
+ */
+export function randomSampleFrameCount(
+  videoIndex: number | "all",
+  videos: ReadonlyArray<{ shape?: readonly number[] | null }> | undefined,
+  activeVideo: { shape?: readonly number[] | null } | null | undefined,
+): number {
+  const video = videoIndex === "all" ? activeVideo : videos?.[videoIndex];
+  return video?.shape?.[0] ?? 0;
+}
 
 export interface BuildInferenceArgsOptions {
   /**
@@ -62,6 +90,63 @@ export interface BuildInferenceArgsOptions {
   suppressVideoIndex?: boolean;
   /** sleap-nn subcommand. Defaults to `predict` (the current pipeline). */
   subcommand?: string;
+  /**
+   * Frames to predict, already resolved by the caller (see
+   * {@link framesExcludingUserLabeled}). Replaces the frame-range args, and
+   * `--exclude_user_labeled` is not sent: sleap-nn ignores it for a raw-video
+   * `--data_path`, which has no annotations to filter on.
+   */
+  frames?: number[];
+}
+
+/**
+ * Longest `--frames` value the app passes. Windows caps a whole command line at
+ * 32,767 characters, and the model and output paths share that budget.
+ */
+export const MAX_FRAMES_ARG_LENGTH = 16_000;
+
+/**
+ * Format frame indices for `--frames`. sleap-nn accepts either one hyphen range
+ * ("10-20") or a comma list ("1,5,9"), never several ranges, so only a single
+ * contiguous run becomes a range.
+ */
+export function formatFramesArg(frames: number[]): string {
+  const sorted = [...new Set(frames)].sort((a, b) => a - b);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  if (sorted.length > 2 && last - first === sorted.length - 1) return `${first}-${last}`;
+  return sorted.join(",");
+}
+
+/**
+ * The frames a single-video target covers, minus that video's user-labeled
+ * frames: how "Exclude user-labeled frames" is applied when `--data_path` is the
+ * raw video. `nFrames` is the video's frame count (needed for "video").
+ */
+export function framesExcludingUserLabeled(
+  config: Pick<InferenceConfig, "frameRange">,
+  opts: {
+    nFrames: number;
+    userLabeledFrames: ReadonlySet<number>;
+    currentFrameIdx?: number;
+    sampledFrames?: number[];
+  },
+): number[] {
+  const { frameRange } = config;
+  let target: number[];
+  if (typeof frameRange === "object") {
+    const end = opts.nFrames > 0 ? Math.min(frameRange.end, opts.nFrames - 1) : frameRange.end;
+    target = Array.from({ length: Math.max(0, end - frameRange.start + 1) }, (_, i) => frameRange.start + i);
+  } else if (frameRange === "video") {
+    target = Array.from({ length: opts.nFrames }, (_, i) => i);
+  } else if (frameRange === "frame" && opts.currentFrameIdx != null) {
+    target = [opts.currentFrameIdx];
+  } else if (frameRange === "random_video" && opts.sampledFrames) {
+    target = opts.sampledFrames;
+  } else {
+    throw new Error(`Cannot list the frames of the '${String(frameRange)}' target.`);
+  }
+  return target.filter((f) => !opts.userLabeledFrames.has(f));
 }
 
 /**
@@ -85,6 +170,7 @@ export function buildInferenceArgs(
     currentFrameIdx,
     suppressVideoIndex = false,
     subcommand = "predict",
+    frames,
   } = opts;
 
   const args = [subcommand, "--gui"];
@@ -102,7 +188,10 @@ export function buildInferenceArgs(
   }
 
   // Frame range → CLI args (fail fast on unhandled types)
-  if (typeof config.frameRange === "object") {
+  if (frames) {
+    if (frames.length === 0) throw new Error("No frames to predict.");
+    args.push("--frames", formatFramesArg(frames));
+  } else if (typeof config.frameRange === "object") {
     args.push("--frames", `${config.frameRange.start}-${config.frameRange.end}`);
   } else {
     switch (config.frameRange) {
@@ -147,7 +236,7 @@ export function buildInferenceArgs(
     }
   }
 
-  if (config.excludeUserLabeled) {
+  if (config.excludeUserLabeled && !frames) {
     args.push("--exclude_user_labeled");
   }
 
@@ -162,15 +251,64 @@ export function buildInferenceArgs(
   if (subcommand === "predict" && config.runtime && config.runtime !== "auto") {
     args.push("--runtime", config.runtime);
   }
+  if (config.pipeline === "centroid") {
+    // sleap-nn detects a lone centroid model by itself; the flag says so
+    // explicitly. Both flags exist from sleap-nn 0.3.5 (predict only).
+    args.push("--centroid_only");
+    if (config.centroidOutput === "centroid") args.push("--centroid-output", "centroid");
+  }
   if (config.maxInstances != null) {
     args.push("--max_instances", String(config.maxInstances));
   }
   args.push("--peak_threshold", String(config.peakThreshold));
 
-  // Bottom-up advanced
-  if (config.integralRefinement) {
-    args.push("--integral_refinement", "integral");
-    args.push("--integral_patch_size", String(config.integralPatchSize));
+  // Peak refinement. sleap-nn >= 0.4 defaults `predict` to `auto` (DARK for
+  // top-down, integral for other models), so leaving `--integral_refinement`
+  // unset for `auto` lets 0.4 use DARK while remaining compatible with 0.3.x.
+  // Explicit choices (`dark`/`integral`/`local`/`none`) are passed verbatim on
+  // `predict`; legacy `track` only understands `integral` or `none`.
+  const refinement = normalizeIntegralRefinement(config.integralRefinement);
+  if (subcommand === "track") {
+    if (refinement === "none") {
+      args.push("--integral_refinement", "none");
+    } else {
+      args.push("--integral_refinement", "integral");
+      args.push("--integral_patch_size", String(config.integralPatchSize));
+    }
+  } else {
+    if (refinement !== "auto") {
+      args.push("--integral_refinement", refinement);
+    }
+    if (
+      config.integralPatchSize != null &&
+      (refinement === "integral" ||
+        (refinement === "auto" && config.integralPatchSize !== 5))
+    ) {
+      args.push("--integral_patch_size", String(config.integralPatchSize));
+    }
+  }
+
+  // sleap-nn 0.4 predict options — only emitted when non-default so 0.3.x
+  // installs never see unknown flags when defaults are kept.
+  if (subcommand === "predict") {
+    if (config.precision && config.precision !== "32") {
+      args.push("--precision", config.precision);
+    }
+    if (config.uploadBatches) {
+      args.push("--upload_batches");
+    }
+    if (config.flipTest) {
+      args.push("--flip_test");
+    }
+    if (config.rescore) {
+      args.push("--rescore");
+    }
+    if (config.bboxNmsIou != null) {
+      args.push("--bbox_nms_iou", String(config.bboxNmsIou));
+    }
+  }
+  if (config.slpVersion && config.slpVersion !== "auto") {
+    args.push("--slp_version", config.slpVersion);
   }
   if (config.pipeline === "bottom-up" || config.pipeline === "bottom-up-id") {
     args.push("--n_points", String(config.nPoints));
@@ -189,7 +327,11 @@ export function buildInferenceArgs(
   // Tracking. sleap-nn's tracker works on poses and masks, and rejects a box
   // detector's output ("Tracking is not supported for bounding-box detectors"),
   // so a detector-only run never asks for it (track-only runs have no model).
-  const canTrack = config.trackOnly || config.pipeline !== "bbox";
+  // A Centroid Only run that writes centroids can't be tracked either: sleap-nn
+  // tracks instances ("Tracking is incompatible with emit_centroid=...").
+  const canTrack =
+    config.trackOnly ||
+    (config.pipeline !== "bbox" && !(config.pipeline === "centroid" && config.centroidOutput === "centroid"));
   if (config.tracking && canTrack) {
     args.push("--tracking");
     if (config.trackerMethod === "flow") {
@@ -206,10 +348,22 @@ export function buildInferenceArgs(
         args.push("--kf_node_indices", config.kfNodeIndices.join(","));
       }
     }
+    // Similarity. Each scoring method needs the feature it compares:
+    //  - "iou" compares boxes, so it must come with `--features bboxes`. Without
+    //    it sleap-nn passes keypoint arrays to `compute_iou`, which reads them
+    //    as [xmin, ymin, xmax, ymax].
+    //  - "oks" (the default) is left unset. sleap-nn's `predict` then chooses
+    //    per model: centroid tracking for 1-node skeletons, cosine similarity
+    //    for embeddings. Sending it explicitly turned those choices off. The
+    //    legacy `track` command defaults to oks, so leaving it out is the same
+    //    there.
     if (config.similarityMethod === "centroids") {
       args.push("--features", "centroids");
       args.push("--scoring_method", "euclidean_dist");
-    } else {
+    } else if (config.similarityMethod === "iou") {
+      args.push("--features", "bboxes");
+      args.push("--scoring_method", "iou");
+    } else if (config.similarityMethod !== "oks") {
       args.push("--scoring_method", config.similarityMethod);
     }
     args.push("--track_matching_method", config.matchingMethod);
@@ -265,8 +419,10 @@ export function buildInferenceArgs(
   return args;
 }
 
-/** Compare dotted numeric version cores (e.g. "0.2.0"). Returns -1 | 0 | 1. */
+/** Compare PEP 440 / dotted numeric versions (e.g. "0.4.0a0" vs "0.3.4"). Returns -1 | 0 | 1. */
 export function compareVersions(a: string, b: string): number {
+  const pep = comparePep440Versions(a, b);
+  if (pep !== null) return pep;
   const pa = a.split(".").map((n) => parseInt(n, 10));
   const pb = b.split(".").map((n) => parseInt(n, 10));
   const len = Math.max(pa.length, pb.length);
@@ -282,7 +438,8 @@ export function compareVersions(a: string, b: string): number {
 /**
  * Whether the installed sleap-nn supports the `predict` subcommand. An
  * unknown/unparseable version returns `true` (don't block on uncertainty — a
- * doomed run will still surface a clear CLI error). A parseable version below
+ * doomed run will still surface a clear CLI error). A parseable PEP 440
+ * version (including pre-releases like `0.4.0a0` or `0.3.0a0`) below
  * {@link MIN_SLEAP_NN_PREDICT_VERSION} returns `false`.
  */
 export function isPredictSupported(
@@ -290,9 +447,9 @@ export function isPredictSupported(
   min: string = MIN_SLEAP_NN_PREDICT_VERSION
 ): boolean {
   if (!version) return true;
-  const core = version.trim().split(/[-+ ]/)[0];
-  if (!/^\d+(\.\d+)*$/.test(core)) return true;
-  return compareVersions(core, min) >= 0;
+  const cmp = comparePep440Versions(version, min);
+  if (cmp === null) return true;
+  return cmp >= 0;
 }
 
 /**

@@ -27,8 +27,14 @@ function makeCtx(overrides: Partial<RemoteTrackSpecContext> = {}): RemoteTrackSp
 }
 
 describe("buildRemoteTrackSpecs — unrestricted (allowedVideoIndices omitted, existing behavior)", () => {
-  it("'all_videos' (an implicit all-scope target): one spec, no video_index", () => {
+  it("'all_videos': one spec per video, pinned by video_index with no frames, so each predicts every frame", () => {
     const specs = buildRemoteTrackSpecs(makeConfig("all_videos"), makeCtx());
+    expect(specs.map((s) => s.video_index)).toEqual([0, 1, 2]);
+    expect(specs.every((s) => s.frames === undefined && s.frame_filter === undefined)).toBe(true);
+  });
+
+  it("'all_videos' track-only keeps one bare spec: retracking needs only the existing instances", () => {
+    const specs = buildRemoteTrackSpecs({ ...makeConfig("all_videos"), trackOnly: true }, makeCtx());
     expect(specs).toHaveLength(1);
     expect(specs[0].video_index).toBeUndefined();
   });
@@ -109,5 +115,40 @@ describe("buildRemoteTrackSpecs — allowedVideoIndices (PR3a restricted-coverag
       makeCtx({ allowedVideoIndices: [0] }),
     );
     expect(specs).toEqual([]);
+  });
+});
+
+describe("buildRemoteTrackSpecs — sleap-nn 0.4 / track_options_v2 fields", () => {
+  it("preserves DARK refinement, precision, flip_test, rescore, bbox_nms_iou, slp_version, and centroid_only", () => {
+    const specs = buildRemoteTrackSpecs(
+      {
+        ...makeConfig("video", 0),
+        pipeline: "centroid",
+        centroidOutput: "centroid",
+        integralRefinement: "dark",
+        precision: "bf16",
+        uploadBatches: true,
+        flipTest: true,
+        rescore: true,
+        bboxNmsIou: 0.45,
+        slpVersion: "v3",
+        tracking: true,
+      },
+      makeCtx(),
+    );
+    expect(specs).toHaveLength(1);
+    expect(specs[0]).toMatchObject({
+      integral_refinement: "dark",
+      integral_patch_size: undefined,
+      precision: "bf16",
+      upload_batches: true,
+      flip_test: true,
+      rescore: true,
+      bbox_nms_iou: 0.45,
+      slp_version: "v3",
+      centroid_only: true,
+      centroid_output: "centroid",
+      tracker: undefined,
+    });
   });
 });

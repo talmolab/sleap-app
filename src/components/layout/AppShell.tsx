@@ -42,13 +42,19 @@ import { VideoCheckDialog } from "../dialogs/VideoCheckDialog";
 import { useQuickVideoChecks } from "@/hooks/useQuickVideoChecks";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { ChoiceDialog } from "../dialogs/ChoiceDialog";
+import { SlpFormatDialog } from "../dialogs/SlpFormatDialog";
+import { SaveSlpCopyDialog } from "../dialogs/SaveSlpCopyDialog";
+import { ViewOnlyBanner } from "./ViewOnlyBanner";
 import { PromptDialog } from "../dialogs/PromptDialog";
 import { SelectToFrameDialog } from "../dialogs/SelectToFrameDialog";
 import { DeletePredictionsDialog } from "../dialogs/DeletePredictionsDialog";
 import { BboxesFromPosesDialog } from "../dialogs/BboxesFromPosesDialog";
+import { CustomInstanceDeleteDialog } from "../dialogs/CustomInstanceDeleteDialog";
 import { MergeProjectDialog } from "../dialogs/MergeProjectDialog";
 import { ExportModelDialog } from "../dialogs/ExportModelDialog";
 import { AddVideoUrlDialog } from "../dialogs/AddVideoUrlDialog";
+import { OpenFromShareDialog } from "../dialogs/OpenFromShareDialog";
+import { UploadToShareDialog } from "../dialogs/UploadToShareDialog";
 import { ExportClipDialog } from "../dialogs/ExportClipDialog";
 import { ModelMetricsDialog } from "../dialogs/ModelMetricsDialog";
 import { SizeDistributionDialog } from "../dialogs/SizeDistributionDialog";
@@ -266,12 +272,14 @@ export function AppShell() {
 
       <ErrorBoundary>
         <div
+          data-testid="app-shell-content"
           className={cn(
             "flex-1 flex overflow-hidden relative",
             // With the menus in the native menu bar nothing sits between the
             // window edge and the frame viewer, so give it a margin, like
-            // PyQt SLEAP's around its viewer.
-            NATIVE_MENU_BAR && "p-3",
+            // PyQt SLEAP's around its viewer. Only when a project is open so
+            // the Welcome screen bleeds edge-to-edge on macOS.
+            NATIVE_MENU_BAR && projectLoaded && "p-3",
           )}
         >
           {projectLoaded ? (
@@ -287,6 +295,7 @@ export function AppShell() {
             >
               {/* Video player takes remaining space */}
               <div className="flex-1 flex flex-col min-w-0 h-full">
+                <ViewOnlyBanner />
                 <VideoPlayer />
               </div>
 
@@ -347,6 +356,8 @@ export function AppShell() {
       <FrameStepSizesDialog />
       <ConfirmDialog />
       <ChoiceDialog />
+      <SlpFormatDialog />
+      <SaveSlpCopyDialog />
       <PromptDialog />
       <TranscodeConfirmDialog />
       <TranscodeProgressDialog />
@@ -354,8 +365,11 @@ export function AppShell() {
       <SelectToFrameDialog />
       <MergeProjectDialog />
       <AddVideoUrlDialog />
+      <OpenFromShareDialog />
+      <UploadToShareDialog />
       <ExportModelDialog />
       <BboxesFromPosesDialog />
+      <CustomInstanceDeleteDialog />
       <DeletePredictionsDialog
         open={deletePredictionsDialogOpen}
         onOpenChange={setDeletePredictionsDialogOpen}

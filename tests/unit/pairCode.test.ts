@@ -7,8 +7,25 @@
  * caught.
  */
 import { describe, it, expect } from "../bun-test";
-import { decodePairCode, isPairCode, PairCodeError, RELAY_TABLE } from "@/lib/protocolV1/pairCode";
+import {
+  decodePairCode,
+  decodePairInvite,
+  encodePairInvite,
+  isPairCode,
+  isPairInvite,
+  PairCodeError,
+  RELAY_TABLE,
+  type PairInvite,
+} from "@/lib/protocolV1/pairCode";
 import { buildPairCode, fakeBytes, mistypeCode } from "./buildPairCode";
+
+interface InviteVector {
+  description: string;
+  invite: PairInvite;
+  code: string;
+}
+
+const inviteVectors = (await Bun.file("tests/fixtures/pair_invite_vectors.json").json()) as InviteVector[];
 
 interface Vector {
   description: string;
@@ -56,11 +73,17 @@ describe("decodePairCode — shared vectors", () => {
     });
   }
 
-  it("is case-insensitive and whitespace-tolerant", async () => {
-    const vector = vectors[0]!;
+  it("is case-insensitive and whitespace-tolerant (including terminal wraps and surrounding text)", async () => {
+    const vector = vectors[1]!;
     const noisy = `  ${vector.code.toUpperCase()}\n`;
-    const ticket = await decodePairCode(noisy);
-    expect(ticket.node_id).toBe(vector.ticket.node_id);
+    expect((await decodePairCode(noisy)).node_id).toBe(vector.ticket.node_id);
+
+    const wrapped = `${vector.code.slice(0, 40)}\r\n${vector.code.slice(40, 80)}  \n${vector.code.slice(80)}`;
+    expect((await decodePairCode(wrapped)).node_id).toBe(vector.ticket.node_id);
+
+    const dirty = `Pairing code\n  ${vector.code.slice(0, 50)}\n${vector.code.slice(50)}\nExpires in 300 seconds.\n`;
+    expect(isPairCode(dirty)).toBe(true);
+    expect((await decodePairCode(dirty)).node_id).toBe(vector.ticket.node_id);
   });
 
   it("known relay indices resolve into RELAY_TABLE", async () => {
@@ -99,5 +122,29 @@ describe("decodePairCode — errors", () => {
     });
     await expect(decodePairCode(code)).rejects.toThrow(PairCodeError);
     await expect(decodePairCode(code)).rejects.toThrow(/Unsupported pairing code version/);
+  });
+});
+
+describe("sleap2 PairInvite — shared vectors & round trips", () => {
+  for (const vector of inviteVectors) {
+    it(vector.description, async () => {
+      const encoded = await encodePairInvite(vector.invite);
+      expect(encoded).toBe(vector.code);
+      expect(isPairInvite(encoded)).toBe(true);
+      const decoded = await decodePairInvite(encoded);
+      expect(decoded).toEqual(vector.invite);
+    });
+  }
+
+  it("tolerates internal wraps and surrounding CLI text", async () => {
+    const vector = inviteVectors[1]!;
+    const dirty = `uvx ... --pair ${vector.code.slice(0, 45)}\r\n${vector.code.slice(45)}`;
+    expect(isPairInvite(dirty)).toBe(true);
+    expect(await decodePairInvite(dirty)).toEqual(vector.invite);
+  });
+
+  it("rejects mistyped checksum and wrong prefix", async () => {
+    await expect(decodePairInvite(vectors[0]!.code)).rejects.toThrow(PairCodeError);
+    await expect(decodePairInvite(mistypeCode(inviteVectors[0]!.code))).rejects.toThrow(/checksum/);
   });
 });

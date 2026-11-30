@@ -21,6 +21,7 @@ import {
   RenameNodeCommand,
   LoadSkeletonTemplateCommand,
   OpenSkeletonCommand,
+  countInstancesForSkeleton,
   installSkeletonUndoInterceptor,
 } from "../../commands/skeletonCommands";
 import {
@@ -32,11 +33,15 @@ import {
   parseSkeletonFile,
   compareSkeletons,
   serializeSkeletonYaml,
+  serializeSkeletonJson,
   type SkeletonDiff,
+  type UnmappedNodeFill,
 } from "../../lib/skeletonIO";
+import { defaultUnmappedForLabels } from "@/lib/slpFormatStatus";
 import { downloadFile } from "../../lib/exportUtils";
 import { getPlatform } from "../../platform/index";
 import { toast } from "@/lib/notify";
+import { handleSlpFormatError, toastLoadError } from "@/lib/slpAccess";
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { ReplaceSkeletonDialog } from "./ReplaceSkeletonDialog";
 import { SkeletonPicker } from "./SkeletonPicker";
@@ -75,6 +80,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 // Install skeleton undo interceptor once on module load
 let interceptorInstalled = false;
@@ -187,6 +193,7 @@ function TemplatePreview({
 }
 
 export function SkeletonPanel() {
+  const labels = useAppStore((s) => s.labels);
   const skeleton = useAppStore((s) => s.skeleton);
   // A video (i.e. a frame to draw on) is required to launch the visual builder.
   const video = useAppStore((s) => s.video);
@@ -205,12 +212,14 @@ export function SkeletonPanel() {
   // disabled and the node/edge counts wrong.
   useAppStore((s) => s.skeleton?.nodes.length ?? 0);
   useAppStore((s) => s.skeleton?.edges.length ?? 0);
+  useAppStore((s) => s.editSeq);
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number | null>(null);
   const [selectedEdgeIdx, setSelectedEdgeIdx] = useState<number | null>(null);
 
   // Dialog state for add node
   const [addNodeOpen, setAddNodeOpen] = useState(false);
   const [newNodeName, setNewNodeName] = useState("");
+  const [addNodeUnmapped, setAddNodeUnmapped] = useState<UnmappedNodeFill>("absent");
 
   // Dialog state for delete node confirmation
   const [deleteNodeOpen, setDeleteNodeOpen] = useState(false);
@@ -286,6 +295,7 @@ export function SkeletonPanel() {
   const nodes = skeleton.nodes ?? [];
   const edges = skeleton.edges ?? [];
   const symmetries = skeleton.symmetries ?? [];
+  const existingInstanceCount = countInstancesForSkeleton(labels, skeleton);
   // Nodes not already part of a symmetry (each node can be in at most one).
   const symmetricNames = new Set(
     symmetries.flatMap((s) => [s.at(0).name, s.at(1).name])
@@ -296,7 +306,10 @@ export function SkeletonPanel() {
     if (!newNodeName.trim()) return;
     // Validate no duplicate names
     if (nodes.some((n) => n.name === newNodeName.trim())) return;
-    commandContext.execute(AddNodeCommand, { name: newNodeName.trim() });
+    commandContext.execute(AddNodeCommand, {
+      name: newNodeName.trim(),
+      unmapped: existingInstanceCount > 0 ? addNodeUnmapped : "absent",
+    });
     setSelectedNodeIdx(nodes.length); // will be the new last index after add
     setNewNodeName("");
     setAddNodeOpen(false);
@@ -425,9 +438,14 @@ export function SkeletonPanel() {
   /** Apply a parsed skeleton to the project (optionally with a rename link map). */
   const applyImport = async (
     newSkeleton: Skeleton,
-    linkMap?: Map<string, string>
+    linkMap?: Map<string, string>,
+    unmapped?: UnmappedNodeFill
   ) => {
-    await commandContext.execute(OpenSkeletonCommand, { newSkeleton, linkMap });
+    await commandContext.execute(OpenSkeletonCommand, {
+      newSkeleton,
+      linkMap,
+      unmapped,
+    });
     setSelectedNodeIdx(null);
     setSelectedEdgeIdx(null);
     toast.success("Loaded skeleton", {
@@ -438,19 +456,23 @@ export function SkeletonPanel() {
   };
 
   /**
-   * Load a skeleton from a .json/.yaml/.yml/.slp file. Seeds a 0-node skeleton
+   * Load a skeleton from a .json/.yaml/.yml/.slp/.h5/.hdf5 file. Seeds a 0-node skeleton
    * directly; on an existing skeleton, applies directly when the node sets match
    * (only edges/symmetries change) else opens the Replace dialog to link nodes.
    */
   const handleLoadFromFile = async () => {
     if (!skeleton) return;
     let picked: string | string[] | File | File[] | null;
+    let filename: string | undefined;
     let newSkeleton: Skeleton;
     try {
       const platform = await getPlatform();
       picked = await platform.showOpenDialog({
         filters: [
-          { name: "Skeleton", extensions: ["json", "yaml", "yml", "slp"] },
+          {
+            name: "Skeleton",
+            extensions: ["json", "yaml", "yml", "slp", "h5", "hdf5"],
+          },
         ],
       });
       if (picked == null) return; // cancelled
@@ -458,23 +480,22 @@ export function SkeletonPanel() {
       const one = Array.isArray(picked) ? picked[0] : picked;
       if (one == null) return; // empty selection
 
-      let filename: string;
       let data: string | ArrayBuffer | Uint8Array;
       if (typeof one === "string") {
         // Tauri: a path string → read bytes via the platform.
         filename = one;
         data = await platform.readFile(one);
       } else {
-        // Browser: a File → read text (or bytes for the binary .slp).
+        // Browser: a File → read text (or bytes for binary .slp/.h5/.hdf5).
         filename = one.name;
-        const isSlp = /\.slp$/i.test(one.name);
-        data = isSlp ? await one.arrayBuffer() : await one.text();
+        const isBinary = /\.(slp|h5|hdf5)$/i.test(one.name);
+        data = isBinary ? await one.arrayBuffer() : await one.text();
       }
       newSkeleton = await parseSkeletonFile(filename, data);
     } catch (err) {
-      toast.error("Failed to load skeleton", {
-        description: err instanceof Error ? err.message : String(err),
-      });
+      // A refused .slp is shown in the unified SlpFormatDialog, not a toast.
+      if (handleSlpFormatError(err, filename)) return;
+      toastLoadError("Failed to load skeleton", err);
       return;
     }
 
@@ -501,29 +522,45 @@ export function SkeletonPanel() {
   };
 
   /** Confirm the Replace dialog: apply the import with the chosen link map. */
-  const handleReplaceConfirm = async (linkMap: Map<string, string>) => {
+  const handleReplaceConfirm = async (
+    linkMap: Map<string, string>,
+    unmapped: UnmappedNodeFill
+  ) => {
     if (pendingImport) {
-      await applyImport(pendingImport.newSkeleton, linkMap);
+      await applyImport(pendingImport.newSkeleton, linkMap, unmapped);
     }
     setPendingImport(null);
     setReplaceDialogOpen(false);
   };
 
-  /** Serialize the current skeleton to YAML and save it (Save As…). */
+  /**
+   * Save As…: JSON first, like PyQt ("JSON skeleton (*.json)", default
+   * `skeleton.json`); YAML is still offered. The chosen extension decides the
+   * format. (PyQt also lists HDF5, but its save does nothing for it, so it is
+   * not offered here.)
+   */
   const handleSaveAs = async () => {
     if (!skeleton) return;
     try {
-      const yaml = serializeSkeletonYaml(skeleton);
-      const name = `${skeleton.name || "skeleton"}.yaml`;
+      const base = skeleton.name || "skeleton";
+      const name = `${base}.json`;
+      const textFor = (filename: string) =>
+        /\.ya?ml$/i.test(filename)
+          ? { text: serializeSkeletonYaml(skeleton), mime: "text/yaml" }
+          : { text: serializeSkeletonJson(skeleton), mime: "application/json" };
       const platform = await getPlatform();
 
       if (platform.isTauri) {
         const savePath = await platform.showSaveDialog({
-          filters: [{ name: "Skeleton YAML", extensions: ["yaml"] }],
+          filters: [
+            { name: "JSON skeleton", extensions: ["json"] },
+            { name: "Skeleton YAML", extensions: ["yaml"] },
+          ],
           defaultName: name,
         });
         if (!savePath) return; // cancelled
-        await platform.writeFile(savePath, new TextEncoder().encode(yaml));
+        const { text } = textFor(savePath);
+        await platform.writeFile(savePath, new TextEncoder().encode(text));
         toast.success("Saved skeleton", { description: savePath });
       } else if ("showSaveFilePicker" in window) {
         // Browser: File System Access API (native save dialog).
@@ -536,12 +573,17 @@ export function SkeletonPanel() {
             }
           ).showSaveFilePicker({
             types: [
+              {
+                description: "JSON skeleton",
+                accept: { "application/json": [".json"] },
+              },
               { description: "Skeleton YAML", accept: { "text/yaml": [".yaml"] } },
             ],
             suggestedName: name,
           });
+          const { text, mime } = textFor(handle.name);
           const writable = await handle.createWritable();
-          await writable.write(new Blob([yaml], { type: "text/yaml" }));
+          await writable.write(new Blob([text], { type: mime }));
           await writable.close();
           toast.success("Saved skeleton", { description: handle.name });
         } catch (err: unknown) {
@@ -549,8 +591,9 @@ export function SkeletonPanel() {
           throw err;
         }
       } else {
-        // Fallback: anchor download.
-        downloadFile(yaml, name, "text/yaml");
+        // Fallback: anchor download (JSON, PyQt's default).
+        const { text, mime } = textFor(name);
+        downloadFile(text, name, mime);
         toast.success("Saved skeleton", { description: name });
       }
     } catch (err) {
@@ -678,6 +721,7 @@ export function SkeletonPanel() {
               size="xs"
               onClick={() => {
                 setNewNodeName(`node_${nodes.length}`);
+                setAddNodeUnmapped(defaultUnmappedForLabels(labels));
                 setAddNodeOpen(true);
               }}
             >
@@ -817,6 +861,44 @@ export function SkeletonPanel() {
                 A node with this name already exists.
               </p>
             )}
+          {existingInstanceCount > 0 && (
+            <div
+              className="space-y-1.5 rounded-md border border-border/60 bg-muted/30 p-2.5 text-xs"
+              data-testid="add-node-unmapped"
+            >
+              <div className="font-medium text-foreground">
+                On {existingInstanceCount} existing{" "}
+                {existingInstanceCount === 1 ? "instance" : "instances"}:
+              </div>
+              <RadioGroup
+                value={addNodeUnmapped}
+                onValueChange={(v) => setAddNodeUnmapped(v as UnmappedNodeFill)}
+                className="space-y-1"
+                aria-label="New node state on existing instances"
+              >
+                <label
+                  htmlFor="add-node-unmapped-unlabeled"
+                  className="flex items-center gap-2 cursor-pointer"
+                >
+                  <RadioGroupItem
+                    value="unlabeled"
+                    id="add-node-unmapped-unlabeled"
+                  />
+                  <span>Mark new node as Unlabeled (SLP 3.0)</span>
+                </label>
+                <label
+                  htmlFor="add-node-unmapped-absent"
+                  className="flex items-center gap-2 cursor-pointer"
+                >
+                  <RadioGroupItem
+                    value="absent"
+                    id="add-node-unmapped-absent"
+                  />
+                  <span>Mark as Absent (SLP 2.x)</span>
+                </label>
+              </RadioGroup>
+            </div>
+          )}
           <DialogFooter>
             <Button
               variant="outline"
@@ -1120,6 +1202,8 @@ export function SkeletonPanel() {
           }}
           diff={pendingImport.diff}
           newSkeletonName={pendingImport.newSkeleton.name}
+          existingInstanceCount={existingInstanceCount}
+          defaultUnmapped={defaultUnmappedForLabels(labels)}
           onConfirm={handleReplaceConfirm}
         />
       )}

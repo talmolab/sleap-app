@@ -1,36 +1,597 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, ChevronRight, Loader2, XCircle } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  Laptop,
+  Loader2,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  Terminal,
+  XCircle,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { useDocsUrl } from "@/lib/docsUrl";
+import { openExternal } from "@/lib/openExternal";
+import { cn } from "@/lib/utils";
 import { decodePairCode, isPairCode } from "@/lib/protocolV1/pairCode";
 import {
   NOT_A_CODE,
   planPairing,
+  probeLocalWorker,
   type PairingCodeInfo,
   type PairingPlan,
 } from "@/lib/protocolV1/pairingPlan";
 import { irohTransportAvailable, parseTicketIroh } from "@/lib/protocolV1/transport";
+import { DEFAULT_SLEAP_NN_CHANNEL } from "@/lib/sleapNnVersion";
+import {
+  buildSshTunnelCommand,
+  buildWorkerUvxCommand,
+  type WorkerChannel,
+} from "@/lib/workerCommand";
 import { useConnectStore } from "@/stores/connectStore";
+import { useEnvironmentStore } from "@/stores/environmentStore";
+
+/** Default one-liner (without `--pair`) to start a local-only sleap-connect worker via uvx. */
+export const WORKER_UVX_COMMAND = buildWorkerUvxCommand({
+  channel: DEFAULT_SLEAP_NN_CHANNEL,
+  mode: "local",
+});
+
+/** Resolve the Remote Compute guide URL for the running app's docs channel. */
+export function remoteComputeDocsUrl(docsBaseUrl: string): string {
+  const base = docsBaseUrl.endsWith("/") ? docsBaseUrl : `${docsBaseUrl}/`;
+  return `${base}guides/remote-compute/`;
+}
+
+function formatRemainingMins(expiresAt: number, nowSecs: number): string {
+  const mins = Math.max(0, Math.ceil((expiresAt - nowSecs) / 60));
+  return `${mins}m`;
+}
+
+type DesktopSetupMode = "remote" | "local";
+type WebSetupMode = "this-computer" | "ssh-tunnel";
+
+export interface WorkerQuickStartProps {
+  className?: string;
+  /**
+   * When true, acquires the shared `sleap2` invite session and embeds
+   * `--pair sleap2...` in the copyable `uvx` command for 1-click pairing.
+   * Defaults to false for static read-only quick-start cards.
+   */
+  enableInvite?: boolean;
+  /** Called right after a `sleap2` invite completes pairing. */
+  onPaired?: () => void;
+}
+
+/**
+ * Copyable single cross-platform `uvx` command card with:
+ * - Desktop: 2-way selector ("Remote machine (anywhere)" emitting `--remote`
+ *   without polling localhost vs "This computer / SSH tunnel" emitting
+ *   `--local-only` and arming `127.0.0.1:9631` polling ONLY in this mode).
+ * - Web: always emits `--local-only` with "This computer" vs "Remote machine
+ *   (SSH tunnel)" selector showing the exact copyable `ssh -L` command.
+ * - Shared invite session in `connectStore` so `ConnectPanel` and
+ *   `ConnectDialog` never bind duplicate iroh listeners.
+ * - 1-click pairing approval card (worker name, GPU, transport, short key
+ *   fingerprint) before sending `invite.accept`.
+ */
+export function WorkerQuickStart({
+  className,
+  enableInvite = false,
+  onPaired,
+}: WorkerQuickStartProps) {
+  const docsUrl = useDocsUrl();
+  const envChannel = useEnvironmentStore((s) => s.sleapNnChannel);
+
+  const inviteSession = useConnectStore((s) => s.inviteSession);
+  const inviteLoading = useConnectStore((s) => s.inviteLoading);
+  const inviteExpired = useConnectStore((s) => s.inviteExpired);
+  const inviteError = useConnectStore((s) => s.inviteError);
+  const pendingInviteOffer = useConnectStore((s) => s.pendingInviteOffer);
+  const acquireInviteSession = useConnectStore((s) => s.acquireInviteSession);
+  const refreshInviteSession = useConnectStore((s) => s.refreshInviteSession);
+  const armInviteLocalPolling = useConnectStore((s) => s.armInviteLocalPolling);
+  const disarmInviteLocalPolling = useConnectStore((s) => s.disarmInviteLocalPolling);
+  const approveInviteOffer = useConnectStore((s) => s.approveInviteOffer);
+  const declineInviteOffer = useConnectStore((s) => s.declineInviteOffer);
+
+  const irohAvailable = irohTransportAvailable();
+
+  const [channel, setChannel] = useState<WorkerChannel>(envChannel ?? DEFAULT_SLEAP_NN_CHANNEL);
+  const [desktopMode, setDesktopMode] = useState<DesktopSetupMode>("remote");
+  const [webMode, setWebMode] = useState<WebSetupMode>("this-computer");
+  const [copied, setCopied] = useState(false);
+  const [copiedSsh, setCopiedSsh] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+
+  const onPairedRef = useRef(onPaired);
+  onPairedRef.current = onPaired;
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  useEffect(() => {
+    if (!copiedSsh) return;
+    const timer = setTimeout(() => setCopiedSsh(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedSsh]);
+
+  // Acquire a shared ref-counted invite session while mounted with enableInvite.
+  useEffect(() => {
+    if (!enableInvite) return;
+    return acquireInviteSession(() => {
+      onPairedRef.current?.();
+    });
+  }, [enableInvite, acquireInviteSession]);
+
+  // Desktop: arm 127.0.0.1:9631 polling ONLY in "This computer / SSH tunnel" mode;
+  // never poll localhost while in "Remote machine (anywhere)" mode!
+  useEffect(() => {
+    if (!enableInvite || !irohAvailable || !inviteSession || inviteExpired) return;
+    if (desktopMode === "local") {
+      armInviteLocalPolling();
+    } else {
+      disarmInviteLocalPolling();
+    }
+  }, [
+    enableInvite,
+    irohAvailable,
+    desktopMode,
+    inviteSession?.inviteCode,
+    inviteExpired,
+    armInviteLocalPolling,
+    disarmInviteLocalPolling,
+  ]);
+
+  // Update remaining-minutes counter periodically while waiting.
+  useEffect(() => {
+    if (!inviteSession || inviteExpired) return;
+    setNowSecs(Math.floor(Date.now() / 1000));
+    const timer = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 30_000);
+    return () => clearInterval(timer);
+  }, [inviteSession, inviteExpired]);
+
+  const effectiveCommandMode = irohAvailable && desktopMode === "remote" ? "remote" : "local";
+  const showSshCommand = (!irohAvailable && webMode === "ssh-tunnel") || (irohAvailable && desktopMode === "local");
+  const sshCommand = buildSshTunnelCommand();
+
+  const command = buildWorkerUvxCommand({
+    channel,
+    mode: effectiveCommandMode,
+    pairInvite: enableInvite && !inviteExpired ? (inviteSession?.inviteCode ?? null) : null,
+  });
+
+  const docsHref = remoteComputeDocsUrl(docsUrl);
+
+  const armPollingIfLocalMode = useCallback(() => {
+    if (!enableInvite || !inviteSession || inviteExpired) return;
+    if (effectiveCommandMode === "local" && !inviteSession.localPollingArmed) {
+      armInviteLocalPolling();
+    }
+  }, [enableInvite, inviteSession, inviteExpired, effectiveCommandMode, armInviteLocalPolling]);
+
+  const handleCopy = async () => {
+    armPollingIfLocalMode();
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+    } catch {
+      // Clipboard unavailable — select-all still lets the user copy manually.
+    }
+  };
+
+  const handleCopySsh = async () => {
+    armPollingIfLocalMode();
+    if (!navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(sshCommand);
+      setCopiedSsh(true);
+    } catch {
+      // Clipboard unavailable.
+    }
+  };
+
+  const handleApprove = async () => {
+    setApproving(true);
+    try {
+      await approveInviteOffer();
+    } finally {
+      setApproving(false);
+    }
+  };
+
+  const isListening =
+    !!inviteSession &&
+    !inviteExpired &&
+    (effectiveCommandMode === "remote" ? inviteSession.hasIroh : inviteSession.localPollingArmed);
+
+  // Desktop "Remote machine" mode needs the iroh invite listener: without it
+  // the code carries no `app_iroh_id`, so the worker could never dial back.
+  // Don't hand out a command that cannot pair.
+  const remoteListenerFailed =
+    enableInvite &&
+    irohAvailable &&
+    effectiveCommandMode === "remote" &&
+    !!inviteSession &&
+    !inviteExpired &&
+    !inviteSession.hasIroh;
+
+  return (
+    <div
+      data-testid="worker-quick-start"
+      className={cn(
+        "bg-zinc-800/50 border border-border rounded-md p-2.5 space-y-2 text-left",
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+          {enableInvite ? "Add a worker" : "Run a worker"}
+        </span>
+        <a
+          href={docsHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Open Remote Compute documentation"
+          onClick={(e) => {
+            e.preventDefault();
+            void openExternal(docsHref);
+          }}
+          className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline shrink-0"
+        >
+          <BookOpen className="h-3 w-3" />
+          Docs
+          <ExternalLink className="h-2.5 w-2.5" />
+        </a>
+      </div>
+
+      {/* 1-Click Pairing Approval Card (replaces silent auto-accept) */}
+      {enableInvite && pendingInviteOffer && (
+        <div
+          data-testid="pairing-approval-card"
+          className="rounded-md border border-primary/50 bg-primary/10 p-2.5 space-y-2"
+        >
+          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+            <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
+            <span>Approve pairing request?</span>
+          </div>
+          <div className="space-y-0.5 text-[10px]">
+            <div className="flex items-center gap-1.5">
+              <span className="font-medium text-foreground truncate">
+                {pendingInviteOffer.workerName}
+              </span>
+              {pendingInviteOffer.ephemeral && (
+                <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] text-muted-foreground">
+                  Ephemeral
+                </span>
+              )}
+              <span className="ml-auto rounded bg-zinc-800 px-1.5 py-0.25 text-[9px] text-muted-foreground border border-border">
+                {pendingInviteOffer.transport === "iroh" ? "iroh (remote)" : "local / SSH"}
+              </span>
+            </div>
+            {pendingInviteOffer.gpuSummary && (
+              <div className="font-mono text-muted-foreground truncate">
+                {pendingInviteOffer.gpuSummary}
+              </div>
+            )}
+            <div className="text-muted-foreground font-mono">
+              Key fingerprint: <span className="text-foreground/90">{pendingInviteOffer.fingerprint}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 pt-0.5">
+            <Button
+              type="button"
+              size="xs"
+              className="flex-1 h-6 text-[11px]"
+              disabled={approving}
+              onClick={() => void handleApprove()}
+            >
+              {approving && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
+              Approve
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="h-6 text-[11px]"
+              disabled={approving}
+              onClick={() => void declineInviteOffer()}
+            >
+              Decline
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Location / exposure selector */}
+      {irohAvailable ? (
+        <div
+          className="flex items-center gap-1"
+          role="group"
+          aria-label="Worker location"
+        >
+          {(
+            [
+              { key: "remote", label: "Remote machine (anywhere)", Icon: Server },
+              { key: "local", label: "This computer / SSH tunnel", Icon: Laptop },
+            ] as const
+          ).map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={desktopMode === key}
+              onClick={() => setDesktopMode(key)}
+              className={cn(
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border transition-colors",
+                desktopMode === key
+                  ? "bg-primary/15 border-primary text-foreground font-medium"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="h-2.5 w-2.5 shrink-0" />
+              {label}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div
+          className="flex items-center gap-1"
+          role="group"
+          aria-label="Worker location"
+        >
+          {(
+            [
+              { key: "this-computer", label: "This computer", Icon: Laptop },
+              { key: "ssh-tunnel", label: "Remote machine (SSH tunnel)", Icon: Terminal },
+            ] as const
+          ).map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={webMode === key}
+              onClick={() => setWebMode(key)}
+              className={cn(
+                "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] border transition-colors",
+                webMode === key
+                  ? "bg-primary/15 border-primary text-foreground font-medium"
+                  : "border-border text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="h-2.5 w-2.5 shrink-0" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Channel selector: Pre-release (0.4 / SLP 3.0) vs Stable (0.3) */}
+      <div className="flex items-center gap-1" role="group" aria-label="Worker version channel">
+        {(
+          [
+            { key: "prerelease", label: "Pre-release (0.4)" },
+            { key: "stable", label: "Stable (0.3)" },
+          ] as const
+        ).map((opt) => (
+          <button
+            key={opt.key}
+            type="button"
+            aria-pressed={channel === opt.key}
+            onClick={() => setChannel(opt.key)}
+            className={cn(
+              "px-2 py-0.5 rounded-full text-[10px] border transition-colors",
+              channel === opt.key
+                ? "bg-primary/15 border-primary text-foreground font-medium"
+                : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {opt.label}
+          </button>
+        ))}
+      </div>
+
+      {remoteListenerFailed ? (
+        <div
+          role="alert"
+          data-testid="remote-pairing-unavailable"
+          className="space-y-1 rounded bg-red-500/10 border border-red-500/30 px-2 py-1.5 text-[10px] text-red-400"
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+            <span className="flex-1">
+              Couldn&apos;t start remote pairing, so a worker on another machine can&apos;t reach
+              this app{inviteError ? ` (${inviteError})` : ""}. Try again, or choose
+              &ldquo;This computer / SSH tunnel&rdquo;.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refreshInviteSession()}
+            className="inline-flex items-center gap-0.5 text-primary hover:underline"
+          >
+            <RefreshCw className="h-2.5 w-2.5" />
+            Try again
+          </button>
+        </div>
+      ) : (
+        <>
+      <p className="text-[10px] text-muted-foreground leading-relaxed">
+        <span className="text-foreground/90 font-medium">Run in your data folder</span>{" "}
+        (with <code className="bg-black/30 px-1 py-0.5 rounded font-mono">uv</code> installed) —
+        paired devices can browse it and its subfolders:
+      </p>
+
+      <div className="flex items-start gap-1">
+        <code
+          data-testid="worker-uvx-command"
+          onClick={armPollingIfLocalMode}
+          className="min-w-0 flex-1 select-all break-all rounded bg-black/30 px-1.5 py-1 font-mono text-[10px] leading-snug text-foreground/90"
+        >
+          {command}
+        </code>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="h-6 w-6 shrink-0"
+          title={copied ? "Copied" : "Copy command"}
+          aria-label={copied ? "Copied" : "Copy worker command"}
+          onClick={() => void handleCopy()}
+        >
+          {copied ? (
+            <Check className="h-3 w-3 text-green-500" />
+          ) : (
+            <Copy className="h-3 w-3" />
+          )}
+        </Button>
+      </div>
+
+        </>
+      )}
+
+      {/* Mode-specific exposure & SSH tunnel guidance */}
+      {remoteListenerFailed ? null : effectiveCommandMode === "remote" ? (
+        <p className="text-[10px] text-muted-foreground/85 leading-snug">
+          Runs in foreground (<code className="font-mono">Ctrl-C</code> to stop), end-to-end
+          encrypted (direct P2P or via <code className="font-mono">relay.sleap.ai</code>). Add{" "}
+          <code className="font-mono">--background</code> for unattended SSH sessions.
+        </p>
+      ) : showSshCommand ? (
+        <div className="space-y-1">
+          <p className="text-[10px] text-muted-foreground leading-snug">
+            {irohAvailable
+              ? "If the worker is on a remote machine, forward its ports over SSH from your terminal:"
+              : "Forward the remote worker's ports over SSH from your local terminal:"}
+          </p>
+          <div className="flex items-start gap-1">
+            <code
+              data-testid="worker-ssh-command"
+              onClick={armPollingIfLocalMode}
+              className="min-w-0 flex-1 select-all break-all rounded bg-black/30 px-1.5 py-1 font-mono text-[10px] leading-snug text-foreground/90"
+            >
+              {sshCommand}
+            </code>
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="h-6 w-6 shrink-0"
+              title={copiedSsh ? "Copied" : "Copy SSH command"}
+              aria-label={copiedSsh ? "Copied SSH command" : "Copy SSH tunnel command"}
+              onClick={() => void handleCopySsh()}
+            >
+              {copiedSsh ? (
+                <Check className="h-3 w-3 text-green-500" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      {enableInvite && (
+        <div className="space-y-1">
+          {inviteError && !remoteListenerFailed && (
+            <div
+              role="alert"
+              className="flex items-start gap-1.5 rounded bg-red-500/10 border border-red-500/30 px-2 py-1 text-[10px] text-red-400"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+              <span className="flex-1">{inviteError}</span>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+            {inviteLoading ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                <span>Preparing pairing code…</span>
+              </>
+            ) : inviteExpired ? (
+              <>
+                <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0" />
+                <span className="text-amber-400">Pairing code expired.</span>
+                <button
+                  type="button"
+                  onClick={() => refreshInviteSession()}
+                  className="ml-auto inline-flex items-center gap-0.5 text-primary hover:underline"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  Refresh
+                </button>
+              </>
+            ) : inviteSession && !remoteListenerFailed ? (
+              <>
+                <Loader2
+                  className={cn(
+                    "h-3 w-3 shrink-0",
+                    isListening ? "animate-spin text-primary" : "",
+                  )}
+                />
+                <span>
+                  {isListening
+                    ? `Waiting for worker… (${formatRemainingMins(inviteSession.expiresAt, nowSecs)})`
+                    : `Copy command to start listening (${formatRemainingMins(inviteSession.expiresAt, nowSecs)})`}
+                </span>
+                <button
+                  type="button"
+                  title="Generate a fresh pairing code"
+                  onClick={() => refreshInviteSession()}
+                  className="ml-auto inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  Refresh
+                </button>
+              </>
+            ) : null}
+          </div>
+          {!irohAvailable && (
+            <p className="text-[10px] text-muted-foreground/80 leading-snug">
+              Browser pairs with this computer or an SSH tunnel (
+              <code className="font-mono">127.0.0.1:9631</code>). For remote GPUs across networks,
+              use the desktop app.
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * What pasted text says about reaching the worker — a one-line pairing code
- * or a legacy JSON ticket — or null if it's neither. Never throws on partial
- * input (an in-progress paste, a mistyped code); validating the ticket for
- * real is `pairWithTicket`'s job once Pair is clicked.
+ * or a legacy JSON ticket — or null if it's neither.
  */
 async function readCodeInfo(text: string): Promise<PairingCodeInfo | null> {
   const trimmed = text.trim();
   if (isPairCode(trimmed)) {
     try {
       const t = await decodePairCode(trimmed);
-      return { expiresAt: t.expires_at, addrs: t.addrs, hasRelay: !!t.iroh };
+      return { nodeId: t.node_id, expiresAt: t.expires_at, addrs: t.addrs, hasRelay: !!t.iroh };
     } catch {
       return null;
     }
   }
   try {
-    const t = JSON.parse(trimmed) as { addrs?: string[]; expires_at?: number; iroh?: unknown };
+    const t = JSON.parse(trimmed) as {
+      node_id?: string;
+      addrs?: string[];
+      expires_at?: number;
+      iroh?: unknown;
+    };
     return {
+      nodeId: typeof t.node_id === "string" ? t.node_id : undefined,
       expiresAt: t.expires_at,
       addrs: t.addrs ?? [],
       hasRelay: !!parseTicketIroh(t.iroh)?.relayUrl,
@@ -62,35 +623,38 @@ export interface PairWorkerFormProps {
   onCancel?: () => void;
   /** Whether to show the Cancel button — hidden when this is the only way forward (no workers paired yet). */
   showCancel: boolean;
+  /** Start with the manual `sleap1` paste section expanded (e.g. when re-pairing an existing worker). */
+  defaultPasteOpen?: boolean;
+  /** Hide the primary `sleap2` invite card (e.g. when re-pairing with a `sleap1` code). */
+  pasteOnly?: boolean;
 }
 
-/**
- * The "paste a pairing code" form, shared by the Connect panel and the
- * Connect window's worker list (pairing, and re-pairing a worker whose
- * identity changed). Takes the one-line code `sleap-connect serve`/`pair` print (or a legacy
- * JSON ticket) and works out how to connect by itself (`planPairing`): the
- * user only pastes. The address box stays under "Advanced" unless the code
- * can't be used without one, and then says why.
- */
-export function PairWorkerForm({ onPaired, onCancel, showCancel }: PairWorkerFormProps) {
+export function PairWorkerForm({
+  onPaired,
+  onCancel,
+  showCancel,
+  defaultPasteOpen = false,
+  pasteOnly = false,
+}: PairWorkerFormProps) {
   const pairWithTicket = useConnectStore((s) => s.pairWithTicket);
 
+  const [pasteOpen, setPasteOpen] = useState(pasteOnly || defaultPasteOpen);
   const [ticketText, setTicketText] = useState("");
   const [addrText, setAddrText] = useState("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
-  // undefined = nothing pasted yet; null = pasted text isn't a code.
   const [codeInfo, setCodeInfo] = useState<PairingCodeInfo | null | undefined>(undefined);
+  const [probingLocal, setProbingLocal] = useState(false);
+  const [localProbeUrl, setLocalProbeUrl] = useState<string | null>(null);
 
   const irohAvailable = irohTransportAvailable();
 
-  // Async (a pairing code's checksum check needs Web Crypto) — recomputed
-  // on every keystroke, so a stale in-flight check for a since-edited value
-  // must never overwrite a newer one.
   useEffect(() => {
     if (!ticketText.trim()) {
       setCodeInfo(undefined);
+      setLocalProbeUrl(null);
+      setProbingLocal(false);
       return;
     }
     let cancelled = false;
@@ -102,20 +666,47 @@ export function PairWorkerForm({ onPaired, onCancel, showCancel }: PairWorkerFor
     };
   }, [ticketText]);
 
+  useEffect(() => {
+    setLocalProbeUrl(null);
+    if (
+      irohAvailable ||
+      !codeInfo ||
+      codeInfo.addrs.length > 0 ||
+      !codeInfo.hasRelay ||
+      !codeInfo.nodeId ||
+      addrText.trim().length > 0
+    ) {
+      setProbingLocal(false);
+      return;
+    }
+    let cancelled = false;
+    setProbingLocal(true);
+    void probeLocalWorker(codeInfo.nodeId).then((url) => {
+      if (!cancelled) {
+        setLocalProbeUrl(url);
+        setProbingLocal(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [irohAvailable, codeInfo, addrText]);
+
   const plan: PairingPlan | null =
     codeInfo === undefined
       ? null
       : codeInfo === null
         ? { kind: "error", message: NOT_A_CODE }
-        : planPairing(codeInfo, { irohAvailable, addrOverride: addrText });
-  const showAddress = advancedOpen || plan?.kind === "needs-address";
+        : planPairing(codeInfo, { irohAvailable, addrOverride: addrText, localProbeUrl });
+  const showAddress = advancedOpen || (plan?.kind === "needs-address" && !probingLocal);
 
   const handlePair = async () => {
     if (plan?.kind !== "ready") return;
     setPairing(true);
     setPairError(null);
     try {
-      await pairWithTicket(ticketText.trim(), addrText.trim() || undefined, {
+      const resolvedAddr = addrText.trim() || plan.resolvedAddr || undefined;
+      await pairWithTicket(ticketText.trim(), resolvedAddr, {
         transport: plan.transport,
       });
       setTicketText("");
@@ -130,69 +721,109 @@ export function PairWorkerForm({ onPaired, onCancel, showCancel }: PairWorkerFor
   };
 
   return (
-    <div className="bg-zinc-800/50 border border-border rounded-md p-3 space-y-2">
-      <h3 className="text-xs font-medium">Pair with a worker</h3>
-      <p className="text-[10px] text-muted-foreground leading-relaxed">
-        Paste the code{" "}
-        <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
-          sleap-connect serve
-        </code>{" "}
-        printed on the worker, or get a new one there with{" "}
-        <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
-          sleap-connect pair
-        </code>
-        .
-      </p>
-      <Input
-        value={ticketText}
-        onChange={(e) => setTicketText(e.target.value)}
-        placeholder="sleap1…"
-        aria-label="Pairing code"
-        className="h-7 text-xs font-mono"
-      />
-      {plan && <PlanLine plan={plan} />}
-      {plan?.kind !== "needs-address" && (
-        <button
-          type="button"
-          className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
-          onClick={() => setAdvancedOpen((o) => !o)}
-        >
-          <ChevronRight
-            className={`h-3 w-3 transition-transform ${showAddress ? "rotate-90" : ""}`}
-          />
-          Advanced: connect by address
-        </button>
-      )}
-      {showAddress && (
-        <div className="space-y-1">
-          <label className="text-[10px] text-muted-foreground" htmlFor="pair-worker-address">
-            Worker address (e.g. its Tailscale IP)
-          </label>
-          <input
-            id="pair-worker-address"
-            type="text"
-            value={addrText}
-            onChange={(e) => setAddrText(e.target.value)}
-            placeholder="ws://192.168.1.42:9631"
-            className="w-full h-7 px-2 text-xs bg-zinc-900 border border-border rounded-md font-mono"
-          />
-        </div>
-      )}
-      {pairError && <p className="text-[10px] text-red-400">{pairError}</p>}
-      <div className="flex gap-1.5">
-        <Button
-          size="sm"
-          className="flex-1 h-7 text-xs"
-          disabled={pairing || plan?.kind !== "ready"}
-          onClick={handlePair}
-        >
-          {pairing ? <Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> : null}
-          {pairing ? "Pairing…" : "Pair"}
-        </Button>
-        {showCancel && (
-          <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onCancel}>
-            Cancel
-          </Button>
+    <div className="space-y-2">
+      {!pasteOnly && <WorkerQuickStart enableInvite onPaired={onPaired} />}
+
+      <div className="bg-zinc-800/50 border border-border rounded-md p-2.5 space-y-2">
+        {!pasteOnly ? (
+          <button
+            type="button"
+            className="flex w-full items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+            onClick={() => setPasteOpen((o) => !o)}
+          >
+            <ChevronRight
+              className={`h-3 w-3 transition-transform ${pasteOpen ? "rotate-90" : ""}`}
+            />
+            Paste a <code className="font-mono text-[10px]">sleap1</code> code instead
+          </button>
+        ) : (
+          <h3 className="text-xs font-medium">Pair with a worker</h3>
+        )}
+
+        {pasteOpen && (
+          <div className="space-y-2 pt-0.5">
+            <p className="text-[10px] text-muted-foreground leading-relaxed">
+              Paste the code{" "}
+              <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
+                sleap-connect serve
+              </code>{" "}
+              printed on the worker, or get a new one there with{" "}
+              <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
+                sleap-connect pair
+              </code>
+              .
+            </p>
+            <textarea
+              rows={2}
+              spellCheck={false}
+              value={ticketText}
+              onChange={(e) => setTicketText(e.target.value)}
+              placeholder="sleap1…"
+              aria-label="Pairing code"
+              className="w-full resize-none rounded-md border border-border bg-zinc-900 px-2 py-1.5 text-xs font-mono break-all focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+            {probingLocal && (
+              <p className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+                Checking for this worker on this computer…
+              </p>
+            )}
+            {!probingLocal && plan && <PlanLine plan={plan} />}
+            {plan?.kind !== "needs-address" && (
+              <button
+                type="button"
+                className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+                onClick={() => setAdvancedOpen((o) => !o)}
+              >
+                <ChevronRight
+                  className={`h-3 w-3 transition-transform ${showAddress ? "rotate-90" : ""}`}
+                />
+                Advanced: connect by address
+              </button>
+            )}
+            {showAddress && (
+              <div className="space-y-1">
+                <label className="text-[10px] text-muted-foreground" htmlFor="pair-worker-address">
+                  {irohAvailable
+                    ? "Worker address (e.g. localhost or Tailscale IP)"
+                    : "Worker address (this computer or SSH tunnel)"}
+                </label>
+                <input
+                  id="pair-worker-address"
+                  type="text"
+                  value={addrText}
+                  onChange={(e) => setAddrText(e.target.value)}
+                  placeholder={irohAvailable ? "ws://192.168.1.42:9631" : "ws://127.0.0.1:9631"}
+                  className="w-full h-7 px-2 text-xs bg-zinc-900 border border-border rounded-md font-mono"
+                />
+              </div>
+            )}
+            {pairError && <p className="text-[10px] text-red-400">{pairError}</p>}
+            <div className="flex gap-1.5">
+              <Button
+                size="sm"
+                className="flex-1 h-7 text-xs"
+                disabled={pairing || probingLocal || plan?.kind !== "ready"}
+                onClick={handlePair}
+              >
+                {pairing ? <Loader2 className="h-3 w-3 mr-1.5 animate-spin" /> : null}
+                {pairing ? "Pairing…" : "Pair"}
+              </Button>
+              {showCancel && (
+                <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onCancel}>
+                  Cancel
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!pasteOpen && showCancel && (
+          <div className="flex justify-end">
+            <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={onCancel}>
+              Cancel
+            </Button>
+          </div>
         )}
       </div>
     </div>

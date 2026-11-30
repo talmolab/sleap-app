@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "SLEAP",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "identifier": "org.sleap.app",
   "build": {
     "frontendDist": "../dist",
@@ -12,7 +12,8 @@
   "app": {
     "windows": [],
     "security": {
-      "csp": null,
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: data: https://slp.sh https://data.slp.sh https://staging.slp.sh https://staging-data.slp.sh https://raw.githubusercontent.com; connect-src 'self' blob: data: ipc: http://ipc.localhost https://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:* ws://localhost:* https://slp.sh https://data.slp.sh https://staging.slp.sh https://staging-data.slp.sh https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com https://*.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com https://analytics.sleap.ai https://raw.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob: http://localhost:5173; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' blob: data: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:* https://slp.sh https://data.slp.sh https://staging.slp.sh https://staging-data.slp.sh https://raw.githubusercontent.com; connect-src 'self' blob: data: ipc: http://ipc.localhost https://ipc.localhost http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:* https://slp.sh https://data.slp.sh https://staging.slp.sh https://staging-data.slp.sh https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com https://*.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com https://analytics.sleap.ai https://raw.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
       "headers": {
         "Cross-Origin-Opener-Policy": "same-origin",
         "Cross-Origin-Embedder-Policy": "require-corp"
@@ -44,7 +45,18 @@
         ],
         "name": "SLEAP Project",
         "description": "SLEAP labeling project",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Owner",
+        "contentTypes": [
+          "org.sleap.slp"
+        ],
+        "exportedType": {
+          "identifier": "org.sleap.slp",
+          "conformsTo": [
+            "public.data",
+            "public.content"
+          ]
+        }
       }
     ],
     "createUpdaterArtifacts": true,
@@ -62,8 +74,12 @@
         "depends": [
           "gstreamer1.0-plugins-good",
           "gstreamer1.0-plugins-bad",
-          "gstreamer1.0-libav"
+          "gstreamer1.0-libav",
+          "libayatana-appindicator3-1"
         ]
+      },
+      "rpm": {
+        "depends": ["libayatana-appindicator-gtk3"]
       },
       "appimage": {
         "bundleMediaFramework": true
@@ -71,8 +87,16 @@
     }
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["sleap"]
+      }
+    },
     "fs": {
       "requireLiteralLeadingDot": false
+    },
+    "shell": {
+      "open": "https?://[^\\s]+"
     },
     "updater": {
       "endpoints": [

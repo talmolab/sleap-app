@@ -31,6 +31,7 @@ function customize() {
   // Kept on reset:
   s.set("updateChannel", "latest");
   s.set("videoPrefixSwaps", [{ oldPrefix: "/old/", newPrefix: "/new/" }]);
+  s.set("recentProjects", [{ path: "/Users/alice/session.slp", name: "session.slp", lastOpenedAt: 1234 }]);
   s.set("trackColorOverrides", { "proj.slp": { mouse1: "#ff0000" } });
 }
 
@@ -55,6 +56,25 @@ describe("preference keys", () => {
   });
 });
 
+describe("the usage data choice", () => {
+  // A reset must never turn sharing back on for someone who turned it off,
+  // nor show the first-run notice again.
+  it("survives a preferences reset", () => {
+    const s = useAppStore.getState();
+    s.set("shareUsageData", false);
+    s.set("usageDataNoticeSeen", true);
+    resetPreferencesToDefaults();
+    expect(useAppStore.getState().shareUsageData).toBe(false);
+    expect(useAppStore.getState().usageDataNoticeSeen).toBe(true);
+  });
+
+  it("starts unset, with the notice not yet shown", () => {
+    const fresh = useAppStore.getInitialState();
+    expect(fresh.shareUsageData).toBeNull();
+    expect(fresh.usageDataNoticeSeen).toBe(false);
+  });
+});
+
 describe("resetPreferencesToDefaults", () => {
   // The reset must bring back each changed preference, the step sizes included.
   it("puts changed preferences back to their defaults", () => {
@@ -74,11 +94,14 @@ describe("resetPreferencesToDefaults", () => {
   });
 
   // The update channel and per-project data are not display preferences.
-  it("keeps the update channel, video path fixes and track colors", () => {
+  it("keeps the update channel, recent projects, video path fixes and track colors", () => {
     customize();
     resetPreferencesToDefaults();
     const s = useAppStore.getState();
     expect(s.updateChannel).toBe("latest");
+    expect(s.recentProjects).toEqual([
+      { path: "/Users/alice/session.slp", name: "session.slp", lastOpenedAt: 1234 },
+    ]);
     expect(s.videoPrefixSwaps).toEqual([{ oldPrefix: "/old/", newPrefix: "/new/" }]);
     expect(s.trackColorOverrides).toEqual({ "proj.slp": { mouse1: "#ff0000" } });
   });

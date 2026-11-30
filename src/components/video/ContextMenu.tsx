@@ -23,11 +23,19 @@ import {
   AddTrack,
   SetInstanceTrack,
   ToggleNodeVisibility,
+  SetPointState,
   MergeInstance,
 } from "../../commands";
+import {
+  getPointState,
+  hasPointCoords,
+  nextCyclePointState,
+  POINT_STATE_LABELS,
+  type PointState,
+} from "@/lib/pointState";
 import { cn } from "@/lib/utils";
 import { formatShortcut } from "@/lib/formatShortcut";
-import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
+import { currentShortcut } from "@/lib/shortcutPrefs";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
 import type { InstancePlacementMethod } from "../../types";
 
@@ -40,6 +48,7 @@ interface ContextMenuProps {
   nodeIdx: number | null;
   selectedNodes?: Set<string>;
   onToggleSelectedNodesVisibility?: () => void;
+  onSetSelectedNodesState?: (state: PointState) => void;
   onClose: () => void;
 }
 
@@ -50,6 +59,7 @@ export function ContextMenu({
   nodeIdx,
   selectedNodes,
   onToggleSelectedNodesVisibility,
+  onSetSelectedNodesState,
   onClose,
 }: ContextMenuProps) {
   const labels = useAppStore((s) => s.labels);
@@ -137,14 +147,44 @@ export function ContextMenu({
       style={{ left: clampedPos.left, top: clampedPos.top }}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* Selected nodes visibility toggle */}
+      {/* Selected nodes state actions */}
       {selectedNodes && selectedNodes.size > 1 && !isPredicted && (
         <>
           <ContextMenuItem
-            label={`Toggle ${selectedNodes.size} Selected Nodes Visibility`}
-            shortcut="V"
+            label={`Cycle ${selectedNodes.size} Selected Nodes State`}
+            shortcut={formatShortcut(currentShortcut("toggle node visibility"))}
             onClick={() => {
               onToggleSelectedNodesVisibility?.();
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Visible`}
+            onClick={() => {
+              onSetSelectedNodesState?.("visible");
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Occluded`}
+            onClick={() => {
+              onSetSelectedNodesState?.("occluded");
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Unlabeled`}
+            shortcut={formatShortcut(currentShortcut("mark node unlabeled"))}
+            onClick={() => {
+              onSetSelectedNodesState?.("unlabeled");
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Absent`}
+            shortcut={formatShortcut(currentShortcut("mark node absent"))}
+            onClick={() => {
+              onSetSelectedNodesState?.("absent");
               onClose();
             }}
           />
@@ -152,43 +192,75 @@ export function ContextMenu({
         </>
       )}
 
-      {/* Node-specific actions */}
-      {hasNode && !isPredicted && (
-        <>
-          <ContextMenuItem
-            label={
-              instance.points[nodeIdx!]?.visible
-                ? "Mark Node Non-Visible"
-                : "Mark Node Visible"
-            }
-            shortcut="V"
-            onClick={() => {
-              const lf = useAppStore.getState().labeledFrame;
-              const instanceIdx = lf ? lf.instances.indexOf(instance) : -1;
-              exec(ToggleNodeVisibility, { nodes: [{ instanceIdx, nodeIdx: nodeIdx! }] });
-            }}
-          />
-          <ContextMenuSeparator />
-        </>
-      )}
+      {/* Node-specific state actions */}
+      {hasNode && !isPredicted && (() => {
+        const pt = instance.points[nodeIdx!];
+        const nodeState: PointState = pt ? getPointState(pt) : "absent";
+        const placed = pt ? hasPointCoords(pt) : false;
+        const nextLabel = POINT_STATE_LABELS[nextCyclePointState(nodeState)];
+        const setSingleState = (state: PointState) => {
+          const lf = useAppStore.getState().labeledFrame;
+          const idx = lf ? lf.instances.indexOf(instance) : -1;
+          exec(SetPointState, { nodes: [{ instanceIdx: idx, nodeIdx: nodeIdx! }], state });
+        };
+        return (
+          <>
+            <ContextMenuItem
+              label={`Cycle Node State (→ ${nextLabel})`}
+              shortcut={formatShortcut(currentShortcut("toggle node visibility"))}
+              disabled={!placed}
+              onClick={() => {
+                const lf = useAppStore.getState().labeledFrame;
+                const idx = lf ? lf.instances.indexOf(instance) : -1;
+                exec(ToggleNodeVisibility, { nodes: [{ instanceIdx: idx, nodeIdx: nodeIdx! }] });
+              }}
+            />
+            <ContextMenuItem
+              label="Mark Node Visible"
+              active={nodeState === "visible"}
+              disabled={!placed}
+              onClick={() => setSingleState("visible")}
+            />
+            <ContextMenuItem
+              label="Mark Node Occluded"
+              active={nodeState === "occluded"}
+              disabled={!placed}
+              onClick={() => setSingleState("occluded")}
+            />
+            <ContextMenuItem
+              label="Mark Node Unlabeled"
+              shortcut={formatShortcut(currentShortcut("mark node unlabeled"))}
+              active={nodeState === "unlabeled"}
+              onClick={() => setSingleState("unlabeled")}
+            />
+            <ContextMenuItem
+              label="Mark Node Absent"
+              shortcut={formatShortcut(currentShortcut("mark node absent"))}
+              active={nodeState === "absent"}
+              onClick={() => setSingleState("absent")}
+            />
+            <ContextMenuSeparator />
+          </>
+        );
+      })()}
 
       {/* Instance actions */}
       {hasInstance && (
         <>
           <ContextMenuItem
             label="Copy Instance"
-            shortcut={formatShortcut("$mod+KeyC")}
+            shortcut={formatShortcut(currentShortcut("copy instance"))}
             onClick={() => exec(CopyInstance)}
           />
           <ContextMenuItem
             label="Delete Instance"
-            shortcut={formatShortcut("$mod+Backspace")}
+            shortcut={formatShortcut(currentShortcut("delete instance"))}
             onClick={() => exec(DeleteSelectedInstance)}
           />
           {mergeDonors.length > 0 && (
             <ContextMenuSubmenu
               label="Merge Instance with"
-              shortcut={formatShortcut(DEFAULT_SHORTCUTS["merge instance"])}
+              shortcut={formatShortcut(currentShortcut("merge instance"))}
             >
               {mergeDonors.map((donor) => (
                 <ContextMenuItem
@@ -230,7 +302,7 @@ export function ContextMenu({
       )}
 
       {/* General actions */}
-      <ContextMenuSubmenu label="Add Instance" shortcut={formatShortcut("$mod+KeyI")}>
+      <ContextMenuSubmenu label="Add Instance" shortcut={formatShortcut(currentShortcut("add instance"))}>
         <ContextMenuItem label="Best" disabled={!skeletonHasNodes} onClick={() => addWithMethod("best")} />
         <ContextMenuItem label="Template" disabled={!skeletonHasNodes} onClick={() => addWithMethod("template")} />
         <ContextMenuItem label="Force Directed" disabled={!skeletonHasNodes} onClick={() => addWithMethod("force_directed")} />
@@ -241,7 +313,7 @@ export function ContextMenu({
       {clipboardInstance && (
         <ContextMenuItem
           label="Paste Instance"
-          shortcut={formatShortcut("$mod+KeyV")}
+          shortcut={formatShortcut(currentShortcut("paste instance"))}
           disabled={!skeletonHasNodes}
           onClick={() => exec(PasteInstance)}
         />

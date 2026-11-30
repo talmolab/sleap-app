@@ -2,8 +2,8 @@
  * "Models and predictions saved on worker: <folder> [Change…]" for a remote
  * training run (folder access stage 4).
  *
- * - Labels sent from this window: a default folder (the project's own folder
- *   on the worker, else `<serve folder>/sleap-connect/<project>/`), or one
+ * - Send open project: a default folder (the project's own folder
+ *   on the worker, else `<serve folder>/sleap-runs/<project>/`), or one
  *   picked with Change… and remembered per project+worker. Reported up via
  *   `onChange` so it's sent as `output_dir`.
  * - A labels file on the worker: read-only — outputs go next to it, like

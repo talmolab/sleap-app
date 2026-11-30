@@ -18,6 +18,7 @@ import {
   userLabeledFramesAsSuggestions,
 } from "../../lib/suggestionEdits";
 import { toast } from "@/lib/notify";
+import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cn } from "@/lib/utils";
 import { frameHasUserLabels } from "@/lib/frameLabeling";
 import {
@@ -66,6 +67,7 @@ import {
   type ImageFeaturesParams,
   type ProgressPhase,
 } from "../../lib/imageFeatures";
+import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 
 /** Extract just the basename from a file path. */
 function basename(path: string | string[]): string {
@@ -352,8 +354,12 @@ export function SuggestionsPanel({
   /** Replace labels.suggestions, mark dirty, and force a re-render. */
   const applySuggestions = (next: SuggestionFrame[]) => {
     if (!labels) return;
+    // Suggestions are saved with the project: not changed in View only.
+    if (refuseEditIfViewOnly()) return;
     labels.suggestions = next;
     useAppStore.getState().markChanged();
+    // Project-level suggestions aren't in the frame journal → structural.
+    dirtyFrameTracker.markStructural();
     forceUpdate();
   };
 

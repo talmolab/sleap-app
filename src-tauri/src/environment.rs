@@ -7,7 +7,7 @@
 //! cross-platform behavior and streaming support.
 
 use crate::RunningProcess;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -116,7 +116,7 @@ const UV_EXE: &str = "uv";
 ///
 /// Order: `~/.local/bin` first — the astral installer default AND where our own
 /// Environment-tab install button puts uv — then cargo, then Homebrew/system.
-fn tool_bin_dirs() -> Vec<PathBuf> {
+pub(crate) fn tool_bin_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = dirs::home_dir() {
         dirs.push(home.join(".local").join("bin")); // astral default + uv-tool shims
@@ -151,7 +151,7 @@ fn augmented_path() -> std::ffi::OsString {
 /// those two ($APPDIR-based), which a spawned venv python would otherwise
 /// inherit and die on (`ModuleNotFoundError: No module named 'encodings'`).
 /// No-op on macOS/Windows, where neither is set.
-fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     use std::ffi::OsStr;
     let mut env: Vec<_> = std::env::vars_os()
         .filter(|(k, _)| k != OsStr::new("PYTHONHOME") && k != OsStr::new("PYTHONPATH"))
@@ -747,6 +747,13 @@ pub struct SleapNnExtras {
     pub onnx: bool,
     /// sleap-nn's `[tensorrt]` extra: `tensorrt` + `torch_tensorrt`.
     pub tensorrt: bool,
+    /// sleap-nn's `[backbones]` extra: `timm` + `transformers` (DETR & pretrained ViT backbones).
+    pub backbones: bool,
+    /// Python `major.minor.micro` version of the installed sleap-nn venv.
+    pub python_version: Option<String>,
+    /// Installed `sleap-io` version inside sleap-nn's venv (e.g. `"0.10.0a0"`),
+    /// read from distribution metadata without importing `sleap_io`.
+    pub sleap_io_version: Option<String>,
     /// Whether TensorRT is installable on this platform at all. sleap-nn marks
     /// both tensorrt deps `sys_platform == 'linux' or sys_platform == 'win32'`,
     /// so on macOS the extra resolves to NOTHING and asking for it would
@@ -757,19 +764,28 @@ pub struct SleapNnExtras {
 }
 
 /// Reports which extras' modules are importable, WITHOUT importing them:
-/// `find_spec` only resolves the module on disk, so this stays fast (no torch,
-/// no onnxruntime init) and can refresh on its own while the much slower
+/// `find_spec` only resolves the module on disk and `importlib.metadata.version`
+/// reads `.dist-info/METADATA`, so this stays fast (no torch, no onnxruntime
+/// init, no sleap_io import) and can refresh on its own while the much slower
 /// accelerator probe is still running.
 const EXTRAS_PROBE_SCRIPT: &str = "\
-import json, importlib.util as u
-def has(m):
+import json, sys, importlib.util as u, importlib.metadata as m
+def has(mod):
     try:
-        return u.find_spec(m) is not None
+        return u.find_spec(mod) is not None
     except Exception:
         return False
+def dist_ver(pkg):
+    try:
+        return m.version(pkg)
+    except Exception:
+        return None
 print(json.dumps({
     'onnx': has('onnx') and has('onnxruntime'),
     'tensorrt': has('tensorrt') and has('torch_tensorrt'),
+    'backbones': has('timm') and has('transformers'),
+    'python_version': f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}',
+    'sleap_io_version': dist_ver('sleap-io'),
 }))
 ";
 
@@ -809,6 +825,19 @@ fn parse_extras_json(stdout: &str) -> SleapNnExtras {
     // would be someone else's install; report what's actually importable and
     // let the UI decide what to offer.
     extras.tensorrt = v.get("tensorrt").and_then(|b| b.as_bool()).unwrap_or(false);
+    extras.backbones = v.get("backbones").and_then(|b| b.as_bool()).unwrap_or(false);
+    extras.python_version = v
+        .get("python_version")
+        .and_then(|s| s.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    extras.sleap_io_version = v
+        .get("sleap_io_version")
+        .and_then(|s| s.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
     extras
 }
 
@@ -855,6 +884,132 @@ pub async fn detect_sleap_nn_extras<R: Runtime>(app: AppHandle<R>) -> SleapNnExt
             "Timed out after {}s checking sleap-nn's extras.",
             EXTRAS_PROBE_TIMEOUT.as_secs()
         )),
+    }
+}
+
+/// Non-yanked versions published on PyPI for `sleap-nn` and `sleap-io`.
+///
+/// Returned as raw version lists so the frontend (`src/lib/sleapNnVersion.ts`)
+/// stays the single source of truth for PEP 440 ordering, channel filtering
+/// (`stable` vs `prerelease`), and version caps (`<0.5` / `<0.11`).
+///
+/// Why this exists alongside `uv tool list --outdated`:
+/// 1. `uv tool list --outdated` ignores pre-releases for stable tools and cannot
+///    report target versions for a channel the user hasn't installed yet (or
+///    when `sleap-nn` isn't installed at all).
+/// 2. `uv tool list --outdated` only checks the top-level tool (`sleap-nn`),
+///    never `--with` companions such as `sleap-io`.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PyPiPackageVersions {
+    pub sleap_nn: Vec<String>,
+    pub sleap_io: Vec<String>,
+    pub error: Option<String>,
+}
+
+const PYPI_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Deserialize)]
+struct PyPiReleaseFile {
+    #[serde(default)]
+    yanked: bool,
+}
+
+#[derive(Deserialize)]
+struct PyPiProjectResponse {
+    #[serde(default)]
+    releases: HashMap<String, Vec<PyPiReleaseFile>>,
+}
+
+/// Extract every release key from a PyPI `/pypi/<pkg>/json` response that has
+/// at least one non-yanked file.
+fn parse_pypi_releases(body: &str) -> Result<Vec<String>, String> {
+    let parsed: PyPiProjectResponse =
+        serde_json::from_str(body).map_err(|e| format!("Invalid PyPI JSON: {}", e))?;
+    let mut versions: Vec<String> = parsed
+        .releases
+        .into_iter()
+        .filter_map(|(ver, files)| {
+            let trimmed = ver.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            if files.iter().any(|f| !f.yanked) {
+                Some(trimmed.to_string())
+            } else {
+                None
+            }
+        })
+        .collect();
+    versions.sort();
+    Ok(versions)
+}
+
+async fn fetch_pypi_versions(client: &reqwest::Client, package: &str) -> Result<Vec<String>, String> {
+    let url = format!("https://pypi.org/pypi/{}/json", package);
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("PyPI request for {} failed: {}", package, e))?;
+    if !resp.status().is_success() {
+        return Err(format!("PyPI returned HTTP {} for {}", resp.status(), package));
+    }
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed reading PyPI body for {}: {}", package, e))?;
+    parse_pypi_releases(&body)
+}
+
+/// Query PyPI for available non-yanked versions of `sleap-nn` and `sleap-io`.
+/// Best-effort: returns an `error` field rather than rejecting so the caller
+/// can fall back cleanly when offline.
+#[tauri::command]
+pub async fn check_sleap_nn_versions() -> PyPiPackageVersions {
+    let client = match reqwest::Client::builder()
+        .user_agent("sleap-app")
+        .timeout(PYPI_CHECK_TIMEOUT)
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return PyPiPackageVersions {
+                error: Some(e.to_string()),
+                ..Default::default()
+            }
+        }
+    };
+
+    let (nn_res, io_res) = tokio::join!(
+        fetch_pypi_versions(&client, "sleap-nn"),
+        fetch_pypi_versions(&client, "sleap-io"),
+    );
+
+    let mut errors = Vec::new();
+    let sleap_nn = match nn_res {
+        Ok(v) => v,
+        Err(e) => {
+            errors.push(e);
+            Vec::new()
+        }
+    };
+    let sleap_io = match io_res {
+        Ok(v) => v,
+        Err(e) => {
+            errors.push(e);
+            Vec::new()
+        }
+    };
+
+    PyPiPackageVersions {
+        sleap_nn,
+        sleap_io,
+        error: if errors.is_empty() {
+            None
+        } else {
+            Some(errors.join("; "))
+        },
     }
 }
 
@@ -1104,14 +1259,27 @@ pub async fn install_uv<R: Runtime>(
 
 /// Spawn an arbitrary program with args, streaming output and retaining the
 /// child handle so it can be cancelled via `cancel_command`.
+///
+/// Local GPU jobs (`gpu_job` = `"training"` | `"inference"`, or a `sleap-nn
+/// train|track|predict` call that didn't say) are checked against the
+/// desktop-managed sharing worker first: refused while it runs a remote job,
+/// and holding its GPU lock file while they run so it keeps remote jobs queued
+/// (see `managed_worker::begin_local_gpu_job`). The lock is released when this
+/// command returns.
 #[tauri::command]
 pub async fn run_python_command<R: Runtime>(
     app: AppHandle<R>,
     running: tauri::State<'_, RunningProcess>,
     program: String,
     args: Vec<String>,
+    gpu_job: Option<String>,
     on_event: Channel<ProcessEvent>,
 ) -> Result<bool, String> {
+    let _gpu_guard = match crate::managed_worker::classify_gpu_job(gpu_job.as_deref(), &program, &args)? {
+        Some(kind) => Some(crate::managed_worker::begin_local_gpu_job_async(&app, kind).await?),
+        None => None,
+    };
+
     let (mut rx, child) = app
         .shell()
         .command(&program)
@@ -1483,6 +1651,22 @@ pub async fn start_overlay_serve<R: Runtime>(
         return Err("No overlay model directories provided".into());
     }
 
+    // The sidecar keeps a model resident on the GPU while overlays are on:
+    // hold "Share This Computer"'s GPU lock for its lifetime (refused while
+    // the sharing worker runs a remote job). A CPU overlay needs no hold.
+    // Held locally until the sidecar is ready, so any failure below drops it.
+    let overlay_gpu_hold = {
+        use tauri::Manager;
+        let holder = app.state::<crate::managed_worker::OverlayGpuHold>();
+        let previous = holder.0.lock().map_err(|e| e.to_string())?.take();
+        drop(previous);
+        if device.trim().eq_ignore_ascii_case("cpu") {
+            None
+        } else {
+            Some(crate::managed_worker::begin_local_gpu_job_async(&app, "inference").await?)
+        }
+    };
+
     // Resolve sleap-nn's venv Python (same env inference uses) + the bundled script.
     let python = resolve_sleap_nn_python(&app).await?;
     let script = {
@@ -1592,14 +1776,24 @@ pub async fn start_overlay_serve<R: Runtime>(
         port,
         device_used.as_deref().unwrap_or("?")
     );
+    {
+        use tauri::Manager;
+        *app.state::<crate::managed_worker::OverlayGpuHold>()
+            .0
+            .lock()
+            .map_err(|e| e.to_string())? = overlay_gpu_hold;
+    }
     Ok(port)
 }
 
-/// Kill all overlay-serve sidecars we own.
+/// Kill all overlay-serve sidecars we own (and release their GPU hold).
 #[tauri::command]
 pub async fn stop_overlay_serve(
     overlay: tauri::State<'_, crate::OverlayServe>,
+    gpu_hold: tauri::State<'_, crate::managed_worker::OverlayGpuHold>,
 ) -> Result<(), String> {
+    let released = gpu_hold.0.lock().map_err(|e| e.to_string())?.take();
+    drop(released);
     let mut guard = overlay.0.lock().map_err(|e| e.to_string())?;
     let mut n = 0;
     for mut child in guard.drain(..) {
@@ -2244,18 +2438,50 @@ mod tests {
 
     #[test]
     fn test_parse_extras_both_present() {
-        let e = parse_extras_json(r#"{"onnx":true,"tensorrt":true}"#);
+        let e = parse_extras_json(
+            r#"{"onnx":true,"tensorrt":true,"backbones":true,"python_version":"3.12.7","sleap_io_version":"0.10.0a0"}"#,
+        );
         assert!(e.onnx);
         assert!(e.tensorrt);
+        assert!(e.backbones);
+        assert_eq!(e.python_version.as_deref(), Some("3.12.7"));
+        assert_eq!(e.sleap_io_version.as_deref(), Some("0.10.0a0"));
         assert!(e.error.is_none());
     }
 
     #[test]
     fn test_parse_extras_none_present() {
-        let e = parse_extras_json(r#"{"onnx":false,"tensorrt":false}"#);
+        let e = parse_extras_json(
+            r#"{"onnx":false,"tensorrt":false,"backbones":false,"sleap_io_version":"  "}"#,
+        );
         assert!(!e.onnx);
         assert!(!e.tensorrt);
+        assert!(!e.backbones);
+        assert_eq!(e.python_version, None);
+        assert_eq!(e.sleap_io_version, None);
         assert!(e.error.is_none());
+    }
+
+    // -- PyPI releases parser --
+
+    #[test]
+    fn test_parse_pypi_releases_filters_yanked_and_empty() {
+        let body = r#"{
+            "releases": {
+                "0.3.5": [{"yanked": false}],
+                "0.4.0a0": [{"yanked": true}, {"yanked": false}],
+                "0.4.0a1": [{"yanked": true}],
+                "0.4.0a2": [],
+                "0.4.0": [{}]
+            }
+        }"#;
+        let versions = parse_pypi_releases(body).expect("valid PyPI JSON");
+        assert_eq!(versions, vec!["0.3.5", "0.4.0", "0.4.0a0"]);
+    }
+
+    #[test]
+    fn test_parse_pypi_releases_rejects_invalid_json() {
+        assert!(parse_pypi_releases("not json").is_err());
     }
 
     // The common post-`installExportExtra(false)` state: export support only.

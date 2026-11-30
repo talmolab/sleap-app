@@ -106,6 +106,8 @@ export {
   AddInstancesFromAllPredictionsInProject,
   BeginEdit,
   ToggleNodeVisibility,
+  SetPointState,
+  SetRecordMetadata,
   MoveInstance,
   RotateInstance,
 } from "./editCommands";
@@ -142,3 +144,6 @@ export {
   OpenSkeletonCommand,
   installSkeletonUndoInterceptor,
 } from "./skeletonCommands";
+
+// Video commands
+export { ToggleGrayscale } from "./videoCommands";

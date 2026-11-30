@@ -22,6 +22,7 @@ vi.mock("@/platform/backend", () => ({
   detectGpu: unused,
   detectAccelerator: unused,
   detectSleapNnExtras: unused,
+  checkSleapNnVersions: unused,
   listUvTools: unused,
   listPythonInterpreters: unused,
   listDownloadablePythons: unused,
@@ -57,13 +58,18 @@ describe("switchToSleapConnect", () => {
     uninstallSucceeds = true;
   });
 
-  it("uninstalls sleap-rtc, then installs sleap-connect", async () => {
+  it("uninstalls sleap-rtc, then installs sleap-connect for the selected channel", async () => {
     const s = await store();
 
     await s.getState().switchToSleapConnect();
 
-    expect(calls).toEqual(["uninstall sleap-rtc", "install sleap-connect"]);
+    expect(calls).toEqual(["uninstall sleap-rtc", "install sleap-connect>=0.1.0a0"]);
     expect(s.getState().installStatus).toBe("done");
+
+    calls.length = 0;
+    s.setState({ sleapNnChannel: "stable" });
+    await s.getState().switchToSleapConnect();
+    expect(calls).toEqual(["uninstall sleap-rtc", "install sleap-connect"]);
   });
 
   it("doesn't install if the uninstall failed", async () => {

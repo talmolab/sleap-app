@@ -34,7 +34,7 @@ import {
   runClipExport,
   type FrameRange,
 } from "@/lib/videoExport";
-import { exportLabelsPackage } from "./exportPackageCommands";
+import { exportLabelsPackage, packageImageParam } from "./exportPackageCommands";
 import { getPlatform } from "../platform/index";
 import { downloadFile } from "@/lib/exportUtils";
 import { directoryOf } from "@/lib/analysisExport";
@@ -42,6 +42,8 @@ import { openNewInstance } from "@/lib/newInstance";
 import { toast } from "@/lib/notify";
 import { toastExported } from "@/lib/exportToast";
 import { useAppStore } from "@/stores/appStore";
+import { ensureWritable } from "@/lib/slpAccess";
+import type { PackageImageOptions } from "@/lib/packageImageFormat";
 
 /** Options from the Extract Clip dialog. */
 export interface ExtractClipParams {
@@ -49,6 +51,11 @@ export interface ExtractClipParams {
   fps?: number;
   /** Open the new project in a new window when done (default true, as PyQt). */
   openWhenDone?: boolean;
+  /**
+   * Extract Clip Labels Package: the frame format (default PNG, written
+   * exactly as before the option).
+   */
+  image?: PackageImageOptions;
 }
 
 /**
@@ -222,6 +229,9 @@ export const ExtractClipAndLabelsCommand: Command = {
     const target = await rangeToExtract(ctx);
     if (!target) return;
     const { labels, video, range } = target;
+    // Writes an SLP of the range: not for a project opened View only unless
+    // the user allows editing.
+    if (!(await ensureWritable(labels, "export"))) return;
     const platform = await getPlatform();
 
     // Desktop: one Save dialog for the .slp; the clip goes next to it.
@@ -260,7 +270,9 @@ export const ExtractClipAndLabelsCommand: Command = {
         },
         openBackend: false,
       });
-      const slpBytes = await saveSlpToBytes(labelsForRange(labels, video, range, clipVideo));
+      const slpBytes = await saveSlpToBytes(
+        labelsForRange(labels, video, range, clipVideo),
+      );
       setLoading(false);
 
       if (platform.isTauri) {
@@ -300,11 +312,17 @@ export const ExtractClipLabelsPackageCommand: Command = {
     const target = await rangeToExtract(ctx);
     if (!target) return;
     const { labels, video, range } = target;
+    // Writes an SLP of the range: not for a project opened View only unless
+    // the user allows editing.
+    if (!(await ensureWritable(labels, "export"))) return;
     const saved = await exportLabelsPackage(
       labelsForRange(labels, video, range),
       ctx.state.filename,
       "full",
-      { suggestedName: extractFilename(ctx.state.filename, range, "pkg.slp") }
+      {
+        suggestedName: extractFilename(ctx.state.filename, range, "pkg.slp"),
+        image: packageImageParam(params as Record<string, unknown> | undefined),
+      }
     );
     if (saved && params?.openWhenDone !== false && (await getPlatform()).isTauri) {
       await openNewInstance({ file: saved });

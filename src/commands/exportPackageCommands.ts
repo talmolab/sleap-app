@@ -33,8 +33,8 @@
  * Desktop exports of continuous (e.g. `.mp4`) videos follow PyQt: the Save
  * dialog comes first, then the package is written straight to that file by
  * {@link saveEmbeddedPkgStreaming}. Frames are read here (an mp4 decodes in its
- * own worker) and PNG-encoded + appended by the h5 writer's worker, so the
- * window stays responsive and only a few frames are in memory at a time.
+ * own worker) and encoded (PNG or JPEG) + appended by the h5 writer's worker,
+ * so the window stays responsive and only a few frames are in memory at a time.
  * The browser does the same where it can (Chromium): the Save picker first,
  * then the package is built in an OPFS file by the writer's worker and streamed
  * into the picked file ({@link exportNewPkgOpfs}, the path Save As of a large
@@ -45,6 +45,14 @@
  * {@link packageLeavesFramesUnembedded}). Both paths show progress with Cancel
  * (io's `onProgress` returning `false` → `ExportCancelled`; nothing is written).
  *
+ * ── FRAME FORMAT ──────────────────────────────────────────────────────────────
+ * Frames are embedded as PNG unless the export dialog chose JPEG (`image`,
+ * see `packageImageFormat.ts`), which every write path passes to io as
+ * `imageFormat: "jpg"` / `imageQuality` (`withImageFormat`). PNG passes no
+ * option at all, so a PNG export writes exactly what it always did. On
+ * desktop, ffmpeg extracts PNG frames for either format; for JPEG, io's
+ * worker decodes them and encodes the JPEG (`extractFrames.ts`).
+ *
  * ── SUGGESTION IMAGES on `full` (follow-up, io-gated) ────────────────────────
  * PyQt's Level 3 is `all_labeled=T, suggested=T` → the ideal embed mode is
  * `"all+suggestions"` (all labeled frame images PLUS suggestion frame images).
@@ -53,7 +61,13 @@
  * `"all+suggestions"` alongside the io embed-fix dep bump (both land together).
  */
 
-import type { Labels, Video } from "@talmolab/sleap-io.js";
+import type {
+  Labels,
+  SlpVersion,
+  SlpWriteOptions,
+  Video,
+} from "@talmolab/sleap-io.js";
+import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import { ExportCancelled, saveSlpToBytes } from "@talmolab/sleap-io.js";
 import { loadSlp } from "@/lib/slpRead";
 import type { Command } from "./types";
@@ -74,6 +88,12 @@ import {
 import { toastExported } from "@/lib/exportToast";
 import { getPlatform } from "../platform/index";
 import { useAppStore } from "@/stores/appStore";
+import {
+  normalizePackageImage,
+  withImageFormat,
+  type PackageImageOptions,
+} from "@/lib/packageImageFormat";
+import { ensureWritable } from "@/lib/slpAccess";
 
 /** The three PyQt package levels. */
 export type ExportPackageLevel = "user" | "training" | "full";
@@ -216,7 +236,9 @@ export async function packageLeavesFramesUnembedded(
     bytes.byteOffset,
     bytes.byteOffset + bytes.byteLength
   ) as ArrayBuffer;
-  const reloaded = await loadSlp(ab, { openVideos: false });
+  // The app's own bytes, just written in the 2.x layout and only inspected:
+  // no format 3.0 question applies, and failures stay with the caller.
+  const reloaded = await loadSlp(ab, { openVideos: false, format3: "view", refusal: "throw" });
   return reloaded.videos.some((v) => !v.hasEmbeddedImages);
 }
 
@@ -230,6 +252,51 @@ export function frameCountForLevel(labels: Labels, level: ExportPackageLevel): n
     case "full":
       return countFullFrames(labels);
   }
+}
+
+/**
+ * The desktop frame reader for a package: ffmpeg extracts each local video's
+ * frames as PNGs, whatever format the package stores (io encodes a JPEG
+ * package's frames from them).
+ */
+function ffmpegFrameReader() {
+  const extractDeps = createTauriExtractFramesDeps();
+  return (video: Video, frames: readonly number[]) =>
+    createFfmpegFrameReader(video, frames, extractDeps);
+}
+
+/**
+ * The `image` param of the package commands (set by the export dialogs),
+ * cleaned: a missing or junk quality becomes the default, an out-of-range
+ * one is clamped. Undefined (PNG, as before) without a known format.
+ */
+export function packageImageParam(
+  params: Record<string, unknown> | undefined
+): PackageImageOptions | undefined {
+  const image = params?.image as Partial<PackageImageOptions> | undefined;
+  if (!image || typeof image !== "object") return undefined;
+  if (image.format !== "png" && image.format !== "jpg") return undefined;
+  return normalizePackageImage(image.format, image.quality);
+}
+
+/**
+ * Extract explicit SLP layout options (`slpVersion` and `unlabeledAs`) from
+ * package command params. Leaves keys undefined when absent or `"auto"` so the
+ * default path writes identically to before.
+ */
+export function packageSlpFormatParam(
+  params: Record<string, unknown> | undefined,
+): { slpVersion?: SlpVersion; unlabeledAs?: UnlabeledAs } {
+  const rawVer = params?.slpVersion;
+  const slpVersion: SlpVersion | undefined =
+    rawVer === "v2" || rawVer === "v3" || rawVer === "auto" ? rawVer : undefined;
+  const rawUnlabeled = params?.unlabeledAs;
+  const unlabeledAs: UnlabeledAs | undefined =
+    slpVersion === "v2" &&
+    (rawUnlabeled === "absent" || rawUnlabeled === "error")
+      ? rawUnlabeled
+      : undefined;
+  return { slpVersion, unlabeledAs };
 }
 
 /** Is the streaming desktop write (worker + native file writes) available? */
@@ -297,7 +364,7 @@ export function warnUnembedded(): void {
  * Export a labels package (embedded-image `.pkg.slp`).
  *
  * Desktop, as PyQt SLEAP: ask where to save first, then write the package
- * straight to that file — the frames are read here and PNG-encoded + written
+ * straight to that file — the frames are read here and encoded + written
  * by a worker ({@link saveEmbeddedPkgStreaming}), so the window stays
  * responsive and only a few frames are in memory at a time, with progress and
  * Cancel. Projects whose videos are already embedded (a `.pkg.slp`), and the
@@ -314,9 +381,18 @@ export async function exportLabelsPackage(
   options: {
     /** Default file name in the Save dialog (default: `<project>.pkg.slp`). */
     suggestedName?: string;
+    /** Frame format (default PNG, written exactly as before the option). */
+    image?: PackageImageOptions;
+    /** Explicit SLP layout (`"auto"` / `"v2"` / `"v3"`). */
+    slpVersion?: SlpVersion;
+    /** How unlabeled points are handled when `slpVersion === "v2"`. */
+    unlabeledAs?: UnlabeledAs;
   } = {}
 ): Promise<string | null> {
   if (!labels) return null;
+  // A project opened View only is never written, packages included, unless
+  // the user allows editing (the prompt lists what the 2.x layout drops).
+  if (!(await ensureWritable(labels, "export"))) return null;
   return withExportLock(() => exportLabelsPackageNow(labels, filename, level, options));
 }
 
@@ -348,54 +424,76 @@ export async function withExportLock<T>(work: () => Promise<T | null>): Promise<
  * with no Save dialog — the streaming write when the source videos are
  * continuous, else built in memory and written. Used by the training job
  * package export, which writes the package to a temp file before zipping it.
- * Call inside {@link withEmbedProgress} (pass its `onProgress`).
+ * Call inside {@link withEmbedProgress} (pass its `onProgress`). `image` is
+ * the frame format (default PNG, as before).
  * Returns true when a video's frames could not be embedded.
  */
 export async function writeLabelsPackageToPath(
   labels: Labels,
   level: ExportPackageLevel,
   destPath: string,
-  onProgress: (current: number, total: number, message?: string) => boolean
+  onProgress: (current: number, total: number, message?: string) => boolean,
+  image?: PackageImageOptions
 ): Promise<boolean> {
   const mode = embedModeForLevel(level);
   const exportLabels = labelsForLevel(labels, level);
   const embedVideos = videosToEmbed(exportLabels, level);
   await prepareVideosForFrameReads(embedVideos);
   if ((await canStreamPackage()) && !exportLabels.videos.some((v) => v.hasEmbeddedImages)) {
-    const extractDeps = createTauriExtractFramesDeps();
     await saveEmbeddedPkgStreaming(exportLabels, destPath, null, {
       embed: mode,
       onProgress,
-      frameReader: (video, frames) => createFfmpegFrameReader(video, frames, extractDeps),
+      frameReader: ffmpegFrameReader(),
+      image,
     });
     return embedVideos.some((v) => !v.backend);
   }
-  const bytes = await saveSlpToBytes(exportLabels, { embed: mode, onProgress });
+  const bytes = await saveSlpToBytes(
+    exportLabels,
+    withImageFormat({ embed: mode, onProgress }, image)
+  );
   await (await getPlatform()).writeFile(destPath, bytes);
   return packageLeavesFramesUnembedded(labels, bytes).catch(() => false);
 }
 
-/** Build a package of `labels` at `level` in memory (browser path of the training job package). */
+/**
+ * Build a package of `labels` at `level` in memory (browser path of the
+ * training job package). `image` is the frame format (default PNG).
+ */
 export async function labelsPackageBytes(
   labels: Labels,
   level: ExportPackageLevel,
-  onProgress: (current: number, total: number, message?: string) => boolean
+  onProgress: (current: number, total: number, message?: string) => boolean,
+  image?: PackageImageOptions
 ): Promise<Uint8Array> {
   const exportLabels = labelsForLevel(labels, level);
   await prepareVideosForFrameReads(videosToEmbed(exportLabels, level));
-  return saveSlpToBytes(exportLabels, { embed: embedModeForLevel(level), onProgress });
+  return saveSlpToBytes(
+    exportLabels,
+    withImageFormat({ embed: embedModeForLevel(level), onProgress }, image)
+  );
 }
 
 async function exportLabelsPackageNow(
   labels: Labels,
   filename: string | null,
   level: ExportPackageLevel,
-  options: { suggestedName?: string }
+  options: {
+    suggestedName?: string;
+    image?: PackageImageOptions;
+    slpVersion?: SlpVersion;
+    unlabeledAs?: UnlabeledAs;
+  }
 ): Promise<string | null> {
 
   const mode = embedModeForLevel(level);
+  const image = options.image;
+  const slpVersion = options.slpVersion;
+  const unlabeledAs = slpVersion === "v2" ? options.unlabeledAs : undefined;
   const suggestedName = options.suggestedName ?? derivePackageFilename(filename);
   const filter = { name: "SLEAP Labels Package", ext: "slp" };
+  const labelsWithLayout = labels as unknown as { _slpLayout?: unknown };
+  const prevLayout = labelsWithLayout._slpLayout;
   try {
     // Restrict the package to the frames this level means (predicted-only frames
     // are dropped for user/training) BEFORE serializing — `embed` alone would
@@ -422,12 +520,15 @@ async function exportLabelsPackageNow(
         await prepareVideosForFrameReads(embedVideos);
         // Frames of local video files come from ffmpeg (native, all cores);
         // anything ffmpeg can't read is decoded and encoded in the app.
-        const extractDeps = createTauriExtractFramesDeps();
-        await saveEmbeddedPkgStreaming(exportLabels, destPath, null, {
+        const streamOpts = {
           embed: mode,
           onProgress,
-          frameReader: (video, frames) => createFfmpegFrameReader(video, frames, extractDeps),
-        });
+          frameReader: ffmpegFrameReader(),
+          image,
+          ...(slpVersion ? { slpVersion } : {}),
+          ...(unlabeledAs ? { unlabeledAs } : {}),
+        };
+        await saveEmbeddedPkgStreaming(exportLabels, destPath, null, streamOpts);
         // A video with no open decoder can't be embedded and stays a link.
         return embedVideos.some((v) => !v.backend);
       });
@@ -453,7 +554,14 @@ async function exportLabelsPackageNow(
       }
       const unembedded = await withEmbedProgress(false, async (onProgress) => {
         await prepareVideosForFrameReads(embedVideos);
-        await exportNewPkgOpfs(exportLabels, destHandle, { embed: mode, onProgress });
+        const opfsOpts = {
+          embed: mode,
+          onProgress,
+          image,
+          ...(slpVersion ? { slpVersion } : {}),
+          ...(unlabeledAs ? { unlabeledAs } : {}),
+        };
+        await exportNewPkgOpfs(exportLabels, destHandle, opfsOpts);
         return embedVideos.some((v) => !v.backend);
       });
       toastExported("Labels package exported", destHandle.name, false);
@@ -466,7 +574,10 @@ async function exportLabelsPackageNow(
     // save.
     const bytes = await withEmbedProgress(true, async (onProgress) => {
       await prepareVideosForFrameReads(embedVideos);
-      return saveSlpToBytes(exportLabels, { embed: mode, onProgress });
+      const writeOpts: SlpWriteOptions = withImageFormat({ embed: mode, onProgress }, image);
+      if (slpVersion) writeOpts.slpVersion = slpVersion;
+      if (unlabeledAs) writeOpts.unlabeledAs = unlabeledAs;
+      return saveSlpToBytes(exportLabels, writeOpts);
     });
     const saved = await saveBytesFile(bytes, suggestedName, filter);
     if (!saved) return null; // user cancelled the dialog/picker
@@ -497,6 +608,10 @@ async function exportLabelsPackageNow(
     toast.error("Failed to export labels package", { description: msg });
     console.error("[ExportLabelsPackage] Failed to export:", err);
     return null;
+  } finally {
+    // Exporting a package in an explicit layout (especially at level "full",
+    // where exportLabels === labels) must not alter the open project's layout.
+    labelsWithLayout._slpLayout = prevLayout;
   }
 }
 
@@ -504,8 +619,11 @@ async function exportLabelsPackageNow(
 export const ExportUserLabelsPackageCommand: Command = {
   name: "ExportUserLabelsPackage",
   topics: [],
-  async execute(ctx: CommandContext) {
-    await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "user");
+  async execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "user", {
+      image: packageImageParam(params),
+      ...packageSlpFormatParam(params),
+    });
   },
 };
 
@@ -513,8 +631,11 @@ export const ExportUserLabelsPackageCommand: Command = {
 export const ExportTrainingPackageCommand: Command = {
   name: "ExportTrainingPackage",
   topics: [],
-  async execute(ctx: CommandContext) {
-    await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "training");
+  async execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "training", {
+      image: packageImageParam(params),
+      ...packageSlpFormatParam(params),
+    });
   },
 };
 
@@ -522,7 +643,10 @@ export const ExportTrainingPackageCommand: Command = {
 export const ExportFullPackageCommand: Command = {
   name: "ExportFullPackage",
   topics: [],
-  async execute(ctx: CommandContext) {
-    await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "full");
+  async execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "full", {
+      image: packageImageParam(params),
+      ...packageSlpFormatParam(params),
+    });
   },
 };

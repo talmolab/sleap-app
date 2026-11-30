@@ -3,6 +3,8 @@ import type { InferenceConfig } from "@/stores/inferenceStore";
 import {
   buildInferenceArgs,
   compareVersions,
+  formatFramesArg,
+  framesExcludingUserLabeled,
   isPredictSupported,
   pickInferenceSubcommand,
   MIN_SLEAP_NN_PREDICT_VERSION,
@@ -233,6 +235,53 @@ describe("buildInferenceArgs — frame ranges", () => {
   });
 });
 
+describe("Exclude user-labeled frames on a raw-video --data_path", () => {
+  it("formats one contiguous run as a range, anything else as a comma list (sleap-nn takes one range only)", () => {
+    expect(formatFramesArg([3, 4, 5, 6])).toBe("3-6");
+    expect(formatFramesArg([1, 2, 3, 5, 6])).toBe("1,2,3,5,6");
+    expect(formatFramesArg([7])).toBe("7");
+    expect(formatFramesArg([9, 8])).toBe("8,9");
+  });
+
+  it("lists the target's frames minus the video's user-labeled ones", () => {
+    const userLabeledFrames = new Set([0, 3, 64]);
+    expect(framesExcludingUserLabeled({ frameRange: "video" }, { nFrames: 6, userLabeledFrames })).toEqual([1, 2, 4, 5]);
+    expect(
+      framesExcludingUserLabeled({ frameRange: { start: 2, end: 99 } }, { nFrames: 6, userLabeledFrames }),
+    ).toEqual([2, 4, 5]);
+    expect(
+      framesExcludingUserLabeled({ frameRange: "frame" }, { nFrames: 6, userLabeledFrames, currentFrameIdx: 3 }),
+    ).toEqual([]);
+    expect(
+      framesExcludingUserLabeled(
+        { frameRange: "random_video" },
+        { nFrames: 100, userLabeledFrames, sampledFrames: [3, 10, 64, 70] },
+      ),
+    ).toEqual([10, 70]);
+  });
+
+  it("passes the frames as --frames and drops --exclude_user_labeled, which sleap-nn ignores for a video", () => {
+    const args = buildInferenceArgs(baseConfig({ frameRange: "video", videoIndex: 1, excludeUserLabeled: true }), {
+      ...io(),
+      suppressVideoIndex: true,
+      frames: [1, 2, 4, 5],
+    });
+    expect(valAfter(args, "--frames")).toBe("1,2,4,5");
+    expect(args).not.toContain("--exclude_user_labeled");
+    expect(args).not.toContain("--video_index");
+  });
+
+  it("keeps --exclude_user_labeled for a .slp --data_path (no caller-resolved frames)", () => {
+    const args = buildInferenceArgs(baseConfig({ frameRange: "suggestions", excludeUserLabeled: true }), io());
+    expect(args).toContain("--exclude_user_labeled");
+    expect(args).not.toContain("--frames");
+  });
+
+  it("refuses an empty frame list rather than predicting the whole video", () => {
+    expect(() => buildInferenceArgs(baseConfig({ excludeUserLabeled: true }), { ...io(), frames: [] })).toThrow();
+  });
+});
+
 describe("buildInferenceArgs — tracking / bottom-up / preprocessing / filter", () => {
   it("emits tracking flags only when tracking is on", () => {
     expect(buildInferenceArgs(baseConfig({ tracking: false }), io())).not.toContain("--tracking");
@@ -241,15 +290,107 @@ describe("buildInferenceArgs — tracking / bottom-up / preprocessing / filter",
       io()
     );
     expect(args).toContain("--tracking");
-    expect(valAfter(args, "--scoring_method")).toBe("oks");
     expect(valAfter(args, "--track_matching_method")).toBe("greedy");
     expect(valAfter(args, "--tracking_window_size")).toBe("7");
+  });
+
+  it("oks similarity (the default) leaves --scoring_method and --features to sleap-nn", () => {
+    // sleap-nn only auto-picks centroid tracking for 1-node skeletons (and
+    // cosine for embeddings) when --scoring_method is left unset.
+    const args = buildInferenceArgs(baseConfig({ tracking: true, similarityMethod: "oks" }), io());
+    expect(args).not.toContain("--scoring_method");
+    expect(args).not.toContain("--features");
   });
 
   it("centroids similarity emits --features centroids + euclidean_dist scoring", () => {
     const args = buildInferenceArgs(baseConfig({ tracking: true, similarityMethod: "centroids" }), io());
     expect(valAfter(args, "--features")).toBe("centroids");
     expect(valAfter(args, "--scoring_method")).toBe("euclidean_dist");
+  });
+
+  it("iou similarity compares boxes: --features bboxes + iou scoring", () => {
+    const args = buildInferenceArgs(baseConfig({ tracking: true, similarityMethod: "iou" }), io());
+    expect(valAfter(args, "--features")).toBe("bboxes");
+    expect(valAfter(args, "--scoring_method")).toBe("iou");
+  });
+
+  it("euclidean_dist similarity is sent as-is, on sleap-nn's default features", () => {
+    const args = buildInferenceArgs(baseConfig({ tracking: true, similarityMethod: "euclidean_dist" }), io());
+    expect(valAfter(args, "--scoring_method")).toBe("euclidean_dist");
+    expect(args).not.toContain("--features");
+  });
+
+  it("integral refinement: auto omits flag for 0.4 DARK default; explicit methods emit verbatim; none disables", () => {
+    const off = buildInferenceArgs(baseConfig({ integralRefinement: false }), io());
+    expect(valAfter(off, "--integral_refinement")).toBe("none");
+    expect(off).not.toContain("--integral_patch_size");
+
+    const autoDefault = buildInferenceArgs(baseConfig({ integralRefinement: "auto", integralPatchSize: 5 }), io());
+    expect(autoDefault).not.toContain("--integral_refinement");
+    expect(autoDefault).not.toContain("--integral_patch_size");
+
+    const autoLegacyBool = buildInferenceArgs(baseConfig({ integralRefinement: true, integralPatchSize: 7 }), io());
+    expect(autoLegacyBool).not.toContain("--integral_refinement");
+    expect(valAfter(autoLegacyBool, "--integral_patch_size")).toBe("7");
+
+    const dark = buildInferenceArgs(baseConfig({ integralRefinement: "dark", integralPatchSize: 7 }), io());
+    expect(valAfter(dark, "--integral_refinement")).toBe("dark");
+    expect(dark).not.toContain("--integral_patch_size");
+
+    const local = buildInferenceArgs(baseConfig({ integralRefinement: "local" }), io());
+    expect(valAfter(local, "--integral_refinement")).toBe("local");
+
+    const explicitIntegral = buildInferenceArgs(baseConfig({ integralRefinement: "integral", integralPatchSize: 7 }), io());
+    expect(valAfter(explicitIntegral, "--integral_refinement")).toBe("integral");
+    expect(valAfter(explicitIntegral, "--integral_patch_size")).toBe("7");
+  });
+
+  it("sleap-nn 0.4 predict flags are omitted at default and emitted when enabled", () => {
+    const defaults = buildInferenceArgs(baseConfig({
+      precision: "32",
+      uploadBatches: false,
+      flipTest: false,
+      rescore: false,
+      bboxNmsIou: null,
+      slpVersion: "auto",
+    }), io());
+    expect(defaults).not.toContain("--precision");
+    expect(defaults).not.toContain("--upload_batches");
+    expect(defaults).not.toContain("--flip_test");
+    expect(defaults).not.toContain("--rescore");
+    expect(defaults).not.toContain("--bbox_nms_iou");
+    expect(defaults).not.toContain("--slp_version");
+
+    const enabled = buildInferenceArgs(baseConfig({
+      precision: "bf16-encoder",
+      uploadBatches: true,
+      flipTest: true,
+      rescore: true,
+      bboxNmsIou: 0.45,
+      slpVersion: "v3",
+    }), io());
+    expect(valAfter(enabled, "--precision")).toBe("bf16-encoder");
+    expect(enabled).toContain("--upload_batches");
+    expect(enabled).toContain("--flip_test");
+    expect(enabled).toContain("--rescore");
+    expect(valAfter(enabled, "--bbox_nms_iou")).toBe("0.45");
+    expect(valAfter(enabled, "--slp_version")).toBe("v3");
+
+    // Predict-only flags are never emitted on legacy `track`.
+    const legacyTrack = buildInferenceArgs(baseConfig({
+      precision: "bf16",
+      uploadBatches: true,
+      flipTest: true,
+      rescore: true,
+      bboxNmsIou: 0.45,
+      slpVersion: "v2",
+    }), { ...io(), subcommand: "track" });
+    expect(legacyTrack).not.toContain("--precision");
+    expect(legacyTrack).not.toContain("--upload_batches");
+    expect(legacyTrack).not.toContain("--flip_test");
+    expect(legacyTrack).not.toContain("--rescore");
+    expect(legacyTrack).not.toContain("--bbox_nms_iou");
+    expect(valAfter(legacyTrack, "--slp_version")).toBe("v2");
   });
 
   it("flow tracker emits --use_flow plus the optical-flow sub-params (regression: these were previously dropped)", () => {
@@ -399,23 +540,26 @@ describe("isPredictSupported / version floor", () => {
     expect(isPredictSupported(undefined)).toBe(true);
     expect(isPredictSupported("")).toBe(true);
     expect(isPredictSupported("garbage")).toBe(true);
-    expect(isPredictSupported("0.3.0a1")).toBe(true); // no separator → unparseable → allowed
   });
 
-  it("blocks parseable versions below the floor (0.2.0–0.3.1: broken save or corrupt predict --gui)", () => {
+  it("blocks parseable versions below the floor (0.2.0–0.3.1, including PEP 440 pre-releases)", () => {
     expect(isPredictSupported("0.1.0")).toBe(false);
     expect(isPredictSupported("0.1.3")).toBe(false);
     expect(isPredictSupported("0.2.0")).toBe(false);
     expect(isPredictSupported("0.3.0")).toBe(false);
+    expect(isPredictSupported("0.3.0a1")).toBe(false);
     expect(isPredictSupported("0.3.1")).toBe(false); // save works but predict --gui JSON is corrupt
+    expect(isPredictSupported("0.3.2-rc1")).toBe(false); // PEP 440: 0.3.2rc1 < 0.3.2
   });
 
-  it("allows the floor and above", () => {
+  it("allows the floor and above, including PEP 440 pre-releases like 0.4.0a0", () => {
     expect(isPredictSupported("0.3.2")).toBe(true);
     expect(isPredictSupported("0.3.3")).toBe(true);
+    expect(isPredictSupported("0.4.0a0")).toBe(true);
+    expect(isPredictSupported("0.4.0a0", "0.3.4")).toBe(true);
+    expect(isPredictSupported("0.4.0a0", "0.3.5")).toBe(true);
     expect(isPredictSupported("0.4.0")).toBe(true);
     expect(isPredictSupported("1.0.0")).toBe(true);
-    expect(isPredictSupported("0.3.2-rc1")).toBe(true); // separator → core 0.3.2 ≥ floor
   });
 });
 
@@ -468,7 +612,7 @@ describe("buildInferenceArgs — full-config parity lock", () => {
     device: "cuda",
     maxInstances: 2,
     peakThreshold: 0.15,
-    integralRefinement: true,
+    integralRefinement: "integral",
     integralPatchSize: 7,
     nPoints: 12,
     maxEdgeLengthRatio: 0.3,
@@ -512,6 +656,7 @@ describe("buildInferenceArgs — full-config parity lock", () => {
     "--of_img_scale", "1",
     "--of_window_size", "21",
     "--of_max_levels", "3",
+    "--features", "bboxes",
     "--scoring_method", "iou",
     "--track_matching_method", "greedy",
     "--tracking_window_size", "9",
@@ -536,5 +681,33 @@ describe("buildInferenceArgs — full-config parity lock", () => {
     expect(trackArgs[0]).toBe("track");
     expect(predictArgs[0]).toBe("predict");
     expect(trackArgs.slice(1)).toEqual(predictArgs.slice(1));
+  });
+});
+
+describe("tracking args per skeleton run (#99)", () => {
+  // Hand-test of #531: OKS on the 1-node pellet run crashed sleap-nn 0.3.5
+  // (AxisError in OKS's bbox area). Its run scores by point distance; the mouse keeps OKS.
+  it("scores a 1-node skeleton's run by distance, a multi-node one by OKS", async () => {
+    const { configForSkeletonRun } = await import("@/lib/multiSkeletonInference");
+    const config = baseConfig({ tracking: true, trackerMethod: "simple", similarityMethod: "oks", maxTracks: 2 });
+    const mouse = configForSkeletonRun(config, {
+      skeletonName: "mouse", skeletonIndex: 0, modelPaths: ["/m/c", "/m/ci"], pipeline: "top-down", nodeCount: 3,
+    });
+    const pellet = configForSkeletonRun(config, {
+      skeletonName: "pellet", skeletonIndex: 1, modelPaths: ["/m/pellet"], pipeline: "centroid-only", nodeCount: 1,
+    });
+    // OKS is sleap-nn's default for a multi-node skeleton, so the flag is left out.
+    expect(valAfter(buildInferenceArgs(mouse, io()), "--scoring_method")).toBeUndefined();
+    expect(valAfter(buildInferenceArgs(pellet, io()), "--scoring_method")).toBe("euclidean_dist");
+    expect(valAfter(buildInferenceArgs(pellet, io()), "--max_tracks")).toBe("2");
+    // IoU (a box per instance) is swapped too; an explicit centroid/distance choice is kept.
+    const iou = configForSkeletonRun({ ...config, similarityMethod: "iou" }, {
+      skeletonName: "pellet", skeletonIndex: 1, modelPaths: ["/m/pellet"], pipeline: "centroid-only", nodeCount: 1,
+    });
+    expect(iou.similarityMethod).toBe("euclidean_dist");
+    const centroids = configForSkeletonRun({ ...config, similarityMethod: "centroids" }, {
+      skeletonName: "pellet", skeletonIndex: 1, modelPaths: ["/m/pellet"], pipeline: "centroid-only", nodeCount: 1,
+    });
+    expect(centroids.similarityMethod).toBe("centroids");
   });
 });

@@ -34,12 +34,25 @@ import {
   capTrackColorOverrides,
 } from "@/lib/trackColorOverrides";
 import type { QcMode } from "@/lib/instanceVisibility";
+import type { UsageDataPreference } from "@/lib/analytics/consent";
 import type { CropRect } from "@/lib/imageFeaturesCore";
 import {
   mergeVideoPrefixSwap,
   type VideoPrefixSwap,
 } from "@/lib/videoPrefixSwaps";
+import {
+  recordRecentProject,
+  removeRecentProject as dropRecentProject,
+  sanitizeRecentProjects,
+  type RecentProject,
+} from "@/lib/recentProjects";
 import { stepLabeled, type NavigationDomain } from "@/lib/navigableFrames";
+import {
+  DEFAULT_PACKAGE_IMAGE,
+  normalizePackageImage,
+  type PackageImageFormat,
+  type PackageImageOptions,
+} from "@/lib/packageImageFormat";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 export type { NavigationDomain };
@@ -54,7 +67,9 @@ import {
 } from "@/lib/panelLayout";
 import { buildTutorialSteps, type TutorialStep } from "@/lib/tutorial/steps";
 import { isTauri } from "@/platform/index";
-import { STEP_SIZES, isValidStepSize } from "@/lib/shortcuts";
+import { STEP_SIZES, isValidStepSize, type ShortcutOverrides } from "@/lib/shortcuts";
+import { sanitizeOverrides } from "@/lib/shortcutEditing";
+import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 
 // Required before immer can draft Set/Map fields (hiddenInstances /
 // showNonVisibleOverride). Idempotent global; must run before store creation.
@@ -186,6 +201,20 @@ export interface AppState {
   showEdges: boolean;
   /** Draw bounding boxes (`LabeledFrame.bboxes`) on the canvas. */
   showBboxes: boolean;
+  /** Draw centroids (`LabeledFrame.centroids`, e.g. a Centroid Only run's) on the canvas. */
+  showCentroids: boolean;
+  /** The Inference panel's settings, remembered between sessions (see lib/inferenceSettings.ts). */
+  inferenceSettings: SavedInferenceSettings | null;
+  /**
+   * View ▸ Show Boxes Around Poses: draw the box around each pose (as sleap-nn
+   * derives a box detector's training boxes from poses). Drawn only, never
+   * saved. See `derivePoseBboxes`.
+   */
+  showPoseBboxes: boolean;
+  /** Padding (px, ≥ 0) of the boxes around poses; also the Boxes from Poses dialog's starting value. */
+  poseBboxPadding: number;
+  /** Also draw boxes around predicted instances (sleap-nn trains on user instances only). */
+  poseBboxIncludePredicted: boolean;
   showNonVisibleNodes: boolean;
   /**
    * Currently-visible portion of the video frame, in frame/scene pixel
@@ -279,6 +308,18 @@ export interface AppState {
   trailShade: string;
   /** Frames moved by Ctrl+Left/Right (PyQt pref "medium step size"). Persisted. */
   mediumStepSize: number;
+  /**
+   * The user's own keyboard shortcuts (Help ▸ Keyboard Shortcuts…), by action
+   * name; actions not listed keep their defaults (see lib/shortcuts.ts).
+   * PyQt keeps these in shortcuts.yaml. Persisted.
+   */
+  shortcutOverrides: ShortcutOverrides;
+  /**
+   * The Shortcuts dialog is waiting for a key: the menus drop their shortcuts
+   * meanwhile, so the macOS native menu doesn't take a ⌘ key (its accelerator)
+   * before the dialog sees it. Not persisted.
+   */
+  shortcutCaptureActive: boolean;
   /** Frames moved by Ctrl+Shift+Left/Right (PyQt pref "large step size"). Persisted. */
   largeStepSize: number;
   /** What the trail follows: `"centroid"` or a skeleton node name (PyQt `trail node`). Persisted. */
@@ -396,6 +437,17 @@ export interface AppState {
   // dismissing it should mean "never nag me about this again," not just
   // "not right now" (which the badge reappearing on next launch would imply).
   packagesSetupNudgeDismissed: boolean;
+  // Help ▸ Share Usage Data (persisted). `null` until the user chooses: the
+  // effective default is then "on, unless the browser asks not to be tracked"
+  // — always read it through `usageDataEnabled()` (lib/analytics/consent.ts),
+  // never as a plain boolean. Kept across Reset Preferences to Defaults: a
+  // privacy choice is not a display setting, and a reset must never turn
+  // sharing back on for someone who turned it off.
+  shareUsageData: UsageDataPreference;
+  // Whether the one-time notice explaining usage data has been shown
+  // (persisted, sticky). Until it has, nothing is stored or sent (see
+  // lib/analytics/client.ts `canSend`).
+  usageDataNoticeSeen: boolean;
   // Whether a newer STABLE / LATEST release exists than the one currently
   // running — each checked once at startup against its own channel
   // regardless of updateChannel above, so a user on any channel (or just
@@ -421,6 +473,21 @@ export interface AppState {
    * via getState() — don't subscribe with a selector.
    */
   videoPrefixSwaps: VideoPrefixSwap[];
+
+  // === Recent projects (persisted desktop history) ===
+  /** Recently opened or saved desktop project files, newest first (persisted). */
+  recentProjects: RecentProject[];
+
+  // === Package export frame format (persisted preference) ===
+  /**
+   * The frame format last chosen in a package export dialog (Export Labels
+   * Package, Extract Clip Labels Package): "png" (the default) or "jpg".
+   * Persisted, so the dialogs open on the user's last choice. Read via
+   * getState() — don't subscribe with a selector.
+   */
+  packageImageFormat: PackageImageFormat;
+  /** The JPEG quality (1-100) last chosen with it (default 95). */
+  packageJpegQuality: number;
 
   // === Labeling mode state (transient, not persisted) ===
   labelingMode: "select" | "place";
@@ -564,7 +631,16 @@ export interface AppState {
   diagnosticsDialogOpen: boolean;
   /** The Connect window (PR4b) — paired workers and every job on them. */
   connectWindowOpen: boolean;
+  /** Which Connect view section to show when opening ConnectDialog (desktop). */
+  connectWindowTab: "workers" | "this-computer";
   quitConfirmOpen: boolean;
+  /** Running-remote-job prompt before stopping "Share This Computer"
+   *  (see src/lib/managedWorkerStop.ts). */
+  workerStopConfirmOpen: boolean;
+  workerStopRunningJobs: number;
+  workerStopContext: "stop" | "restart" | "quit" | "update" | "other";
+  workerStopCanLetFinish: boolean;
+  workerStopJobsUncertain: boolean;
 
   // === Getting-started tutorial (transient, not persisted) ===
   tutorialActive: boolean;
@@ -609,6 +685,8 @@ export interface AppState {
   bboxFromPosesOpen: boolean;
   /** While that dialog is open: the padding to preview on the canvas, else null. */
   bboxPosePreviewPadding: number | null;
+  /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
+  bboxPosePreviewIncludePredicted: boolean;
 
   // === Debug ===
   debugMode: boolean;
@@ -654,6 +732,17 @@ export interface AppState {
   setLatestUpdateInfo: (available: boolean, version: string | null) => void;
   /** Remember a learned video path prefix swap (deduped, newest-first, capped). */
   addVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
+  /** Record a desktop project file path in the recent projects list (deduped, newest-first, capped). */
+  addRecentProject: (path: string) => void;
+  /**
+   * Remove a project path from the recent projects list. By default (an
+   * explicit user Remove) the desktop's trusted-project record forgets it too;
+   * pass `{ forgetTrust: false }` for automatic removals (file not found), so a
+   * project on a disconnected drive stays re-grantable once it is back.
+   */
+  removeRecentProject: (path: string, opts?: { forgetTrust?: boolean }) => void;
+  /** Clear all entries from the recent projects list. */
+  clearRecentProjects: () => void;
   resetInstanceVisibility: () => void;
   setInstance: (instance: Instance | null) => void;
   setMergePartner: (instance: Instance | null) => void;
@@ -682,6 +771,8 @@ export interface AppState {
   /** Set a per-track color override (hex) for the active project. Local viewing
    * preference — persisted, never written into the `.slp`. */
   setTrackColor: (trackName: string, hex: string) => void;
+  /** Remember the frame format chosen in a package export dialog. */
+  setPackageImage: (image: PackageImageOptions) => void;
   /** Clear a track's color override → it reverts to the positional palette color. */
   resetTrackColor: (trackName: string) => void;
   /** Migrate a track's color override across a rename (called by SetTrackName). */
@@ -708,7 +799,8 @@ export interface AppState {
   setLabelingTipsDialogOpen: (open: boolean) => void;
   setHelpDialogOpen: (open: boolean) => void;
   setDiagnosticsDialogOpen: (open: boolean) => void;
-  setConnectWindowOpen: (open: boolean) => void;
+  setConnectWindowOpen: (open: boolean, tab?: "workers" | "this-computer") => void;
+  setConnectWindowTab: (tab: "workers" | "this-computer") => void;
   setMenuSearchDialogOpen: (open: boolean) => void;
   /** Start the getting-started tutorial from its first step. */
   startTutorial: () => void;
@@ -806,6 +898,9 @@ export interface AppState {
 /** View ▸ zoom modes that keep applying as you move around (see `setZoomMode`). */
 export type ZoomMode = "fit" | "followSelection" | "actualSize";
 
+/** The localStorage key the preferences are saved under. */
+export const PREFERENCES_STORAGE_KEY = "sleap-app-preferences";
+
 /** Keys persisted to localStorage for user preferences. */
 export const PERSISTED_KEYS: (keyof AppState)[] = [
   "palette",
@@ -816,6 +911,11 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showLabels",
   "showEdges",
   "showBboxes",
+  "showCentroids",
+  "inferenceSettings",
+  "showPoseBboxes",
+  "poseBboxPadding",
+  "poseBboxIncludePredicted",
   "showNonVisibleNodes",
   "showCrosshair",
   "colorPredicted",
@@ -827,6 +927,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "trailLength",
   "mediumStepSize",
   "largeStepSize",
+  "shortcutOverrides",
   "trailNode",
   "trailAlpha",
   "trailFade",
@@ -850,7 +951,12 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "updateChannelExplicitlySet",
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
+  "shareUsageData",
+  "usageDataNoticeSeen",
   "videoPrefixSwaps",
+  "recentProjects",
+  "packageImageFormat",
+  "packageJpegQuality",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
   "panelOrder",
   "hiddenPanels",
@@ -924,6 +1030,11 @@ export const useAppStore = create<AppState>()(
       showLabels: true,
       showEdges: true,
       showBboxes: true,
+      showCentroids: true,
+      inferenceSettings: null,
+      showPoseBboxes: false,
+      poseBboxPadding: 0,
+      poseBboxIncludePredicted: false,
       showNonVisibleNodes: true,
       visibleSceneRect: null,
       showCrosshair: false,
@@ -956,6 +1067,8 @@ export const useAppStore = create<AppState>()(
       trailShade: "Normal",
       mediumStepSize: STEP_SIZES.medium,
       largeStepSize: STEP_SIZES.large,
+      shortcutOverrides: {},
+      shortcutCaptureActive: false,
       // PyQt prefs.py defaults.
       trailNode: "centroid",
       trailAlpha: 1,
@@ -989,6 +1102,8 @@ export const useAppStore = create<AppState>()(
       updateChannelExplicitlySet: false,
       hasOptedIntoLatestChannel: false,
       packagesSetupNudgeDismissed: false,
+      shareUsageData: null,
+      usageDataNoticeSeen: false,
       stableUpdateAvailable: false,
       stableUpdateVersion: null,
       latestUpdateAvailable: false,
@@ -1001,6 +1116,13 @@ export const useAppStore = create<AppState>()(
 
       // Video path resolution (persisted preference)
       videoPrefixSwaps: [] as VideoPrefixSwap[],
+
+      // Recent projects (persisted desktop history)
+      recentProjects: [] as RecentProject[],
+
+      // Package export frame format (persisted preference)
+      packageImageFormat: DEFAULT_PACKAGE_IMAGE.format,
+      packageJpegQuality: DEFAULT_PACKAGE_IMAGE.quality,
 
       // Labeling mode state (transient)
       labelingMode: "select" as "select" | "place",
@@ -1063,7 +1185,13 @@ export const useAppStore = create<AppState>()(
       configDialogRequest: null,
       diagnosticsDialogOpen: false,
       connectWindowOpen: false,
+      connectWindowTab: "workers",
       quitConfirmOpen: false,
+      workerStopConfirmOpen: false,
+      workerStopRunningJobs: 0,
+      workerStopContext: "stop",
+      workerStopCanLetFinish: true,
+      workerStopJobsUncertain: false,
 
       tutorialActive: false,
       tutorialStepIndex: 0,
@@ -1078,6 +1206,7 @@ export const useAppStore = create<AppState>()(
       selectedBboxIdx: null,
       bboxFromPosesOpen: false,
       bboxPosePreviewPadding: null,
+      bboxPosePreviewIncludePredicted: false,
 
       // Debug
       debugMode: false,
@@ -1354,6 +1483,40 @@ export const useAppStore = create<AppState>()(
         });
       },
 
+      addRecentProject: (path) => {
+        if (!path.trim()) return;
+        const next = recordRecentProject(get().recentProjects, path);
+        set((state) => {
+          state.recentProjects = next;
+        });
+      },
+
+      removeRecentProject: (path, opts) => {
+        // An explicit Remove also drops it from the desktop's trusted-project
+        // record (fs-scope re-grants), so it is neither kept nor re-grantable.
+        if (isTauri && opts?.forgetTrust !== false) {
+          void import("@/lib/fsGrants").then((m) => m.forgetTrustedProjects([path]));
+        }
+        const current = get().recentProjects;
+        const next = dropRecentProject(current, path);
+        if (next.length === current.length) return;
+        set((state) => {
+          state.recentProjects = next;
+        });
+      },
+
+      clearRecentProjects: () => {
+        // Clearing the history forgets every trusted project (fs-scope
+        // re-grants), including ones only an autosave draft still points at.
+        if (isTauri) {
+          void import("@/lib/fsGrants").then((m) => m.forgetTrustedProjects());
+        }
+        if (get().recentProjects.length === 0) return;
+        set((state) => {
+          state.recentProjects = [];
+        });
+      },
+
       resetInstanceVisibility: () =>
         set((state) => {
           clearTransientVisibility(state);
@@ -1446,6 +1609,14 @@ export const useAppStore = create<AppState>()(
         set((state) => {
           state.hasChanges = false;
         }),
+
+      setPackageImage: (image) => {
+        const { format, quality } = normalizePackageImage(image.format, image.quality);
+        set((state) => {
+          state.packageImageFormat = format;
+          state.packageJpegQuality = quality;
+        });
+      },
 
       setTrackColor: (trackName, hex) => {
         // `get()` returns committed (plain, non-draft) state, so the pure
@@ -1604,9 +1775,19 @@ export const useAppStore = create<AppState>()(
           state.diagnosticsDialogOpen = open;
         }),
 
-      setConnectWindowOpen: (open) =>
+      setConnectWindowOpen: (open, tab) =>
         set((state) => {
           state.connectWindowOpen = open;
+          if (tab) {
+            state.connectWindowTab = tab;
+          } else if (open) {
+            state.connectWindowTab = "workers";
+          }
+        }),
+
+      setConnectWindowTab: (tab) =>
+        set((state) => {
+          state.connectWindowTab = tab;
         }),
 
       startTutorial: () => {
@@ -2085,7 +2266,7 @@ export const useAppStore = create<AppState>()(
         }),
     })),
     {
-      name: "sleap-app-preferences",
+      name: PREFERENCES_STORAGE_KEY,
       partialize: (state) =>
         Object.fromEntries(
           PERSISTED_KEYS.map((key) => [key, state[key]])
@@ -2100,6 +2281,12 @@ export const useAppStore = create<AppState>()(
           // Legacy single-open-panel field, migrated into sidebarOpenPanels.
           sidebarActivePanel?: string;
         };
+        // A hand-edited or corrupt package frame format reads as PNG, and its
+        // JPEG quality is clamped to 1-100.
+        const packageImage = normalizePackageImage(
+          p.packageImageFormat ?? current.packageImageFormat,
+          p.packageJpegQuality ?? current.packageJpegQuality,
+        );
         const merged = {
           ...current,
           ...p,
@@ -2114,6 +2301,11 @@ export const useAppStore = create<AppState>()(
           // nowhere (or NaN frames): fall back to the default.
           mediumStepSize: isValidStepSize(p.mediumStepSize) ? p.mediumStepSize : current.mediumStepSize,
           largeStepSize: isValidStepSize(p.largeStepSize) ? p.largeStepSize : current.largeStepSize,
+          packageImageFormat: packageImage.format,
+          packageJpegQuality: packageImage.quality,
+          // Only well-formed keys for actions this build has.
+          shortcutOverrides: sanitizeOverrides(p.shortcutOverrides),
+          recentProjects: sanitizeRecentProjects(p.recentProjects),
           panelOrder: reconcilePanelOrder(p.panelOrder),
           hiddenPanels: reconcileHiddenPanels(p.hiddenPanels),
           // Seed the open-panel stack: a stored set wins; a legacy single

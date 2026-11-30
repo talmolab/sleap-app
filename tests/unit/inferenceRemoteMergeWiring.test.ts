@@ -139,7 +139,13 @@ describe("fetchAndMergeRemoteResult over an iroh connection (item 2.4)", () => {
 
     expect(fetchResultBlobMock).not.toHaveBeenCalled();
     expect(loadSlpMock).not.toHaveBeenCalled();
-    expect(createTauriIrohBlobRangeSourceMock).toHaveBeenCalledWith(7, "abc123", 4096);
+    expect(createTauriIrohBlobRangeSourceMock).toHaveBeenCalledWith(
+      7,
+      "abc123",
+      4096,
+      undefined,
+      { chunkHashesSha256: undefined },
+    );
     expect(readSlpStreamingMock).toHaveBeenCalledTimes(1);
     expect(cmdArg()).toBe(MergePredictions);
     expect(paramsArg().mode).toBe("clear_all");
@@ -199,6 +205,25 @@ describe("mergePendingRemoteResults", () => {
     expect(fetchResultBlobMock).toHaveBeenCalledTimes(2);
     expect(executeMock).toHaveBeenCalledTimes(2);
     expect(useInferenceStore.getState().pendingRemoteMerge).toBeNull();
+  });
+
+  it("per-video results: Clear all clears on the first merge only, and each merges onto its own video", async () => {
+    const results: JobResult[] = [0, 1].map((i) => ({
+      jobId: `job_${i}`,
+      success: true,
+      resultBlobs: { predictions: { sha256: String(i), size: 1 } },
+    }));
+    useInferenceStore.setState({
+      pendingRemoteMerge: { results, mode: "clear_all", trackOnly: false, videoTargets: [0, 1] },
+    });
+
+    await useInferenceStore.getState().mergePendingRemoteResults();
+
+    const params = executeMock.mock.calls.map((c) => c[1] as unknown as Record<string, unknown>);
+    expect(params.map((p) => [p.mode, p.videoTarget])).toEqual([
+      ["clear_all", 0],
+      ["replace", 1],
+    ]);
   });
 
   it("surfaces a failure as a store error but KEEPS pendingRemoteMerge (and status) so the retry button stays usable (#44)", async () => {

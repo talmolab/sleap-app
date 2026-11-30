@@ -8,9 +8,10 @@
  * and the standalone-video pickers (#138 PR-A), so it adds little new logic.
  */
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
+import { useNewProjectSeedStore } from "@/stores/newProjectSeedStore";
 import { commandContext } from "../../commands/CommandContext";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { LoadSkeletonTemplateCommand } from "../../commands/skeletonCommands";
@@ -18,6 +19,9 @@ import { addVideoFileToLabels } from "../../lib/resolveVideos";
 import {
   VideoImportList,
   toVideoImportEntries,
+  prepareVideoImportEntries,
+  hdf5ImportOptions,
+  importGrayscale,
   type VideoImportEntry,
 } from "./VideoImportList";
 import { SKELETON_TEMPLATES, TEMPLATE_ORDER } from "../../lib/skeletonTemplates";
@@ -60,12 +64,40 @@ export function NewProjectDialog() {
     setCreating(false);
   }, []);
 
+  // Track open sessions so async video-staging resolutions can't leak into a
+  // closed/reopened dialog, and reset state cleanly whenever the dialog closes.
+  const sessionRef = useRef(0);
+  useEffect(() => {
+    if (!open) {
+      sessionRef.current += 1;
+      reset();
+    }
+  }, [open, reset]);
+
+  // Populate staged videos when seeded externally (e.g. dropping video(s) onto
+  // the Welcome screen). Consuming the store clears `pendingVideos`, so we
+  // guard async completion with `sessionRef` rather than an effect-cleanup
+  // flag (which would otherwise cancel when `pendingVideos` resets to []).
+  const pendingVideos = useNewProjectSeedStore((s) => s.pendingVideos);
+  useEffect(() => {
+    if (!open || pendingVideos.length === 0) return;
+    const pending = useNewProjectSeedStore.getState().consumePendingVideos();
+    if (pending.length === 0) return;
+    const session = sessionRef.current;
+    void prepareVideoImportEntries(toVideoImportEntries(pending)).then(
+      (staged) => {
+        if (sessionRef.current === session) {
+          setVideos((prev) => [...prev, ...staged]);
+        }
+      },
+    );
+  }, [open, pendingVideos]);
+
   const handleOpenChange = useCallback(
     (next: boolean) => {
-      if (next) reset();
       setOpen(next);
     },
-    [reset, setOpen]
+    [setOpen]
   );
 
   const removeVideo = useCallback((idx: number) => {
@@ -85,7 +117,12 @@ export function NewProjectDialog() {
 
       let addedAny = false;
       for (const pv of videos) {
-        const v = await addVideoFileToLabels(labels, pv, pv.grayscale);
+        const v = await addVideoFileToLabels(
+          labels,
+          pv,
+          importGrayscale(pv),
+          hdf5ImportOptions(pv)
+        );
         if (v) addedAny = true;
       }
       if (addedAny) labels.reindex();
@@ -190,7 +227,9 @@ export function NewProjectDialog() {
             </div>
             <VideoDropzone
               onFiles={(picked) =>
-                setVideos((v) => [...v, ...toVideoImportEntries(picked)])
+                void prepareVideoImportEntries(picked).then((staged) =>
+                  setVideos((v) => [...v, ...staged])
+                )
               }
               data-tutorial="new-project-add-video-button"
             />

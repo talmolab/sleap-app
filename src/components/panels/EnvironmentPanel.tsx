@@ -12,7 +12,6 @@ import {
   XCircle,
   Loader2,
   RefreshCw,
-  Terminal,
   Download,
   RotateCw,
   ArrowUpCircle,
@@ -66,6 +65,12 @@ import {
   toggleExtra,
   type ExtrasSelection,
 } from "@/lib/extras";
+import {
+  isPythonVersionCompatible,
+  resolveSleapNnStatus,
+  SLEAP_NN_PYTHON_SPEC,
+  type SleapNnChannel,
+} from "@/lib/sleapNnVersion";
 import { openExternal } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { sleapCmd } from "@/lib/sleapPlugin";
@@ -79,6 +84,15 @@ import { toast } from "@/lib/notify";
 import { confirmDialog } from "@/stores/confirmStore";
 
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
+const SLEAP_IO_RELEASES_URL = "https://github.com/talmolab/sleap-io/releases/tag";
+
+const SLEAP_NN_CHANNELS: {
+  value: SleapNnChannel;
+  label: string;
+}[] = [
+  { value: "stable", label: "Stable" },
+  { value: "prerelease", label: "Pre-release" },
+];
 
 // ---------------------------------------------------------------------------
 // Shared components
@@ -337,14 +351,24 @@ function ExtrasField({
   status: DetectionStatus;
   accelerator: AcceleratorInfo | null;
   installing: boolean;
-  onApply: (want: { onnx: boolean; tensorrt: boolean }) => void;
+  onApply: (want: {
+    onnx: boolean;
+    tensorrt: boolean;
+    backbones?: boolean;
+  }) => void;
 }) {
   const [sel, setSel] = useState<ExtrasSelection | null>(null);
 
   // Re-seed from every probe result, so after an Apply (which refreshes) the
   // boxes show what actually landed rather than what was asked for.
   useEffect(() => {
-    if (extras) setSel({ onnx: extras.onnx, tensorrt: extras.tensorrt });
+    if (extras) {
+      setSel({
+        onnx: extras.onnx,
+        tensorrt: extras.tensorrt,
+        backbones: Boolean(extras.backbones),
+      });
+    }
   }, [extras]);
 
   if (status === "checking" && !extras) {
@@ -360,7 +384,12 @@ function ExtrasField({
   if (!extras || !sel) return null;
 
   const trt = tensorrtAvailability(extras, accelerator);
-  const dirty = sel.onnx !== extras.onnx || sel.tensorrt !== extras.tensorrt;
+  const installedBackbones = Boolean(extras.backbones);
+  const selectedBackbones = Boolean(sel.backbones);
+  const dirty =
+    sel.onnx !== extras.onnx ||
+    sel.tensorrt !== extras.tensorrt ||
+    selectedBackbones !== installedBackbones;
 
   const box = (
     checked: boolean,
@@ -396,13 +425,20 @@ function ExtrasField({
             setSel(toggleExtra(sel, "onnx", v))
           )}
           <Hint>
-            Optional sleap-nn dependencies for exporting a trained model to a
-            faster runtime. Applying reinstalls sleap-nn, because a uv tool
-            install replaces the whole environment.
+            Optional sleap-nn dependencies for model export (ONNX / TensorRT)
+            and pretrained backbones (DETR / ViT). Applying reinstalls sleap-nn,
+            because a uv tool install replaces the whole environment.
           </Hint>
         </div>
         {box(sel.tensorrt, trt.enabled, "TensorRT", trt.note, (v) =>
           setSel(toggleExtra(sel, "tensorrt", v))
+        )}
+        {box(
+          selectedBackbones,
+          true,
+          "Pretrained backbones",
+          "timm, transformers",
+          (v) => setSel(toggleExtra(sel, "backbones", v))
         )}
         {extras.error ? (
           <Detail title={extras.error}>
@@ -421,8 +457,8 @@ function ExtrasField({
             Apply
           </Button>
         ) : (
-          !extras.onnx && (
-            <Detail>Needed to export a trained model.</Detail>
+          !extras.onnx && !installedBackbones && (
+            <Detail>Optional: ONNX/TensorRT export and DETR/ViT backbones.</Detail>
           )
         )}
       </div>
@@ -496,14 +532,26 @@ function InstallLog({
 function ToolActions({
   tool,
   installing,
+  installTitle,
+  isSwitchDowngrade = false,
+  switchTargetVersion,
+  extraUpdateAvailable = false,
+  extraUpdateTitle,
   onInstall,
   onUpgrade,
+  onSwitch,
   onReinstall,
 }: {
   tool: UvTool | undefined;
   installing: boolean;
+  installTitle?: string;
+  isSwitchDowngrade?: boolean;
+  switchTargetVersion?: string | null;
+  extraUpdateAvailable?: boolean;
+  extraUpdateTitle?: string;
   onInstall: () => void;
   onUpgrade: () => void;
+  onSwitch?: () => void;
   onReinstall: () => void;
 }) {
   if (installing) {
@@ -522,6 +570,7 @@ function ToolActions({
         size="sm"
         className="h-5 text-[10px]"
         onClick={onInstall}
+        title={installTitle}
       >
         <Download className="h-3 w-3 mr-1" />
         Install
@@ -529,12 +578,45 @@ function ToolActions({
     );
   }
 
-  const isUpToDate = tool.updateAvailable === false;
+  if (isSwitchDowngrade && onSwitch) {
+    const switchTitle = switchTargetVersion
+      ? `Switch to v${switchTargetVersion} (selected channel)`
+      : "Switch to selected channel";
+    return (
+      <div className="flex gap-1">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-5 text-[10px]"
+          onClick={onSwitch}
+          title={switchTitle}
+        >
+          <ArrowDownCircle className="h-3 w-3 mr-1" />
+          Switch
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-5 text-[10px]"
+          onClick={onReinstall}
+          title="Force reinstall"
+        >
+          <RotateCw className="h-3 w-3 mr-1" />
+          Reinstall
+        </Button>
+      </div>
+    );
+  }
+
+  const hasUpdate = tool.updateAvailable === true || extraUpdateAvailable;
+  const isUpToDate = !hasUpdate && tool.updateAvailable === false;
   const updateTitle = isUpToDate
     ? "Already up to date"
     : tool.updateAvailable && tool.latestVersion
       ? `Upgrade to v${tool.latestVersion}`
-      : "Upgrade to latest version";
+      : extraUpdateAvailable && extraUpdateTitle
+        ? extraUpdateTitle
+        : "Upgrade to latest version";
 
   return (
     <div className="flex gap-1">
@@ -769,6 +851,11 @@ export function AppUpdateSection() {
       });
       if (!proceed) return;
     }
+    // The restart also stops "Share This Computer": ask first if it is running
+    // a remote job, and stop it cleanly before the installer swaps the files
+    // (the same prompt every user-initiated stop goes through).
+    const { stopServingBeforeAppRestart } = await import("@/lib/managedWorkerStop");
+    if (!(await stopServingBeforeAppRestart())) return;
     setUpdating(true);
     try {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -1036,12 +1123,24 @@ export function AppUpdateSection() {
 // Main panel
 // ---------------------------------------------------------------------------
 
-export function EnvironmentPanel() {
+export interface EnvironmentPanelProps {
+  /**
+   * Omit the top Refresh action bar when the hosting chrome (e.g.
+   * `WelcomeEnvironmentsPanel`) already places Refresh in its own header.
+   */
+  hideRefreshBar?: boolean;
+}
+
+export function EnvironmentPanel({
+  hideRefreshBar = false,
+}: EnvironmentPanelProps = {}) {
   const {
     uv,
     tools,
     interpreters,
     downloadable,
+    sleapNnChannel,
+    pypiVersions,
     accelerator,
     acceleratorStatus,
     extras,
@@ -1054,11 +1153,13 @@ export function EnvironmentPanel() {
     installLog,
     installTarget,
     refresh,
+    setSleapNnChannel,
     selectPython,
     doInstallPython,
     doInstallTool,
     installExtras,
     doUpgradeTool,
+    doSwitchSleapNnChannel,
     doReinstallTool,
     switchToSleapConnect,
     doUpdateUv,
@@ -1092,6 +1193,12 @@ export function EnvironmentPanel() {
   }
 
   const sleapNnTool = tools.find((t) => t.name === "sleap-nn");
+  const sleapNnStatus = resolveSleapNnStatus({
+    tool: sleapNnTool,
+    channel: sleapNnChannel,
+    pypi: pypiVersions,
+    installedSleapIoVersion: extras?.sleapIoVersion,
+  });
   // The SLEAP Connect worker. Up to 0.0.7 its PyPI package was `sleap-rtc`;
   // an install under that name is offered a switch to `sleap-connect`.
   const connectTool = tools.find((t) => t.name === "sleap-connect");
@@ -1106,26 +1213,32 @@ export function EnvironmentPanel() {
   const systemInterps = interpreters.filter((i) => i.source === "system");
 
   return (
-    <div className="flex flex-col gap-3 -m-2" data-tutorial="environment-panel">
-      {/* Header */}
-      <div className="flex items-center gap-2 px-2 py-1 border-b border-border shrink-0">
-        <Terminal className="h-3.5 w-3.5 text-muted-foreground" />
-        <span className="text-xs font-medium">Environment</span>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-5 w-5 ml-auto"
-          onClick={refresh}
-          disabled={isDetecting}
-          title="Refresh environment detection"
-        >
-          <RefreshCw
-            className={`h-3 w-3 ${isDetecting ? "animate-spin" : ""}`}
-          />
-        </Button>
-      </div>
+    <div
+      className={cn("flex flex-col gap-3", !hideRefreshBar && "-m-2")}
+      data-tutorial="environment-panel"
+    >
+      {/* Compact Refresh action bar for the Sidebar host (whose section header
+          already shows "Environment"). WelcomeEnvironmentsPanel inlines Refresh
+          into its own header and passes hideRefreshBar. */}
+      {!hideRefreshBar && (
+        <div className="flex items-center justify-end px-2 py-1 border-b border-border shrink-0">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground gap-1"
+            onClick={refresh}
+            disabled={isDetecting}
+            title="Refresh environment detection"
+          >
+            <RefreshCw
+              className={cn("h-3 w-3", isDetecting && "animate-spin")}
+            />
+            Refresh
+          </Button>
+        </div>
+      )}
 
-      <div className="px-2 flex flex-col gap-3">
+      <div className={cn("flex flex-col gap-3", !hideRefreshBar && "px-2 pb-2")}>
         <AppUpdateSection />
 
         {/* Loading */}
@@ -1272,6 +1385,9 @@ export function EnvironmentPanel() {
                                     className="text-xs"
                                   >
                                     Python {i.version}
+                                    {!isPythonVersionCompatible(i.version)
+                                      ? " (unsupported by sleap-nn 0.4)"
+                                      : ""}
                                   </SelectItem>
                                 ))}
                               </SelectGroup>
@@ -1288,6 +1404,9 @@ export function EnvironmentPanel() {
                                     className="text-xs"
                                   >
                                     Python {i.version}
+                                    {!isPythonVersionCompatible(i.version)
+                                      ? " (unsupported by sleap-nn 0.4)"
+                                      : ""}
                                   </SelectItem>
                                 ))}
                               </SelectGroup>
@@ -1302,6 +1421,23 @@ export function EnvironmentPanel() {
                           {selectedPythonPath}
                         </Detail>
                       )}
+                      {selectedPythonPath &&
+                        (() => {
+                          const selectedVersion =
+                            interpreters.find((i) => i.path === selectedPythonPath)
+                              ?.version ?? pythonCheck?.version;
+                          return selectedVersion &&
+                            !isPythonVersionCompatible(selectedVersion) ? (
+                            <Detail>
+                              <span className="text-amber-500">
+                                Python {selectedVersion} is outside{" "}
+                                {SLEAP_NN_PYTHON_SPEC} required by sleap-nn 0.4;
+                                installs will pick a compatible 3.11–3.13 Python
+                                automatically.
+                              </span>
+                            </Detail>
+                          ) : null;
+                        })()}
                     </Field>
 
                     {/* sleap-nn in the SELECTED interpreter. Training runs the
@@ -1322,7 +1458,7 @@ export function EnvironmentPanel() {
                       </Field>
                     )}
 
-                    {downloadable.length > 0 && (
+                    {downloadable.some((d) => isPythonVersionCompatible(d.version)) && (
                       <Field label="Install">
                         <Select
                           onValueChange={(version) => doInstallPython(version)}
@@ -1332,15 +1468,17 @@ export function EnvironmentPanel() {
                             <SelectValue placeholder="Add a Python version..." />
                           </SelectTrigger>
                           <SelectContent>
-                            {downloadable.map((d) => (
-                              <SelectItem
-                                key={d.key}
-                                value={d.version}
-                                className="text-xs"
-                              >
-                                Python {d.version}
-                              </SelectItem>
-                            ))}
+                            {downloadable
+                              .filter((d) => isPythonVersionCompatible(d.version))
+                              .map((d) => (
+                                <SelectItem
+                                  key={d.key}
+                                  value={d.version}
+                                  className="text-xs"
+                                >
+                                  Python {d.version}
+                                </SelectItem>
+                              ))}
                           </SelectContent>
                         </Select>
                       </Field>
@@ -1363,52 +1501,195 @@ export function EnvironmentPanel() {
           </Section>
         )}
 
-        {/* sleap-nn: the training/inference engine. Its accelerator and
-            extras are properties OF this install, so they're rows here
-            rather than sections of their own. */}
+        {/* sleap-nn: the training/inference engine. Its channel, sleap-io
+            companion version, accelerator, and extras are properties OF this
+            install, so they're rows here rather than sections of their own. */}
         {detected && uv?.available && (
           <Section
             title="sleap-nn"
             aside={
               sleapNnTool?.version ? (
-                <span className="text-xs text-muted-foreground">
-                  v{sleapNnTool.version}
-                </span>
+                <>
+                  {sleapNnStatus.installedIsPrerelease && (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 shrink-0 rounded-sm px-1.5 py-0 text-[10px]"
+                      title="Installed sleap-nn version is a pre-release (derived from the installed version string, independent of the selected channel)."
+                    >
+                      Pre-release
+                    </Badge>
+                  )}
+                  <span className="text-xs text-muted-foreground">
+                    v{sleapNnTool.version}
+                  </span>
+                </>
               ) : null
             }
           >
-            <Field label="Status">
+            <Field label="Status" align={sleapNnTool ? "center" : "start"}>
               <span className="flex min-w-0 items-center gap-1.5">
                 <StatusIcon ok={!!sleapNnTool} />
                 {sleapNnTool ? (
-                  <>
-                    <VersionStatus
-                      latestVersion={sleapNnTool.latestVersion}
-                      updateAvailable={
-                        sleapNnTool.latestVersion
-                          ? sleapNnTool.updateAvailable
-                          : null
-                      }
-                    />
-                    {sleapNnTool.latestVersion && (
-                      <button
-                        onClick={() =>
-                          openExternal(
-                            `${SLEAP_NN_RELEASES_URL}/v${sleapNnTool.latestVersion}`
-                          )
+                  sleapNnStatus.isSwitchDowngrade ? (
+                    <>
+                      <span className="truncate text-blue-500">
+                        {sleapNnStatus.targetVersion
+                          ? `v${sleapNnStatus.targetVersion} (switch)`
+                          : "stable (switch)"}
+                      </span>
+                      {sleapNnStatus.targetVersion && (
+                        <button
+                          onClick={() =>
+                            openExternal(
+                              `${SLEAP_NN_RELEASES_URL}/v${sleapNnStatus.targetVersion}`
+                            )
+                          }
+                          title={`View release notes for v${sleapNnStatus.targetVersion}`}
+                          className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <VersionStatus
+                        latestVersion={sleapNnTool.latestVersion}
+                        updateAvailable={
+                          sleapNnTool.latestVersion
+                            ? sleapNnTool.updateAvailable
+                            : null
                         }
-                        title="View release notes"
-                        className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                      </button>
-                    )}
-                  </>
+                      />
+                      {sleapNnTool.latestVersion && (
+                        <button
+                          onClick={() =>
+                            openExternal(
+                              `${SLEAP_NN_RELEASES_URL}/v${sleapNnTool.latestVersion}`
+                            )
+                          }
+                          title="View release notes"
+                          className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      )}
+                    </>
+                  )
                 ) : (
                   <span className="text-muted-foreground">Not installed</span>
                 )}
               </span>
+              {!sleapNnTool && (
+                <Detail>
+                  {sleapNnChannel === "prerelease"
+                    ? `Will install ${
+                        sleapNnStatus.targetVersion
+                          ? `v${sleapNnStatus.targetVersion}`
+                          : "0.4 pre-release"
+                      } (pre-release)${
+                        sleapNnStatus.targetSleapIoVersion
+                          ? ` + sleap-io v${sleapNnStatus.targetSleapIoVersion}`
+                          : ""
+                      }`
+                    : `Will install ${
+                        sleapNnStatus.targetVersion
+                          ? `v${sleapNnStatus.targetVersion} (stable)`
+                          : "latest stable (<0.5)"
+                      }`}
+                </Detail>
+              )}
             </Field>
+
+            <Field label="Channel">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Select
+                  value={sleapNnChannel}
+                  onValueChange={(v) => setSleapNnChannel(v as SleapNnChannel)}
+                  disabled={isInstalling}
+                >
+                  <SelectTrigger
+                    aria-label="sleap-nn channel"
+                    className="h-5 w-auto gap-1 px-1.5 text-[10px]"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SLEAP_NN_CHANNELS.map((c) => (
+                      <SelectItem
+                        key={c.value}
+                        value={c.value}
+                        className="text-xs"
+                      >
+                        {c.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Hint>
+                  <p>
+                    <span className="font-semibold">Stable</span> — full
+                    releases only (<code>&lt;0.5</code>). Recommended for
+                    stable workflows.
+                  </p>
+                  <p>
+                    <span className="font-semibold">Pre-release</span> —
+                    includes alpha/beta/RC builds (
+                    <code>&gt;=0.4.0a0,&lt;0.5</code> with{" "}
+                    <code>sleap-io &gt;=0.10.0a0</code>) for native SLP 3.0,{" "}
+                    <code>bbox_detr</code>, and ViT backbones.
+                  </p>
+                </Hint>
+              </div>
+            </Field>
+
+            {sleapNnTool && extras?.sleapIoVersion && (
+              <Field label="sleap-io">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate">v{extras.sleapIoVersion}</span>
+                  {sleapNnStatus.installedSleapIoIsPrerelease && (
+                    <Badge
+                      variant="secondary"
+                      className="h-4 shrink-0 rounded-sm px-1.5 py-0 text-[10px]"
+                      title="Installed sleap-io version inside sleap-nn's venv is a pre-release."
+                    >
+                      Pre-release
+                    </Badge>
+                  )}
+                  {sleapNnStatus.sleapIoUpdateAvailable &&
+                  sleapNnStatus.targetSleapIoVersion ? (
+                    <>
+                      <span className="shrink-0 text-[10px] text-orange-500">
+                        → v{sleapNnStatus.targetSleapIoVersion}
+                      </span>
+                      <button
+                        onClick={() =>
+                          openExternal(
+                            `${SLEAP_IO_RELEASES_URL}/v${sleapNnStatus.targetSleapIoVersion}`
+                          )
+                        }
+                        title={`View sleap-io v${sleapNnStatus.targetSleapIoVersion} release notes`}
+                        className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() =>
+                        openExternal(
+                          `${SLEAP_IO_RELEASES_URL}/v${extras.sleapIoVersion}`
+                        )
+                      }
+                      title={`View sleap-io v${extras.sleapIoVersion} release notes`}
+                      className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                    </button>
+                  )}
+                </span>
+              </Field>
+            )}
 
             {sleapNnTool && (
               <>
@@ -1432,8 +1713,22 @@ export function EnvironmentPanel() {
                 installing={
                   isInstalling && (installTarget?.includes("sleap-nn") ?? false)
                 }
+                installTitle={
+                  sleapNnStatus.targetVersion
+                    ? `Install sleap-nn v${sleapNnStatus.targetVersion} (${sleapNnChannel === "prerelease" ? "pre-release" : "stable"})`
+                    : `Install sleap-nn (${sleapNnChannel})`
+                }
+                isSwitchDowngrade={sleapNnStatus.isSwitchDowngrade}
+                switchTargetVersion={sleapNnStatus.targetVersion}
+                extraUpdateAvailable={sleapNnStatus.sleapIoUpdateAvailable}
+                extraUpdateTitle={
+                  sleapNnStatus.targetSleapIoVersion
+                    ? `Upgrade sleap-io to v${sleapNnStatus.targetSleapIoVersion}`
+                    : undefined
+                }
                 onInstall={() => doInstallTool("sleap-nn")}
                 onUpgrade={() => doUpgradeTool("sleap-nn")}
+                onSwitch={() => doSwitchSleapNnChannel()}
                 onReinstall={() => doReinstallTool("sleap-nn")}
               />
             </Actions>

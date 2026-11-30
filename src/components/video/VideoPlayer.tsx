@@ -9,7 +9,7 @@
  * Mirrors SLEAP's QtVideoPlayer.
  */
 
-import { useRef, useEffect, useCallback, useState, useMemo } from "react";
+import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } from "react";
 import { PredictedBoundingBox, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { RGB } from "@/lib/colorPalettes";
 import { useAppStore } from "../../stores/appStore";
@@ -37,12 +37,15 @@ import {
   parseNodeKey,
   COMPLETE_COLOR,
   INCOMPLETE_COLOR,
+  OCCLUDED_STATUS_COLOR,
   UNCOLORED_PREDICTED_NODE_COLOR,
+  UNLABELED_NODE_COLOR,
   type RenderedInstance,
   type RenderedNode,
 } from "../../canvas/SkeletonRenderer";
 import { instanceVisible, instanceShowsNonVisible } from "@/lib/instanceVisibility";
 import { formatShortcut } from "@/lib/formatShortcut";
+import { currentShortcut, eventMatchesAction } from "@/lib/shortcutPrefs";
 import { useQcVisibility } from "@/hooks/useQcVisibility";
 import { useQcFrameFlags } from "@/hooks/useQcFrameFlags";
 import { useQcStore } from "@/stores/qcStore";
@@ -54,6 +57,7 @@ import { ModelPoseHoverLabel } from "./ModelPoseHoverLabel";
 import { ModelOverlayLegend } from "./ModelOverlayLegend";
 import { ModelPoseAcceptBar } from "./ModelPoseAcceptBar";
 import { ModelTracesStrip } from "./ModelTracesStrip";
+import { CompareReviewWindow } from "./compareReview/CompareReviewWindow";
 import { pickModelPose, acceptModelPose, modelClickRoute } from "@/lib/modelOverlay/canvasActions";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import {
@@ -67,16 +71,20 @@ import { getActiveTrackOverrides } from "../../lib/trackColorOverrides";
 import { COLORMAPS } from "../../lib/colormaps";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
+import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
 import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle } from "@/lib/bboxEditing";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
+import { derivePoseBboxes } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import {
   commandContext,
+  AddInstance,
   ConvertPredictionToInstance,
   AddMissingInstanceNodes,
   MarkInstanceComplete,
   BeginEdit,
   ToggleNodeVisibility,
+  SetPointState,
   DeletePredictionsByArea,
   DuplicateInstance,
   AddNodeCommand,
@@ -149,6 +157,22 @@ import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backe
 import { Film, Frame, Hand, ImageOff, MousePointer2, SquareDashed, Tag, ZoomIn } from "lucide-react";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
+import { refuseEditIfViewOnly } from "@/lib/slpAccess";
+import { isUnlabeledPoint, isViewOnlyLabels, markPointLabeled } from "@/lib/slpFormat";
+import {
+  getPointState,
+  hasPointCoords,
+  nextCyclePointState,
+  nextUnplacedNodeForward,
+  POINT_STATE_DESCRIPTIONS,
+  type PointState,
+} from "@/lib/pointState";
+import {
+  computeTooltipPlacement,
+  getInsetRect,
+  INSET_MARGIN,
+} from "@/lib/tooltipPlacement";
+import { resolveEmptyCanvasDoubleClick } from "@/lib/canvasDoubleClick";
 
 /**
  * First unused `node_${k}` name (k = 0, 1, 2, …) for a fresh builder node, so
@@ -177,10 +201,13 @@ export function placeQcReviewNode(x: number, y: number): void {
   const targetIdx = store.placementNodeIdx;
   if (store.labelingMode !== "place" || !inst || "score" in inst) return;
   if (targetIdx === null || targetIdx < 0 || targetIdx >= inst.points.length) return;
+  if (refuseEditIfViewOnly()) return;
   commandContext.execute(BeginEdit);
   // Click is in crop-local image space; store back in source coords.
   inst.points[targetIdx].xy = toSourceCoords(store.video, x, y);
   inst.points[targetIdx].visible = true;
+  // Placing a node labels it (it may have been not labelled in the file).
+  markPointLabeled(inst.points[targetIdx]);
   hintIfFirstNodeConfirm(inst.points[targetIdx].complete);
   inst.points[targetIdx].complete = true;
   store.markChanged();
@@ -213,6 +240,10 @@ export function VideoPlayer() {
   const showLabels = useAppStore((s) => s.showLabels);
   const showEdges = useAppStore((s) => s.showEdges);
   const showBboxes = useAppStore((s) => s.showBboxes);
+  const showCentroids = useAppStore((s) => s.showCentroids);
+  const showPoseBboxes = useAppStore((s) => s.showPoseBboxes);
+  const poseBboxPadding = useAppStore((s) => s.poseBboxPadding);
+  const poseBboxIncludePredicted = useAppStore((s) => s.poseBboxIncludePredicted);
   const showNonVisibleNodes = useAppStore((s) => s.showNonVisibleNodes);
   const hiddenInstances = useAppStore((s) => s.hiddenInstances);
   const viewOnlyInstance = useAppStore((s) => s.viewOnlyInstance);
@@ -302,6 +333,7 @@ export function VideoPlayer() {
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const bboxPosePreviewPadding = useAppStore((s) => s.bboxPosePreviewPadding);
+  const bboxPosePreviewIncludePredicted = useAppStore((s) => s.bboxPosePreviewIncludePredicted);
   const showCrosshair = useAppStore((s) => s.showCrosshair);
   // Image-features ROI crop tool (shared with the Suggestions panel).
   const imageFeatureRoiDrawActive = useAppStore((s) => s.imageFeatureRoiDrawActive);
@@ -443,8 +475,28 @@ export function VideoPlayer() {
   const penActiveRef = useRef<boolean>(false); // a pen stroke is in progress
   const builderHoverIdxRef = useRef<number | null>(null); // builder node under cursor
 
-  // Track drag-start screen position for anchoring tooltip + inset
+  // Track drag-start and live screen positions for anchoring tooltip + inset
   const dragStartClient = useRef<{ clientX: number; clientY: number } | null>(null);
+  const lastDragClientRef = useRef<{ clientX: number; clientY: number } | null>(null);
+  // Timestamp of the last placement-mode click so a rapid final click that exits
+  // placement mode doesn't immediately trigger empty-canvas double-click add.
+  const lastPlacementClickAtRef = useRef(0);
+  // Measured node-hover tooltip box size for non-overlapping placement.
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const [tooltipSize, setTooltipSize] = useState({ width: 220, height: 105 });
+  useLayoutEffect(() => {
+    const el = tooltipRef.current;
+    if (!el || !hoveredNode) return;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    if (w > 0 && h > 0) {
+      setTooltipSize((prev) =>
+        Math.abs(prev.width - w) > 1 || Math.abs(prev.height - h) > 1
+          ? { width: w, height: h }
+          : prev
+      );
+    }
+  }, [hoveredNode, overlayVersion, interactionMode, selectedNodes.size]);
   // A press in Label QC Review's placement mode: places the node on release if
   // it was a click (not a drag, which pans, or a long press). `moved` =
   // farthest it went (px).
@@ -687,7 +739,7 @@ export function VideoPlayer() {
   // the selection matches what the canvas draws.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.code !== "KeyA" || !e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!eventMatchesAction(e, "select instance nodes")) return; // Shift+A unless changed
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if ((e.target as HTMLElement)?.isContentEditable) return;
@@ -713,8 +765,8 @@ export function VideoPlayer() {
   // Toggle node visibility with 'v' key
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Plain V only: Shift+V is "show non-visible nodes" (useKeyboardShortcuts).
-      if (e.code !== "KeyV" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Plain V unless changed: Shift+V is "show non-visible nodes" (useKeyboardShortcuts).
+      if (!eventMatchesAction(e, "toggle node visibility")) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
@@ -733,6 +785,103 @@ export function VideoPlayer() {
         commandContext.execute(ToggleNodeVisibility, {
           nodes: [{ instanceIdx: hoveredNode.instanceIdx, nodeIdx: hoveredNode.nodeIdx }],
         });
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [selectedNodes, hoveredNode]);
+
+  // Mark node Unlabeled (U) or Absent (Shift+U) — works in both active node
+  // placement mode (mark current target and advance forward) and normal
+  // selection/hover mode (mark selected or hovered user nodes).
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      let targetState: PointState | null = null;
+      if (eventMatchesAction(e, "mark node unlabeled")) {
+        targetState = "unlabeled";
+      } else if (eventMatchesAction(e, "mark node absent")) {
+        targetState = "absent";
+      }
+      if (!targetState) return;
+
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if ((e.target as HTMLElement)?.isContentEditable) return;
+
+      const store = useAppStore.getState();
+      const lf = store.labeledFrame;
+      if (!lf) return;
+
+      // Active placement mode: mark the active placement node and step forward.
+      if (
+        store.labelingMode === "place" &&
+        store.instance &&
+        !(store.instance instanceof PredictedInstance) &&
+        store.placementNodeIdx !== null
+      ) {
+        const instanceIdx = lf.instances.indexOf(store.instance);
+        const nodeIdx = store.placementNodeIdx;
+        if (instanceIdx < 0 || nodeIdx < 0 || nodeIdx >= store.instance.points.length) return;
+        e.preventDefault();
+        const blocked = isViewOnlyLabels(store.labels);
+        void commandContext.execute(SetPointState, {
+          nodes: [{ instanceIdx, nodeIdx }],
+          state: targetState,
+        });
+        if (blocked) return;
+        const nextIdx = nextUnplacedNodeForward(store.instance.points, nodeIdx);
+        if (nextIdx !== -1) {
+          store.set("placementNodeIdx", nextIdx);
+        } else {
+          store.exitPlacementMode();
+        }
+        return;
+      }
+
+      // Normal mode: selected nodes first, else hovered node.
+      const resolveDirectTargetState = (
+        targets: { instanceIdx: number; nodeIdx: number }[],
+      ): PointState => {
+        if (targetState !== "unlabeled") return targetState;
+        const placedUserPts = targets
+          .map(({ instanceIdx, nodeIdx }) => {
+            const inst = lf.instances[instanceIdx];
+            if (!inst || inst instanceof PredictedInstance) return undefined;
+            return inst.points[nodeIdx];
+          })
+          .filter((p): p is NonNullable<typeof p> => p !== undefined && hasPointCoords(p));
+        // Pressing U on already-unlabeled placed node(s) toggles them back to visible.
+        if (
+          placedUserPts.length > 0 &&
+          placedUserPts.every((p) => getPointState(p) === "unlabeled")
+        ) {
+          return "visible";
+        }
+        return "unlabeled";
+      };
+
+      if (selectedNodes.size > 0) {
+        e.preventDefault();
+        const targets = [...selectedNodes].map(parseNodeKey);
+        const nextState = resolveDirectTargetState(targets);
+        void commandContext.execute(SetPointState, {
+          nodes: targets,
+          state: nextState,
+        });
+        if (nextState === "absent" && !isViewOnlyLabels(store.labels)) {
+          setSelectedNodes(new Set());
+        }
+      } else if (hoveredNode) {
+        e.preventDefault();
+        const targets = [{ instanceIdx: hoveredNode.instanceIdx, nodeIdx: hoveredNode.nodeIdx }];
+        const nextState = resolveDirectTargetState(targets);
+        void commandContext.execute(SetPointState, {
+          nodes: targets,
+          state: nextState,
+        });
+        if (nextState === "absent" && !isViewOnlyLabels(store.labels)) {
+          setHoveredNode(null);
+        }
       }
     };
     window.addEventListener("keydown", handler);
@@ -787,6 +936,7 @@ export function VideoPlayer() {
       if (instancesToDelete.length === 0) return;
 
       e.preventDefault();
+      if (refuseEditIfViewOnly()) return;
       commandContext.execute(BeginEdit);
 
       instancesToDelete.sort((a, b) => b - a);
@@ -1515,6 +1665,7 @@ export function VideoPlayer() {
     video,
     overlayVersion,
   ]);
+  renderedInstancesRef.current = renderedInstances;
 
   // Bounding boxes on this frame, in image coordinates. A box linked to a pose
   // instance on the frame takes that instance's color; otherwise it's colored
@@ -1564,6 +1715,99 @@ export function VideoPlayer() {
   ]);
   renderedBboxesRef.current = renderedBboxes;
 
+  // Centroids on this frame (a Centroid Only run's predictions, for one),
+  // colored like boxes: by track, yellow when predicted and "Color predicted"
+  // is off, else bright blue.
+  const renderedCentroids = useMemo<RenderedCentroid[]>(() => {
+    if (!labeledFrame || !showInstances || !showCentroids || !video) return [];
+    const centroids = labeledFrame.centroids ?? [];
+    if (centroids.length === 0) return [];
+    const tracks = labels?.tracks ?? [];
+    const colorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
+    return buildRenderedCentroids(centroids, {
+      toImage: (x, y) => toImageCoords(video, x, y),
+      colorFor: (c, idx) =>
+        bboxColor({
+          index: idx,
+          isPredicted: c.isPredicted,
+          colorPredicted,
+          colorTarget,
+          track: c.track ?? c.instance?.track ?? null,
+          tracks,
+          palette,
+          trackColorOverrides,
+        }),
+    });
+  }, [
+    labeledFrame,
+    showInstances,
+    showCentroids,
+    video,
+    labels,
+    palette,
+    distinctlyColor,
+    colorPredicted,
+    projectHasTracks,
+    trackColorOverrides,
+    overlayVersion,
+  ]);
+
+  // View ▸ Show Boxes Around Poses: the box around each visible pose, in its
+  // color, as sleap-nn would derive it. Drawn only: never saved, and kept out
+  // of renderedBboxesRef so they can't be clicked or selected.
+  const renderedPoseBboxes = useMemo<RenderedBbox[]>(() => {
+    if (!labeledFrame || !showInstances || !showPoseBboxes || !video) return [];
+    const derived = derivePoseBboxes(labeledFrame, {
+      padding: poseBboxPadding,
+      includePredicted: poseBboxIncludePredicted,
+    });
+    if (derived.length === 0) return [];
+    const indexOf = new Map(labeledFrame.instances.map((inst, i) => [inst, i]));
+    const tracks = labels?.tracks ?? [];
+    const colorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
+    const out: RenderedBbox[] = [];
+    for (const { instance, box } of derived) {
+      const idx = indexOf.get(instance) ?? -1;
+      const ri = renderedInstances[idx];
+      if (!ri || !ri.visible) continue;
+      // Colored like a stored box linked to this instance (its track's color,
+      // yellow for an uncolored prediction, bright blue when untracked), so
+      // it stays visible where an untracked pose's grey would not.
+      const [rb] = buildRenderedBboxes([box], {
+        toImage: (x, y) => toImageCoords(video, x, y),
+        colorFor: () =>
+          bboxColor({
+            index: idx,
+            isPredicted: box instanceof PredictedBoundingBox,
+            colorPredicted,
+            colorTarget,
+            linkedInstanceColor: ri.color,
+            track: instance.track ?? null,
+            tracks,
+            palette,
+            trackColorOverrides,
+          }),
+      });
+      if (rb) out.push({ ...rb, index: -1, label: null, isDerived: true });
+    }
+    return out;
+  }, [
+    labeledFrame,
+    showInstances,
+    showPoseBboxes,
+    poseBboxPadding,
+    poseBboxIncludePredicted,
+    video,
+    labels,
+    renderedInstances,
+    distinctlyColor,
+    projectHasTracks,
+    colorPredicted,
+    palette,
+    trackColorOverrides,
+    overlayVersion,
+  ]);
+
   // A box selection belongs to one frame.
   useEffect(() => {
     useAppStore.getState().set("selectedBboxIdx", null);
@@ -1611,7 +1855,10 @@ export function VideoPlayer() {
           palette, distinctlyColor, instIdx, inst.track, tracks, isPredicted, colorPredicted, projectHasTracks, frameInstanceTracks, trackColorOverrides
         );
         const nodes: RenderedNode[] = inst.points.map((point, nIdx) => {
-          const [nx, ny] = toImageCoords(video, point.xy[0], point.xy[1]);
+          // Nodes not labelled are never drawn (see instanceGeometry).
+          const [nx, ny] = isUnlabeledPoint(point)
+            ? [Number.NaN, Number.NaN]
+            : toImageCoords(video, point.xy[0], point.xy[1]);
           return {
             x: nx,
             y: ny,
@@ -1834,7 +2081,13 @@ export function VideoPlayer() {
       );
     }
 
-    // Bounding boxes sit behind the poses they enclose.
+    // Bounding boxes sit behind the poses they enclose; boxes drawn around
+    // poses (not stored) sit behind the stored ones.
+    renderBboxes(ctx, renderedPoseBboxes, {
+      zoom: baseScale * zoom,
+      opacity: poseOpacity / 100,
+      showLabels: false,
+    });
     renderBboxes(ctx, renderedBboxes, {
       zoom: baseScale * zoom,
       opacity: poseOpacity / 100,
@@ -1845,9 +2098,14 @@ export function VideoPlayer() {
       renderBboxHandles(ctx, rectOfCorners(selectedRb.corners), selectedRb.color, baseScale * zoom);
     }
     if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
+    renderCentroids(ctx, renderedCentroids, {
+      zoom: baseScale * zoom,
+      opacity: poseOpacity / 100,
+      showLabels,
+    });
     // Boxes from Poses dialog: preview the boxes it would add on this frame.
     if (bboxPosePreviewPadding !== null && labeledFrame && video) {
-      for (const b of posesToBboxes(labeledFrame, bboxPosePreviewPadding)) {
+      for (const b of posesToBboxes(labeledFrame, bboxPosePreviewPadding, bboxPosePreviewIncludePredicted)) {
         renderBboxPreview(ctx, b.corners.map(([cx, cy]) => toImageCoords(video, cx, cy)), baseScale * zoom);
       }
     }
@@ -1966,8 +2224,11 @@ export function VideoPlayer() {
   }, [
     renderedInstances,
     renderedBboxes,
+    renderedCentroids,
     bboxPreview,
     bboxPosePreviewPadding,
+    bboxPosePreviewIncludePredicted,
+    renderedPoseBboxes,
     labeledFrame,
     selectedInstance,
     showInstances,
@@ -2142,8 +2403,8 @@ export function VideoPlayer() {
     // Pin the loupe to the top-right corner in every mode (drag, placement,
     // hold-Shift) so it never occludes the point being placed — matches the
     // hold-Shift magnifier the drag case used to diverge from.
-    inset.style.top = "12px";
-    inset.style.right = "12px";
+    inset.style.top = `${INSET_MARGIN}px`;
+    inset.style.right = `${INSET_MARGIN}px`;
     inset.style.left = "auto";
 
     const dpr = window.devicePixelRatio || 1;
@@ -2574,20 +2835,39 @@ export function VideoPlayer() {
     [containerSize, frameDims, baseScale, offsetX, offsetY]
   );
 
+  // Track prior (instance, frameIdx) so entering placement mode with an
+  // explicit target node (e.g. "Place on canvas" in InstancesPanel) keeps that
+  // target instead of overwriting it with the first NaN node.
+  const prevPlacementContextRef = useRef<{ instance: unknown; frameIdx: number }>({
+    instance: null,
+    frameIdx: -1,
+  });
+
   // Auto-exit placement mode when instance is deselected or frame changes
   useEffect(() => {
+    const prev = prevPlacementContextRef.current;
+    const contextChanged = prev.instance !== selectedInstance || prev.frameIdx !== frameIdx;
+    prevPlacementContextRef.current = { instance: selectedInstance, frameIdx };
+
     if (labelingMode !== "place") return;
     if (!selectedInstance) {
       useAppStore.getState().exitPlacementMode();
       return;
     }
+    const target = useAppStore.getState().placementNodeIdx;
     // Label QC Review picks its own target (the flag's node): keep it while
-    // it is unplaced. Otherwise reset to the first unplaced node of the new
-    // instance.
+    // it is unplaced. Likewise keep an explicit target chosen on the same
+    // instance & frame (e.g. clicking "Place on canvas" in InstancesPanel).
     if (useQcStore.getState().reviewOpen) {
-      const target = useAppStore.getState().placementNodeIdx;
       const targetXy = target !== null ? selectedInstance.points[target]?.xy : undefined;
       if (targetXy && (isNaN(targetXy[0]) || isNaN(targetXy[1]))) return;
+    } else if (
+      !contextChanged &&
+      target !== null &&
+      target >= 0 &&
+      target < selectedInstance.points.length
+    ) {
+      return;
     }
     // Reset placement target to first unplaced node of new instance
     const firstNaN = selectedInstance.points.findIndex(
@@ -2790,11 +3070,14 @@ export function VideoPlayer() {
           // drag pans instead, and a long press does nothing.
           if (useQcStore.getState().reviewOpen) {
             e.preventDefault();
+            lastPlacementClickAtRef.current = Date.now();
             pendingPlace.current = { clientX: e.clientX, clientY: e.clientY, t: performance.now(), x, y, moved: 0 };
             setIsPanning(true);
             setPanStart({ x: e.clientX - panX, y: e.clientY - panY });
             return;
           }
+          if (refuseEditIfViewOnly()) return;
+          lastPlacementClickAtRef.current = Date.now();
           commandContext.execute(BeginEdit);
           // Click is in crop-local image space; store back in source coords.
           currentInstance.points[targetIdx].xy = toSourceCoords(
@@ -2803,6 +3086,8 @@ export function VideoPlayer() {
             y
           );
           currentInstance.points[targetIdx].visible = true;
+          // Placing a node labels it (it may have been not labelled in the file).
+          markPointLabeled(currentInstance.points[targetIdx]);
           hintIfFirstNodeConfirm(currentInstance.points[targetIdx].complete);
           currentInstance.points[targetIdx].complete = true;
           store.markChanged();
@@ -2843,6 +3128,8 @@ export function VideoPlayer() {
       // fall through to their normal hit-handling.
       const tryBeginDuplicateDrag = (hitInstanceIdx: number): boolean => {
         if (!e.ctrlKey || instances[hitInstanceIdx]?.isPredicted) return false;
+        // View only: no clone; fall through to plain selection.
+        if (refuseEditIfViewOnly()) return false;
         const lf = useAppStore.getState().labeledFrame;
         const sourceInstance = lf?.instances[hitInstanceIdx];
         if (!lf || !sourceInstance) return false;
@@ -2873,6 +3160,7 @@ export function VideoPlayer() {
         setInteractionMode("dragging");
         lastDragPos.current = { x, y };
         dragStartClient.current = { clientX: e.clientX, clientY: e.clientY };
+        lastDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
         useAppStore.getState().bumpOverlayVersion();
         return true;
       };
@@ -2935,9 +3223,10 @@ export function VideoPlayer() {
 
         if (lf) useAppStore.getState().setInstance(lf.instances[nodeHit.instanceIdx]);
 
-        // Start dragging if it's a user instance
+        // Start dragging if it's a user instance (never in a View only
+        // project: the node is selected, nothing moves).
         const inst = instances[nodeHit.instanceIdx];
-        if (!inst.isPredicted) {
+        if (!inst.isPredicted && !refuseEditIfViewOnly({ quiet: true })) {
           commandContext.execute(BeginEdit);
           // Clicking a node marks it "complete" (confirmed by the user), same
           // as PyQt SLEAP's QtNode.mousePressEvent -- turns its label green.
@@ -2953,7 +3242,7 @@ export function VideoPlayer() {
           for (const wKey of workingKeys) {
             const { instanceIdx: wInstIdx, nodeIdx: wNodeIdx } = parseNodeKey(wKey);
             const wPoint = lf?.instances[wInstIdx]?.points[wNodeIdx];
-            if (wPoint) {
+            if (wPoint && !isUnlabeledPoint(wPoint)) {
               hintIfFirstNodeConfirm(wPoint.complete);
               wPoint.complete = true;
             }
@@ -2963,6 +3252,7 @@ export function VideoPlayer() {
           setInteractionMode("dragging");
           lastDragPos.current = { x, y };
           dragStartClient.current = { clientX: e.clientX, clientY: e.clientY };
+          lastDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
           useAppStore.getState().markChanged();
           useAppStore.getState().touchFrame();
           useAppStore.getState().bumpOverlayVersion();
@@ -3241,16 +3531,21 @@ export function VideoPlayer() {
           }
         }
 
-        // Pin the hover tooltip ONCE (at drag-start position). It was set every
-        // move, which re-rendered VideoPlayer and re-ran the overlay effect
-        // (hoveredNode is a dep) on top of the redraw below — pure per-move waste
-        // since the pin never changes during the gesture.
+        // Track the latest pointer position in a ref (zero extra React renders)
+        // so non-overlapping tooltip placement always knows where the dragged
+        // keypoint is when overlayVersion ticks on RAF.
+        lastDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
+
+        // Pin the hover tooltip target ONCE when drag starts; its rendered
+        // position is computed dynamically on each RAF tick via
+        // computeTooltipPlacement (docked to the inset when visible, or kept
+        // clear of the live dragged keypoint when the inset is hidden).
         if (!dragMovedRef.current) {
           setHoveredNode({
             instanceIdx: dragNodeInfo.instanceIdx,
             nodeIdx: dragNodeInfo.nodeIdx,
-            clientX: dragStartClient.current?.clientX ?? e.clientX,
-            clientY: dragStartClient.current?.clientY ?? e.clientY,
+            clientX: e.clientX,
+            clientY: e.clientY,
           });
           dragMovedRef.current = true;
           // Suspend autosave for the gesture so a drag longer than the debounce
@@ -3490,10 +3785,17 @@ export function VideoPlayer() {
     }
 
     if (interactionMode === "dragging" || isDragging) {
+      const endClient = lastDragClientRef.current;
+      if (endClient) {
+        setHoveredNode((prev) =>
+          prev ? { ...prev, clientX: endClient.clientX, clientY: endClient.clientY } : prev
+        );
+      }
       setIsDragging(false);
       setDragNodeInfo(null);
       lastDragPos.current = null;
       dragStartClient.current = null;
+      lastDragClientRef.current = null;
       setInteractionMode("idle");
       setLabelsAutosaveInteracting(false);
       // Flush the coalesced redraw and commit the gesture's edit ONCE (deferred
@@ -3526,6 +3828,8 @@ export function VideoPlayer() {
       if (e.altKey) {
         const currentInstance = useAppStore.getState().instance;
         if (currentInstance && !("score" in currentInstance)) {
+          // View only: nothing rotates.
+          if (refuseEditIfViewOnly()) return;
           // Take undo snapshot on first rotation tick of a gesture
           if (!rotationSnapshotTaken.current) {
             commandContext.execute(BeginEdit);
@@ -3713,22 +4017,50 @@ export function VideoPlayer() {
         return;
       }
 
-      // Alt+double-click on empty canvas: reset the zoom in any mode (PyQt
-      // SLEAP's clearZoom), through the store so zoom modes turn off too.
-      if (isZoomBoxGesture(e)) {
-        useAppStore.getState().setViewFromUser(null);
+      // Empty canvas double-click: reset zoom (Alt), reset zoom/pan (pan mode),
+      // or create a new instance centered at the clicked coordinates.
+      const store = useAppStore.getState();
+      const emptyAction = resolveEmptyCanvasDoubleClick({
+        isZoomBoxGesture: isZoomBoxGesture(e),
+        shouldPan,
+        altKey: e.altKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        skeletonBuildMode,
+        bboxDrawMode: store.bboxDrawMode,
+        areaDeleteMode,
+        imageFeatureRoiDrawActive,
+        pickingAnchor: !!pickingAnchor,
+        instanceSequencePick: !!instanceSequencePick,
+        isPlacingNodes: store.labelingMode === "place",
+        recentPlacementClick: Date.now() - lastPlacementClickAtRef.current < 600,
+        hasProject: !!store.labels && !!store.video && !!store.skeleton,
+        skeletonNodeCount: store.skeleton?.nodes.length ?? 0,
+        showInstances: store.showInstances,
+        isViewOnly: isViewOnlyLabels(store.labels),
+      });
+
+      if (emptyAction === "reset-zoom") {
+        store.setViewFromUser(null);
         return;
       }
 
-      // No prediction hit - reset zoom/pan only in pan mode
-      if (shouldPan) {
+      if (emptyAction === "reset-pan-zoom") {
         viewRef.current = { zoom: 1, panX: 0, panY: 0 };
         setZoom(1);
         setPanX(0);
         setPanY(0);
+        return;
+      }
+
+      if (emptyAction === "add-instance") {
+        const location = toSourceCoords(store.video, x, y);
+        commandContext.execute(AddInstance, { location });
+        store.bumpOverlayVersion();
       }
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, shouldPan, skeletonBuildMode, skeleton, builderRI, hitModelPose]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, shouldPan, skeletonBuildMode, skeleton, builderRI, hitModelPose, areaDeleteMode, imageFeatureRoiDrawActive, pickingAnchor, instanceSequencePick]
   );
 
   // Right-click context menu
@@ -3986,46 +4318,97 @@ export function VideoPlayer() {
           const nodeName = lfInst.skeleton.nodes[hoveredNode.nodeIdx]?.name ?? `node_${hoveredNode.nodeIdx}`;
           const containerRect = containerRef.current?.getBoundingClientRect();
           if (!containerRect) return null;
-          const tipX = hoveredNode.clientX - containerRect.left + 16;
-          const tipY = hoveredNode.clientY - containerRect.top - 8;
+
+          const isNodeDrag = interactionMode === "dragging" && !!dragNodeInfo;
+          const isInsetVisible =
+            showInset &&
+            !!frameBitmapRef.current &&
+            (isNodeDrag || (isShiftHeld && !!cursorScene.current));
+          const insetRect = isInsetVisible
+            ? getInsetRect(containerRect.width, INSET_SIZE, INSET_MARGIN)
+            : null;
+
+          // Live container-local anchor: during a drag, follow the dragged
+          // keypoint's real screen coordinates so the tooltip never lags behind
+          // and never obscures the keypoint (docked cleanly to the inset when
+          // the magnifier is visible, or positioned clear of the keypoint when
+          // the magnifier is hidden).
+          let anchorX = hoveredNode.clientX - containerRect.left;
+          let anchorY = hoveredNode.clientY - containerRect.top;
+          if (isNodeDrag) {
+            const liveNode =
+              renderedInstances[hoveredNode.instanceIdx]?.nodes[hoveredNode.nodeIdx];
+            if (liveNode && !Number.isNaN(liveNode.x) && !Number.isNaN(liveNode.y)) {
+              const liveClient = sceneToClient(liveNode.x, liveNode.y);
+              anchorX = liveClient.x - containerRect.left;
+              anchorY = liveClient.y - containerRect.top;
+            } else if (lastDragClientRef.current) {
+              anchorX = lastDragClientRef.current.clientX - containerRect.left;
+              anchorY = lastDragClientRef.current.clientY - containerRect.top;
+            }
+          }
+
+          const tipPos = computeTooltipPlacement({
+            anchor: { x: anchorX, y: anchorY },
+            tooltip: tooltipSize,
+            container: { width: containerRect.width, height: containerRect.height },
+            insetRect,
+            dockToInset: isNodeDrag && isInsetVisible,
+          });
+
           const nodeScore = point.score;
           const instScore = lfInst instanceof PredictedInstance ? lfInst.score : undefined;
           const isPredicted = lfInst instanceof PredictedInstance;
           const isDragActive = interactionMode === "dragging" && selectedNodes.size > 1;
-          // #341: color this line to match the same convention the canvas
-          // node/label itself uses — yellow (predicted), red (unconfirmed),
-          // green (confirmed) — so the tooltip text reads as a direct
-          // translation of what's on screen, not just a separate caption.
+          const pointState = getPointState(point);
+          const nextCycleState = nextCyclePointState(pointState);
+          const cycleShortcut = formatShortcut(currentShortcut("toggle node visibility")) || "V";
+          const unlabeledShortcut = formatShortcut(currentShortcut("mark node unlabeled")) || "U";
+          const absentShortcut = formatShortcut(currentShortcut("mark node absent")) || "Shift+U";
+          // #341: color this line to match the canvas conventions — yellow
+          // (predicted), green (visible confirmed), red (visible unconfirmed),
+          // amber (occluded), muted gray (unlabeled).
           const statusColor = isPredicted
             ? UNCOLORED_PREDICTED_NODE_COLOR
-            : point.complete
-              ? COMPLETE_COLOR
-              : INCOMPLETE_COLOR;
+            : pointState === "unlabeled"
+              ? UNLABELED_NODE_COLOR
+              : pointState === "occluded"
+                ? OCCLUDED_STATUS_COLOR
+                : point.complete
+                  ? COMPLETE_COLOR
+                  : INCOMPLETE_COLOR;
           return (
             <div
+              ref={tooltipRef}
+              data-testid="node-hover-tooltip"
+              data-placement={tipPos.placement}
               className="absolute pointer-events-none bg-black/80 text-white text-xs rounded shadow-lg px-2 py-1.5 z-20 leading-relaxed"
-              style={{ left: tipX, top: tipY }}
+              style={{ left: tipPos.left, top: tipPos.top }}
             >
               <div className="font-medium">{nodeName}</div>
               <div style={{ color: rgbToCSS(statusColor) }}>
-                <strong>{isPredicted ? "predicted" : "user"}</strong> · {point.visible ? "visible" : "not visible"}
+                <strong>{isPredicted ? "predicted" : "user"}</strong> · {pointState}
+                {!isPredicted && ` (${POINT_STATE_DESCRIPTIONS[pointState]})`}
                 {/* #341: translate the red/green node-color convention inline,
                     here rather than a one-shot toast, so it's discoverable
-                    every time — not just once, and not just if the toast
-                    happened to be caught. Doesn't apply to predicted points,
-                    which are always yellow regardless of `complete`. */}
-                {!isPredicted && ` · ${point.complete ? "confirmed" : "unconfirmed"}`}
+                    every time. Applies to visible/occluded user points. */}
+                {!isPredicted &&
+                  pointState !== "unlabeled" &&
+                  pointState !== "absent" &&
+                  ` · ${point.complete ? "confirmed" : "unconfirmed"}`}
               </div>
-              <div className="text-white/70">
-                x: {point.xy[0].toFixed(1)}, y: {point.xy[1].toFixed(1)}
-              </div>
-              {/* #341: same reasoning as above — teach the right-click-to-toggle
-                  mechanic wherever it's actually relevant (any hidden node on a
-                  user instance, not just ones auto-hidden by converting a
-                  prediction with missing detections). */}
-              {!isPredicted && !point.visible && (
+              {hasPointCoords(point) && (
+                <div className="text-white/70">
+                  x: {point.xy[0].toFixed(1)}, y: {point.xy[1].toFixed(1)}
+                </div>
+              )}
+              {!isPredicted && (
                 <div className="text-white/40 text-[10px] mt-0.5">
-                  right-click to toggle visible
+                  {cycleShortcut} / R-click: {nextCycleState}
+                  {" · "}
+                  {unlabeledShortcut}: {pointState === "unlabeled" ? "visible" : "unlabeled"}
+                  {" · "}
+                  {absentShortcut}: absent
                 </div>
               )}
               {nodeScore !== undefined && (
@@ -4054,13 +4437,24 @@ export function VideoPlayer() {
           if (!lfInst) return null;
           const containerRect = containerRef.current?.getBoundingClientRect();
           if (!containerRect) return null;
-          const tipX = hoveredInstanceIdx.clientX - containerRect.left + 16;
-          const tipY = hoveredInstanceIdx.clientY - containerRect.top - 8;
+          const isInsetVisible = showInset && !!frameBitmapRef.current && isShiftHeld && !!cursorScene.current;
+          const tipPos = computeTooltipPlacement({
+            anchor: {
+              x: hoveredInstanceIdx.clientX - containerRect.left,
+              y: hoveredInstanceIdx.clientY - containerRect.top,
+            },
+            tooltip: { width: 140, height: 28 },
+            container: { width: containerRect.width, height: containerRect.height },
+            insetRect: isInsetVisible
+              ? getInsetRect(containerRect.width, INSET_SIZE, INSET_MARGIN)
+              : null,
+            dockToInset: false,
+          });
           const isPredicted = lfInst instanceof PredictedInstance;
           return (
             <div
               className="absolute pointer-events-none bg-black/70 text-white/90 text-[11px] rounded shadow px-1.5 py-1 z-20"
-              style={{ left: tipX, top: tipY }}
+              style={{ left: tipPos.left, top: tipPos.top }}
             >
               {isPredicted ? "Predicted Instance" : "User Instance"}
               {/* Several skeletons in the project: say which one this is
@@ -4216,19 +4610,25 @@ export function VideoPlayer() {
         )}
 
         {/* Node placement indicator */}
-        {isPlacingNodes && selectedInstance && placementNodeIdx !== null && (
-          <Badge
-            variant="default"
-            className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-none rounded-md"
-          >
-            Place: {
-              selectedInstance.skeleton.nodes[placementNodeIdx]?.name ?? `node ${placementNodeIdx}`
-            }
-            {" "}[{placementNodeIdx + 1}/{selectedInstance.points.length}]
-            {" "}({selectedInstance.points.filter((p) => !isNaN(p.xy[0])).length} placed)
-            {` · ${formatShortcut("Tab")}/${formatShortcut("Shift+Tab")} to cycle · Esc to exit`}
-          </Badge>
-        )}
+        {isPlacingNodes && selectedInstance && placementNodeIdx !== null && (() => {
+          const targetPt = selectedInstance.points[placementNodeIdx];
+          const targetState = targetPt ? getPointState(targetPt) : "absent";
+          const unlabeledKey = formatShortcut(currentShortcut("mark node unlabeled")) || "U";
+          const absentKey = formatShortcut(currentShortcut("mark node absent")) || "Shift+U";
+          return (
+            <Badge
+              variant="default"
+              className="absolute top-2 left-1/2 -translate-x-1/2 pointer-events-none rounded-md"
+            >
+              Place: {
+                selectedInstance.skeleton.nodes[placementNodeIdx]?.name ?? `node ${placementNodeIdx}`
+              }
+              {" "}[{placementNodeIdx + 1}/{selectedInstance.points.length}]
+              {" "}({targetState} · {selectedInstance.points.filter((p) => !isNaN(p.xy[0])).length} placed)
+              {` · ${formatShortcut("Tab")}/${formatShortcut("Shift+Tab")} cycle · ${unlabeledKey} unlabeled · ${absentKey} absent · Esc exit`}
+            </Badge>
+          );
+        })()}
 
         {/* Selection count indicator */}
         {selectedNodes.size > 0 && !isPlacingNodes && (
@@ -4398,6 +4798,8 @@ export function VideoPlayer() {
         <ModelOverlayLegend disagreementCount={modelOverlay.disagreements.length} />
         {/* Accept bar for a model pose picked on the canvas (self-guards). */}
         <ModelPoseAcceptBar />
+        {/* Compare Models: Review disagreements window (self-guards to open). */}
+        <CompareReviewWindow />
         {/* Visual skeleton builder control bar (self-guards to build mode). */}
         <SkeletonBuildBar />
         {/* Anchor-part picker prompt (self-guards to pick mode). */}
@@ -4427,6 +4829,20 @@ export function VideoPlayer() {
             commandContext.execute(ToggleNodeVisibility, {
               nodes: [...selectedNodes].map(parseNodeKey),
             });
+          }}
+          onSetSelectedNodesState={(state) => {
+            const store = useAppStore.getState();
+            if (!store.labeledFrame) return;
+            commandContext.execute(SetPointState, {
+              nodes: [...selectedNodes].map(parseNodeKey),
+              state,
+            });
+            if (
+              state === "absent" &&
+              !isViewOnlyLabels(store.labels)
+            ) {
+              setSelectedNodes(new Set());
+            }
           }}
           onClose={() => setContextMenu(null)}
         />

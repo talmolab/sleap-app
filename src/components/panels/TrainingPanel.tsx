@@ -9,15 +9,21 @@
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, BBOX_REMOTE_UNSUPPORTED } from "@/stores/trainingStore";
+import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, BBOX_REMOTE_UNSUPPORTED, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
+import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
+import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { TrainingConfigDialog } from "@/components/dialogs/TrainingConfigDialog";
 import { arborescenceMessage, arborescenceProblems, hasTrackedUserInstances, ID_NO_TRACKS_MESSAGE } from "@/lib/trainingChecks";
 import { RemoteDataSummary } from "@/components/connect/RemoteDataSummary";
+import { RelayFallbackCard } from "@/components/connect/RelayFallbackCard";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { RemoteOutputFolder } from "@/components/connect/RemoteOutputFolder";
 import { HiddenVideosDialog } from "@/components/connect/HiddenVideosDialog";
 import { RemoteRunCard } from "@/components/connect/RemoteRunCard";
@@ -27,6 +33,7 @@ import { ErrorOutput } from "@/components/monitors/ErrorOutput";
 import { DryRunResult } from "@/components/panels/DryRunResult";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { useAppStore } from "@/stores/appStore";
+import { useEnvironmentStore } from "@/stores/environmentStore";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
 import { computeInstanceSizeStats, hasUserLabeledInstances, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, estimateHeadGpuMemory, estimateHeadCacheMemory, formatBytes, formatParamCount, type GpuMemoryLevel } from "@/lib/modelStats";
@@ -114,12 +121,8 @@ interface PipelineRecommendation {
 const BOTTOM_UP_TYPES: ModelType[] = ["bottom_up", "bottom_up_id"];
 
 async function openExternal(url: string) {
-  if (isTauri) {
-    const { open } = await import("@tauri-apps/plugin-shell");
-    await open(url);
-  } else {
-    window.open(url, "_blank");
-  }
+  const { openExternal: openValidated } = await import("@/lib/openExternal");
+  await openValidated(url);
 }
 
 function isSkeletonConnected(
@@ -349,6 +352,8 @@ function ConfigSlot({
 
   const headType = slotToHeadType(modelType, slot);
   const baselineProfiles = getBaselineProfilesForHead(headType);
+  const sleapNnExtras = useEnvironmentStore((s) => s.extras);
+  const backbonesMissing = sleapNnExtras !== null && !sleapNnExtras.backbones;
   const forThisHead = discoveredModels.filter((m) => headTypeMatches(headType, m));
 
   // Which dropdown item the current configFile actually corresponds to — a
@@ -377,9 +382,10 @@ function ConfigSlot({
     try {
       const { join } = await import("@tauri-apps/api/path");
       const { readTextFile } = await import("@tauri-apps/plugin-fs");
-      const yamlText = await readTextFile(await join(run.path, "training_config.yaml"));
+      const { readTrainedRunConfig } = await import("@/lib/trainedConfigAutoload");
+      const { yamlText, filename } = await readTrainedRunConfig(run.path, { join, readTextFile });
       const checkpointPath = run.checkpointFile ? await join(run.path, run.checkpointFile) : null;
-      const parsed = parseYamlConfig(yamlText, "training_config.yaml", slot, checkpointPath);
+      const parsed = parseYamlConfig(yamlText, filename, slot, checkpointPath);
       if (parsed) addConfigFile(parsed);
     } catch {
       // Unreadable/missing despite discovery — leave the current config as-is.
@@ -428,14 +434,22 @@ function ConfigSlot({
             <SelectValue placeholder="Select training config file..." />
           </SelectTrigger>
           <SelectContent>
-            {baselineProfiles.map((p) => (
-              <SelectItem key={p.filename} value={p.filename}>
-                {p.label}
-              </SelectItem>
-            ))}
+            {baselineProfiles.map((p) => {
+              const needsBackbones = Boolean(p.requiresBackbones) && backbonesMissing;
+              return (
+                <SelectItem
+                  key={p.filename}
+                  value={p.filename}
+                  disabled={needsBackbones && configFile?.filename !== p.filename}
+                >
+                  {p.label}
+                  {needsBackbones ? " (install Pretrained backbones extra)" : ""}
+                </SelectItem>
+              );
+            })}
             {forThisHead.map((run) => (
               <SelectItem key={run.path} value={run.path}>
-                [Trained] {run.runName ?? run.path} (training_config.yaml)
+                [Trained] {run.runName ?? run.path}
               </SelectItem>
             ))}
             {configFile && !matchingRun && !baselineProfiles.some((p) => p.filename === configFile.filename) && (
@@ -637,6 +651,15 @@ function AnchorPartField({
   );
 }
 
+/** Shown above a reused stage's (locked) settings in the panel. */
+function ReusedStageNote() {
+  return (
+    <p className="text-[10px] text-sky-400 mb-1" data-testid="reused-stage-note">
+      This stage uses a trained model and won't be trained — its settings don't apply.
+    </p>
+  );
+}
+
 function HyperparamsFields({
   slot,
   hp,
@@ -702,7 +725,9 @@ function HyperparamsFields({
         <div className="space-y-1">
           <span className="text-[10px] text-muted-foreground flex items-center gap-1">
             Scale Augmentation
-            <HelpTooltip text="Enable random scaling augmentation. Scaling is applied independently with 100% probability when enabled." />
+            <HelpTooltip
+              text={`Randomly scales training images between ${hp.scaleMin}× and ${hp.scaleMax}× (100% probability when enabled). Customize the min/max range in Full Configuration…`}
+            />
           </span>
           <label className="flex items-center gap-1.5 h-7 cursor-pointer">
             <input
@@ -712,7 +737,9 @@ function HyperparamsFields({
               disabled={disabled}
               className="accent-primary"
             />
-            <span className="text-[10px] text-muted-foreground">{hp.scaleEnabled ? "On" : "Off"}</span>
+            <span className="text-[10px] text-muted-foreground">
+              {hp.scaleEnabled ? `On (${hp.scaleMin}–${hp.scaleMax}×)` : "Off"}
+            </span>
           </label>
         </div>
       </div>
@@ -748,7 +775,13 @@ function TrainingPanelContent() {
   const currentModelIndex = useTrainingStore((s) => s.currentModelIndex);
   const wandbUrl = useTrainingStore((s) => s.wandbUrl);
   const modelOutputDirs = useTrainingStore((s) => s.modelOutputDirs);
+  const pipelineModelDirs = useTrainingStore((s) => s.pipelineModelDirs);
+  const pipelineExportDir = useTrainingStore((s) => s.pipelineExportDir);
   const postTrainingInference = useTrainingStore((s) => s.postTrainingInference);
+  const remoteDownload = useTrainingStore((s) => s.remoteDownload);
+  const relayBlockedUpload = useTrainingStore((s) => s.relayBlockedUpload);
+  const clearRelayBlockedUpload = useTrainingStore((s) => s.clearRelayBlockedUpload);
+  const setUploadToShareDialogOpen = useSleapShareStore((s) => s.setUploadToShareDialogOpen);
   // Training is over once post-training inference runs: Stop Early has
   // nothing to stop (it would just end the inference job), so only Cancel.
   const inferenceRunning = postTrainingInference?.status === "running";
@@ -796,6 +829,11 @@ function TrainingPanelContent() {
   const tutorialActive = useAppStore((s) => s.tutorialActive);
   const tutorialSteps = useAppStore((s) => s.tutorialSteps);
   const tutorialStepIndex = useAppStore((s) => s.tutorialStepIndex);
+  const managedWorkerStatus = useManagedWorkerStore((s) => s.status);
+  const workerGpuBusy =
+    isTauri &&
+    isManagedWorkerActive(managedWorkerStatus) &&
+    (managedWorkerStatus?.running_jobs ?? 0) > 0;
 
   // Auto-load a config when a slot has none: prefer the EXACT config from that
   // head's most recently trained run under `{projectDir}/models/` (same
@@ -824,7 +862,8 @@ function TrainingPanelContent() {
       for (const cf of config.configs) {
         // Also drop a config whose slot now wants a different kind of head:
         // Top-Down's fixed-crop centered-instance config doesn't carry over to
-        // Top-Down (Box Crops), which loads its box-crop preset instead.
+        // Top-Down (Box Crops) or Top-Down + ID, which load their box-crop or
+        // multi-class top-down preset instead.
         if (
           !newSlots.includes(cf.slot) ||
           slotToHeadType(prevModelType.current, cf.slot) !== slotToHeadType(config.modelType, cf.slot)
@@ -975,6 +1014,8 @@ function TrainingPanelContent() {
   const [sampleCount, setSampleCount] = useState(20);
   const [skipUserLabeled, setSkipUserLabeled] = useState(false);
   const [existingPredictions, setExistingPredictions] = useState<"clear_all" | "replace" | "keep">("replace");
+  // Max instances / overlap filtering for the inference after training (set in the Full Configuration window).
+  const [postInference, setPostInference] = useState<PostTrainingInferenceSettings>(DEFAULT_POST_TRAINING_INFERENCE);
   // Client-side only — no sleap-nn schema field for this (see trainingStore.ts).
   const [autoOpenWandb, setAutoOpenWandb] = useState(false);
   // Client-side only — post-training model export ("none" = don't export) + whether to
@@ -982,13 +1023,14 @@ function TrainingPanelContent() {
   const [exportFormat, setExportFormat] = useState<"none" | "onnx" | "tensorrt">("none");
   const [useExportedForInference, setUseExportedForInference] = useState(false);
   // Auto-open the W&B run page once its URL becomes available, if requested.
+  const safeWandbUrl = sanitizeWandbUrl(wandbUrl);
   const openedWandbUrlRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!wandbUrl || !autoOpenWandb) return;
-    if (openedWandbUrlRef.current === wandbUrl) return;
-    openedWandbUrlRef.current = wandbUrl;
-    void openExternal(wandbUrl);
-  }, [wandbUrl, autoOpenWandb]);
+    if (!safeWandbUrl || !autoOpenWandb) return;
+    if (openedWandbUrlRef.current === safeWandbUrl) return;
+    openedWandbUrlRef.current = safeWandbUrl;
+    void openExternal(safeWandbUrl);
+  }, [safeWandbUrl, autoOpenWandb]);
   const [fileBrowserOpen, setFileBrowserOpen] = useState(false);
   const [fileBrowserCallback, setFileBrowserCallback] = useState<
     ((path: string) => void) | null
@@ -1086,7 +1128,8 @@ function TrainingPanelContent() {
   // collapsible section right above the Start Training button.
   const memoryEstimates = useMemo(
     () =>
-      config.configs.map((cf) => ({
+      // A stage reusing a trained model doesn't train, so it uses no training memory.
+      config.configs.filter((cf) => !cf.reuse).map((cf) => ({
         slot: cf.slot,
         gpu: estimateHeadGpuMemory(labels, cf.slot, cf.hyperparams),
         cache: estimateHeadCacheMemory(labels, cf.hyperparams),
@@ -1148,8 +1191,22 @@ function TrainingPanelContent() {
         includeBoxes: config.modelType === "bbox",
         version: editSeq,
       }) ?? 0) > 0;
-  const remoteUnsupported = remoteEnabled && isBboxModelType(config.modelType);
+  const selectedWorkerInfo = useConnectStore((s) =>
+    s.selectedWorkerId ? s.workerInfo[s.selectedWorkerId] : undefined,
+  );
+  const remoteVersionProblem = remoteEnabled
+    ? remoteTrainingVersionProblem({
+        modelType: config.modelType,
+        configs: config.configs,
+        workerInfo: selectedWorkerInfo,
+        labelsSource,
+        isSlp3Labels: (labels?.sourceFormat?.formatId ?? 0) >= 3,
+        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+      })
+    : null;
+  const remoteUnsupported = !!remoteVersionProblem;
   const hasValidLossWeights = config.configs.every((cf) =>
+    !!cf.reuse ||
     cf.hyperparams.confmapsLossWeight > 0 &&
     cf.hyperparams.pafsLossWeight > 0 &&
     cf.hyperparams.classLossWeight > 0
@@ -1159,12 +1216,24 @@ function TrainingPanelContent() {
   // model_config.pretrained_*_weights vs trainer_config.resume_ckpt_path in
   // sleap-nn's lightning_modules.py / trainer_config.py.
   const hasValidCheckpointSelection = config.configs.every((cf) => {
+    // A stage reusing a trained model isn't trained: no checkpoint needed.
+    if (cf.reuse) return true;
     const mode = cf.hyperparams.trainingMode;
     if (mode === "reuse_config") return true;
     if (!cf.checkpointPath?.trim()) return false;
     if (mode === "resume") return cf.checkpointPath.toLowerCase().endsWith(".ckpt");
     return true;
   });
+  // "Use a trained model" checked with no model picked (or, on a worker,
+  // every stage reused): see reuseStartProblem.
+  const reuseProblem = reuseStartProblem(
+    requiredSlots,
+    config.configs,
+    (slot) => getSlotLabel(slot, config.modelType).replace(" Config", ""),
+    { remote: remoteEnabled, inferenceTarget },
+  );
+  // A reused model fixes the anchor part / box settings of the stage that trains.
+  const reusePin = reusePinNote(config.modelType, config.configs, (slot) => getSlotLabel(slot, config.modelType).replace(" Config", ""));
   const isModelTypeIncompatible = skeletonCompat.disabledTypes.has(config.modelType);
   // "window" + still-unknown visibility blocks Start: classifyVisibility(null
   // ?? []) would otherwise read as case "all" (same as "nothing hidden"),
@@ -1189,6 +1258,7 @@ function TrainingPanelContent() {
     hasLabeledFrames &&
     hasValidLossWeights &&
     hasValidCheckpointSelection &&
+    !reuseProblem &&
     !isModelTypeIncompatible &&
     !remoteUnsupported &&
     !visibilityPending &&
@@ -1225,7 +1295,7 @@ function TrainingPanelContent() {
     configKey: "trainingLabelsPath" | "validationLabelsPath",
   ) => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         title: "Select Labels File",
         filters: [{ name: "SLP Files", extensions: ["slp"] }],
@@ -1255,6 +1325,7 @@ function TrainingPanelContent() {
       sampleCount,
       skipUserLabeled,
       existingPredictions,
+      postInference,
     });
   };
 
@@ -1271,6 +1342,7 @@ function TrainingPanelContent() {
           sampleCount,
           skipUserLabeled,
           existingPredictions,
+          postInference,
         });
         return;
       }
@@ -1289,6 +1361,7 @@ function TrainingPanelContent() {
       sampleCount,
       skipUserLabeled,
       existingPredictions,
+      postInference,
       exportFormat,
       useExportedForInference,
     });
@@ -1383,7 +1456,7 @@ function TrainingPanelContent() {
             return (
               <div key={slot} className="space-y-1">
                 <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                  {getSlotLabel(slot)}
+                  {getSlotLabel(slot, config.modelType)}
                   <HelpTooltip text="Config file for this model in the pipeline. Auto-discovered training_config.yaml files from prior runs are picked up automatically; you can also browse to a specific config or a directory of already-trained model checkpoints to reuse." />
                 </span>
                 <ConfigSlot
@@ -1395,6 +1468,13 @@ function TrainingPanelContent() {
                   onRemove={removeConfigFile}
                   disabled={isRunning}
                 />
+                {configFile?.reuse && (
+                  <p className="text-[10px] text-sky-400 break-all" data-testid={`training-reuse-${slot}`}>
+                    {configFile.reuse.model
+                      ? `Not retrained — uses ${configFile.reuse.model.runName || configFile.reuse.model.path}`
+                      : "Not retrained — pick a trained model in Full Configuration"}
+                  </p>
+                )}
               </div>
             );
           })}
@@ -1412,56 +1492,107 @@ function TrainingPanelContent() {
         <Section title="Data" defaultOpen={true}>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-              Training Labels
-              <HelpTooltip text="The .slp file whose labeled frames are used to train the model. Defaults to the currently open project." />
+              {remoteEnabled ? "Training Data" : "Training Labels"}
+              <HelpTooltip
+                text={
+                  remoteEnabled
+                    ? "Choose whether to send your currently open project to the worker or train directly on copies already stored on the worker."
+                    : "The .slp file whose labeled frames are used to train the model. Defaults to the currently open project."
+                }
+              />
             </span>
             {remoteEnabled ? (
               <div className="space-y-1.5">
-                <RadioGroup
-                  value={labelsSource}
-                  onValueChange={(v) => setLabelsSource(v as "window" | "worker-file")}
-                  className="gap-1"
-                >
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <RadioGroupItem value="window" id="labels-source-window" disabled={isRunning} />
-                    This window ({projectPath ? projectTag(projectPath).name : (filename ?? "untitled.slp")})
-                  </label>
-                  <label className="flex items-center gap-1.5 text-xs cursor-pointer">
-                    <RadioGroupItem value="worker-file" id="labels-source-worker-file" disabled={isRunning} />
-                    A file on {pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "worker"}
-                  </label>
-                </RadioGroup>
-                {labelsSource === "worker-file" && (
-                  <div className="flex gap-1 pl-5">
-                    <Input
-                      value={remoteLabelsPath}
-                      readOnly
-                      className="h-7 text-xs font-mono flex-1"
-                      placeholder="No file selected"
-                    />
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="px-2"
-                      disabled={isRunning}
-                      onClick={() => {
-                        setFileBrowserCallback(
-                          () => (path: string) => setRemoteLabelsPath(path),
-                        );
-                        setFileBrowserOpen(true);
-                      }}
-                    >
-                      <Folder className="h-3.5 w-3.5" />
-                    </Button>
-                  </div>
-                )}
-                {labelsSource === "window" && (
-                  <RemoteDataSummary
-                    workerId={selectedWorkerId}
-                    labels={labels}
-                    onResult={setVisibility}
-                  />
-                )}
+                {(() => {
+                  const activeWorkerLabel =
+                    pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "worker";
+                  const openProjectLabel = projectPath
+                    ? projectTag(projectPath).name
+                    : (filename ?? "untitled.slp");
+                  return (
+                    <>
+                      <RadioGroup
+                        value={labelsSource}
+                        onValueChange={(v) => setLabelsSource(v as "window" | "worker-file")}
+                        className="gap-1"
+                      >
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <RadioGroupItem value="window" id="labels-source-window" disabled={isRunning} />
+                          <span className="min-w-0 truncate" title={`Send open project (${openProjectLabel})`}>
+                            Send open project ({openProjectLabel})
+                          </span>
+                        </label>
+                        <label className="flex items-center gap-1.5 text-xs cursor-pointer">
+                          <RadioGroupItem value="worker-file" id="labels-source-worker-file" disabled={isRunning} />
+                          Use copies on {activeWorkerLabel}
+                        </label>
+                      </RadioGroup>
+                      {labelsSource === "worker-file" && (
+                        <div className="space-y-1 pl-5">
+                          <div className="flex gap-1">
+                            <Input
+                              value={remoteLabelsPath}
+                              readOnly
+                              className="h-7 text-xs font-mono flex-1"
+                              placeholder={`Select .slp on ${activeWorkerLabel}`}
+                            />
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              className="px-2"
+                              disabled={isRunning}
+                              onClick={() => {
+                                setFileBrowserCallback(
+                                  () => (path: string) => setRemoteLabelsPath(path),
+                                );
+                                setFileBrowserOpen(true);
+                              }}
+                            >
+                              <Folder className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            Reads the .slp and its videos directly from {activeWorkerLabel} (no upload).
+                          </p>
+                        </div>
+                      )}
+                      {labelsSource === "window" && (
+                        <RemoteDataSummary
+                          workerId={selectedWorkerId}
+                          labels={labels}
+                          inferenceTarget={inferenceTarget}
+                          onResult={setVisibility}
+                          onUseWorkerFiles={() => setLabelsSource("worker-file")}
+                        />
+                      )}
+                      {relayBlockedUpload && (
+                        <RelayFallbackCard
+                          direction="upload"
+                          workerLabel={relayBlockedUpload.workerLabel}
+                          decision={relayBlockedUpload.decision}
+                          onUploadToShare={() => {
+                            clearRelayBlockedUpload();
+                            setUploadToShareDialogOpen(true);
+                          }}
+                          onUseWorkerFiles={() => {
+                            clearRelayBlockedUpload();
+                            setLabelsSource("worker-file");
+                          }}
+                          onTransferAnyway={
+                            relayBlockedUpload.decision.kind === "warn-overridable"
+                              ? () => {
+                                  const retryOpts = relayBlockedUpload.retryOpts;
+                                  clearRelayBlockedUpload();
+                                  void startTraining({ ...retryOpts, allowRelayedOverride: true });
+                                }
+                              : undefined
+                          }
+                          onCancel={() => clearRelayBlockedUpload()}
+                        />
+                      )}
+                    </>
+                  );
+                })()}
                 <RemoteOutputFolder
                   workerId={selectedWorkerId}
                   labelsSource={labelsSource}
@@ -1600,8 +1731,9 @@ function TrainingPanelContent() {
                     <AnchorPartField
                       hp={ciConfig.hyperparams}
                       onUpdate={(updates) => updateConfigHyperparams("centered_instance", updates)}
-                      disabled={isRunning}
+                      disabled={isRunning || !!reusePin}
                     />
+                    {reusePin && <p className="text-[10px] text-muted-foreground">{reusePin}</p>}
                     <Separator className="my-2" />
                   </>
                 );
@@ -1613,33 +1745,38 @@ function TrainingPanelContent() {
                     configs={config.configs}
                     onUpdateSlot={updateConfigHyperparams}
                     disabled={isRunning}
+                    boxSettingsLockedBy={reusePin}
                   />
                   <Separator className="my-2" />
                 </>
               )}
               {config.configs.length === 1 ? (
-                <HyperparamsFields
-                  slot={config.configs[0].slot}
-                  hp={config.configs[0].hyperparams}
-                  onUpdate={updateConfigHyperparams}
-                  disabled={isRunning}
-                />
+                <>
+                  {config.configs[0].reuse && <ReusedStageNote />}
+                  <HyperparamsFields
+                    slot={config.configs[0].slot}
+                    hp={config.configs[0].hyperparams}
+                    onUpdate={updateConfigHyperparams}
+                    disabled={isRunning || !!config.configs[0].reuse}
+                  />
+                </>
               ) : (
                 <Tabs defaultValue={config.configs[0]?.slot}>
                   <TabsList className="w-full h-7">
                     {config.configs.map((cf) => (
                       <TabsTrigger key={cf.slot} value={cf.slot} className="flex-1 text-[10px] h-6">
-                        {getSlotLabel(cf.slot).replace(" Config", "")}
+                        {getSlotLabel(cf.slot, config.modelType).replace(" Config", "")}
                       </TabsTrigger>
                     ))}
                   </TabsList>
                   {config.configs.map((cf) => (
                     <TabsContent key={cf.slot} value={cf.slot} className="mt-2">
+                      {cf.reuse && <ReusedStageNote />}
                       <HyperparamsFields
                         slot={cf.slot}
                         hp={cf.hyperparams}
                         onUpdate={updateConfigHyperparams}
-                        disabled={isRunning}
+                        disabled={isRunning || !!cf.reuse}
                       />
                     </TabsContent>
                   ))}
@@ -1666,12 +1803,16 @@ function TrainingPanelContent() {
 
         <Separator />
 
-        {/* ── W&B link (shown as soon as available) ─────────────── */}
-        {wandbUrl && (
+        {/* ── W&B link (shown as soon as available, strictly https://*.wandb.ai) ── */}
+        {safeWandbUrl && (
           <a
-            href={wandbUrl}
+            href={safeWandbUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault();
+              void openExternal(safeWandbUrl);
+            }}
             className="flex items-center gap-1.5 text-[11px] text-blue-400 hover:underline bg-blue-500/8 border border-blue-500/20 rounded-md px-2 py-1.5"
           >
             <ExternalLink className="h-3 w-3" />
@@ -1697,7 +1838,7 @@ function TrainingPanelContent() {
               {memoryEstimates.map(({ slot, gpu, cache }) => (
                 <div key={slot} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-medium shrink-0">{getSlotLabel(slot).replace(" Config", "")}</span>
+                    <span className="font-medium shrink-0">{getSlotLabel(slot, config.modelType).replace(" Config", "")}</span>
                     {gpu ? (
                       <span className={`text-right ${GPU_MEMORY_LEVEL_COLOR[gpu.level]}`}>
                         ~{formatBytes(gpu.totalBytes)} — {gpu.message}
@@ -1737,11 +1878,40 @@ function TrainingPanelContent() {
         )}
         {status === "idle" && (
           <>
+            {!remoteEnabled && workerGpuBusy && managedWorkerStatus && (
+              <div
+                data-testid="training-gpu-contention-warning"
+                className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-200"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1 min-w-0">
+                  <p>
+                    This computer&apos;s GPU is currently running{" "}
+                    <strong>
+                      {managedWorkerStatus.running_jobs} remote job
+                      {managedWorkerStatus.running_jobs === 1 ? "" : "s"}
+                    </strong>{" "}
+                    for SLEAP Connect, so local training can&apos;t start until{" "}
+                    {managedWorkerStatus.running_jobs === 1 ? "it finishes" : "they finish"} (both
+                    would compete for the GPU). Train on a worker instead, or stop sharing.
+                  </p>
+                  <button
+                    type="button"
+                    className="underline text-amber-300 hover:text-amber-100"
+                    onClick={() =>
+                      useAppStore.getState().setConnectWindowOpen(true, "this-computer")
+                    }
+                  >
+                    Manage sharing…
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex gap-2">
               <Button
                 className="flex-1 h-8 text-xs"
                 onClick={handleStart}
-                disabled={!canStart || dryRunning}
+                disabled={!canStart || dryRunning || (!remoteEnabled && workerGpuBusy)}
                 data-tutorial="start-training-button"
               >
                 <Upload className="h-3.5 w-3.5 mr-1.5" />
@@ -1767,8 +1937,8 @@ function TrainingPanelContent() {
               <p className="text-[10px] text-muted-foreground text-center mt-1">
                 {pipelineProblem
                   ? "Fix the problem under Model Type to start"
-                  : remoteUnsupported
-                  ? BBOX_REMOTE_UNSUPPORTED
+                  : remoteVersionProblem
+                  ? remoteVersionProblem
                   : !hasAllConfigs
                   ? "Upload config file(s) to begin"
                   : !hasData
@@ -1777,6 +1947,8 @@ function TrainingPanelContent() {
                       ? "Label at least one frame before training"
                       : !hasValidCheckpointSelection
                         ? "Select a checkpoint file for Resume/Fine-tune"
+                        : reuseProblem
+                        ? reuseProblem
                         : remoteEnabled && !selectedWorkerId
                           ? "Select a worker"
                           : visibilityPending
@@ -1883,11 +2055,16 @@ function TrainingPanelContent() {
             View Metrics
           </Button>
         )}
-        {status === "completed" && isTauri && modelOutputDirs.length > 0 && (
+        {status === "completed" && isTauri && (pipelineModelDirs.length > 0 || modelOutputDirs.length > 0) && (
           <Button
             variant="outline"
             className="w-full h-8 text-xs"
-            onClick={() => openExport(modelOutputDirs)}
+            // The whole pipeline (reused models included), into this project's models/exported.
+            onClick={() =>
+              pipelineModelDirs.length > 0
+                ? openExport(pipelineModelDirs, pipelineExportDir ? { outputDir: pipelineExportDir } : undefined)
+                : openExport(modelOutputDirs)
+            }
             title="Export the trained model to ONNX/TensorRT for faster inference"
           >
             Export Model…
@@ -1899,6 +2076,17 @@ function TrainingPanelContent() {
           </Button>
         )}
 
+        {/* A run refused before any model started (a reuse check, an unsupported
+            remote pipeline...) has no progress block below to carry its error. */}
+        {status === "error" && error && models.length === 0 && (
+          <div
+            role="alert"
+            data-testid="training-start-error"
+            className="rounded-md bg-destructive/15 border border-destructive/30 px-2 py-1.5 text-[10px] text-destructive"
+          >
+            {error}
+          </div>
+        )}
         {(status === "error" || status === "stopped") && (
           <div className="flex gap-2">
             <Button
@@ -1926,7 +2114,7 @@ function TrainingPanelContent() {
       </div>
 
       {/* ── Progress ──────────────────────────────────────────────── */}
-      {_isRemote && status === "running" && !watching ? (
+      {_isRemote && status === "running" && (
         <>
           <Separator />
           <div className="px-3 py-2">
@@ -1937,62 +2125,55 @@ function TrainingPanelContent() {
               startedAt={startedAt}
               models={models}
               currentModelIndex={currentModelIndex}
+              remoteDownload={remoteDownload}
               postTrainingInference={postTrainingInference}
-              onWatchLive={() => {
-                setWatching(true);
-                setViewerIndex(currentModelIndex);
-              }}
+              expanded={watching}
+              onToggleExpanded={() => setWatching((prev) => !prev)}
+              onOpenLossChart={() => setViewerIndex(currentModelIndex)}
               onOpenConnect={() => useAppStore.getState().setConnectWindowOpen(true)}
             />
           </div>
         </>
-      ) : (
-      (isRunning || isDone) && models.length > 0 && (
-        <>
-          <Separator />
-          <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
-            {/* Status header */}
-            <div className="flex items-center gap-2">
-              {isRunning && (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
-                  <span className="text-xs font-medium">Training...</span>
-                </>
+      )}
+      {((!_isRemote && (isRunning || isDone)) || (_isRemote && (watching || isDone))) &&
+        models.length > 0 && (
+          <>
+            {!(_isRemote && status === "running") && <Separator />}
+            <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
+              {/* Status header (for local runs or completed/stopped/errored remote runs) */}
+              {!(_isRemote && isRunning) && (
+                <div className="flex items-center gap-2">
+                  {isRunning && (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                      <span className="text-xs font-medium">Training...</span>
+                    </>
+                  )}
+                  {status === "completed" && (
+                    <>
+                      <CheckCircle2 className="h-4 w-4 text-green-500" />
+                      <span className="text-xs font-medium">Complete</span>
+                    </>
+                  )}
+                  {status === "error" && (
+                    <>
+                      <XCircle className="h-4 w-4 text-destructive" />
+                      <span className="text-xs font-medium">Failed</span>
+                    </>
+                  )}
+                  {status === "stopped" && (
+                    <>
+                      <AlertCircle className="h-4 w-4 text-yellow-500" />
+                      <span className="text-xs font-medium">Stopped</span>
+                    </>
+                  )}
+                  {startedAt && (
+                    <span className="text-[10px] text-muted-foreground ml-auto">
+                      {formatDuration(isDone ? elapsed : Date.now() - startedAt)}
+                    </span>
+                  )}
+                </div>
               )}
-              {status === "completed" && (
-                <>
-                  <CheckCircle2 className="h-4 w-4 text-green-500" />
-                  <span className="text-xs font-medium">Complete</span>
-                </>
-              )}
-              {status === "error" && (
-                <>
-                  <XCircle className="h-4 w-4 text-destructive" />
-                  <span className="text-xs font-medium">Failed</span>
-                </>
-              )}
-              {status === "stopped" && (
-                <>
-                  <AlertCircle className="h-4 w-4 text-yellow-500" />
-                  <span className="text-xs font-medium">Stopped</span>
-                </>
-              )}
-              {startedAt && (
-                <span className="text-[10px] text-muted-foreground ml-auto">
-                  {formatDuration(isDone ? elapsed : Date.now() - startedAt)}
-                </span>
-              )}
-              {_isRemote && isRunning && watching && (
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="h-5 px-1.5 text-[10px]"
-                  onClick={() => setWatching(false)}
-                >
-                  Hide
-                </Button>
-              )}
-            </div>
 
             {/* Completion banner */}
             {status === "completed" && (
@@ -2166,7 +2347,6 @@ function TrainingPanelContent() {
             )}
           </div>
         </>
-      )
       )}
 
       <LogTerminalDialog
@@ -2214,6 +2394,7 @@ function TrainingPanelContent() {
           labels={labels}
           visibility={visibility ?? []}
           inferenceTarget={inferenceTarget}
+          workerLabel={pairedWorkers.find((w) => w.nodeId === selectedWorkerId)?.label ?? "the worker"}
           onTrain={(opts) => void startRemoteWindowTraining(opts.embedFramesToPredict)}
         />
       )}
@@ -2238,6 +2419,8 @@ function TrainingPanelContent() {
         onSkipUserLabeledChange={setSkipUserLabeled}
         existingPredictions={existingPredictions}
         onExistingPredictionsChange={setExistingPredictions}
+        postInference={postInference}
+        onPostInferenceChange={setPostInference}
         autoOpenWandb={autoOpenWandb}
         onAutoOpenWandbChange={setAutoOpenWandb}
         exportFormat={exportFormat}
