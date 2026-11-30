@@ -122,6 +122,7 @@ fn main() {
                     "managed_worker_set_close_to_tray",
                     "managed_worker_gpu_hold_begin",
                     "managed_worker_gpu_hold_end",
+                    "managed_worker_take_tray_action",
                     "app_quit_clean",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),

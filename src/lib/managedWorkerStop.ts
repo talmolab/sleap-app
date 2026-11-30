@@ -17,10 +17,11 @@ import {
   isManagedWorkerActive,
   useManagedWorkerStore,
   type ManagedWorkerStatus,
+  type OtherWorkerGroup,
 } from "@/stores/managedWorkerStore";
 
 /** What the user is doing when the prompt appears (it changes the wording). */
-export type WorkerStopContext = "stop" | "restart" | "quit" | "update";
+export type WorkerStopContext = "stop" | "restart" | "quit" | "update" | "other";
 
 /** The user's answer: stop and leave the job running, stop and cancel it, or don't stop. */
 export type WorkerStopDecision = "let-finish" | "cancel-jobs" | "keep";
@@ -81,12 +82,24 @@ export async function planWorkerStop(
   status: ManagedWorkerStatus | null | undefined,
   context: WorkerStopContext,
   prompt: WorkerStopPrompt = showWorkerStopPrompt,
+  opts?: { statusUncertain?: boolean },
 ): Promise<StopPlan> {
+  // The status couldn't be read at all: we can't tell whether sharing is on or
+  // a job runs, so ask rather than proceed silently.
+  if (!status && opts?.statusUncertain) {
+    // No status to read `let_jobs_finish_supported` from: same rule as Rust
+    // (not offered on Windows).
+    const canLetFinish =
+      typeof navigator === "undefined" || !/Windows/i.test(navigator.userAgent ?? "");
+    const decision = await prompt({ runningJobs: 0, context, canLetFinish, jobsUncertain: true });
+    if (decision === "keep") return { proceed: false, cancelJobs: false, active: true };
+    return { proceed: true, cancelJobs: decision === "cancel-jobs" || !canLetFinish, active: true };
+  }
   if (!isManagedWorkerActive(status) || !status) {
     return { proceed: true, cancelJobs: false, active: false };
   }
   const runningJobs = status.running_jobs ?? 0;
-  const jobsUncertain = Boolean(status.status_error);
+  const jobsUncertain = Boolean(status.status_error) || Boolean(opts?.statusUncertain);
   if (runningJobs <= 0 && !jobsUncertain) {
     return { proceed: true, cancelJobs: false, active: true };
   }
@@ -105,8 +118,48 @@ export async function decideBeforeStoppingWorker(
   prompt?: WorkerStopPrompt,
 ): Promise<StopPlan> {
   const store = useManagedWorkerStore.getState();
-  const status = isManagedWorkerActive(store.status) ? await store.refresh() : store.status;
-  return planWorkerStop(status, context, prompt);
+  const status = isManagedWorkerActive(store.status) || !store.status
+    ? await store.refresh()
+    : store.status;
+  const statusUncertain = useManagedWorkerStore.getState().refreshError !== null;
+  return planWorkerStop(status, context, prompt, { statusUncertain });
+}
+
+/**
+ * Stop other workers on this computer (a CLI worker, a left-over managed
+ * worker, or ANOTHER running SLEAP's worker), always by their data dir. Asks
+ * first when any of them runs a job, like stopping our own. False = the user
+ * kept them running (or the stop failed).
+ */
+export async function requestStopOtherWorkers(
+  which: OtherWorkerGroup,
+  prompt: WorkerStopPrompt = showWorkerStopPrompt,
+): Promise<boolean> {
+  const store = useManagedWorkerStore.getState();
+  const status = await store.refresh();
+  const list =
+    which === "external"
+      ? (status?.external_workers ?? []).filter((w) => !w.different_host)
+      : which === "orphaned"
+        ? (status?.orphaned_workers ?? [])
+        : (status?.other_app_workers ?? []);
+  if (list.length === 0) return true;
+  const runningJobs = list.reduce((n, w) => n + (w.running_jobs ?? 0), 0);
+  let cancelJobs = false;
+  const uncertain = useManagedWorkerStore.getState().refreshError !== null;
+  if (runningJobs > 0 || uncertain) {
+    const canLetFinish = status?.let_jobs_finish_supported !== false;
+    const decision = await prompt({
+      runningJobs,
+      context: "other",
+      canLetFinish,
+      jobsUncertain: uncertain,
+    });
+    if (decision === "keep") return false;
+    cancelJobs = decision === "cancel-jobs" || !canLetFinish;
+  }
+  await useManagedWorkerStore.getState().stopExternal({ which, cancelJobs });
+  return useManagedWorkerStore.getState().error === null;
 }
 
 /**

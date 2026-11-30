@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "../bun-test";
 import {
   planWorkerStop,
+  requestStopOtherWorkers,
   requestStopServing,
   stopServingBeforeAppRestart,
   type WorkerStopDecision,
@@ -84,7 +85,7 @@ function answering(decision: WorkerStopDecision) {
 }
 
 beforeEach(() => {
-  useManagedWorkerStore.setState({ status: null, busy: false, error: null });
+  useManagedWorkerStore.setState({ status: null, busy: false, error: null, refreshError: null });
 });
 afterEach(() => resetManagedWorkerBackend());
 
@@ -171,5 +172,72 @@ describe("requestStopServing / stopServingBeforeAppRestart", () => {
     setManagedWorkerBackend(fake.backend);
     expect(await stopServingBeforeAppRestart(answering("keep").prompt)).toBe(true);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("unknown job state asks instead of proceeding", () => {
+  it("no status at all (the IPC failed) → asks, 'a job may be running'", async () => {
+    const a = answering("keep");
+    const plan = await planWorkerStop(null, "quit", a.prompt, { statusUncertain: true });
+    expect(plan.proceed).toBe(false);
+    expect(a.asked[0]).toMatchObject({ jobsUncertain: true, runningJobs: 0, context: "quit" });
+  });
+
+  it("a failed refresh with a cached active status asks even with 0 cached jobs", async () => {
+    useManagedWorkerStore.setState({ status: status({ running_jobs: 0 }) });
+    const fake = backendWith(status());
+    setManagedWorkerBackend({
+      ...fake.backend,
+      async status() {
+        throw new Error("IPC down");
+      },
+    });
+    const a = answering("let-finish");
+    expect(await requestStopServing("stop", a.prompt)).toBe(true);
+    expect(a.asked[0].jobsUncertain).toBe(true);
+    expect(fake.calls).toContain("stop:keep-jobs");
+  });
+
+  it("a failed refresh with a cached STOPPED status doesn't ask", async () => {
+    useManagedWorkerStore.setState({ status: status({ state: "stopped" }) });
+    const a = answering("keep");
+    expect(await stopServingBeforeAppRestart(a.prompt)).toBe(true);
+    expect(a.asked).toEqual([]);
+  });
+});
+
+describe("requestStopOtherWorkers", () => {
+  it("asks when the other worker runs a job and passes the choice through, by group", async () => {
+    const other = {
+      data_dir: "/d",
+      pid: 9,
+      hostname: "h",
+      different_host: false,
+      mode: "managed",
+      background: false,
+      worker_name: null,
+      node_id: null,
+      network_scope: null,
+      relay_host: null,
+      port: null,
+      running_jobs: 1,
+      queued_jobs: 0,
+      parent_pid: 1234,
+    };
+    const calls: string[] = [];
+    const fake = backendWith(status({ state: "stopped", other_app_workers: [other] }));
+    setManagedWorkerBackend({
+      ...fake.backend,
+      async stopExternal(opts) {
+        calls.push(`${opts?.which}:${opts?.cancelJobs ? "cancel" : "keep-jobs"}`);
+        return status({ state: "stopped" });
+      },
+    });
+    const keep = answering("keep");
+    expect(await requestStopOtherWorkers("other_app", keep.prompt)).toBe(false);
+    expect(keep.asked[0].context).toBe("other");
+    expect(calls).toEqual([]);
+    expect(await requestStopOtherWorkers("other_app", answering("cancel-jobs").prompt)).toBe(true);
+    expect(calls).toEqual(["other_app:cancel"]);
   });
 });

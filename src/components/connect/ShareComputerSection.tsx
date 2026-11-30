@@ -37,7 +37,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { isTauri } from "@/platform/index";
-import { requestRestartSharing, requestStopServing } from "@/lib/managedWorkerStop";
+import {
+  requestRestartSharing,
+  requestStopOtherWorkers,
+  requestStopServing,
+} from "@/lib/managedWorkerStop";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useTrainingStore } from "@/stores/trainingStore";
 import { useInferenceStore } from "@/stores/inferenceStore";
@@ -129,7 +133,6 @@ export function ShareComputerSection({
   const setCloseToTray = useManagedWorkerStore((s) => s.setCloseToTray);
   const fetchPairCode = useManagedWorkerStore((s) => s.fetchPairCode);
   const revokeClient = useManagedWorkerStore((s) => s.revokeClient);
-  const stopExternal = useManagedWorkerStore((s) => s.stopExternal);
 
   const installStatus = useEnvironmentStore((s) => s.installStatus);
   const installTarget = useEnvironmentStore((s) => s.installTarget);
@@ -172,6 +175,17 @@ export function ShareComputerSection({
   const orphanedWorkers = status?.orphaned_workers ?? [];
   const hasLocalExternal = externalWorkers.some((w) => !w.different_host);
   const hasOrphan = orphanedWorkers.length > 0;
+  const otherAppWorkers = status?.other_app_workers ?? [];
+  const hasOtherApp = otherAppWorkers.length > 0;
+  // What stopping another worker does to ITS running jobs. On Windows SLEAP
+  // can't vouch for a job outliving its worker (the stop may kill a launcher
+  // and everything under it), so it doesn't promise that there.
+  const jobsAfterOtherStop =
+    status?.let_jobs_finish_supported === false
+      ? "On Windows, its running jobs may stop too; SLEAP asks first if any are running."
+      : "Its running jobs keep running unless you choose to cancel them; SLEAP asks first.";
+  const jobsLine = (w: { pid: number; running_jobs: number }) =>
+    `${w.pid}${w.running_jobs > 0 ? ` · ${w.running_jobs} job${w.running_jobs === 1 ? "" : "s"} running` : ""}`;
   const localGpuBusy =
     Boolean(status?.local_gpu_busy) || localTrainingRunning || localInferenceRunning;
   const isInstallingSleapConnect =
@@ -196,7 +210,7 @@ export function ShareComputerSection({
   };
 
   const handleTakeOverOrphan = async () => {
-    await stopExternal({ orphaned: true });
+    if (!(await requestStopOtherWorkers("orphaned"))) return;
     if (!(useManagedWorkerStore.getState().status?.orphaned_workers ?? []).length) {
       await start();
     }
@@ -284,7 +298,7 @@ export function ShareComputerSection({
               (busy && !isActive) ||
               isStopping ||
               !installed ||
-              (!isActive && (needsUpdate || hasLocalExternal || hasOrphan))
+              (!isActive && (needsUpdate || hasLocalExternal || hasOrphan || hasOtherApp))
             }
             onCheckedChange={(v) => void handleToggleShare(v === true)}
             aria-label="Share this computer for remote training & inference"
@@ -395,15 +409,9 @@ export function ShareComputerSection({
                 A sharing worker from an earlier SLEAP session is still running
               </p>
               <p className="text-[11px] text-amber-200/80 leading-snug">
-                SLEAP started it before (PID{" "}
-                {orphanedWorkers
-                  .map(
-                    (w) =>
-                      `${w.pid}${w.running_jobs > 0 ? ` · ${w.running_jobs} job${w.running_jobs === 1 ? "" : "s"} running` : ""}`,
-                  )
-                  .join(", ")}
-                ) but no longer controls it. Stop it, or stop it and share from this SLEAP window.
-                Running jobs keep running either way.
+                SLEAP started it before (PID {orphanedWorkers.map(jobsLine).join(", ")}) but no
+                longer controls it. Stop it, or stop it and share from this SLEAP window.{" "}
+                {jobsAfterOtherStop}
               </p>
             </div>
           </div>
@@ -413,7 +421,7 @@ export function ShareComputerSection({
               variant="outline"
               className="h-7 text-xs border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
               disabled={stoppingExternal || busy}
-              onClick={() => void stopExternal({ orphaned: true })}
+              onClick={() => void requestStopOtherWorkers("orphaned")}
             >
               <Power className="h-3 w-3 mr-1.5" />
               Stop it
@@ -429,6 +437,38 @@ export function ShareComputerSection({
               Stop it and share from here
             </Button>
           </div>
+        </div>
+      )}
+
+      {/* Another running SLEAP is sharing this computer */}
+      {hasOtherApp && !isActive && (
+        <div
+          data-testid="other-app-worker-banner"
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 space-y-2"
+        >
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1 min-w-0">
+              <p className="font-medium text-amber-200">
+                Another running copy of SLEAP is sharing this computer
+              </p>
+              <p className="text-[11px] text-amber-200/80 leading-snug">
+                Its worker (PID {otherAppWorkers.map(jobsLine).join(", ")}) belongs to a SLEAP
+                that is still open. Manage sharing there, or stop its sharing from here.{" "}
+                {jobsAfterOtherStop}
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-xs border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+            disabled={stoppingExternal || busy}
+            onClick={() => void requestStopOtherWorkers("other_app")}
+          >
+            <Power className="h-3 w-3 mr-1.5" />
+            Stop its sharing
+          </Button>
         </div>
       )}
 
@@ -453,7 +493,7 @@ export function ShareComputerSection({
                   )
                   .join(", ")}
                 ) is running on this computer. Stop it first to manage sharing from SLEAP
-                Desktop. Stopping it leaves its running jobs running.
+                Desktop. {jobsAfterOtherStop}
               </p>
             </div>
           </div>
@@ -463,7 +503,7 @@ export function ShareComputerSection({
               variant="outline"
               className="h-7 text-xs border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
               disabled={stoppingExternal}
-              onClick={() => void stopExternal({ cancelJobs: false })}
+              onClick={() => void requestStopOtherWorkers("external")}
             >
               {stoppingExternal ? (
                 <>

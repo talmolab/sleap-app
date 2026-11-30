@@ -109,10 +109,16 @@ function makeBackend(initial: ManagedWorkerStatus) {
       return { ...current };
     },
     async stopExternal(opts) {
-      calls.push(opts?.orphaned ? "stopOrphaned" : "stopExternal");
-      current = opts?.orphaned
-        ? { ...current, orphaned_workers: [] }
-        : { ...current, external_workers: [] };
+      const which = opts?.which ?? "external";
+      calls.push(
+        `${which === "orphaned" ? "stopOrphaned" : which === "other_app" ? "stopOtherApp" : "stopExternal"}${opts?.cancelJobs ? ":cancel" : ""}`,
+      );
+      current =
+        which === "orphaned"
+          ? { ...current, orphaned_workers: [] }
+          : which === "other_app"
+            ? { ...current, other_app_workers: [] }
+            : { ...current, external_workers: [] };
       return { ...current };
     },
     async setCloseToTray(enabled) {
@@ -214,12 +220,23 @@ describe("ShareComputerSection", () => {
     setManagedWorkerBackend(fake.backend);
 
     const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
-    render(<ShareComputerSection />);
+    render(
+      <>
+        <ShareComputerSection />
+        <QuitConfirmDialog />
+      </>,
+    );
 
     await waitFor(() => expect(screen.getByTestId("external-worker-banner")).toBeInTheDocument());
     expect(screen.getByText(/PID 5555/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Stop CLI worker/i }));
+    // It runs a job: the same running-job prompt as stopping our own.
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    expect(screen.getByText(/That worker is running 1 job/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /let the job finish/i }));
     await waitFor(() => expect(fake.calls).toContain("stopExternal"));
     await waitFor(() =>
       expect(screen.queryByTestId("external-worker-banner")).not.toBeInTheDocument(),
@@ -444,7 +461,12 @@ describe("ShareComputerSection", () => {
     );
     setManagedWorkerBackend(fake.backend);
     const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
-    render(<ShareComputerSection />);
+    render(
+      <>
+        <ShareComputerSection />
+        <QuitConfirmDialog />
+      </>,
+    );
     await waitFor(() => expect(screen.getByTestId("orphaned-worker-banner")).toBeInTheDocument());
     // Not mislabelled as an external CLI worker.
     expect(screen.queryByTestId("external-worker-banner")).not.toBeInTheDocument();
@@ -453,7 +475,92 @@ describe("ShareComputerSection", () => {
       screen.getByRole("checkbox", { name: /Share this computer for remote training & inference/i }),
     ).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: /Stop it and share from here/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /let the job finish/i }));
     await waitFor(() => expect(fake.calls).toContain("start:local"));
     expect(fake.calls.indexOf("stopOrphaned")).toBeLessThan(fake.calls.indexOf("start:local"));
+  });
+  it("another LIVE SLEAP's worker is described as such, and its stop asks first", async () => {
+    const fake = makeBackend(
+      makeStatus({
+        other_app_workers: [
+          {
+            data_dir: "/Users/alice/.sleap-connect",
+            pid: 777,
+            hostname: "alice.local",
+            different_host: false,
+            mode: "managed",
+            background: false,
+            worker_name: null,
+            node_id: null,
+            network_scope: "local",
+            relay_host: null,
+            port: 9631,
+            running_jobs: 2,
+            queued_jobs: 0,
+            parent_pid: 4321,
+          },
+        ],
+      }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(
+      <>
+        <ShareComputerSection />
+        <QuitConfirmDialog />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByTestId("other-app-worker-banner")).toBeInTheDocument());
+    expect(screen.getByText(/Another running copy of SLEAP is sharing this computer/)).toBeInTheDocument();
+    expect(screen.queryByTestId("orphaned-worker-banner")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Stop its sharing/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Keep it running/i }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("worker-stop-confirm-dialog")).not.toBeInTheDocument(),
+    );
+    expect(fake.calls.some((c) => c.startsWith("stopOtherApp"))).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /Stop its sharing/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-stop-confirm-dialog")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Cancel the job and stop/i }));
+    await waitFor(() => expect(fake.calls).toContain("stopOtherApp:cancel"));
+  });
+
+  it("on Windows the banners don't promise that jobs keep running", async () => {
+    const fake = makeBackend(
+      makeStatus({
+        let_jobs_finish_supported: false,
+        external_workers: [
+          {
+            data_dir: "C:\\Users\\alice\\.sleap-connect",
+            pid: 5,
+            hostname: "pc",
+            different_host: false,
+            mode: "foreground",
+            background: false,
+            worker_name: null,
+            node_id: null,
+            network_scope: "local",
+            relay_host: null,
+            port: 9631,
+            running_jobs: 0,
+            queued_jobs: 0,
+          },
+        ],
+      }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(<ShareComputerSection />);
+    await waitFor(() => expect(screen.getByTestId("external-worker-banner")).toBeInTheDocument());
+    expect(screen.getByText(/On Windows, its running jobs may stop too/)).toBeInTheDocument();
+    expect(screen.queryByText(/keep running unless/)).not.toBeInTheDocument();
   });
 });

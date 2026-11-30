@@ -36,7 +36,12 @@ export interface ExternalWorkerInfo {
   port: number | null;
   running_jobs: number;
   queued_jobs: number;
+  /** A managed worker's `--parent-pid` (absent on older workers). */
+  parent_pid?: number | null;
 }
+
+/** Which other workers a targeted stop addresses. */
+export type OtherWorkerGroup = "external" | "orphaned" | "other_app";
 
 export interface ManagedWorkerStatus {
   state: ManagedWorkerRunState;
@@ -55,6 +60,8 @@ export interface ManagedWorkerStatus {
   external_workers: ExternalWorkerInfo[];
   /** Local `--managed` workers that aren't this app's child (left over from an earlier session). */
   orphaned_workers?: ExternalWorkerInfo[];
+  /** Local `--managed` workers of ANOTHER running SLEAP (their parent is alive). */
+  other_app_workers?: ExternalWorkerInfo[];
   error: string | null;
   /** Last `sleap-connect status --json` failure (surfaced, not swallowed). */
   status_error?: string | null;
@@ -92,7 +99,7 @@ export interface ManagedWorkerBackend {
   revokeClient(nodeId: string): Promise<ManagedWorkerStatus>;
   /** Stop other local workers, always by explicit data dir: CLI workers, or
    *  (`orphaned: true`) managed workers left over from an earlier session. */
-  stopExternal(opts?: { cancelJobs?: boolean; orphaned?: boolean }): Promise<ManagedWorkerStatus>;
+  stopExternal(opts?: { cancelJobs?: boolean; which?: OtherWorkerGroup }): Promise<ManagedWorkerStatus>;
   setCloseToTray(enabled: boolean): Promise<ManagedWorkerStatus>;
   listenStatus(cb: (status: ManagedWorkerStatus) => void): Promise<() => void>;
 }
@@ -128,7 +135,7 @@ const tauriBackend: ManagedWorkerBackend = {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke<ManagedWorkerStatus>(sleapCmd("managed_worker_stop_external"), {
       cancelJobs: opts?.cancelJobs ?? false,
-      orphaned: opts?.orphaned ?? false,
+      which: opts?.which ?? "external",
     });
   },
   async setCloseToTray(enabled) {
@@ -270,6 +277,8 @@ interface ManagedWorkerState {
   // Live runtime state (from Rust supervisor)
   status: ManagedWorkerStatus | null;
   busy: boolean;
+  /** The last status refresh failed (job counts may be stale). */
+  refreshError: string | null;
   /** A stop is in flight. */
   stopping: boolean;
   error: string | null;
@@ -290,7 +299,7 @@ interface ManagedWorkerState {
   setCloseToTray: (enabled: boolean) => Promise<void>;
   fetchPairCode: () => Promise<PairCodeResult | null>;
   revokeClient: (nodeId: string) => Promise<void>;
-  stopExternal: (opts?: { cancelJobs?: boolean; orphaned?: boolean }) => Promise<void>;
+  stopExternal: (opts?: { cancelJobs?: boolean; which?: OtherWorkerGroup }) => Promise<void>;
   clearError: () => void;
   clearFolderWarning: () => void;
 }
@@ -307,6 +316,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
 
       status: null,
       busy: false,
+      refreshError: null,
       stopping: false,
       error: null,
       folderWarning: null,
@@ -331,9 +341,12 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
               }
             }
           }
-          set({ status });
+          set({ status, refreshError: null });
           return status;
-        } catch {
+        } catch (e) {
+          // Keep the last status, but remember it may be stale: a stop then
+          // asks ("a job may be running") instead of assuming none.
+          set({ refreshError: errMessage(e) });
           return get().status;
         }
       },

@@ -40,6 +40,7 @@ fn ext(data_dir: &str, pid: u32, mode: &str, different_host: bool) -> ExternalWo
         port: None,
         running_jobs: 0,
         queued_jobs: 0,
+        parent_pid: None,
     }
 }
 
@@ -222,6 +223,96 @@ fn partition_separates_ours_external_and_orphaned_managed() {
 }
 
 #[test]
+fn managed_workers_of_another_live_app_are_not_called_left_over() {
+    let raw = r#"{ "managed_api": 1, "workers": [
+        {"data_dir": "/a", "pid": 11, "mode": "managed", "parent_pid": 500},
+        {"data_dir": "/b", "pid": 12, "mode": "managed", "parent_pid": 501},
+        {"data_dir": "/c", "pid": 13, "mode": "managed"},
+        {"data_dir": "/d", "pid": 14, "mode": "managed", "parent_pid": 999}
+    ]}"#;
+    let workers = parse_cli_status_json(raw).unwrap().workers;
+    // 500 is alive (another SLEAP); 501 is dead; 999 is us; 13 predates parent_pid.
+    let alive = |p: u32| p == 500 || p == 999;
+    let parts = partition_cli_workers_with(workers, None, 999, &alive);
+    assert_eq!(parts.other_app.iter().map(|w| w.pid).collect::<Vec<_>>(), vec![11]);
+    assert_eq!(parts.orphaned.iter().map(|w| w.pid).collect::<Vec<_>>(), vec![12, 13, 14]);
+    assert_eq!(parts.other_app[0].parent_pid, Some(500));
+}
+
+#[test]
+fn gpu_lock_path_must_be_gpu_hold_json_in_the_known_data_dir() {
+    let base = scratch("lockpath");
+    let data = base.join("data");
+    let elsewhere = base.join("elsewhere");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let d = data.to_string_lossy().into_owned();
+    let good = data.join(GPU_LOCK_FILENAME);
+    assert_eq!(
+        validate_gpu_lock_path(Some(good.to_str().unwrap()), Some(&d)).unwrap(),
+        std::fs::canonicalize(&data).unwrap().join(GPU_LOCK_FILENAME)
+    );
+    // Any other file, directory, relative path, or unknown data dir is refused.
+    let bad = [
+        data.join("other.json"),
+        elsewhere.join(GPU_LOCK_FILENAME),
+        base.join(".bashrc"),
+        PathBuf::from("gpu_hold.json"),
+        data.join("..").join("elsewhere").join(GPU_LOCK_FILENAME),
+    ];
+    for b in &bad {
+        assert!(validate_gpu_lock_path(Some(b.to_str().unwrap()), Some(&d)).is_err(), "{b:?}");
+    }
+    assert!(validate_gpu_lock_path(None, Some(&d)).is_err());
+    assert!(validate_gpu_lock_path(Some(good.to_str().unwrap()), None).is_err());
+    #[cfg(unix)]
+    {
+        // A data-dir symlink pointing elsewhere doesn't sneak a path through.
+        let link = base.join("link");
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        let via = link.join(GPU_LOCK_FILENAME);
+        assert!(validate_gpu_lock_path(Some(via.to_str().unwrap()), Some(&d)).is_err());
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn ready_dir_is_private_and_ready_files_must_be_plain_files() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = scratch("private");
+    let dir = base.join("ready");
+    ensure_private_dir(&dir).unwrap();
+    assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    // A symlink in place of the directory is refused.
+    let link = base.join("ready-link");
+    std::os::unix::fs::symlink(&dir, &link).unwrap();
+    assert!(ensure_private_dir(&link).is_err());
+    // Ready file: a regular file we own is read; a symlink to one is not.
+    let real = dir.join("ready.json");
+    std::fs::write(&real, r#"{"pid": 5}"#).unwrap();
+    assert!(read_ready_file(&real).is_some());
+    let sym = dir.join("ready-sym.json");
+    std::os::unix::fs::symlink(&real, &sym).unwrap();
+    assert!(read_ready_file(&sym).is_none());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn gpu_lock_is_never_written_through_a_symlink() {
+    let base = scratch("locksym");
+    let victim = base.join("victim.txt");
+    std::fs::write(&victim, "precious").unwrap();
+    let lock = base.join(GPU_LOCK_FILENAME);
+    std::os::unix::fs::symlink(&victim, &lock).unwrap();
+    assert!(write_gpu_lock(&lock, std::process::id(), "training", unix_now()).is_err());
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
+    assert!(read_gpu_lock(&lock).is_none(), "a symlinked lock is ignored");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn parse_cli_status_json_handles_explicit_null_optional_fields() {
     let raw = r#"{"workers": [{
       "data_dir": "/tmp/custom", "pid": 3003, "hostname": null, "different_host": false,
@@ -351,7 +442,9 @@ fn classify_gpu_job_uses_explicit_kind_then_sleap_nn_subcommand() {
     assert_eq!(classify_gpu_job(None, "sleap-nn", &a(&["train", "--config-name", "c"])).unwrap(), Some("training"));
     assert_eq!(classify_gpu_job(None, "/u/bin/sleap-nn", &a(&["track"])).unwrap(), Some("inference"));
     assert_eq!(classify_gpu_job(None, "sleap-nn.exe", &a(&["predict"])).unwrap(), Some("inference"));
-    assert_eq!(classify_gpu_job(None, "sleap-nn", &a(&["export"])).unwrap(), None);
+    // TensorRT/ONNX export uses the GPU too.
+    assert_eq!(classify_gpu_job(None, "sleap-nn", &a(&["export"])).unwrap(), Some("inference"));
+    assert_eq!(classify_gpu_job(None, "sleap-nn", &a(&["--version"])).unwrap(), None);
     assert_eq!(classify_gpu_job(None, "python", &a(&["-c", "train"])).unwrap(), None);
 }
 
@@ -405,7 +498,9 @@ mod lifecycle {
     /// A fake `sleap-connect` in its own scratch dir. Control files in `dir`
     /// steer it: `ready_delay` (seconds before writing the ready file),
     /// `exit_before_ready`, `status.json` (replaces the default status output),
-    /// `status_fail`.
+    /// `status_fail`, `stop_hang` (seconds `stop` takes), `lock_path` (what the
+    /// ready file announces as gpu_lock_path). By default `status --json` lists
+    /// the running fake worker with data dir `<dir>/data`.
     struct FakeWorker {
         dir: PathBuf,
         bin: PathBuf,
@@ -419,7 +514,7 @@ mod lifecycle {
             let dir = scratch(tag);
             let bin = dir.join("sleap-connect");
             let log = dir.join("calls.log");
-            let lock = dir.join("gpu.lock");
+            let lock = dir.join("data").join(GPU_LOCK_FILENAME);
             let data_dir = dir.join("data");
             std::fs::create_dir_all(&data_dir).unwrap();
             let d = dir.display();
@@ -436,15 +531,25 @@ case "$1" in
     if [ -f "{d}/ready_delay" ]; then sleep "$(cat "{d}/ready_delay")"; fi
     if [ -f "{d}/exit_before_ready" ]; then echo "fake worker: boom" >&2; exit 7; fi
     echo $$ > "{d}/worker.pid"
-    printf '{{"pid": %s, "node_id": "fake-node", "network_scope": "local", "mode": "managed", "shared_folders": [], "gpu_lock_path": "{d}/gpu.lock"}}' "$$" > "$ready.tmp"
+    lock="{d}/data/gpu_hold.json"
+    if [ -f "{d}/lock_path" ]; then lock="$(cat "{d}/lock_path")"; fi
+    if [ "$lock" = "none" ]; then lockjson=""; else lockjson=", \"gpu_lock_path\": \"$lock\""; fi
+    printf '{{"pid": %s, "node_id": "fake-node", "network_scope": "local", "mode": "managed", "shared_folders": []%s}}' "$$" "$lockjson" > "$ready.tmp"
     mv "$ready.tmp" "$ready"
     exec sleep 300
     ;;
   status)
     if [ -f "{d}/status_fail" ]; then echo "fake status failure" >&2; exit 2; fi
-    if [ -f "{d}/status.json" ]; then cat "{d}/status.json"; else echo '{{"managed_api": 1, "workers": []}}'; fi
+    if [ -f "{d}/status.json" ]; then cat "{d}/status.json"; exit 0; fi
+    if [ -f "{d}/worker.pid" ] && kill -0 "$(cat "{d}/worker.pid")" 2>/dev/null; then
+      printf '{{"managed_api": 1, "workers": [{{"data_dir": "{d}/data", "pid": %s, "mode": "managed", "different_host": false, "jobs": {{"running": 0, "queued": 0}}}}]}}' "$(cat "{d}/worker.pid")"
+    else
+      echo '{{"managed_api": 1, "workers": []}}'
+    fi
     ;;
-  stop) echo '{{"stopped": []}}' ;;
+  stop)
+    if [ -f "{d}/stop_hang" ]; then sleep "$(cat "{d}/stop_hang")"; fi
+    echo '{{"stopped": []}}' ;;
   pair) echo '{{"code": "sleap1fake", "expires_at": 1, "node_id": "fake-node"}}' ;;
 esac
 "#
@@ -733,13 +838,16 @@ esac
         assert!(fake.calls().contains(&expected), "{:?}", fake.calls());
         assert_no_untargeted_stop(&fake);
 
-        // Data dir unknown (status never lists our pid): no stop goes out at all,
-        // the worker is still stopped, and the user is told jobs weren't cancelled.
+        // Data dir unknown at stop time (lost, and status no longer lists our
+        // pid): no stop goes out at all, the worker is still stopped, and the
+        // user is told jobs weren't cancelled.
         let fake = FakeWorker::new("cancel_unknown");
         let worker = ManagedWorker::default();
         let env = fake.env();
         let status = start_blocking(&worker, &env, &req(), &quiet).unwrap();
         let pid = status.pid.unwrap();
+        worker.lock().data_dir = None;
+        fake.set("status.json", r#"{"managed_api": 1, "workers": []}"#);
         let stopped = stop_blocking(&worker, &env, true, &quiet);
         assert!(gone(pid));
         assert!(stopped.error.as_deref().unwrap_or("").contains("not cancelled"));
@@ -908,6 +1016,67 @@ esac
     }
 
     #[test]
+    fn a_ready_file_with_a_bad_or_missing_gpu_lock_path_is_a_contract_failure() {
+        for (tag, announced) in [("badlock", "/etc/passwd".to_string()), ("nolock", "none".to_string())] {
+            let fake = FakeWorker::new(tag);
+            fake.set("lock_path", &announced);
+            let worker = ManagedWorker::default();
+            let env = fake.env();
+            let err = start_blocking(&worker, &env, &req(), &quiet).unwrap_err();
+            assert!(err.contains("contract"), "{err}");
+            let pid: u32 = std::fs::read_to_string(fake.dir.join("worker.pid")).unwrap().trim().parse().unwrap();
+            assert!(gone(pid), "worker left running after a contract failure");
+            assert_eq!(worker.lock().state, STATE_ERROR);
+            assert!(worker.lock().gpu_lock_path.is_none());
+        }
+    }
+
+    #[test]
+    fn exit_teardown_during_an_in_flight_stop_is_quick_and_kills_the_child() {
+        // A stop that is stuck: its notify blocks (as a tray call waiting on a
+        // busy main thread would) and its `stop --cancel-jobs` hangs.
+        let fake = FakeWorker::new("exitstop");
+        fake.set("stop_hang", "6");
+        let worker = ManagedWorker::default();
+        let env = fake.env();
+        let pid = start_blocking(&worker, &env, &req(), &quiet).unwrap().pid.unwrap();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let rx = StdMutex::new(rx);
+        let (w2, env2) = (worker.clone(), env.clone());
+        let stopper = std::thread::spawn(move || {
+            let blocking_notify = |s: &ManagedWorkerStatus| {
+                if s.state == STATE_STOPPING {
+                    let _ = rx.lock().unwrap().recv_timeout(Duration::from_secs(30));
+                }
+            };
+            stop_blocking(&w2, &env2, true, &blocking_notify)
+        });
+        assert!(wait_until(Duration::from_secs(5), || worker.lock().state == STATE_STOPPING));
+        assert!(worker.lock().child.is_some(), "the in-flight stop must leave the child reachable");
+
+        let t0 = Instant::now();
+        teardown_blocking(&worker, &env);
+        let took = t0.elapsed();
+        assert!(took < Duration::from_secs(3), "teardown blocked for {took:?}");
+        assert!(gone(pid), "child survived the exit teardown");
+        tx.send(()).unwrap();
+        let _ = stopper.join();
+    }
+
+    #[test]
+    fn startup_timeout_keeps_the_child_reachable_until_reaped() {
+        let fake = FakeWorker::new("timeout");
+        fake.set("ready_delay", "30");
+        let worker = ManagedWorker::default();
+        let mut env = fake.env();
+        env.startup_timeout = Duration::from_millis(400);
+        let err = start_blocking(&worker, &env, &req(), &quiet).unwrap_err();
+        assert!(err.contains("Timed out"), "{err}");
+        assert!(worker.lock().child.is_none());
+        assert_eq!(worker.lock().state, STATE_ERROR);
+    }
+
+    #[test]
     fn unexpected_exit_while_running_becomes_an_error() {
         let fake = FakeWorker::new("crash");
         let worker = ManagedWorker::default();
@@ -1067,18 +1236,27 @@ mod real_worker {
         }
         let payload = parse_ready_file_json(&std::fs::read_to_string(&ready).unwrap()).unwrap();
 
-        // To an app that didn't start it, it's a left-over managed worker.
+        // To an app that didn't start it, it is NOT an external CLI worker: it
+        // is another live app's (when the worker reports parent_pid, which is
+        // alive here) or left over (older workers without parent_pid).
         let sup = ManagedWorker::default();
         let st = refresh_blocking(&sup, &r.env);
-        assert_eq!(st.orphaned_workers.iter().map(|w| w.pid).collect::<Vec<_>>(), vec![payload.pid]);
         assert!(st.external_workers.is_empty());
-        assert!(start_blocking(&sup, &r.env, &StartRequest {
+        let other: Vec<_> = st.other_app_workers.iter().map(|w| (w.pid, w.parent_pid)).collect();
+        let orphan: Vec<_> = st.orphaned_workers.iter().map(|w| w.pid).collect();
+        eprintln!("other_app {other:?} orphaned {orphan:?}");
+        if other.is_empty() {
+            assert_eq!(orphan, vec![payload.pid]);
+        } else {
+            assert_eq!(other, vec![(payload.pid, Some(parent.id()))]);
+        }
+        let err = start_blocking(&sup, &r.env, &StartRequest {
             network_scope: "local".into(),
             shared_folders: vec![],
             worker_name: None,
         }, &quiet)
-        .unwrap_err()
-        .contains("earlier SLEAP session"));
+        .unwrap_err();
+        assert!(err.contains("earlier SLEAP session") || err.contains("Another running copy"), "{err}");
 
         // Kill the "app" hard: the worker must stop on its own, exit 0.
         let _ = parent.kill();

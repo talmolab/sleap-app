@@ -127,14 +127,15 @@ fn build_tray_menu<R: Runtime>(
 }
 
 /// Show, unminimize, and focus the main window (or recreate it if no windows
-/// exist). Returns the label of the window brought forward.
-pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+/// exist). Returns the label of the window brought forward, and whether it was
+/// just created (its page isn't listening for events yet).
+pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> Option<(String, bool)> {
     let windows = app.webview_windows();
     if let Some(win) = windows.get("main").or_else(|| windows.values().next()) {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
-        return Some(win.label().to_string());
+        return Some((win.label().to_string(), false));
     }
 
     let url = app
@@ -151,9 +152,24 @@ pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> Option<St
     {
         let _ = win.show();
         let _ = win.set_focus();
-        return Some(win.label().to_string());
+        return Some((win.label().to_string(), true));
     }
     None
+}
+
+/// Tray actions waiting for a just-created window's page to start listening
+/// (it collects them with `managed_worker_take_tray_action` once it does).
+#[derive(Default)]
+pub struct PendingTrayActions(pub std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+/// The page asks, once its tray listener is up, for an action that arrived
+/// before it was (the tray recreated its window).
+#[tauri::command]
+pub fn managed_worker_take_tray_action<R: Runtime>(
+    window: tauri::Window<R>,
+    pending: tauri::State<'_, PendingTrayActions>,
+) -> Option<String> {
+    pending.0.lock().ok()?.remove(window.label())
 }
 
 /// Hand a tray action to ONE window — the one just brought forward — so a
@@ -161,11 +177,55 @@ pub fn show_or_recreate_main_window<R: Runtime>(app: &AppHandle<R>) -> Option<St
 /// every open window.
 fn send_tray_action<R: Runtime>(app: &AppHandle<R>, action: &str) {
     match show_or_recreate_main_window(app) {
-        Some(label) => {
+        Some((label, false)) => {
             let _ = app.emit_to(label.as_str(), TRAY_ACTION_EVENT, action);
+        }
+        Some((label, true)) => {
+            // A new page isn't listening yet: queue it for the page to collect.
+            if let Some(pending) = app.try_state::<PendingTrayActions>() {
+                if let Ok(mut map) = pending.0.lock() {
+                    map.insert(label, action.to_string());
+                }
+            }
         }
         None => log::warn!("[tray] no window to handle tray action {action}"),
     }
+}
+
+/// On Linux the tray needs libayatana-appindicator3 (or the older
+/// libappindicator3) at runtime, and the tray backend PANICS if neither can be
+/// loaded. Probe with `dlopen` first. Always true elsewhere.
+pub fn indicator_library_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        for name in [
+            "libayatana-appindicator3.so.1",
+            "libappindicator3.so.1",
+            "libayatana-appindicator3.so",
+            "libappindicator3.so",
+        ] {
+            let c = std::ffi::CString::new(name).expect("no NUL");
+            // SAFETY: probe-load and immediately unload a system library.
+            unsafe {
+                let h = libc::dlopen(c.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+                if !h.is_null() {
+                    libc::dlclose(h);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+/// Whether the managed-worker tray icon exists (a manager lookup; safe from
+/// any thread).
+pub fn tray_exists<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.tray_by_id(TRAY_ID).is_some()
 }
 
 /// True when closing the last window may hide it instead of quitting: the
@@ -235,7 +295,22 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) -
         builder = builder.icon(icon.clone());
     }
 
-    match builder.build(app) {
+    if !indicator_library_available() {
+        // Sharing works without a tray; the window just never hides.
+        log::warn!("[tray] no AppIndicator library on this system; not creating a tray icon");
+        return false;
+    }
+    // Belt and braces: a tray backend that panics (rather than erroring) must
+    // not take the app down — sharing has to keep working without a tray.
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| builder.build(app)));
+    let built = match built {
+        Ok(r) => r,
+        Err(_) => {
+            log::warn!("[tray] tray icon creation panicked; continuing without a tray");
+            return false;
+        }
+    };
+    match built {
         Ok(_) => true,
         Err(e) => {
             // No icon means no way back to a hidden window: can_hide_to_tray()
@@ -287,6 +362,7 @@ mod tests {
             logs: vec![],
             external_workers: vec![],
             orphaned_workers: vec![],
+            other_app_workers: vec![],
             error: None,
             status_error: None,
             installed: true,

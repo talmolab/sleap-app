@@ -18,21 +18,29 @@ export function workerStopCopy(
     runningJobs > 0
       ? `${runningJobs} job${plural}`
       : "a job";
-  const running = jobsUncertain
-    ? `This computer may be running ${jobs} for SLEAP Connect (SLEAP couldn't check just now).`
-    : `This computer is running ${jobs} for SLEAP Connect.`;
+  const running =
+    context === "other"
+      ? jobsUncertain
+        ? `That worker may be running ${jobs} (SLEAP couldn't check just now).`
+        : `That worker is running ${jobs}.`
+      : jobsUncertain
+        ? `This computer may be running ${jobs} for SLEAP Connect (SLEAP couldn't check just now).`
+        : `This computer is running ${jobs} for SLEAP Connect.`;
   const action = {
     stop: "Stopping sharing closes this computer to your paired devices.",
     restart: "Restarting sharing stops the worker first.",
     quit: "Quitting SLEAP stops sharing this computer.",
     update: "Installing the update restarts SLEAP, which stops sharing this computer.",
+    other: "Stopping it closes it to the devices paired with it.",
   }[context];
   const windowsNote = canLetFinish
     ? ""
-    : " On this computer SLEAP can't keep a job running once sharing stops, so stopping cancels it.";
-  const verb = { stop: "stop", restart: "restart", quit: "quit", update: "update" }[context];
+    : " On this computer SLEAP can't keep a job running once its worker stops, so stopping cancels it.";
+  const verb = { stop: "stop", restart: "restart", quit: "quit", update: "update", other: "stop" }[
+    context
+  ];
   return {
-    title: `Remote job${plural} running`,
+    title: jobsUncertain && runningJobs === 0 ? "A remote job may be running" : `Remote job${plural} running`,
     body: `${running} ${action}${windowsNote}`,
     letFinish: context === "quit" ? "Quit, let the job finish" : `Stop sharing, let the job finish`,
     cancel: `Cancel the job and ${verb}`,
@@ -41,6 +49,7 @@ export function workerStopCopy(
       restart: "Don't restart",
       quit: "Stay open",
       update: "Not now",
+      other: "Keep it running",
     }[context],
   };
 }

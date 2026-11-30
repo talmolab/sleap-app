@@ -638,7 +638,7 @@ export interface AppState {
    *  (see src/lib/managedWorkerStop.ts). */
   workerStopConfirmOpen: boolean;
   workerStopRunningJobs: number;
-  workerStopContext: "stop" | "restart" | "quit" | "update";
+  workerStopContext: "stop" | "restart" | "quit" | "update" | "other";
   workerStopCanLetFinish: boolean;
   workerStopJobsUncertain: boolean;
 

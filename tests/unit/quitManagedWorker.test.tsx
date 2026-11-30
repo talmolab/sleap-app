@@ -301,4 +301,20 @@ describe("handleWindowCloseRequest close-to-tray and active-job flows", () => {
     expect(h.hideCalls).toBe(0);
     expect(h.cleanQuitCalls).toEqual([]);
   });
+  it("asks on last-window close when the worker status can't be read at all", async () => {
+    let prevented = 0;
+    const h = makeHooks({
+      windowCount: async () => 1,
+      getManagedWorkerStatus: async () => {
+        throw new Error("IPC down");
+      },
+      confirmActiveWorkerJobs: async (req) => {
+        expect(req.jobsUncertain).toBe(true);
+        return "keep";
+      },
+    });
+    await handleWindowCloseRequest({ preventDefault: () => void (prevented += 1) }, h.hooks);
+    expect(prevented).toBe(1);
+    expect(h.cleanQuitCalls).toEqual([]);
+  });
 });

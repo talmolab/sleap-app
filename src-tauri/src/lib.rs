@@ -844,6 +844,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             managed_worker::managed_worker_set_close_to_tray,
             managed_worker::managed_worker_gpu_hold_begin,
             managed_worker::managed_worker_gpu_hold_end,
+            tray::managed_worker_take_tray_action,
             app_quit_clean,
         ])
         .build()
@@ -1146,6 +1147,8 @@ pub fn run() {
     .manage(iroh_client::IrohPairInvites::default())
     .manage(managed_worker::ManagedWorker::default())
     .manage(managed_worker::GpuHolds::default())
+    .manage(managed_worker::OverlayGpuHold::default())
+    .manage(tray::PendingTrayActions::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
     // crashed) drop its claim so a later open can't be mis-routed to a dead
     // window. The frontend keeps the map otherwise (window_set_file).

@@ -1651,6 +1651,22 @@ pub async fn start_overlay_serve<R: Runtime>(
         return Err("No overlay model directories provided".into());
     }
 
+    // The sidecar keeps a model resident on the GPU while overlays are on:
+    // hold "Share This Computer"'s GPU lock for its lifetime (refused while
+    // the sharing worker runs a remote job). A CPU overlay needs no hold.
+    // Held locally until the sidecar is ready, so any failure below drops it.
+    let overlay_gpu_hold = {
+        use tauri::Manager;
+        let holder = app.state::<crate::managed_worker::OverlayGpuHold>();
+        let previous = holder.0.lock().map_err(|e| e.to_string())?.take();
+        drop(previous);
+        if device.trim().eq_ignore_ascii_case("cpu") {
+            None
+        } else {
+            Some(crate::managed_worker::begin_local_gpu_job_async(&app, "inference").await?)
+        }
+    };
+
     // Resolve sleap-nn's venv Python (same env inference uses) + the bundled script.
     let python = resolve_sleap_nn_python(&app).await?;
     let script = {
@@ -1760,14 +1776,24 @@ pub async fn start_overlay_serve<R: Runtime>(
         port,
         device_used.as_deref().unwrap_or("?")
     );
+    {
+        use tauri::Manager;
+        *app.state::<crate::managed_worker::OverlayGpuHold>()
+            .0
+            .lock()
+            .map_err(|e| e.to_string())? = overlay_gpu_hold;
+    }
     Ok(port)
 }
 
-/// Kill all overlay-serve sidecars we own.
+/// Kill all overlay-serve sidecars we own (and release their GPU hold).
 #[tauri::command]
 pub async fn stop_overlay_serve(
     overlay: tauri::State<'_, crate::OverlayServe>,
+    gpu_hold: tauri::State<'_, crate::managed_worker::OverlayGpuHold>,
 ) -> Result<(), String> {
+    let released = gpu_hold.0.lock().map_err(|e| e.to_string())?.take();
+    drop(released);
     let mut guard = overlay.0.lock().map_err(|e| e.to_string())?;
     let mut n = 0;
     for mut child in guard.drain(..) {

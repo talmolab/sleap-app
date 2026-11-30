@@ -50,6 +50,8 @@ export interface QuitDesktopHooks {
   windowCount(): Promise<number>;
   getManagedWorkerStatus(): Promise<ManagedWorkerStatus | null>;
   getCloseToTrayPref(): boolean;
+  /** The last status refresh failed, so job counts may be stale. */
+  statusUncertain?(): boolean;
   confirmUnsaved(): Promise<boolean>;
   confirmOtherWindows(): Promise<boolean>;
   /** The shared running-remote-job prompt (src/lib/managedWorkerStop.ts). */
@@ -88,6 +90,9 @@ function defaultDesktopHooks(): QuitDesktopHooks {
     },
     getCloseToTrayPref() {
       return useManagedWorkerStore.getState().closeToTray;
+    },
+    statusUncertain() {
+      return useManagedWorkerStore.getState().refreshError !== null;
     },
     confirmUnsaved,
     async confirmOtherWindows() {
@@ -153,11 +158,17 @@ async function resolveManagedWorkerBeforeQuit(
   prefetchedStatus?: ManagedWorkerStatus | null,
 ): Promise<{ proceed: boolean; cancelWorkerJobs: boolean }> {
   if (!hooks.isTauri) return { proceed: true, cancelWorkerJobs: false };
+  let statusUncertain = false;
   const status =
     prefetchedStatus !== undefined
       ? prefetchedStatus
-      : await hooks.getManagedWorkerStatus().catch(() => null);
-  const plan = await planWorkerStop(status, "quit", (req) => hooks.confirmActiveWorkerJobs(req));
+      : await hooks.getManagedWorkerStatus().catch(() => {
+          statusUncertain = true;
+          return null;
+        });
+  const plan = await planWorkerStop(status, "quit", (req) => hooks.confirmActiveWorkerJobs(req), {
+    statusUncertain: statusUncertain || hooks.statusUncertain?.() === true,
+  });
   return { proceed: plan.proceed, cancelWorkerJobs: plan.cancelJobs };
 }
 
@@ -323,7 +334,11 @@ export async function handleWindowCloseRequest(
   // active-job confirmation, and clean Rust teardown (`app_quit_clean`).
   event.preventDefault();
 
-  const status = await hooks.getManagedWorkerStatus().catch(() => null);
+  let statusFailed = false;
+  const status = await hooks.getManagedWorkerStatus().catch(() => {
+    statusFailed = true;
+    return null;
+  });
   if (shouldHideToTray(status, hooks.getCloseToTrayPref())) {
     await hooks.hideCurrentWindow();
     hooks.notifyHiddenToTray();
@@ -332,7 +347,10 @@ export async function handleWindowCloseRequest(
 
   if (!(await hooks.confirmUnsaved())) return;
 
-  const { proceed, cancelWorkerJobs } = await resolveManagedWorkerBeforeQuit(hooks, status);
+  const { proceed, cancelWorkerJobs } = await resolveManagedWorkerBeforeQuit(
+    hooks,
+    statusFailed ? undefined : status,
+  );
   if (!proceed) return;
 
   await forceQuit({ cancelWorkerJobs, hooks });

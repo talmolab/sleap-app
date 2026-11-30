@@ -88,6 +88,13 @@ const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const STOP_GRACE_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
+/// Exit-path teardown: SIGTERM, then this long before SIGKILL. Runs on the
+/// main thread while the app quits, so it is short and never calls the CLI.
+const EXIT_GRACE: Duration = Duration::from_millis(1500);
+
+/// The lock file name the managed worker announces under its data dir.
+pub const GPU_LOCK_FILENAME: &str = "gpu_hold.json";
+
 /// Timeout for short CLI probe commands (`status --json`, `pair --json`, etc.).
 const CLI_CMD_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -178,6 +185,9 @@ pub struct ExternalWorkerInfo {
     pub running_jobs: u32,
     #[serde(default)]
     pub queued_jobs: u32,
+    /// `--parent-pid` of a managed worker (absent on older workers).
+    #[serde(default)]
+    pub parent_pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -198,9 +208,12 @@ pub struct ManagedWorkerStatus {
     /// Other `sleap-connect` workers (CLI foreground/background/ephemeral, or on
     /// another host sharing this data dir over NFS).
     pub external_workers: Vec<ExternalWorkerInfo>,
-    /// Local `--managed` workers that are not this app's child: left over from
-    /// an earlier SLEAP session (or started by another running copy of SLEAP).
+    /// Local `--managed` workers that are not this app's child and whose parent
+    /// is gone (or unknown, on workers without `parent_pid`): left over.
     pub orphaned_workers: Vec<ExternalWorkerInfo>,
+    /// Local `--managed` workers whose parent is another LIVE process: another
+    /// running copy of SLEAP is sharing this computer.
+    pub other_app_workers: Vec<ExternalWorkerInfo>,
     pub error: Option<String>,
     /// Last `status --json` failure, surfaced instead of swallowed.
     pub status_error: Option<String>,
@@ -299,6 +312,10 @@ pub struct CliWorkerEntry {
     /// The worker is holding remote jobs back because of the GPU lock.
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub gpu_hold: bool,
+    /// The managed worker's `--parent-pid` (contract addition; absent on
+    /// older workers).
+    #[serde(default)]
+    pub parent_pid: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
@@ -360,7 +377,8 @@ pub struct WorkerEnv {
     /// This app's pid: passed as `--parent-pid` and written into the GPU lock.
     pub app_pid: u32,
     pub home: Option<PathBuf>,
-    /// Directory for `--ready-file` handoff files.
+    /// Private (0700, ours) directory for `--ready-file` handoff files; never
+    /// the shared temp dir. Checked by [`ensure_private_dir`] before use.
     pub ready_dir: PathBuf,
     pub startup_timeout: Duration,
     pub stop_grace: Duration,
@@ -372,10 +390,16 @@ impl WorkerEnv {
             bin: resolve_sleap_connect_bin(),
             app_pid: std::process::id(),
             home: dirs::home_dir(),
-            ready_dir: std::env::temp_dir(),
+            ready_dir: default_ready_dir(),
             startup_timeout: STARTUP_TIMEOUT,
             stop_grace: STOP_GRACE_TIMEOUT,
         }
+    }
+
+    /// How long the exit-path teardown waits after SIGTERM before SIGKILL.
+    /// Short: it runs on the main thread while the app quits.
+    fn exit_grace(&self) -> Duration {
+        self.stop_grace.min(EXIT_GRACE)
     }
 
     fn bin_string(&self) -> Option<String> {
@@ -423,6 +447,7 @@ pub struct ManagedWorkerInner {
     logs: Arc<Mutex<LogRing>>,
     external_workers: Vec<ExternalWorkerInfo>,
     orphaned_workers: Vec<ExternalWorkerInfo>,
+    other_app_workers: Vec<ExternalWorkerInfo>,
     error: Option<String>,
     status_error: Option<String>,
     /// Whether a `status --json` probe has completed (so `managed_api` means something).
@@ -460,6 +485,7 @@ impl Default for ManagedWorkerInner {
             logs: Arc::new(Mutex::new(LogRing::default())),
             external_workers: Vec::new(),
             orphaned_workers: Vec::new(),
+            other_app_workers: Vec::new(),
             error: None,
             status_error: None,
             api_checked: false,
@@ -512,6 +538,7 @@ impl ManagedWorkerInner {
             logs,
             external_workers: self.external_workers.clone(),
             orphaned_workers: self.orphaned_workers.clone(),
+            other_app_workers: self.other_app_workers.clone(),
             error: self.error.clone(),
             status_error: self.status_error.clone(),
             installed,
@@ -869,6 +896,7 @@ fn to_external(entry: CliWorkerEntry) -> ExternalWorkerInfo {
         port: entry.port,
         running_jobs: entry.jobs.running,
         queued_jobs: entry.jobs.queued,
+        parent_pid: entry.parent_pid,
     }
 }
 
@@ -879,13 +907,21 @@ pub struct PartitionedWorkers {
     pub ours: Option<CliWorkerEntry>,
     /// Every other worker: CLI foreground/background/ephemeral, or another host.
     pub external: Vec<ExternalWorkerInfo>,
-    /// Local `--managed` workers that are not our child.
+    /// Local `--managed` workers that are not our child and whose parent is
+    /// gone or unknown.
     pub orphaned: Vec<ExternalWorkerInfo>,
+    /// Local `--managed` workers whose parent is another live process
+    /// (another running SLEAP).
+    pub other_app: Vec<ExternalWorkerInfo>,
 }
 
-pub fn partition_cli_workers(
+/// Sort `status --json` workers. `app_pid` is this app; `alive` says whether a
+/// pid is a live process (injected for tests).
+pub fn partition_cli_workers_with(
     workers: Vec<CliWorkerEntry>,
     managed_pid: Option<u32>,
+    app_pid: u32,
+    alive: &dyn Fn(u32) -> bool,
 ) -> PartitionedWorkers {
     let mut out = PartitionedWorkers::default();
     for entry in workers {
@@ -895,12 +931,26 @@ pub fn partition_cli_workers(
         if is_ours && out.ours.is_none() {
             out.ours = Some(entry);
         } else if !entry.different_host && entry.mode == "managed" {
-            out.orphaned.push(to_external(entry));
+            let live_other_parent = entry
+                .parent_pid
+                .is_some_and(|p| p != app_pid && alive(p));
+            if live_other_parent {
+                out.other_app.push(to_external(entry));
+            } else {
+                out.orphaned.push(to_external(entry));
+            }
         } else {
             out.external.push(to_external(entry));
         }
     }
     out
+}
+
+pub fn partition_cli_workers(
+    workers: Vec<CliWorkerEntry>,
+    managed_pid: Option<u32>,
+) -> PartitionedWorkers {
+    partition_cli_workers_with(workers, managed_pid, std::process::id(), &pid_alive)
 }
 
 fn has_local_worker(workers: &[ExternalWorkerInfo]) -> bool {
@@ -987,7 +1037,9 @@ pub fn classify_gpu_job(
     }
     Ok(match args.first().map(String::as_str) {
         Some("train") => Some("training"),
-        Some("track") | Some("predict") => Some("inference"),
+        // TensorRT/ONNX export builds and runs the model on the GPU too; the
+        // contract's kinds are only training|inference.
+        Some("track") | Some("predict") | Some("export") => Some("inference"),
         _ => None,
     })
 }
@@ -1074,7 +1126,13 @@ mod win_pid {
     }
 }
 
+/// Read the lock only if it is a regular file (a symlink or FIFO is ignored,
+/// like the worker does).
 pub fn read_gpu_lock(path: &Path) -> Option<GpuLockInfo> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
     std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str(raw.trim()).ok())
@@ -1090,6 +1148,12 @@ pub fn gpu_lock_is_stale(info: &GpuLockInfo) -> bool {
 /// `started_at` should be the current time: the worker treats a lock whose
 /// holder process started AFTER `started_at` as stale (a reused pid).
 pub fn write_gpu_lock(path: &Path, pid: u32, kind: &str, started_at: u64) -> Result<bool, String> {
+    // Never write through or over something that isn't a plain file.
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if !meta.file_type().is_file() {
+            return Err(format!("{} exists and is not a regular file", path.display()));
+        }
+    }
     if let Some(existing) = read_gpu_lock(path) {
         if existing.pid != pid && !gpu_lock_is_stale(&existing) {
             return Ok(false);
@@ -1114,6 +1178,7 @@ pub fn write_gpu_lock(path: &Path, pid: u32, kind: &str, started_at: u64) -> Res
         {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600); // owner-only, set at creation (no window)
+            opts.custom_flags(libc::O_NOFOLLOW);
         }
         let mut f = opts.open(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
         if let Err(e) = f.write_all(body.as_bytes()) {
@@ -1284,24 +1349,75 @@ fn run_targeted_stop(bin: &Path, data_dir: &str, cancel_jobs: bool) -> Result<()
     }
 }
 
-fn wait_for_exit(child: &mut Child, timeout: Duration) -> bool {
+
+/// Whether the child in the state is gone: someone else took it (the exit
+/// teardown) or it has exited (then reap it here).
+fn child_gone(worker: &ManagedWorker) -> bool {
+    let mut g = worker.lock();
+    let exited = match g.child.as_mut() {
+        None => return true,
+        Some(mc) => !matches!(mc.child.try_wait(), Ok(None)),
+    };
+    if exited {
+        g.child = None;
+    }
+    exited
+}
+
+fn wait_child_gone(worker: &ManagedWorker, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     loop {
-        match child.try_wait() {
-            Ok(Some(_)) => return true,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(STOP_POLL_INTERVAL),
-            Ok(None) => return false,
-            Err(_) => return false,
+        if child_gone(worker) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(STOP_POLL_INTERVAL);
+    }
+}
+
+/// Signal the worker's process group, but only while its child is still in
+/// the state unreaped (so the pid can't have been reused).
+#[cfg(unix)]
+fn signal_child_group(worker: &ManagedWorker, sig: i32) {
+    let mut g = worker.lock();
+    if let Some(mc) = g.child.as_mut() {
+        if matches!(mc.child.try_wait(), Ok(None)) {
+            // SAFETY: kill(2) on the worker's own process group (setpgid at spawn).
+            unsafe {
+                libc::kill(-(mc.spawn_pid as i32), sig);
+            }
         }
     }
 }
 
-/// Stop the managed child. With `cancel_jobs`, first ask the worker (through
-/// `stop --data-dir <its dir> --cancel-jobs`) to cancel its jobs; without it,
-/// running jobs are left detached. Returns a user-facing problem if the jobs
-/// could not be cancelled as asked; the worker itself is always stopped.
-fn terminate_managed_child(
-    mut managed: ManagedChild,
+/// Last resort: take the child out of the state and kill + reap it.
+fn kill_and_reap(worker: &ManagedWorker) {
+    let taken = worker.lock().child.take();
+    if let Some(mut mc) = taken {
+        #[cfg(unix)]
+        if matches!(mc.child.try_wait(), Ok(None)) {
+            // SAFETY: as above; the child is not reaped yet.
+            unsafe {
+                libc::kill(-(mc.spawn_pid as i32), libc::SIGKILL);
+            }
+        }
+        let _ = mc.child.kill();
+        let _ = mc.child.wait();
+    }
+}
+
+/// Stop the managed child, which STAYS in the shared state until it is
+/// reaped: every step polls it through the state lock, so the exit teardown
+/// can take and kill it at any moment and this then simply finds it gone.
+///
+/// With `cancel_jobs`, first ask the worker (`stop --data-dir <its dir>
+/// --cancel-jobs`) to cancel its jobs; without it, running jobs are left
+/// detached. Returns a user-facing problem if the jobs couldn't be cancelled
+/// as asked; the worker itself is always stopped.
+fn terminate_in_state(
+    worker: &ManagedWorker,
     cancel_jobs: bool,
     env: &WorkerEnv,
     data_dir: Option<String>,
@@ -1321,7 +1437,7 @@ fn terminate_managed_child(
                 // The worker is now cancelling its jobs and stopping; give it
                 // the grace period before any signal could cut that short.
                 Ok(()) => {
-                    wait_for_exit(&mut managed.child, env.stop_grace);
+                    wait_child_gone(worker, env.stop_grace);
                 }
                 Err(e) => problem = Some(format!("Couldn't cancel the worker's jobs: {e}")),
             },
@@ -1335,47 +1451,59 @@ fn terminate_managed_child(
         }
     }
 
-    if matches!(managed.child.try_wait(), Ok(Some(_))) {
+    if child_gone(worker) {
         return problem.map_or(Ok(()), Err);
     }
 
     #[cfg(unix)]
     {
-        // The worker leads its own process group (setpgid at spawn). Detached
-        // GPU jobs run in their own session, so they survive this unless they
-        // were cancelled above.
-        let pgid = -(managed.spawn_pid as i32);
-        // SAFETY: plain kill(2) on the worker's process group.
-        unsafe {
-            libc::kill(pgid, libc::SIGTERM);
-        }
-        if !wait_for_exit(&mut managed.child, env.stop_grace) {
-            unsafe {
-                libc::kill(pgid, libc::SIGKILL);
-            }
-            let _ = managed.child.kill();
-            let _ = managed.child.wait();
-        }
+        // Detached GPU jobs run in their own session, so signalling the
+        // worker's group leaves them running unless they were cancelled above.
+        signal_child_group(worker, libc::SIGTERM);
     }
-
     #[cfg(windows)]
     {
         // No signals: ask the worker to stop through its own admin channel
-        // (targeted; never a bare `stop`). If that fails or we don't know the
-        // data dir, kill the process we spawned; `--parent-pid` still stops a
-        // worker that outlives its launcher once this app exits.
+        // (targeted; never a bare `stop`), then kill the process we spawned.
+        // `--parent-pid` still stops a worker that outlives its launcher once
+        // this app exits.
         if !cancel_jobs {
             if let (Some(bin), Some(dir)) = (env.bin.as_ref(), known_dir()) {
                 let _ = run_targeted_stop(bin, &dir, false);
             }
         }
-        if !wait_for_exit(&mut managed.child, env.stop_grace) {
-            let _ = managed.child.kill();
-            let _ = managed.child.wait();
+    }
+    if !wait_child_gone(worker, env.stop_grace) {
+        kill_and_reap(worker);
+    }
+    problem.map_or(Ok(()), Err)
+}
+
+/// Kill a child taken out of the state, quickly and without the CLI (exit
+/// path, main thread): SIGTERM to its group, a short grace, then SIGKILL.
+fn quick_kill(mut mc: ManagedChild, grace: Duration) {
+    #[cfg(unix)]
+    {
+        if matches!(mc.child.try_wait(), Ok(None)) {
+            // SAFETY: the worker's own process group; the child isn't reaped.
+            unsafe {
+                libc::kill(-(mc.spawn_pid as i32), libc::SIGTERM);
+            }
+        }
+        let deadline = Instant::now() + grace;
+        while matches!(mc.child.try_wait(), Ok(None)) && Instant::now() < deadline {
+            std::thread::sleep(STOP_POLL_INTERVAL);
+        }
+        if matches!(mc.child.try_wait(), Ok(None)) {
+            unsafe {
+                libc::kill(-(mc.spawn_pid as i32), libc::SIGKILL);
+            }
         }
     }
-
-    problem.map_or(Ok(()), Err)
+    #[cfg(not(unix))]
+    let _ = grace;
+    let _ = mc.child.kill();
+    let _ = mc.child.wait();
 }
 
 fn spawn_log_reader<R: std::io::Read + Send + 'static>(pipe: R, logs: Arc<Mutex<LogRing>>) {
@@ -1392,6 +1520,91 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(pipe: R, logs: Arc<Mutex<
             }
         }
     });
+}
+
+/// `~/.sleap-app/managed-worker`: the app's own directory, not shared `/tmp`.
+fn default_ready_dir() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".sleap-app")
+        .join("managed-worker")
+}
+
+/// Create `dir` if needed and make sure it is a real directory (not a
+/// symlink) owned by us and closed to everyone else (0700 on Unix).
+pub fn ensure_private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+        if !meta.is_dir() {
+            return Err(format!("{} is not a directory", dir.display()));
+        }
+        // SAFETY: geteuid has no preconditions.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return Err(format!("{} is not owned by this user", dir.display()));
+        }
+        if meta.mode() & 0o077 != 0 {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("chmod {}: {e}", dir.display()))?;
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.file_type().is_symlink() {
+            return Err(format!("{} is not a directory", dir.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Read a ready file only if it is a regular file (not a symlink, FIFO, ...)
+/// owned by the current user.
+fn read_ready_file(path: &Path) -> Option<String> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions.
+        if meta.uid() != unsafe { libc::geteuid() } {
+            return None;
+        }
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// The ready file's `gpu_lock_path` is accepted only if it is exactly
+/// `<data dir>/gpu_hold.json` for the data dir `status --json` reports for this
+/// worker's pid — never just "some absolute path", since the app writes there.
+/// Returns the path the app will write (built from the data dir).
+pub fn validate_gpu_lock_path(announced: Option<&str>, data_dir: Option<&str>) -> Result<PathBuf, String> {
+    let data_dir = data_dir
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .ok_or("its data folder isn't listed in `status --json`")?;
+    let announced = announced
+        .map(Path::new)
+        .ok_or("its ready file has no gpu_lock_path")?;
+    let canon_dir = std::fs::canonicalize(data_dir)
+        .map_err(|e| format!("its data folder {data_dir} can't be resolved ({e})"))?;
+    let parent_ok = announced.is_absolute()
+        && announced.file_name().and_then(|n| n.to_str()) == Some(GPU_LOCK_FILENAME)
+        && announced
+            .parent()
+            .and_then(|p| std::fs::canonicalize(p).ok())
+            .is_some_and(|p| p == canon_dir);
+    if !parent_ok {
+        return Err(format!(
+            "its gpu_lock_path ({}) isn't {GPU_LOCK_FILENAME} in its data folder",
+            announced.display()
+        ));
+    }
+    Ok(canon_dir.join(GPU_LOCK_FILENAME))
 }
 
 fn unique_ready_file_path(env: &WorkerEnv, generation: u64) -> PathBuf {
@@ -1469,7 +1682,7 @@ pub struct StartRequest {
 }
 
 /// Apply a `status --json` result to the state (workers, API level, errors).
-fn apply_cli_status(g: &mut ManagedWorkerInner, cli: Result<CliStatusOutput, String>) {
+fn apply_cli_status(g: &mut ManagedWorkerInner, cli: Result<CliStatusOutput, String>, app_pid: u32) {
     g.api_checked = true;
     match cli {
         Ok(cli) => {
@@ -1481,9 +1694,10 @@ fn apply_cli_status(g: &mut ManagedWorkerInner, cli: Result<CliStatusOutput, Str
                 .into_iter()
                 .filter(|w| stopping.is_none() || Some(w.pid) != stopping)
                 .collect();
-            let parts = partition_cli_workers(workers, g.pid);
+            let parts = partition_cli_workers_with(workers, g.pid, app_pid, &pid_alive);
             g.external_workers = parts.external;
             g.orphaned_workers = parts.orphaned;
+            g.other_app_workers = parts.other_app;
             if let Some(entry) = parts.ours {
                 if !entry.data_dir.trim().is_empty() {
                     g.data_dir = Some(entry.data_dir);
@@ -1583,7 +1797,7 @@ pub fn start_blocking(
         if g.generation != generation {
             return Err(START_CANCELLED.to_string());
         }
-        apply_cli_status(&mut g, probe);
+        apply_cli_status(&mut g, probe, env.app_pid);
         if let Some(e) = probe_err {
             Some(format!(
                 "sleap-connect on this computer needs updating to share it from SLEAP \
@@ -1594,6 +1808,12 @@ pub fn start_blocking(
             Some(
                 "sleap-connect on this computer needs updating to share it from SLEAP \
                  (it doesn't support app-managed workers yet)."
+                    .to_string(),
+            )
+        } else if !g.other_app_workers.is_empty() {
+            Some(
+                "Another running copy of SLEAP is already sharing this computer. Stop sharing \
+                 there first."
                     .to_string(),
             )
         } else if !g.orphaned_workers.is_empty() {
@@ -1618,6 +1838,9 @@ pub fn start_blocking(
 
     // 3. Spawn UNDER the state lock, so from the instant the process exists it
     //    is reachable by stop / quit / teardown.
+    if let Err(e) = ensure_private_dir(&env.ready_dir) {
+        return fail(format!("Couldn't prepare SLEAP's private folder for the worker handoff: {e}"));
+    }
     let ready_file = unique_ready_file_path(env, generation);
     let _ = std::fs::remove_file(&ready_file);
     let args = build_serve_args(
@@ -1675,8 +1898,7 @@ pub fn start_blocking(
     //    polls it, so a stop meanwhile takes it and we just notice.
     let deadline = Instant::now() + env.startup_timeout;
     let ready = loop {
-        let ready = std::fs::read_to_string(&ready_file)
-            .ok()
+        let ready = read_ready_file(&ready_file)
             .filter(|raw| !raw.trim().is_empty())
             .and_then(|raw| parse_ready_file_json(&raw).ok());
         let mut g = worker.lock();
@@ -1711,77 +1933,85 @@ pub fn start_blocking(
             return fail(early_exit_message(code, &how, &tail));
         }
         if let Some(payload) = ready {
-            // Commit `running` while still holding the lock.
-            g.state = STATE_RUNNING.to_string();
-            g.error = None;
-            g.pid = Some(payload.pid);
-            g.node_id = payload.node_id.clone();
-            if payload.worker_name.is_some() {
-                g.worker_name = payload.worker_name.clone();
-            }
-            if payload.network_scope.is_some() {
-                g.network_scope = payload.network_scope.clone();
-            }
-            g.relay_host = payload.relay_host.clone();
-            g.port = payload.port;
-            g.shared_folders = payload.shared_folders.clone();
-            g.external_workers.clear();
-            g.orphaned_workers.clear();
-            g.gpu_lock_path = payload
-                .gpu_lock_path
-                .as_deref()
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute());
-            if g.gpu_lock_path.is_none() {
-                log::warn!("[managed-worker] ready file has no absolute gpu_lock_path");
-            }
-            // A lock left by an earlier SLEAP that crashed (its pid is gone)
-            // holds nothing; clear it when we aren't about to hold one.
-            if let Some(path) = g.gpu_lock_path.clone() {
-                if g.local_gpu_jobs.is_empty() && g.gpu_lock_held.is_none() {
-                    remove_stale_gpu_lock(&path);
-                }
-            }
-            g.sync_gpu_lock_logged(env.app_pid);
+            // Still `starting`: the ready file is checked against what
+            // `status --json` says before anything is trusted from it.
             break payload;
         }
         if Instant::now() >= deadline {
-            let mc = g.child.take();
-            g.state = STATE_ERROR.to_string();
-            let msg = format!(
+            // Stop it like any stop (child stays reachable until reaped), then
+            // report the timeout.
+            g.state = STATE_STOPPING.to_string();
+            drop(g);
+            let _ = std::fs::remove_file(&ready_file);
+            let _ = terminate_in_state(worker, false, env, None, None);
+            return fail(format!(
                 "Timed out after {}s waiting for sleap-connect to become ready.",
                 env.startup_timeout.as_secs()
-            );
-            g.error = Some(msg.clone());
-            g.clear_runtime_fields();
-            let status = g.snapshot(env);
-            drop(g);
-            if let Some(mc) = mc {
-                let _ = terminate_managed_child(mc, false, env, None, None);
-            }
-            let _ = std::fs::remove_file(&ready_file);
-            notify(&status);
-            return Err(msg);
+            ));
         }
         drop(g);
         std::thread::sleep(STARTUP_POLL_INTERVAL);
     };
     let _ = std::fs::remove_file(&ready_file);
-    notify(&worker.snapshot(env));
 
-    // 5. Learn the worker's data dir (needed for targeted stop/pair/revoke).
+    // 5. Check the ready file against `status --json` (the worker's data dir,
+    //    by its pid) and only then trust it: the GPU lock path must be exactly
+    //    <data dir>/gpu_hold.json, since the app writes that file.
     let cli = query_cli_status(&bin);
+    let data_dir = cli.as_ref().ok().and_then(|c| {
+        c.workers
+            .iter()
+            .find(|w| w.pid == ready.pid && !w.different_host)
+            .map(|w| w.data_dir.clone())
+    });
+    let lock_path = match validate_gpu_lock_path(ready.gpu_lock_path.as_deref(), data_dir.as_deref()) {
+        Ok(p) => p,
+        Err(why) => {
+            {
+                let mut g = worker.lock();
+                if g.generation != generation {
+                    return Err(START_CANCELLED.to_string());
+                }
+                g.state = STATE_STOPPING.to_string();
+            }
+            let _ = terminate_in_state(worker, false, env, data_dir.clone(), Some(ready.pid));
+            return fail(format!(
+                "sleap-connect started but didn't keep its side of the contract with SLEAP \
+                 ({why}), so SLEAP stopped it. Update sleap-connect, or report this if it is \
+                 current."
+            ));
+        }
+    };
+
     let status = {
         let mut g = worker.lock();
-        if g.generation == generation && g.state == STATE_RUNNING {
-            apply_cli_status(&mut g, cli);
-            if g.data_dir.is_none() {
-                log::warn!(
-                    "[managed-worker] worker pid {} not found in status --json; data dir unknown",
-                    ready.pid
-                );
-            }
+        if g.generation != generation || g.child.is_none() {
+            return Err(START_CANCELLED.to_string());
         }
+        g.state = STATE_RUNNING.to_string();
+        g.error = None;
+        g.pid = Some(ready.pid);
+        g.node_id = ready.node_id.clone();
+        if ready.worker_name.is_some() {
+            g.worker_name = ready.worker_name.clone();
+        }
+        if ready.network_scope.is_some() {
+            g.network_scope = ready.network_scope.clone();
+        }
+        g.relay_host = ready.relay_host.clone();
+        g.port = ready.port;
+        g.shared_folders = ready.shared_folders.clone();
+        g.external_workers.clear();
+        g.orphaned_workers.clear();
+        g.other_app_workers.clear();
+        apply_cli_status(&mut g, cli, env.app_pid);
+        g.gpu_lock_path = Some(lock_path.clone());
+        // A lock left by an earlier SLEAP that crashed (its pid is gone)
+        // holds nothing; clear it when we aren't about to hold one.
+        if g.local_gpu_jobs.is_empty() && g.gpu_lock_held.is_none() {
+            remove_stale_gpu_lock(&lock_path);
+        }
+        g.sync_gpu_lock_logged(env.app_pid);
         g.snapshot(env)
     };
     notify(&status);
@@ -1801,24 +2031,28 @@ pub fn stop_blocking(
         // Another stop owned the child and has finished terminating it.
         return worker.snapshot(env);
     }
-    let (my_gen, child, data_dir, worker_pid) = {
+    // The child stays in the state while it is stopped (see
+    // terminate_in_state), so the exit teardown can always reach it.
+    let (my_gen, has_child, data_dir, worker_pid) = {
         let mut g = worker.lock();
         g.generation = g.generation.wrapping_add(1);
-        let child = g.child.take();
+        let has_child = g.child.is_some();
         let data_dir = g.data_dir.clone();
         let worker_pid = g.pid;
-        g.stopping_pid = if child.is_some() { worker_pid } else { None };
-        g.state = if child.is_some() { STATE_STOPPING } else { STATE_STOPPED }.to_string();
+        g.stopping_pid = if has_child { worker_pid } else { None };
+        g.state = if has_child { STATE_STOPPING } else { STATE_STOPPED }.to_string();
         g.error = None;
         g.clear_runtime_fields();
         g.sync_gpu_lock_logged(env.app_pid);
-        (g.generation, child, data_dir, worker_pid)
+        (g.generation, has_child, data_dir, worker_pid)
     };
     notify(&worker.snapshot(env));
 
-    let problem = child.and_then(|mc| {
-        terminate_managed_child(mc, cancel_jobs, env, data_dir, worker_pid).err()
-    });
+    let problem = if has_child {
+        terminate_in_state(worker, cancel_jobs, env, data_dir, worker_pid).err()
+    } else {
+        None
+    };
 
     let status = {
         let mut g = worker.lock();
@@ -1847,26 +2081,28 @@ fn wait_while_stopping(worker: &ManagedWorker, env: &WorkerEnv) -> bool {
 
 /// Exit-path teardown (`RunEvent::Exit`, logout, update relaunch): there is no
 /// one to ask, so take the safe choice — stop serving, leave running jobs
-/// detached. Works in every phase, including `starting`.
+/// detached. Works in every phase, including `starting` and during another
+/// stop (which leaves the child in the state, so it is taken here).
+///
+/// Runs on the main thread while the app quits, so it is bounded: no CLI
+/// calls, no waiting on other threads, just SIGTERM → [`EXIT_GRACE`] →
+/// SIGKILL on Unix and a kill on Windows. `--parent-pid` stops a worker
+/// that outlives its launcher once the app is gone.
 pub fn teardown_blocking(worker: &ManagedWorker, env: &WorkerEnv) {
-    // A stop already in flight owns the child: let it finish (bounded), so
-    // the exit doesn't cut its terminate short. `--parent-pid` is the backstop.
-    wait_while_stopping(worker, env);
-    let (child, data_dir, worker_pid) = {
+    let child = {
         let mut g = worker.lock();
         g.generation = g.generation.wrapping_add(1);
         let child = g.child.take();
-        let data_dir = g.data_dir.clone();
-        let worker_pid = g.pid;
         g.state = STATE_STOPPED.to_string();
+        g.stopping_pid = None;
         g.clear_runtime_fields();
         // Local jobs are killed by the exit path too; drop our GPU lock.
         g.local_gpu_jobs.clear();
         g.sync_gpu_lock_logged(env.app_pid);
-        (child, data_dir, worker_pid)
+        child
     };
     if let Some(mc) = child {
-        let _ = terminate_managed_child(mc, false, env, data_dir, worker_pid);
+        quick_kill(mc, env.exit_grace());
     }
 }
 
@@ -1880,7 +2116,7 @@ pub fn refresh_blocking(worker: &ManagedWorker, env: &WorkerEnv) -> ManagedWorke
     let mut g = worker.lock();
     reap_if_exited(&mut g, env.app_pid);
     if let Some(cli) = cli {
-        apply_cli_status(&mut g, cli);
+        apply_cli_status(&mut g, cli, env.app_pid);
     }
     g.snapshot(env)
 }
@@ -1890,8 +2126,10 @@ pub fn refresh_blocking(worker: &ManagedWorker, env: &WorkerEnv) -> ManagedWorke
 pub enum OtherWorkers {
     /// CLI workers on this host.
     External,
-    /// `--managed` workers on this host that aren't our child.
+    /// `--managed` workers on this host that aren't our child, parent gone.
     Orphaned,
+    /// `--managed` workers of another running SLEAP.
+    OtherApp,
 }
 
 /// Stop the other local workers of one kind, each by its explicit data dir.
@@ -1909,6 +2147,7 @@ pub fn stop_others_blocking(
         let cached = match which {
             OtherWorkers::External => g.external_workers.clone(),
             OtherWorkers::Orphaned => g.orphaned_workers.clone(),
+            OtherWorkers::OtherApp => g.other_app_workers.clone(),
         };
         (g.pid, cached)
     };
@@ -1918,6 +2157,7 @@ pub fn stop_others_blocking(
             match which {
                 OtherWorkers::External => parts.external,
                 OtherWorkers::Orphaned => parts.orphaned,
+                OtherWorkers::OtherApp => parts.other_app,
             }
         }
         // Cached entries carry explicit data dirs, so they stay targeted.
@@ -2044,8 +2284,17 @@ pub fn begin_local_gpu_job(
 // Tauri glue
 // ---------------------------------------------------------------------------
 
+/// Sync the tray for `status` WITHOUT waiting on the main thread: tray and
+/// window calls run there, and a stop thread that waited on them while the
+/// main thread is busy quitting (`RunEvent::Exit` teardown) would stall. So
+/// the tray update is queued with `run_on_main_thread` and `tray_available`
+/// reports whether an icon exists right now (a lookup, no main thread).
 fn finalize_status<R: Runtime>(app: &AppHandle<R>, mut status: ManagedWorkerStatus) -> ManagedWorkerStatus {
-    status.tray_available = crate::tray::sync_tray(app, &status);
+    let (app2, snapshot) = (app.clone(), status.clone());
+    let _ = app.run_on_main_thread(move || {
+        crate::tray::sync_tray(&app2, &snapshot);
+    });
+    status.tray_available = crate::tray::tray_exists(app);
     status
 }
 
@@ -2128,6 +2377,12 @@ pub async fn begin_local_gpu_job_async<R: Runtime>(
     emit_status(app, &status);
     Ok(guard)
 }
+
+/// GPU hold of the warm `overlay-serve` sidecar (a model resident on the GPU
+/// for as long as overlays are on). Taken in `start_overlay_serve`, dropped in
+/// `stop_overlay_serve` and on exit.
+#[derive(Default)]
+pub struct OverlayGpuHold(pub Mutex<Option<LocalGpuJobGuard>>);
 
 /// GPU holds taken by the frontend around a whole multi-step local job (a
 /// top-down training runs one `sleap-nn` per model, then inference; without a
@@ -2259,19 +2514,22 @@ pub async fn managed_worker_revoke_client<R: Runtime>(
     Ok(emit_status(&app, &status))
 }
 
-/// Stop other local workers: CLI workers (`orphaned: false`, the default) or
-/// managed workers left over from an earlier session (`orphaned: true`).
+/// Stop other local workers, by explicit data dir: `which` = "external"
+/// (CLI workers, the default), "orphaned" (managed, parent gone) or
+/// "other_app" (another running SLEAP's). The frontend asks first when one
+/// runs a job (`requestStopOtherWorkers`).
 #[tauri::command]
 pub async fn managed_worker_stop_external<R: Runtime>(
     app: AppHandle<R>,
     cancel_jobs: Option<bool>,
-    orphaned: Option<bool>,
+    which: Option<String>,
 ) -> Result<ManagedWorkerStatus, String> {
     let worker = worker_state(&app);
-    let which = if orphaned.unwrap_or(false) {
-        OtherWorkers::Orphaned
-    } else {
-        OtherWorkers::External
+    let which = match which.as_deref().unwrap_or("external") {
+        "external" => OtherWorkers::External,
+        "orphaned" => OtherWorkers::Orphaned,
+        "other_app" => OtherWorkers::OtherApp,
+        other => return Err(format!("Unknown worker group \"{other}\"")),
     };
     let cancel = cancel_jobs.unwrap_or(false);
     let worker2 = worker.clone();

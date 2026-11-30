@@ -82,6 +82,33 @@ async function loadPathHere(path: string): Promise<void> {
 // double-invokes effects in dev (the toast would otherwise appear twice).
 let softwareDecodingToastShown = false;
 
+/**
+ * A tray menu action handed to this window (Rust brought it forward first).
+ * Stop Serving and Stop Serving & Quit go through the one stop path that asks
+ * first when a remote job is running.
+ */
+async function handleTrayAction(action: string | null | undefined): Promise<void> {
+  if (action === "stop-serving") {
+    await requestStopServing("stop");
+    return;
+  }
+  if (action === "stop-and-quit") {
+    await quitApp();
+    return;
+  }
+  if (action !== "copy-pair-code") return;
+  useAppStore.getState().setConnectWindowOpen(true, "this-computer");
+  const res = await useManagedWorkerStore.getState().fetchPairCode();
+  if (res?.code) {
+    try {
+      await navigator.clipboard?.writeText(res.code);
+      toast.success("Pairing code copied to clipboard");
+    } catch {
+      toast.info("Pairing code ready in Connect → This Computer");
+    }
+  }
+}
+
 export default function App() {
   useKeyboardShortcuts();
   useNativeMenu();
@@ -102,32 +129,21 @@ export default function App() {
       // window it brought forward, but a global listen() (target Any) would
       // receive them in every window and prompt / quit once per window.
       const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-      const fn = await getCurrentWebviewWindow().listen<string>("managed-worker-tray-action", async (event) => {
-        // Tray Stop Serving / Stop Serving & Quit: Rust has already brought the
-        // window forward; the stop goes through the one path that asks first
-        // when a remote job is running.
-        if (event.payload === "stop-serving") {
-          await requestStopServing("stop");
-          return;
-        }
-        if (event.payload === "stop-and-quit") {
-          await quitApp();
-          return;
-        }
-        if (event.payload !== "copy-pair-code") return;
-        useAppStore.getState().setConnectWindowOpen(true, "this-computer");
-        const res = await useManagedWorkerStore.getState().fetchPairCode();
-        if (res?.code) {
-          try {
-            await navigator.clipboard?.writeText(res.code);
-            toast.success("Pairing code copied to clipboard");
-          } catch {
-            toast.info("Pairing code ready in Connect → This Computer");
-          }
-        }
-      });
+      const fn = await getCurrentWebviewWindow().listen<string>(
+        "managed-worker-tray-action",
+        (event) => void handleTrayAction(event.payload),
+      );
       if (active) unlistenTray = fn;
       else fn();
+      // The tray may have created this window for an action before its page
+      // was listening: collect that action now.
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const pending = await invoke<string | null>(sleapCmd("managed_worker_take_tray_action"));
+        if (pending && active) await handleTrayAction(pending);
+      } catch {
+        // Older backend / no IPC: nothing queued.
+      }
     })();
     return () => {
       active = false;
