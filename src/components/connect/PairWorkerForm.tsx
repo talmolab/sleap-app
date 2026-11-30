@@ -216,6 +216,17 @@ export function WorkerQuickStart({
     !inviteExpired &&
     (effectiveCommandMode === "remote" ? inviteSession.hasIroh : inviteSession.localPollingArmed);
 
+  // Desktop "Remote machine" mode needs the iroh invite listener: without it
+  // the code carries no `app_iroh_id`, so the worker could never dial back.
+  // Don't hand out a command that cannot pair.
+  const remoteListenerFailed =
+    enableInvite &&
+    irohAvailable &&
+    effectiveCommandMode === "remote" &&
+    !!inviteSession &&
+    !inviteExpired &&
+    !inviteSession.hasIroh;
+
   return (
     <div
       data-testid="worker-quick-start"
@@ -389,6 +400,31 @@ export function WorkerQuickStart({
         ))}
       </div>
 
+      {remoteListenerFailed ? (
+        <div
+          role="alert"
+          data-testid="remote-pairing-unavailable"
+          className="space-y-1 rounded bg-red-500/10 border border-red-500/30 px-2 py-1.5 text-[10px] text-red-400"
+        >
+          <div className="flex items-start gap-1.5">
+            <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
+            <span className="flex-1">
+              Couldn&apos;t start remote pairing, so a worker on another machine can&apos;t reach
+              this app{inviteError ? ` (${inviteError})` : ""}. Try again, or choose
+              &ldquo;This computer / SSH tunnel&rdquo;.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refreshInviteSession()}
+            className="inline-flex items-center gap-0.5 text-primary hover:underline"
+          >
+            <RefreshCw className="h-2.5 w-2.5" />
+            Try again
+          </button>
+        </div>
+      ) : (
+        <>
       <p className="text-[10px] text-muted-foreground leading-relaxed">
         <span className="text-foreground/90 font-medium">Run in your data folder</span>{" "}
         (with <code className="bg-black/30 px-1 py-0.5 rounded font-mono">uv</code> installed) —
@@ -420,8 +456,11 @@ export function WorkerQuickStart({
         </Button>
       </div>
 
+        </>
+      )}
+
       {/* Mode-specific exposure & SSH tunnel guidance */}
-      {effectiveCommandMode === "remote" ? (
+      {remoteListenerFailed ? null : effectiveCommandMode === "remote" ? (
         <p className="text-[10px] text-muted-foreground/85 leading-snug">
           Runs in foreground (<code className="font-mono">Ctrl-C</code> to stop), end-to-end
           encrypted (direct P2P or via <code className="font-mono">relay.sleap.ai</code>). Add{" "}
@@ -463,7 +502,7 @@ export function WorkerQuickStart({
 
       {enableInvite && (
         <div className="space-y-1">
-          {inviteError && (
+          {inviteError && !remoteListenerFailed && (
             <div
               role="alert"
               className="flex items-start gap-1.5 rounded bg-red-500/10 border border-red-500/30 px-2 py-1 text-[10px] text-red-400"
@@ -492,7 +531,7 @@ export function WorkerQuickStart({
                   Refresh
                 </button>
               </>
-            ) : inviteSession ? (
+            ) : inviteSession && !remoteListenerFailed ? (
               <>
                 <Loader2
                   className={cn(
