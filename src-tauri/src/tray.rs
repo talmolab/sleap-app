@@ -176,13 +176,14 @@ pub fn sync_tray<R: Runtime>(app: &AppHandle<R>, status: &ManagedWorkerStatus) {
         return;
     }
 
+    // Note: tray menu events are dispatched ONCE from the single global
+    // `app.on_menu_event` handler in `lib.rs` (filtering `id.starts_with("tray.")`),
+    // NOT via `TrayIconBuilder::on_menu_event`, because Tauri v2 pushes builder
+    // menu listeners into a global vec that `remove_tray_by_id` does not prune.
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
         .tooltip(&tooltip)
-        .show_menu_on_left_click(true)
-        .on_menu_event(|app_handle, event| {
-            handle_tray_menu_event(app_handle, event.id().as_ref());
-        });
+        .show_menu_on_left_click(true);
 
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());

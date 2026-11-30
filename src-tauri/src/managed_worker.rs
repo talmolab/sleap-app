@@ -69,18 +69,29 @@ const BLOCKED_HOME_SUBDIRS: &[&str] = &[
 // Public IPC / JSON types
 // ---------------------------------------------------------------------------
 
+/// Deserialize either a missing field OR an explicit JSON `null` as `T::default()`.
+/// Needed because `sleap-connect`'s `PairedDevice.to_dict()` and `ServeProcess`
+/// emit explicit `null` for unset optional fields (`name`, `hostname`, etc.).
+fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    T: Default + Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PairedDeviceInfo {
     pub node_id: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub platform: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub app_version: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub paired_at: f64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub last_seen_at: f64,
 }
 
@@ -166,30 +177,30 @@ pub struct ReadyFilePayload {
     pub relay_host: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub shared_folders: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct CliJobsCounts {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub running: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub queued: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct CliWorkerEntry {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub data_dir: String,
     pub pid: u32,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub hostname: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub different_host: bool,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub mode: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub background: bool,
     #[serde(default)]
     pub worker_name: Option<String>,
@@ -201,17 +212,17 @@ pub struct CliWorkerEntry {
     pub relay_host: Option<String>,
     #[serde(default)]
     pub port: Option<u16>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub shared_folders: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub paired_devices: Vec<PairedDeviceInfo>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub jobs: CliJobsCounts,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct CliStatusOutput {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub workers: Vec<CliWorkerEntry>,
 }
 
@@ -711,6 +722,60 @@ pub fn partition_cli_workers(
 
 fn has_local_external_worker(externals: &[ExternalWorkerInfo]) -> bool {
     externals.iter().any(|w| !w.different_host)
+}
+
+/// Build the argv for `sleap-connect clients remove`, always inserting `--`
+/// before `node_id` so base64url keys starting with `-` (~1/64 Ed25519 keys)
+/// are never misparsed by Click as CLI options.
+pub fn build_revoke_client_args(node_id: &str) -> Vec<String> {
+    vec![
+        "clients".to_string(),
+        "remove".to_string(),
+        "--yes".to_string(),
+        "--".to_string(),
+        node_id.trim().to_string(),
+    ]
+}
+
+/// Build one `sleap-connect stop` argv per unique local (`!different_host`)
+/// external worker `data_dir`, falling back to bare `stop` only when no
+/// explicit `data_dir` is known. Ensures non-default `--data-dir` and
+/// `--ephemeral` external workers are actually stopped rather than returning
+/// `{"stopped": []}`.
+pub fn build_stop_external_invocations(
+    externals: &[ExternalWorkerInfo],
+    cancel_jobs: bool,
+) -> Vec<Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut invocations = Vec::new();
+    for ext in externals {
+        if ext.different_host {
+            continue;
+        }
+        let dir = ext.data_dir.trim();
+        if dir.is_empty() || !seen.insert(dir.to_string()) {
+            continue;
+        }
+        let mut args = vec![
+            "stop".to_string(),
+            "--data-dir".to_string(),
+            dir.to_string(),
+        ];
+        if cancel_jobs {
+            args.push("--cancel-jobs".to_string());
+        }
+        args.push("--json".to_string());
+        invocations.push(args);
+    }
+    if invocations.is_empty() {
+        let mut args = vec!["stop".to_string()];
+        if cancel_jobs {
+            args.push("--cancel-jobs".to_string());
+        }
+        args.push("--json".to_string());
+        invocations.push(args);
+    }
+    invocations
 }
 
 // ---------------------------------------------------------------------------
@@ -1462,12 +1527,7 @@ pub async fn managed_worker_revoke_client<R: Runtime>(
         .ok_or_else(|| "sleap-connect is not installed.".to_string())?;
 
     let (ok, stdout, stderr) = tauri::async_runtime::spawn_blocking(move || {
-        let args = vec![
-            "clients".to_string(),
-            "remove".to_string(),
-            "--yes".to_string(),
-            trimmed,
-        ];
+        let args = build_revoke_client_args(&trimmed);
         run_cli_with_timeout(&bin, &args, CLI_CMD_TIMEOUT)
     })
     .await
@@ -1497,25 +1557,48 @@ pub async fn managed_worker_stop_external<R: Runtime>(
         .ok_or_else(|| "sleap-connect is not installed.".to_string())?;
     let cancel = cancel_jobs.unwrap_or(false);
 
-    let (ok, stdout, stderr) = tauri::async_runtime::spawn_blocking(move || {
-        let mut args = vec!["stop".to_string()];
-        if cancel {
-            args.push("--cancel-jobs".to_string());
+    let (managed_pid, cached_externals) = {
+        let guard = worker.0.lock().map_err(|e| e.to_string())?;
+        (guard.pid, guard.external_workers.clone())
+    };
+
+    let stop_result = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        // Prefer fresh `status --json` external workers so custom `--data-dir` /
+        // `--ephemeral` workers are targeted accurately without ever touching our
+        // own managed worker. Fall back to cached externals if status probe fails.
+        let externals = match query_cli_status(&bin) {
+            Ok(cli) => partition_cli_workers(cli.workers, managed_pid).1,
+            Err(_) => cached_externals,
+        };
+        let invocations = build_stop_external_invocations(&externals, cancel);
+        let mut errors = Vec::new();
+        for args in invocations {
+            match run_cli_with_timeout(&bin, &args, CLI_STOP_TIMEOUT) {
+                Ok((true, _, _)) => {}
+                Ok((false, stdout, stderr)) => {
+                    let detail = if !stderr.trim().is_empty() {
+                        stderr.trim().to_string()
+                    } else {
+                        stdout.trim().to_string()
+                    };
+                    errors.push(detail);
+                }
+                Err(e) => errors.push(e),
+            }
         }
-        args.push("--json".to_string());
-        run_cli_with_timeout(&bin, &args, CLI_STOP_TIMEOUT)
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Failed to stop external CLI worker: {}",
+                errors.join("; ")
+            ))
+        }
     })
     .await
-    .map_err(|e| format!("Stop external worker task failed: {e}"))??;
+    .map_err(|e| format!("Stop external worker task failed: {e}"))?;
 
-    if !ok {
-        let detail = if !stderr.trim().is_empty() {
-            stderr.trim()
-        } else {
-            stdout.trim()
-        };
-        return Err(format!("Failed to stop external CLI worker: {detail}"));
-    }
+    stop_result?;
 
     // Clear stale error banner once external worker is stopped and refresh status.
     {
@@ -1857,5 +1940,160 @@ mod tests {
         assert!(!should_hide_to_tray_state("starting", false));
         assert!(should_hide_to_tray_state("running", true));
         assert!(should_hide_to_tray_state("starting", true));
+    }
+
+    #[test]
+    fn parse_cli_status_json_handles_explicit_null_optional_fields() {
+        let raw = r#"{
+          "workers": [
+            {
+              "data_dir": "/tmp/custom-worker",
+              "pid": 3003,
+              "hostname": null,
+              "different_host": false,
+              "mode": "managed",
+              "background": false,
+              "worker_name": null,
+              "node_id": null,
+              "network_scope": "local",
+              "relay_host": null,
+              "port": 9631,
+              "shared_folders": null,
+              "paired_devices": [
+                {
+                  "node_id": "-bLOqMJ4bFrRwFgFZas-0gfkqsmzJe-7TCaDz_AT3jY",
+                  "name": null,
+                  "platform": null,
+                  "app_version": null,
+                  "paired_at": null,
+                  "last_seen_at": null
+                }
+              ],
+              "jobs": { "running": null, "queued": null }
+            }
+          ]
+        }"#;
+        let parsed = parse_cli_status_json(raw).expect("null optional fields must deserialize");
+        assert_eq!(parsed.workers.len(), 1);
+        let w = &parsed.workers[0];
+        assert_eq!(w.hostname, "");
+        assert_eq!(w.shared_folders, Vec::<String>::new());
+        assert_eq!(w.jobs.running, 0);
+        assert_eq!(w.jobs.queued, 0);
+        assert_eq!(w.paired_devices.len(), 1);
+        let d = &w.paired_devices[0];
+        assert_eq!(d.node_id, "-bLOqMJ4bFrRwFgFZas-0gfkqsmzJe-7TCaDz_AT3jY");
+        assert_eq!(d.name, "");
+        assert_eq!(d.platform, "");
+        assert_eq!(d.app_version, "");
+        assert_eq!(d.paired_at, 0.0);
+        assert_eq!(d.last_seen_at, 0.0);
+    }
+
+    #[test]
+    fn build_revoke_client_args_inserts_double_dash_for_hyphen_node_ids() {
+        let key = "-bLOqMJ4bFrRwFgFZas-0gfkqsmzJe-7TCaDz_AT3jY";
+        assert_eq!(
+            build_revoke_client_args(key),
+            vec!["clients", "remove", "--yes", "--", key]
+        );
+    }
+
+    #[test]
+    fn build_stop_external_invocations_targets_each_local_data_dir_and_skips_remote_hosts() {
+        let externals = vec![
+            ExternalWorkerInfo {
+                data_dir: "/tmp/ephemeral-a".into(),
+                pid: 101,
+                hostname: "local".into(),
+                different_host: false,
+                mode: "background".into(),
+                background: true,
+                worker_name: None,
+                node_id: None,
+                network_scope: None,
+                relay_host: None,
+                port: None,
+                running_jobs: 0,
+                queued_jobs: 0,
+            },
+            // Duplicate data_dir should only be stopped once.
+            ExternalWorkerInfo {
+                data_dir: "/tmp/ephemeral-a".into(),
+                pid: 102,
+                hostname: "local".into(),
+                different_host: false,
+                mode: "background".into(),
+                background: true,
+                worker_name: None,
+                node_id: None,
+                network_scope: None,
+                relay_host: None,
+                port: None,
+                running_jobs: 0,
+                queued_jobs: 0,
+            },
+            ExternalWorkerInfo {
+                data_dir: "/Users/alice/.sleap-connect".into(),
+                pid: 103,
+                hostname: "local".into(),
+                different_host: false,
+                mode: "foreground".into(),
+                background: false,
+                worker_name: None,
+                node_id: None,
+                network_scope: None,
+                relay_host: None,
+                port: None,
+                running_jobs: 1,
+                queued_jobs: 0,
+            },
+            // Remote host worker must be ignored.
+            ExternalWorkerInfo {
+                data_dir: "/nfs/other-host".into(),
+                pid: 204,
+                hostname: "cluster-node-9".into(),
+                different_host: true,
+                mode: "background".into(),
+                background: true,
+                worker_name: None,
+                node_id: None,
+                network_scope: None,
+                relay_host: None,
+                port: None,
+                running_jobs: 0,
+                queued_jobs: 0,
+            },
+        ];
+
+        assert_eq!(
+            build_stop_external_invocations(&externals, false),
+            vec![
+                vec!["stop", "--data-dir", "/tmp/ephemeral-a", "--json"],
+                vec!["stop", "--data-dir", "/Users/alice/.sleap-connect", "--json"],
+            ]
+        );
+        assert_eq!(
+            build_stop_external_invocations(&externals, true),
+            vec![
+                vec!["stop", "--data-dir", "/tmp/ephemeral-a", "--cancel-jobs", "--json"],
+                vec![
+                    "stop",
+                    "--data-dir",
+                    "/Users/alice/.sleap-connect",
+                    "--cancel-jobs",
+                    "--json"
+                ],
+            ]
+        );
+        // Empty fallback uses default stop invocation.
+        assert_eq!(
+            build_stop_external_invocations(&[], false),
+            vec![vec!["stop", "--json"]]
+        );
+        assert_eq!(
+            build_stop_external_invocations(&[], true),
+            vec![vec!["stop", "--cancel-jobs", "--json"]]
+        );
     }
 }

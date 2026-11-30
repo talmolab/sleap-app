@@ -1163,11 +1163,14 @@ pub fn run() {
         );
       }
     })
-    // Native menu bar clicks (macOS): the web app runs the item by its id.
-    // Tray menu items use `tray.*` ids handled by TrayIconBuilder::on_menu_event.
+    // Native menu bar clicks (macOS) + tray menu clicks (`tray.*` ids).
+    // Dispatched here once so recreating the tray icon across start/stop cycles
+    // never accumulates duplicate global menu event listeners.
     .on_menu_event(|app, event| {
       let id = event.id().as_ref();
-      if !id.starts_with("tray.") {
+      if id.starts_with("tray.") {
+        tray::handle_tray_menu_event(app, id);
+      } else {
         app_menu::forward_menu_event(app, id);
       }
     })
