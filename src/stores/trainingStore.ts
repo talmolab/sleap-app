@@ -3073,6 +3073,16 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         set({ status: "error", error: "Training requires the desktop app" });
         return;
       }
+      // "Share This Computer" running a remote job holds the GPU: refuse local
+      // training up front (Rust's run_python_command enforces it too).
+      {
+        const { localGpuBlockReason } = await import("@/stores/managedWorkerStore");
+        const blocked = await localGpuBlockReason("training");
+        if (blocked) {
+          set({ status: "error", error: blocked });
+          return;
+        }
+      }
 
       const { runTraining, startZmqRelay, stopZmqRelay, startProgressRelay, stopProgressRelay, listenTrainingProgress } = await import("@/platform/backend");
       const labelsPath = await localTrainingLabelsPath(config);
@@ -3244,7 +3254,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const localSizeStats = computeInstanceSizeStats(localLabels);
       const cancelled = () => get().error === TRAINING_CANCELLED;
 
+      // Hold "Share This Computer"'s GPU lock for the whole run (every model
+      // plus the inference after), not just per sleap-nn call.
+      let gpuHold: import("@/lib/localGpuHold").LocalGpuHold | null = null;
       try {
+        gpuHold = await (await import("@/lib/localGpuHold")).beginLocalGpuHold("training");
         for (let i = 0; i < trainSlots.length; i++) {
           // A Cancel that lands between two models (top-down) has no process
           // to kill — don't start the next one.
@@ -3637,6 +3651,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         try { await stopZmqRelay(); } catch { /* ignore */ }
         // The job is over (done, failed or cancelled): delete its copy.
         await labelsCopy.release();
+        await gpuHold?.release();
       }
     }
   },

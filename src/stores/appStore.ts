@@ -631,7 +631,16 @@ export interface AppState {
   diagnosticsDialogOpen: boolean;
   /** The Connect window (PR4b) — paired workers and every job on them. */
   connectWindowOpen: boolean;
+  /** Which Connect view section to show when opening ConnectDialog (desktop). */
+  connectWindowTab: "workers" | "this-computer";
   quitConfirmOpen: boolean;
+  /** Running-remote-job prompt before stopping "Share This Computer"
+   *  (see src/lib/managedWorkerStop.ts). */
+  workerStopConfirmOpen: boolean;
+  workerStopRunningJobs: number;
+  workerStopContext: "stop" | "restart" | "quit" | "update" | "other";
+  workerStopCanLetFinish: boolean;
+  workerStopJobsUncertain: boolean;
 
   // === Getting-started tutorial (transient, not persisted) ===
   tutorialActive: boolean;
@@ -790,7 +799,8 @@ export interface AppState {
   setLabelingTipsDialogOpen: (open: boolean) => void;
   setHelpDialogOpen: (open: boolean) => void;
   setDiagnosticsDialogOpen: (open: boolean) => void;
-  setConnectWindowOpen: (open: boolean) => void;
+  setConnectWindowOpen: (open: boolean, tab?: "workers" | "this-computer") => void;
+  setConnectWindowTab: (tab: "workers" | "this-computer") => void;
   setMenuSearchDialogOpen: (open: boolean) => void;
   /** Start the getting-started tutorial from its first step. */
   startTutorial: () => void;
@@ -1175,7 +1185,13 @@ export const useAppStore = create<AppState>()(
       configDialogRequest: null,
       diagnosticsDialogOpen: false,
       connectWindowOpen: false,
+      connectWindowTab: "workers",
       quitConfirmOpen: false,
+      workerStopConfirmOpen: false,
+      workerStopRunningJobs: 0,
+      workerStopContext: "stop",
+      workerStopCanLetFinish: true,
+      workerStopJobsUncertain: false,
 
       tutorialActive: false,
       tutorialStepIndex: 0,
@@ -1759,9 +1775,19 @@ export const useAppStore = create<AppState>()(
           state.diagnosticsDialogOpen = open;
         }),
 
-      setConnectWindowOpen: (open) =>
+      setConnectWindowOpen: (open, tab) =>
         set((state) => {
           state.connectWindowOpen = open;
+          if (tab) {
+            state.connectWindowTab = tab;
+          } else if (open) {
+            state.connectWindowTab = "workers";
+          }
+        }),
+
+      setConnectWindowTab: (tab) =>
+        set((state) => {
+          state.connectWindowTab = tab;
         }),
 
       startTutorial: () => {

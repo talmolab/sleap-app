@@ -16,6 +16,7 @@ import {
 } from "@/lib/multiSkeletonInference";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { toast } from "@/lib/notify";
+import { isTauri } from "@/platform/index";
 import { appendLogLine, lastErrorLine, subprocessFailureMessage } from "@/lib/processLog";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
 import { mergeModeForRun } from "@/lib/predictionMergeMode";
@@ -716,6 +717,17 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     // on it while the window holds unsaved labels would predict the wrong
     // frames and miss newly labeled ones for "exclude user labeled".
     if (!remoteOpts?.remote) {
+      // "Share This Computer" running a remote job holds the GPU: refuse local
+      // inference up front (Rust's run_python_command enforces it too).
+      if (isTauri) {
+        const { localGpuBlockReason } = await import("@/stores/managedWorkerStore");
+        const blocked = await localGpuBlockReason("inference");
+        if (blocked) {
+          set({ status: "error", error: blocked });
+          toast.error("Local inference can't start", { description: blocked });
+          return;
+        }
+      }
       const { confirmSaveBeforeRun } = await import("@/lib/unsavedGuard");
       if (!(await confirmSaveBeforeRun(useAppStore.getState().projectPath, "inference"))) return;
     }
@@ -920,7 +932,10 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       const labelsCopy = createJobLabelsCopy("inference", (line) =>
         set((s) => ({ log: [...s.log, line] })),
       );
+      // Hold "Share This Computer"'s GPU lock across every per-video run.
+      let gpuHold: import("@/lib/localGpuHold").LocalGpuHold | null = null;
       try {
+        gpuHold = await (await import("@/lib/localGpuHold")).beginLocalGpuHold("inference");
         if (multiSkeleton) {
           await runLocalSkeletonRuns(config, projectPath, labels, set, labelsCopy);
           return;
@@ -1053,6 +1068,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
         });
       } finally {
         await labelsCopy.release();
+        await gpuHold?.release();
       }
     }
   },

@@ -13,13 +13,20 @@ export interface WorkerBadge {
   title?: string;
 }
 
-/** Concise lifecycle badge (`Session` / `Until jobs done` / `Background` / `Always-on` / `Ephemeral`). */
+/** Concise lifecycle badge (`Desktop` / `Session` / `Until jobs done` / `Background` / `Always-on` / `Ephemeral`). */
 export function workerLifecycleBadge(
   info: WorkerInfo | undefined,
   ephemeralFlag?: boolean,
 ): WorkerBadge | null {
   const lc = info?.lifecycle;
   if (lc) {
+    if (lc.mode === "managed") {
+      return {
+        label: "Desktop",
+        tone: "neutral",
+        title: "Managed by SLEAP Desktop — stops when SLEAP closes",
+      };
+    }
     if (lc.mode === "ephemeral") {
       return {
         label: "Ephemeral",

@@ -3,14 +3,18 @@
  * paired worker and the jobs on it.
  */
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, BookOpen, Power, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Laptop, Power, RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDocsUrl } from "@/lib/docsUrl";
 import { openExternal } from "@/lib/openExternal";
+import { isTauri } from "@/platform/index";
+import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { remoteComputeDocsUrl, WorkerQuickStart } from "./PairWorkerForm";
+import { ShareComputerSection } from "./ShareComputerSection";
 import { WorkerList } from "./WorkerList";
 import { WorkerJobs } from "./WorkerJobs";
 import { WorkerDataAccess } from "./WorkerDataAccess";
@@ -44,6 +48,12 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
   const releaseIdleConnections = useConnectStore((s) => s.releaseIdleConnections);
   const pruneOfflineEphemeralWorkers = useConnectStore((s) => s.pruneOfflineEphemeralWorkers);
 
+  const connectWindowTab = useAppStore((s) => s.connectWindowTab);
+  const setConnectWindowTab = useAppStore((s) => s.setConnectWindowTab);
+  const managedStatus = useManagedWorkerStore((s) => s.status);
+  const managedActive = isManagedWorkerActive(managedStatus);
+  const showingThisComputer = isTauri && connectWindowTab === "this-computer";
+
   const [pickedWorkerId, setPickedWorkerId] = useState<string | null>(null);
   const [tab, setTab] = useState<WorkerTab>("jobs");
   const [refreshToken, setRefreshToken] = useState(0);
@@ -54,6 +64,7 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
     if (!open) return;
     pruneOfflineEphemeralWorkers();
     for (const w of useConnectStore.getState().pairedWorkers) void refreshWorkerInfo(w.nodeId);
+    if (isTauri) void useManagedWorkerStore.getState().refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -70,7 +81,10 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
     setRefreshing(true);
     setRefreshToken((t) => t + 1);
     try {
-      await Promise.all(pairedWorkers.map((w) => refreshWorkerInfo(w.nodeId)));
+      await Promise.all([
+        ...pairedWorkers.map((w) => refreshWorkerInfo(w.nodeId)),
+        ...(isTauri ? [useManagedWorkerStore.getState().refresh()] : []),
+      ]);
     } finally {
       setRefreshing(false);
     }
@@ -122,6 +136,33 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
           <DialogDescription className="text-xs text-muted-foreground mt-0">
             Your workers and the jobs on them
           </DialogDescription>
+          {isTauri && (
+            <Tabs
+              value={connectWindowTab}
+              onValueChange={(v) => setConnectWindowTab(v as "workers" | "this-computer")}
+              className="ml-3"
+            >
+              <TabsList className="h-7">
+                <TabsTrigger value="workers" className="text-xs h-6 px-2.5">
+                  Paired workers
+                </TabsTrigger>
+                <TabsTrigger
+                  value="this-computer"
+                  data-testid="connect-tab-this-computer"
+                  className="text-xs h-6 px-2.5 gap-1.5"
+                >
+                  <Laptop className="h-3 w-3" />
+                  This Computer
+                  {managedActive && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                      aria-label="Sharing active"
+                    />
+                  )}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
           <div className="ml-auto flex items-center gap-1">
             <Button variant="ghost" size="xs" className="text-xs" asChild>
               <a
@@ -156,6 +197,13 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
           </DialogClose>
         </div>
 
+        {showingThisComputer ? (
+          <div className="flex-1 min-h-0 overflow-y-auto p-6">
+            <div className="mx-auto max-w-2xl">
+              <ShareComputerSection />
+            </div>
+          </div>
+        ) : (
         <div className="flex flex-1 min-h-0">
           <div className="w-[320px] shrink-0 border-r flex flex-col overflow-hidden">
             <div className="h-[45%] shrink-0 overflow-y-auto">
@@ -281,6 +329,7 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
             )}
           </div>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );

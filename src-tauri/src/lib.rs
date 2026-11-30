@@ -4,8 +4,10 @@ mod connect_identity;
 mod environment;
 mod fs_grants;
 mod iroh_client;
+mod managed_worker;
 mod mcp_bridge;
 mod sleap_share;
+mod tray;
 mod update_channels;
 
 use std::collections::HashMap;
@@ -682,6 +684,70 @@ fn close_iroh_connections(
     });
 }
 
+/// Tear down all managed sidecar processes (OverlayServe, ZmqRelay, ProgressRelay,
+/// RunningProcess) and clear the diagnostics `session.running` sentinel. Safe to
+/// call multiple times (idempotent).
+pub(crate) fn cleanup_all_sidecars_sync<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    if let Some(overlay) = app.try_state::<OverlayServe>() {
+        if let Ok(mut guard) = overlay.0.lock() {
+            for mut child in guard.drain(..) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(zmq) = app.try_state::<ZmqRelay>() {
+        if let Ok(mut guard) = zmq.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(progress) = app.try_state::<ProgressRelay>() {
+        if let Ok(mut guard) = progress.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(running) = app.try_state::<RunningProcess>() {
+        if let Ok(mut guard) = running.0.lock() {
+            if let Some(child) = guard.take() {
+                let _ = child.kill();
+            }
+        }
+    }
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        let _ = std::fs::remove_file(dir.join("sleap-logs").join("session.running"));
+    }
+}
+
+/// Cleanly stop the managed worker, remove the tray icon, tear down all sidecars,
+/// remove `session.running`, and exit the app process. Callers decide
+/// `cancel_worker_jobs` AFTER asking the user (frontend `quitApp`); this never
+/// prompts.
+pub(crate) async fn quit_app_clean_internal<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    cancel_worker_jobs: bool,
+) {
+    let _ = managed_worker::stop_managed_worker_internal(app, cancel_worker_jobs).await;
+    tray::remove_tray(app);
+    cleanup_all_sidecars_sync(app);
+    app.exit(0);
+}
+
+#[tauri::command]
+async fn app_quit_clean<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    cancel_worker_jobs: Option<bool>,
+) -> Result<(), String> {
+    quit_app_clean_internal(&app, cancel_worker_jobs.unwrap_or(false)).await;
+    Ok(())
+}
+
 /// SPIKE (spike/tauri-localhost-origin): the inlined "sleap" plugin bundling the range
 /// reader's byte-pipe commands (`read_range`, `file_size`) so they resolve as
 /// `plugin:sleap|...` and stay reachable from the http://localhost (remote) origin. The
@@ -769,6 +835,17 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             sleap_share::sleap_share_temp_path,
             sleap_share::sleap_share_upload_file,
             sleap_share::sleap_share_cancel_upload,
+            managed_worker::managed_worker_status,
+            managed_worker::managed_worker_start,
+            managed_worker::managed_worker_stop,
+            managed_worker::managed_worker_pair_code,
+            managed_worker::managed_worker_revoke_client,
+            managed_worker::managed_worker_stop_external,
+            managed_worker::managed_worker_set_close_to_tray,
+            managed_worker::managed_worker_gpu_hold_begin,
+            managed_worker::managed_worker_gpu_hold_end,
+            tray::managed_worker_take_tray_action,
+            app_quit_clean,
         ])
         .build()
 }
@@ -925,6 +1002,7 @@ fn localhost_capability(port: u16) -> String {
     "core:window:allow-set-title",
     "core:window:allow-set-focus",
     "core:window:allow-show",
+    "core:window:allow-hide",
     "core:window:allow-unminimize",
     "core:webview:allow-create-webview-window",
     "sleap:default"
@@ -1067,6 +1145,10 @@ pub fn run() {
     .manage(connect_identity::ConnectIdentity::default())
     .manage(iroh_client::IrohClients::default())
     .manage(iroh_client::IrohPairInvites::default())
+    .manage(managed_worker::ManagedWorker::default())
+    .manage(managed_worker::GpuHolds::default())
+    .manage(managed_worker::OverlayGpuHold::default())
+    .manage(tray::PendingTrayActions::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
     // crashed) drop its claim so a later open can't be mis-routed to a dead
     // window. The frontend keeps the map otherwise (window_set_file).
@@ -1076,6 +1158,8 @@ pub fn run() {
     .on_page_load(|webview, payload| {
       if payload.event() == tauri::webview::PageLoadEvent::Started {
         use tauri::Manager;
+        // A reload abandons the page's GPU holds (its finally{} never runs).
+        managed_worker::release_gpu_holds_for(webview.app_handle(), webview.label());
         close_iroh_connections(
           webview.state::<iroh_client::IrohClients>().inner(),
           webview.state::<iroh_client::IrohPairInvites>().inner(),
@@ -1083,26 +1167,52 @@ pub fn run() {
         );
       }
     })
-    // Native menu bar clicks (macOS): the web app runs the item by its id.
-    .on_menu_event(|app, event| app_menu::forward_menu_event(app, event.id().as_ref()))
+    // Native menu bar clicks (macOS) + tray menu clicks (`tray.*` ids).
+    // Dispatched here once so recreating the tray icon across start/stop cycles
+    // never accumulates duplicate global menu event listeners.
+    .on_menu_event(|app, event| {
+      let id = event.id().as_ref();
+      if id.starts_with("tray.") {
+        tray::handle_tray_menu_event(app, id);
+      } else {
+        app_menu::forward_menu_event(app, id);
+      }
+    })
     .on_window_event(|window, event| {
       // OS drag-and-drop onto a window: grant the dropped files/folders their fs
       // scope from the native event (see fs_grants::grant_on_window_drop for why
       // this is a WINDOW event and why the grant lands before the page's reads).
       fs_grants::grant_on_window_drop(window, event);
-      if let tauri::WindowEvent::Destroyed = event {
-        use tauri::Manager;
-        window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());
-        close_iroh_connections(
-          window.state::<iroh_client::IrohClients>().inner(),
-          window.state::<iroh_client::IrohPairInvites>().inner(),
-          window.label(),
-        );
-        // The diagnostics "running" sentinel is intentionally NOT cleared here:
-        // with multiple windows (File > New Project spawns a sibling) a per-window
-        // Destroyed would clear the SHARED sentinel while other windows are still
-        // alive. It means "the app is running" and is cleared once, on
-        // RunEvent::Exit (see app.run below) — reliable even for the macOS Cmd+Q.
+      use tauri::{Emitter, Manager};
+      match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+          // Close-to-tray (opt-in): ONLY when closing the last window, the
+          // managed worker is active, close_to_tray is explicitly enabled, AND a
+          // tray icon actually exists to bring the window back. Without an icon
+          // the close proceeds and the frontend's quit flow (with its running-
+          // job prompt) decides; it never hides into nothing.
+          let is_last = window.app_handle().webview_windows().len() <= 1;
+          if is_last && tray::can_hide_to_tray(window.app_handle()) {
+            api.prevent_close();
+            let _ = window.hide();
+            let _ = window.app_handle().emit("managed-worker-hidden-to-tray", ());
+          }
+        }
+        tauri::WindowEvent::Destroyed => {
+          managed_worker::release_gpu_holds_for(window.app_handle(), window.label());
+          window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());
+          close_iroh_connections(
+            window.state::<iroh_client::IrohClients>().inner(),
+            window.state::<iroh_client::IrohPairInvites>().inner(),
+            window.label(),
+          );
+          // The diagnostics "running" sentinel is intentionally NOT cleared here:
+          // with multiple windows (File > New Project spawns a sibling) a per-window
+          // Destroyed would clear the SHARED sentinel while other windows are still
+          // alive. It means "the app is running" and is cleared once, on
+          // RunEvent::Exit (see app.run below) — reliable even for the macOS Cmd+Q.
+        }
+        _ => {}
       }
     })
     // All native commands live in the inlined `sleap` plugin (see sleap_plugin()) so they
@@ -1216,6 +1326,7 @@ pub fn run() {
     } else {
       tauri::WebviewUrl::App("index.html".into())
     };
+    app.manage(tray::MainWindowUrl(url.clone()));
     tauri::WebviewWindowBuilder::new(app, "main", url)
       .title("SLEAP")
       .inner_size(1280.0, 800.0)
@@ -1241,16 +1352,27 @@ pub fn run() {
     .build(tauri::generate_context!())
     .expect("error while building tauri application");
 
-  app.run(|_app_handle, _event| {
-    use tauri::Manager;
-    // Clear the diagnostics "running" sentinel exactly once, when the app is
-    // actually exiting. RunEvent::Exit fires on every quit path — including the
-    // macOS predefined Cmd+Q, which terminates the process without reliably running
-    // the per-window Destroyed handler — so a clean quit never leaves the sentinel
-    // behind (which would falsely re-trigger the crash-recovery prompt next launch).
-    if matches!(&_event, tauri::RunEvent::Exit) {
-      if let Ok(dir) = _app_handle.path().app_local_data_dir() {
-        let _ = std::fs::remove_file(dir.join("sleap-logs").join("session.running"));
+  app.run(|app_handle, event| {
+    // Tear down ManagedWorker + all sidecars (OverlayServe, ZmqRelay, ProgressRelay,
+    // RunningProcess) and clear the diagnostics "running" sentinel on EVERY exit path
+    // — including macOS native Cmd+Q — so quitting never leaks child processes or
+    // falsely re-triggers crash-recovery on next launch.
+    //
+    // Exits that reach here without our quit prompt (Dock ▸ Quit and logout on
+    // macOS go straight to applicationWillTerminate, which can't be cancelled;
+    // OS shutdown elsewhere) take the safe choice: stop serving, leave any
+    // remote job running detached (teardown never cancels jobs). In-app quits
+    // (menu, window close, tray, update-and-relaunch) ask first in the frontend.
+    if matches!(&event, tauri::RunEvent::Exit) {
+      managed_worker::teardown_sync(app_handle);
+      cleanup_all_sidecars_sync(app_handle);
+    }
+    // macOS: clicking the Dock icon while hidden to tray (no visible windows) brings
+    // the main window back to the foreground.
+    #[cfg(target_os = "macos")]
+    if let tauri::RunEvent::Reopen { has_visible_windows, .. } = &event {
+      if !*has_visible_windows {
+        tray::show_or_recreate_main_window(app_handle);
       }
     }
     // macOS delivers files opened via Finder / a file association ("Open With",
@@ -1269,16 +1391,16 @@ pub fn run() {
     // they can't double-load the same file.
     #[cfg(target_os = "macos")]
     {
-      use tauri::Emitter;
-      if let tauri::RunEvent::Opened { urls } = _event {
+      use tauri::{Emitter, Manager};
+      if let tauri::RunEvent::Opened { urls } = event {
         if let Some(deep_link) = urls
           .iter()
           .find(|u| u.scheme().eq_ignore_ascii_case("sleap"))
           .map(|u| u.as_str().to_string())
         {
           println!("[sleap-label] opened deep link (sleap://...)");
-          *_app_handle.state::<InitialUrl>().0.lock().unwrap() = Some(deep_link);
-          let _ = _app_handle.emit("open-url", ());
+          *app_handle.state::<InitialUrl>().0.lock().unwrap() = Some(deep_link);
+          let _ = app_handle.emit("open-url", ());
         } else if let Some(path) = urls
           .iter()
           .filter_map(|u| u.to_file_path().ok())
@@ -1286,9 +1408,9 @@ pub fn run() {
           .map(|p| p.to_string_lossy().into_owned())
         {
           println!("[sleap-label] opened file: {path}");
-          allow_opened_file_in_fs_scope(_app_handle, &path);
-          *_app_handle.state::<InitialFile>().0.lock().unwrap() = Some(path);
-          let _ = _app_handle.emit("open-file", ());
+          allow_opened_file_in_fs_scope(app_handle, &path);
+          *app_handle.state::<InitialFile>().0.lock().unwrap() = Some(path);
+          let _ = app_handle.emit("open-file", ());
         }
       }
     }

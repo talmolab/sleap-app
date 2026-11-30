@@ -16,6 +16,7 @@ import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { TrainingConfigDialog } from "@/components/dialogs/TrainingConfigDialog";
@@ -828,6 +829,11 @@ function TrainingPanelContent() {
   const tutorialActive = useAppStore((s) => s.tutorialActive);
   const tutorialSteps = useAppStore((s) => s.tutorialSteps);
   const tutorialStepIndex = useAppStore((s) => s.tutorialStepIndex);
+  const managedWorkerStatus = useManagedWorkerStore((s) => s.status);
+  const workerGpuBusy =
+    isTauri &&
+    isManagedWorkerActive(managedWorkerStatus) &&
+    (managedWorkerStatus?.running_jobs ?? 0) > 0;
 
   // Auto-load a config when a slot has none: prefer the EXACT config from that
   // head's most recently trained run under `{projectDir}/models/` (same
@@ -1872,11 +1878,40 @@ function TrainingPanelContent() {
         )}
         {status === "idle" && (
           <>
+            {!remoteEnabled && workerGpuBusy && managedWorkerStatus && (
+              <div
+                data-testid="training-gpu-contention-warning"
+                className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-200"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1 flex-1 min-w-0">
+                  <p>
+                    This computer&apos;s GPU is currently running{" "}
+                    <strong>
+                      {managedWorkerStatus.running_jobs} remote job
+                      {managedWorkerStatus.running_jobs === 1 ? "" : "s"}
+                    </strong>{" "}
+                    for SLEAP Connect, so local training can&apos;t start until{" "}
+                    {managedWorkerStatus.running_jobs === 1 ? "it finishes" : "they finish"} (both
+                    would compete for the GPU). Train on a worker instead, or stop sharing.
+                  </p>
+                  <button
+                    type="button"
+                    className="underline text-amber-300 hover:text-amber-100"
+                    onClick={() =>
+                      useAppStore.getState().setConnectWindowOpen(true, "this-computer")
+                    }
+                  >
+                    Manage sharing…
+                  </button>
+                </div>
+              </div>
+            )}
             <div className="flex gap-2">
               <Button
                 className="flex-1 h-8 text-xs"
                 onClick={handleStart}
-                disabled={!canStart || dryRunning}
+                disabled={!canStart || dryRunning || (!remoteEnabled && workerGpuBusy)}
                 data-tutorial="start-training-button"
               >
                 <Upload className="h-3.5 w-3.5 mr-1.5" />

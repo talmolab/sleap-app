@@ -48,7 +48,7 @@ import {
   sleapNnVersionSpecifier,
   type SleapNnChannel,
 } from "@/lib/sleapNnVersion";
-import { sleapConnectToolSpec } from "@/lib/workerCommand";
+import { SLEAP_CONNECT_PRERELEASE_SPEC, sleapConnectToolSpec } from "@/lib/workerCommand";
 
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
 
@@ -164,6 +164,14 @@ export interface EnvironmentState {
    * executables. The worker's settings (~/.sleap-connect) aren't touched.
    */
   switchToSleapConnect: () => Promise<void>;
+  /**
+   * Install or update `sleap-connect` for "Share This Computer": the pinned
+   * pre-release spec (`SLEAP_CONNECT_PRERELEASE_SPEC`, which also brings the
+   * sleap-nn that runs the jobs) via `uv tool install --force`, replacing a
+   * legacy `sleap-rtc` install first. Never an unpinned `sleap-connect`: the
+   * managed worker needs the managed API.
+   */
+  installSleapConnect: () => Promise<void>;
   doUpdateUv: () => Promise<void>;
   doInstallUv: () => Promise<void>;
   clearInstallLog: () => void;
@@ -938,6 +946,58 @@ export const useEnvironmentStore = create<EnvironmentState>()(
               false,
               onEvent
             );
+          }
+          set({ installStatus: failed ? "error" : "done" });
+          await get().refresh();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          set((state) => ({
+            installStatus: "error",
+            installLog: [...state.installLog, `Error: ${msg}`],
+          }));
+        }
+      },
+
+      installSleapConnect: async () => {
+        const { selectedPythonPath, interpreters, pythonCheck } = get();
+        set({
+          installStatus: "installing",
+          installTarget: "sleap-connect (for sharing this computer)",
+          installLog: [],
+        });
+        let failed = false;
+        const onEvent = (event: ProcessEvent) => {
+          if (event.event === "stdout" || event.event === "stderr") {
+            set((state) => ({ installLog: [...state.installLog, event.data.line] }));
+          } else if (event.event === "finished" && !event.data.success) {
+            failed = true;
+          }
+        };
+        try {
+          if (get().tools.some((t) => t.name === "sleap-rtc")) {
+            // Both provide the same executables; the worker's settings stay.
+            await uninstallUvToolCmd("sleap-rtc", onEvent);
+          }
+          // The [nn] extra pulls sleap-nn, so use a Python it supports.
+          const selectedVersion = selectedPythonPath
+            ? (interpreters.find((i) => i.path === selectedPythonPath)?.version ??
+              pythonCheck?.version ??
+              null)
+            : null;
+          const pythonArg =
+            selectedPythonPath && selectedVersion && isPythonVersionCompatible(selectedVersion)
+              ? selectedPythonPath
+              : SLEAP_NN_PYTHON_SPEC;
+          set((state) => ({
+            installLog: [
+              ...state.installLog,
+              `[env] Installing ${SLEAP_CONNECT_PRERELEASE_SPEC} (Python ${pythonArg})`,
+            ],
+          }));
+          if (!failed) {
+            await installUvToolCmd(SLEAP_CONNECT_PRERELEASE_SPEC, pythonArg, true, onEvent, [
+              "--torch-backend=auto",
+            ]);
           }
           set({ installStatus: failed ? "error" : "done" });
           await get().refresh();

@@ -31,6 +31,7 @@ import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
 import { describeClip, normalizeClip } from "@/lib/postTrainingTarget";
 import { sanitizeSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
 import { useConnectStore } from "@/stores/connectStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { isTauri } from "../../platform/index";
@@ -55,6 +56,7 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
+  AlertTriangle,
   FolderOpen,
   Folder,
   Play,
@@ -708,6 +710,11 @@ function InferencePanelContent() {
   const [filterMinCentroidDistance, setFilterMinCentroidDistance] = useState<number | null>(DEFAULTS.filterMinCentroidDistance);
   const [merging, setMerging] = useState(false);
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
+  const managedWorkerStatus = useManagedWorkerStore((s) => s.status);
+  const workerGpuBusy =
+    isTauri &&
+    isManagedWorkerActive(managedWorkerStatus) &&
+    (managedWorkerStatus?.running_jobs ?? 0) > 0;
 
   // The single-skeleton Tracking section's values, for TrackingFields.
   const singleTracking: TrackingValues = {
@@ -1678,10 +1685,39 @@ function InferencePanelContent() {
             </>
           );
         })()}
+        {!remoteEnabled && workerGpuBusy && managedWorkerStatus && (
+          <div
+            data-testid="inference-gpu-contention-warning"
+            className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-200"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1 min-w-0">
+              <p>
+                This computer&apos;s GPU is currently running{" "}
+                <strong>
+                  {managedWorkerStatus.running_jobs} remote job
+                  {managedWorkerStatus.running_jobs === 1 ? "" : "s"}
+                </strong>{" "}
+                for SLEAP Connect, so local inference can&apos;t start until{" "}
+                {managedWorkerStatus.running_jobs === 1 ? "it finishes" : "they finish"} (both
+                would compete for the GPU). Run it on a worker instead, or stop sharing.
+              </p>
+              <button
+                type="button"
+                className="underline text-amber-300 hover:text-amber-100"
+                onClick={() =>
+                  useAppStore.getState().setConnectWindowOpen(true, "this-computer")
+                }
+              >
+                Manage sharing…
+              </button>
+            </div>
+          </div>
+        )}
         <Button
           className="w-full h-8 text-xs"
           onClick={handleRunInference}
-          disabled={!canRun}
+          disabled={!canRun || (!remoteEnabled && workerGpuBusy)}
           data-tutorial="run-inference-button"
         >
           <Play className="h-3.5 w-3.5 mr-1.5" /> {remoteEnabled ? "Run Remote Inference" : "Run Inference"}

@@ -8,6 +8,10 @@ import { useWindowTitle } from "./hooks/useWindowTitle";
 import { useAppStore } from "./stores/appStore";
 import { useEnvironmentStore } from "./stores/environmentStore";
 import { useSleapShareStore } from "./stores/sleapShareStore";
+import {
+  startManagedWorkerStatusListener,
+  useManagedWorkerStore,
+} from "./stores/managedWorkerStore";
 import { applyHashState, initUrlStateSync } from "./lib/urlState";
 import { loadProjectFromPath, loadProjectFromUrl } from "./lib/loadProject";
 import {
@@ -19,7 +23,8 @@ import {
 import { getSleapShareBaseUrl } from "./lib/sleapShare/config";
 import { readOpenFileParam } from "./lib/windowRouting";
 import { isTauri } from "./platform";
-import { setupCloseHandler } from "./lib/quit";
+import { quitApp, setupCloseHandler } from "./lib/quit";
+import { requestStopServing } from "./lib/managedWorkerStop";
 import { toast } from "./lib/notify";
 import {
   configureLibavDecoder,
@@ -77,6 +82,33 @@ async function loadPathHere(path: string): Promise<void> {
 // double-invokes effects in dev (the toast would otherwise appear twice).
 let softwareDecodingToastShown = false;
 
+/**
+ * A tray menu action handed to this window (Rust brought it forward first).
+ * Stop Serving and Stop Serving & Quit go through the one stop path that asks
+ * first when a remote job is running.
+ */
+async function handleTrayAction(action: string | null | undefined): Promise<void> {
+  if (action === "stop-serving") {
+    await requestStopServing("stop");
+    return;
+  }
+  if (action === "stop-and-quit") {
+    await quitApp();
+    return;
+  }
+  if (action !== "copy-pair-code") return;
+  useAppStore.getState().setConnectWindowOpen(true, "this-computer");
+  const res = await useManagedWorkerStore.getState().fetchPairCode();
+  if (res?.code) {
+    try {
+      await navigator.clipboard?.writeText(res.code);
+      toast.success("Pairing code copied to clipboard");
+    } catch {
+      toast.info("Pairing code ready in Connect → This Computer");
+    }
+  }
+}
+
 export default function App() {
   useKeyboardShortcuts();
   useNativeMenu();
@@ -84,6 +116,40 @@ export default function App() {
 
   useEffect(() => {
     setupCloseHandler();
+  }, []);
+
+  // Desktop managed worker status listener + tray menu actions (e.g. Copy Pairing Code).
+  useEffect(() => {
+    if (!isTauri) return;
+    const stopStatus = startManagedWorkerStatusListener();
+    let active = true;
+    let unlistenTray: (() => void) | undefined;
+    (async () => {
+      // Listen on THIS window only: Rust emit_to()s tray actions to the one
+      // window it brought forward, but a global listen() (target Any) would
+      // receive them in every window and prompt / quit once per window.
+      const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+      const fn = await getCurrentWebviewWindow().listen<string>(
+        "managed-worker-tray-action",
+        (event) => void handleTrayAction(event.payload),
+      );
+      if (active) unlistenTray = fn;
+      else fn();
+      // The tray may have created this window for an action before its page
+      // was listening: collect that action now.
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const pending = await invoke<string | null>(sleapCmd("managed_worker_take_tray_action"));
+        if (pending && active) await handleTrayAction(pending);
+      } catch {
+        // Older backend / no IPC: nothing queued.
+      }
+    })();
+    return () => {
+      active = false;
+      stopStatus();
+      unlistenTray?.();
+    };
   }, []);
 
   // Re-apply the persisted UI scale to the CSS var on boot. uiScale is restored

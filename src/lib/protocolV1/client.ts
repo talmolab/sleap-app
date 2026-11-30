@@ -89,7 +89,7 @@ export type ConnectionState = "connecting" | "unauthenticated" | "authenticated"
 
 /** Worker lifecycle & network-exposure metadata (`worker.info.lifecycle`, protocol v2). */
 export interface WorkerLifecycleInfo {
-  mode: "foreground" | "background" | "ephemeral";
+  mode: "foreground" | "background" | "ephemeral" | "managed";
   startedAt: number | null;
   shutdownPolicy: "manual" | "until_jobs_done" | "idle_timeout" | "persistent";
   idleTimeoutSecs: number | null;
@@ -1144,7 +1144,10 @@ function parseWorkerLifecycle(raw: unknown): WorkerLifecycleInfo | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const r = raw as Record<string, unknown>;
   const mode =
-    r.mode === "foreground" || r.mode === "background" || r.mode === "ephemeral"
+    r.mode === "foreground" ||
+    r.mode === "background" ||
+    r.mode === "ephemeral" ||
+    r.mode === "managed"
       ? r.mode
       : null;
   if (!mode) return undefined;

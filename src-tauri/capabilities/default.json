@@ -85,6 +85,7 @@
     "core:window:allow-set-title",
     "core:window:allow-set-focus",
     "core:window:allow-show",
+    "core:window:allow-hide",
     "core:window:allow-unminimize",
     "core:webview:allow-create-webview-window",
     "sleap:default"

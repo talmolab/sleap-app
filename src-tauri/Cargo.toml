@@ -22,7 +22,7 @@ log = "0.4"
 # `dynamic-acl` enables Manager::add_capability so the http://localhost origin's
 # capability can be granted at runtime for an auto-picked port (see lib.rs
 # localhost_capability / pick_localhost_port).
-tauri = { version = "2", features = ["dynamic-acl"] }
+tauri = { version = "2", features = ["dynamic-acl", "tray-icon"] }
 tauri-plugin-log = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-dialog = "2"

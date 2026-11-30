@@ -116,7 +116,7 @@ const UV_EXE: &str = "uv";
 ///
 /// Order: `~/.local/bin` first — the astral installer default AND where our own
 /// Environment-tab install button puts uv — then cargo, then Homebrew/system.
-fn tool_bin_dirs() -> Vec<PathBuf> {
+pub(crate) fn tool_bin_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(home) = dirs::home_dir() {
         dirs.push(home.join(".local").join("bin")); // astral default + uv-tool shims
@@ -151,7 +151,7 @@ fn augmented_path() -> std::ffi::OsString {
 /// those two ($APPDIR-based), which a spawned venv python would otherwise
 /// inherit and die on (`ModuleNotFoundError: No module named 'encodings'`).
 /// No-op on macOS/Windows, where neither is set.
-fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+pub(crate) fn child_env() -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     use std::ffi::OsStr;
     let mut env: Vec<_> = std::env::vars_os()
         .filter(|(k, _)| k != OsStr::new("PYTHONHOME") && k != OsStr::new("PYTHONPATH"))
@@ -1259,14 +1259,27 @@ pub async fn install_uv<R: Runtime>(
 
 /// Spawn an arbitrary program with args, streaming output and retaining the
 /// child handle so it can be cancelled via `cancel_command`.
+///
+/// Local GPU jobs (`gpu_job` = `"training"` | `"inference"`, or a `sleap-nn
+/// train|track|predict` call that didn't say) are checked against the
+/// desktop-managed sharing worker first: refused while it runs a remote job,
+/// and holding its GPU lock file while they run so it keeps remote jobs queued
+/// (see `managed_worker::begin_local_gpu_job`). The lock is released when this
+/// command returns.
 #[tauri::command]
 pub async fn run_python_command<R: Runtime>(
     app: AppHandle<R>,
     running: tauri::State<'_, RunningProcess>,
     program: String,
     args: Vec<String>,
+    gpu_job: Option<String>,
     on_event: Channel<ProcessEvent>,
 ) -> Result<bool, String> {
+    let _gpu_guard = match crate::managed_worker::classify_gpu_job(gpu_job.as_deref(), &program, &args)? {
+        Some(kind) => Some(crate::managed_worker::begin_local_gpu_job_async(&app, kind).await?),
+        None => None,
+    };
+
     let (mut rx, child) = app
         .shell()
         .command(&program)
@@ -1638,6 +1651,22 @@ pub async fn start_overlay_serve<R: Runtime>(
         return Err("No overlay model directories provided".into());
     }
 
+    // The sidecar keeps a model resident on the GPU while overlays are on:
+    // hold "Share This Computer"'s GPU lock for its lifetime (refused while
+    // the sharing worker runs a remote job). A CPU overlay needs no hold.
+    // Held locally until the sidecar is ready, so any failure below drops it.
+    let overlay_gpu_hold = {
+        use tauri::Manager;
+        let holder = app.state::<crate::managed_worker::OverlayGpuHold>();
+        let previous = holder.0.lock().map_err(|e| e.to_string())?.take();
+        drop(previous);
+        if device.trim().eq_ignore_ascii_case("cpu") {
+            None
+        } else {
+            Some(crate::managed_worker::begin_local_gpu_job_async(&app, "inference").await?)
+        }
+    };
+
     // Resolve sleap-nn's venv Python (same env inference uses) + the bundled script.
     let python = resolve_sleap_nn_python(&app).await?;
     let script = {
@@ -1747,14 +1776,24 @@ pub async fn start_overlay_serve<R: Runtime>(
         port,
         device_used.as_deref().unwrap_or("?")
     );
+    {
+        use tauri::Manager;
+        *app.state::<crate::managed_worker::OverlayGpuHold>()
+            .0
+            .lock()
+            .map_err(|e| e.to_string())? = overlay_gpu_hold;
+    }
     Ok(port)
 }
 
-/// Kill all overlay-serve sidecars we own.
+/// Kill all overlay-serve sidecars we own (and release their GPU hold).
 #[tauri::command]
 pub async fn stop_overlay_serve(
     overlay: tauri::State<'_, crate::OverlayServe>,
+    gpu_hold: tauri::State<'_, crate::managed_worker::OverlayGpuHold>,
 ) -> Result<(), String> {
+    let released = gpu_hold.0.lock().map_err(|e| e.to_string())?.take();
+    drop(released);
     let mut guard = overlay.0.lock().map_err(|e| e.to_string())?;
     let mut n = 0;
     for mut child in guard.drain(..) {

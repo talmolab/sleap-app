@@ -7,6 +7,11 @@ import { useEffect, useMemo, useState } from "react";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
 import { useSlpAccessNonce, useSlpFormatStore } from "@/stores/slpFormatStore";
+import {
+  isManagedWorkerActive,
+  useManagedWorkerStore,
+  type ManagedWorkerStatus,
+} from "@/stores/managedWorkerStore";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
@@ -33,6 +38,16 @@ import { useShortcut } from "@/lib/shortcutPrefs";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { cn } from "@/lib/utils";
 
+/** Concise label for the clickable Desktop managed-worker StatusBar pill. */
+export function formatManagedWorkerStatusPill(status: ManagedWorkerStatus): string {
+  if (status.state === "starting") return "Sharing · Starting…";
+  if (status.running_jobs > 0) {
+    return `Sharing · ${status.running_jobs} job${status.running_jobs === 1 ? "" : "s"}`;
+  }
+  if (status.network_scope === "remote") return "Sharing · Remote";
+  return "Sharing · Idle";
+}
+
 export function StatusBar() {
   const filename = useAppStore((s) => s.filename);
   const frameIdx = useAppStore((s) => s.frameIdx);
@@ -53,9 +68,11 @@ export function StatusBar() {
   const labelingMode = useAppStore((s) => s.labelingMode);
   const showInstances = useAppStore((s) => s.showInstances);
   const slpAccessNonce = useSlpAccessNonce((s) => s.nonce);
+  const managedWorkerStatus = useManagedWorkerStore((s) => s.status);
   const [formatPopoverOpen, setFormatPopoverOpen] = useState(false);
 
   const platformLabel = isTauri ? "Desktop" : "Browser";
+  const showManagedWorkerPill = isTauri && isManagedWorkerActive(managedWorkerStatus);
 
   // Live SLP format status (SLP 2.x vs SLP 3.0 vs pending upgrade). Keyed on
   // edits, dirty flag, and format access changes — NOT frameIdx — so frame
@@ -311,6 +328,40 @@ export function StatusBar() {
                   </div>
                 </PopoverContent>
               </Popover>
+              <Separator orientation="vertical" className="h-3.5 mx-0.5" />
+            </>
+          )}
+          {showManagedWorkerPill && managedWorkerStatus && (
+            <>
+              <button
+                type="button"
+                data-testid="status-managed-worker-pill"
+                title="This computer is sharing its GPU via SLEAP Connect — click to manage"
+                onClick={() =>
+                  useAppStore.getState().setConnectWindowOpen(true, "this-computer")
+                }
+                className={cn(
+                  "inline-flex items-center gap-1 h-4 px-1.5 rounded-sm border text-[10px] font-normal leading-none whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  managedWorkerStatus.state === "starting"
+                    ? "border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+                    : managedWorkerStatus.running_jobs > 0
+                      ? "border-sky-500/60 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
+                      : "border-emerald-500/60 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    managedWorkerStatus.state === "starting"
+                      ? "bg-amber-400"
+                      : managedWorkerStatus.running_jobs > 0
+                        ? "bg-sky-400"
+                        : "bg-emerald-400",
+                  )}
+                />
+                {formatManagedWorkerStatusPill(managedWorkerStatus)}
+              </button>
               <Separator orientation="vertical" className="h-3.5 mx-0.5" />
             </>
           )}
