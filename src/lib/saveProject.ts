@@ -17,6 +17,11 @@ import {
 } from "@/lib/saveEmbeddedPkgStreaming";
 import { saveLabelsInPlace } from "@/lib/saveLabelsInPlace";
 import {
+  inPlaceSaveBlocker,
+  outOfTableFingerprint,
+  recordOnDiskBaseline,
+} from "@/lib/inPlaceSaveGuard";
+import {
   shouldStreamEmbeddedSave,
   decideBrowserSaveAction,
 } from "@/lib/saveRouting";
@@ -242,6 +247,10 @@ export async function saveProjectAsSlp(
       // or to a new Save-As destination.
       const sourcePath = store.projectPath;
       const hasEmbeddedImages = labels.videos.some((v) => v.hasEmbeddedImages);
+      // Fingerprint of what the in-place writer can't rewrite, taken BEFORE any
+      // write so an edit made while the save runs is never recorded as saved.
+      // Only embedded projects ever take the in-place path.
+      const outOfTableFp = hasEmbeddedImages ? outOfTableFingerprint(labels) : null;
 
       // Only route to the streaming writer when the output would exceed the
       // ~4 GB wasm heap wall — smaller embedded saves take the faster in-memory
@@ -281,7 +290,18 @@ export async function saveProjectAsSlp(
         // as a save error rather than silently full-rewriting. existingPath ===
         // sourcePath here (both are store.projectPath for a non-forced save).
         let savedInPlace = false;
-        if (hasEmbeddedImages && sourcePath) {
+        // The io gate only proves the label tables/tracks/suggestions/videos/
+        // metadata are confined; annotations (boxes, centroids, masks, ROIs,
+        // label images), identities and sessions are the app's to guard — see
+        // inPlaceSaveGuard.ts. Any change there since the file was read or last
+        // saved means a full re-save, or the edit would silently not be written.
+        const blocker =
+          hasEmbeddedImages && sourcePath && outOfTableFp !== null
+            ? inPlaceSaveBlocker(labels, existingPath, outOfTableFp)
+            : null;
+        if (blocker) {
+          console.log(`[save] In-place not applicable (${blocker}); falling back to full re-save`);
+        } else if (hasEmbeddedImages && sourcePath) {
           // Reuse the load overlay's progress mechanism (isLoading +
           // loadingMessage, rendered by AppShell) so the user can tell the fast
           // in-place path from a full rewrite.
@@ -316,6 +336,8 @@ export async function saveProjectAsSlp(
             }
           }
         }
+        // The file now holds this out-of-table state (whichever path wrote it).
+        if (outOfTableFp !== null) recordOnDiskBaseline(labels, existingPath, outOfTableFp);
         displayName = existingPath;
       } else {
         const savePath = await platform.showSaveDialog({
@@ -348,6 +370,7 @@ export async function saveProjectAsSlp(
         // just wrote instead of the stale opened name. The browser Save-As path
         // already does this via handle.name.
         store.set("filename", savePath.split(/[/\\]/).pop() ?? savePath);
+        if (outOfTableFp !== null) recordOnDiskBaseline(labels, savePath, outOfTableFp);
         displayName = savePath;
       }
 

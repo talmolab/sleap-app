@@ -22,6 +22,10 @@
  *     Python-written enum-point file h5wasm can't patch), the gate refuses and
  *     we return `{ok:false}` so the caller falls back to a full re-save.
  *   - Only on an OK gate do we open the file for writing and patch it.
+ * The io gate does NOT cover the annotation datasets (boxes, centroids, masks,
+ * ROIs, label images), identities or sessions. The CALLER must keep edits to
+ * those off this path: `saveProject.ts` checks `inPlaceSaveBlocker`
+ * (inPlaceSaveGuard.ts) before calling here.
  * A gate refusal or a PROBE failure returns `{ok:false}` (nothing was written —
  * safe to fall through). A failure DURING/AFTER the write begins THROWS: an
  * in-place write cannot be rolled back, so the contract is loud detection — the
