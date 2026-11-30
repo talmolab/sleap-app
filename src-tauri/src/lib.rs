@@ -714,6 +714,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             fs_grants::pick_open_paths,
             fs_grants::pick_save_path,
             fs_grants::regrant_trusted_project,
+            fs_grants::forget_trusted_projects,
             environment::detect_uv,
             environment::detect_gpu,
             environment::detect_accelerator,
@@ -1082,19 +1083,13 @@ pub fn run() {
         );
       }
     })
-    // OS drag-and-drop onto a window: grant the dropped files/folders their fs
-    // scope here, on the Rust side, from the native event the WebView can't forge.
-    // Global webview-event handlers run synchronously on the event loop before the
-    // frontend's `onDragDropEvent` callback can run, so the grant is in place by
-    // the time it reads or saves the dropped project.
-    .on_webview_event(|webview, event| {
-      if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-        fs_grants::grant_dropped_paths(webview, paths);
-      }
-    })
     // Native menu bar clicks (macOS): the web app runs the item by its id.
     .on_menu_event(|app, event| app_menu::forward_menu_event(app, event.id().as_ref()))
     .on_window_event(|window, event| {
+      // OS drag-and-drop onto a window: grant the dropped files/folders their fs
+      // scope from the native event (see fs_grants::grant_on_window_drop for why
+      // this is a WINDOW event and why the grant lands before the page's reads).
+      fs_grants::grant_on_window_drop(window, event);
       if let tauri::WindowEvent::Destroyed = event {
         use tauri::Manager;
         window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());

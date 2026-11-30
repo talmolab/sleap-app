@@ -120,6 +120,22 @@ describe("fsGrants wrappers", () => {
   });
 });
 
+describe("forgetTrustedProjects", () => {
+  it("sends the paths (or null for all) and swallows errors", async () => {
+    const { forgetTrustedProjects } = await import("@/lib/fsGrants");
+    await forgetTrustedProjects(["/data/a.slp"]);
+    await forgetTrustedProjects();
+    expect(calls).toEqual([
+      'invoke:plugin:sleap|forget_trusted_projects:{"paths":["/data/a.slp"]}',
+      'invoke:plugin:sleap|forget_trusted_projects:{"paths":null}',
+    ]);
+    answerOnce.push(async () => {
+      throw new Error("not in tauri");
+    });
+    await forgetTrustedProjects(["/data/b.slp"]); // must not throw
+  });
+});
+
 describe("platform dialogs (desktop)", () => {
   it("showOpenDialog / showSaveDialog go through the granting Rust commands", async () => {
     (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};

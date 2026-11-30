@@ -6,23 +6,33 @@
 //! `\\server\share\lab\`, `/groups/...`) is only reachable through a runtime
 //! grant. This module is the single place those grants are made.
 //!
-//! **Every grant is made on the Rust side from an event the WebView cannot
-//! forge** — never from a path JavaScript hands us:
+//! Grants are made on the Rust side, from events that come from the OS rather
+//! than from WebView script:
 //!   - a native open / save dialog that THIS module shows ([`pick_open_paths`],
 //!     [`pick_save_path`]): we grant what the user picked;
-//!   - the native window drag-drop event ([`grant_dropped_paths`], wired to
-//!     `Builder::on_webview_event` in `lib.rs`);
+//!   - the native window drag-drop event ([`grant_on_window_drop`], called from
+//!     `on_window_event` in `lib.rs`);
 //!   - OS-initiated opens (CLI argument, macOS Finder `RunEvent::Opened`,
 //!     Windows/Linux single-instance forwarding) — see `lib.rs`;
 //!   - Recent Projects / autosave recovery ([`regrant_trusted_project`]): the
-//!     only command that takes a JS-supplied path, and it grants ONLY paths this
-//!     module itself recorded (in [`TrustedProjects`]) at the time of one of the
-//!     trusted opens above. The record lives in `~/.sleap-app/`, which the fs
-//!     scope denies and never allows, so WebView script cannot add to it.
+//!     only grant that takes a JS-supplied path, and it grants ONLY a project
+//!     this module itself recorded (in [`TrustedProjects`]) at one of the opens
+//!     above. The record lives in `~/.sleap-app/`, which the fs scope denies.
 //!
-//! A command that grants an arbitrary JS-supplied path would be equivalent to
-//! restoring the blanket `**` scope for anyone with script execution in the
-//! WebView, which is exactly what this design avoids.
+//! Scope of the guarantee: this restores the functionality the narrowed fs
+//! scope broke without handing WebView script a "grant any path" command. It is
+//! NOT a boundary against script running in the WebView: the app's native file
+//! commands in `lib.rs` (`read_range`, `write_open`, `rename_file`, ...) do no
+//! path checks, so such script can already read and write arbitrary files,
+//! including the trusted-project record.
+//!
+//! Every path is canonicalized ONCE ([`resolve_existing`] /
+//! [`resolve_target`]) and that same canonical path is used for the record
+//! check, the root/home check and the grant, so `..`, `.`, symlinks or a case
+//! variant can't make a project's folder look like something narrower than the
+//! directory the grant really covers (`allow_directory` canonicalizes the
+//! pattern it adds, so a `~/x/../labels.slp` parent would otherwise become
+//! `~/**`).
 //!
 //! The grant itself ([`grant_file`]) is the file plus its parent directory
 //! (recursively), so the sibling `*.sleap-tmp-*` file of the atomic save,
@@ -31,10 +41,9 @@
 //! `\\server\share\`) or the user's home directory: there only the file itself
 //! is granted. `deny` entries in the capability always take precedence over any
 //! runtime grant (tauri-plugin-fs checks the forbidden patterns of both scopes
-//! before the allowed ones), so secret dirs stay unreachable even when the user
-//! opens a project next to them.
+//! before the allowed ones).
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Deserialize;
@@ -47,6 +56,47 @@ const MAX_TRUSTED_PROJECTS: usize = 64;
 
 /// Filename of the trusted-project record inside `~/.sleap-app/`.
 const TRUSTED_FILE_NAME: &str = "trusted-projects.json";
+
+// ---------------------------------------------------------------------------
+// Path resolution
+// ---------------------------------------------------------------------------
+
+/// Whether a path is absolute and spelled without `.` / `..` segments. Checked
+/// on the string: `Path::components()` silently drops interior `.` segments.
+pub(crate) fn is_clean_absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .to_string_lossy()
+            .split(['/', '\\'])
+            .all(|seg| seg != "." && seg != "..")
+}
+
+/// Canonical form of an EXISTING path (symlinks, `.`/`..` and — on
+/// case-insensitive filesystems — case resolved to what is on disk).
+pub(crate) fn resolve_existing(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
+}
+
+/// Canonical form of a file that may not exist yet (a save target): the
+/// canonical existing path, or the canonical parent joined with the file name.
+/// `None` when neither the path nor its parent resolves, or the last component
+/// is not a plain name.
+pub(crate) fn resolve_target(path: &Path) -> Option<PathBuf> {
+    if let Some(p) = resolve_existing(path) {
+        return Some(p);
+    }
+    let name = match path.components().next_back()? {
+        Component::Normal(n) => n.to_os_string(),
+        _ => return None,
+    };
+    Some(resolve_existing(path.parent()?)?.join(name))
+}
+
+/// The user's home directory, canonicalized so it compares against canonical
+/// paths (falls back to the raw value if it can't be resolved).
+fn canonical_home(home: Option<&Path>) -> Option<PathBuf> {
+    home.map(|h| resolve_existing(h).unwrap_or_else(|| h.to_path_buf()))
+}
 
 // ---------------------------------------------------------------------------
 // Pure grant planning
@@ -64,14 +114,15 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 /// A directory too broad to grant recursively: a filesystem root (`/`, `C:\`,
-/// a UNC share root `\\server\share\`) or the user's home directory.
+/// a UNC share root `\\server\share\`) or the user's home directory. Callers
+/// pass CANONICAL paths (see the module docs).
 pub(crate) fn is_root_or_home(dir: &Path, home: Option<&Path>) -> bool {
     dir.parent().is_none() || home.is_some_and(|h| same_dir(dir, h))
 }
 
-/// The directory to grant (recursively) alongside a user-opened file: its
-/// parent, unless that parent is a root or the home directory (or the path has
-/// no parent at all, e.g. a bare relative name).
+/// The directory to grant (recursively) alongside a user-opened file, given its
+/// CANONICAL path: its parent, unless that parent is a root or the home
+/// directory (or the path has no parent at all).
 pub(crate) fn parent_dir_to_grant(file: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let parent = file.parent()?;
     if parent.as_os_str().is_empty() || is_root_or_home(parent, home) {
@@ -88,26 +139,63 @@ pub(crate) fn is_project_file(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("slp"))
 }
 
-/// Grant a user-opened FILE: the file itself, plus its parent directory
-/// (recursively) unless that is a root or home. Returns the granted directory.
+/// Also allow `raw` (the spelling the frontend will use, e.g. `/tmp/...` for
+/// `/private/tmp/...`) when it is clean and resolves to exactly `canonical`:
+/// the fs plugin only canonicalizes paths that EXIST, so a not-yet-written
+/// sibling temp file is matched by spelling.
+fn also_allow_spelling(
+    scope: &tauri::fs::Scope,
+    raw: &Path,
+    canonical: &Path,
+    allow: impl Fn(&tauri::fs::Scope, &Path),
+) {
+    if raw != canonical
+        && is_clean_absolute(raw)
+        && resolve_existing(raw).is_some_and(|r| r == canonical)
+    {
+        allow(scope, raw);
+    }
+}
+
+/// Grant a user-opened FILE (an existing file or a save target): the file, plus
+/// its parent directory recursively unless that is a root or home. Everything is
+/// decided on the canonical path. Returns the canonical file and the granted
+/// directory, or `None` (nothing granted) if the path can't be resolved.
 pub(crate) fn grant_file(
     scope: &tauri::fs::Scope,
     file: &Path,
     home: Option<&Path>,
-) -> Option<PathBuf> {
-    let _ = scope.allow_file(file);
-    let dir = parent_dir_to_grant(file, home)?;
-    let _ = scope.allow_directory(&dir, true);
-    Some(dir)
+) -> Option<(PathBuf, Option<PathBuf>)> {
+    let target = resolve_target(file)?;
+    let _ = scope.allow_file(&target);
+    if file != target && is_clean_absolute(file) && resolve_target(file).as_ref() == Some(&target) {
+        let _ = scope.allow_file(file);
+    }
+    let home = canonical_home(home);
+    let dir = parent_dir_to_grant(&target, home.as_deref());
+    if let Some(d) = &dir {
+        let _ = scope.allow_directory(d, true);
+        if let Some(raw_parent) = file.parent() {
+            also_allow_spelling(scope, raw_parent, d, |s, p| {
+                let _ = s.allow_directory(p, true);
+            });
+        }
+    }
+    Some((target, dir))
 }
 
-/// Grant a user-picked FOLDER: recursively, unless it is a root or home (then
-/// only its direct children, which is what the dialog plugin granted before).
-/// Returns whether the grant was recursive.
-pub(crate) fn grant_dir(scope: &tauri::fs::Scope, dir: &Path, home: Option<&Path>) -> bool {
-    let recursive = !is_root_or_home(dir, home);
-    let _ = scope.allow_directory(dir, recursive);
-    recursive
+/// Grant a user-picked FOLDER: recursively, unless (canonically) it is a root or
+/// home — then only its direct children, which is what the dialog plugin granted
+/// before. Returns whether the grant was recursive, or `None` if unresolvable.
+pub(crate) fn grant_dir(scope: &tauri::fs::Scope, dir: &Path, home: Option<&Path>) -> Option<bool> {
+    let canonical = resolve_existing(dir)?;
+    let home = canonical_home(home);
+    let recursive = !is_root_or_home(&canonical, home.as_deref());
+    let _ = scope.allow_directory(&canonical, recursive);
+    also_allow_spelling(scope, dir, &canonical, |s, p| {
+        let _ = s.allow_directory(p, recursive);
+    });
+    Some(recursive)
 }
 
 // ---------------------------------------------------------------------------
@@ -115,8 +203,7 @@ pub(crate) fn grant_dir(scope: &tauri::fs::Scope, dir: &Path, home: Option<&Path
 // ---------------------------------------------------------------------------
 
 /// Comparison key for a trusted path: logically normalized (`.`/`..` removed),
-/// and on Windows case-folded with `/` → `\` (the frontend's Recent Projects
-/// dedup treats Windows paths the same way).
+/// and on Windows case-folded with `/` → `\`.
 pub(crate) fn trusted_key(path: &str) -> String {
     let normalized = crate::normalize_path(PathBuf::from(path.trim()))
         .to_string_lossy()
@@ -141,16 +228,24 @@ pub(crate) fn record_in_list(list: &mut Vec<String>, path: &str) -> bool {
     true
 }
 
+/// Remove `path` from `list`. Returns whether the list changed.
+pub(crate) fn remove_from_list(list: &mut Vec<String>, path: &str) -> bool {
+    let key = trusted_key(path);
+    let before = list.len();
+    list.retain(|p| trusted_key(p) != key);
+    list.len() != before
+}
+
 /// Whether `path` was recorded by a trusted open.
 pub(crate) fn is_in_list(list: &[String], path: &str) -> bool {
     let key = trusted_key(path);
     list.iter().any(|p| trusted_key(p) == key)
 }
 
-/// Parse a persisted record, tolerating a missing/garbled file (→ empty) and
-/// dropping anything that isn't an absolute `.slp` path.
-pub(crate) fn parse_trusted(raw: &str) -> Vec<String> {
-    let parsed: Vec<String> = serde_json::from_str(raw).unwrap_or_default();
+/// Parse a persisted record, dropping anything that isn't an absolute `.slp`
+/// path. `None` when the text isn't a JSON array of strings at all (garbled).
+pub(crate) fn parse_trusted(raw: &str) -> Option<Vec<String>> {
+    let parsed: Vec<String> = serde_json::from_str(raw).ok()?;
     let mut out: Vec<String> = Vec::new();
     for p in parsed {
         let path = Path::new(&p);
@@ -161,22 +256,27 @@ pub(crate) fn parse_trusted(raw: &str) -> Vec<String> {
             break;
         }
     }
-    out
+    Some(out)
 }
 
 /// `~/.sleap-app/trusted-projects.json`. `~/.sleap-app/**` is in the fs scope's
-/// `deny` list and under no `allow` entry, so WebView script can neither read
-/// nor write it (unlike `$APPDATA/**`, which the scope allows).
+/// `deny` list and under no `allow` entry, so the fs plugin can't read or write
+/// it (unlike `$APPDATA/**`, which the scope allows).
 fn trusted_store_path() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".sleap-app").join(TRUSTED_FILE_NAME))
 }
 
-/// Paths of `.slp` projects the user opened or saved through a trusted channel,
-/// persisted so Recent Projects and autosave recovery can re-grant them after a
-/// restart (runtime fs-scope grants live only in memory).
+/// Canonical paths of `.slp` projects the user opened or saved through a
+/// trusted channel, persisted so Recent Projects and autosave recovery can
+/// re-grant them after a restart (runtime fs-scope grants live only in memory).
+///
+/// No in-memory cache: every operation re-reads the file under `lock`, so
+/// several windows (one process) never lose each other's entries, and a second
+/// process (a dev build next to the release app) loses at most a racing write
+/// rather than everything it recorded since it started.
 pub struct TrustedProjects {
     store: Option<PathBuf>,
-    list: Mutex<Option<Vec<String>>>,
+    lock: Mutex<()>,
 }
 
 impl Default for TrustedProjects {
@@ -185,51 +285,114 @@ impl Default for TrustedProjects {
     }
 }
 
+/// Unique sibling temp name for an atomic write of `store`.
+fn temp_name_for(store: &Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut name = store.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.{nanos}.tmp", std::process::id()));
+    store.with_file_name(name)
+}
+
 impl TrustedProjects {
     pub(crate) fn with_store(store: Option<PathBuf>) -> Self {
-        Self { store, list: Mutex::new(None) }
+        Self { store, lock: Mutex::new(()) }
     }
 
-    fn with_list<T>(&self, f: impl FnOnce(&mut Vec<String>) -> T) -> T {
-        let mut guard = self.list.lock().unwrap_or_else(|e| e.into_inner());
-        let list = guard.get_or_insert_with(|| {
-            self.store
-                .as_ref()
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .map(|raw| parse_trusted(&raw))
-                .unwrap_or_default()
-        });
-        f(list)
-    }
-
-    /// Record a trusted open of `path` (no-op unless it is an absolute `.slp`).
-    pub(crate) fn record(&self, path: &Path) {
-        if !path.is_absolute() || !is_project_file(path) {
-            return;
+    /// Read the record. A missing file is an empty record; a garbled one is
+    /// moved aside (`*.corrupt`) so it is kept for inspection, then treated as
+    /// empty.
+    fn read(&self, store: &Path) -> Vec<String> {
+        let Ok(raw) = std::fs::read_to_string(store) else {
+            return Vec::new();
+        };
+        match parse_trusted(&raw) {
+            Some(list) => list,
+            None => {
+                eprintln!("[fs-grants] trusted-projects record is garbled; moving it aside");
+                let _ = std::fs::rename(store, store.with_extension("json.corrupt"));
+                Vec::new()
+            }
         }
-        let path = path.to_string_lossy().into_owned();
-        let snapshot = self.with_list(|list| record_in_list(list, &path).then(|| list.clone()));
-        if let (Some(list), Some(store)) = (snapshot, self.store.as_ref()) {
-            if let Err(e) = write_trusted(store, &list) {
+    }
+
+    /// Atomically replace the record with `list`: unique temp file, verified to
+    /// parse back to the same list, then renamed over the record. On any failure
+    /// the previous record is left untouched.
+    fn write(store: &Path, list: &[String]) -> std::io::Result<()> {
+        if let Some(dir) = store.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let bytes = serde_json::to_vec_pretty(list)?;
+        let round_trip = std::str::from_utf8(&bytes).ok().and_then(parse_trusted);
+        if round_trip.as_deref() != Some(list) {
+            return Err(std::io::Error::other("trusted-projects record failed to round-trip"));
+        }
+        let tmp = temp_name_for(store);
+        if let Err(e) = std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, store)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+        Ok(())
+    }
+
+    /// Read-modify-write under the lock. `f` returns whether it changed the list.
+    fn update(&self, f: impl FnOnce(&mut Vec<String>) -> bool) {
+        let Some(store) = self.store.as_deref() else {
+            return;
+        };
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut list = self.read(store);
+        if f(&mut list) {
+            if let Err(e) = Self::write(store, &list) {
                 eprintln!("[fs-grants] could not persist trusted projects: {e}");
             }
         }
     }
 
-    pub(crate) fn contains(&self, path: &str) -> bool {
-        self.with_list(|list| is_in_list(list, path))
+    /// Record a trusted open of the CANONICAL `path` (no-op unless it is an
+    /// absolute `.slp`).
+    pub(crate) fn record(&self, path: &Path) {
+        if !path.is_absolute() || !is_project_file(path) {
+            return;
+        }
+        let path = path.to_string_lossy().into_owned();
+        self.update(|list| record_in_list(list, &path));
     }
-}
 
-/// Write the record via a sibling temp file + rename so a crash never leaves a
-/// truncated file (which would silently forget every trusted project).
-fn write_trusted(store: &Path, list: &[String]) -> std::io::Result<()> {
-    if let Some(dir) = store.parent() {
-        std::fs::create_dir_all(dir)?;
+    /// Forget `paths` (each matched as given and, if it or its folder resolves,
+    /// canonically),
+    /// or every entry when `paths` is `None`.
+    pub(crate) fn forget(&self, paths: Option<&[String]>) {
+        self.update(|list| match paths {
+            None => {
+                let changed = !list.is_empty();
+                list.clear();
+                changed
+            }
+            Some(paths) => {
+                let mut changed = false;
+                for p in paths {
+                    changed |= remove_from_list(list, p);
+                    // Canonical spelling too (via the parent if the file is gone).
+                    if let Some(c) = resolve_target(Path::new(p.trim())) {
+                        changed |= remove_from_list(list, &c.to_string_lossy());
+                    }
+                }
+                changed
+            }
+        });
     }
-    let tmp = store.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(list)?)?;
-    std::fs::rename(&tmp, store)
+
+    pub(crate) fn contains(&self, path: &str) -> bool {
+        let Some(store) = self.store.as_deref() else {
+            return false;
+        };
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        is_in_list(&self.read(store), path)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -238,9 +401,9 @@ fn write_trusted(store: &Path, list: &[String]) -> std::io::Result<()> {
 
 /// Grant a path the user opened through a trusted channel (dialog pick or save
 /// target, drag-drop, OS file association / CLI / single-instance forward) and,
-/// for a `.slp` file, record it for later Recent Projects re-grants. A path
-/// that is an existing directory gets a folder grant; anything else (including
-/// a save target that does not exist yet) a file grant.
+/// for a `.slp` file, record its canonical path for later re-grants. An existing
+/// directory gets a folder grant; anything else (including a save target that
+/// doesn't exist yet) a file grant.
 pub(crate) fn grant_user_opened_path<R: Runtime, M: Manager<R>>(app: &M, path: &Path) {
     let Some(scope) = app.try_fs_scope() else {
         return;
@@ -250,19 +413,36 @@ pub(crate) fn grant_user_opened_path<R: Runtime, M: Manager<R>>(app: &M, path: &
         grant_dir(&scope, path, home.as_deref());
         return;
     }
-    grant_file(&scope, path, home.as_deref());
+    let Some((target, _)) = grant_file(&scope, path, home.as_deref()) else {
+        return;
+    };
     if let Some(trusted) = app.try_state::<TrustedProjects>() {
-        trusted.record(path);
+        trusted.record(&target);
     }
 }
 
-/// Grant every path of a native drag-drop. Called from the webview-event hook in
-/// `lib.rs`, which runs synchronously on the event loop BEFORE the WebView can
-/// handle the `tauri://drag-drop` event, so the grant is in place by the time
-/// the frontend reads or saves the dropped file.
+/// Grant every path of a native drag-drop.
 pub(crate) fn grant_dropped_paths<R: Runtime, M: Manager<R>>(app: &M, paths: &[PathBuf]) {
     for p in paths {
         grant_user_opened_path(app, p);
+    }
+}
+
+/// `on_window_event` hook for OS drag-and-drop. Every window in this app is a
+/// `WebviewWindow`, whose (single, `WindowContent`) webview reports drops as a
+/// WINDOW event (`tauri-runtime-wry` sends `SynthesizedWindowEvent::DragDrop`,
+/// surfaced as `WindowEvent::DragDrop`) — `WebviewEvent::DragDrop` is only sent
+/// for child webviews, which this app doesn't create.
+///
+/// Ordering: tauri runs its own handler (which queues the `tauri://drag-drop`
+/// emit to the page) and then the global `on_window_event` handlers
+/// synchronously on the event loop. The page's drop callback may start running
+/// in the web process, but every IPC call it makes (the `readFile` of the
+/// project, a save) is served by this same event loop, so it is handled only
+/// after this grant has been made.
+pub(crate) fn grant_on_window_drop<R: Runtime>(window: &tauri::Window<R>, event: &tauri::WindowEvent) {
+    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        grant_dropped_paths(window, paths);
     }
 }
 
@@ -413,26 +593,69 @@ pub async fn pick_save_path<R: Runtime>(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
-/// Re-grant a project the user opened before (Recent Projects, autosave
-/// recovery): runtime grants do not survive a restart. Grants ONLY a path this
-/// module recorded at a trusted open (see the module docs) that still is a
-/// regular file; anything else is refused with `false` and nothing granted.
-#[tauri::command]
-pub fn regrant_trusted_project<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
+/// The blocking body of [`regrant_trusted_project`]. Refuses (grants nothing)
+/// unless `path` is a clean absolute `.slp` spelling (no `.`/`..`) of an
+/// existing regular file whose CANONICAL path is in the record. A recorded
+/// entry whose file is gone is dropped from the record.
+pub(crate) fn regrant_trusted_project_blocking<R: Runtime, M: Manager<R>>(app: &M, path: &str) -> bool {
     let Some(trusted) = app.try_state::<TrustedProjects>() else {
         return false;
     };
-    let p = PathBuf::from(path.trim());
-    if !p.is_absolute() || !is_project_file(&p) || !p.is_file() || !trusted.contains(&path) {
+    let raw = PathBuf::from(path.trim());
+    if !is_clean_absolute(&raw) || !is_project_file(&raw) {
+        return false;
+    }
+    let Some(canonical) = resolve_existing(&raw) else {
+        // Missing file: forget it if it was recorded under this spelling.
+        trusted.forget(Some(&[path.trim().to_string()]));
+        return false;
+    };
+    if !canonical.is_file() || !is_project_file(&canonical) {
+        return false;
+    }
+    if !trusted.contains(&canonical.to_string_lossy()) {
         return false;
     }
     let Some(scope) = app.try_fs_scope() else {
         return false;
     };
     let home = dirs::home_dir();
-    grant_file(&scope, &p, home.as_deref());
-    trusted.record(&p);
+    // Grant from the SAME canonical path the record check used; the clean raw
+    // spelling is added only if it resolves to it (see `grant_file`).
+    if grant_file(&scope, &raw, home.as_deref()).map(|(t, _)| t) != Some(canonical.clone()) {
+        return false;
+    }
+    trusted.record(&canonical);
     true
+}
+
+/// Re-grant a project the user opened before (Recent Projects, autosave
+/// recovery): runtime grants don't survive a restart. See
+/// [`regrant_trusted_project_blocking`] for what is refused. Async, with the
+/// file-system work on a blocking thread, so an entry on a slow or dead network
+/// mount can't freeze the UI (sync commands run on the main thread).
+#[tauri::command]
+pub async fn regrant_trusted_project<R: Runtime>(app: tauri::AppHandle<R>, path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || regrant_trusted_project_blocking(&app, &path))
+        .await
+        .unwrap_or(false)
+}
+
+/// Forget projects from the trusted record (Recent Projects ▸ Remove / Clear):
+/// `paths` = those entries, `None` = everything. Only ever narrows what can be
+/// re-granted, so taking paths from the WebView is fine.
+#[tauri::command]
+pub async fn forget_trusted_projects<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    paths: Option<Vec<String>>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(trusted) = app.try_state::<TrustedProjects>() {
+            trusted.forget(paths.as_deref());
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -440,15 +663,42 @@ mod tests {
     use super::*;
     use tauri::utils::config::FsScope;
 
-    /// An absolute path under a filesystem root that is in NONE of the
-    /// capability's allow entries (so only a runtime grant can reach it).
-    fn nonstd(parts: &[&str]) -> PathBuf {
-        let mut p = if cfg!(windows) { PathBuf::from("C:\\") } else { PathBuf::from("/") };
-        p.push("sleap-fs-grant-test-groups");
-        for part in parts {
-            p.push(part);
+    /// A unique, real directory tree under the OS temp dir, removed on drop.
+    /// Grants resolve paths on disk, so the tests need real files. (The temp
+    /// dir is in the capability's static allow list, so grant coverage is
+    /// checked against the RUNTIME scope alone, never the combined one.)
+    struct Tree(PathBuf);
+    impl Tree {
+        fn new(tag: &str) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir()
+                .join(format!("sleap-fs-grants-{tag}-{}-{nanos}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            Tree(dir)
         }
-        p
+        fn file(&self, rel: &str) -> PathBuf {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, b"x").unwrap();
+            p
+        }
+        fn dir(&self, rel: &str) -> PathBuf {
+            let p = self.0.join(rel);
+            std::fs::create_dir_all(&p).unwrap();
+            p
+        }
+        /// Canonical form of the tree root (e.g. /private/var/... on macOS).
+        fn canon(&self) -> PathBuf {
+            std::fs::canonicalize(&self.0).unwrap()
+        }
+    }
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     fn home() -> PathBuf {
@@ -462,8 +712,12 @@ mod tests {
             .expect("mock app")
     }
 
-    /// The `fs:scope` allow/deny of `capabilities/default.json`, as the
-    /// capability scope tauri-plugin-fs builds per command.
+    fn runtime_scope<M: Manager<tauri::test::MockRuntime>>(app: &M) -> tauri::fs::Scope {
+        tauri::fs::Scope::new(app, &FsScope::default()).unwrap()
+    }
+
+    /// The `fs:scope` allow/deny of `capabilities/default.json`, built the way
+    /// tauri-plugin-fs builds its per-command capability scope.
     fn capability_scope<M: Manager<tauri::test::MockRuntime>>(app: &M) -> tauri::fs::Scope {
         let cap: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
@@ -493,9 +747,11 @@ mod tests {
         .unwrap()
     }
 
-    /// Mirrors tauri-plugin-fs 2.x `commands::resolve_path`: a path is usable
-    /// when neither the runtime scope nor the capability scope forbids it, and
-    /// either of them allows it. Forbidden ALWAYS wins.
+    /// A RE-IMPLEMENTATION (not a call) of the decision in tauri-plugin-fs
+    /// 2.5.1 `commands::resolve_path`: usable when neither the runtime scope nor
+    /// the capability scope forbids the path and either allows it — forbidden
+    /// always wins. The plugin's function needs a live webview, so it isn't
+    /// called; if the plugin changes its order of checks this must follow.
     fn plugin_allows(runtime: &tauri::fs::Scope, cap: &tauri::fs::Scope, path: &Path) -> bool {
         if runtime.is_forbidden(path) || cap.is_forbidden(path) {
             return false;
@@ -503,13 +759,12 @@ mod tests {
         runtime.is_allowed(path) || cap.is_allowed(path)
     }
 
+    // --- pure planning -----------------------------------------------------
+
     #[test]
     fn parent_is_granted_for_a_project_in_a_non_standard_folder() {
-        let file = nonstd(&["lab", "proj", "labels.slp"]);
-        assert_eq!(
-            parent_dir_to_grant(&file, Some(&home())),
-            Some(nonstd(&["lab", "proj"]))
-        );
+        let file = PathBuf::from(if cfg!(windows) { r"C:\lab\proj\labels.slp" } else { "/lab/proj/labels.slp" });
+        assert_eq!(parent_dir_to_grant(&file, Some(&home())), file.parent().map(Path::to_path_buf));
     }
 
     #[test]
@@ -517,9 +772,7 @@ mod tests {
         let root = if cfg!(windows) { PathBuf::from("C:\\labels.slp") } else { PathBuf::from("/labels.slp") };
         assert_eq!(parent_dir_to_grant(&root, Some(&home())), None);
         assert_eq!(parent_dir_to_grant(&home().join("labels.slp"), Some(&home())), None);
-        // No home known: only roots are refused.
         assert_eq!(parent_dir_to_grant(&root, None), None);
-        // A relative bare name has no parent to grant.
         assert_eq!(parent_dir_to_grant(Path::new("labels.slp"), None), None);
     }
 
@@ -529,11 +782,11 @@ mod tests {
         let h = home();
         assert_eq!(parent_dir_to_grant(Path::new(r"D:\labels.slp"), Some(&h)), None);
         assert_eq!(parent_dir_to_grant(Path::new(r"\\server\share\labels.slp"), Some(&h)), None);
+        assert_eq!(parent_dir_to_grant(Path::new(r"\\?\UNC\server\share\labels.slp"), Some(&h)), None);
         assert_eq!(
             parent_dir_to_grant(Path::new(r"\\server\share\lab\labels.slp"), Some(&h)),
             Some(PathBuf::from(r"\\server\share\lab"))
         );
-        // Home matched case-insensitively.
         let upper = PathBuf::from(h.to_string_lossy().to_uppercase()).join("labels.slp");
         assert_eq!(parent_dir_to_grant(&upper, Some(&h)), None);
     }
@@ -547,115 +800,190 @@ mod tests {
     }
 
     #[test]
+    fn clean_absolute_rejects_dot_components() {
+        let base = if cfg!(windows) { r"C:\a" } else { "/a" };
+        assert!(is_clean_absolute(&Path::new(base).join("b").join("c.slp")));
+        assert!(!is_clean_absolute(&Path::new(base).join("..").join("c.slp")));
+        assert!(!is_clean_absolute(&Path::new(base).join(".").join("c.slp")));
+        assert!(!is_clean_absolute(Path::new("rel/c.slp")));
+    }
+
+    // --- grant_file / grant_dir on real paths ------------------------------
+
+    #[test]
     fn grant_file_covers_sibling_temp_models_and_predictions() {
+        let t = Tree::new("cover");
+        let file = t.file("lab/proj/labels.slp");
         let app = mock_app();
-        let runtime = tauri::fs::Scope::new(&app, &FsScope::default()).unwrap();
-        let cap = capability_scope(&app);
-        let file = nonstd(&["lab", "proj", "labels.slp"]);
+        let rt = runtime_scope(&app);
 
-        // Before: a project outside the standard folders is unreachable.
-        assert!(!plugin_allows(&runtime, &cap, &file));
-
-        let dir = grant_file(&runtime, &file, Some(&home()));
-        assert_eq!(dir, Some(nonstd(&["lab", "proj"])));
+        let (target, dir) = grant_file(&rt, &file, Some(&home())).unwrap();
+        assert_eq!(target, t.canon().join("lab/proj/labels.slp"));
+        assert_eq!(dir, Some(t.canon().join("lab/proj")));
+        // Spelled the way the frontend spells them (raw, e.g. /var/... on macOS
+        // where the canonical form is /private/var/...), existing or not.
         for reachable in [
             file.clone(),
-            nonstd(&["lab", "proj", "labels.slp.sleap-tmp-1234-abcd"]),
-            nonstd(&["lab", "proj", "models"]),
-            nonstd(&["lab", "proj", "models", "run1", "training_config.yaml"]),
-            nonstd(&["lab", "proj", "predictions", "labels.predictions.slp"]),
-            nonstd(&["lab", "proj", "video.mp4"]),
+            t.0.join("lab/proj/labels.slp.sleap-tmp-1234-abcd"),
+            t.0.join("lab/proj/models/run1/training_config.yaml"),
+            t.0.join("lab/proj/predictions/labels.predictions.slp"),
+            t.0.join("lab/proj/video.mp4"),
         ] {
-            assert!(plugin_allows(&runtime, &cap, &reachable), "{} should be reachable", reachable.display());
+            assert!(rt.is_allowed(&reachable), "{} should be granted", reachable.display());
         }
         for unreachable in [
-            nonstd(&["lab"]),
-            nonstd(&["lab", "other-proj", "labels.slp"]),
-            nonstd(&["lab", "secret.txt"]),
+            t.0.join("lab"),
+            t.0.join("lab/other-proj/labels.slp"),
+            t.0.join("lab/secret.txt"),
         ] {
-            assert!(!plugin_allows(&runtime, &cap, &unreachable), "{} must stay unreachable", unreachable.display());
+            assert!(!rt.is_allowed(&unreachable), "{} must not be granted", unreachable.display());
         }
+    }
+
+    #[test]
+    fn save_target_that_does_not_exist_yet_gets_file_and_folder() {
+        let t = Tree::new("savetarget");
+        t.dir("out");
+        let target = t.0.join("out/new.slp");
+        let app = mock_app();
+        let rt = runtime_scope(&app);
+        let (canonical, dir) = grant_file(&rt, &target, Some(&home())).unwrap();
+        assert_eq!(canonical, t.canon().join("out/new.slp"));
+        assert_eq!(dir, Some(t.canon().join("out")));
+        assert!(rt.is_allowed(&target));
+        assert!(rt.is_allowed(t.0.join("out/new.slp.sleap-tmp-1")));
+        // A target whose folder doesn't exist grants nothing.
+        assert!(grant_file(&rt, &t.0.join("missing-dir/new.slp"), Some(&home())).is_none());
     }
 
     #[test]
     fn project_directly_in_home_grants_only_the_file() {
+        let h = Tree::new("home"); // stands in for $HOME
+        let file = h.file("labels.slp");
         let app = mock_app();
-        let runtime = tauri::fs::Scope::new(&app, &FsScope::default()).unwrap();
-        let cap = capability_scope(&app);
-        let h = home();
-        let file = h.join("sleap-fs-grant-test-labels.slp");
-
-        assert_eq!(grant_file(&runtime, &file, Some(&h)), None);
-        assert!(plugin_allows(&runtime, &cap, &file));
-        assert!(!plugin_allows(&runtime, &cap, &h.join("sleap-fs-grant-test-other.txt")));
-        assert!(!plugin_allows(&runtime, &cap, &h.join("sleap-fs-grant-test-models").join("x.yaml")));
-        assert!(!plugin_allows(
-            &runtime,
-            &cap,
-            &PathBuf::from(format!("{}.sleap-tmp-1", file.display()))
-        ));
+        let rt = runtime_scope(&app);
+        assert_eq!(grant_file(&rt, &file, Some(&h.0)).unwrap().1, None);
+        assert!(rt.is_allowed(&file));
+        assert!(!rt.is_allowed(h.0.join("other.txt")));
+        assert!(!rt.is_allowed(h.0.join("models/x.yaml")));
+        assert!(!rt.is_allowed(h.0.join("labels.slp.sleap-tmp-1")));
     }
 
+    /// Review finding: a `..` spelling of a home-level project used to make the
+    /// parent look like `~/Documents/..` (≠ home), and `allow_directory`'s
+    /// canonicalized pattern then granted all of `~/**`.
     #[test]
-    fn capability_deny_entries_win_over_runtime_grants() {
-        let app = mock_app();
-        let runtime = tauri::fs::Scope::new(&app, &FsScope::default()).unwrap();
-        let cap = capability_scope(&app);
-        let h = home();
-
-        // A project opened right next to secrets: the folder grant must not
-        // expose anything the capability denies.
-        for (project, secret) in [
-            (h.join(".ssh").join("labels.slp"), h.join(".ssh").join("id_ed25519")),
-            (h.join(".aws").join("labels.slp"), h.join(".aws").join("credentials")),
-            (h.join(".config").join("labels.slp"), h.join(".config").join("gh").join("hosts.yml")),
-            (
-                h.join(".sleap-app").join("labels.slp"),
-                h.join(".sleap-app").join(TRUSTED_FILE_NAME),
-            ),
+    fn dot_dot_and_dot_spellings_cannot_widen_a_home_level_grant() {
+        let h = Tree::new("dotdot");
+        h.file("labels.slp");
+        h.dir("Documents");
+        for spelling in [
+            h.0.join("Documents").join("..").join("labels.slp"),
+            h.0.join(".").join("labels.slp"),
         ] {
-            grant_file(&runtime, &project, Some(&h));
-            assert!(runtime.is_allowed(&secret), "runtime grant covers {}", secret.display());
-            assert!(
-                !plugin_allows(&runtime, &cap, &secret),
-                "deny must win for {}",
-                secret.display()
-            );
+            let app = mock_app();
+            let rt = runtime_scope(&app);
+            let (target, dir) = grant_file(&rt, &spelling, Some(&h.0)).unwrap();
+            assert_eq!(target, h.canon().join("labels.slp"));
+            assert_eq!(dir, None, "{} must grant the file only", spelling.display());
+            assert!(!rt.is_allowed(h.0.join("secret.txt")));
+            assert!(!rt.is_allowed(h.canon().join("secret.txt")));
+            assert!(!rt.is_allowed(h.0.join("Documents/x.txt")));
         }
-
-        // A directory pick of a denied folder is also overridden.
-        grant_dir(&runtime, &h.join(".gnupg"), Some(&h));
-        assert!(!plugin_allows(&runtime, &cap, &h.join(".gnupg").join("private-keys-v1.d").join("k")));
+        // Same for a folder pick spelled through `..`.
+        let app = mock_app();
+        let rt = runtime_scope(&app);
+        assert_eq!(grant_dir(&rt, &h.0.join("Documents").join(".."), Some(&h.0)), Some(false));
+        assert!(!rt.is_allowed(h.0.join("Documents/nested/x.txt")));
     }
 
+    /// A symlinked project whose REAL parent is home gets the file only, and the
+    /// link's own folder isn't granted either (it isn't where the file lives).
+    #[cfg(unix)]
     #[test]
-    fn trusted_store_is_not_reachable_from_the_webview() {
+    fn symlink_to_a_home_level_file_grants_only_the_file() {
+        let h = Tree::new("symhome");
+        let real = h.file("labels.slp");
+        let other = Tree::new("symlinkdir");
+        let link = other.dir("proj").join("link.slp");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
         let app = mock_app();
-        let runtime = tauri::fs::Scope::new(&app, &FsScope::default()).unwrap();
-        let cap = capability_scope(&app);
-        let store = trusted_store_path().unwrap();
-        assert!(!plugin_allows(&runtime, &cap, &store));
-        assert!(cap.is_forbidden(&store));
+        let rt = runtime_scope(&app);
+        let (target, dir) = grant_file(&rt, &link, Some(&h.0)).unwrap();
+        assert_eq!(target, h.canon().join("labels.slp"));
+        assert_eq!(dir, None);
+        assert!(rt.is_allowed(&real));
+        assert!(!rt.is_allowed(h.0.join("secret.txt")));
+        assert!(!rt.is_allowed(other.0.join("proj/other.slp")));
+    }
+
+    /// On a case-insensitive filesystem (macOS default) a case variant of home
+    /// must still be recognised as home.
+    #[test]
+    fn case_variant_of_home_is_still_home() {
+        let h = Tree::new("CaseHome");
+        h.file("labels.slp");
+        let variant = PathBuf::from(h.0.to_string_lossy().to_lowercase());
+        if variant == h.0 || !variant.exists() {
+            eprintln!("skipping: case-sensitive filesystem or no case to vary");
+            return;
+        }
+        let app = mock_app();
+        let rt = runtime_scope(&app);
+        let (_, dir) = grant_file(&rt, &variant.join("labels.slp"), Some(&h.0)).unwrap();
+        assert_eq!(dir, None);
+        assert!(!rt.is_allowed(h.0.join("secret.txt")));
+        assert!(!rt.is_allowed(h.canon().join("secret.txt")));
     }
 
     #[test]
     fn folder_picks_are_recursive_except_root_or_home() {
+        let t = Tree::new("folders");
+        let models = t.dir("models/run1");
         let app = mock_app();
-        let runtime = tauri::fs::Scope::new(&app, &FsScope::default()).unwrap();
+        let rt = runtime_scope(&app);
+        assert_eq!(grant_dir(&rt, &models, Some(&home())), Some(true));
+        assert!(rt.is_allowed(models.join("viz/a.png")));
+
+        let h = Tree::new("folderhome");
+        assert_eq!(grant_dir(&rt, &h.0, Some(&h.0)), Some(false));
+        assert!(rt.is_allowed(h.0.join("direct-child.txt")));
+        assert!(!rt.is_allowed(h.0.join("dir/nested.txt")));
+        assert_eq!(grant_dir(&rt, &t.0.join("does-not-exist"), Some(&home())), None);
+    }
+
+    // --- properties of the capability (hold with or without this module) ----
+
+    #[test]
+    fn capability_deny_entries_win_over_runtime_grants() {
+        let app = mock_app();
+        let rt = runtime_scope(&app);
         let cap = capability_scope(&app);
         let h = home();
-
-        assert!(grant_dir(&runtime, &nonstd(&["models", "run1"]), Some(&h)));
-        assert!(plugin_allows(&runtime, &cap, &nonstd(&["models", "run1", "viz", "a.png"])));
-
-        assert!(!grant_dir(&runtime, &h, Some(&h)));
-        assert!(plugin_allows(&runtime, &cap, &h.join("sleap-fs-grant-test-direct-child.txt")));
-        assert!(!plugin_allows(
-            &runtime,
-            &cap,
-            &h.join("sleap-fs-grant-test-dir").join("nested.txt")
-        ));
+        // Granted directly (these folders may not exist on the test machine).
+        for (dir, secret) in [
+            (h.join(".ssh"), h.join(".ssh").join("id_ed25519")),
+            (h.join(".aws"), h.join(".aws").join("credentials")),
+            (h.join(".config"), h.join(".config").join("gh").join("hosts.yml")),
+            (h.join(".sleap-app"), h.join(".sleap-app").join(TRUSTED_FILE_NAME)),
+        ] {
+            let _ = rt.allow_directory(&dir, true);
+            assert!(rt.is_allowed(&secret), "runtime grant covers {}", secret.display());
+            assert!(!plugin_allows(&rt, &cap, &secret), "deny must win for {}", secret.display());
+        }
     }
+
+    #[test]
+    fn trusted_store_is_denied_to_the_fs_plugin() {
+        let app = mock_app();
+        let rt = runtime_scope(&app);
+        let cap = capability_scope(&app);
+        let store = trusted_store_path().unwrap();
+        assert!(!plugin_allows(&rt, &cap, &store));
+        assert!(cap.is_forbidden(&store));
+    }
+
+    // --- trusted record ------------------------------------------------------
 
     #[test]
     fn trusted_list_is_mru_deduplicated_and_capped() {
@@ -663,129 +991,226 @@ mod tests {
         assert!(record_in_list(&mut list, "/a/one.slp"));
         assert!(record_in_list(&mut list, "/a/two.slp"));
         assert!(!record_in_list(&mut list, "/a/two.slp"), "already first: unchanged");
-        assert!(record_in_list(&mut list, "/a/sub/../one.slp"));
-        assert_eq!(list, vec!["/a/sub/../one.slp".to_string(), "/a/two.slp".to_string()]);
+        assert!(record_in_list(&mut list, "/a/one.slp"));
+        assert_eq!(list, vec!["/a/one.slp".to_string(), "/a/two.slp".to_string()]);
         assert!(is_in_list(&list, "/a/one.slp"));
-        assert!(is_in_list(&list, "/a/./two.slp"));
         assert!(!is_in_list(&list, "/a/three.slp"));
+        assert!(remove_from_list(&mut list, "/a/one.slp"));
+        assert!(!remove_from_list(&mut list, "/a/one.slp"));
 
         for i in 0..(MAX_TRUSTED_PROJECTS + 10) {
             record_in_list(&mut list, &format!("/p/{i}.slp"));
         }
         assert_eq!(list.len(), MAX_TRUSTED_PROJECTS);
         assert!(is_in_list(&list, &format!("/p/{}.slp", MAX_TRUSTED_PROJECTS + 9)));
-        assert!(!is_in_list(&list, "/a/one.slp"));
     }
 
     #[test]
-    fn parse_trusted_tolerates_garbage_and_drops_bad_entries() {
-        assert!(parse_trusted("").is_empty());
-        assert!(parse_trusted("{not json").is_empty());
-        assert!(parse_trusted(r#"{"paths": []}"#).is_empty());
-        let abs = nonstd(&["lab", "a.slp"]).to_string_lossy().into_owned();
+    fn parse_trusted_flags_garbage_and_drops_bad_entries() {
+        assert!(parse_trusted("").is_none());
+        assert!(parse_trusted("{not json").is_none());
+        assert!(parse_trusted(r#"{"paths": []}"#).is_none());
+        assert_eq!(parse_trusted("[]"), Some(vec![]));
+        let abs = if cfg!(windows) { r"C:\lab\a.slp" } else { "/lab/a.slp" }.to_string();
         let raw = serde_json::to_string(&vec![
             abs.clone(),
             "relative/b.slp".to_string(),
-            nonstd(&["lab", "video.mp4"]).to_string_lossy().into_owned(),
+            "/lab/video.mp4".to_string(),
             abs.clone(),
         ])
         .unwrap();
-        assert_eq!(parse_trusted(&raw), vec![abs]);
-    }
-
-    fn temp_store(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "sleap-fs-grants-{tag}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        dir.join(TRUSTED_FILE_NAME)
+        assert_eq!(parse_trusted(&raw), Some(vec![abs]));
     }
 
     #[test]
-    fn trusted_projects_persist_across_instances() {
-        let store = temp_store("persist");
-        let project = nonstd(&["lab", "proj", "labels.slp"]);
+    fn trusted_projects_persist_and_can_be_forgotten() {
+        let t = Tree::new("persist");
+        let store = t.0.join("store").join(TRUSTED_FILE_NAME);
+        let a = t.canon().join("a.slp");
+        let b = t.canon().join("b.slp");
         {
-            let t = TrustedProjects::with_store(Some(store.clone()));
-            t.record(&project);
-            t.record(&nonstd(&["lab", "proj", "video.mp4"])); // not a project: ignored
-            t.record(Path::new("relative.slp")); // not absolute: ignored
+            let tp = TrustedProjects::with_store(Some(store.clone()));
+            tp.record(&a);
+            tp.record(&b);
+            tp.record(&t.canon().join("video.mp4")); // not a project: ignored
+            tp.record(Path::new("relative.slp")); // not absolute: ignored
         }
-        let t2 = TrustedProjects::with_store(Some(store.clone()));
-        assert!(t2.contains(&project.to_string_lossy()));
-        assert!(!t2.contains(&nonstd(&["lab", "proj", "video.mp4"]).to_string_lossy()));
-        assert!(!t2.contains("relative.slp"));
-        let _ = std::fs::remove_dir_all(store.parent().unwrap());
+        let tp = TrustedProjects::with_store(Some(store.clone()));
+        assert!(tp.contains(&a.to_string_lossy()));
+        assert!(tp.contains(&b.to_string_lossy()));
+        assert!(!tp.contains(&t.canon().join("video.mp4").to_string_lossy()));
+        tp.forget(Some(&[a.to_string_lossy().into_owned()]));
+        assert!(!tp.contains(&a.to_string_lossy()));
+        assert!(tp.contains(&b.to_string_lossy()));
+        tp.forget(None);
+        assert!(!tp.contains(&b.to_string_lossy()));
     }
 
-    /// End to end through the app state: an untrusted (JS-supplied) path is
-    /// refused; a path recorded by a trusted open is re-granted with its folder.
+    /// Review finding: concurrent records (several windows) must not lose each
+    /// other's entries or leave temp files behind; a garbled record is moved
+    /// aside rather than silently overwritten.
     #[test]
-    fn regrant_only_honours_paths_recorded_by_a_trusted_open() {
-        let store = temp_store("regrant");
-        let dir = store.parent().unwrap().join("proj");
-        std::fs::create_dir_all(&dir).unwrap();
-        let trusted_file = dir.join("labels.slp");
-        let untrusted_file = dir.join("other.slp");
-        std::fs::write(&trusted_file, b"x").unwrap();
-        std::fs::write(&untrusted_file, b"x").unwrap();
+    fn concurrent_records_are_all_kept_and_garbage_is_moved_aside() {
+        let t = Tree::new("race");
+        let store = t.0.join(TRUSTED_FILE_NAME);
+        let tp = std::sync::Arc::new(TrustedProjects::with_store(Some(store.clone())));
+        let root = t.canon();
+        let threads: Vec<_> = (0..4)
+            .map(|w| {
+                let tp = tp.clone();
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        tp.record(&root.join(format!("w{w}-{i}.slp")));
+                    }
+                })
+            })
+            .collect();
+        for th in threads {
+            th.join().unwrap();
+        }
+        for w in 0..4 {
+            for i in 0..10 {
+                assert!(tp.contains(&root.join(format!("w{w}-{i}.slp")).to_string_lossy()));
+            }
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&t.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp files left behind");
 
-        // First "session": a trusted open records the project.
+        std::fs::write(&store, b"{garbled").unwrap();
+        tp.record(&root.join("after.slp"));
+        assert!(tp.contains(&root.join("after.slp").to_string_lossy()));
+        assert_eq!(
+            std::fs::read_to_string(store.with_extension("json.corrupt")).unwrap(),
+            "{garbled"
+        );
+    }
+
+    // --- app-level flows -----------------------------------------------------
+
+    /// An untrusted (JS-supplied) path is refused; a path recorded by a trusted
+    /// open is re-granted with its folder after a "restart"; `.`/`..` spellings
+    /// are refused outright; a recorded file that disappeared is forgotten.
+    #[test]
+    fn regrant_only_honours_clean_spellings_of_recorded_projects() {
+        let t = Tree::new("regrant");
+        let store = t.0.join("store").join(TRUSTED_FILE_NAME);
+        let trusted_file = t.file("proj/labels.slp");
+        let untrusted_file = t.file("proj/other.slp");
+        t.dir("proj/sub");
+
         {
             let app = mock_app();
             app.manage(TrustedProjects::with_store(Some(store.clone())));
             grant_user_opened_path(app.handle(), &trusted_file);
             assert!(app.fs_scope().is_allowed(&trusted_file));
-            assert!(app.fs_scope().is_allowed(dir.join("models").join("x.yaml")));
+            assert!(app.fs_scope().is_allowed(t.0.join("proj/models/x.yaml")));
         }
 
-        // After a "restart" the runtime scope is empty again.
         let app = mock_app();
         app.manage(TrustedProjects::with_store(Some(store.clone())));
         let scope = app.fs_scope();
         assert!(!scope.is_allowed(&untrusted_file));
 
-        // A path JS made up is refused and nothing is granted.
-        assert!(!regrant_trusted_project(
-            app.handle().clone(),
-            untrusted_file.to_string_lossy().into_owned()
-        ));
-        assert!(!scope.is_allowed(&untrusted_file));
-        // Non-project / missing / relative paths are refused too.
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        assert!(!regrant_trusted_project_blocking(app.handle(), &s(&untrusted_file)));
         for bad in [
-            dir.to_string_lossy().into_owned(),
-            dir.join("missing.slp").to_string_lossy().into_owned(),
+            s(&t.0.join("proj/sub/../labels.slp")),
+            s(&t.0.join("proj/./labels.slp")),
+            s(&t.0.join("proj")),
             "labels.slp".to_string(),
         ] {
-            assert!(!regrant_trusted_project(app.handle().clone(), bad));
+            assert!(!regrant_trusted_project_blocking(app.handle(), &bad), "{bad}");
         }
+        assert!(!scope.is_allowed(&untrusted_file), "refusals grant nothing");
 
-        // The recorded one is re-granted with its folder.
-        assert!(regrant_trusted_project(
-            app.handle().clone(),
-            trusted_file.to_string_lossy().into_owned()
-        ));
+        assert!(regrant_trusted_project_blocking(app.handle(), &s(&trusted_file)));
         assert!(scope.is_allowed(&trusted_file));
         assert!(scope.is_allowed(&untrusted_file), "folder grant covers siblings");
 
-        let _ = std::fs::remove_dir_all(store.parent().unwrap());
+        // The recorded file disappears: refused and dropped from the record.
+        std::fs::remove_file(&trusted_file).unwrap();
+        assert!(!regrant_trusted_project_blocking(app.handle(), &s(&trusted_file)));
+        assert!(!app
+            .state::<TrustedProjects>()
+            .contains(&t.canon().join("proj/labels.slp").to_string_lossy()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn regrant_through_a_symlink_grants_the_real_folder_not_the_links() {
+        let t = Tree::new("regrantlink");
+        let store = t.0.join("store").join(TRUSTED_FILE_NAME);
+        let real = t.file("real/labels.slp");
+        let link = t.dir("links").join("labels.slp");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let app = mock_app();
+        app.manage(TrustedProjects::with_store(Some(store)));
+        grant_user_opened_path(app.handle(), &real);
+
+        let app2 = mock_app();
+        app2.manage(TrustedProjects::with_store(Some(t.0.join("store").join(TRUSTED_FILE_NAME))));
+        assert!(regrant_trusted_project_blocking(app2.handle(), &link.to_string_lossy()));
+        // The real folder is granted (by its canonical spelling; the link's
+        // folder resolves elsewhere so its spelling isn't added).
+        assert!(app2.fs_scope().is_allowed(t.canon().join("real/models/x.yaml")));
+        assert!(!app2.fs_scope().is_allowed(t.0.join("links/other.txt")));
     }
 
     #[test]
     fn a_dropped_or_picked_directory_gets_a_folder_grant_not_a_file_grant() {
-        let store = temp_store("dropdir");
-        let dir = store.parent().unwrap().join("images");
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let t = Tree::new("dropdir");
+        let dir = t.dir("images/sub");
         let app = mock_app();
-        app.manage(TrustedProjects::with_store(Some(store.clone())));
-        grant_dropped_paths(app.handle(), &[dir.clone()]);
-        assert!(app.fs_scope().is_allowed(dir.join("sub").join("frame0.png")));
-        // Folders are never recorded as trusted projects.
-        assert!(!app.state::<TrustedProjects>().contains(&dir.to_string_lossy()));
-        let _ = std::fs::remove_dir_all(store.parent().unwrap());
+        app.manage(TrustedProjects::with_store(Some(t.0.join(TRUSTED_FILE_NAME))));
+        grant_dropped_paths(app.handle(), &[t.0.join("images")]);
+        assert!(app.fs_scope().is_allowed(dir.join("frame0.png")));
+        assert!(!app.state::<TrustedProjects>().contains(&t.canon().join("images").to_string_lossy()));
+    }
+
+    /// Review finding (blocker): drops on a `WebviewWindow` arrive as a WINDOW
+    /// event. The hook must grant on `WindowEvent::DragDrop(Drop)` (and only on
+    /// Drop), and lib.rs must call it from `on_window_event`.
+    #[test]
+    fn window_drag_drop_event_grants_the_dropped_project() {
+        let t = Tree::new("windowdrop");
+        let file = t.file("proj/labels.slp");
+        let app = mock_app();
+        app.manage(TrustedProjects::with_store(Some(t.0.join(TRUSTED_FILE_NAME))));
+        let ww = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+            .build()
+            .unwrap();
+        let window = ww.as_ref().window();
+
+        let enter = tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Enter {
+            paths: vec![file.clone()],
+            position: tauri::PhysicalPosition::new(0.0, 0.0),
+        });
+        grant_on_window_drop(&window, &enter);
+        assert!(!app.fs_scope().is_allowed(&file), "hovering must not grant");
+
+        let drop = tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {
+            paths: vec![file.clone()],
+            position: tauri::PhysicalPosition::new(0.0, 0.0),
+        });
+        grant_on_window_drop(&window, &drop);
+        assert!(app.fs_scope().is_allowed(&file));
+        assert!(app.fs_scope().is_allowed(t.0.join("proj/labels.slp.sleap-tmp-1")));
+        assert!(app.state::<TrustedProjects>().contains(&t.canon().join("proj/labels.slp").to_string_lossy()));
+    }
+
+    #[test]
+    fn lib_rs_wires_the_drop_grant_into_on_window_event() {
+        let lib_rs = include_str!("lib.rs");
+        let start = lib_rs.find(".on_window_event(|window, event| {").expect("on_window_event hook");
+        let body = &lib_rs[start..start + 600];
+        assert!(
+            body.contains("fs_grants::grant_on_window_drop(window, event);"),
+            "on_window_event must call fs_grants::grant_on_window_drop"
+        );
     }
 }

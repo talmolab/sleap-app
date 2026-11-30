@@ -51,7 +51,13 @@ vi.mock("@/lib/fsGrants", () => ({
     return mockRegrantResult;
   },
   nativePathExists: async () => true,
+  forgetTrustedProjects: async (paths?: string[]) => {
+    forgotten.push(paths ?? "ALL");
+  },
 }));
+
+/** Calls to `forgetTrustedProjects` (Rust record), `"ALL"` for a full clear. */
+const forgotten: (string[] | "ALL")[] = [];
 
 vi.mock("@/lib/notify", () => ({
   toast: Object.assign(vi.fn(), {
@@ -376,6 +382,19 @@ describe("openRecentProject", () => {
 });
 
 describe("appStore recentProjects actions & persistence", () => {
+  it("removing or clearing Recent Projects also forgets them in the Rust trusted record", async () => {
+    forgotten.length = 0;
+    const s = useAppStore.getState();
+    s.addRecentProject("/data/lab/a.slp");
+    s.addRecentProject("/data/lab/b.slp");
+    useAppStore.getState().removeRecentProject("/data/lab/a.slp");
+    useAppStore.getState().clearRecentProjects();
+    // The store fires these through a dynamic import; let it settle.
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([["/data/lab/a.slp"], "ALL"]);
+  });
+
   it("persists recentProjects under PREFERENCES_STORAGE_KEY and supports add/remove/clear", () => {
     expect(PERSISTED_KEYS).toContain("recentProjects");
 

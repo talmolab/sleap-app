@@ -1471,6 +1471,11 @@ export const useAppStore = create<AppState>()(
       },
 
       removeRecentProject: (path) => {
+        // Also drop it from the desktop's trusted-project record (fs-scope
+        // re-grants), so a removed project is neither kept nor re-grantable.
+        if (isTauri) {
+          void import("@/lib/fsGrants").then((m) => m.forgetTrustedProjects([path]));
+        }
         const current = get().recentProjects;
         const next = dropRecentProject(current, path);
         if (next.length === current.length) return;
@@ -1480,6 +1485,11 @@ export const useAppStore = create<AppState>()(
       },
 
       clearRecentProjects: () => {
+        // Clearing the history forgets every trusted project (fs-scope
+        // re-grants), including ones only an autosave draft still points at.
+        if (isTauri) {
+          void import("@/lib/fsGrants").then((m) => m.forgetTrustedProjects());
+        }
         if (get().recentProjects.length === 0) return;
         set((state) => {
           state.recentProjects = [];

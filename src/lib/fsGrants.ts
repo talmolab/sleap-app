@@ -40,3 +40,16 @@ export async function nativePathExists(path: string): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Drop projects from the Rust trusted-project record (Recent Projects ▸ Remove
+ * or Clear) so they are no longer kept on disk or re-grantable: `paths`, or
+ * everything when omitted. Fire-and-forget; never throws.
+ */
+export async function forgetTrustedProjects(paths?: string[]): Promise<void> {
+  try {
+    await invoke(sleapCmd("forget_trusted_projects"), { paths: paths ?? null });
+  } catch (err) {
+    console.warn("[fs-grants] forget_trusted_projects failed:", err);
+  }
+}

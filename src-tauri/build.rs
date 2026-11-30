@@ -48,6 +48,7 @@ fn main() {
                     "pick_open_paths",
                     "pick_save_path",
                     "regrant_trusted_project",
+                    "forget_trusted_projects",
                     // environment (uv / python / training)
                     "detect_uv",
                     "detect_gpu",
