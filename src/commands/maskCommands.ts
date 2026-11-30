@@ -1,5 +1,8 @@
 /**
- * Segmentation-mask edit commands (#155). Each is one undo step: they act on
+ * Segmentation-mask edit commands (#155). Masks come from predictions or from
+ * a polygon ROI (`RoiToMask` in roiCommands.ts); these edit them: a polygon
+ * added to or cut from a mask, delete, and the Masks list's edits. Each is one
+ * undo step: they act on
  * the current frame, so the default single-frame snapshot (which keeps
  * `LabeledFrame.masks`) covers them, and they're frame-level edits for the
  * incremental autosave (whose journal records masks).
@@ -14,7 +17,6 @@
 import {
   LabeledFrame,
   PredictedSegmentationMask,
-  UserSegmentationMask,
   Track,
   encodeRle,
   type Instance,
@@ -68,50 +70,6 @@ function polygonParam(params?: Record<string, unknown>): Pt[] | null {
 function gridOf(mask: SegmentationMask): MaskGrid {
   return { height: mask.height, width: mask.width, scale: mask.scale, offset: mask.offset };
 }
-
-/**
- * Add a user mask filled from a polygon. As in labelroi, each polygon is its
- * own mask, and nothing is left selected, so the next polygon is a new mask too.
- *
- * Params: `points` (source coordinates, at least 3), `height` / `width` (the
- * new mask's grid: the displayed frame), optional `offset` (source position
- * of the grid's top-left, e.g. a crop's origin; default `[0, 0]`), `instance`
- * (linked pose instance; its track is used unless `track` is given), `track`,
- * `category`. A polygon that covers no pixel adds nothing.
- */
-export const AddMaskPolygon: Command = {
-  name: "AddMaskPolygon",
-  topics: TOPICS,
-  execute(ctx, params) {
-    const points = polygonParam(params);
-    const height = Number(params?.height);
-    const width = Number(params?.width);
-    if (!points || !(height > 0) || !(width > 0)) return;
-    const off = params?.offset as [number, number] | undefined;
-    const grid: MaskGrid = {
-      height: Math.round(height),
-      width: Math.round(width),
-      scale: [1, 1],
-      offset: off && Number.isFinite(off[0]) && Number.isFinite(off[1]) ? [off[0], off[1]] : [0, 0],
-    };
-    const raster = polygonRaster(points, grid);
-    if (isEmptyRaster(raster)) return;
-    const lf = currentFrame(ctx, true);
-    if (!lf) return;
-    const instance = (params?.instance as Instance | null | undefined) ?? null;
-    const track = (params?.track as Track | null | undefined) ?? instance?.track ?? null;
-    const mask = UserSegmentationMask.fromArray(raster, grid.height, grid.width, {
-      offset: grid.offset,
-      instance,
-      track,
-      category: typeof params?.category === "string" ? params.category : "",
-      source: "polygon",
-    });
-    lf.masks.push(mask);
-    ctx.state.set("selectedMaskIdx", null);
-    touched(ctx, lf);
-  },
-};
 
 /**
  * Add a polygon to, or cut it from, a mask. Params: `index`, `points` (source

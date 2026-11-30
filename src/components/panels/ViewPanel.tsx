@@ -108,7 +108,8 @@ function Toggle({
     | "poseBboxIncludePredicted"
     | "showNonVisibleNodes"
     | "showOnlySelectedInstance"
-    | "showMasks";
+    | "showMasks"
+    | "showRois";
 }) {
   const value = useAppStore((s) => s[storeKey]) as boolean;
   const toggle = useAppStore((s) => s.toggle);
@@ -684,6 +685,7 @@ export function ViewPanel() {
         <Toggle label="Show bounding boxes" storeKey="showBboxes" />
         <Toggle label="Show centroids" storeKey="showCentroids" />
         <Toggle label="Show masks" storeKey="showMasks" />
+        <Toggle label="Show ROIs" storeKey="showRois" />
         <Toggle label="Show boxes around poses" storeKey="showPoseBboxes" />
         <PoseBboxControls />
         <Toggle label="Show non-visible nodes" storeKey="showNonVisibleNodes" />

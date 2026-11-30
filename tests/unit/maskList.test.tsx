@@ -69,14 +69,21 @@ function setup() {
 }
 
 describe("MaskList", () => {
-  it("is hidden with no masks unless the polygon tool is on", () => {
+  it("is hidden with no masks, even with the polygon tool on (it draws ROIs)", () => {
     const { container } = render(<MaskList labeledFrame={null} />);
     expect(container.textContent).toBe("");
     cleanup();
-    useAppStore.getState().set("maskPolygonMode", true);
-    render(<MaskList labeledFrame={null} />);
-    expect(screen.getByText("Masks (0)")).toBeTruthy();
-    expect(screen.getByText(polygonHint(null))).toBeTruthy();
+    useAppStore.getState().set("polygonToolMode", true);
+    const again = render(<MaskList labeledFrame={null} />);
+    expect(again.container.textContent).toBe("");
+  });
+
+  it("with the polygon tool on and a mask selected, hints at Shift / Alt", () => {
+    const { lf } = setup();
+    useAppStore.getState().set("polygonToolMode", true);
+    useAppStore.getState().set("selectedMaskIdx", 1);
+    render(<MaskList labeledFrame={lf} />);
+    expect(screen.getByText(polygonHint(1))).toBeTruthy();
   });
 
   it("lists each mask with its swatch, name, type, score and area", () => {
@@ -136,8 +143,7 @@ describe("MaskList", () => {
     expect(maskImageArea(half)).toBe(8);
   });
 
-  it("the hint says where the next polygon goes", () => {
-    expect(polygonHint(null)).toContain("new mask");
-    expect(polygonHint(2)).toContain("Shift adds to mask 3");
+  it("the hint names the selected mask", () => {
+    expect(polygonHint(2)).toContain("Shift adds a polygon to mask 3");
   });
 });

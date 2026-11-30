@@ -102,12 +102,20 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   // the whole project its all-frames snapshot is classified structural.
   "BboxesFromPoses",
   // Mask edits (maskCommands.ts): one mask on the current frame.
-  "AddMaskPolygon",
   "EditMaskPolygon",
   "DeleteMask",
   "SetMaskProps",
   "AcceptMask",
   // AddMaskTrack adds a track (a track-set change), so it's structural.
+  // ROI edits on the current frame (roiCommands.ts). A static (whole-video)
+  // ROI edit is recorded as "EditStaticRoi" instead, which stays structural:
+  // static ROIs live outside every frame, so the frame journal can't hold them.
+  "AddRoi",
+  "SetRoiGeometry",
+  "DeleteRoi",
+  "SetRoiProps",
+  "AcceptRoi",
+  "RoiToMask",
 ]);
 
 /**

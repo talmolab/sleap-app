@@ -95,7 +95,7 @@ export function decideAutosaveWrite(input: FireInput): FireAction {
  * Whether `frame` carries fields the compact frame delta does NOT round-trip:
  * advanced re-ID / classification fields on instances (SLP 2.5+ `identity`,
  * SLP 2.7+ `category`) or boxes, or a mask's score map / identity / category
- * scores. Such a frame is escalated to a full snapshot so those fields are
+ * scores, or an ROI's identity / category scores. Such a frame is escalated to a full snapshot so those fields are
  * preserved on recovery. Runs only over one frame (tick-time, O(dirty frames)
  * — never the hot per-edit path).
  */
@@ -124,10 +124,11 @@ export function frameHasAdvancedInstanceFields(frame: LabeledFrame): boolean {
       return true;
     }
   }
-  // Masks: the delta keeps the raster, links and metadata, but not a predicted
-  // mask's score map or identity / category scores and embeddings.
-  for (const mask of frame.masks ?? []) {
-    const adv = mask as unknown as {
+  // Masks and ROIs: the delta keeps the raster / geometry, links and metadata,
+  // but not a predicted mask's score map or identity / category scores and
+  // embeddings.
+  for (const ann of [...(frame.masks ?? []), ...(frame.rois ?? [])]) {
+    const adv = ann as unknown as {
       scoreMap?: unknown;
       identity?: unknown;
       categoryScore?: unknown;
