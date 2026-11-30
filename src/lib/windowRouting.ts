@@ -116,8 +116,11 @@ export async function focusWindow(label: string): Promise<void> {
 /** Load a .slp into THIS window (used when this window is the empty target). */
 async function loadHere(path: string): Promise<void> {
   const { loadProjectFromPath } = await import("./loadProject");
-  const { readFile, exists } = await import("@tauri-apps/plugin-fs");
-  await loadProjectFromPath(path, readFile, exists);
+  const { readFile } = await import("@tauri-apps/plugin-fs");
+  // Native existence probe for video path resolution: plugin-fs `exists` throws
+  // for paths outside the fs scope (videos stored outside the project folder).
+  const { nativePathExists } = await import("./fsGrants");
+  await loadProjectFromPath(path, readFile, nativePathExists);
 }
 
 /**

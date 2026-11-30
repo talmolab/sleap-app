@@ -32,12 +32,32 @@ vi.mock("@/platform/index", () => ({
   }),
 }));
 
+/** Ordered log of regrant + routing calls, to check the regrant happens first. */
+const openSequence: string[] = [];
+let mockRegrantResult: boolean | Error = true;
+
 vi.mock("@/lib/windowRouting", () => ({
   openOrFocusPath: async (path: string) => {
+    openSequence.push(`open:${path}`);
     openedViaRouting.push(path);
     if (mockOpenError) throw mockOpenError;
   },
 }));
+
+vi.mock("@/lib/fsGrants", () => ({
+  regrantTrustedProject: async (path: string) => {
+    openSequence.push(`regrant:${path}`);
+    if (mockRegrantResult instanceof Error) throw mockRegrantResult;
+    return mockRegrantResult;
+  },
+  nativePathExists: async () => true,
+  forgetTrustedProjects: async (paths?: string[]) => {
+    forgotten.push(paths ?? "ALL");
+  },
+}));
+
+/** Calls to `forgetTrustedProjects` (Rust record), `"ALL"` for a full clear. */
+const forgotten: (string[] | "ALL")[] = [];
 
 vi.mock("@/lib/notify", () => ({
   toast: Object.assign(vi.fn(), {
@@ -250,6 +270,85 @@ describe("isRecordableRecentPath & sanitization", () => {
 });
 
 describe("openRecentProject", () => {
+  it("re-grants the project's fs scope (Rust-recorded paths only) before opening it", async () => {
+    openSequence.length = 0;
+    mockExistsResult = true;
+    mockRegrantResult = true;
+
+    const ok = await openRecentProject("/data/lab/proj/labels.slp");
+    expect(ok).toBe(true);
+    expect(openSequence).toEqual([
+      "regrant:/data/lab/proj/labels.slp",
+      "open:/data/lab/proj/labels.slp",
+    ]);
+  });
+
+  it("still opens when Rust refuses the regrant (e.g. an entry recorded before this version)", async () => {
+    openSequence.length = 0;
+    mockExistsResult = true;
+    mockRegrantResult = false;
+    expect(await openRecentProject("/data/lab/old/labels.slp")).toBe(true);
+    expect(openSequence).toEqual(["regrant:/data/lab/old/labels.slp", "open:/data/lab/old/labels.slp"]);
+
+    openSequence.length = 0;
+    mockRegrantResult = new Error("command not found");
+    expect(await openRecentProject("/data/lab/old/labels.slp")).toBe(true);
+    expect(openSequence).toEqual(["regrant:/data/lab/old/labels.slp", "open:/data/lab/old/labels.slp"]);
+    mockRegrantResult = true;
+  });
+
+  it("does not regrant a missing file, and keeps it trusted (drive may be unplugged)", async () => {
+    openSequence.length = 0;
+    forgotten.length = 0;
+    useAppStore.getState().addRecentProject("/data/lab/gone/labels.slp");
+    mockExistsResult = false;
+    expect(await openRecentProject("/data/lab/gone/labels.slp")).toBe(false);
+    expect(openSequence).toEqual([]);
+    // Removed from the menu automatically, but NOT forgotten in the Rust record.
+    expect(useAppStore.getState().recentProjects).toEqual([]);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([]);
+  });
+
+  it("the not-found-after-open path also keeps trust; the explicit Remove toast action forgets", async () => {
+    forgotten.length = 0;
+    useAppStore.getState().addRecentProject("/data/lab/vanish/labels.slp");
+    mockExistsResult = true;
+    mockOpenError = new Error("No such file or directory (os error 2)");
+    expect(await openRecentProject("/data/lab/vanish/labels.slp")).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([]);
+
+    useAppStore.getState().addRecentProject("/data/lab/locked/labels.slp");
+    mockOpenError = new Error("Permission denied");
+    expect(await openRecentProject("/data/lab/locked/labels.slp")).toBe(false);
+    const call = toastError.mock.calls.at(-1) as [string, { action?: { onClick: () => void } }];
+    call[1].action?.onClick();
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([["/data/lab/locked/labels.slp"]]);
+    mockOpenError = null;
+  });
+
+  it("uses an injected regrant dep", async () => {
+    const calls: string[] = [];
+    const ok = await openRecentProject("/data/x/labels.slp", {
+      exists: async () => true,
+      openPath: async (p) => {
+        calls.push(`open:${p}`);
+      },
+      removeRecent: () => {},
+      regrant: async (p) => {
+        calls.push(`regrant:${p}`);
+        return true;
+      },
+    });
+    expect(ok).toBe(true);
+    expect(calls).toEqual(["regrant:/data/x/labels.slp", "open:/data/x/labels.slp"]);
+  });
+
   it("routes existing projects through openOrFocusPath", async () => {
     useAppStore.getState().addRecentProject("/Users/alice/exp/labels.slp");
     mockExistsResult = true;
@@ -311,6 +410,19 @@ describe("openRecentProject", () => {
 });
 
 describe("appStore recentProjects actions & persistence", () => {
+  it("removing or clearing Recent Projects also forgets them in the Rust trusted record", async () => {
+    forgotten.length = 0;
+    const s = useAppStore.getState();
+    s.addRecentProject("/data/lab/a.slp");
+    s.addRecentProject("/data/lab/b.slp");
+    useAppStore.getState().removeRecentProject("/data/lab/a.slp");
+    useAppStore.getState().clearRecentProjects();
+    // The store fires these through a dynamic import; let it settle.
+    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(forgotten).toEqual([["/data/lab/a.slp"], "ALL"]);
+  });
+
   it("persists recentProjects under PREFERENCES_STORAGE_KEY and supports add/remove/clear", () => {
     expect(PERSISTED_KEYS).toContain("recentProjects");
 

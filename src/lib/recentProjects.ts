@@ -175,6 +175,11 @@ export interface OpenRecentProjectDeps {
   exists?: (path: string) => Promise<boolean>;
   openPath?: (path: string) => Promise<void>;
   removeRecent?: (path: string) => void;
+  /**
+   * Re-grant the project's fs scope before opening (desktop). Defaults to the
+   * Rust `regrant_trusted_project` command — see `@/lib/fsGrants`.
+   */
+  regrant?: (path: string) => Promise<boolean>;
 }
 
 /**
@@ -196,11 +201,14 @@ export async function openRecentProject(
   const folder = formatRecentProjectFolder(trimmed);
   const locationLabel = folder || trimmed;
 
+  // Automatic removal (file not found): drop it from the menu but keep the
+  // desktop's trusted-project record, since the file may only be on a drive or
+  // share that is disconnected right now. Only an explicit Remove/Clear forgets.
   const remove =
     deps?.removeRecent ??
     (async (target: string) => {
       const { useAppStore } = await import("@/stores/appStore");
-      useAppStore.getState().removeRecentProject(target);
+      useAppStore.getState().removeRecentProject(target, { forgetTrust: false });
     });
 
   let platformIsTauri = true;
@@ -236,6 +244,17 @@ export async function openRecentProject(
       });
       return false;
     }
+  }
+
+  // Runtime fs-scope grants don't survive a restart, so a project outside the
+  // standard user folders would open without write access (in-place save,
+  // models/ discovery). Ask Rust to re-grant it; it only does so for paths it
+  // recorded itself at a trusted open (dialog, drag-drop, OS open), and a refusal
+  // just means the open proceeds with whatever scope the path already has.
+  if (platformIsTauri) {
+    const regrant =
+      deps?.regrant ?? (await import("@/lib/fsGrants")).regrantTrustedProject;
+    await regrant(trimmed).catch(() => false);
   }
 
   try {

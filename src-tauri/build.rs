@@ -44,6 +44,11 @@ fn main() {
                     "open_in_default_app",
                     "open_preferences_directory",
                     "computer_name",
+                    // user-initiated fs-scope grants (fs_grants.rs)
+                    "pick_open_paths",
+                    "pick_save_path",
+                    "regrant_trusted_project",
+                    "forget_trusted_projects",
                     // environment (uv / python / training)
                     "detect_uv",
                     "detect_gpu",

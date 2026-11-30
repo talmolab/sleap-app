@@ -1159,7 +1159,7 @@ function InferencePanelContent() {
 
   const handleAddModel = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({ directory: true, title: "Select Model Directory" });
       if (selected && !modelPaths.includes(selected as string)) {
         setModelPaths((prev) => [...prev, selected as string]);
