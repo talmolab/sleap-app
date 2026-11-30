@@ -401,7 +401,6 @@ struct ManagedChild {
 struct LocalGpuJob {
     id: u64,
     kind: String,
-    started_at: u64,
 }
 
 pub struct ManagedWorkerInner {
@@ -553,7 +552,7 @@ impl ManagedWorkerInner {
             }
         }
         if let (Some(path), Some(job)) = (desired, self.local_gpu_jobs.last()) {
-            match write_gpu_lock(&path, app_pid, &job.kind, job.started_at) {
+            match write_gpu_lock(&path, app_pid, &job.kind, unix_now()) {
                 Ok(true) => self.gpu_lock_held = Some(path),
                 Ok(false) => {
                     // Another live process already holds the GPU: the worker
@@ -1088,6 +1087,8 @@ pub fn gpu_lock_is_stale(info: &GpuLockInfo) -> bool {
 
 /// Atomically (temp file + rename in the same directory) write the GPU lock.
 /// Returns `Ok(false)` without touching it when another live process holds it.
+/// `started_at` should be the current time: the worker treats a lock whose
+/// holder process started AFTER `started_at` as stale (a reused pid).
 pub fn write_gpu_lock(path: &Path, pid: u32, kind: &str, started_at: u64) -> Result<bool, String> {
     if let Some(existing) = read_gpu_lock(path) {
         if existing.pid != pid && !gpu_lock_is_stale(&existing) {
@@ -1105,12 +1106,35 @@ pub fn write_gpu_lock(path: &Path, pid: u32, kind: &str, started_at: u64) -> Res
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
     let tmp = path.with_extension(format!("{}.{nanos}.tmp", std::process::id()));
-    std::fs::write(&tmp, body).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600); // owner-only, set at creation (no window)
+        }
+        let mut f = opts.open(&tmp).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        if let Err(e) = f.write_all(body.as_bytes()) {
+            drop(f);
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("write {}: {e}", tmp.display()));
+        }
+    }
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("rename to {}: {e}", path.display()));
     }
     Ok(true)
+}
+
+/// Remove a lock whose holder is gone (a crashed earlier SLEAP's). A live
+/// holder's lock is never touched.
+pub fn remove_stale_gpu_lock(path: &Path) {
+    if read_gpu_lock(path).is_some_and(|l| gpu_lock_is_stale(&l)) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Remove the lock only if it is still ours (never another process's lock).
@@ -1378,6 +1402,25 @@ fn unique_ready_file_path(env: &WorkerEnv, generation: u64) -> PathBuf {
         "sleap-managed-worker-ready-{}-{}-{}.json",
         env.app_pid, generation, hex
     ))
+}
+
+/// The error for a worker that exited before writing its ready file. Exit 2 is
+/// Click's usage error (one plain line on stderr): the worker rejected the
+/// arguments this app passes, which means it is too old for them (or they are
+/// wrong), not that it crashed.
+pub fn early_exit_message(code: Option<i32>, how: &str, tail: &str) -> String {
+    if code == Some(2) {
+        let detail = if tail.is_empty() { String::new() } else { format!(" ({tail})") };
+        return format!(
+            "sleap-connect on this computer rejected the arguments SLEAP passes it{detail}. It is \
+             probably too old for sharing from SLEAP: update it (or report this if it is current)."
+        );
+    }
+    if tail.is_empty() {
+        format!("sleap-connect exited before becoming ready ({how}).")
+    } else {
+        format!("sleap-connect exited before becoming ready ({how}): {tail}")
+    }
 }
 
 /// If our tracked child has exited, record it. Returns `true` when that was
@@ -1648,27 +1691,24 @@ pub fn start_blocking(
                 return Err(START_CANCELLED.to_string());
             }
             Some(mc) => match mc.child.try_wait() {
-                Ok(Some(st)) => Some(
+                Ok(Some(st)) => Some((
+                    st.code(),
                     st.code()
                         .map(|c| format!("exit code {c}"))
                         .unwrap_or_else(|| "terminated by signal".to_string()),
-                ),
-                Err(e) => Some(e.to_string()),
+                )),
+                Err(e) => Some((None, e.to_string())),
                 Ok(None) => None,
             },
         };
-        if let Some(how) = exited {
+        if let Some((code, how)) = exited {
             g.child = None;
             drop(g);
             let _ = std::fs::remove_file(&ready_file);
             // Let the log readers flush the last lines.
             std::thread::sleep(Duration::from_millis(50));
             let tail = logs.lock().map(|r| r.tail(3)).unwrap_or_default();
-            return fail(if tail.is_empty() {
-                format!("sleap-connect exited before becoming ready ({how}).")
-            } else {
-                format!("sleap-connect exited before becoming ready ({how}): {tail}")
-            });
+            return fail(early_exit_message(code, &how, &tail));
         }
         if let Some(payload) = ready {
             // Commit `running` while still holding the lock.
@@ -1694,6 +1734,13 @@ pub fn start_blocking(
                 .filter(|p| p.is_absolute());
             if g.gpu_lock_path.is_none() {
                 log::warn!("[managed-worker] ready file has no absolute gpu_lock_path");
+            }
+            // A lock left by an earlier SLEAP that crashed (its pid is gone)
+            // holds nothing; clear it when we aren't about to hold one.
+            if let Some(path) = g.gpu_lock_path.clone() {
+                if g.local_gpu_jobs.is_empty() && g.gpu_lock_held.is_none() {
+                    remove_stale_gpu_lock(&path);
+                }
             }
             g.sync_gpu_lock_logged(env.app_pid);
             break payload;
@@ -1944,7 +1991,6 @@ pub fn begin_local_gpu_job(
         g.local_gpu_jobs.push(LocalGpuJob {
             id,
             kind: kind.to_string(),
-            started_at: unix_now(),
         });
         let locked = g.sync_gpu_lock(env.app_pid);
         let guard = LocalGpuJobGuard {

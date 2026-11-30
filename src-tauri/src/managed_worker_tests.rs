@@ -334,6 +334,15 @@ fn stop_invocations_are_always_targeted_and_never_bare() {
 }
 
 #[test]
+fn usage_error_exit_reads_as_too_old_not_a_crash() {
+    let m = early_exit_message(Some(2), "exit code 2", "Error: No such option: --parent-pid");
+    assert!(m.contains("rejected the arguments") && m.contains("too old"), "{m}");
+    assert!(m.contains("--parent-pid"), "{m}");
+    let crash = early_exit_message(Some(7), "exit code 7", "boom");
+    assert_eq!(crash, "sleap-connect exited before becoming ready (exit code 7): boom");
+}
+
+#[test]
 fn classify_gpu_job_uses_explicit_kind_then_sleap_nn_subcommand() {
     let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(classify_gpu_job(Some("training"), "x", &[]).unwrap(), Some("training"));
@@ -354,6 +363,12 @@ fn gpu_lock_write_is_atomic_json_and_release_only_removes_our_own() {
     assert!(write_gpu_lock(&lock, me, "training", 1700).unwrap());
     let info = read_gpu_lock(&lock).unwrap();
     assert_eq!(info, GpuLockInfo { pid: me, kind: "training".into(), started_at: 1700 });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&lock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "lock must be owner-only");
+    }
     // No temp files left behind.
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 
@@ -750,6 +765,18 @@ esac
         let worker = ManagedWorker::default();
         let env = fake.env();
 
+        // A lock left by a crashed earlier SLEAP (dead pid) is cleared at ready.
+        {
+            let mut dead = Command::new("true").spawn().unwrap();
+            let dead_pid = dead.id();
+            dead.wait().unwrap();
+            std::fs::write(&fake.lock, format!(r#"{{"pid": {dead_pid}, "kind": "training", "started_at": 1}}"#)).unwrap();
+            let pid = start_blocking(&worker, &env, &req(), &quiet).unwrap().pid.unwrap();
+            assert!(!fake.lock.exists(), "stale lock survived a new start");
+            stop_blocking(&worker, &env, false, &quiet);
+            assert!(gone(pid));
+        }
+
         // A local job before sharing starts: no lock path known yet, no file.
         let early = begin_local_gpu_job(&worker, &env, "training").unwrap();
         assert!(!fake.lock.exists());
@@ -758,6 +785,9 @@ esac
         let pid = status.pid.unwrap();
         let info = read_gpu_lock(&fake.lock).expect("lock written at ready");
         assert_eq!((info.pid, info.kind.as_str()), (std::process::id(), "training"));
+        // started_at is the lock's creation time (the worker compares it with
+        // the holder's process start time to spot a reused pid).
+        assert!(unix_now().abs_diff(info.started_at) <= 5, "{info:?}");
         assert!(status.local_gpu_busy);
         drop(early);
         assert!(!fake.lock.exists(), "lock not removed when the local job ended");
