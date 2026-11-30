@@ -78,7 +78,7 @@ const SCOPE_OPTIONS: {
 ];
 
 async function defaultPickDirectory(): Promise<string | null> {
-  const { open } = await import("@tauri-apps/plugin-dialog");
+  const { open } = await import("@/lib/nativeDialog");
   const picked = await open({ directory: true, multiple: false, title: "Choose folder to share" });
   if (typeof picked === "string") return picked;
   if (Array.isArray(picked) && typeof picked[0] === "string") return picked[0];

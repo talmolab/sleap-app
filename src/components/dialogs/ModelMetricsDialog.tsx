@@ -128,7 +128,7 @@ export function ModelMetricsDialog({
 
   const handleAddModels = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const picked = await tauriOpen({
         directory: true,
         multiple: true,

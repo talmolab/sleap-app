@@ -70,8 +70,11 @@ async function openUrlRequestHere(req: OpenUrlRequest): Promise<void> {
 // Load `path` into THIS window directly (bypassing routing). Used for cold-start
 // opens and for a window spawned specifically to hold a file.
 async function loadPathHere(path: string): Promise<void> {
-  const { readFile, exists } = await import("@tauri-apps/plugin-fs");
-  await loadProjectFromPath(path, readFile, exists);
+  const { readFile } = await import("@tauri-apps/plugin-fs");
+  // Native existence probe for video path resolution: plugin-fs `exists` throws
+  // for paths outside the fs scope (videos stored outside the project folder).
+  const { nativePathExists } = await import("./lib/fsGrants");
+  await loadProjectFromPath(path, readFile, nativePathExists);
 }
 
 // Guards the one-time "software decoding" toast against React StrictMode, which

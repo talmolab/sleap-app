@@ -50,6 +50,13 @@ import {
   type ClientIdentity,
 } from "./identity";
 import type { IrohPathUpdate } from "./tauriIrohSocket";
+import {
+  describeWorkerClose,
+  readPeerClose,
+  socketErrorText,
+  workerTooNewMessage,
+  workerTooOldMessage,
+} from "./closeReason";
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const WORKER_HELLO_DOMAIN_PREFIX = "sleap-connect:v2:worker-hello:";
@@ -477,13 +484,28 @@ export class WorkerClient {
         }
       };
 
-      socket.onerror = () => {
-        console.warn("[protocolV2] WebSocket error");
+      // A browser WebSocket's error event carries no text, but the iroh
+      // socket's does (a failed dial, an oversized frame) — kept so a close
+      // that gives no reason of its own can still say what went wrong.
+      let lastSocketError = "";
+      socket.onerror = (ev) => {
+        lastSocketError = socketErrorText(ev) || lastSocketError;
+        console.warn("[protocolV2] WebSocket error", lastSocketError);
       };
 
-      socket.onclose = () => {
+      socket.onclose = (ev) => {
         if (this._state !== "closed") {
-          this._failNonIntentional(new WorkerProtocolError(CLIENT_CLOSED, "Connection closed"));
+          // The worker says why it refused us in the close frame itself —
+          // notably a protocol mismatch, which it reports before (instead of)
+          // sending hello — so the code/reason must survive to the UI.
+          this._failNonIntentional(
+            describeWorkerClose(readPeerClose(ev), {
+              protoMin: this._protoMin,
+              protoMax: this._protoMax,
+              mode: this._exposureMode(),
+              lastError: lastSocketError,
+            }),
+          );
         }
       };
     });
@@ -897,6 +919,11 @@ export class WorkerClient {
     return buffer;
   }
 
+  /** How this client reaches its worker — a loopback/tunnelled WebSocket, or iroh — so an upgrade hint's command matches it. */
+  private _exposureMode(): "local" | "remote" {
+    return /^wss?:/i.test(this._url) ? "local" : "remote";
+  }
+
   private _blobHttpOrigin(): string {
     // "ws://host:port" -> "http://host:<blob_port>"; "wss://" -> "https://"
     // (the regex only replaces the leading "ws", so wss's trailing "s"
@@ -966,8 +993,12 @@ export class WorkerClient {
     if (hello.proto.max < this._protoMin || hello.proto.min > this._protoMax) {
       const upgradeHint =
         hello.proto.max < this._protoMin
-          ? `This worker is running an older protocol (v${hello.proto.max}) than this app requires (v${this._protoMin}). Update sleap-connect on the worker and restart it.`
-          : `This worker requires a newer protocol (v${hello.proto.min}) than this app supports (v${this._protoMax}). Update SLEAP to connect.`;
+          ? workerTooOldMessage({
+              workerProto: hello.proto.max,
+              appProto: this._protoMin,
+              mode: this._exposureMode(),
+            })
+          : workerTooNewMessage({ workerProto: hello.proto.min, appProto: this._protoMax });
       this._failNonIntentional(
         new WorkerProtocolError(
           CLIENT_PROTO_MISMATCH,

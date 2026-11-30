@@ -1295,7 +1295,7 @@ function TrainingPanelContent() {
     configKey: "trainingLabelsPath" | "validationLabelsPath",
   ) => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         title: "Select Labels File",
         filters: [{ name: "SLP Files", extensions: ["slp"] }],

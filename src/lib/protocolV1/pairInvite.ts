@@ -43,6 +43,23 @@ export const DEFAULT_INVITE_TTL_SECS = 3600;
 const LOCAL_POLL_INTERVAL_MS = 2000;
 const LOCAL_PROBE_TIMEOUT_MS = 1500;
 
+/**
+ * How long an approved iroh offer may wait for the worker's `invite.ok` before
+ * the session gives up on it and becomes claimable again.
+ *
+ * The Rust listener (`src-tauri/src/iroh_client.rs`) waits `INVITE_ACK_TIMEOUT`
+ * (10 s) after writing `invite.accept` and then emits `ack` or `closed` for the
+ * offer — but when the write itself fails it emits an `error` event that
+ * carries no `offer_id`, and nothing else. Errors from the listener's other
+ * connections (up to 4 run at once) look the same, so an `error` cannot be
+ * pinned on the approval in flight; this deadline is what ends that case. It
+ * is the Rust ack wait plus 5 s for the reply IPC and the write.
+ */
+export const INVITE_ACK_WAIT_MS = 15_000;
+
+/** Shown whenever an approval does not complete because the worker went away. */
+const RERUN_HINT = "Run the command on the worker again — this pairing code still works.";
+
 const INVITE_OFFER_DOMAIN_PREFIX = "sleap-connect:v2:invite-offer:";
 
 export interface PairInviteAcceptedWorker {
@@ -270,6 +287,23 @@ export interface StartPairInviteOptions {
   getIpc?: () => Promise<InviteIpc>;
   createSocket?: (url: string) => WebSocketLike;
   pollIntervalMs?: number;
+  /** Overrides {@link INVITE_ACK_WAIT_MS}. */
+  ackWaitMs?: number;
+  /** Clock in ms (default `Date.now`), for the invite's expiry checks. */
+  now?: () => number;
+}
+
+/** An approved iroh offer whose `invite.accept` went out and awaits the worker's ack. */
+interface AwaitingAck {
+  worker: PairInviteAcceptedWorker;
+  /** Approval card id shown for this offer, if any (null when auto-accepted). */
+  pendingId: string | null;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return typeof err === "string" ? err : String(err);
 }
 
 /**
@@ -283,11 +317,22 @@ export async function startPairInviteSession(
   const ttlSecs = opts.ttlSecs ?? DEFAULT_INVITE_TTL_SECS;
   const wsPort = opts.wsPort ?? DEFAULT_LOCAL_WS_PORT;
   const secret = randomSecretB64Url();
-  const expiresAt = Math.floor(Date.now() / 1000) + ttlSecs;
+  const now = opts.now ?? Date.now;
+  const expiresAt = Math.floor(now() / 1000) + ttlSecs;
+  const isExpired = () => now() / 1000 > expiresAt;
   const useIroh = opts.irohAvailable ?? irohTransportAvailable();
+  const ackWaitMs = opts.ackWaitMs ?? INVITE_ACK_WAIT_MS;
 
   let cancelled = false;
+  /**
+   * True while one pairing attempt (an iroh `invite.accept` awaiting its ack,
+   * or a local `pair.claim`) is in flight. The invite is single-use, so no
+   * second attempt may start meanwhile; a failed attempt clears it again.
+   */
   let claimed = false;
+  /** Resolves when the in-flight attempt ends, whether it paired or failed. */
+  let claimSettled: Promise<void> | null = null;
+  let settleClaim: (() => void) | null = null;
   let sessionId: number | null = null;
   let ipc: InviteIpc | null = null;
   let appIrohId: string | null = null;
@@ -301,8 +346,71 @@ export async function startPairInviteSession(
 
   // Pending iroh offers waiting for user approval (offer_id -> pendingOfferId string).
   const pendingApprovalIds = new Map<number, string>();
-  // Accepted iroh offers waiting for the worker's final `invite.ok` ack.
-  const awaitingAck = new Map<number, PairInviteAcceptedWorker>();
+  // Accepted iroh offers waiting for the worker's final `invite.ok` ack. An
+  // offer leaves this map the moment the session gives up on it, so a late
+  // `invite.ok` for it is ignored rather than pairing a worker the UI dropped.
+  const awaitingAck = new Map<number, AwaitingAck>();
+  // Offers the Rust listener has already closed (worker hung up, or its reply
+  // wait ran out) — never surfaced after the fact, e.g. once held back.
+  const closedOffers = new Set<number>();
+  // Verified offers waiting in `waitUntilClaimable` for another claim to settle.
+  const heldOffers = new Set<number>();
+
+  const beginClaim = () => {
+    claimed = true;
+    claimSettled = new Promise<void>((resolve) => {
+      settleClaim = resolve;
+    });
+  };
+
+  const wakeClaimWaiters = () => {
+    const resolve = settleClaim;
+    settleClaim = null;
+    claimSettled = null;
+    resolve?.();
+  };
+
+  /**
+   * Wait out any pairing attempt in flight. Returns true when the invite is
+   * claimable at that moment; it does not claim it (see `acquireClaim`).
+   */
+  const waitUntilClaimable = async (): Promise<boolean> => {
+    while (!cancelled && claimed && claimSettled) await claimSettled;
+    return !cancelled && !claimed && !isExpired();
+  };
+
+  /**
+   * Wait out any pairing attempt in flight, then claim the invite. The check
+   * and `beginClaim()` run with no `await` between them, so of several
+   * callers woken together exactly one wins and the rest wait again.
+   */
+  const acquireClaim = async (): Promise<boolean> => {
+    while (!cancelled && claimed && claimSettled) await claimSettled;
+    if (cancelled || claimed || isExpired()) return false;
+    beginClaim();
+    return true;
+  };
+
+  /**
+   * End a pairing attempt that did not pair: the invite becomes claimable
+   * again (or expires, if its TTL ran out meanwhile) and anything held back
+   * by `waitUntilClaimable` gets its turn.
+   */
+  const releaseClaim = (message: string | null) => {
+    if (!claimed) return;
+    claimed = false;
+    wakeClaimWaiters();
+    if (cancelled) return;
+    if (isExpired()) {
+      // The expiry timer skipped while this attempt was in flight. The UI's
+      // "expired" state replaces the message, which would say to re-run a
+      // code that no longer works.
+      void cancel();
+      opts.onExpired?.();
+      return;
+    }
+    if (message) opts.onError?.(message);
+  };
 
   const stopPollTimer = () => {
     if (pollTimer !== null) {
@@ -319,24 +427,57 @@ export async function startPairInviteSession(
     }
   };
 
-  const cancel = async () => {
+  /**
+   * Tear the session down. Offers still on screen or held back behind a claim
+   * are told why first, so their workers print a reason instead of a dropped
+   * connection.
+   */
+  const cancel = async (rejectReason = "invite is no longer active") => {
     if (cancelled) return;
     cancelled = true;
+    const unanswered = [...new Set([...heldOffers, ...pendingApprovalIds.keys()])];
     stopTimers();
     activeProbeClient?.close();
     activeProbeClient = null;
     pendingLocalApproval = false;
     pendingApprovalIds.clear();
+    heldOffers.clear();
+    for (const pending of awaitingAck.values()) clearTimeout(pending.timer);
     awaitingAck.clear();
+    wakeClaimWaiters();
     if (sessionId !== null && ipc) {
       const sid = sessionId;
+      const sessionIpc = ipc;
       sessionId = null;
+      const rejectJson = JSON.stringify({ v: 2, type: "invite.reject", reason: rejectReason });
+      await Promise.all(
+        unanswered.map((offerId) =>
+          sessionIpc
+            .invoke(sleapCmd("iroh_pair_invite_reply"), { sessionId: sid, offerId, replyJson: rejectJson })
+            // The worker may already be gone; the listener closes below anyway.
+            .catch(() => undefined),
+        ),
+      );
       try {
-        await ipc.invoke(sleapCmd("iroh_pair_invite_cancel"), { sessionId: sid });
+        await sessionIpc.invoke(sleapCmd("iroh_pair_invite_cancel"), { sessionId: sid });
       } catch {
         // Best-effort cleanup.
       }
     }
+  };
+
+  /**
+   * Give up on an approved iroh offer that will not be acknowledged: drop it
+   * from `awaitingAck` (so a late `invite.ok` cannot pair it), clear its card,
+   * and make the invite claimable again. No-op once the offer has resolved.
+   */
+  const failAccept = (offerId: number, message: string) => {
+    const pending = awaitingAck.get(offerId);
+    if (!pending) return;
+    awaitingAck.delete(offerId);
+    clearTimeout(pending.timer);
+    if (pending.pendingId && !cancelled) opts.onOfferClosed?.(pending.pendingId);
+    releaseClaim(message);
   };
 
   const buildAgent = async (): Promise<AgentInfo> => {
@@ -351,20 +492,35 @@ export async function startPairInviteSession(
 
   const handleIrohOffer = async (offerId: number, remoteNodeId: string, payload: string) => {
     if (!ipc || sessionId === null || !appIrohId) return;
+    /** Send a reply frame for this offer; throws when it cannot be delivered. */
+    const sendReply = async (body: Record<string, unknown>) => {
+      if (!ipc || sessionId === null) throw new Error("Pairing listener is no longer running");
+      await ipc.invoke(sleapCmd("iroh_pair_invite_reply"), {
+        sessionId,
+        offerId,
+        replyJson: JSON.stringify(body),
+      });
+    };
     const reply = async (body: Record<string, unknown>) => {
-      if (!ipc || sessionId === null) return;
       try {
-        await ipc.invoke(sleapCmd("iroh_pair_invite_reply"), {
-          sessionId,
-          offerId,
-          replyJson: JSON.stringify(body),
-        });
+        await sendReply(body);
       } catch {
-        // Connection may already have closed.
+        // Only used for rejections: if the worker is already gone (or Rust
+        // already timed this offer out), there is no one left to tell.
       }
     };
+    const rejectUnclaimable = () =>
+      reply({
+        v: 2,
+        type: "invite.reject",
+        reason: cancelled || isExpired()
+          ? "invite is no longer active"
+          : "invite already claimed",
+      });
 
-    if (cancelled || claimed || Date.now() / 1000 > expiresAt) {
+    // A claim in flight is not checked here: the offer is verified and then
+    // held until that claim settles (see `waitUntilClaimable` below).
+    if (cancelled || isExpired()) {
       await reply({ v: 2, type: "invite.reject", reason: "invite is no longer active" });
       return;
     }
@@ -440,10 +596,18 @@ export async function startPairInviteSession(
       return;
     }
 
-    if (cancelled || claimed) {
-      await reply({ v: 2, type: "invite.reject", reason: "invite already claimed" });
+    // If another worker's approval is awaiting its ack, hold this offer (Rust
+    // keeps it open for INVITE_REPLY_TIMEOUT) instead of rejecting it: when
+    // that approval fails — typically because the worker gave up and the
+    // user is re-running the command — this is the offer they want to see.
+    heldOffers.add(offerId);
+    const claimable = await waitUntilClaimable();
+    heldOffers.delete(offerId);
+    if (!claimable) {
+      await rejectUnclaimable();
       return;
     }
+    if (closedOffers.has(offerId)) return;
 
     const irohInfo = parseTicketIroh(offer.iroh) ?? { nodeId: offer.worker_node_id };
     const addrs = rawAddrs.filter((a) => a.length > 0);
@@ -463,34 +627,61 @@ export async function startPairInviteSession(
     };
 
     const doAccept = async () => {
-      if (cancelled || claimed) {
-        await reply({ v: 2, type: "invite.reject", reason: "invite already claimed" });
+      // Single use: wait for any other approval in flight. If it pairs, the
+      // session is cancelled and this offer is rejected; if it fails, this
+      // one goes ahead.
+      if (!(await acquireClaim())) {
+        pendingApprovalIds.delete(offerId);
+        await rejectUnclaimable();
         return;
       }
-      claimed = true;
+      const pendingId = pendingApprovalIds.get(offerId) ?? null;
       pendingApprovalIds.delete(offerId);
-      stopTimers();
 
-      const { getClientIdentity } = await import("./identity");
-      const identity = await getClientIdentity();
-      const acceptPayload = canonicalInviteAcceptPayload({
-        secret,
-        workerNonce,
-        workerNodeId,
-        clientNodeId: identity.nodeId,
+      let acceptBody: Record<string, unknown>;
+      try {
+        const { getClientIdentity } = await import("./identity");
+        const identity = await getClientIdentity();
+        const acceptPayload = canonicalInviteAcceptPayload({
+          secret,
+          workerNonce,
+          workerNodeId,
+          clientNodeId: identity.nodeId,
+        });
+        const clientSig = await identity.signDomain(SIGN_DOMAIN_INVITE_ACCEPT, acceptPayload);
+        acceptBody = {
+          v: 2,
+          type: "invite.accept",
+          client_node_id: identity.nodeId,
+          client_sig: clientSig,
+          agent: await buildAgent(),
+        };
+      } catch (err) {
+        if (pendingId && !cancelled) opts.onOfferClosed?.(pendingId);
+        releaseClaim(`Could not sign the pairing approval: ${errorText(err)}`);
+        return;
+      }
+      if (cancelled) return;
+
+      // Registered before the reply goes out: the ack can reach the channel
+      // before the reply's invoke() resolves.
+      awaitingAck.set(offerId, {
+        worker: workerPayload,
+        pendingId,
+        timer: setTimeout(
+          () => failAccept(offerId, `The worker did not confirm pairing. ${RERUN_HINT}`),
+          ackWaitMs,
+        ),
       });
-      const clientSig = await identity.signDomain(SIGN_DOMAIN_INVITE_ACCEPT, acceptPayload);
-      const agent = await buildAgent();
 
-      awaitingAck.set(offerId, workerPayload);
-
-      await reply({
-        v: 2,
-        type: "invite.accept",
-        client_node_id: identity.nodeId,
-        client_sig: clientSig,
-        agent,
-      });
+      try {
+        await sendReply(acceptBody);
+      } catch (err) {
+        failAccept(
+          offerId,
+          `The worker stopped waiting before your approval reached it (${errorText(err)}). ${RERUN_HINT}`,
+        );
+      }
     };
 
     const doDecline = async () => {
@@ -525,32 +716,48 @@ export async function startPairInviteSession(
         if (event.kind === "offer") {
           void handleIrohOffer(event.offer_id, event.remote_node_id, event.payload);
         } else if (event.kind === "ack") {
-          const worker = awaitingAck.get(event.offer_id);
-          awaitingAck.delete(event.offer_id);
-          if (!worker) return;
+          const pending = awaitingAck.get(event.offer_id);
+          // Not awaited (any more): the session already gave up on this offer
+          // and told the user, so a late `invite.ok` must not pair it.
+          if (!pending) return;
+          let ack: { type?: string; reason?: string };
           try {
-            const ack = JSON.parse(event.payload) as { type?: string; reason?: string };
-            if (ack.type === "invite.ok") {
-              void cancel();
-              opts.onPaired(worker);
-            } else {
-              claimed = false;
-              opts.onError?.(ack.reason ?? "Worker rejected pairing");
-            }
+            ack = JSON.parse(event.payload) as { type?: string; reason?: string };
           } catch {
-            claimed = false;
+            failAccept(event.offer_id, `The worker sent an unreadable pairing confirmation. ${RERUN_HINT}`);
+            return;
+          }
+          if (ack.type === "invite.ok") {
+            awaitingAck.delete(event.offer_id);
+            clearTimeout(pending.timer);
+            void cancel("invite already claimed");
+            opts.onPaired(pending.worker);
+          } else {
+            failAccept(
+              event.offer_id,
+              `The worker refused pairing: ${ack.reason ?? "no reason given"}.`,
+            );
           }
         } else if (event.kind === "closed") {
+          closedOffers.add(event.offer_id);
           const pendingId = pendingApprovalIds.get(event.offer_id);
           if (pendingId) {
+            // The worker hung up (or Rust's INVITE_REPLY_TIMEOUT ran out)
+            // while its approval card was still showing.
             pendingApprovalIds.delete(event.offer_id);
             opts.onOfferClosed?.(pendingId);
+            if (!cancelled) opts.onError?.(`The worker stopped waiting for approval. ${RERUN_HINT}`);
           }
-          if (awaitingAck.delete(event.offer_id)) {
-            claimed = false;
-          }
+          failAccept(
+            event.offer_id,
+            `The worker disconnected before confirming pairing. ${RERUN_HINT}`,
+          );
         } else if (event.kind === "error") {
-          opts.onError?.(event.message);
+          // Carries no offer_id, and may come from any of the listener's
+          // concurrent connections, so it is never taken as the fate of the
+          // approval in flight; that one ends via ack, closed, or the ack
+          // deadline (INVITE_ACK_WAIT_MS).
+          if (!cancelled) opts.onError?.(event.message);
         }
       };
 
@@ -577,7 +784,7 @@ export async function startPairInviteSession(
 
   const pollLocalOnce = async () => {
     if (cancelled || claimed || pollInFlight || pendingLocalApproval) return;
-    if (Date.now() / 1000 > expiresAt) {
+    if (isExpired()) {
       await cancel();
       opts.onExpired?.();
       return;
@@ -621,10 +828,18 @@ export async function startPairInviteSession(
 
         const completeLocalClaim = async () => {
           try {
-            if (cancelled || claimed) return;
-            await client.pairClaim(secret);
-            if (cancelled || claimed) return;
-            claimed = true;
+            // Single use across transports: wait out an iroh approval in
+            // flight rather than claiming alongside it.
+            // Claim BEFORE pair.claim: the worker consumes the secret as soon
+            // as pair.claim succeeds, so nothing else may claim meanwhile.
+            if (!(await acquireClaim())) return;
+            try {
+              await client.pairClaim(secret);
+            } catch (err) {
+              releaseClaim(null); // reported by the outer catch
+              throw err;
+            }
+            if (cancelled) return;
             let info: WorkerInfo | undefined;
             try {
               info = await client.workerInfo();
@@ -640,7 +855,7 @@ export async function startPairInviteSession(
               ephemeral: info?.ephemeral ? true : undefined,
               workerInfo: info,
             };
-            await cancel();
+            await cancel("invite already claimed");
             opts.onPaired(worker);
           } catch (err) {
             opts.onError?.(
@@ -698,7 +913,9 @@ export async function startPairInviteSession(
   };
 
   const armLocalPolling = () => {
-    if (cancelled || claimed || pollTimer !== null) return;
+    // Not gated on `claimed`: an in-flight claim may yet fail, and each poll
+    // tick already skips while one is pending.
+    if (cancelled || pollTimer !== null) return;
     void pollLocalOnce();
     pollTimer = setInterval(() => {
       void pollLocalOnce();
@@ -727,6 +944,6 @@ export async function startPairInviteSession(
     hasLocalWs: true,
     armLocalPolling,
     disarmLocalPolling,
-    cancel,
+    cancel: () => cancel(),
   };
 }

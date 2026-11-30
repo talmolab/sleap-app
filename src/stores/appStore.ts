@@ -730,8 +730,13 @@ export interface AppState {
   addVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
   /** Record a desktop project file path in the recent projects list (deduped, newest-first, capped). */
   addRecentProject: (path: string) => void;
-  /** Remove a project path from the recent projects list. */
-  removeRecentProject: (path: string) => void;
+  /**
+   * Remove a project path from the recent projects list. By default (an
+   * explicit user Remove) the desktop's trusted-project record forgets it too;
+   * pass `{ forgetTrust: false }` for automatic removals (file not found), so a
+   * project on a disconnected drive stays re-grantable once it is back.
+   */
+  removeRecentProject: (path: string, opts?: { forgetTrust?: boolean }) => void;
   /** Clear all entries from the recent projects list. */
   clearRecentProjects: () => void;
   resetInstanceVisibility: () => void;
@@ -1479,7 +1484,12 @@ export const useAppStore = create<AppState>()(
         });
       },
 
-      removeRecentProject: (path) => {
+      removeRecentProject: (path, opts) => {
+        // An explicit Remove also drops it from the desktop's trusted-project
+        // record (fs-scope re-grants), so it is neither kept nor re-grantable.
+        if (isTauri && opts?.forgetTrust !== false) {
+          void import("@/lib/fsGrants").then((m) => m.forgetTrustedProjects([path]));
+        }
         const current = get().recentProjects;
         const next = dropRecentProject(current, path);
         if (next.length === current.length) return;
@@ -1489,6 +1499,11 @@ export const useAppStore = create<AppState>()(
       },
 
       clearRecentProjects: () => {
+        // Clearing the history forgets every trusted project (fs-scope
+        // re-grants), including ones only an autosave draft still points at.
+        if (isTauri) {
+          void import("@/lib/fsGrants").then((m) => m.forgetTrustedProjects());
+        }
         if (get().recentProjects.length === 0) return;
         set((state) => {
           state.recentProjects = [];

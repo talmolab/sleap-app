@@ -122,7 +122,7 @@ export async function saveTrainingConfigFiles(req: TrainingConfigRequest): Promi
     if (platform.isTauri) {
       const job = buildJob(req, projectLabelsPath());
       const [{ open }, { dirname, join }] = await Promise.all([
-        import("@tauri-apps/plugin-dialog"),
+        import("@/lib/nativeDialog"),
         import("@tauri-apps/api/path"),
       ]);
       const { projectPath } = useAppStore.getState();

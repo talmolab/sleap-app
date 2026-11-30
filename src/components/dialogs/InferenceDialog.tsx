@@ -65,7 +65,7 @@ export function InferenceDialog() {
 
   const handleBrowseModel = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         directory: true,
         title: "Select Model Directory",

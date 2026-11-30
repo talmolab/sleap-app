@@ -72,7 +72,7 @@ export function ExportModelDialog() {
   // top-down bundle (centroid + centered_instance).
   const handleAddModelDir = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         directory: true,
         multiple: true,
