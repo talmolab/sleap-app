@@ -17,20 +17,28 @@ In the **Connect** panel (or the **Connect** window), choose **Pre-release (0.4)
 
 ```bash
 cd /path/to/your/data
-uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect serve --pair sleap2...
+uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect serve --remote --pair sleap2...
 ```
 
-That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:
+The command ends in `--remote` (desktop app: reachable from anywhere over iroh) or `--local-only` (this computer or an SSH tunnel; always used in the browser), depending on how you chose to connect. That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:
 
 - **Automatic pairing (`--pair sleap2...`):** The worker starts (or reuses an already-running worker on that machine) and pairs back to SLEAP automatically — no code to copy back. Invite codes stay valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and cancel as soon as claimed or when the setup card closes.
 - **Automatic folder sharing:** The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read `~/.sleap-connect`.
-- **Background vs. job schedulers:** On interactive machines, `serve` runs in the background so it keeps running after you close the terminal (`uvx sleap-connect status` checks on it; `uvx sleap-connect serve --stop` stops it). Inside **SLURM, PBS, LSF, SGE, Run:ai, or Kubernetes** jobs it automatically stays in the foreground (pass `--background` to override).
+- **Foreground by default:** `serve` runs attached to the terminal until you press Ctrl-C, so closing the terminal stops the worker. That is also what you want inside **SLURM, PBS, LSF, SGE, Run:ai, or Kubernetes** jobs. To keep a worker running after you close the terminal, add `--background` (or `-d`). A background worker stops on its own once its jobs are done (`--until-jobs-done`) unless you pick another policy (`--idle-timeout 4h` or `--persistent`); `--max-lifetime 24h` adds a hard limit on top of either.
+- **Checking on or stopping a background worker:** Use the same `uvx` prefix you started it with, so the command runs the same sleap-connect release as the worker:
+
+    ```bash
+    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect status
+    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect stop
+    ```
+
+    A bare `uvx sleap-connect ...` runs the newest *stable* sleap-connect on PyPI instead, which is an older 0.0.x release than the Pre-release (0.4) worker. `serve --stop` is the same as `stop`; `stop --cancel-jobs` cancels running and queued jobs first, and `stop --all` stops every worker on the machine.
 - **Parallel multi-node SLURM jobs:** Pass `--ephemeral` (and optionally `--worker-name "GPU Node 1"`) to give each job an isolated runtime directory under `$SLURM_TMPDIR` while inheriting paired devices and shared folders from `~/.sleap-connect/protocol_v1`. You can also pass the invite via `SLEAP_CONNECT_PAIR=sleap2...` instead of `--pair` on shared multi-user clusters. Ephemeral workers show an **Ephemeral** badge in SLEAP and auto-prune once offline with no unmerged results.
 - **Optional persistent install:** If you prefer a permanent `sleap-connect` binary on `PATH`, run `uv tool install --python 3.11 "sleap-connect[nn]>=0.1.0a0" --torch-backend auto`. For an opt-in new-terminal reminder while a worker runs, run `sleap-connect shell-hook install`.
 
 ### Sharing more folders
 
-To share another root folder, run `uvx sleap-connect add-folder /path/to/folder` (or `sleap-connect add-folder /path/to/folder` if installed via `uv tool install`). `folders` lists what's shared and `remove-folder` stops sharing one; a running worker picks up changes right away.
+To share another root folder, run `sleap-connect add-folder /path/to/folder` on the worker, through the same `uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto` prefix you started it with (or directly, if installed via `uv tool install`). `folders` lists what's shared and `remove-folder` stops sharing one; a running worker picks up changes right away.
 
 ### Manual `sleap1` code fallback
 
