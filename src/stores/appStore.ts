@@ -35,6 +35,7 @@ import {
 } from "@/lib/trackColorOverrides";
 import type { QcMode } from "@/lib/instanceVisibility";
 import type { CropRect } from "@/lib/imageFeaturesCore";
+import type { RoiKey, RoiShape } from "@/lib/roiGeometry";
 import {
   mergeVideoPrefixSwap,
   type VideoPrefixSwap,
@@ -640,7 +641,7 @@ export interface AppState {
 
   // === Segmentation masks ===
   /** Polygon tool: clicks on the canvas outline a polygon that becomes, or edits, a mask. */
-  maskPolygonMode: boolean;
+  polygonToolMode: boolean;
   /** Index into the current frame's `masks` of the selected mask, or null. */
   selectedMaskIdx: number | null;
   /** Mask under the pointer in the Masks list, highlighted on the canvas. */
@@ -651,6 +652,25 @@ export interface AppState {
    * Published by VideoPlayer.
    */
   maskSwatches: ([number, number, number] | null)[];
+
+  // === Vector ROIs (polygon tool) ===
+  /** What the polygon tool draws: a closed polygon or an open polyline. Persisted. */
+  roiShape: RoiShape;
+  /**
+   * New ROIs are static (on the whole video, shown on every frame, as in
+   * labelroi) rather than on the current frame only. Persisted.
+   */
+  roiWholeVideo: boolean;
+  /** Draw ROIs (static and frame) on the canvas. Persisted. */
+  showRois: boolean;
+  /** The selected ROI ({@link RoiKey}: static or current-frame, by index), or null. */
+  selectedRoiKey: RoiKey | null;
+  /** ROI under the pointer in the ROI list, highlighted on the canvas. */
+  hoveredRoiKey: RoiKey | null;
+  /** Each drawn ROI's canvas color, by key, for the ROI list's swatches. Published by VideoPlayer. */
+  roiSwatches: Record<RoiKey, [number, number, number]>;
+  /** Width and height of the displayed frame image (crop size for a cropped video). Published by VideoPlayer. */
+  displayedFrameSize: [number, number];
   /** Labels › Bounding Boxes › Boxes from Poses dialog. */
   bboxFromPosesOpen: boolean;
   /** While that dialog is open: the padding to preview on the canvas, else null. */
@@ -864,6 +884,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "markerSize",
   "poseOpacity",
   "maskOpacity",
+  "roiShape",
+  "roiWholeVideo",
   "nodeLabelSize",
   "showLabels",
   "showEdges",
@@ -874,6 +896,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "poseBboxPadding",
   "poseBboxIncludePredicted",
   "showMasks",
+  "showRois",
   "showNonVisibleNodes",
   "showCrosshair",
   "colorPredicted",
@@ -989,6 +1012,7 @@ export const useAppStore = create<AppState>()(
       poseBboxPadding: 0,
       poseBboxIncludePredicted: false,
       showMasks: true,
+      showRois: true,
       showNonVisibleNodes: true,
       visibleSceneRect: null,
       showCrosshair: false,
@@ -1144,10 +1168,16 @@ export const useAppStore = create<AppState>()(
       areaDeleteMode: false,
       bboxDrawMode: false,
       selectedBboxIdx: null,
-      maskPolygonMode: false,
+      polygonToolMode: false,
       selectedMaskIdx: null,
       hoveredMaskIdx: null,
       maskSwatches: [],
+      roiShape: "polygon" as RoiShape,
+      roiWholeVideo: true,
+      selectedRoiKey: null,
+      hoveredRoiKey: null,
+      roiSwatches: {},
+      displayedFrameSize: [0, 0] as [number, number],
       bboxFromPosesOpen: false,
       bboxPosePreviewPadding: null,
       bboxPosePreviewIncludePredicted: false,

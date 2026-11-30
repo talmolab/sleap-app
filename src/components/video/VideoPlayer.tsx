@@ -73,7 +73,22 @@ import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "
 import { buildRenderedMasks, maskColor, renderMasks, renderPolygonPreview, type RenderedMask } from "../../canvas/MaskRenderer";
 import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle } from "@/lib/bboxEditing";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
-import { AddMaskPolygon, DeleteMask, EditMaskPolygon } from "@/commands/maskCommands";
+import { DeleteMask, EditMaskPolygon } from "@/commands/maskCommands";
+import { AddRoi, DeleteRoi, SetRoiGeometry, staticRoisFor } from "@/commands/roiCommands";
+import { buildRenderedRois, renderRois, withDraggedVertex, type RenderedRoi } from "../../canvas/RoiRenderer";
+import {
+  minVertices,
+  moveVertex,
+  parseRoiKey,
+  removeVertex,
+  roiKey,
+  roiKeyAt,
+  roiVertexAt,
+  shapeGeometry,
+  MIN_POLYLINE_VERTICES,
+  type VertexHit,
+} from "@/lib/roiGeometry";
+import { roiToolHint } from "@/components/panels/RoiList";
 import {
   MIN_POLYGON_POINTS,
   closesPolygon,
@@ -322,9 +337,14 @@ export function VideoPlayer() {
   const areaDeleteMode = useAppStore((s) => s.areaDeleteMode);
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
-  const maskPolygonMode = useAppStore((s) => s.maskPolygonMode);
+  const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   const hoveredMaskIdx = useAppStore((s) => s.hoveredMaskIdx);
+  const showRois = useAppStore((s) => s.showRois);
+  const selectedRoiKey = useAppStore((s) => s.selectedRoiKey);
+  const hoveredRoiKey = useAppStore((s) => s.hoveredRoiKey);
+  const roiShape = useAppStore((s) => s.roiShape);
+  const roiWholeVideo = useAppStore((s) => s.roiWholeVideo);
   const bboxPosePreviewPadding = useAppStore((s) => s.bboxPosePreviewPadding);
   const bboxPosePreviewIncludePredicted = useAppStore((s) => s.bboxPosePreviewIncludePredicted);
   const showCrosshair = useAppStore((s) => s.showCrosshair);
@@ -571,6 +591,29 @@ export function VideoPlayer() {
   const renderedMasksRef = useRef<RenderedMask[]>([]);
   // Set every render (see below): closes the polygon and runs the command.
   const commitMaskPolygonRef = useRef<() => void>(() => {});
+  // ROIs as last drawn (image coords), for hit-testing; a vertex being dragged
+  // (live position, image coords); the vertex under the pointer; and the
+  // coordinate tip shown next to it (container px + source coords).
+  const renderedRoisRef = useRef<RenderedRoi[]>([]);
+  const roiDragRef = useRef<(VertexHit & { at: [number, number]; start: [number, number] }) | null>(null);
+  const [roiDrag, setRoiDrag] = useState<(VertexHit & { at: [number, number] }) | null>(null);
+  const [roiHoverVertex, setRoiHoverVertexState] = useState<VertexHit | null>(null);
+  const roiHoverVertexRef = useRef<VertexHit | null>(null);
+  const setRoiHoverVertex = useCallback((v: VertexHit | null) => {
+    const prev = roiHoverVertexRef.current;
+    if (prev?.key === v?.key && prev?.ring === v?.ring && prev?.vertex === v?.vertex) return;
+    roiHoverVertexRef.current = v;
+    setRoiHoverVertexState(v);
+  }, []);
+  const [vertexTip, setVertexTip] = useState<{ left: number; top: number; text: string } | null>(null);
+  // Show an ROI vertex's source coordinates next to the pointer (labelroi's node tooltip).
+  const showVertexTip = useCallback((clientX: number, clientY: number, ix: number, iy: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    const v = useAppStore.getState().video;
+    if (!rect || !v) return;
+    const [sx, sy] = toSourceCoords(v, ix, iy);
+    setVertexTip({ left: clientX - rect.left + 12, top: clientY - rect.top + 12, text: `(${sx.toFixed(1)}, ${sy.toFixed(1)})` });
+  }, []);
 
   // Store frame as ImageBitmap so we can re-draw with transforms
   const frameBitmapRef = useRef<OffscreenCanvas | null>(null);
@@ -789,6 +832,13 @@ export function VideoPlayer() {
       if (selBox !== null) {
         e.preventDefault();
         commandContext.execute(DeleteBbox, { index: selBox });
+        return;
+      }
+      // Then a selected ROI.
+      const selRoi = useAppStore.getState().selectedRoiKey;
+      if (selRoi !== null) {
+        e.preventDefault();
+        commandContext.execute(DeleteRoi, { key: selRoi });
         return;
       }
       // Then a selected mask.
@@ -1658,6 +1708,94 @@ export function VideoPlayer() {
   ]);
   renderedMasksRef.current = renderedMasks;
 
+  // Vector ROIs: the video's static ROIs (on every frame, as in labelroi) and
+  // this frame's own, colored like masks (linked instance, else track, else
+  // position). Drawn on frames with no labels too, and kept when instances
+  // are hidden (an arena isn't an instance); View ▸ Show ROIs hides them.
+  const renderedRois = useMemo<RenderedRoi[]>(() => {
+    if (!showRois || !video || !labels) return [];
+    const entries = [
+      ...staticRoisFor(labels, video).map(({ roi, index }) => ({
+        key: roiKey({ static: true, index }),
+        roi,
+        isStatic: true,
+      })),
+      ...(labeledFrame?.rois ?? []).map((roi, index) => ({
+        key: roiKey({ static: false, index }),
+        roi,
+        isStatic: false,
+      })),
+    ];
+    if (entries.length === 0) return [];
+    const instanceColor = new Map<unknown, RGB>();
+    labeledFrame?.instances.forEach((inst, i) => {
+      const ri = renderedInstances[i];
+      if (ri) instanceColor.set(inst, ri.color);
+    });
+    const colorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
+    return buildRenderedRois(entries, {
+      selectedKey: selectedRoiKey,
+      hoveredKey: hoveredRoiKey,
+      toImage: (x, y) => toImageCoords(video, x, y),
+      colorFor: (roi, position) =>
+        maskColor({
+          index: position,
+          isPredicted: roi.isPredicted,
+          colorPredicted,
+          colorTarget,
+          linkedInstanceColor: roi.instance ? instanceColor.get(roi.instance) ?? null : null,
+          track: roi.track ?? roi.instance?.track ?? null,
+          tracks: labels.tracks,
+          palette,
+          trackColorOverrides,
+        }),
+    });
+  }, [
+    labeledFrame,
+    showRois,
+    video,
+    labels,
+    renderedInstances,
+    palette,
+    distinctlyColor,
+    colorPredicted,
+    projectHasTracks,
+    trackColorOverrides,
+    overlayVersion,
+    selectedRoiKey,
+    hoveredRoiKey,
+  ]);
+  renderedRoisRef.current = renderedRois;
+
+  // Publish the displayed frame's size (the ROI list fills a mask on that grid).
+  useEffect(() => {
+    const prev = useAppStore.getState().displayedFrameSize;
+    if (prev[0] !== frameDims[0] || prev[1] !== frameDims[1]) {
+      useAppStore.getState().set("displayedFrameSize", [frameDims[0], frameDims[1]]);
+    }
+  }, [frameDims]);
+
+  // The drawn ROIs changed (frame change, undo, an edit) outside a drag: the
+  // hovered vertex and its coordinate tip may be stale; the next move redoes them.
+  useEffect(() => {
+    if (roiDragRef.current) return;
+    setRoiHoverVertex(null);
+    setVertexTip(null);
+  }, [renderedRois, setRoiHoverVertex]);
+
+  // Publish each ROI's canvas color for the ROI list's swatches.
+  useEffect(() => {
+    const swatches: Record<string, [number, number, number]> = {};
+    for (const r of renderedRois) swatches[r.key] = r.color;
+    const st = useAppStore.getState();
+    const prev = st.roiSwatches;
+    const keys = Object.keys(swatches);
+    const same =
+      keys.length === Object.keys(prev).length &&
+      keys.every((k) => prev[k] && prev[k].join() === swatches[k].join());
+    if (!same) st.set("roiSwatches", swatches);
+  }, [renderedRois]);
+
   // Publish each mask's canvas color for the Masks list's swatches.
   useEffect(() => {
     const n = labeledFrame?.masks.length ?? 0;
@@ -1672,8 +1810,15 @@ export function VideoPlayer() {
   }, [renderedMasks, labeledFrame]);
 
   // A mask selection and an unfinished polygon belong to one frame.
+  const selectionVideoRef = useRef(video);
   useEffect(() => {
-    useAppStore.getState().set("selectedMaskIdx", null);
+    const st = useAppStore.getState();
+    st.set("selectedMaskIdx", null);
+    // A static ROI stays selected across frames of its video; a frame's doesn't.
+    const sameVideo = selectionVideoRef.current === video;
+    selectionVideoRef.current = video;
+    if (!sameVideo || !parseRoiKey(st.selectedRoiKey)?.static) st.set("selectedRoiKey", null);
+    st.set("hoveredRoiKey", null);
     setMaskPolygon(null);
     setPolygonCursor(null);
   }, [frameIdx, video, setMaskPolygon]);
@@ -1681,22 +1826,22 @@ export function VideoPlayer() {
   // One drawing tool at a time: turning on the polygon tool turns off the box
   // tool and vice versa. Leaving the polygon tool drops an unfinished polygon.
   useEffect(() => {
-    if (!maskPolygonMode) {
+    if (!polygonToolMode) {
       setMaskPolygon(null);
       setPolygonCursor(null);
       return;
     }
     const st = useAppStore.getState();
     if (st.bboxDrawMode) st.set("bboxDrawMode", false);
-  }, [maskPolygonMode, setMaskPolygon]);
+  }, [polygonToolMode, setMaskPolygon]);
   useEffect(() => {
     const st = useAppStore.getState();
-    if (bboxDrawMode && st.maskPolygonMode) st.set("maskPolygonMode", false);
+    if (bboxDrawMode && st.polygonToolMode) st.set("polygonToolMode", false);
   }, [bboxDrawMode]);
 
-  // Finish the polygon being drawn. As in labelroi, each polygon is its own
-  // mask (linked to the pose it encloses, if exactly one); Alt cuts it from /
-  // Shift adds it to the selected mask instead. One undo step.
+  // Finish the shape being drawn. As in labelroi, each shape is its own ROI
+  // (see below); with a mask selected, a polygon drawn with Alt cuts from /
+  // Shift adds to that mask instead. One undo step.
   commitMaskPolygonRef.current = () => {
     const poly = maskPolygonRef.current;
     setMaskPolygon(null);
@@ -1705,11 +1850,14 @@ export function VideoPlayer() {
     if (!poly || !st.video) return;
     const video = st.video;
     const pts = dedupePolygon(poly.points, 0.5);
-    if (pts.length < MIN_POLYGON_POINTS) return;
+    const polyline = st.roiShape === "polyline";
+    if (pts.length < (polyline ? MIN_POLYLINE_VERTICES : MIN_POLYGON_POINTS)) return;
     const src = pts.map(([x, y]) => toSourceCoords(video, x, y) as Pt);
     const lf = st.labeledFrame;
     const sel = st.selectedMaskIdx;
-    const action = polygonAction(poly, sel !== null && lf?.masks[sel] ? sel : null);
+    // A polyline is always a new ROI; a polygon may add to / cut from the
+    // selected mask (Shift / Alt at its first click).
+    const action = polyline ? { kind: "new" as const } : polygonAction(poly, sel !== null && lf?.masks[sel] ? sel : null);
     if (action.kind === "needsSelection") {
       toast.info("Select a mask first (click it), then hold Alt as you start the polygon to cut from it.");
       return;
@@ -1718,13 +1866,17 @@ export function VideoPlayer() {
       commandContext.execute(EditMaskPolygon, { index: action.index, points: src, op: action.op });
       return;
     }
-    const [fw, fh] = frameDims;
-    const inside = (lf?.instances ?? []).filter((inst) => instanceInsidePolygon(inst, src));
-    commandContext.execute(AddMaskPolygon, {
-      points: src,
-      height: fh,
-      width: fw,
-      offset: toSourceCoords(video, 0, 0),
+    // Otherwise a new vector ROI, as in labelroi: on the whole video (shown on
+    // every frame) or on this frame only, linked to the pose a frame polygon
+    // encloses (if exactly one).
+    const geometry = shapeGeometry(st.roiShape, src);
+    if (!geometry) return;
+    const wholeVideo = st.roiWholeVideo;
+    const inside =
+      wholeVideo || polyline ? [] : (lf?.instances ?? []).filter((inst) => instanceInsidePolygon(inst, src));
+    commandContext.execute(AddRoi, {
+      geometry,
+      static: wholeVideo,
       instance: inside.length === 1 ? inside[0] : null,
     });
   };
@@ -1860,14 +2012,16 @@ export function VideoPlayer() {
         // First Esc drops the unfinished polygon; the next leaves the tool.
         setMaskPolygon(null);
         setPolygonCursor(null);
-      } else if (st.maskPolygonMode) {
-        st.set("maskPolygonMode", false);
+      } else if (st.polygonToolMode) {
+        st.set("polygonToolMode", false);
       } else if (st.bboxDrawMode) {
         st.set("bboxDrawMode", false);
         bboxGestureRef.current = null;
         setBboxPreview(null);
       } else if (st.selectedBboxIdx !== null) {
         st.set("selectedBboxIdx", null);
+      } else if (st.selectedRoiKey !== null) {
+        st.set("selectedRoiKey", null);
       } else if (st.selectedMaskIdx !== null) {
         st.set("selectedMaskIdx", null);
       }
@@ -2045,9 +2199,22 @@ export function VideoPlayer() {
       renderPolygonPreview(ctx, maskPolygon.points, {
         zoom: baseScale * zoom,
         cursor: polygonCursor,
-        cut: maskPolygon.cut,
+        cut: maskPolygon.cut && roiShape !== "polyline",
+        open: roiShape === "polyline",
         canClose:
           !!polygonCursor && closesPolygon(maskPolygon.points, polygonCursor, 8 / (baseScale * zoom)),
+      });
+    };
+
+    // Vector ROIs (static ones show on every frame, so this needs no
+    // instances), with a vertex being dragged drawn where it is now.
+    const paintRois = () => {
+      renderRois(ctx, withDraggedVertex(renderedRois, roiDrag), {
+        zoom: baseScale * zoom,
+        fillOpacity: maskOpacity / 100,
+        outlineOpacity: poseOpacity / 100,
+        showLabels,
+        activeVertex: roiDrag ?? roiHoverVertex,
       });
     };
 
@@ -2085,9 +2252,11 @@ export function VideoPlayer() {
       // The ROI + builder overlays are independent of instance rendering — still
       // draw them (persisted region / live rubber-band / scratch skeleton).
       const hasRoi = video ? imageFeatureRois.has(video) : false;
-      if (imageFeatureRoiDrawActive || hasRoi || skeletonBuildMode || zoomBox || modelLayers.length > 0 || bboxPreview || maskPolygon) {
+      if (imageFeatureRoiDrawActive || hasRoi || skeletonBuildMode || zoomBox || modelLayers.length > 0 || bboxPreview || maskPolygon || renderedRois.length > 0) {
         ctx.save();
         applyImageTransform();
+        // Static ROIs on a frame with no labels, or with instances hidden.
+        paintRois();
         paintModelOverlay();
         paintRoi();
         paintBuilder();
@@ -2145,6 +2314,9 @@ export function VideoPlayer() {
       outlineOpacity: poseOpacity / 100,
       showLabels,
     });
+
+    // ROIs over the masks (an ROI can become a mask), behind boxes and poses.
+    paintRois();
 
     // Bounding boxes sit behind the poses they enclose; boxes drawn around
     // poses (not stored) sit behind the stored ones.
@@ -2295,6 +2467,10 @@ export function VideoPlayer() {
     maskOpacity,
     maskPolygon,
     polygonCursor,
+    renderedRois,
+    roiDrag,
+    roiHoverVertex,
+    roiShape,
     bboxPreview,
     bboxPosePreviewPadding,
     bboxPosePreviewIncludePredicted,
@@ -3050,13 +3226,16 @@ export function VideoPlayer() {
         const st = useAppStore.getState();
         // Mask polygon tool: each click adds a point; a click on the first
         // point, a double-click, or Enter closes the polygon.
-        if (st.maskPolygonMode && st.labels && st.video) {
+        if (st.polygonToolMode && st.labels && st.video) {
           e.preventDefault();
           const p: Pt = [x, y];
           const poly = maskPolygonRef.current;
           if (!poly) {
             setMaskPolygon({ points: [p], cut: e.altKey, add: e.shiftKey });
-          } else if (e.detail >= 2 || closesPolygon(poly.points, p, 8 / (baseScale * zoom))) {
+          } else if (
+            e.detail >= 2 ||
+            (st.roiShape !== "polyline" && closesPolygon(poly.points, p, 8 / (baseScale * zoom)))
+          ) {
             commitMaskPolygonRef.current();
           } else {
             setMaskPolygon({ ...poly, points: [...poly.points, p] });
@@ -3090,9 +3269,31 @@ export function VideoPlayer() {
           return;
         }
         if (st.selectedBboxIdx !== null) st.set("selectedBboxIdx", null);
+        // ROIs (drawn over masks; nodes win over both): a press on a vertex
+        // selects its ROI and drags the vertex, as in labelroi; a press inside
+        // or on an ROI selects it and carries on, as over masks.
+        let roiHit: string | null = null;
+        if (!nodeHit && renderedRoisRef.current.length > 0) {
+          const scale = baseScale * zoom;
+          const v = roiVertexAt(renderedRoisRef.current, x, y, 8 / scale, st.selectedRoiKey);
+          const rr = v ? renderedRoisRef.current.find((r) => r.key === v.key) : null;
+          const at = rr?.rings[v!.ring]?.points[v!.vertex];
+          if (v && at) {
+            e.preventDefault();
+            st.set("selectedRoiKey", v.key);
+            if (st.selectedMaskIdx !== null) st.set("selectedMaskIdx", null);
+            roiDragRef.current = { ...v, at: [at[0], at[1]], start: [at[0], at[1]] };
+            setRoiDrag({ ...v, at: [at[0], at[1]] });
+            return;
+          }
+          roiHit = roiKeyAt(renderedRoisRef.current, x, y, 4 / scale, st.selectedRoiKey);
+        }
+        if (!nodeHit && roiHit !== st.selectedRoiKey) st.set("selectedRoiKey", roiHit);
         // A press inside a drawn mask selects it (and carries on, so poses and
         // marquee selection still work over masks); elsewhere drops the selection.
-        if (!nodeHit && renderedMasksRef.current.length > 0 && st.labeledFrame && st.video) {
+        if (roiHit) {
+          if (st.selectedMaskIdx !== null) st.set("selectedMaskIdx", null);
+        } else if (!nodeHit && renderedMasksRef.current.length > 0 && st.labeledFrame && st.video) {
           const [sx, sy] = toSourceCoords(st.video, x, y);
           const shown = new Set(renderedMasksRef.current.map((m) => m.index));
           const hit = maskIndexAt(st.labeledFrame.masks, sx, sy, st.selectedMaskIdx);
@@ -3493,6 +3694,16 @@ export function VideoPlayer() {
         setPolygonCursor([p.x, p.y]);
       }
 
+      // ROI vertex drag: the vertex follows the cursor, its coordinates shown.
+      const vdrag = roiDragRef.current;
+      if (vdrag) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        roiDragRef.current = { ...vdrag, at: [p.x, p.y] };
+        setRoiDrag({ key: vdrag.key, ring: vdrag.ring, vertex: vdrag.vertex, at: [p.x, p.y] });
+        showVertexTip(e.clientX, e.clientY, p.x, p.y);
+        return;
+      }
+
       // Bounding boxes: update the live outline of a draw / move / resize.
       const boxGesture = bboxGestureRef.current;
       if (boxGesture) {
@@ -3515,8 +3726,24 @@ export function VideoPlayer() {
       // Hovering a box: show the move/resize cursor for what a press would grab.
       if (!isDragging && !isPanning) {
         const st = useAppStore.getState();
-        if (st.bboxDrawMode || st.maskPolygonMode) {
+        // An ROI vertex under the pointer: grow it, show its coordinates, and
+        // a move cursor (a press drags it; a right-click removes it).
+        const vp = renderedRoisRef.current.length > 0 && !st.bboxDrawMode && !st.polygonToolMode
+          ? canvasToScene(e.clientX, e.clientY)
+          : null;
+        const vhit = vp ? roiVertexAt(renderedRoisRef.current, vp.x, vp.y, 8 / (baseScale * zoom), st.selectedRoiKey) : null;
+        const hadVertex = roiHoverVertexRef.current !== null;
+        setRoiHoverVertex(vhit);
+        if (vhit) {
+          const at = renderedRoisRef.current.find((r) => r.key === vhit.key)?.rings[vhit.ring]?.points[vhit.vertex];
+          if (at) showVertexTip(e.clientX, e.clientY, at[0], at[1]);
+        } else if (hadVertex) {
+          setVertexTip(null);
+        }
+        if (st.bboxDrawMode || st.polygonToolMode) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
+        } else if (vhit) {
+          if (bboxHoverCursor !== "move") setBboxHoverCursor("move");
         } else if (renderedBboxesRef.current.length > 0) {
           const p = canvasToScene(e.clientX, e.clientY);
           const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx);
@@ -3692,7 +3919,7 @@ export function VideoPlayer() {
         }
       }
     },
-    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose]
+    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, showVertexTip, setRoiHoverVertex]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -3710,6 +3937,26 @@ export function VideoPlayer() {
     const pend = pendingPlace.current;
     pendingPlace.current = null;
     if (pend && isPlacementClick(pend.moved, performance.now() - pend.t)) placeQcReviewNode(pend.x, pend.y);
+
+    // ROI vertex drag: commit the move as one undo step (a click just selects).
+    const vdrag = roiDragRef.current;
+    if (vdrag) {
+      roiDragRef.current = null;
+      setRoiDrag(null);
+      setVertexTip(null);
+      const st = useAppStore.getState();
+      const rr = renderedRoisRef.current.find((r) => r.key === vdrag.key);
+      if (!st.video || !rr) return;
+      if (Math.hypot(vdrag.at[0] - vdrag.start[0], vdrag.at[1] - vdrag.start[1]) < 0.5) return;
+      const geometry = moveVertex(
+        rr.roi.geometry,
+        vdrag.ring,
+        vdrag.vertex,
+        toSourceCoords(st.video, vdrag.at[0], vdrag.at[1]) as Pt,
+      );
+      if (geometry) commandContext.execute(SetRoiGeometry, { key: vdrag.key, geometry });
+      return;
+    }
 
     // Bounding boxes: commit a draw / move / resize as one undo step.
     const boxGesture = bboxGestureRef.current;
@@ -4108,6 +4355,13 @@ export function VideoPlayer() {
       // e.ctrlKey set, since no keyboard modifier was held.
       if (e.ctrlKey) return;
 
+      // Polygon tool: a right-click finishes the shape being drawn (labelroi
+      // finishes a polyline this way).
+      if (maskPolygonRef.current) {
+        commitMaskPolygonRef.current();
+        return;
+      }
+
       const { x, y } = canvasToScene(e.clientX, e.clientY);
       const sceneLocation = toSourceCoords(useAppStore.getState().video, x, y);
       const instances = renderedInstancesRef.current;
@@ -4150,6 +4404,25 @@ export function VideoPlayer() {
         return;
       }
 
+      // Right-click on an ROI vertex removes it, as in labelroi (a polygon
+      // keeps at least 3 vertices, a polyline 2).
+      const vhit = roiVertexAt(
+        renderedRoisRef.current, x, y, 8 / (baseScale * zoom), useAppStore.getState().selectedRoiKey,
+      );
+      const vroi = vhit ? renderedRoisRef.current.find((r) => r.key === vhit.key) : null;
+      if (vhit && vroi) {
+        const geometry = removeVertex(vroi.roi.geometry, vhit.ring, vhit.vertex);
+        if (geometry) {
+          commandContext.execute(SetRoiGeometry, { key: vhit.key, geometry });
+          setRoiHoverVertex(null);
+          setVertexTip(null);
+        } else {
+          const closed = vroi.rings[vhit.ring]?.closed ?? true;
+          toast.info(`Can't remove that vertex: a ${closed ? "polygon" : "polyline"} needs at least ${minVertices(closed)}.`);
+        }
+        return;
+      }
+
       // Check if right-clicking on an instance
       const instHit = hitTestInstance(instances, x, y, 30 / (baseScale * zoom));
       if (instHit !== null) {
@@ -4176,7 +4449,7 @@ export function VideoPlayer() {
         nodeIdx: null,
       });
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, selectedNodes]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, selectedNodes, setRoiHoverVertex]
   );
 
   // Full-canvas crosshair while zoomed (View ▸ "Crosshair When Zoomed"). Only
@@ -4265,6 +4538,18 @@ export function VideoPlayer() {
           className="absolute z-30 pointer-events-none rounded-lg border-2 border-white/30 shadow-lg"
           style={{ display: "none", width: INSET_SIZE, height: INSET_SIZE }}
         />
+
+        {/* An ROI vertex's source coordinates, next to the pointer while it's
+            hovered or dragged (labelroi's node tooltip). */}
+        {vertexTip && (
+          <div
+            className="pointer-events-none absolute z-30 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[11px] text-white"
+            style={{ left: vertexTip.left, top: vertexTip.top }}
+            data-testid="roi-vertex-tip"
+          >
+            {vertexTip.text}
+          </div>
+        )}
 
         {/* Full-canvas crosshair guide (screen-space, follows cursor). Lines are
             positioned via the --cx/--cy CSS vars written on mousemove; starts
@@ -4472,7 +4757,7 @@ export function VideoPlayer() {
                 <p>{bboxDrawMode ? "Box tool on: drag to draw a box (B or Esc to stop)" : "Draw bounding boxes (B)"}</p>
               </TooltipContent>
             </Tooltip>
-            {/* Polygon tool (L): click points to outline a segmentation mask. */}
+            {/* Polygon tool (L): click points to draw a vector ROI (polygon or polyline). */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -4480,20 +4765,18 @@ export function VideoPlayer() {
                   size="icon-xs"
                   className={cn(
                     "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
-                    maskPolygonMode ? "text-white ring-1 ring-white/70" : "text-white/40",
+                    polygonToolMode ? "text-white ring-1 ring-white/70" : "text-white/40",
                   )}
                   aria-label="Polygon tool"
-                  aria-pressed={maskPolygonMode}
-                  onClick={() => useAppStore.getState().toggle("maskPolygonMode")}
+                  aria-pressed={polygonToolMode}
+                  onClick={() => useAppStore.getState().toggle("polygonToolMode")}
                 >
                   <Pentagon />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
                 <p>
-                  {maskPolygonMode
-                    ? "Polygon tool on: click points, then click the first point or press Enter. Each polygon is a new mask; with a mask selected, hold Shift to add to it or Alt to cut from it (L or Esc to stop)"
-                    : "Draw masks with polygons (L)"}
+                  {polygonToolMode ? roiToolHint(roiShape, roiWholeVideo) : "Draw ROIs: polygons and polylines (L)"}
                 </p>
               </TooltipContent>
             </Tooltip>

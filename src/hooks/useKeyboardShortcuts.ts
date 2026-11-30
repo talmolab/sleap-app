@@ -325,7 +325,7 @@ export function useKeyboardShortcuts() {
       "polygon tool": (e) => {
         if (isTextInput(e)) return;
         e.preventDefault();
-        store().toggle("maskPolygonMode");
+        store().toggle("polygonToolMode");
       },
 
       // Label QC review queue (F / Shift+F; 3 marks the selected flag OK).
