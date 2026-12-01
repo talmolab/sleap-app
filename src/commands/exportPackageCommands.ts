@@ -520,6 +520,11 @@ async function exportLabelsPackageNow(
         defaultName: suggestedName,
       });
       if (!destPath) return null; // user cancelled the dialog
+      if (hasDiskRangeBackedVideos(labels, destPath)) {
+        throw new Error(
+          "Choose a different filename so the currently open project file is not overwritten."
+        );
+      }
 
       const unembedded = await withEmbedProgress(false, async (onProgress) => {
         // Open videos that haven't been viewed yet (their frames would otherwise

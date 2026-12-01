@@ -33,6 +33,7 @@ import {
   makeTauriJournalStore,
   backupTauriBase,
 } from "@/lib/tauriDraft";
+import { isRangeBackendsInvalidated } from "@/lib/rangeReadGuard";
 import { computeAutosaveDebounceMs } from "@/lib/autosaveDebounce";
 import { isIncrementalAutosaveEnabled } from "@/lib/autosaveFlags";
 import { isViewOnlyLabels } from "@/lib/slpFormat";
@@ -132,6 +133,7 @@ export async function maybeAutosaveLabelsDraft(
   // journal). Editing is off for it, so there is nothing to recover; any
   // change that got through stays in memory until editing is allowed.
   if (isViewOnlyLabels(useAppStore.getState().labels)) return;
+  if (isRangeBackendsInvalidated(useAppStore.getState().labels)) return;
   // Desktop: a disk-backed crash-recovery net (never marks the project clean).
   if (isTauri) {
     await maybeAutosaveTauriDraft(reArm);
@@ -238,6 +240,7 @@ export async function maybeAutosaveLabelsDraft(
 async function maybeAutosaveTauriDraft(reArm?: () => void): Promise<void> {
   const store = useAppStore.getState();
   const labels = store.labels;
+  if (isRangeBackendsInvalidated(labels)) return;
   // Only save when the project is actually dirty and loaded (and not mid-load).
   if (!labels || !store.hasChanges || store.isLoading) {
     if (labels && store.hasChanges && reArm) reArm();

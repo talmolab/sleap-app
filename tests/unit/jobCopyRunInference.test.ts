@@ -86,6 +86,12 @@ vi.mock("@/lib/notify", () => ({
 
 const { runInference } = await import("@/platform/backend");
 const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
+const {
+  StaleRangeBackendError,
+  markDiskRangeBackedLabels,
+  markRangeBackendsInvalidated,
+  retireDiskRangeBackends,
+} = await import("@/lib/rangeReadGuard");
 const { useAppStore } = await import("@/stores/appStore");
 const { useEnvironmentStore } = await import("@/stores/environmentStore");
 
@@ -257,6 +263,56 @@ describe("runInference on a project whose file is in format 3.0", () => {
     expect(saveSlpToBytesCalls).toHaveLength(1);
     expect(saveSlpToBytesCalls[0][0]).toBe(labels);
     expect(saveSlpToBytesCalls[0][1]).toBeUndefined();
+  });
+
+  it("rejects before saveSlpToBytes when projectPath is null and labels have invalidated range backends", async () => {
+    const labels = project(true);
+    markRangeBackendsInvalidated(labels);
+    useAppStore.getState().setLabels(labels, "flies.pkg.slp", undefined);
+
+    await expect(runInference(config(), null, () => {})).rejects.toThrow(
+      StaleRangeBackendError,
+    );
+    expect(saveSlpToBytesCalls).toHaveLength(0);
+    expect(commands).toHaveLength(0);
+  });
+
+  it("rejects before saveSlpToBytes when opts.inputLabels holds invalidated or retired range backends", async () => {
+    // Case 1: directly invalidated Labels passed via opts.inputLabels
+    const invalidated = project(true);
+    markRangeBackendsInvalidated(invalidated);
+    useAppStore.getState().setLabels(invalidated, "flies.pkg.slp", "/data/flies.pkg.slp");
+
+    await expect(
+      runInference(config(), "/data/flies.pkg.slp", () => {}, {
+        inputLabels: invalidated,
+        outputTag: "sk0",
+      }),
+    ).rejects.toThrow(StaleRangeBackendError);
+    expect(saveSlpToBytesCalls).toHaveLength(0);
+    expect(commands).toHaveLength(0);
+
+    // Case 2: per-skeleton subset Labels sharing a video whose h5file reader was retired
+    const full = project(true);
+    const reader = { close: async () => {}, getDatasetValue: async () => ({ value: new Uint8Array() }) };
+    (full.videos[0] as unknown as { backend: unknown }).backend = { h5file: reader };
+    markDiskRangeBackedLabels(full, "/data/flies.pkg.slp");
+    await retireDiskRangeBackends(full);
+    const subset = new sio.Labels({
+      videos: [full.videos[0]],
+      skeletons: full.skeletons,
+      labeledFrames: full.labeledFrames,
+    });
+    useAppStore.getState().setLabels(full, "flies.pkg.slp", "/data/flies.pkg.slp");
+
+    await expect(
+      runInference(config(), "/data/flies.pkg.slp", () => {}, {
+        inputLabels: subset,
+        outputTag: "sk1",
+      }),
+    ).rejects.toThrow(StaleRangeBackendError);
+    expect(saveSlpToBytesCalls).toHaveLength(0);
+    expect(commands).toHaveLength(0);
   });
 });
 

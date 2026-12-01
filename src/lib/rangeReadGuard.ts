@@ -55,8 +55,8 @@ export function normalizeDiskPath(path: string): string {
   if (normalized.length > 1 && normalized.endsWith("/") && !/^[a-zA-Z]:\/$/.test(normalized)) {
     normalized = normalized.slice(0, -1);
   }
-  if (/^[A-Z]:\//.test(normalized)) {
-    normalized = normalized[0].toLowerCase() + normalized.slice(1);
+  if (unc || /^[a-zA-Z]:\//.test(normalized)) {
+    normalized = normalized.toLowerCase();
   }
   return normalized;
 }

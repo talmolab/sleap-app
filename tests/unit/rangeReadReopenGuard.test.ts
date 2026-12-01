@@ -39,6 +39,7 @@ let saveDialogPath: string | null = "/data/other.pkg.slp";
 let reloadShouldFail = false;
 let reloadErrorMessage = "simulated I/O read failure";
 let reloadCalls: Array<{ path: string; frameIdx?: number; videoIdx?: number }> = [];
+let onReloadStart: ((path: string) => Promise<void> | void) | null = null;
 
 /** Simulated on-disk file table: path -> { size, tag (identifies written generation) }. */
 const diskFiles = new Map<string, { size: number; tag: string }>();
@@ -203,6 +204,7 @@ const fileSizeMock = vi.fn(async (path: string) => {
 });
 
 const showSaveDialogMock = vi.fn(async () => saveDialogPath);
+const removeTauriDraftMock = vi.fn(async (_path: string) => {});
 
 const reloadProjectFromPathMock = vi.fn(
   async (
@@ -214,6 +216,9 @@ const reloadProjectFromPathMock = vi.fn(
       frameIdx: opts?.preserveView?.frameIdx,
       videoIdx: opts?.preserveView?.videoIdx,
     });
+    if (onReloadStart) {
+      await onReloadStart(path);
+    }
     if (reloadShouldFail) {
       throw new Error(reloadErrorMessage);
     }
@@ -248,6 +253,9 @@ vi.mock("@/lib/saveEmbeddedPkgStreaming", () => ({
 }));
 vi.mock("@/lib/loadProject", () => ({
   reloadProjectFromPath: reloadProjectFromPathMock,
+}));
+vi.mock("@/lib/tauriDraft", () => ({
+  removeTauriDraft: removeTauriDraftMock,
 }));
 vi.mock("@/lib/nativeRange", () => ({
   fileSize: fileSizeMock,
@@ -295,6 +303,7 @@ function resetAll() {
   saveDialogPath = "/data/other.pkg.slp";
   reloadShouldFail = false;
   reloadErrorMessage = "simulated I/O read failure";
+  onReloadStart = null;
   for (const m of [
     toastSuccessMock,
     toastErrorMock,
@@ -308,6 +317,7 @@ function resetAll() {
     removeFileMock,
     fileSizeMock,
     showSaveDialogMock,
+    removeTauriDraftMock,
     reloadProjectFromPathMock,
   ]) {
     m.mockClear();
@@ -315,10 +325,34 @@ function resetAll() {
 }
 
 describe("rangeReadGuard path normalization & detection", () => {
-  it("normalizes slashes and Windows drive letter case for same-file checks", () => {
-    expect(normalizeDiskPath("C:\\Data\\Proj\\big.pkg.slp")).toBe("c:/Data/Proj/big.pkg.slp");
-    expect(isSameDiskPath("C:\\Data\\big.pkg.slp", "c:/Data//big.pkg.slp")).toBe(true);
+  it("normalizes slashes and Windows drive/UNC casing for same-file checks while keeping POSIX case-sensitive", () => {
+    expect(normalizeDiskPath("C:\\Data\\Proj\\big.pkg.slp")).toBe("c:/data/proj/big.pkg.slp");
+    expect(isSameDiskPath("C:\\Data\\big.pkg.slp", "c:/data//BIG.PKG.SLP")).toBe(true);
+    expect(normalizeDiskPath("\\\\FileServer\\LabShare\\Exp1\\Big.PKG.SLP")).toBe(
+      "//fileserver/labshare/exp1/big.pkg.slp",
+    );
+    expect(
+      isSameDiskPath(
+        "\\\\FileServer\\LabShare\\Exp1\\Big.pkg.slp",
+        "//fileserver/labshare/exp1/big.PKG.SLP",
+      ),
+    ).toBe(true);
+    expect(normalizeDiskPath("/Data/Proj/Big.pkg.slp")).toBe("/Data/Proj/Big.pkg.slp");
+    expect(isSameDiskPath("/Data/Big.pkg.slp", "/data/big.pkg.slp")).toBe(false);
     expect(isSameDiskPath("/data/a.pkg.slp", "/data/b.pkg.slp")).toBe(false);
+  });
+
+  it("matches Windows drive and UNC case-variant paths in hasDiskRangeBackedVideos", () => {
+    const { labels: winLabels } = makeRangeBackedLabels("C:\\Data\\Proj\\Big.pkg.slp", "GEN_0");
+    expect(hasDiskRangeBackedVideos(winLabels, "c:/data/proj/BIG.PKG.SLP")).toBe(true);
+    expect(hasDiskRangeBackedVideos(winLabels, "C:\\data\\proj\\other.pkg.slp")).toBe(false);
+
+    const { labels: uncLabels } = makeRangeBackedLabels(
+      "\\\\Server\\Share\\Dir\\Big.pkg.slp",
+      "GEN_0",
+    );
+    expect(hasDiskRangeBackedVideos(uncLabels, "//server/share/dir/BIG.PKG.SLP")).toBe(true);
+    expect(hasDiskRangeBackedVideos(uncLabels, "//server/share/dir/other.pkg.slp")).toBe(false);
   });
 
   it("detects wrapped streaming backends (crop/grayscale inner wrapper)", () => {
@@ -448,7 +482,7 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     expect(toastSuccessMock).toHaveBeenCalledTimes(1);
   });
 
-  it("(c2) Save As to a DIFFERENT path keeps original projectPath and live handles valid if reloading the copy fails", async () => {
+  it("(c2) Save As to a DIFFERENT path keeps original projectPath, dirty state, and live handles valid if reloading the copy fails", async () => {
     const origPath = "/data/source.pkg.slp";
     const destPath = "/data/unreadable_copy.pkg.slp";
     diskFiles.set(origPath, { size: RANGE_THRESHOLD + 100, tag: "GEN_ORIG" });
@@ -459,12 +493,21 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     useAppStore.getState().setLabels(origLabels, "source.pkg.slp", origPath);
     useAppStore.getState().setVideo(origLabels.videos[0]);
     useAppStore.getState().setFrameIdx(4);
+    useAppStore.getState().markChanged();
+
+    const observed: { closedDuringReload: boolean | null } = { closedDuringReload: null };
+    onReloadStart = () => {
+      observed.closedDuringReload = origReader.closed;
+    };
 
     await saveProjectAsSlp(origLabels, "source.pkg.slp", /* forceDialog */ true);
 
-    // Original file wasn't overwritten: keep projectPath and keep original reader live!
+    // Original file wasn't overwritten: keep reader live BEFORE and AFTER failed reload,
+    // and preserve projectPath and dirty flag.
+    expect(observed.closedDuringReload).toBe(false);
     expect(useAppStore.getState().projectPath).toBe(origPath);
     expect(useAppStore.getState().labels).toBe(origLabels);
+    expect(useAppStore.getState().hasChanges).toBe(true);
     expect(origReader.closed).toBe(false);
     expect(isRangeBackendsInvalidated(origLabels)).toBe(false);
     expect(toastWarningMock).toHaveBeenCalledTimes(1);
@@ -473,29 +516,92 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     expect(new TextDecoder().decode(frame.value)).toBe("GEN_ORIG");
   });
 
-  it("(c3) saveSlpCopy to a different path does NOT reload and leaves range handles intact; targeting the open file is refused", async () => {
-    const origPath = "/data/source.pkg.slp";
+  it("(c2b) retires old range readers BEFORE reloadProjectFromPath starts when overwriting source, but only AFTER reload succeeds for Save As to a different path", async () => {
+    // 1. Overwrite source (in-place full rewrite): old reader must ALREADY be closed & poisoned when reload starts.
+    const overwritePath = "/data/pre_retire.pkg.slp";
+    diskFiles.set(overwritePath, { size: RANGE_THRESHOLD + 100, tag: "GEN_OLD" });
+    const { labels: oldLabels, reader: oldReader } = makeRangeBackedLabels(overwritePath, "GEN_OLD");
+    useAppStore.getState().setLabels(oldLabels, "pre_retire.pkg.slp", overwritePath);
+    useAppStore.getState().setVideo(oldLabels.videos[0]);
+
+    const observedOverwrite: {
+      closedAtReloadStart: boolean | null;
+      invalidatedAtReloadStart: boolean | null;
+      readRejectedAtReloadStart: boolean;
+    } = {
+      closedAtReloadStart: null,
+      invalidatedAtReloadStart: null,
+      readRejectedAtReloadStart: false,
+    };
+    onReloadStart = async () => {
+      observedOverwrite.closedAtReloadStart = oldReader.closed;
+      observedOverwrite.invalidatedAtReloadStart = isRangeBackendsInvalidated(oldLabels);
+      try {
+        await oldReader.getDatasetValue("video0/video");
+      } catch (err) {
+        observedOverwrite.readRejectedAtReloadStart = err instanceof StaleRangeBackendError;
+      }
+    };
+
+    await saveProjectAsSlp(oldLabels, "pre_retire.pkg.slp");
+
+    expect(observedOverwrite.closedAtReloadStart).toBe(true);
+    expect(observedOverwrite.invalidatedAtReloadStart).toBe(true);
+    expect(observedOverwrite.readRejectedAtReloadStart).toBe(true);
+
+    // 2. Save As to a DIFFERENT path: old reader stays open while reload is in flight, then retires on success.
+    resetAll();
+    const origPath = "/data/src_keep_open.pkg.slp";
+    const copyPath = "/data/dst_keep_open.pkg.slp";
+    diskFiles.set(origPath, { size: RANGE_THRESHOLD + 100, tag: "GEN_ORIG" });
+    saveDialogPath = copyPath;
+    const { labels: srcLabels, reader: srcReader } = makeRangeBackedLabels(origPath, "GEN_ORIG");
+    useAppStore.getState().setLabels(srcLabels, "src_keep_open.pkg.slp", origPath);
+    useAppStore.getState().setVideo(srcLabels.videos[0]);
+
+    const observedCopy: {
+      srcClosedDuringReload: boolean | null;
+      srcReadableDuringReload: boolean;
+    } = {
+      srcClosedDuringReload: null,
+      srcReadableDuringReload: false,
+    };
+    onReloadStart = async () => {
+      observedCopy.srcClosedDuringReload = srcReader.closed;
+      const frame = await srcReader.getDatasetValue("video0/video");
+      observedCopy.srcReadableDuringReload = new TextDecoder().decode(frame.value) === "GEN_ORIG";
+    };
+
+    await saveProjectAsSlp(srcLabels, "src_keep_open.pkg.slp", /* forceDialog */ true);
+
+    expect(observedCopy.srcClosedDuringReload).toBe(false);
+    expect(observedCopy.srcReadableDuringReload).toBe(true);
+    expect(srcReader.closed).toBe(true);
+  });
+
+  it("(c3) saveSlpCopy to a different path does NOT reload and leaves range handles intact; targeting the open file (including Windows case variants) is refused", async () => {
+    const origPath = "C:\\Data\\Source.pkg.slp";
     diskFiles.set(origPath, { size: RANGE_THRESHOLD + 100, tag: "GEN_ORIG" });
     const { labels, reader } = makeRangeBackedLabels(origPath, "GEN_ORIG");
-    useAppStore.getState().setLabels(labels, "source.pkg.slp", origPath);
+    useAppStore.getState().setLabels(labels, "Source.pkg.slp", origPath);
 
     // Different destination: succeeds cleanly without reloading or retiring handles.
-    saveDialogPath = "/data/source.v2.slp";
-    const exported = await saveSlpCopy(labels, "source.pkg.slp", { slpVersion: "v2" });
-    expect(exported).toBe("/data/source.v2.slp");
+    saveDialogPath = "C:\\Data\\Source.v2.slp";
+    const exported = await saveSlpCopy(labels, "Source.pkg.slp", { slpVersion: "v2" });
+    expect(exported).toBe("C:\\Data\\Source.v2.slp");
     expect(reloadCalls).toHaveLength(0);
     expect(reader.closed).toBe(false);
     expect(useAppStore.getState().projectPath).toBe(origPath);
 
-    // Same destination as open range-backed file: refused before writing.
-    saveDialogPath = origPath;
+    // Same destination as open range-backed file (with different Windows casing): refused before writing.
+    saveDialogPath = "c:\\data\\SOURCE.PKG.SLP";
     await expect(
-      saveSlpCopy(labels, "source.pkg.slp", { slpVersion: "v2" }),
+      saveSlpCopy(labels, "Source.pkg.slp", { slpVersion: "v2" }),
     ).rejects.toThrow(/Choose a different filename/);
     expect(reader.closed).toBe(false);
   });
 
-  it("(d) reload failure after overwriting the open file retires stale handles and blocks all subsequent reads & saves", async () => {
+  it("(d) reload failure after overwriting the open file retires stale handles, clears dirty flag/draft, and blocks all subsequent reads & saves", async () => {
     const path = "/data/corrupt_reload.pkg.slp";
     diskFiles.set(path, { size: RANGE_THRESHOLD + 200, tag: "GEN_OLD" });
     const { labels, reader } = makeRangeBackedLabels(path, "GEN_OLD");
@@ -504,13 +610,18 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
 
     useAppStore.getState().setLabels(labels, "corrupt_reload.pkg.slp", path);
     useAppStore.getState().setVideo(labels.videos[0]);
+    useAppStore.getState().markChanged();
+    useAppStore.getState().set("labelsDraftPath", "/appdata/draft-1.slp");
     const swapBefore = useAppStore.getState().backendSwapNonce;
 
     await saveProjectAsSlp(labels, "corrupt_reload.pkg.slp");
 
-    // Old reader immediately closed + poisoned; Labels marked invalidated; error toast shown (no success).
+    // Old reader immediately closed + poisoned; Labels marked invalidated; hasChanges & draft cleared; error toast shown (no success).
     expect(reader.closed).toBe(true);
     expect(isRangeBackendsInvalidated(labels)).toBe(true);
+    expect(useAppStore.getState().hasChanges).toBe(false);
+    expect(useAppStore.getState().labelsDraftPath).toBeNull();
+    expect(removeTauriDraftMock).toHaveBeenCalledWith("/appdata/draft-1.slp");
     expect(useAppStore.getState().backendSwapNonce).toBeGreaterThan(swapBefore);
     expect(toastErrorMock).toHaveBeenCalledTimes(1);
     expect(toastSuccessMock).not.toHaveBeenCalled();
@@ -552,6 +663,33 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     await expect(
       buildRemoteLabelsPayload(labels, [], { embedFramesToPredict: false }),
     ).rejects.toThrow(StaleRangeBackendError);
+  });
+
+  it("(d2) Save As overwriting a Windows case-variant path treats it as overwroteSource (retires pre-reload, invalidates & clears dirty on reload failure)", async () => {
+    const openPath = "C:\\Data\\Proj\\Big.pkg.slp";
+    const dialogPath = "c:\\data\\proj\\BIG.PKG.SLP";
+    diskFiles.set(openPath, { size: RANGE_THRESHOLD + 200, tag: "GEN_OLD" });
+    saveDialogPath = dialogPath;
+    reloadShouldFail = true;
+    const { labels, reader } = makeRangeBackedLabels(openPath, "GEN_OLD");
+
+    useAppStore.getState().setLabels(labels, "Big.pkg.slp", openPath);
+    useAppStore.getState().setVideo(labels.videos[0]);
+    useAppStore.getState().markChanged();
+
+    const observed: { closedBeforeReload: boolean | null } = { closedBeforeReload: null };
+    onReloadStart = () => {
+      observed.closedBeforeReload = reader.closed;
+    };
+
+    await saveProjectAsSlp(labels, "Big.pkg.slp", /* forceDialog */ true);
+
+    expect(observed.closedBeforeReload).toBe(true);
+    expect(reader.closed).toBe(true);
+    expect(isRangeBackendsInvalidated(labels)).toBe(true);
+    expect(useAppStore.getState().hasChanges).toBe(false);
+    expect(toastErrorMock).toHaveBeenCalledTimes(1);
+    expect(toastWarningMock).not.toHaveBeenCalled();
   });
 
   it("does NOT reload eager (non-range-backed) projects on full rewrite", async () => {

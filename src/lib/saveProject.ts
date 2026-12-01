@@ -386,6 +386,12 @@ export async function saveProjectAsSlp(
         overwroteSource: boolean,
       ): Promise<boolean> => {
         store.setLoading(true, "Reloading saved file...");
+        if (overwroteSource) {
+          // The atomic rename already replaced `destPath` on disk: retire the
+          // old range readers BEFORE reloading so a concurrent render cannot
+          // read corrupt offsets from the overwritten file during reload.
+          await retireDiskRangeBackends(labels);
+        }
         try {
           const { reloadProjectFromPath } = await import("@/lib/loadProject");
           const reloaded = await reloadProjectFromPath(destPath, {
@@ -393,10 +399,12 @@ export async function saveProjectAsSlp(
             readFile: platform.readFile,
             exists: platform.exists,
           });
-          await retireDiskRangeBackends(
-            labels,
-            "Project reloaded from newly written file.",
-          );
+          if (!overwroteSource) {
+            await retireDiskRangeBackends(
+              labels,
+              "Project reloaded from newly written file.",
+            );
+          }
           activeLabels = reloaded;
           return true;
         } catch (reloadErr) {
@@ -406,6 +414,7 @@ export async function saveProjectAsSlp(
             markRangeBackendsInvalidated(labels);
             await retireDiskRangeBackends(labels);
             store.bumpBackendSwapNonce();
+            store.clearChanges();
             finalizeDiskWrite(destPath);
             toast.error("Project saved, but reloading video frames failed", {
               description:
