@@ -160,6 +160,7 @@ describe("review orderings", () => {
       anomalies: [{ a: scored(3, 0, 0.9, 0.99), v: { flagged: true, by: "both", score: 0.99, confidence: "high", issue: "x" } }],
       worst: 0.99,
       ok: [],
+      okBoxes: [],
     };
     expect(qcDetectorCount(e)).toBe(4); // anomaly + GMM + duplicate + incomplete frame
   });
@@ -237,7 +238,7 @@ describe("drawing edge and angle issues", () => {
     v: { flagged: true, by: "anomaly", score: 0.9, confidence: "high", issue: "x" } as AnomalyVerdict,
   });
   const entry = (anomalies: QcQueueEntry["anomalies"]): QcQueueEntry => ({
-    videoIdx: 0, frameIdx: 3, rules: [], definite: false, anomalies, worst: 0.9, ok: [],
+    videoIdx: 0, frameIdx: 3, rules: [], definite: false, anomalies, worst: 0.9, ok: [], okBoxes: [],
   });
 
   it("qcCanvasFlags: an edge issue becomes an edge, an angle a [joint, arm, arm], a GMM node a ring", () => {
@@ -417,7 +418,7 @@ describe("review mode", () => {
 describe("the problem node", () => {
   const v = (by: AnomalyVerdict["by"]): AnomalyVerdict => ({ flagged: true, by, score: 1, confidence: "high", issue: "x" });
   const e = (a: AnomalyInstance, by: AnomalyVerdict["by"]): QcQueueEntry => ({
-    videoIdx: 0, frameIdx: 3, rules: [], definite: false, anomalies: [{ a, v: v(by) }], worst: 1, ok: [],
+    videoIdx: 0, frameIdx: 3, rules: [], definite: false, anomalies: [{ a, v: v(by) }], worst: 1, ok: [], okBoxes: [],
   });
 
   it("is the joint of an angle, the first node of an edge, the node, or the GMM's node", () => {

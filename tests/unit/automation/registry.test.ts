@@ -18,7 +18,10 @@ async function seedQc() {
   useQcStore.setState({
     labels: project.labels,
     state: "done",
-    findings: [{ kind: "incomplete_frame", message: "Incomplete", video: project.video, videoIdx: 0, frameIdx: 20 }],
+    findings: [
+      { kind: "incomplete_frame", message: "Incomplete", video: project.video, videoIdx: 0, frameIdx: 20 },
+      { kind: "bbox_degenerate", message: "Box 1", video: project.video, videoIdx: 0, frameIdx: 20, bboxIdx: 0 },
+    ],
     anomaly: { instances: [anomalyAt(20, 1, 0.9)], featureNames: [], gmmThreshold: 0.95 },
     threshold: 0.7,
     rescored: new Map(),
@@ -71,9 +74,11 @@ describe("tool registry", () => {
   // Why: the tool and the function behind it must agree.
   it("list_qc_flags returns the same flags as listQcFlags()", async () => {
     const out = json(await registry.call("list_qc_flags", {}));
-    expect(out.total).toBe(2);
+    expect(out.total).toBe(3);
     expect(out.flags.map((f: { id: string }) => f.id)).toEqual(listQcFlags().map((f) => f.id));
     expect(out.flags[0].proposal).toBeNull();
+    const box = out.flags.find((f: { kind: string }) => f.kind === "bbox_degenerate");
+    expect(box).toMatchObject({ id: "v0:f20:b0:bbox_degenerate", instance: null, box: 0 });
   });
 
   // Why: Claude gives node names and picture pixels; the proposal must hold frame coordinates by node index.
@@ -176,6 +181,11 @@ describe("tool registry", () => {
     expect(await errCode(() => fix({ nose: [500, 1] }))).toBe("BAD_INPUT");
     expect(await errCode(() => fix({ nose: [1] }))).toBe("BAD_INPUT");
     expect(await errCode(() => fix({ nose: [1, 1] }, "v0:f20:i-:incomplete_frame"))).toBe("BAD_INPUT");
+    // Box flags are listed but can't be fixed or ignored through the connector.
+    expect(await errCode(() => fix({ nose: [1, 1] }, "v0:f20:b0:bbox_degenerate"))).toBe("BAD_INPUT");
+    expect(
+      await errCode(() => registry.call("propose_ignore", { flag_id: "v0:f20:b0:bbox_degenerate", reason: "x" })),
+    ).toBe("BAD_INPUT");
     expect(await errCode(() => fix({ nose: [1, 1] }, "v0:f10:i0:anomaly"))).toBe("UNKNOWN_FLAG");
     expect(useProposalStore.getState().proposals).toEqual([]);
     // callSafe turns the same errors into an MCP error result.
@@ -222,7 +232,7 @@ describe("tool registry", () => {
   it("get_session reports the project and QC state", async () => {
     const s = json(await registry.call("get_session", {}));
     expect(s.skeleton.nodes).toEqual(["nose", "head", "tail"]);
-    expect(s.label_qc).toEqual({ state: "done", open_flags: 2 });
+    expect(s.label_qc).toEqual({ state: "done", open_flags: 3 });
     useQcStore.getState().reset();
     const s2 = json(await registry.call("get_session", {}));
     expect(s2.label_qc.state).toBe("not run");

@@ -41,6 +41,36 @@ export function poseFingerprint(inst: Instance): string {
 export const qcMarkKey = (videoIdx: number, frameIdx: number, userInstIdx: number, inst: Instance) =>
   `${videoIdx}:${frameIdx}:${userInstIdx}:${poseFingerprint(inst)}`;
 
+/** FNV-1a (32-bit, hex) of a drawn box's corners (0.01 px), angle and category. */
+export function boxFingerprint(b: {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  angle?: number;
+  category?: string;
+}): string {
+  const r = (v: number) => (Number.isFinite(v) ? String(Math.round(v * 100)) : "n");
+  const s = `${r(b.x1)},${r(b.y1)},${r(b.x2)},${r(b.y2)},${r((b.angle ?? 0) * 100)},${b.category ?? ""}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * The mark key for one drawn box (`lf.bboxes` index, prefixed "b" so it never
+ * matches an instance mark). Moving or resizing the box drops the mark.
+ */
+export const qcBoxMarkKey = (
+  videoIdx: number,
+  frameIdx: number,
+  bboxIdx: number,
+  box: Parameters<typeof boxFingerprint>[0],
+) => `${videoIdx}:${frameIdx}:b${bboxIdx}:${boxFingerprint(box)}`;
+
 /** Where marks are kept. Writes are fire-and-forget: the in-memory set is the truth for the session. */
 export interface QcReviewedBackend {
   load(projectKey: string): Promise<string[]>;

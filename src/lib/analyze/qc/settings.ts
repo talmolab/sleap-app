@@ -6,8 +6,9 @@
  *  - live: on/off toggles and the anomaly threshold. They filter the current
  *    results right away, so no rerun is needed.
  *  - run: the other thresholds (GMM share, L/R flip fraction, duplicate IoU,
- *    chain-order turn angle and fraction, sparse node count). They change what
- *    a run finds, so they apply on the next Run.
+ *    chain-order turn angle and fraction, sparse node count, and the drawn-box
+ *    margin, overlap and size cutoffs). They change what a run finds, so they
+ *    apply on the next Run.
  *
  * The issue-type filter hides flags by their issue (e.g. "Duplicate",
  * "Unusual joint angle") for the session. It is not saved.
@@ -37,6 +38,12 @@ export interface QcSettings {
   chainInversion: number;
   /** Instances with fewer visible nodes than this are sparse (run). */
   minVisibleNodes: number;
+  /** Points further outside their linked box than this share of its longer side (run). */
+  bboxMargin: number;
+  /** Overlap (IoU) at which two drawn boxes are duplicates (run). */
+  bboxDuplicateIou: number;
+  /** Robust z-score of a box's area that makes it a size outlier (run). */
+  bboxSizeZ: number;
 }
 
 /** The order detectors are listed in, and every id. */
@@ -51,6 +58,11 @@ export const QC_DETECTOR_IDS: readonly QcDetectorId[] = [
   "sparse_instance",
   "incomplete_frame",
   "negative_frame",
+  "bbox_points_outside",
+  "bbox_no_pose",
+  "bbox_duplicate",
+  "bbox_degenerate",
+  "bbox_size",
 ];
 
 export const DEFAULT_QC_SETTINGS: QcSettings = Object.freeze({
@@ -64,6 +76,9 @@ export const DEFAULT_QC_SETTINGS: QcSettings = Object.freeze({
   chainTurnDeg: 60,
   chainInversion: 0.3,
   minVisibleNodes: 2,
+  bboxMargin: 0.1,
+  bboxDuplicateIou: 0.8,
+  bboxSizeZ: 3.5,
 }) as QcSettings;
 
 /** Numeric settings, with their allowed range and step. */
@@ -75,6 +90,9 @@ export const QC_SETTING_RANGES = {
   chainTurnDeg: { min: 10, max: 150, step: 5 },
   chainInversion: { min: 0.05, max: 1, step: 0.05 },
   minVisibleNodes: { min: 1, max: 20, step: 1 },
+  bboxMargin: { min: 0, max: 1, step: 0.05 },
+  bboxDuplicateIou: { min: 0.05, max: 1, step: 0.05 },
+  bboxSizeZ: { min: 2, max: 10, step: 0.5 },
 } as const satisfies Record<Exclude<keyof QcSettings, "enabled">, { min: number; max: number; step: number }>;
 
 export type QcNumericSetting = keyof typeof QC_SETTING_RANGES;
@@ -87,6 +105,9 @@ export const QC_RUN_SETTINGS: readonly QcNumericSetting[] = [
   "chainTurnDeg",
   "chainInversion",
   "minVisibleNodes",
+  "bboxMargin",
+  "bboxDuplicateIou",
+  "bboxSizeZ",
 ];
 
 /** Whether any run setting differs, i.e. a Rerun would find something different. */

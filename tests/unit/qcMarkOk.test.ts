@@ -170,7 +170,7 @@ describe("Mark as OK", () => {
 
   it("qcCanvasFlags fades OK instances", async () => {
     await seed([], null);
-    const entry = { videoIdx: 0, frameIdx: 3, rules: [rule(3, "duplicate", 1)], definite: false, anomalies: [], worst: 0, ok: [1] };
+    const entry = { videoIdx: 0, frameIdx: 3, rules: [rule(3, "duplicate", 1)], definite: false, anomalies: [], worst: 0, ok: [1], okBoxes: [] };
     expect(qcCanvasFlags(entry, lfAt(3), false)).toEqual([{ instanceIdx: 1, nodes: [], edges: [], angles: [], stale: true }]);
   });
 });
@@ -207,7 +207,7 @@ describe("key 3 (MarkQcFlagOk)", () => {
     stepQcQueue(1);
     useAppStore.setState({ instance: lfAt(3).userInstances[1] });
     await commandContext.execute(MarkQcFlagOk);
-    expect(toastInfo).toHaveBeenCalledWith("Select a flagged instance on this frame to ignore it.", expect.anything());
+    expect(toastInfo).toHaveBeenCalledWith("Select a flagged instance or box on this frame to ignore it.", expect.anything());
     expect(useQcStore.getState().dismissed.size).toBe(0);
   });
 
