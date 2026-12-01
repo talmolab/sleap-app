@@ -610,6 +610,18 @@ export function SkeletonPanel() {
         >
           Draw skeleton on frame
         </Button>
+        {/* A one-node skeleton (a spout, a lever) may really be a fixed landmark. */}
+        {nodes.length === 1 && (
+          <Button
+            variant="subtle"
+            size="xs"
+            className="mt-1 w-full"
+            onClick={() => useAppStore.getState().set("staticNodeRoiOpen", true)}
+            title="If this one-node skeleton doesn't move, keep it as one static point ROI per video"
+          >
+            Treat as static ROI…
+          </Button>
+        )}
       </div>
 
       {/* Template selector + Load/Save buttons */}

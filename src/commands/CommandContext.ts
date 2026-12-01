@@ -365,7 +365,14 @@ export class CommandContext {
    * every frame). Undo puts the whole list back.
    */
   takeStaticRoiSnapshot(commandName: string): UndoSnapshot {
-    const snapshot = this.takeSnapshot(commandName);
+    return this.withStaticRois(this.takeSnapshot(commandName));
+  }
+
+  /**
+   * Add a copy of the project's static ROIs to `snapshot` (e.g. an all-frames
+   * one), so its undo also puts the static ROI list back.
+   */
+  withStaticRois(snapshot: UndoSnapshot): UndoSnapshot {
     const { labels } = this.state;
     snapshot.staticRois = labels ? cloneStaticRois(labels._staticRois) : [];
     return snapshot;
