@@ -47,6 +47,7 @@ const WORKER_MODELS: Record<string, string> = {
   "/w/mouse_centroid/training_config.yaml": trainingConfig("mouse", ["head", "body", "tail"], "centroid"),
   "/w/mouse_ci/training_config.yaml": trainingConfig("mouse", ["head", "body", "tail"], "centered_instance"),
   "/w/pellet_centroid/training_config.yaml": trainingConfig("pellet", ["centroid"], "centroid"),
+  "/w/mouse_bu/training_config.yaml": trainingConfig("mouse", ["head", "body", "tail"], "bottomup"),
 };
 
 /** Connected to a worker whose fs.read serves WORKER_MODELS. */
@@ -62,8 +63,8 @@ function connectWorker() {
 }
 
 /** Add the mouse top-down pair and the pellet centroid model from the worker. */
-async function addWorkerModels() {
-  for (const path of ["/w/mouse_centroid", "/w/mouse_ci", "/w/pellet_centroid"]) {
+async function addWorkerModels(paths = ["/w/mouse_centroid", "/w/mouse_ci", "/w/pellet_centroid"]) {
+  for (const path of paths) {
     pickQueue.push(path);
     fireEvent.click(screen.getByText("Browse Worker"));
     fireEvent.click(screen.getByTestId("mock-pick"));
@@ -180,5 +181,97 @@ describe("per-skeleton tabs", () => {
     ]);
     const saved = JSON.parse(localStorage.getItem(SKELETON_INFERENCE_SETTINGS_STORAGE_KEY)!);
     expect(saved.state.bySkeleton["mouse|body,head,tail"]).toMatchObject({ maxInstances: 2, noMaxInstances: false, tracking: true });
+  });
+});
+
+const MOUSE_KEY = "mouse|body,head,tail";
+const PELLET_KEY = "pellet|centroid";
+
+/** Predict ▸ Inference…: opens the Full Configuration window. */
+async function openFullConfig() {
+  act(() => useAppStore.getState().set("configDialogRequest", "inference"));
+  return screen.findByRole("dialog");
+}
+
+describe("Full Configuration window with several skeletons", () => {
+  // A switcher in the window picks whose per-skeleton settings are shown and
+  // edited, and it is the panel's tab: switching either one switches both.
+  it("switches skeletons in the window, in sync with the panel's tabs", async () => {
+    useAppStore.getState().setLabels(makeTwoSkeletonProject().labels, "p.slp");
+    connectWorker();
+    render(<InferencePanel />);
+    await addWorkerModels();
+    // Both skeletons track with Kalman, so the Tracked Nodes picker shows.
+    act(() => {
+      useSkeletonInferenceSettingsStore.getState().update(MOUSE_KEY, { tracking: true, trackerMethod: "kalman" });
+      useSkeletonInferenceSettingsStore.getState().update(PELLET_KEY, { tracking: true, trackerMethod: "kalman" });
+    });
+    const dialog = await openFullConfig();
+
+    const mouseTab = within(dialog).getByTestId("inference-config-skeleton-tab-mouse");
+    const pelletTab = within(dialog).getByTestId("inference-config-skeleton-tab-pellet");
+    expect(mouseTab.getAttribute("data-state")).toBe("active");
+    // Shared settings stay marked as shared.
+    expect(within(dialog).getByTestId("inference-config-subtitle").textContent).toMatch(/Other settings apply to every skeleton/);
+
+    // Kalman Tracked Nodes lists the open skeleton's nodes (it was empty).
+    fireEvent.click(within(dialog).getByLabelText("body"));
+    expect(useSkeletonInferenceSettingsStore.getState().bySkeleton[MOUSE_KEY].kfNodeIndices).toEqual([1]);
+
+    // Window → panel.
+    fireEvent.mouseDown(pelletTab);
+    await waitFor(() => expect(pelletTab.getAttribute("data-state")).toBe("active"));
+    expect(screen.getByTestId("skeleton-tab-pellet").getAttribute("data-state")).toBe("active");
+    expect(within(dialog).queryByLabelText("body")).toBeNull();
+    fireEvent.click(within(dialog).getByLabelText("centroid"));
+    const saved = useSkeletonInferenceSettingsStore.getState().bySkeleton;
+    expect(saved[PELLET_KEY].kfNodeIndices).toEqual([0]);
+    expect(saved[MOUSE_KEY].kfNodeIndices).toEqual([1]);
+    expect(within(dialog).getByTestId("inference-config-subtitle").textContent).toMatch(/apply to pellet only/);
+
+    // Panel → window.
+    fireEvent.mouseDown(screen.getByTestId("skeleton-tab-mouse"));
+    await waitFor(() => expect(mouseTab.getAttribute("data-state")).toBe("active"));
+    expect((within(dialog).getByLabelText("body") as HTMLInputElement).checked).toBe(true);
+  });
+
+  // The panel's tab lists the skeleton's nodes for Kalman too (it said "all nodes").
+  it("lists each skeleton's nodes in its tab's Kalman picker", async () => {
+    useAppStore.getState().setLabels(makeTwoSkeletonProject().labels, "p.slp");
+    connectWorker();
+    render(<InferencePanel />);
+    await addWorkerModels();
+    act(() => {
+      useSkeletonInferenceSettingsStore.getState().update(MOUSE_KEY, { tracking: true, trackerMethod: "kalman" });
+    });
+    const mouseTab = screen.getByTestId("skeleton-tab-content-mouse");
+    fireEvent.click(within(mouseTab).getByLabelText("tail"));
+    expect(useSkeletonInferenceSettingsStore.getState().bySkeleton[MOUSE_KEY].kfNodeIndices).toEqual([2]);
+  });
+
+  // Bug: the PAF options followed whichever skeleton ran bottom-up, not the
+  // open one.
+  it("shows bottom-up options only for a bottom-up skeleton", async () => {
+    useAppStore.getState().setLabels(makeTwoSkeletonProject().labels, "p.slp");
+    connectWorker();
+    render(<InferencePanel />);
+    await addWorkerModels(["/w/mouse_bu", "/w/pellet_centroid"]);
+    // Open on the pellet (centroid only) first.
+    fireEvent.mouseDown(screen.getByTestId("skeleton-tab-pellet"));
+    await screen.findByTestId("skeleton-tab-content-pellet");
+    const dialog = await openFullConfig();
+    expect(within(dialog).queryByText("PAF Matching")).toBeNull();
+
+    fireEvent.mouseDown(within(dialog).getByTestId("inference-config-skeleton-tab-mouse"));
+    await waitFor(() => expect(within(dialog).getByText("PAF Matching")).toBeTruthy());
+  });
+
+  // One skeleton: the window looks as before (no switcher, no skeleton name).
+  it("shows no switcher on a single-skeleton project", async () => {
+    renderWith(new Labels({ skeletons: [makeMouseSkeleton()] }));
+    const dialog = await openFullConfig();
+    expect(within(dialog).queryByTestId("inference-config-skeleton-switcher")).toBeNull();
+    expect(within(dialog).queryByTestId("inference-config-skeleton")).toBeNull();
+    expect(within(dialog).queryByTestId("inference-config-subtitle")).toBeNull();
   });
 });
