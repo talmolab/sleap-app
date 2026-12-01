@@ -41,6 +41,7 @@ import { LOOK_TOOLS } from "./lookTools";
 import { NAVIGATE_TOOLS } from "./navigateTools";
 import { describeChange, SUGGEST_TOOLS } from "./suggestTools";
 import { EDIT_TOOLS } from "./editTools";
+import { JOB_LOOK_TOOLS, JOB_TOOLS } from "./jobTools";
 import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
 import { LEVELS } from "./levels";
 
@@ -741,6 +742,7 @@ export const listProposalsTool: Tool = {
 export const TOOLS: Tool[] = [
   getSession,
   ...LOOK_TOOLS,
+  ...JOB_LOOK_TOOLS,
   listQcFlagsTool,
   renderFlagTool,
   proposeFixTool,
@@ -752,6 +754,7 @@ export const TOOLS: Tool[] = [
   listProposalsTool,
   ...NAVIGATE_TOOLS,
   ...EDIT_TOOLS,
+  ...JOB_TOOLS,
 ];
 
 /** The app's tool registry (window.sleap.automation and the MCP server use this). */

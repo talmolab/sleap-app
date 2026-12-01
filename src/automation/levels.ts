@@ -52,9 +52,9 @@ export const LEVELS: LevelInfo[] = [
   {
     id: "jobs",
     label: "Run jobs",
-    description: "Train, predict and export on this computer. SLEAP asks you before each job.",
+    description: "Train, predict and save on this computer. SLEAP asks you before each one.",
     defaultOn: false,
-    ready: false,
+    ready: true,
   },
 ];
 
