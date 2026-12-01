@@ -54,7 +54,9 @@ import {
 } from "@/lib/panelLayout";
 import { buildTutorialSteps, type TutorialStep } from "@/lib/tutorial/steps";
 import { isTauri } from "@/platform/index";
-import { STEP_SIZES, isValidStepSize } from "@/lib/shortcuts";
+import { STEP_SIZES, isValidStepSize, type ShortcutOverrides } from "@/lib/shortcuts";
+import { sanitizeOverrides } from "@/lib/shortcutEditing";
+import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 
 // Required before immer can draft Set/Map fields (hiddenInstances /
 // showNonVisibleOverride). Idempotent global; must run before store creation.
@@ -186,6 +188,20 @@ export interface AppState {
   showEdges: boolean;
   /** Draw bounding boxes (`LabeledFrame.bboxes`) on the canvas. */
   showBboxes: boolean;
+  /** Draw centroids (`LabeledFrame.centroids`, e.g. a Centroid Only run's) on the canvas. */
+  showCentroids: boolean;
+  /** The Inference panel's settings, remembered between sessions (see lib/inferenceSettings.ts). */
+  inferenceSettings: SavedInferenceSettings | null;
+  /**
+   * View ▸ Show Boxes Around Poses: draw the box around each pose (as sleap-nn
+   * derives a box detector's training boxes from poses). Drawn only, never
+   * saved. See `derivePoseBboxes`.
+   */
+  showPoseBboxes: boolean;
+  /** Padding (px, ≥ 0) of the boxes around poses; also the Boxes from Poses dialog's starting value. */
+  poseBboxPadding: number;
+  /** Also draw boxes around predicted instances (sleap-nn trains on user instances only). */
+  poseBboxIncludePredicted: boolean;
   showNonVisibleNodes: boolean;
   /**
    * Currently-visible portion of the video frame, in frame/scene pixel
@@ -279,6 +295,18 @@ export interface AppState {
   trailShade: string;
   /** Frames moved by Ctrl+Left/Right (PyQt pref "medium step size"). Persisted. */
   mediumStepSize: number;
+  /**
+   * The user's own keyboard shortcuts (Help ▸ Keyboard Shortcuts…), by action
+   * name; actions not listed keep their defaults (see lib/shortcuts.ts).
+   * PyQt keeps these in shortcuts.yaml. Persisted.
+   */
+  shortcutOverrides: ShortcutOverrides;
+  /**
+   * The Shortcuts dialog is waiting for a key: the menus drop their shortcuts
+   * meanwhile, so the macOS native menu doesn't take a ⌘ key (its accelerator)
+   * before the dialog sees it. Not persisted.
+   */
+  shortcutCaptureActive: boolean;
   /** Frames moved by Ctrl+Shift+Left/Right (PyQt pref "large step size"). Persisted. */
   largeStepSize: number;
   /** What the trail follows: `"centroid"` or a skeleton node name (PyQt `trail node`). Persisted. */
@@ -609,6 +637,8 @@ export interface AppState {
   bboxFromPosesOpen: boolean;
   /** While that dialog is open: the padding to preview on the canvas, else null. */
   bboxPosePreviewPadding: number | null;
+  /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
+  bboxPosePreviewIncludePredicted: boolean;
 
   // === Debug ===
   debugMode: boolean;
@@ -806,6 +836,9 @@ export interface AppState {
 /** View ▸ zoom modes that keep applying as you move around (see `setZoomMode`). */
 export type ZoomMode = "fit" | "followSelection" | "actualSize";
 
+/** The localStorage key the preferences are saved under. */
+export const PREFERENCES_STORAGE_KEY = "sleap-app-preferences";
+
 /** Keys persisted to localStorage for user preferences. */
 export const PERSISTED_KEYS: (keyof AppState)[] = [
   "palette",
@@ -816,6 +849,11 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showLabels",
   "showEdges",
   "showBboxes",
+  "showCentroids",
+  "inferenceSettings",
+  "showPoseBboxes",
+  "poseBboxPadding",
+  "poseBboxIncludePredicted",
   "showNonVisibleNodes",
   "showCrosshair",
   "colorPredicted",
@@ -827,6 +865,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "trailLength",
   "mediumStepSize",
   "largeStepSize",
+  "shortcutOverrides",
   "trailNode",
   "trailAlpha",
   "trailFade",
@@ -924,6 +963,11 @@ export const useAppStore = create<AppState>()(
       showLabels: true,
       showEdges: true,
       showBboxes: true,
+      showCentroids: true,
+      inferenceSettings: null,
+      showPoseBboxes: false,
+      poseBboxPadding: 0,
+      poseBboxIncludePredicted: false,
       showNonVisibleNodes: true,
       visibleSceneRect: null,
       showCrosshair: false,
@@ -956,6 +1000,8 @@ export const useAppStore = create<AppState>()(
       trailShade: "Normal",
       mediumStepSize: STEP_SIZES.medium,
       largeStepSize: STEP_SIZES.large,
+      shortcutOverrides: {},
+      shortcutCaptureActive: false,
       // PyQt prefs.py defaults.
       trailNode: "centroid",
       trailAlpha: 1,
@@ -1078,6 +1124,7 @@ export const useAppStore = create<AppState>()(
       selectedBboxIdx: null,
       bboxFromPosesOpen: false,
       bboxPosePreviewPadding: null,
+      bboxPosePreviewIncludePredicted: false,
 
       // Debug
       debugMode: false,
@@ -2085,7 +2132,7 @@ export const useAppStore = create<AppState>()(
         }),
     })),
     {
-      name: "sleap-app-preferences",
+      name: PREFERENCES_STORAGE_KEY,
       partialize: (state) =>
         Object.fromEntries(
           PERSISTED_KEYS.map((key) => [key, state[key]])
@@ -2114,6 +2161,8 @@ export const useAppStore = create<AppState>()(
           // nowhere (or NaN frames): fall back to the default.
           mediumStepSize: isValidStepSize(p.mediumStepSize) ? p.mediumStepSize : current.mediumStepSize,
           largeStepSize: isValidStepSize(p.largeStepSize) ? p.largeStepSize : current.largeStepSize,
+          // Only well-formed keys for actions this build has.
+          shortcutOverrides: sanitizeOverrides(p.shortcutOverrides),
           panelOrder: reconcilePanelOrder(p.panelOrder),
           hiddenPanels: reconcileHiddenPanels(p.hiddenPanels),
           // Seed the open-panel stack: a stored set wins; a legacy single

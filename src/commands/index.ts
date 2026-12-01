@@ -149,3 +149,6 @@ export {
   SHIFT_VIDEO_LABELS_COMMAND_NAME,
   shiftUndoLabel,
 } from "./editListCommands";
+
+// Video commands
+export { ToggleGrayscale } from "./videoCommands";
