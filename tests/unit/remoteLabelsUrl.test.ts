@@ -1,5 +1,9 @@
 import { describe, it, expect } from "../bun-test";
-import { canUseRemoteLabelsUrl, formatRemoteUrlLabel } from "@/lib/remoteLabelsUrl";
+import {
+  canUseRemoteLabelsUrl,
+  formatRemoteUrlLabel,
+  isAllowedRemoteLabelsHost,
+} from "@/lib/remoteLabelsUrl";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 
 const EMBEDDED: VideoVisibility[] = [
@@ -111,5 +115,46 @@ describe("canUseRemoteLabelsUrl", () => {
         visibility: EMBEDDED,
       }),
     ).toMatchObject({ eligible: false, reason: "private-auth" });
+  });
+
+  it("matches sleap-connect labels_fetch.py default allowlist so non-allowlisted HTTPS hosts fall back to upload", () => {
+    for (const allowedUrl of [
+      "https://slp.sh/zxQpuC/labels.pkg.slp",
+      "https://data.slp.sh/datasets/abc/labels.pkg.slp",
+      "https://staging.slp.sh/zxQpuC/labels.pkg.slp",
+      "https://staging-data.slp.sh/datasets/abc/labels.pkg.slp",
+      "https://6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/bucket/labels.pkg.slp",
+      "https://sub.6b8f5183b4fa98b88e67e59855daf185.r2.cloudflarestorage.com/bucket/labels.pkg.slp",
+    ]) {
+      expect(
+        canUseRemoteLabelsUrl({
+          activeRemoteUrl: allowedUrl,
+          hasChanges: false,
+          workerFeatures: ["labels_url"],
+          visibility: EMBEDDED,
+        }),
+      ).toMatchObject({ eligible: true, url: allowedUrl });
+    }
+
+    for (const blockedUrl of [
+      "https://raw.githubusercontent.com/talmolab/sleap/main/tests/data/labels.pkg.slp",
+      "https://example.org/files/labels.pkg.slp",
+      "https://r2.cloudflarestorage.com/bucket/labels.pkg.slp",
+      "https://evilr2.cloudflarestorage.com/bucket/labels.pkg.slp",
+      "https://evil.slp.sh/labels.pkg.slp",
+    ]) {
+      expect(
+        canUseRemoteLabelsUrl({
+          activeRemoteUrl: blockedUrl,
+          hasChanges: false,
+          workerFeatures: ["labels_url"],
+          visibility: EMBEDDED,
+        }),
+      ).toMatchObject({ eligible: false, reason: "host-not-allowed" });
+    }
+
+    expect(isAllowedRemoteLabelsHost("SLP.SH.")).toBe(true);
+    expect(isAllowedRemoteLabelsHost("raw.githubusercontent.com")).toBe(false);
+    expect(isAllowedRemoteLabelsHost("")).toBe(false);
   });
 });

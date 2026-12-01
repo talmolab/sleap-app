@@ -58,7 +58,7 @@ describe("switchToSleapConnect", () => {
     uninstallSucceeds = true;
   });
 
-  it("uninstalls sleap-rtc, then installs sleap-connect for the selected channel", async () => {
+  it("uninstalls sleap-rtc, then always installs sleap-connect>=0.1.0a0 regardless of local sleap-nn channel", async () => {
     const s = await store();
 
     await s.getState().switchToSleapConnect();
@@ -69,7 +69,7 @@ describe("switchToSleapConnect", () => {
     calls.length = 0;
     s.setState({ sleapNnChannel: "stable" });
     await s.getState().switchToSleapConnect();
-    expect(calls).toEqual(["uninstall sleap-rtc", "install sleap-connect"]);
+    expect(calls).toEqual(["uninstall sleap-rtc", "install sleap-connect>=0.1.0a0"]);
   });
 
   it("doesn't install if the uninstall failed", async () => {

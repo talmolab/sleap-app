@@ -21,6 +21,7 @@ import {
 import { detectPrefixDiff, translatePath } from "@/lib/pathMappings";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { legacyV2WriteOptions, setSourceAccess } from "@/lib/slpFormat";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
 // Warn/block thresholds for inline-embedded `labels_content` (labeled
 // frames' pixel data, sent when the worker can't see one or more original
@@ -91,6 +92,7 @@ export async function buildRemoteLabelsPayload(
     slpVersion?: SlpVersion;
   },
 ): Promise<LabelsPayload> {
+  assertRangeBackendsValid(labels);
   const copy = labels.copy();
   if (opts.allowViewOnlyCopy && copy.sourceFormat?.access === "view") {
     setSourceAccess(copy, opts.slpVersion === "v3" ? "keep" : "edit");

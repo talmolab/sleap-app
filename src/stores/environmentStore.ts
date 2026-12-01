@@ -1141,6 +1141,25 @@ export const useEnvironmentStore = create<EnvironmentState>()(
     }),
     {
       name: "sleap-app-environment",
+      // v1: v0.1.x persisted `sleapNnChannel: "stable"` by default (with
+      // `sleapNnChannelExplicitlySet` absent/false). On 0.2 pre-releases, reset
+      // non-explicit "stable" entries to the 0.2 default ("prerelease") once so
+      // upgraders are not stuck on legacy 0.3 defaults unless they choose it.
+      version: 1,
+      migrate: (persisted, version) => {
+        const p = (persisted ?? {}) as Partial<EnvironmentState>;
+        if (
+          version < 1 &&
+          p.sleapNnChannel === "stable" &&
+          !p.sleapNnChannelExplicitlySet
+        ) {
+          return {
+            ...p,
+            sleapNnChannel: DEFAULT_SLEAP_NN_CHANNEL,
+          } as EnvironmentState;
+        }
+        return p as EnvironmentState;
+      },
       partialize: (state) =>
         Object.fromEntries(
           PERSISTED_KEYS.map((key) => [key, state[key]])

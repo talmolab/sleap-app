@@ -49,6 +49,7 @@ import {
 import { applyHashState } from "./urlState";
 import { isReportedSlpError, toastLoadError, type Format3Policy } from "./slpAccess";
 import { isStreamingIncompleteError } from "./slpFormat";
+import { markDiskRangeBackedLabels } from "./rangeReadGuard";
 import {
   detectSleapShareUrl,
   fetchShareMembers,
@@ -580,6 +581,7 @@ export async function loadProjectFromPath(
           onProgress: reportParseProgress,
           failIfIncomplete: true,
         });
+        markDiskRangeBackedLabels(labels, path);
       } catch (streamErr) {
         if (!isStreamingIncompleteError(streamErr)) throw streamErr;
         store.setLoading(true, `Reading ${filename}...`);
@@ -628,6 +630,141 @@ export async function loadProjectFromPath(
   } finally {
     store.setLoading(false);
   }
+}
+
+export interface ReloadProjectViewState {
+  videoIdx: number;
+  frameIdx: number;
+  skeletonIdx: number;
+}
+
+export interface ReloadProjectFromPathOptions {
+  /** View state to restore cleanly after reloading from disk. */
+  preserveView?: ReloadProjectViewState;
+  /** Platform file reader (used when the rewritten file fits below the range threshold). */
+  readFile?: (path: string) => Promise<Uint8Array>;
+  /** Platform path existence probe for resolving any external videos. */
+  exists?: (path: string) => Promise<boolean>;
+}
+
+/**
+ * Quietly reload an already-saved desktop `.slp` / `.pkg.slp` from disk and
+ * activate it in `appStore`, preserving the user's current video, frame index,
+ * and skeleton without prompting to discard unsaved work or showing a "Loaded"
+ * toast.
+ *
+ * Called by `saveProjectAsSlp` immediately after a full atomic rewrite replaces
+ * a disk-range-backed `.pkg.slp` so every live video backend points at the new
+ * file's HDF5 offsets (and `CommandContext` clears stale undo snapshots).
+ * Throws on any read failure so the caller can retire stale range handles and
+ * block further reads/saves instead of silently keeping corrupted offsets.
+ */
+export async function reloadProjectFromPath(
+  path: string,
+  opts: ReloadProjectFromPathOptions = {},
+): Promise<Labels> {
+  const store = useAppStore.getState();
+  const filename = path.split(/[\\/]/).pop() ?? path;
+
+  if (opts.exists) {
+    installTauriFsResolver(opts.exists);
+    await installTauriImageReader();
+  }
+
+  const fileBytes = await fileSize(path);
+
+  const loadEager = async (): Promise<Labels> => {
+    const bytes = opts.readFile
+      ? await opts.readFile(path)
+      : await readRange(path, 0, fileBytes);
+    return loadSlp(bytes, {
+      openVideos: true,
+      h5: { filenameHint: path, h5wasmUrl: H5WASM_URL },
+      onProgress: reportParseProgress,
+      fileName: path,
+      format3: "keep",
+      refusal: "throw",
+    });
+  };
+
+  let labels: Labels;
+  if (fileBytes > RANGE_READER_THRESHOLD) {
+    const rangeSource = {
+      size: fileBytes,
+      readRange: (offset: number, length: number) =>
+        readRange(path, offset, length),
+    };
+    try {
+      labels = await readSlpStreaming(rangeSource, {
+        fileName: path,
+        openVideos: !LAZY_VIDEO_METADATA,
+        lazyVideoMetadata: LAZY_VIDEO_METADATA,
+        filenameHint: path,
+        h5wasmUrl: H5WASM_URL,
+        onProgress: reportParseProgress,
+        failIfIncomplete: true,
+        format3: "keep",
+        refusal: "throw",
+      });
+      markDiskRangeBackedLabels(labels, path);
+    } catch (streamErr) {
+      if (!isStreamingIncompleteError(streamErr)) throw streamErr;
+      labels = await loadEager();
+    }
+  } else {
+    labels = await loadEager();
+  }
+
+  if (opts.exists && opts.readFile) {
+    await resolveExternalVideos(labels, {
+      projectPath: path,
+      exists: opts.exists,
+      readFile: opts.readFile,
+      lazy: LAZY_VIDEO_BACKENDS,
+    });
+  } else {
+    await resolveExternalVideos(labels);
+  }
+
+  store.setLabels(labels, filename, path);
+
+  const preserve = opts.preserveView;
+  if (preserve) {
+    const targetVideo =
+      preserve.videoIdx >= 0 && preserve.videoIdx < labels.videos.length
+        ? labels.videos[preserve.videoIdx]
+        : (labels.videos[0] ?? null);
+    if (targetVideo) {
+      store.setVideo(targetVideo);
+      const backend = targetVideo.backend as unknown as {
+        ensureLoaded?: () => Promise<void>;
+      } | null;
+      if (backend?.ensureLoaded) {
+        try {
+          await backend.ensureLoaded();
+          store.markVideoUpdated();
+        } catch {
+          /* keep seeded shape */
+        }
+      }
+      store.setFrameIdx(preserve.frameIdx);
+    } else {
+      store.set("video", null);
+      store.setFrameIdx(0);
+    }
+    if (
+      preserve.skeletonIdx >= 0 &&
+      preserve.skeletonIdx < labels.skeletons.length
+    ) {
+      store.set("skeleton", labels.skeletons[preserve.skeletonIdx]);
+    }
+  } else {
+    await openFirstLabeledFrame(labels);
+  }
+
+  store.markVideoUpdated();
+  store.bumpBackendSwapNonce();
+  return labels;
 }
 
 // ---------------------------------------------------------------------------

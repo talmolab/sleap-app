@@ -64,6 +64,7 @@ import {
   writeClose,
 } from "./nativeWrite";
 import { fileSize, readRange } from "./nativeRange";
+import { assertRangeBackendsValid } from "./rangeReadGuard";
 
 // Same derivation as loadProject.ts / saveEmbeddedPkgStreaming.ts: h5wasm must be
 // served same-origin so the streaming Worker can load it under cross-origin
@@ -564,6 +565,7 @@ export async function saveLabelsInPlace(
     err.name = "SlpViewOnlyError";
     throw err;
   }
+  assertRangeBackendsValid(labels);
   // Labels opened explicitly for 2.x conversion (`access === "edit"`) cannot
   // patch a format 3.0 file in place; route to full re-save in the 2.x layout.
   // Labels opened natively (`access === "keep"`) proceed into the format 3.0

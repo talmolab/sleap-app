@@ -77,6 +77,10 @@ import { toast } from "@/lib/notify";
 import { prepareVideosForFrameReads } from "@/lib/resolveVideos";
 import { saveEmbeddedPkgStreaming } from "@/lib/saveEmbeddedPkgStreaming";
 import {
+  assertRangeBackendsValid,
+  hasDiskRangeBackedVideos,
+} from "@/lib/rangeReadGuard";
+import {
   exportNewPkgOpfs,
   isOpfsSaveSupported,
   pickSlpSaveDestination,
@@ -435,6 +439,7 @@ export async function writeLabelsPackageToPath(
   onProgress: (current: number, total: number, message?: string) => boolean,
   image?: PackageImageOptions
 ): Promise<boolean> {
+  assertRangeBackendsValid(labels);
   const mode = embedModeForLevel(level);
   const exportLabels = labelsForLevel(labels, level);
   const embedVideos = videosToEmbed(exportLabels, level);
@@ -466,6 +471,7 @@ export async function labelsPackageBytes(
   onProgress: (current: number, total: number, message?: string) => boolean,
   image?: PackageImageOptions
 ): Promise<Uint8Array> {
+  assertRangeBackendsValid(labels);
   const exportLabels = labelsForLevel(labels, level);
   await prepareVideosForFrameReads(videosToEmbed(exportLabels, level));
   return saveSlpToBytes(
@@ -495,6 +501,7 @@ async function exportLabelsPackageNow(
   const labelsWithLayout = labels as unknown as { _slpLayout?: unknown };
   const prevLayout = labelsWithLayout._slpLayout;
   try {
+    assertRangeBackendsValid(labels);
     // Restrict the package to the frames this level means (predicted-only frames
     // are dropped for user/training) BEFORE serializing — `embed` alone would
     // still write every frame's metadata. See the module doc (FRAME SELECTION).
@@ -572,6 +579,20 @@ async function exportLabelsPackageNow(
     // In memory: read + encode each frame here (seconds per frame for an mp4
     // with sparse keyframes) under the progress overlay, then pick where to
     // save.
+    const platform = await getPlatform();
+    let tauriExportPath: string | null = null;
+    if (platform.isTauri && hasDiskRangeBackedVideos(labels)) {
+      tauriExportPath = await platform.showSaveDialog({
+        filters: [{ name: filter.name, extensions: [filter.ext] }],
+        defaultName: suggestedName,
+      });
+      if (!tauriExportPath) return null;
+      if (hasDiskRangeBackedVideos(labels, tauriExportPath)) {
+        throw new Error(
+          "Choose a different filename so the currently open project file is not overwritten."
+        );
+      }
+    }
     const bytes = await withEmbedProgress(true, async (onProgress) => {
       await prepareVideosForFrameReads(embedVideos);
       const writeOpts: SlpWriteOptions = withImageFormat({ embed: mode, onProgress }, image);
@@ -579,7 +600,13 @@ async function exportLabelsPackageNow(
       if (unlabeledAs) writeOpts.unlabeledAs = unlabeledAs;
       return saveSlpToBytes(exportLabels, writeOpts);
     });
-    const saved = await saveBytesFile(bytes, suggestedName, filter);
+    let saved: string | null;
+    if (tauriExportPath) {
+      await platform.writeFile(tauriExportPath, bytes);
+      saved = tauriExportPath;
+    } else {
+      saved = await saveBytesFile(bytes, suggestedName, filter);
+    }
     if (!saved) return null; // user cancelled the dialog/picker
 
     toastExported("Labels package exported", saved, false);

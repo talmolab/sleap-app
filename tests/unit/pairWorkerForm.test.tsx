@@ -33,7 +33,7 @@ function paste(text: string) {
 }
 
 describe("PairWorkerForm", () => {
-  it("shows the primary Add a worker command with channel selector and --pair sleap2 invite", async () => {
+  it("shows the primary Add a worker command always pinned to >=0.1.0a0 (no Stable 0.3 toggle) with --pair sleap2 invite", async () => {
     render(<PairWorkerForm showCancel={false} />);
     expect(screen.getByText(/Add a worker/i)).toBeInTheDocument();
     expect(screen.getByText(/Run in your data folder/i)).toBeInTheDocument();
@@ -41,8 +41,7 @@ describe("PairWorkerForm", () => {
       expect(screen.getByTestId("worker-uvx-command").textContent).toMatch(/--pair sleap2[a-z2-7]+/),
     );
     expect(screen.getByTestId("worker-uvx-command").textContent).toContain("sleap-connect[nn]>=0.1.0a0");
-    fireEvent.click(screen.getByRole("button", { name: "Stable (0.3)" }));
-    expect(screen.getByTestId("worker-uvx-command").textContent).toContain('"sleap-connect[nn]"');
+    expect(screen.queryByRole("button", { name: "Stable (0.3)" })).not.toBeInTheDocument();
   });
 
   it("pairs a code with a network address without asking for anything", async () => {

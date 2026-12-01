@@ -104,7 +104,7 @@ export function workerTooOldMessage(opts: {
       : `an older sleap-connect (protocol v${opts.workerProto})`;
   return (
     `This worker runs ${which} that this version of SLEAP can't connect to (it needs protocol v${opts.appProto}). ` +
-    "Stop the worker, then start it again with the Pre-release (0.4) command from the Connect panel: " +
+    "Stop the worker, then start it again with the worker command from the Connect panel: " +
     currentWorkerCommand(opts.mode)
   );
 }

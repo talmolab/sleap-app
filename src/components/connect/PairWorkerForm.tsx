@@ -28,18 +28,14 @@ import {
   type PairingPlan,
 } from "@/lib/protocolV1/pairingPlan";
 import { irohTransportAvailable, parseTicketIroh } from "@/lib/protocolV1/transport";
-import { DEFAULT_SLEAP_NN_CHANNEL } from "@/lib/sleapNnVersion";
 import {
   buildSshTunnelCommand,
   buildWorkerUvxCommand,
-  type WorkerChannel,
 } from "@/lib/workerCommand";
 import { useConnectStore } from "@/stores/connectStore";
-import { useEnvironmentStore } from "@/stores/environmentStore";
 
 /** Default one-liner (without `--pair`) to start a local-only sleap-connect worker via uvx. */
 export const WORKER_UVX_COMMAND = buildWorkerUvxCommand({
-  channel: DEFAULT_SLEAP_NN_CHANNEL,
   mode: "local",
 });
 
@@ -87,7 +83,6 @@ export function WorkerQuickStart({
   onPaired,
 }: WorkerQuickStartProps) {
   const docsUrl = useDocsUrl();
-  const envChannel = useEnvironmentStore((s) => s.sleapNnChannel);
 
   const inviteSession = useConnectStore((s) => s.inviteSession);
   const inviteLoading = useConnectStore((s) => s.inviteLoading);
@@ -103,7 +98,6 @@ export function WorkerQuickStart({
 
   const irohAvailable = irohTransportAvailable();
 
-  const [channel, setChannel] = useState<WorkerChannel>(envChannel ?? DEFAULT_SLEAP_NN_CHANNEL);
   const [desktopMode, setDesktopMode] = useState<DesktopSetupMode>("remote");
   const [webMode, setWebMode] = useState<WebSetupMode>("this-computer");
   const [copied, setCopied] = useState(false);
@@ -166,7 +160,6 @@ export function WorkerQuickStart({
   const sshCommand = buildSshTunnelCommand();
 
   const command = buildWorkerUvxCommand({
-    channel,
     mode: effectiveCommandMode,
     pairInvite: enableInvite && !inviteExpired ? (inviteSession?.inviteCode ?? null) : null,
   });
@@ -375,31 +368,6 @@ export function WorkerQuickStart({
         </div>
       )}
 
-      {/* Channel selector: Pre-release (0.4 / SLP 3.0) vs Stable (0.3) */}
-      <div className="flex items-center gap-1" role="group" aria-label="Worker version channel">
-        {(
-          [
-            { key: "prerelease", label: "Pre-release (0.4)" },
-            { key: "stable", label: "Stable (0.3)" },
-          ] as const
-        ).map((opt) => (
-          <button
-            key={opt.key}
-            type="button"
-            aria-pressed={channel === opt.key}
-            onClick={() => setChannel(opt.key)}
-            className={cn(
-              "px-2 py-0.5 rounded-full text-[10px] border transition-colors",
-              channel === opt.key
-                ? "bg-primary/15 border-primary text-foreground font-medium"
-                : "border-border text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-
       {remoteListenerFailed ? (
         <div
           role="alert"
@@ -463,7 +431,8 @@ export function WorkerQuickStart({
       {remoteListenerFailed ? null : effectiveCommandMode === "remote" ? (
         <p className="text-[10px] text-muted-foreground/85 leading-snug">
           Runs in foreground (<code className="font-mono">Ctrl-C</code> to stop), end-to-end
-          encrypted (direct P2P or via <code className="font-mono">relay.sleap.ai</code>). Add{" "}
+          encrypted (direct P2P or via <code className="font-mono">us.relay.sleap.ai</code> /{" "}
+          <code className="font-mono">eu.relay.sleap.ai</code>). Add{" "}
           <code className="font-mono">--background</code> for unattended SSH sessions.
         </p>
       ) : showSshCommand ? (
@@ -785,7 +754,7 @@ export function PairWorkerForm({
               <div className="space-y-1">
                 <label className="text-[10px] text-muted-foreground" htmlFor="pair-worker-address">
                   {irohAvailable
-                    ? "Worker address (e.g. localhost or Tailscale IP)"
+                    ? "Worker address (this computer or SSH tunnel — use remote pairing for other machines)"
                     : "Worker address (this computer or SSH tunnel)"}
                 </label>
                 <input
@@ -793,7 +762,7 @@ export function PairWorkerForm({
                   type="text"
                   value={addrText}
                   onChange={(e) => setAddrText(e.target.value)}
-                  placeholder={irohAvailable ? "ws://192.168.1.42:9631" : "ws://127.0.0.1:9631"}
+                  placeholder="ws://127.0.0.1:9631"
                   className="w-full h-7 px-2 text-xs bg-zinc-900 border border-border rounded-md font-mono"
                 />
               </div>

@@ -8,15 +8,29 @@ import type { SleapNnChannel } from "@/lib/sleapNnVersion";
 export type WorkerChannel = SleapNnChannel;
 export type WorkerExposureMode = "local" | "remote";
 
-/** Pre-release `sleap-connect[nn]` spec (bundles sleap-nn 0.4.0a0 + backbones + sleap-io 0.10.0a0). */
+/**
+ * Pre-release `sleap-connect[nn]` spec required by SLEAP 0.2 (protocol v2:
+ * `--remote`, `--pair sleap2...`, `--managed`). Its `[nn]` extra bundles
+ * `sleap-nn[torch,backbones]>=0.4.0a0,<0.5.0` and `sleap-io>=0.10.0a0,<0.11.0`.
+ *
+ * Unpinned `sleap-connect` / `sleap-connect[nn]` resolves to `0.0.8` (protocol v1)
+ * on PyPI and always fails with protocol-v2 flags, so every worker command and
+ * tool install on `0.2` must pin `>=0.1.0a0`.
+ */
 export const SLEAP_CONNECT_PRERELEASE_SPEC = "sleap-connect[nn]>=0.1.0a0";
 
-/** Stable `sleap-connect[nn]` spec (sleap-nn 0.3.x). */
-export const SLEAP_CONNECT_STABLE_SPEC = "sleap-connect[nn]";
-
 /** Bare `sleap-connect` spec (no `[nn]` extra, for desktop `uv tool install`). */
-export function sleapConnectToolSpec(channel: SleapNnChannel): string {
-  return channel === "prerelease" ? "sleap-connect>=0.1.0a0" : "sleap-connect";
+export const SLEAP_CONNECT_TOOL_SPEC = "sleap-connect>=0.1.0a0";
+
+/**
+ * Bare `sleap-connect` spec (no `[nn]` extra, for desktop `uv tool install`).
+ *
+ * Always pins `>=0.1.0a0` on SLEAP 0.2 regardless of local `sleap-nn` channel,
+ * because protocol v2 (`--remote`, `--pair sleap2...`, `--managed`) requires
+ * `sleap-connect >= 0.1.0a0` (PyPI stable `0.0.8` is protocol v1).
+ */
+export function sleapConnectToolSpec(_channel?: SleapNnChannel): string {
+  return SLEAP_CONNECT_TOOL_SPEC;
 }
 
 /**
@@ -26,18 +40,17 @@ export function sleapConnectToolSpec(channel: SleapNnChannel): string {
  * - `mode: "local"` (default, ALWAYS used on web `app.sleap.ai`): emits explicit
  *   `--local-only` (loopback `127.0.0.1` only, iroh off).
  * - `mode: "remote"` (desktop only): emits explicit `--remote` (E2EE iroh
- *   direct + `relay.sleap.ai`).
+ *   direct + `us.relay.sleap.ai` / `eu.relay.sleap.ai`).
  * - When `pairInvite` (`sleap2...`) is provided, embeds `--pair <invite>`.
+ * - Always pins `SLEAP_CONNECT_PRERELEASE_SPEC` (`>=0.1.0a0`) so `uvx` never
+ *   falls back to protocol-v1 `sleap-connect 0.0.8`.
  */
 export function buildWorkerUvxCommand(opts: {
-  channel: WorkerChannel;
+  channel?: WorkerChannel;
   mode?: WorkerExposureMode;
   pairInvite?: string | null;
-}): string {
-  const pkg =
-    opts.channel === "prerelease"
-      ? SLEAP_CONNECT_PRERELEASE_SPEC
-      : SLEAP_CONNECT_STABLE_SPEC;
+} = {}): string {
+  const pkg = SLEAP_CONNECT_PRERELEASE_SPEC;
   const modeFlag = opts.mode === "remote" ? " --remote" : " --local-only";
   const pairFlag = opts.pairInvite ? ` --pair ${opts.pairInvite}` : "";
   return `uvx --python 3.11 --from "${pkg}" --torch-backend auto sleap-connect serve${modeFlag}${pairFlag}`;

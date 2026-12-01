@@ -102,7 +102,7 @@ export function workerExposureBadge(
       };
     }
     if (pathInfo?.path === "relayed") {
-      const host = info?.lifecycle?.relayHost ?? pathInfo.relayUrl ?? "relay.sleap.ai";
+      const host = info?.lifecycle?.relayHost ?? pathInfo.relayUrl ?? "us.relay.sleap.ai";
       return {
         label: "Remote (relayed)",
         tone: "relayed",

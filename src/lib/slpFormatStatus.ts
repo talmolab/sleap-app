@@ -20,6 +20,20 @@ import { toast } from "@/lib/notify";
 /** How unlabeled points are handled when explicitly writing the SLP 2.x layout. */
 export type UnlabeledAs = NonNullable<SlpWriteOptions["unlabeledAs"]>;
 
+/**
+ * Live format 3.0 feature summary extending sleap-io.js's `Format3Summary`
+ * with occluded-point accounting (hidden points with finite coordinates and
+ * `labeled !== false`, matching sleap-io.js's `countOccludedInstance` rule).
+ */
+export interface ProjectFormatSummary extends Format3Summary {
+  /** Occluded points (user + predicted) that require format 3.0 to round-trip. */
+  occludedPoints?: number;
+  /** Of {@link occludedPoints}, those in user instances. */
+  occludedUserPoints?: number;
+  /** Of {@link occludedPoints}, those in predicted instances. */
+  occludedPredictedPoints?: number;
+}
+
 export interface ProjectFormatStatus {
   /** True when the project was opened from an SLP format 3.0 file. */
   sourceIsFormat3: boolean;
@@ -40,7 +54,22 @@ export interface ProjectFormatStatus {
   /** Compact label for the StatusBar format pill. */
   pillLabel: string;
   /** Live feature summary compatible with `describeFormat3Drops`. */
-  summary: Format3Summary;
+  summary: ProjectFormatSummary;
+}
+
+/**
+ * True when `p` is an occluded point estimate: `visible === false`, not marked
+ * unlabeled (`labeled !== false`), and finite `(x, y)` coordinates — matching
+ * sleap-io.js's `countOccludedInstance` rule.
+ */
+export function isOccludedPoint(p: {
+  xy?: unknown;
+  visible?: unknown;
+  labeled?: unknown;
+} | null | undefined): boolean {
+  if (!p || p.visible !== false || p.labeled === false) return false;
+  if (!Array.isArray(p.xy) || p.xy.length < 2) return false;
+  return Number.isFinite(p.xy[0]) && Number.isFinite(p.xy[1]);
 }
 
 function isPredictedInstance(inst: Instance): boolean {
@@ -117,9 +146,18 @@ export function inspectProjectFormat(
 
   let unlabeledUserPoints = 0;
   let unlabeledPredictedPoints = 0;
+  let rawOccludedUserPoints = 0;
+  let rawOccludedPredictedPoints = 0;
   const frameMetaKeys = new Set<string>();
   const instanceMetaKeys = new Set<string>();
   const bboxMetaKeys = new Set<string>();
+
+  // Legacy 2.x files loaded with `cleanLegacyPoints: false` carry stale hidden
+  // coordinates (`_rawLegacyPoints === true`) that sleap-io.js exempts from
+  // counting as occluded estimates.
+  const countOccluded = !(
+    labels as unknown as { _rawLegacyPoints?: boolean }
+  )._rawLegacyPoints;
 
   const frames = Array.isArray(labels.labeledFrames) ? labels.labeledFrames : [];
   for (const lf of frames) {
@@ -136,6 +174,9 @@ export function inspectProjectFormat(
         if (isUnlabeledPoint(p)) {
           if (predicted) unlabeledPredictedPoints += 1;
           else unlabeledUserPoints += 1;
+        } else if (countOccluded && isOccludedPoint(p)) {
+          if (predicted) rawOccludedPredictedPoints += 1;
+          else rawOccludedUserPoints += 1;
         }
       }
       const iMeta = metadataOf(inst as { metadata?: RecordMetadata | null });
@@ -156,6 +197,7 @@ export function inspectProjectFormat(
   }
 
   const unlabeledPoints = unlabeledUserPoints + unlabeledPredictedPoints;
+  const rawOccludedPoints = rawOccludedUserPoints + rawOccludedPredictedPoints;
   const instancesKeys = [...instanceMetaKeys].sort();
   const framesKeys = [...frameMetaKeys].sort();
   const bboxesKeys = [...bboxMetaKeys].sort();
@@ -165,7 +207,7 @@ export function inspectProjectFormat(
   const sourceIsFormat3 = (labels.sourceFormat?.formatId ?? 0) >= 3;
   const rememberedLayout = readRememberedLayout(labels);
   const viewOnly = isViewOnlyLabels(labels);
-  const hasFormat3Content =
+  const hasNonOccludedFormat3Content =
     unlabeledPoints > 0 ||
     instancesKeys.length > 0 ||
     framesKeys.length > 0 ||
@@ -176,8 +218,17 @@ export function inspectProjectFormat(
     labels,
     sourceIsFormat3,
     rememberedLayout,
-    hasFormat3Content,
+    hasNonOccludedFormat3Content || rawOccludedPoints > 0,
   );
+  // Align occluded-point format-3 accounting with `resolveSlpVersion` so the
+  // UI stays self-consistent across both sleap-io.js 0.6.0-alpha.1 (where 2.x
+  // saves ignore occluded points) and 0.6.0-alpha.2+ (where occluded points
+  // promote auto saves to format 3.0).
+  const occludedUserPoints = willWriteFormat3 ? rawOccludedUserPoints : 0;
+  const occludedPredictedPoints = willWriteFormat3 ? rawOccludedPredictedPoints : 0;
+  const occludedPoints = occludedUserPoints + occludedPredictedPoints;
+  const hasFormat3Content = hasNonOccludedFormat3Content || occludedPoints > 0;
+
   const pendingUpgradeFromV2 =
     !viewOnly && !sourceIsFormat3 && rememberedLayout !== "v3" && willWriteFormat3;
 
@@ -189,11 +240,14 @@ export function inspectProjectFormat(
         ? "SLP 3.0"
         : "SLP 2.x";
 
-  const summary: Format3Summary = {
+  const summary: ProjectFormatSummary = {
     formatId: 3,
     unlabeledPoints,
     unlabeledUserPoints,
     unlabeledPredictedPoints,
+    occludedPoints,
+    occludedUserPoints,
+    occludedPredictedPoints,
     metadataKeys: {
       instances: instancesKeys,
       frames: framesKeys,
@@ -220,7 +274,7 @@ export function inspectProjectFormat(
  * Human-readable list of active format 3.0 features present in `summary`.
  * Used in the StatusBar popover and the 2.x -> 3.0 upgrade confirmation dialog.
  */
-export function describeFormat3Features(summary: Format3Summary): string[] {
+export function describeFormat3Features(summary: ProjectFormatSummary): string[] {
   const items: string[] = [];
   if (summary.unlabeledPoints > 0) {
     const parts: string[] = [];
@@ -232,6 +286,20 @@ export function describeFormat3Features(summary: Format3Summary): string[] {
     }
     items.push(
       `${plural(summary.unlabeledPoints, "unlabeled node", "unlabeled nodes")}` +
+        (parts.length > 0 ? ` (${parts.join(", ")})` : ""),
+    );
+  }
+  const occludedPoints = summary.occludedPoints ?? 0;
+  if (occludedPoints > 0) {
+    const parts: string[] = [];
+    if ((summary.occludedUserPoints ?? 0) > 0) {
+      parts.push(`${summary.occludedUserPoints} in user instances`);
+    }
+    if ((summary.occludedPredictedPoints ?? 0) > 0) {
+      parts.push(`${summary.occludedPredictedPoints} in predictions`);
+    }
+    items.push(
+      `${plural(occludedPoints, "occluded node", "occluded nodes")}` +
         (parts.length > 0 ? ` (${parts.join(", ")})` : ""),
     );
   }
@@ -274,7 +342,7 @@ export function maybeNotifyFormat3Upgrade(
   notifiedUpgradeToast.add(labels);
   toast.info("Project will save as SLP 3.0", {
     description:
-      "Unlabeled nodes or metadata require SLP 3.0 (SLEAP 0.2+ / sleap-io >= 0.10). " +
+      "Unlabeled or occluded nodes, or metadata, require SLP 3.0 (SLEAP 0.2+ / sleap-io >= 0.10). " +
       "Use File ▸ Export ▸ SLP Copy… to save an SLP 2.x copy.",
   });
   return true;

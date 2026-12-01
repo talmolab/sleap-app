@@ -88,7 +88,7 @@ export function WorkerDataAccess({ workerId, refreshToken = 0 }: WorkerDataAcces
         <p className="text-[10px] text-muted-foreground">
           To share another folder on this worker, run{" "}
           <code className="bg-black/30 px-1 py-0.5 rounded font-mono">
-            uvx sleap-connect add-folder /path/to/folder
+            uvx --from &quot;sleap-connect&gt;=0.1.0a0&quot; sleap-connect add-folder /path/to/folder
           </code>{" "}
           on the worker.
         </p>

@@ -65,6 +65,7 @@ import {
 import { fileSize, readRange } from "./nativeRange";
 import { legacyV2WriteOptions } from "@/lib/slpFormat";
 import { withImageFormat, type PackageImageOptions } from "@/lib/packageImageFormat";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
 // Same derivation as loadProject.ts / writeBridgeSpike.ts: h5wasm must be served
 // same-origin so the streaming Worker can load it under cross-origin isolation
@@ -337,6 +338,7 @@ async function saveEmbeddedPkgStreamingNow(
   sourcePath: string | null,
   options?: SaveEmbeddedPkgStreamingOptions
 ): Promise<void> {
+  assertRangeBackendsValid(labels);
   if (
     typeof SharedArrayBuffer === "undefined" ||
     !(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated
