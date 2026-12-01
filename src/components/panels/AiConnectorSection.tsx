@@ -13,6 +13,7 @@ import { useProposalStore } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
 import { openAiSuggestions, undecidedCount } from "@/lib/proposalReview";
 import { enabledLevels, LEVELS } from "@/automation/levels";
+import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
 
 /** How often the panel re-reads the endpoint's state while shown. */
 const REFRESH_MS = 5000;
@@ -106,6 +107,7 @@ export function AiConnectorSection() {
 
       <LevelSwitches />
       <ReviewSuggestionsButton />
+      <ReviewChangesButton />
       <AiAppList />
     </section>
   );
@@ -159,6 +161,25 @@ function LevelSwitches() {
         After changing these, start a new chat in your AI app so it sees the change.
       </p>
     </div>
+  );
+}
+
+/** Opens "AI suggested changes" (new instances, track fixes, …), while there are any. */
+function ReviewChangesButton() {
+  const changes = useAiChangeStore((s) => s.changes);
+  useAppStore((s) => s.editSeq);
+  if (changes.length === 0) return null;
+  const n = changes.filter((c) => changeState(c) === "pending").length;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="mt-2 h-6 text-[11px]"
+      onClick={() => useAiChangeStore.getState().setOpen(true)}
+      data-testid="ai-review-changes"
+    >
+      Review AI changes{n > 0 ? ` (${n} to decide)` : ""}
+    </Button>
   );
 }
 

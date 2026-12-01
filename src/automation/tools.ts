@@ -39,6 +39,9 @@ import { textResult, ToolRegistry, type Tool } from "./registry";
 import { bytesToBase64 } from "./bytes";
 import { LOOK_TOOLS } from "./lookTools";
 import { NAVIGATE_TOOLS } from "./navigateTools";
+import { describeChange, SUGGEST_TOOLS } from "./suggestTools";
+import { EDIT_TOOLS } from "./editTools";
+import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
 import { LEVELS } from "./levels";
 
 const FLAG_ID = { type: "string", description: 'A flag id from list_qc_flags, e.g. "v0:f120:i1:anomaly".' };
@@ -708,7 +711,7 @@ export const listProposalsTool: Tool = {
   name: "list_proposals",
   level: "look",
   description:
-    "The AI proposals in this session (yours and other AI apps') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags) or correct (predictions). Fix and correction positions are in frame coordinates, by node name.",
+    "The AI proposals in this session (yours and other AI apps') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags), correct (predictions), or instance / track_fix / delete / frames_to_label (the other propose_ tools; 'will' lists what accepting does). Fix and correction positions are in frame coordinates, by node name.",
   inputSchema: {
     type: "object",
     properties: {
@@ -723,10 +726,14 @@ export const listProposalsTool: Tool = {
   annotations: { title: "List proposals", readOnlyHint: true, openWorldHint: false },
   async handler(args) {
     const status = args.status as string | undefined;
-    const proposals = useProposalStore
+    const proposals: object[] = useProposalStore
       .getState()
       .proposals.filter((p) => !status || proposalState(p) === status)
       .map(describeProposal);
+    for (const c of useAiChangeStore.getState().changes) {
+      const st = changeState(c);
+      if (!status || st === status) proposals.push(describeChange(c, st));
+    }
     return textResult({ proposals });
   },
 };
@@ -741,8 +748,10 @@ export const TOOLS: Tool[] = [
   listPredictionsTool,
   renderPredictionTool,
   proposeCorrectionTool,
+  ...SUGGEST_TOOLS,
   listProposalsTool,
   ...NAVIGATE_TOOLS,
+  ...EDIT_TOOLS,
 ];
 
 /** The app's tool registry (window.sleap.automation and the MCP server use this). */

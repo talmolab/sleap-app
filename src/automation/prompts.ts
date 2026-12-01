@@ -61,6 +61,19 @@ export const PROMPTS: PromptDef[] = [
 3. For each: render_prediction, check the low-scored and disputed nodes against the picture, then propose_correction with only the nodes to change (nodes {} if it is right as it is). Don't propose for something that isn't an animal; tell me instead.
 4. Finish with a short table: prediction, what you changed, why. Remind me the corrections are waiting in SLEAP (Review AI corrections).`,
   },
+  {
+    name: "label-suggested-frames",
+    title: "Label suggested frames",
+    description: "Go through frames on the suggestions list and propose poses for the animals on them, for the user to accept in SLEAP.",
+    level: "suggest",
+    arguments: [{ name: "batch", description: "How many frames to go through (default 5)." }],
+    text: (a) =>
+      `Help me label up to ${count(a.batch, 5)} suggested frames in SLEAP.
+1. Call get_skeleton to learn the node names, then list_frames with filter "suggested". Prefer frames with no user labels yet.
+2. For each frame: get_frame (existing labels and predictions), then render_frame to see it. If a prediction is close, propose_correction is better than starting over (find it with list_predictions_to_review). Otherwise propose_instance for each unlabeled animal, with node positions in frame pixels (frame = origin + picture / scale from render_frame), leaving out nodes you can't see.
+3. Don't guess: if an animal is too blurry or occluded, skip it and say so.
+4. Finish with a short table: frame, what you proposed. Remind me the proposals are waiting in SLEAP (AI suggested changes).`,
+  },
 ];
 
 export function findPrompt(name: string): PromptDef | undefined {

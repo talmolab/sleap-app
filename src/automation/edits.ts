@@ -1,0 +1,346 @@
+/**
+ * Label edits an AI app makes, as data: the Edit tools apply them at once,
+ * and the Suggest tools store them as a "change" proposal the user accepts.
+ * Either way a list of edits is checked as a whole first (every instance id
+ * must still point at the pose the AI app saw), then applied as ONE undo step
+ * labeled "<AI app>: <reason>".
+ *
+ * Positions are frame pixels, by node name; null = mark the node not visible.
+ */
+import { Instance, LabeledFrame, PredictedInstance, SuggestionFrame, Track } from "@talmolab/sleap-io.js";
+import type { Labels, Video } from "@/types";
+import { UpdateTopic } from "@/types";
+import type { Command } from "@/commands/types";
+import type { CommandContext } from "@/commands/CommandContext";
+import { repairBboxLinks } from "@/lib/bboxLinks";
+import { frameHasContent } from "@/lib/frameLabeling";
+import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
+import { undoLabel } from "@/stores/proposalStore";
+import { useAppStore } from "@/stores/appStore";
+import { AutomationError } from "./errors";
+import { findInstance, type InstanceTarget } from "./instances";
+import { requireLabels } from "./qcFlags";
+
+export type NodePositions = Record<string, [number, number] | null>;
+
+export type EditOp =
+  | { op: "set_nodes"; instance: string; nodes: NodePositions }
+  | { op: "add_instance"; video: number; frame: number; nodes: NodePositions; track?: string | null }
+  | { op: "delete_instances"; instances: string[] }
+  | { op: "set_track"; instance: string; track: string | null }
+  | { op: "swap_tracks"; a: string; b: string }
+  | { op: "accept_predictions"; instances: string[] }
+  | { op: "mark_negative"; video: number; frame: number; negative: boolean }
+  | { op: "add_suggestions"; video: number; frames: number[] };
+
+/** Most edits one call (or one proposal) may carry. */
+export const MAX_EDITS = 200;
+
+/** JSON Schema pieces the edit and propose tools share. */
+export const NODES_SCHEMA = {
+  type: "object",
+  description:
+    'Node name → [x, y] in FRAME PIXELS (as get_frame reports them), or null to mark the node not visible. Only nodes listed change. Example: {"nose": [212.5, 98], "tail": null}.',
+  additionalProperties: { type: ["array", "null"], items: { type: "number" }, minItems: 2, maxItems: 2 },
+} as const;
+export const INSTANCE_ID = { type: "string", description: "Instance id from get_frame." } as const;
+
+interface Where {
+  videoIdx: number;
+  frameIdx: number;
+}
+
+/** What an edit list will do, checked against the project now. */
+export interface EditPlan {
+  /** One line per edit, for the user and the AI app. */
+  summary: string[];
+  /** Frames it touches, in order. */
+  frames: Where[];
+  /** Run it (inside the undo step). */
+  apply(labels: Labels): void;
+}
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+function videoAt(labels: Labels, videoIdx: number, frameIdx: number): Video {
+  const video = labels.videos[videoIdx];
+  if (!video) throw new AutomationError("BAD_INPUT", `No video ${videoIdx}; the project has ${labels.videos.length}.`);
+  const n = video.shape?.[0];
+  if (!Number.isInteger(frameIdx) || frameIdx < 0 || (typeof n === "number" && n > 0 && frameIdx >= n)) {
+    throw new AutomationError("BAD_INPUT", `Video ${videoIdx} has frames 0–${(n ?? 1) - 1}; there is no frame ${frameIdx}.`);
+  }
+  return video;
+}
+
+/** Node name → index, checking names and positions. */
+function nodeIndices(names: string[], nodes: NodePositions, what: string): Array<[number, [number, number] | null]> {
+  const out: Array<[number, [number, number] | null]> = [];
+  for (const [name, v] of Object.entries(nodes)) {
+    const i = names.indexOf(name);
+    if (i < 0) throw new AutomationError("BAD_INPUT", `${what}: no node "${name}". Nodes: ${names.join(", ")}.`);
+    if (v !== null && !(Array.isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]))) {
+      throw new AutomationError("BAD_INPUT", `${what}: "${name}" should be [x, y] or null.`);
+    }
+    out.push([i, v]);
+  }
+  return out;
+}
+
+function writeNodes(inst: Instance, edits: Array<[number, [number, number] | null]>): void {
+  for (const [i, v] of edits) {
+    const p = inst.points[i];
+    if (!p) continue;
+    if (v === null) {
+      p.visible = false;
+      continue;
+    }
+    p.xy = [v[0], v[1]];
+    p.visible = true;
+    p.complete = true;
+  }
+}
+
+const userTarget = (t: InstanceTarget, what: string) => {
+  if (t.predicted) {
+    throw new AutomationError(
+      "BAD_INPUT",
+      `${what}: ${t.id} is a prediction. Turn it into a label with accept_predictions first (or propose_correction).`,
+    );
+  }
+  return t;
+};
+
+/** The frame for (video, frame), made if there is none (inside the undo step). */
+function frameFor(labels: Labels, video: Video, frameIdx: number): LabeledFrame {
+  const lf = labels.find({ video, frameIdx })[0];
+  if (lf) return lf;
+  const made = new LabeledFrame({ video, frameIdx });
+  labels.append(made);
+  return made;
+}
+
+function trackNamed(labels: Labels, name: string): Track {
+  const t = labels.tracks.find((x) => x.name === name);
+  if (t) return t;
+  const made = new Track(name);
+  labels.tracks.push(made);
+  return made;
+}
+
+/**
+ * Check `ops` against the project now and return what they'll do. Throws
+ * (BAD_INPUT / UNKNOWN_INSTANCE) without changing anything if any edit can't
+ * be applied, so a list is all or nothing.
+ */
+export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
+  if (ops.length === 0) throw new AutomationError("BAD_INPUT", "No edits given.");
+  if (ops.length > MAX_EDITS) throw new AutomationError("BAD_INPUT", `At most ${MAX_EDITS} edits at once.`);
+  const steps: Array<(labels: Labels) => void> = [];
+  const summary: string[] = [];
+  const frames: Where[] = [];
+  const touched = new Set<Instance>();
+  const touch = (t: InstanceTarget, what: string) => {
+    if (touched.has(t.instance)) {
+      throw new AutomationError("BAD_INPUT", `${what}: ${t.id} is used by two edits in one call; combine them.`);
+    }
+    touched.add(t.instance);
+    frames.push({ videoIdx: t.videoIdx, frameIdx: t.frameIdx });
+  };
+
+  ops.forEach((op, n) => {
+    const what = `edit ${n + 1} (${op.op})`;
+    switch (op.op) {
+      case "set_nodes": {
+        const t = userTarget(findInstance(labels, op.instance), what);
+        const edits = nodeIndices(t.instance.skeleton.nodeNames, op.nodes, what);
+        if (edits.length === 0) throw new AutomationError("BAD_INPUT", `${what}: no nodes given.`);
+        touch(t, what);
+        steps.push(() => writeNodes(t.instance, edits));
+        summary.push(`Move ${edits.length} node(s) of ${t.id}`);
+        break;
+      }
+      case "add_instance": {
+        const video = videoAt(labels, op.video, op.frame);
+        const skeleton = labels.skeletons[0];
+        if (!skeleton) throw new AutomationError("BAD_INPUT", "The project has no skeleton.");
+        const edits = nodeIndices(skeleton.nodeNames, op.nodes, what);
+        if (!edits.some(([, v]) => v !== null)) throw new AutomationError("BAD_INPUT", `${what}: place at least one node.`);
+        const existing = labels.find({ video, frameIdx: op.frame })[0];
+        if (existing?.isNegative) {
+          throw new AutomationError("BAD_INPUT", `${what}: frame ${op.frame} is marked negative (no animals). Unmark it first.`);
+        }
+        frames.push({ videoIdx: op.video, frameIdx: op.frame });
+        const trackName = op.track ?? null;
+        steps.push((l) => {
+          const lf = frameFor(l, video, op.frame);
+          const inst = new Instance({
+            skeleton,
+            points: skeleton.nodeNames.map(() => ({ xy: [NaN, NaN] as [number, number], visible: false, complete: false })),
+            track: trackName ? trackNamed(l, trackName) : null,
+          });
+          writeNodes(inst, edits);
+          lf.instances.push(inst);
+        });
+        summary.push(`Add an instance (${edits.length} node(s)) on video ${op.video} frame ${op.frame}${trackName ? ` as ${trackName}` : ""}`);
+        break;
+      }
+      case "delete_instances": {
+        const targets = op.instances.map((id) => findInstance(labels, id));
+        if (targets.length === 0) throw new AutomationError("BAD_INPUT", `${what}: no instances given.`);
+        for (const t of targets) touch(t, what);
+        steps.push((l) => {
+          for (const t of targets) {
+            const i = t.lf.instances.indexOf(t.instance);
+            if (i >= 0) t.lf.instances.splice(i, 1);
+            repairBboxLinks(t.lf);
+            if (!frameHasContent(t.lf)) {
+              const at = l.labeledFrames.indexOf(t.lf);
+              if (at >= 0) l.labeledFrames.splice(at, 1);
+            }
+          }
+        });
+        const preds = targets.filter((t) => t.predicted).length;
+        summary.push(`Delete ${targets.length - preds} label(s) and ${preds} prediction(s)`);
+        break;
+      }
+      case "set_track": {
+        const t = findInstance(labels, op.instance);
+        touch(t, what);
+        const name = op.track;
+        steps.push((l) => {
+          t.instance.track = name ? trackNamed(l, name) : null;
+        });
+        summary.push(name ? `Set ${t.id}'s track to ${name}` : `Clear ${t.id}'s track`);
+        break;
+      }
+      case "swap_tracks": {
+        const a = findInstance(labels, op.a);
+        const b = findInstance(labels, op.b);
+        if (a.lf !== b.lf) throw new AutomationError("BAD_INPUT", `${what}: ${a.id} and ${b.id} are on different frames.`);
+        touch(a, what);
+        touch(b, what);
+        steps.push(() => {
+          const ta = a.instance.track ?? null;
+          a.instance.track = b.instance.track ?? null;
+          b.instance.track = ta;
+        });
+        summary.push(`Swap the tracks of ${a.id} and ${b.id}`);
+        break;
+      }
+      case "accept_predictions": {
+        const targets = op.instances.map((id) => findInstance(labels, id));
+        if (targets.length === 0) throw new AutomationError("BAD_INPUT", `${what}: no predictions given.`);
+        for (const t of targets) {
+          if (!t.predicted) throw new AutomationError("BAD_INPUT", `${what}: ${t.id} is already a user label.`);
+          touch(t, what);
+        }
+        steps.push(() => {
+          for (const t of targets) {
+            const pred = t.instance as PredictedInstance;
+            const i = t.lf.instances.indexOf(pred);
+            if (i < 0) continue;
+            const user = new Instance({
+              skeleton: pred.skeleton,
+              points: clonePredictedPoints(pred.points),
+              track: pred.track,
+              fromPredicted: pred,
+            });
+            fillMissingPredictedNodes(user);
+            t.lf.instances.splice(i, 1, user);
+            repairBboxLinks(t.lf);
+          }
+        });
+        summary.push(`Accept ${targets.length} prediction(s) as labels`);
+        break;
+      }
+      case "mark_negative": {
+        const video = videoAt(labels, op.video, op.frame);
+        const lf = labels.find({ video, frameIdx: op.frame })[0];
+        if (op.negative && lf && lf.instances.length > 0) {
+          throw new AutomationError(
+            "BAD_INPUT",
+            `${what}: frame ${op.frame} has ${lf.instances.length} instance(s). Delete them first (a negative frame has no animals).`,
+          );
+        }
+        frames.push({ videoIdx: op.video, frameIdx: op.frame });
+        steps.push((l) => {
+          const f = op.negative ? frameFor(l, video, op.frame) : l.find({ video, frameIdx: op.frame })[0];
+          if (!f) return;
+          f.isNegative = op.negative;
+          if (!frameHasContent(f)) {
+            const at = l.labeledFrames.indexOf(f);
+            if (at >= 0) l.labeledFrames.splice(at, 1);
+          }
+        });
+        summary.push(`${op.negative ? "Mark" : "Unmark"} video ${op.video} frame ${op.frame} as negative`);
+        break;
+      }
+      case "add_suggestions": {
+        const video = labels.videos[op.video];
+        if (!video) throw new AutomationError("BAD_INPUT", `No video ${op.video}.`);
+        for (const f of op.frames) videoAt(labels, op.video, f);
+        const have = new Set(labels.suggestions.filter((s) => s.video === video).map((s) => s.frameIdx));
+        const add = [...new Set(op.frames)].filter((f) => !have.has(f)).sort((x, y) => x - y);
+        for (const f of add) frames.push({ videoIdx: op.video, frameIdx: f });
+        steps.push((l) => {
+          l.suggestions = [...l.suggestions, ...add.map((f) => new SuggestionFrame({ video, frameIdx: f, group: "AI" }))];
+        });
+        summary.push(`Add ${add.length} frame(s) of video ${op.video} to the suggestions list`);
+        break;
+      }
+      default:
+        throw new AutomationError("BAD_INPUT", `${what}: unknown edit.`);
+    }
+  });
+
+  return {
+    summary,
+    frames,
+    apply: (l) => {
+      for (const s of steps) s(l);
+    },
+  };
+}
+
+/**
+ * Runs a checked plan as one undo step. Bulk, so it snapshots every frame
+ * (like Delete All Predictions): undo restores frames it made or removed.
+ *
+ * Params: plan: EditPlan, label: string
+ */
+export const ApplyAiEdits: Command = {
+  name: "ApplyAiEdits",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance, UpdateTopic.Tracks, UpdateTopic.Suggestions],
+  skipAutoSnapshot: true,
+  execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    const { labels, video, frameIdx } = ctx.state;
+    const plan = params?.plan as EditPlan | undefined;
+    if (!labels || !plan) return;
+    const snapshot = ctx.takeAllFramesSnapshot("ApplyAiEdits");
+    if (typeof params?.label === "string") snapshot.label = params.label;
+    plan.apply(labels);
+    labels.reindex();
+    ctx.pushUndoSnapshot(snapshot);
+    const cur = video ? (labels.find({ video, frameIdx })[0] ?? null) : null;
+    ctx.state.setLabeledFrame(cur);
+    if (ctx.state.instance && !cur?.instances.includes(ctx.state.instance)) ctx.state.setInstance(null);
+    ctx.state.markChanged();
+    ctx.state.bumpOverlayVersion();
+  },
+};
+
+/** Check and apply `ops` as one undo step "<client>: <reason>". Returns what was done. */
+export async function applyAiEdits(
+  ops: EditOp[],
+  opts: { reason: string; client?: string; ctx?: CommandContext },
+): Promise<EditPlan> {
+  const labels = requireLabels();
+  // Fail fast (before the import) on edits that can't apply.
+  planEdits(labels, ops);
+  const cc = opts.ctx ?? (await import("@/commands/CommandContext")).commandContext;
+  // Check again after the await: an edit may have landed meanwhile.
+  if (useAppStore.getState().labels !== labels) throw new AutomationError("NO_PROJECT", "The project changed. Look again.");
+  const fresh = planEdits(labels, ops);
+  await cc.execute(ApplyAiEdits, { plan: fresh, label: undoLabel(opts.reason, opts.client) });
+  return fresh;
+}

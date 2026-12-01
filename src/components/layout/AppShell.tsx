@@ -44,6 +44,7 @@ import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { isTauri } from "../../lib/platform";
 import { AiApprovalDialog } from "../dialogs/AiApprovalDialog";
 import { ConnectAiAppDialog } from "../dialogs/ConnectAiAppDialog";
+import { AiChangesDialog } from "../dialogs/AiChangesDialog";
 import { ChoiceDialog } from "../dialogs/ChoiceDialog";
 import { SlpFormatDialog } from "../dialogs/SlpFormatDialog";
 import { SaveSlpCopyDialog } from "../dialogs/SaveSlpCopyDialog";
@@ -359,6 +360,7 @@ export function AppShell() {
       <FrameStepSizesDialog />
       {isTauri && <ConnectAiAppDialog />}
       {isTauri && <AiApprovalDialog />}
+      {isTauri && <AiChangesDialog />}
       <ConfirmDialog />
       <ChoiceDialog />
       <SlpFormatDialog />
