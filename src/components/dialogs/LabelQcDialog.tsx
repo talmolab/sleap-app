@@ -48,7 +48,7 @@ import {
   type AnomalyVerdict,
 } from "@/lib/analyze/qc/anomaly";
 import { makeQCConfig } from "@/lib/analyze/qc/config";
-import { useQcStore } from "@/stores/qcStore";
+import { focusQcBox, useQcStore } from "@/stores/qcStore";
 import { qcResultsCsv } from "@/lib/analyze/qc/csv";
 import { saveQcCsv } from "@/lib/analyze/qc/saveQcCsv";
 import { mergeSuggestions } from "@/lib/suggestionEdits";
@@ -128,6 +128,13 @@ export function LabelQcDialog({ open, onOpenChange }: LabelQcDialogProps) {
       setInstance(lf?.userInstances[f.instanceIdx] ?? null);
     } else {
       setInstance(null);
+    }
+    if (f.bboxIdx !== undefined && labels) {
+      focusQcBox(
+        labels.find({ video: f.video }).find((x) => x.frameIdx === f.frameIdx),
+        f.bboxIdx,
+        f.otherBboxIdx,
+      );
     }
     onOpenChange(false);
   };

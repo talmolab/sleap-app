@@ -64,6 +64,7 @@ const entry = (over: Partial<QcQueueEntry>): QcQueueEntry => ({
   anomalies: [],
   worst: 0.9,
   ok: [],
+  okBoxes: [],
   ...over,
 });
 

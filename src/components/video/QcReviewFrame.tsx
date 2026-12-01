@@ -22,6 +22,9 @@ import {
   hideOkFlags,
   liveQcEntry,
   qcFrameKey,
+  qcIsBoxOk,
+  qcRuleIsOk,
+  qcTargetBox,
   qcIsOk,
   qcUnplacedProblemNode,
   refocusQcReview,
@@ -31,6 +34,7 @@ import {
   type QcReviewOrder,
 } from "@/stores/qcStore";
 import { commandContext, DeleteSelectedInstance, MarkQcFlagOk } from "@/commands";
+import { DeleteBbox } from "@/commands/bboxCommands";
 import { QC_KIND_LABEL, SOFT_QC_KINDS } from "@/lib/analyze/labelQc";
 import { qcIssueText } from "@/lib/qcReview";
 import { formatShortcut } from "@/lib/formatShortcut";
@@ -103,7 +107,13 @@ function useReviewQueue() {
   const showDismissed = useQcStore((s) => s.showDismissed);
   const order = useQcStore((s) => s.reviewOrder);
   return useMemo(() => {
-    const full = buildQcQueue(findings, anomaly, threshold, qcIsOk(labels, dismissed));
+    const full = buildQcQueue(
+      findings,
+      anomaly,
+      threshold,
+      qcIsOk(labels, dismissed),
+      qcIsBoxOk(labels, dismissed),
+    );
     return sortQcQueue(showDismissed ? full : hideOkFlags(full), order);
     // editSeq isn't read, but each edit can change a fingerprint.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -141,9 +151,7 @@ function ReviewHeader() {
   const edited = useQcStore((s) => s.editedFrames.has(qcFrameKey(videoIdx, frameIdx)));
   // Live: a re-scored instance counts with its new scores (or not, once fixed).
   const open = entry?.anomalies.filter(({ a, v }) => !entry.ok.includes(a.instIdx) && v.flagged) ?? [];
-  const openRules = entry?.rules.filter(
-    (r) => r.instanceIdx === undefined || !entry.ok.includes(r.instanceIdx),
-  ) ?? [];
+  const openRules = entry?.rules.filter((r) => !qcRuleIsOk(entry, r)) ?? [];
   const flags = openRules.length + open.length;
   const worst = Math.max(0, ...open.map(({ v }) => v.score));
   const rescored = !!entry?.anomalies.some(({ a }) => a.rescored);
@@ -278,7 +286,15 @@ function ReviewFooter() {
   const instIdx = selected && lf ? lf.userInstances.indexOf(selected) : -1;
   const flagged = entry?.anomalies.find(({ a }) => a.instIdx === instIdx);
   const rules = entry?.rules.filter((r) => r.instanceIdx === instIdx) ?? [];
-  const ignorable = !!entry && instIdx >= 0 && !entry.ok.includes(instIdx) && (!!flagged || rules.length > 0);
+  // A flagged box (the selected one, else the frame's first while no instance
+  // is selected): Delete box / Ignore act on it, and the issue line names it.
+  const selectedBox = useAppStore((s) => s.selectedBboxIdx);
+  const targetBox = qcTargetBox(entry ?? undefined, lf, selectedBox, instIdx >= 0);
+  const boxRule =
+    targetBox !== null ? entry?.rules.find((r) => r.bboxIdx === targetBox && !qcRuleIsOk(entry, r)) : undefined;
+  const instIgnorable = !!entry && instIdx >= 0 && !entry.ok.includes(instIdx) && (!!flagged || rules.length > 0);
+  const onBox = !instIgnorable && targetBox !== null;
+  const ignorable = instIgnorable || onBox;
   // Re-scored after an edit and no longer flagged (rules aren't re-checked).
   const looksOk = !!flagged?.a.rescored && !flagged.v.flagged && rules.length === 0;
   const issue = looksOk
@@ -287,9 +303,11 @@ function ReviewFooter() {
       ? qcIssueText(flagged.a, flagged.v, (selected?.skeleton ?? skeleton)?.nodeNames ?? [])
       : rules[0]
         ? rules[0].message
-        : entry
-          ? "Select a flagged instance (outlined in red)."
-          : "No flags on this frame.";
+        : boxRule
+          ? boxRule.message
+          : entry
+            ? "Select a flagged instance (outlined in red)."
+            : "No flags on this frame.";
 
   const chip = (label: string, score: number | null, cut: number | null) =>
     score != null && (
@@ -363,11 +381,19 @@ function ReviewFooter() {
               size="sm"
               variant="outline"
               className="h-7 border-red-500/50 text-red-400 hover:bg-red-500/10 hover:text-red-400"
-              disabled={!selected}
-              onClick={() => commandContext.execute(DeleteSelectedInstance)}
-              title={`Delete the selected instance, e.g. a duplicate (${shortcutText("delete instance")})`}
+              disabled={onBox ? false : !selected}
+              onClick={() =>
+                onBox
+                  ? commandContext.execute(DeleteBbox, { index: targetBox })
+                  : commandContext.execute(DeleteSelectedInstance)
+              }
+              title={
+                onBox
+                  ? `Delete box ${targetBox! + 1}, e.g. a duplicate or a stray box`
+                  : `Delete the selected instance, e.g. a duplicate (${shortcutText("delete instance")})`
+              }
             >
-              Delete instance
+              {onBox ? "Delete box" : "Delete instance"}
             </Button>
             <Button
               size="sm"
@@ -375,7 +401,11 @@ function ReviewFooter() {
               className="h-7 border-blue-500/50 text-blue-400 hover:bg-blue-500/10 hover:text-blue-400"
               disabled={!ignorable}
               onClick={() => commandContext.execute(MarkQcFlagOk)}
-              title="This instance is fine: hide its flags and go to the next one (3)"
+              title={
+                onBox
+                  ? `Box ${targetBox! + 1} is fine: hide its flags and go to the next one (3)`
+                  : "This instance is fine: hide its flags and go to the next one (3)"
+              }
             >
               Ignore
             </Button>
