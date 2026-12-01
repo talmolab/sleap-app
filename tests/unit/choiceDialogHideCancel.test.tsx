@@ -49,3 +49,37 @@ describe("ChoiceDialog hideCancel", () => {
     expect(screen.getByRole("button", { name: "Keep as is" })).not.toBeNull();
   });
 });
+
+describe("ChoiceDialog default focus", () => {
+  // The highlighted (primary) option is the default: it takes focus on open,
+  // so Enter picks it — not whichever button happens to come first.
+  it("focuses the primary option, not the first button", async () => {
+    render(<ChoiceDialog />);
+    act(() => {
+      void choiceDialog({
+        message: "m",
+        options: [
+          { key: "shift", label: "Shift" },
+          { key: "keep", label: "Keep as is", primary: true },
+        ],
+        hideCancel: true,
+      });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep as is" }));
+  });
+
+  // With no primary option, Radix keeps focusing the first button (Cancel).
+  it("leaves the default focus alone without a primary option", async () => {
+    render(<ChoiceDialog />);
+    act(() => {
+      void choiceDialog({ message: "m", options: [{ key: "a", label: "A" }] });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+  });
+});

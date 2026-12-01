@@ -6,6 +6,7 @@
  * The 3+-option sibling of {@link import("@/components/dialogs/ConfirmDialog").ConfirmDialog}.
  */
 
+import { useRef } from "react";
 import { useChoiceStore } from "@/stores/choiceStore";
 import {
   Dialog,
@@ -18,6 +19,11 @@ import { Button } from "@/components/ui/button";
 export function ChoiceDialog() {
   const request = useChoiceStore((s) => s.request);
   const respond = useChoiceStore((s) => s.respond);
+  // The primary (highlighted) option is the default answer, so it takes focus
+  // on open: Enter picks it. Without this, Radix focuses the first button,
+  // which made Enter pick a non-default option (e.g. "Shift" in the edit-list
+  // prompt, whose default is "Keep as is").
+  const primaryRef = useRef<HTMLButtonElement>(null);
 
   return (
     <Dialog
@@ -26,7 +32,15 @@ export function ChoiceDialog() {
         if (!open) respond(null); // Esc / outside / ✕ → Cancel
       }}
     >
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        onOpenAutoFocus={(e) => {
+          if (primaryRef.current) {
+            e.preventDefault();
+            primaryRef.current.focus();
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{request?.title ?? "Choose an action"}</DialogTitle>
         </DialogHeader>
@@ -48,6 +62,7 @@ export function ChoiceDialog() {
               {request.options.map((o) => (
                 <Button
                   key={o.key}
+                  ref={o.primary ? primaryRef : undefined}
                   variant={o.primary ? "default" : "secondary"}
                   size="sm"
                   onClick={() => respond(o.key)}
