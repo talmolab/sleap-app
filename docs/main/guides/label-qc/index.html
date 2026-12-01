@@ -1680,6 +1680,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#drawn-boxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Drawn boxes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#geometric-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2316,6 +2327,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#drawn-boxes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Drawn boxes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#geometric-checks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2559,6 +2581,41 @@ as two instances with <em>disjoint</em> node sets — say head-and-torso in one 
 torso-and-tail in another. Their boxes may barely overlap, so plain IoU misses
 them; the check scores the combination of disjoint visible-node sets and body
 contact instead.</p>
+<h3 id="drawn-boxes">Drawn boxes<a class="headerlink" href="#drawn-boxes" title="Permanent link">&para;</a></h3>
+<p>Bounding boxes you draw with the Box tool are checked too:</p>
+<table>
+<thead>
+<tr>
+<th>Issue</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Pose outside box</strong></td>
+<td>Points of the pose a box is linked to lie well outside the box</td>
+</tr>
+<tr>
+<td><strong>Box without pose</strong></td>
+<td>A box holds no pose and isn't linked to one: a stray box, or a missing pose. Skipped for categories that never have poses (a box-only "pellet")</td>
+</tr>
+<tr>
+<td><strong>Box size outlier</strong></td>
+<td>A box far bigger or smaller than usual in its video. A box on a track (its own, or its linked pose's) is compared with that track's boxes, so a small and a large animal don't flag each other; the message names the track. An untracked box is compared with every box of its category in the video</td>
+</tr>
+<tr>
+<td><strong>Duplicate box</strong></td>
+<td>Two boxes of the same category that overlap almost entirely</td>
+</tr>
+<tr>
+<td><strong>Zero-size box</strong></td>
+<td>A box under 2 pixels wide or tall, or missing a corner</td>
+</tr>
+</tbody>
+</table>
+<p>Going to a box flag selects the box and zooms to it (both boxes, for a
+duplicate). In the Review window, <strong>Delete box</strong> deletes it and <strong>Ignore</strong>
+(<span class="keys"><kbd class="key-3">3</kbd></span>) hides its flags.</p>
 <h3 id="geometric-checks">Geometric checks<a class="headerlink" href="#geometric-checks" title="Permanent link">&para;</a></h3>
 <p>These are the ones you cannot do by eye at scale.</p>
 <p><strong>Chirality (L/R)</strong> — a whole-instance left/right flip. This is invisible to
@@ -2703,15 +2760,17 @@ were touching. To ignore one, select the instance (<span class="keys"><kbd class
 press <span class="keys"><kbd class="key-3">3</kbd></span>, or click <strong>Ignore</strong> on its card. That hides every flag on
 that instance (its anomaly and GMM flag and any error QC found on it) and
 moves on: to the next flagged instance on the same frame, else to the next
-flagged frame (also <strong>Go ▸ Ignore Label QC Flag</strong>). Flags on the frame as a
-whole, such as an incomplete frame, can't be ignored this way.</p>
+flagged frame (also <strong>Go ▸ Ignore Label QC Flag</strong>). A flagged drawn box is
+ignored the same way: select it, or with no instance selected <span class="keys"><kbd class="key-3">3</kbd></span> ignores
+the frame's flagged box. Flags on the frame as a whole, such as an incomplete
+frame, can't be ignored this way.</p>
 <p>Ignored instances leave the list, <span class="keys"><kbd class="key-f">F</kbd></span> / <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-f">F</kbd></span> and the boxes on the
 video, and a frame whose flags are all ignored leaves the list. The top of the
 panel counts them (<strong>12 flagged frames · 3 ignored</strong>). Click the eye button
 (<strong>Show ignored</strong>) to list them again, greyed with an <strong>Ignored</strong> tag (their
 boxes on the video faded), and click <strong>Undo</strong> on one to flag it again.</p>
-<p>Ignoring applies to that instance's pose as it is now. If you edit the pose
-later, it no longer applies: the instance shows up flagged again until you
+<p>Ignoring applies to that instance's pose (or that box) as it is now. If you
+edit it later, it no longer applies: the instance shows up flagged again until you
 ignore it again or a <strong>Rerun</strong> no longer flags it.</p>
 <p>Ignored flags are kept on this computer (in the desktop app) or in this browser (on
 the web), per project: by the project's file path in the desktop app, by its
