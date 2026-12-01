@@ -66,6 +66,7 @@ function Toggle({
     | "showEdges"
     | "showBboxes"
     | "showCentroids"
+    | "showRois"
     | "showPoseBboxes"
     | "poseBboxIncludePredicted"
     | "showNonVisibleNodes"
@@ -487,6 +488,7 @@ export function ViewPanel() {
         <Toggle label="Show edges" storeKey="showEdges" />
         <Toggle label="Show bounding boxes" storeKey="showBboxes" />
         <Toggle label="Show centroids" storeKey="showCentroids" />
+        <Toggle label="Show regions of interest" storeKey="showRois" />
         <Toggle label="Show boxes around poses" storeKey="showPoseBboxes" />
         <PoseBboxControls />
         <Toggle label="Show non-visible nodes" storeKey="showNonVisibleNodes" />

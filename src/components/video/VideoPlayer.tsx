@@ -10,7 +10,7 @@
  */
 
 import { useRef, useEffect, useCallback, useState, useMemo } from "react";
-import { PredictedBoundingBox, PredictedInstance } from "@talmolab/sleap-io.js";
+import { PredictedBoundingBox, PredictedInstance, PredictedROI, type ROI } from "@talmolab/sleap-io.js";
 import type { RGB } from "@/lib/colorPalettes";
 import { useAppStore } from "../../stores/appStore";
 import { debugFlags } from "../panels/DebugPanel";
@@ -73,6 +73,9 @@ import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "
 import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle } from "@/lib/bboxEditing";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
 import { derivePoseBboxes } from "@/lib/poseBboxes";
+import { buildRenderedRois, hitTestRoi, renderRoiDraft, renderRois, STATIC_ROI_COLOR, type RenderedRoi } from "../../canvas/RoiRenderer";
+import { AddRoi, DeleteRoi, SetRoiGeometry, staticRoisFor, type RoiRef } from "@/commands/roiCommands";
+import { dropRepeatedVertices, MIN_POLYGON_VERTICES, pointGeometry, polygonClickAction, polygonFromVertices, translateGeometry, type Xy } from "@/lib/roiGeometry";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import {
   commandContext,
@@ -150,7 +153,7 @@ import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "
 import { useFollowSelection } from "@/hooks/useFollowSelection";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Film, Frame, Hand, ImageOff, MousePointer2, SquareDashed, Tag, ZoomIn } from "lucide-react";
+import { Film, Frame, Hand, ImageOff, MousePointer2, Pentagon, SquareDashed, Tag, ZoomIn } from "lucide-react";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
 
@@ -218,6 +221,7 @@ export function VideoPlayer() {
   const showEdges = useAppStore((s) => s.showEdges);
   const showBboxes = useAppStore((s) => s.showBboxes);
   const showCentroids = useAppStore((s) => s.showCentroids);
+  const showRois = useAppStore((s) => s.showRois);
   const showPoseBboxes = useAppStore((s) => s.showPoseBboxes);
   const poseBboxPadding = useAppStore((s) => s.poseBboxPadding);
   const poseBboxIncludePredicted = useAppStore((s) => s.poseBboxIncludePredicted);
@@ -309,6 +313,9 @@ export function VideoPlayer() {
   const areaDeleteMode = useAppStore((s) => s.areaDeleteMode);
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
+  const roiTool = useAppStore((s) => s.roiTool);
+  const roiToolScope = useAppStore((s) => s.roiToolScope);
+  const selectedRoi = useAppStore((s) => s.selectedRoi);
   const bboxPosePreviewPadding = useAppStore((s) => s.bboxPosePreviewPadding);
   const bboxPosePreviewIncludePredicted = useAppStore((s) => s.bboxPosePreviewIncludePredicted);
   const showCrosshair = useAppStore((s) => s.showCrosshair);
@@ -542,6 +549,17 @@ export function VideoPlayer() {
   // Live outline of that gesture (image coords), and the hover cursor over a box.
   const [bboxPreview, setBboxPreview] = useState<[number, number][] | null>(null);
   const [bboxHoverCursor, setBboxHoverCursor] = useState<string | null>(null);
+  // Regions of interest as last drawn (image coords), for hit-testing.
+  const renderedRoisRef = useRef<RenderedRoi[]>([]);
+  // In-progress ROI move: the ROI, where the press started, and the geometry then.
+  const roiGestureRef = useRef<{ ref: RoiRef; start: { x: number; y: number } } | null>(null);
+  // Offset of the ROI being moved (image px), drawn live until the release commits it.
+  const [roiMoveOffset, setRoiMoveOffset] = useState<Xy | null>(null);
+  // ROI tool, polygon: vertices placed so far (image coords) and the cursor.
+  const [roiDraft, setRoiDraft] = useState<Xy[]>([]);
+  const roiDraftRef = useRef<Xy[]>([]);
+  roiDraftRef.current = roiDraft;
+  const [roiCursor, setRoiCursor] = useState<Xy | null>(null);
 
   // Store frame as ImageBitmap so we can re-draw with transforms
   const frameBitmapRef = useRef<OffscreenCanvas | null>(null);
@@ -760,6 +778,18 @@ export function VideoPlayer() {
       if (selBox !== null) {
         e.preventDefault();
         commandContext.execute(DeleteBbox, { index: selBox });
+        return;
+      }
+      // Drawing a polygon ROI: remove the last vertex. Else a selected ROI.
+      if (roiDraftRef.current.length > 0) {
+        e.preventDefault();
+        setRoiDraft((d) => d.slice(0, -1));
+        return;
+      }
+      const selRoi = useAppStore.getState().selectedRoi;
+      if (selRoi) {
+        e.preventDefault();
+        commandContext.execute(DeleteRoi, { ref: selRoi });
         return;
       }
       if (selectedNodes.size === 0) return;
@@ -1573,6 +1603,64 @@ export function VideoPlayer() {
   ]);
   renderedBboxesRef.current = renderedBboxes;
 
+  // Regions of interest on this frame, in image coordinates: the video's
+  // static ROIs (every frame, even unlabeled ones) under this frame's own.
+  // Colored like boxes: by track, yellow when predicted and "Color predicted"
+  // is off; untracked static ROIs amber, untracked frame ROIs bright blue.
+  const renderedRois = useMemo<RenderedRoi[]>(() => {
+    if (!labels || !video || !showInstances || !showRois) return [];
+    const items: { roi: ROI; ref: RoiRef }[] = [
+      ...staticRoisFor(labels._staticRois, video).map(({ roi, index }) => ({ roi, ref: { scope: "static" as const, index } })),
+      ...(labeledFrame?.rois ?? []).map((roi, index) => ({ roi, ref: { scope: "frame" as const, index } })),
+    ];
+    if (items.length === 0) return [];
+    const tracks = labels.tracks ?? [];
+    const colorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
+    return buildRenderedRois(items, {
+      selected: selectedRoi,
+      toImage: (x, y) => toImageCoords(video, x, y),
+      colorFor: (roi, ref) => {
+        const track = roi.track ?? roi.instance?.track ?? null;
+        const isPredicted = roi instanceof PredictedROI;
+        if (!track && ref.scope === "static" && (!isPredicted || colorPredicted)) return STATIC_ROI_COLOR;
+        return bboxColor({
+          index: ref.index,
+          isPredicted,
+          colorPredicted,
+          // "By instance" has no instance to follow for an ROI: color by track.
+          colorTarget: colorTarget === "instance" ? "track" : colorTarget,
+          track,
+          tracks,
+          palette,
+          trackColorOverrides,
+        });
+      },
+    });
+  }, [
+    labels,
+    video,
+    labeledFrame,
+    showInstances,
+    showRois,
+    selectedRoi,
+    palette,
+    distinctlyColor,
+    colorPredicted,
+    projectHasTracks,
+    trackColorOverrides,
+    overlayVersion,
+  ]);
+  renderedRoisRef.current = renderedRois;
+
+  /** Add the polygon drawn with the ROI tool (image-coord vertices) as an ROI. */
+  const commitRoiPolygon = useCallback((vertices: Xy[]) => {
+    setRoiDraft([]);
+    const st = useAppStore.getState();
+    if (!st.video || vertices.length < MIN_POLYGON_VERTICES) return;
+    const src = vertices.map(([x, y]) => toSourceCoords(st.video, x, y));
+    commandContext.execute(AddRoi, { geometry: polygonFromVertices(src), scope: st.roiToolScope });
+  }, []);
+
   // Centroids on this frame (a Centroid Only run's predictions, for one),
   // colored like boxes: by track, yellow when predicted and "Color predicted"
   // is off, else bright blue.
@@ -1670,6 +1758,46 @@ export function VideoPlayer() {
   useEffect(() => {
     useAppStore.getState().set("selectedBboxIdx", null);
   }, [frameIdx, video]);
+
+  // So does a frame ROI's; a static ROI stays selected while scrubbing its video.
+  useEffect(() => {
+    const st = useAppStore.getState();
+    if (st.selectedRoi?.scope === "frame") st.set("selectedRoi", null);
+  }, [frameIdx]);
+  useEffect(() => {
+    useAppStore.getState().set("selectedRoi", null);
+    setRoiDraft([]);
+  }, [video]);
+
+  // One drawing tool at a time; leaving the ROI tool drops a half-drawn polygon.
+  useEffect(() => {
+    if (bboxDrawMode && useAppStore.getState().roiTool) useAppStore.getState().set("roiTool", null);
+  }, [bboxDrawMode]);
+  useEffect(() => {
+    if (roiTool && useAppStore.getState().bboxDrawMode) useAppStore.getState().set("bboxDrawMode", false);
+    if (roiTool !== "polygon") setRoiDraft([]);
+  }, [roiTool]);
+
+  // ROI tool keys: Esc drops the polygon being drawn, else leaves the tool,
+  // else drops the ROI selection; Enter closes the polygon.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const st = useAppStore.getState();
+      if (e.key === "Enter" && st.roiTool === "polygon" && roiDraftRef.current.length > 0) {
+        e.preventDefault();
+        commitRoiPolygon(roiDraftRef.current);
+        return;
+      }
+      if (e.key !== "Escape") return;
+      if (roiDraftRef.current.length > 0) setRoiDraft([]);
+      else if (st.roiTool) st.set("roiTool", null);
+      else if (st.selectedRoi) st.set("selectedRoi", null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [commitRoiPolygon]);
 
   // Esc leaves the box tool, else drops the box selection.
   useEffect(() => {
@@ -1821,6 +1949,24 @@ export function VideoPlayer() {
       }
     };
 
+    // Regions of interest (static + this frame's) and the polygon being drawn
+    // with the ROI tool. Independent of labeled instances: static ROIs show on
+    // unlabeled frames too. Assumes the image transform is already applied.
+    const paintAnnotationRois = () => {
+      renderRois(ctx, renderedRois, {
+        zoom: baseScale * zoom,
+        opacity: poseOpacity / 100,
+        showLabels,
+        moveOffset: roiMoveOffset,
+      });
+      if (roiDraft.length > 0) {
+        const tol = 8 / (baseScale * zoom);
+        const canClose =
+          !!roiCursor && polygonClickAction(roiDraft, roiCursor[0], roiCursor[1], tol) === "close";
+        renderRoiDraft(ctx, roiDraft, roiCursor, canClose, baseScale * zoom);
+      }
+    };
+
     // Visual skeleton builder overlay: draw the scratch skeleton (never inserted
     // into labels), the hovered-node highlight, and the live connect pen stroke.
     // Independent of labeled instances, so it must render on the early-return
@@ -1885,9 +2031,13 @@ export function VideoPlayer() {
       // The ROI + builder overlays are independent of instance rendering — still
       // draw them (persisted region / live rubber-band / scratch skeleton).
       const hasRoi = video ? imageFeatureRois.has(video) : false;
-      if (imageFeatureRoiDrawActive || hasRoi || skeletonBuildMode || zoomBox || modelLayers.length > 0 || bboxPreview) {
+      if (
+        imageFeatureRoiDrawActive || hasRoi || skeletonBuildMode || zoomBox || modelLayers.length > 0 || bboxPreview ||
+        renderedRois.length > 0 || roiDraft.length > 0
+      ) {
         ctx.save();
         applyImageTransform();
+        paintAnnotationRois();
         paintModelOverlay();
         paintRoi();
         paintBuilder();
@@ -1935,6 +2085,9 @@ export function VideoPlayer() {
         { node: trailNode, alpha: trailAlpha, fade: trailFade, width: trailWidth }
       );
     }
+
+    // Regions of interest sit behind everything else on the frame.
+    paintAnnotationRois();
 
     // Bounding boxes sit behind the poses they enclose; boxes drawn around
     // poses (not stored) sit behind the stored ones.
@@ -2081,6 +2234,10 @@ export function VideoPlayer() {
     renderedBboxes,
     renderedCentroids,
     bboxPreview,
+    renderedRois,
+    roiMoveOffset,
+    roiDraft,
+    roiCursor,
     bboxPosePreviewPadding,
     bboxPosePreviewIncludePredicted,
     renderedPoseBboxes,
@@ -2839,6 +2996,21 @@ export function VideoPlayer() {
           setBboxPreview(null);
           return;
         }
+        // ROI tool: a click adds a point ROI, or a polygon vertex (a click on
+        // the first vertex closes the polygon; so do Enter and double-click).
+        if (st.roiTool && st.labels && st.video) {
+          e.preventDefault();
+          if (st.roiTool === "point") {
+            const [sx, sy] = toSourceCoords(st.video, x, y);
+            commandContext.execute(AddRoi, { geometry: pointGeometry(sx, sy), scope: st.roiToolScope });
+            return;
+          }
+          const draft = roiDraftRef.current;
+          if (polygonClickAction(draft, x, y, 8 / (baseScale * zoom)) === "close") commitRoiPolygon(draft);
+          else setRoiDraft([...draft, [x, y]]);
+          setRoiCursor([x, y]);
+          return;
+        }
         const nodeHit = hitTestNode(
           renderedInstancesRef.current, x, y, (markerSize * 2) / (baseScale * zoom)
         );
@@ -2849,6 +3021,7 @@ export function VideoPlayer() {
           e.preventDefault();
           const rb = renderedBboxesRef.current.find((b) => b.index === boxHit.index)!;
           st.set("selectedBboxIdx", boxHit.index);
+          if (st.selectedRoi) st.set("selectedRoi", null);
           bboxGestureRef.current = {
             kind: "edit",
             start: { x, y },
@@ -2859,6 +3032,17 @@ export function VideoPlayer() {
           return;
         }
         if (st.selectedBboxIdx !== null) st.set("selectedBboxIdx", null);
+        // Regions of interest: a press on one's outline or point (anywhere
+        // inside the selected one) selects it and starts a move.
+        const roiHit = nodeHit ? null : hitTestRoi(renderedRoisRef.current, x, y, 6 / (baseScale * zoom));
+        if (roiHit) {
+          e.preventDefault();
+          st.set("selectedRoi", roiHit);
+          roiGestureRef.current = { ref: roiHit, start: { x, y } };
+          setRoiMoveOffset(null);
+          return;
+        }
+        if (st.selectedRoi) st.set("selectedRoi", null);
       }
 
       // In pan mode, check for node hits first so nodes are still draggable
@@ -3127,7 +3311,7 @@ export function VideoPlayer() {
       setMarqueeStart({ x, y });
       setMarqueeEnd({ x, y });
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, commitRoiPolygon]
   );
 
   // Node-drag perf (#329): coalesce the overlay redraw to one per frame and
@@ -3245,6 +3429,18 @@ export function VideoPlayer() {
         return;
       }
 
+      // Regions of interest: follow a move; the ROI tool's rubber-band edge.
+      const roiGesture = roiGestureRef.current;
+      if (roiGesture) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        setRoiMoveOffset([p.x - roiGesture.start.x, p.y - roiGesture.start.y]);
+        return;
+      }
+      if (roiDraftRef.current.length > 0) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        setRoiCursor([p.x, p.y]);
+      }
+
       // Bounding boxes: update the live outline of a draw / move / resize.
       const boxGesture = bboxGestureRef.current;
       if (boxGesture) {
@@ -3267,12 +3463,14 @@ export function VideoPlayer() {
       // Hovering a box: show the move/resize cursor for what a press would grab.
       if (!isDragging && !isPanning) {
         const st = useAppStore.getState();
-        if (st.bboxDrawMode) {
+        if (st.bboxDrawMode || st.roiTool) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
-        } else if (renderedBboxesRef.current.length > 0) {
+        } else if (renderedBboxesRef.current.length > 0 || renderedRoisRef.current.length > 0) {
           const p = canvasToScene(e.clientX, e.clientY);
-          const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx);
-          const cursor = hit ? handleCursor(hit.handle) : null;
+          const tol = 6 / (baseScale * zoom);
+          const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, tol, st.selectedBboxIdx);
+          let cursor = hit ? handleCursor(hit.handle) : null;
+          if (!cursor && hitTestRoi(renderedRoisRef.current, p.x, p.y, tol)) cursor = "move";
           if (cursor !== bboxHoverCursor) setBboxHoverCursor(cursor);
         } else if (bboxHoverCursor !== null) {
           setBboxHoverCursor(null);
@@ -3463,6 +3661,23 @@ export function VideoPlayer() {
     pendingPlace.current = null;
     if (pend && isPlacementClick(pend.moved, performance.now() - pend.t)) placeQcReviewNode(pend.x, pend.y);
 
+    // Regions of interest: commit a move as one undo step (a click just selects).
+    const roiGesture = roiGestureRef.current;
+    if (roiGesture) {
+      roiGestureRef.current = null;
+      const off = roiMoveOffset;
+      setRoiMoveOffset(null);
+      if (!off || (Math.abs(off[0]) < 0.5 && Math.abs(off[1]) < 0.5)) return;
+      const st = useAppStore.getState();
+      const { scope, index } = roiGesture.ref;
+      const roi = scope === "static" ? st.labels?._staticRois[index] : st.labeledFrame?.rois[index];
+      if (!roi) return;
+      // Image and source pixels differ only by the crop origin, so the
+      // image-space offset is the source-space offset.
+      commandContext.execute(SetRoiGeometry, { ref: roiGesture.ref, geometry: translateGeometry(roi.geometry, off[0], off[1]) });
+      return;
+    }
+
     // Bounding boxes: commit a draw / move / resize as one undo step.
     const boxGesture = bboxGestureRef.current;
     if (boxGesture) {
@@ -3627,7 +3842,7 @@ export function VideoPlayer() {
         s.bumpOverlayVersion();
       }
     }
-  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi]);
+  }, [bboxPreview, roiMoveOffset, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi]);
 
   // Zoom with mouse wheel (towards pointer), Alt+Scroll for rotation
   // Use native event listener with { passive: false } so preventDefault() works
@@ -3741,6 +3956,14 @@ export function VideoPlayer() {
   // Double-click: convert predicted instance, or reset zoom/pan
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent) => {
+      // ROI tool: a double-click finishes the polygon (its two presses added
+      // the same vertex twice).
+      if (useAppStore.getState().roiTool === "polygon") {
+        e.preventDefault();
+        const vertices = dropRepeatedVertices(roiDraftRef.current, 8 / (baseScale * zoom));
+        if (vertices.length >= MIN_POLYGON_VERTICES) commitRoiPolygon(vertices);
+        return;
+      }
       // Skeleton builder (place stage): double-click a placed node to rename
       // it inline (floating input anchored over the node), via the undoable
       // RenameNodeCommand.
@@ -3844,7 +4067,7 @@ export function VideoPlayer() {
         setPanY(0);
       }
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, shouldPan, skeletonBuildMode, skeleton, builderRI, hitModelPose]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, shouldPan, skeletonBuildMode, skeleton, builderRI, hitModelPose, commitRoiPolygon]
   );
 
   // Right-click context menu
@@ -4222,6 +4445,33 @@ export function VideoPlayer() {
               </TooltipTrigger>
               <TooltipContent side="top">
                 <p>{bboxDrawMode ? "Box tool on: drag to draw a box (B or Esc to stop)" : "Draw bounding boxes (B)"}</p>
+              </TooltipContent>
+            </Tooltip>
+            {/* ROI tool (O): click to draw a polygon or point region of interest. */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="icon-xs"
+                  className={cn(
+                    "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
+                    roiTool ? "text-white ring-1 ring-white/70" : "text-white/40",
+                  )}
+                  aria-label="ROI tool"
+                  aria-pressed={!!roiTool}
+                  onClick={() => useAppStore.getState().set("roiTool", roiTool ? null : "polygon")}
+                >
+                  <Pentagon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                <p>
+                  {roiTool === "point"
+                    ? `ROI tool on: click to add a point ROI${roiToolScope === "static" ? " on every frame" : ""} (O or Esc to stop)`
+                    : roiTool === "polygon"
+                      ? `ROI tool on: click the corners, then the first one, Enter or double-click to finish${roiToolScope === "static" ? " (on every frame)" : ""}`
+                      : "Draw regions of interest (O)"}
+                </p>
               </TooltipContent>
             </Tooltip>
             <Tooltip>

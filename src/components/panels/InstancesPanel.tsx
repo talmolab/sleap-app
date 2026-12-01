@@ -58,6 +58,7 @@ import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { instanceNamedPoints } from "@/lib/instancePoints";
 import { meanNodeScore } from "@/lib/meanNodeScore";
 import { BboxList } from "./BboxList";
+import { RoiList } from "./RoiList";
 import type { Instance, Labels } from "../../types";
 
 function isPredicted(instance: Instance): instance is PredictedInstance {
@@ -775,6 +776,7 @@ export function InstancesPanel() {
       </div>
 
       <BboxList labeledFrame={labeledFrame} />
+      <RoiList labeledFrame={labeledFrame} />
 
       {currentInstance && (
         <>
