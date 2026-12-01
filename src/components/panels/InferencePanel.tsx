@@ -17,6 +17,7 @@ import {
 } from "../../stores/inferenceStore";
 import { centroidOutputFor, type InferenceConfig, type PipelineType } from "@/stores/inferenceStore";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
 import { describeClip, normalizeClip } from "@/lib/postTrainingTarget";
 import { sanitizeSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
@@ -740,14 +741,20 @@ function InferencePanelContent() {
   // What the selected worker supports (`worker.info.features`), to say which
   // settings it won't apply (see remoteInferenceSupport.ts).
   const [workerFeatures, setWorkerFeatures] = useState<string[]>([]);
+  // The worker's sleap-nn, once known (box pipelines need 0.3.5+ there).
+  const [workerSleapNn, setWorkerSleapNn] = useState<string | null>(null);
   useEffect(() => {
     setWorkerFeatures([]);
+    setWorkerSleapNn(null);
     if (!remoteEnabled || !selectedWorkerId || connectionStatus !== "connected") return;
     let cancelled = false;
     void (async () => {
       try {
         const info = await (await clientFor(selectedWorkerId)).workerInfo();
-        if (!cancelled) setWorkerFeatures(info.features);
+        if (!cancelled) {
+          setWorkerFeatures(info.features);
+          setWorkerSleapNn(info.sleapNnVersion);
+        }
       } catch {
         /* unknown: treat as a worker without extra features */
       }
@@ -931,7 +938,10 @@ function InferencePanelContent() {
   const pipelineProblem =
     !multiSkeleton && !trackOnly && pipeline === "centroid"
       ? centroidOnlyProblem({ remote: remoteEnabled, sleapNnVersion })
-      : null;
+      : !multiSkeleton && !trackOnly && remoteEnabled && workerSleapNn !== null &&
+          (pipeline === "bbox" || pipeline === "top-down-bbox")
+        ? (bboxRemoteProblem(workerSleapNn) ?? bboxRemoteInferenceProblem(workerFeatures))
+        : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
   // on frames mixing skeletons: refuse targets that read such frames. Random
   // samples are checked on submit (their frames are drawn then).

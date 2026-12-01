@@ -26,8 +26,9 @@ import {
 } from "@/lib/remoteLabelsPayload";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import type { JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
+import type { WorkerInfo } from "@/lib/protocolV1/client";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
-import { isBboxHeadKey } from "@/lib/bboxModels";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem, isBboxHeadKey } from "@/lib/bboxModels";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
 import {
   applyReusePins,
@@ -219,12 +220,6 @@ export type CropBboxAspect = "square" | "letterbox" | "stretch";
  */
 export const SHARED_BBOX_HYPERPARAMS = ["bboxSource", "bboxPadding"] as const;
 
-/**
- * Box models train locally only: a worker's sleap-nn version (box models need
- * 0.3.5+) and its handling of the new model types haven't been checked.
- */
-export const BBOX_REMOTE_UNSUPPORTED =
-  "Box detector models train on this computer only for now: remote workers aren't supported yet.";
 
 export type Backbone = "unet" | "convnext" | "swint";
 
@@ -2364,11 +2359,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       dryRun: null,
     });
 
-    if (remoteOpts?.remote && isBboxModelType(config.modelType)) {
-      set({ status: "error", error: BBOX_REMOTE_UNSUPPORTED });
-      return;
-    }
-
     const stageLabel = (slot: string) => getSlotLabel(slot, config.modelType).replace(" Config", "");
     const reuseProblem = reuseStartProblem(slots, config.configs, stageLabel, {
       remote: !!remoteOpts?.remote,
@@ -2409,6 +2399,34 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const { useConnectStore, pathRulesFor } = await import("@/stores/connectStore");
       const { submitJob, workerMounts: mounts, statWorkerPath } = useConnectStore.getState();
       const { toast } = await import("@/lib/notify");
+
+      // Box models need sleap-nn >= 0.3.5 on the worker, and a sleap-connect
+      // that runs their inference with `predict`: ask it now (a fresh
+      // `worker.info`, not the Connect window's cached one) and refuse before
+      // anything is uploaded.
+      if (isBboxModelType(config.modelType)) {
+        let info: WorkerInfo;
+        try {
+          info = await (await useConnectStore.getState().clientFor(remoteOpts.workerId)).workerInfo();
+          useConnectStore.setState((st) => ({ workerInfo: { ...st.workerInfo, [remoteOpts.workerId]: info } }));
+        } catch (err) {
+          set({
+            status: "error",
+            error: `Couldn't ask the worker which sleap-nn it has: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          return;
+        }
+        // Post-training inference runs on the worker too: an older
+        // sleap-connect runs it as `sleap-nn track`, which refuses box models.
+        const wantsInference = !!remoteOpts.inferenceTarget && remoteOpts.inferenceTarget !== "nothing";
+        const problem =
+          bboxRemoteProblem(info.sleapNnVersion) ??
+          (wantsInference ? bboxRemoteInferenceProblem(info.features) : null);
+        if (problem) {
+          set({ status: "error", error: problem });
+          return;
+        }
+      }
       const workerLabel = () =>
         (useConnectStore.getState().pairedWorkers ?? []).find((w) => w.nodeId === remoteOpts.workerId)?.label ??
         remoteOpts.workerId;

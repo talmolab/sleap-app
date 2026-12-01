@@ -152,6 +152,12 @@ const HEAD_TYPES_TO_MODEL_TYPE: Array<{ headTypes: string[]; modelType: ModelTyp
   { headTypes: ["bottomup"], modelType: "bottom_up" },
   { headTypes: ["multi_class_bottomup"], modelType: "bottom_up_id" },
   { headTypes: ["centroid", "multi_class_topdown"], modelType: "top_down_id" },
+  // Box models: a config's head key is the detector style. A centered-instance
+  // model after a detector always crops to boxes (it can't follow a centroid).
+  { headTypes: ["bbox_centernet"], modelType: "bbox" },
+  { headTypes: ["bbox_ssd"], modelType: "bbox" },
+  { headTypes: ["bbox_centernet", "centered_instance"], modelType: "top_down_bbox" },
+  { headTypes: ["bbox_ssd", "centered_instance"], modelType: "top_down_bbox" },
 ];
 
 /**
