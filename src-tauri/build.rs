@@ -126,6 +126,7 @@ fn main() {
                     "managed_worker_gpu_hold_end",
                     "managed_worker_take_tray_action",
                     "app_quit_clean",
+                    "mcp_open_install_link",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         ),

@@ -105,7 +105,7 @@ interface UndoSnapshot {
   commandName: string;
   /**
    * What the Edit menu and the ⌘Z toast call this step, when not the
-   * humanized command name (e.g. "Claude: nose was on the ear"). Autosave
+   * humanized command name (e.g. "the AI app: nose was on the ear"). Autosave
    * still classifies by `commandName`.
    */
   label?: string;
@@ -890,7 +890,7 @@ export class CommandContext {
 
   /**
    * What the Edit menu calls the step ⌘Z would undo: its undo label as given
-   * (free text, e.g. Claude's reason — never re-cased), else the humanized
+   * (free text, e.g. the AI app's reason — never re-cased), else the humanized
    * command name.
    */
   get undoLabel(): string | null {

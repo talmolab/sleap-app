@@ -1,0 +1,187 @@
+// Why: AI apps may only reach SLEAP while the user has the setting on, through one window, on the port they know, and only once the user allowed each app.
+import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
+import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import {
+  useAiConnectorStore,
+  setConnectorBackend,
+  ownsConnector,
+  waitForDecision,
+  activeClients,
+  ACTIVE_MS,
+  type McpStatus,
+} from "@/stores/aiConnectorStore";
+import { AiConnectorSection } from "@/components/panels/AiConnectorSection";
+
+const running = (owner: string, port = 50123, alive = true): McpStatus => ({
+  running: true,
+  info: { port, url: `http://127.0.0.1:${port}/mcp` },
+  owner,
+  owner_alive: alive,
+  error: null,
+  connect_command: `claude mcp add-json --scope user sleap '{"type":"http","url":"http://127.0.0.1:${port}/mcp","headersHelper":"cat '/h/.sleap-app/mcp-headers.json'"}'`,
+  shim_path: "/h/.sleap-app/bin/sleap-mcp",
+  shim_error: null,
+});
+const OFF: McpStatus = { running: false, info: null, owner: null, owner_alive: false, error: null, connect_command: null };
+
+/** A fake desktop endpoint for one window. */
+function fakeBackend(label: string, opts: { portTaken?: boolean } = {}) {
+  const calls: string[] = [];
+  let status: McpStatus = OFF;
+  setConnectorBackend({
+    start: async ({ newPort }) => {
+      calls.push(newPort ? "start:new" : "start");
+      if (opts.portTaken && !newPort) throw new Error("PORT_IN_USE: Port 50123 is in use by another program.");
+      status = running(label, newPort ? 50999 : 50123);
+      return status;
+    },
+    stop: async () => {
+      calls.push("stop");
+      status = OFF;
+    },
+    status: async () => status,
+    windowLabel: async () => label,
+  });
+  return { calls, setStatus: (s: McpStatus) => (status = s) };
+}
+
+beforeEach(() => {
+  useAiConnectorStore.setState({
+    enabled: false,
+    status: null,
+    windowLabel: null,
+    busy: false,
+    error: null,
+    portInUse: false,
+    portChanged: false,
+    clients: {},
+    pending: [],
+    activity: {},
+    connectOpen: false,
+  });
+});
+afterEach(cleanup);
+
+describe("AI connector setting", () => {
+  // Why: it must be off until the user turns it on.
+  it("is off by default", () => {
+    expect(useAiConnectorStore.getInitialState().enabled).toBe(false);
+  });
+
+  // Why: on starts the endpoint owned by this window; off stops it.
+  it("starts and stops the endpoint", async () => {
+    const b = fakeBackend("main");
+    await useAiConnectorStore.getState().setEnabled(true);
+    expect(b.calls).toEqual(["start"]);
+    expect(ownsConnector(useAiConnectorStore.getState())).toBe(true);
+    await useAiConnectorStore.getState().setEnabled(false);
+    expect(b.calls).toEqual(["start", "stop"]);
+    expect(useAiConnectorStore.getState()).toMatchObject({ enabled: false, status: null });
+  });
+
+  // Why: a taken port must fail visibly; moving silently would break direct-HTTP setups.
+  it("shows a taken port and only moves when the user asks", async () => {
+    const b = fakeBackend("main", { portTaken: true });
+    await useAiConnectorStore.getState().setEnabled(true);
+    expect(useAiConnectorStore.getState()).toMatchObject({ portInUse: true, status: null });
+    expect(useAiConnectorStore.getState().error).toContain("Port 50123 is in use");
+    await useAiConnectorStore.getState().setEnabled(true, { newPort: true });
+    expect(b.calls).toEqual(["start", "start:new"]);
+    expect(useAiConnectorStore.getState()).toMatchObject({ portInUse: false, portChanged: true });
+    expect(useAiConnectorStore.getState().status?.info?.port).toBe(50999);
+  });
+
+  // Why: at launch only the first window turns it back on; later windows must not take AI apps over.
+  it("resumes only in the launch window", async () => {
+    let b = fakeBackend("main-1700000000");
+    useAiConnectorStore.setState({ enabled: true });
+    await useAiConnectorStore.getState().resume();
+    expect(b.calls).toEqual([]);
+    useAiConnectorStore.setState({ windowLabel: null });
+    b = fakeBackend("main");
+    await useAiConnectorStore.getState().resume();
+    expect(b.calls).toEqual(["start"]);
+  });
+
+  // Why: a second window shows that AI apps are connected elsewhere, and only takes over when the user asks.
+  it("a second window shows the owner and takes over on request", async () => {
+    const b = fakeBackend("main-2");
+    b.setStatus(running("main", 50123, false));
+    useAiConnectorStore.setState({ enabled: true });
+    render(<AiConnectorSection />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId("ai-connector-elsewhere").textContent).toContain("was closed");
+    expect(screen.queryByTestId("ai-connect-app")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Connect AI apps to this window" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(b.calls).toEqual(["start"]);
+    expect(screen.getByTestId("ai-connect-app")).toBeTruthy();
+  });
+
+  // Why: turning it on offers "Connect an AI app" (no command with a token to paste).
+  it("the panel toggles and offers to connect an AI app", async () => {
+    fakeBackend("main");
+    render(<AiConnectorSection />);
+    expect(screen.queryByTestId("ai-connect-app")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Allow AI apps to control SLEAP" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    fireEvent.click(screen.getByTestId("ai-connect-app"));
+    expect(useAiConnectorStore.getState().connectOpen).toBe(true);
+  });
+});
+
+describe("AI app approval", () => {
+  // Why: each AI app needs the user's one-time OK; it is remembered and can be revoked.
+  it("asks once per app, remembers the answer, and can revoke it", async () => {
+    const st = () => useAiConnectorStore.getState();
+    useAiConnectorStore.setState({ enabled: true });
+    const waiting = waitForDecision("cursor-vscode", "Cursor", 1000);
+    expect(st().pending).toEqual([{ name: "cursor-vscode", label: "Cursor" }]);
+    st().requestApproval("cursor-vscode", "Cursor"); // a second session of the same app: still one question
+    expect(st().pending).toHaveLength(1);
+    st().decide("cursor-vscode", true);
+    expect(await waiting).toBe("allowed");
+    expect(st().pending).toEqual([]);
+    expect(await waitForDecision("cursor-vscode", "Cursor", 10)).toBe("allowed");
+    st().revoke("cursor-vscode");
+    expect(st().clients["cursor-vscode"]).toBeUndefined();
+    expect(await waitForDecision("cursor-vscode", "Cursor", 10)).toBe("timeout");
+  });
+
+  // Why: "Don't allow" is remembered too; turning access off answers anything still waiting.
+  it("remembers a denial and gives up when access is turned off", async () => {
+    fakeBackend("main");
+    const st = () => useAiConnectorStore.getState();
+    await st().setEnabled(true);
+    st().requestApproval("x", "X");
+    st().decide("x", false);
+    expect(await waitForDecision("x", "X", 10)).toBe("denied");
+    const waiting = waitForDecision("y", "Y", 1000);
+    await st().setEnabled(false);
+    expect(await waiting).toBe("denied");
+    expect(st().pending).toEqual([]);
+  });
+
+  // Why: only the decisions persist (not who is waiting or connected now).
+  it("persists only the switch and the decisions", () => {
+    const opts = (useAiConnectorStore as unknown as { persist: { getOptions: () => { partialize: (s: unknown) => unknown } } }).persist.getOptions();
+    const kept = opts.partialize({ ...useAiConnectorStore.getState(), pending: [{ name: "a", label: "A" }] });
+    expect(Object.keys(kept as object).sort()).toEqual(["clients", "enabled"]);
+  });
+
+  // Why: the connected badge only lists apps that talked to SLEAP recently.
+  it("lists recently active apps, newest first", () => {
+    const now = 10_000_000;
+    const list = activeClients(
+      { a: { label: "A", lastSeen: now - 1000 }, b: { label: "B", lastSeen: now - 10 }, old: { label: "Old", lastSeen: now - ACTIVE_MS - 1 } },
+      now,
+    );
+    expect(list.map((c) => c.name)).toEqual(["b", "a"]);
+  });
+});

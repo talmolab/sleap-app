@@ -360,7 +360,7 @@ export function useKeyboardShortcuts() {
         if (isTextInput(e)) return;
         if (handleQcReviewKey("refit")) e.preventDefault();
       },
-      // Label QC Review only: A / X accept / reject Claude's suggestion on screen.
+      // Label QC Review only: A / X accept / reject the AI app's suggestion on screen.
       KeyA: (e) => {
         if (isTextInput(e)) return;
         if (handleProposalKey("accept")) e.preventDefault();

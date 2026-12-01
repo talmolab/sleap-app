@@ -1,0 +1,137 @@
+// Why: SLEAP edits other apps' config files and builds their install links; a mistake there breaks the user's AI app.
+import { describe, it, expect } from "../../bun-test";
+import { unzipSync, strFromU8 } from "fflate";
+import {
+  buildMcpb,
+  claudeCodeCommand,
+  codexTable,
+  cursorDeeplink,
+  extensionVersion,
+  mcpServersSnippet,
+  mergeCodexToml,
+  mergeJsonConfig,
+  vscodeDeeplink,
+} from "@/lib/aiAppSetup";
+import { clientKey, clientLabel } from "@/automation/clients";
+
+const SHIM = "/Users/a b/.sleap-app/bin/sleap-mcp";
+const WIN = "C:\\Users\\ab\\.sleap-app\\bin\\sleap-mcp.exe";
+
+describe("JSON config (Claude Desktop)", () => {
+  // Why: only the "sleap" entry may change; every other key keeps its value and order.
+  it("adds the sleap entry and keeps everything else", () => {
+    const before = JSON.stringify({ zeta: 1, mcpServers: { other: { command: "x" } }, alpha: { deep: [1, 2] } }, null, 2);
+    const edit = mergeJsonConfig(before, SHIM);
+    const after = JSON.parse(edit.after);
+    expect(Object.keys(after)).toEqual(["zeta", "mcpServers", "alpha"]);
+    expect(after.mcpServers.other).toEqual({ command: "x" });
+    expect(after.mcpServers.sleap).toEqual({ command: SHIM, args: [] });
+    expect(after.alpha).toEqual({ deep: [1, 2] });
+    expect(edit.replaced).toBe(false);
+  });
+
+  it("creates the file's content from nothing, replaces an old entry, and says when nothing changes", () => {
+    expect(JSON.parse(mergeJsonConfig("", SHIM).after)).toEqual({ mcpServers: { sleap: { command: SHIM, args: [] } } });
+    const old = JSON.stringify({ mcpServers: { sleap: { type: "http", url: "http://127.0.0.1:1/mcp" } } });
+    const edit = mergeJsonConfig(old, SHIM);
+    expect(edit.replaced).toBe(true);
+    expect(JSON.parse(edit.after).mcpServers.sleap).toEqual({ command: SHIM, args: [] });
+    const again = mergeJsonConfig(edit.after, SHIM);
+    expect(again.unchanged).toBe(true);
+    expect(again.after).toBe(edit.after);
+  });
+
+  // Why: a file we can't read safely must be left alone, not overwritten.
+  it("refuses files that aren't a JSON object", () => {
+    expect(() => mergeJsonConfig("{ not json", SHIM)).toThrow();
+    expect(() => mergeJsonConfig("[1]", SHIM)).toThrow();
+    expect(() => mergeJsonConfig('{"mcpServers": 3}', SHIM)).toThrow();
+  });
+});
+
+describe("TOML config (Codex)", () => {
+  const before = [
+    'model = "gpt-5"',
+    "",
+    "[mcp_servers.other]",
+    'command = "other"',
+    "",
+    "[mcp_servers.sleap]",
+    'command = "/old/path"',
+    "",
+    "[mcp_servers.sleap.env]",
+    'X = "1"',
+    "",
+    "[profiles.fast]",
+    'model = "o4"',
+  ].join("\n");
+
+  // Why: only our table (and its sub-tables) is replaced; every other line stays as written.
+  it("replaces only the sleap table", () => {
+    const edit = mergeCodexToml(before, SHIM);
+    expect(edit.replaced).toBe(true);
+    expect(edit.after).toContain('model = "gpt-5"\n\n[mcp_servers.other]\ncommand = "other"');
+    expect(edit.after).toContain('[profiles.fast]\nmodel = "o4"');
+    expect(edit.after).not.toContain("/old/path");
+    expect(edit.after).not.toContain("[mcp_servers.sleap.env]");
+    expect(edit.after.endsWith(codexTable(SHIM))).toBe(true);
+    expect(mergeCodexToml(edit.after, SHIM).unchanged).toBe(true);
+  });
+
+  // Why: Windows paths have backslashes, which a basic TOML string would turn into escapes.
+  it("writes paths as literal strings", () => {
+    expect(codexTable(WIN)).toContain(`command = '${WIN}'`);
+    expect(codexTable("/a/it's")).toContain(`command = "/a/it's"`);
+    expect(mergeCodexToml("", SHIM).after).toBe(codexTable(SHIM));
+  });
+});
+
+describe("install links and commands", () => {
+  // Why: the links must carry only the local helper path (no URL, no token) in each app's format.
+  it("builds Cursor and VS Code links", () => {
+    const cursor = new URL(cursorDeeplink(SHIM));
+    expect(cursor.protocol).toBe("cursor:");
+    expect(cursor.searchParams.get("name")).toBe("sleap");
+    expect(JSON.parse(atob(cursor.searchParams.get("config")!))).toEqual({ command: SHIM, args: [] });
+    const vscode = vscodeDeeplink(SHIM);
+    expect(vscode.startsWith("vscode:mcp/install?")).toBe(true);
+    expect(JSON.parse(decodeURIComponent(vscode.slice("vscode:mcp/install?".length)))).toEqual({
+      name: "sleap",
+      type: "stdio",
+      command: SHIM,
+      args: [],
+    });
+    expect(vscode).not.toMatch(/\s/);
+  });
+
+  it("quotes the Claude Code command for the shell", () => {
+    expect(claudeCodeCommand("/x/it's")).toBe(
+      `claude mcp add-json --scope user sleap '{"type":"stdio","command":"/x/it'\\''s","args":[]}'`,
+    );
+    expect(JSON.parse(mcpServersSnippet(SHIM)).mcpServers.sleap.command).toBe(SHIM);
+  });
+
+  // Why: Claude Desktop installs the .mcpb; its manifest must point at the helper and have a plain semver.
+  it("builds a .mcpb with a manifest", () => {
+    const files = unzipSync(buildMcpb(SHIM, "0.1.2-2+main.abc"));
+    const manifest = JSON.parse(strFromU8(files["manifest.json"]));
+    expect(manifest.version).toBe("0.1.2");
+    expect(manifest.server).toMatchObject({ type: "binary", entry_point: "server/sleap-mcp", mcp_config: { command: SHIM } });
+    expect(strFromU8(files["server/sleap-mcp"])).toContain(`exec '${SHIM}'`);
+    expect(extensionVersion("garbage")).toBe("0.0.0");
+  });
+});
+
+describe("AI app names", () => {
+  it("names known apps and keeps others' own names", () => {
+    expect(clientLabel("claude-ai")).toBe("Claude Desktop");
+    expect(clientLabel("cursor-vscode")).toBe("Cursor");
+    expect(clientLabel("Visual Studio Code")).toBe("VS Code");
+    expect(clientLabel("codex-mcp-client")).toBe("Codex");
+    expect(clientLabel("my-agent", "My Agent")).toBe("My Agent");
+    expect(clientLabel("unknown")).toBe("An unnamed AI app");
+    expect(clientKey(undefined)).toBe("unknown");
+    expect(clientKey("  a\u0007b ")).toBe("ab");
+    expect(clientKey("x".repeat(200))).toHaveLength(80);
+  });
+});

@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/tooltip";
 import { Crosshair, Minus, Pencil, Plus } from "lucide-react";
 import { isTauri } from "../../platform/index";
+import { AiConnectedIndicator } from "./AiConnectedIndicator";
 import { computeStatusStats, formatLabeledCount, instancesToShowCount } from "@/lib/statusStats";
 import {
   describeFormat3Features,
@@ -365,6 +366,7 @@ export function StatusBar() {
               <Separator orientation="vertical" className="h-3.5 mx-0.5" />
             </>
           )}
+          {isTauri && <AiConnectedIndicator />}
           <Tooltip>
             <TooltipTrigger asChild>
               <Badge

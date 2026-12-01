@@ -78,9 +78,9 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   "RotateInstance",
   "BeginEdit",
   "ToggleNodeVisibility",
-  // Moves/hides nodes of the selected instance (an accepted Claude fix).
+  // Moves/hides nodes of the selected instance (an accepted the AI app fix).
   "SetNodes",
-  // Turns one prediction into a user instance in place (an accepted Claude
+  // Turns one prediction into a user instance in place (an accepted the AI app
   // correction), and back (its Revert).
   "AcceptCorrectedPrediction",
   "RevertCorrectedPrediction",

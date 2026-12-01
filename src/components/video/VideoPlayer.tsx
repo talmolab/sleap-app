@@ -287,7 +287,7 @@ export function VideoPlayer() {
   const followSelection = useAppStore((s) => s.followSelection);
   const actualSize = useAppStore((s) => s.actualSize);
   const qcOverlay = useQcFrameFlags();
-  // Claude's pending fixes on this frame (QC Review), drawn as ghost poses.
+  // the AI app's pending fixes on this frame (QC Review), drawn as ghost poses.
   const proposalGhosts = useProposalGhosts();
   // Compare Model Predictions: other models' poses on this frame (view only).
   const modelOverlay = useModelOverlayFrame();
@@ -2157,7 +2157,7 @@ export function VideoPlayer() {
     // Label QC: dashed boxes around flagged instances, circles on their nodes.
     if (qcOverlay.flags.length > 0) renderQcFlags(ctx, instances, qcOverlay.flags, renderOpts);
 
-    // Claude's proposed fixes: the pose after each, dashed, over the instance.
+    // the AI app's proposed fixes: the pose after each, dashed, over the instance.
     if (proposalGhosts.length > 0) renderProposalGhosts(ctx, instances, proposalGhosts, renderOpts);
 
     // Compute effective selection (includes live marquee preview)

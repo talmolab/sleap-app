@@ -24,7 +24,7 @@ const { clearDisagreementIndexCache } = await import("@/lib/modelOverlay/disagre
 const { setQcReviewedBackend, memoryBackend } = await import("@/lib/qcReviewed");
 const { CompareReviewWindow } = await import("@/components/video/compareReview/CompareReviewWindow");
 const { QcReviewFrame } = await import("@/components/video/QcReviewFrame");
-const { openClaudeSuggestions, handleProposalKey, currentProposal } = await import("@/lib/proposalReview");
+const { openAiSuggestions, handleProposalKey, currentProposal } = await import("@/lib/proposalReview");
 const { buildEntries } = await import("@/components/video/compareReview/claudeEntries");
 const { anomalyAt, loadPredictionFixture } = await import("./helpers/automationFixture");
 
@@ -96,11 +96,11 @@ describe("Claude's suggestions in Review disagreements", () => {
   it("opens with no models, on the first suggestion, next to the project's prediction", async () => {
     proposeC();
     proposeA();
-    expect(openClaudeSuggestions()).toBe(true);
+    expect(openAiSuggestions()).toBe(true);
     expect(review().open).toBe(true);
     render(<CompareReviewWindow />);
     await flush();
-    expect(screen.getByText("Review Claude's suggestions")).toBeTruthy();
+    expect(screen.getByText("Review AI suggestions")).toBeTruthy();
     // Worst first: A's fix moves a node 20.6 px, C's 7 px.
     expect(position()).toContain("1 / 2");
     expect(position()).toContain("frame 30");
@@ -113,7 +113,7 @@ describe("Claude's suggestions in Review disagreements", () => {
   it("Use this one accepts, then Revert brings the prediction back as a new edit", async () => {
     proposeA();
     proposeC();
-    openClaudeSuggestions();
+    openAiSuggestions();
     render(<CompareReviewWindow />);
     await flush();
     await act(async () => {
@@ -139,7 +139,7 @@ describe("Claude's suggestions in Review disagreements", () => {
   // Why: a reject changes no labels, so ⌘Z can't take it back; Undo reject must.
   it("Reject, then Undo reject makes it pending again", async () => {
     proposeA();
-    openClaudeSuggestions();
+    openAiSuggestions();
     render(<CompareReviewWindow />);
     await flush();
     fireEvent.click(screen.getByTestId("review-claude-reject"));
@@ -152,7 +152,7 @@ describe("Claude's suggestions in Review disagreements", () => {
   // Why: once the user labeled that animal, using Claude's suggestion would label it twice.
   it("shows an outdated suggestion that can't be used once the animal is labeled", async () => {
     proposeA();
-    openClaudeSuggestions();
+    openAiSuggestions();
     render(<CompareReviewWindow />);
     await flush();
     act(() => {
@@ -176,7 +176,7 @@ describe("Claude's suggestions in Review disagreements", () => {
   // Why: the project's prediction is the other choice; using it labels the animal as the model had it.
   it("Use this one on the project's prediction turns it into a user instance as is", async () => {
     proposeA();
-    openClaudeSuggestions();
+    openAiSuggestions();
     render(<CompareReviewWindow />);
     await flush();
     await act(async () => {
@@ -216,7 +216,7 @@ describe("Claude's suggestions in Review disagreements", () => {
     await new Promise((r) => setTimeout(r, 1700));
     expect(toastInfo).toHaveBeenCalledTimes(1);
     const [msg, data] = toastInfo.mock.calls[0] as unknown as [string, { action: { label: string; onClick: () => void } }];
-    expect(msg).toBe("Claude suggested 2 corrections");
+    expect(msg).toBe("AI suggested 2 corrections");
     expect(data.action.label).toBe("Review");
     act(() => data.action.onClick());
     expect(review().open).toBe(true);
@@ -283,7 +283,7 @@ describe("Review window readability (hand-test 2026-11-24)", () => {
     Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 90 });
     Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 30 });
     try {
-      expect(openClaudeSuggestions()).toBe(true);
+      expect(openAiSuggestions()).toBe(true);
       render(<CompareReviewWindow />);
       await flush();
       const names = fx.a.skeleton.nodeNames;

@@ -53,7 +53,7 @@ describe("correction proposals", () => {
     expect(user.points[0].xy).toEqual([100, 100]); // unchanged node keeps the model's position
     expect(useAppStore.getState().frameIdx).toBe(30);
     expect(useAppStore.getState().instance).toBe(user);
-    expect(fx.ctx.undoCommandName).toBe("Claude: tail was on the floor");
+    expect(fx.ctx.undoCommandName).toBe("AI: tail was on the floor");
     expect(proposalState(store().proposals[0])).toBe("accepted");
     expect(correctionResult(store().proposals[0])).toBe(user);
   });
@@ -160,7 +160,7 @@ describe("correction proposals", () => {
     expect(lf30().userInstances).toHaveLength(0);
     expect(lf30().predictedInstances.map((x) => poseOf(x))).toEqual([poseOf(fx.a), poseOf(fx.b)]);
     expect(proposalState(store().proposals[0])).toBe("undone");
-    expect(fx.ctx.undoCommandName).toBe("Revert Claude: tail was on the floor");
+    expect(fx.ctx.undoCommandName).toBe("Revert AI: tail was on the floor");
     fx.ctx.undo(); // undoing the revert brings the accepted label back
     expect(lf30().userInstances[0].points[2].xy).toEqual([150, 125]);
     expect(proposalState(store().proposals[0])).toBe("accepted");
