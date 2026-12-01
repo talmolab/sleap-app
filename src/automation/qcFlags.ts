@@ -5,7 +5,9 @@
  * Id format: `v{videoIdx}:f{frameIdx}:i{instIdx}:{kind}`, where `instIdx`
  * indexes the frame's USER instances (as QC does) or is `-` for a frame-level
  * finding, and `kind` is the rule kind (`duplicate`, `chirality`, …) or
- * `anomaly` for the statistical/GMM score. A repeat of the same kind on the
+ * `anomaly` for the statistical/GMM score. A flag on a drawn box is
+ * `v{videoIdx}:f{frameIdx}:b{boxIdx}:{kind}` (`boxIdx` indexes `lf.bboxes`);
+ * box flags can be listed and rendered but not fixed or ignored. A repeat of the same kind on the
  * same instance gets a `#2`, `#3`… suffix. Flags on instances the user
  * ignored (#470) are left out, as is anything an edit has since cleared.
  */
@@ -25,8 +27,10 @@ export interface QcFlag {
   id: string;
   videoIdx: number;
   frameIdx: number;
-  /** Index into the frame's user instances; null for a frame-level finding. */
+  /** Index into the frame's user instances; null for a frame-level or box finding. */
   instIdx: number | null;
+  /** Index into the frame's `bboxes` for a drawn-box finding; else null. */
+  boxIdx: number | null;
   /** Rule kind, or "anomaly" for the statistical/GMM score. */
   kind: string;
   message: string;
@@ -40,13 +44,21 @@ export interface ParsedFlagId {
   videoIdx: number;
   frameIdx: number;
   instIdx: number | null;
+  boxIdx: number | null;
   kind: string;
 }
 
-const FLAG_ID = /^v(\d+):f(\d+):i(\d+|-):([a-z_]+)(?:#\d+)?$/;
+const FLAG_ID = /^v(\d+):f(\d+):(?:i(\d+|-)|b(\d+)):([a-z_]+)(?:#\d+)?$/;
 
-export function makeFlagId(videoIdx: number, frameIdx: number, instIdx: number | null, kind: string) {
-  return `v${videoIdx}:f${frameIdx}:i${instIdx ?? "-"}:${kind}`;
+export function makeFlagId(
+  videoIdx: number,
+  frameIdx: number,
+  instIdx: number | null,
+  kind: string,
+  boxIdx: number | null = null,
+) {
+  const at = boxIdx !== null ? `b${boxIdx}` : `i${instIdx ?? "-"}`;
+  return `v${videoIdx}:f${frameIdx}:${at}:${kind}`;
 }
 
 export function parseFlagId(id: string): ParsedFlagId {
@@ -60,8 +72,9 @@ export function parseFlagId(id: string): ParsedFlagId {
   return {
     videoIdx: Number(m[1]),
     frameIdx: Number(m[2]),
-    instIdx: m[3] === "-" ? null : Number(m[3]),
-    kind: m[4],
+    instIdx: m[3] === undefined || m[3] === "-" ? null : Number(m[3]),
+    boxIdx: m[4] === undefined ? null : Number(m[4]),
+    kind: m[5],
   };
 }
 
@@ -103,7 +116,7 @@ export function listQcFlags(): QcFlag[] {
   const out: QcFlag[] = [];
   const seen = new Map<string, number>();
   const push = (flag: Omit<QcFlag, "id">) => {
-    const base = makeFlagId(flag.videoIdx, flag.frameIdx, flag.instIdx, flag.kind);
+    const base = makeFlagId(flag.videoIdx, flag.frameIdx, flag.instIdx, flag.kind, flag.boxIdx);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     out.push({ id: n === 1 ? base : `${base}#${n}`, ...flag });
@@ -119,6 +132,7 @@ export function listQcFlags(): QcFlag[] {
         videoIdx: e.videoIdx,
         frameIdx: e.frameIdx,
         instIdx: a.instIdx,
+        boxIdx: null,
         kind: "anomaly",
         message: qcIssueText(a, v, nodeNames),
         score: Math.round(v.score * 1000) / 1000,
@@ -130,6 +144,7 @@ export function listQcFlags(): QcFlag[] {
         videoIdx: e.videoIdx,
         frameIdx: e.frameIdx,
         instIdx: r.instanceIdx ?? null,
+        boxIdx: r.bboxIdx ?? null,
         kind: r.kind,
         message: r.message,
         score: null,

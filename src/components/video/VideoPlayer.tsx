@@ -1671,6 +1671,17 @@ export function VideoPlayer() {
     useAppStore.getState().set("selectedBboxIdx", null);
   }, [frameIdx, video]);
 
+  // Label QC: select a flagged box once its frame is on screen (after the
+  // frame-change clear above, which runs first).
+  const qcBboxFocus = useQcStore((s) => s.bboxFocus);
+  useEffect(() => {
+    if (!qcBboxFocus || !labeledFrame) return;
+    const idx = (labeledFrame.bboxes ?? []).indexOf(qcBboxFocus.box as never);
+    if (idx < 0) return;
+    useQcStore.setState({ bboxFocus: null });
+    useAppStore.getState().set("selectedBboxIdx", idx);
+  }, [qcBboxFocus, labeledFrame]);
+
   // Esc leaves the box tool, else drops the box selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

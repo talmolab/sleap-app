@@ -113,6 +113,11 @@ interface QcState {
    * screen, then clears it.
    */
   nodeFocus: { instance: Instance; node: number } | null;
+  /**
+   * One-shot request for the canvas to select this drawn box (a box flag).
+   * VideoPlayer applies it once the box's frame is on screen, then clears it.
+   */
+  bboxFocus: { box: object } | null;
   /** Detector Settings for the current project (`threshold` mirrors anomalyThreshold). */
   settings: QcSettings;
   /** The settings the current results were computed with (null before a run). */
@@ -165,6 +170,7 @@ export const useQcStore = create<QcState>((set, get) => ({
   reviewOrder: "severity",
   rescored: new Map(),
   nodeFocus: null,
+  bboxFocus: null,
   settings: DEFAULT_QC_SETTINGS,
   runSettings: null,
   hiddenIssues: new Set(),
@@ -195,6 +201,9 @@ export const useQcStore = create<QcState>((set, get) => ({
         duplicateIou: settings.duplicateIou,
         chainTurnDeg: settings.chainTurnDeg,
         chainInversion: settings.chainInversion,
+        bboxMargin: settings.bboxMargin,
+        bboxDuplicateIou: settings.bboxDuplicateIou,
+        bboxSizeZ: settings.bboxSizeZ,
       });
     } catch {
       findings = [];
@@ -301,6 +310,7 @@ export const useQcStore = create<QcState>((set, get) => ({
       reviewOpen: false,
       rescored: new Map(),
       nodeFocus: null,
+      bboxFocus: null,
       labels: null,
       state: "idle",
       progress: 0,
@@ -533,7 +543,19 @@ export function goToQcEntry(labels: Labels, e: QcQueueEntry): void {
   app.setInstance(inst);
   // Zoom to it (the canvas waits for the new frame to render first).
   if (inst) app.set("fitSelection", true);
+  // Only box flags (no instance to pick): select the first flagged box.
+  const boxIdx = inst ? undefined : e.rules.find((r) => r.bboxIdx !== undefined)?.bboxIdx;
+  focusQcBox(lf, boxIdx);
   if (useQcStore.getState().reviewOpen) focusProblemNode(e, instIdx, inst);
+}
+
+/**
+ * Select a flagged drawn box (`lf.bboxes[bboxIdx]`) once its frame is on
+ * screen. Call after switching to the frame; a no-op without a box.
+ */
+export function focusQcBox(lf: LabeledFrame | undefined, bboxIdx: number | undefined): void {
+  const box = bboxIdx !== undefined ? lf?.bboxes?.[bboxIdx] : undefined;
+  useQcStore.setState({ bboxFocus: box ? { box } : null });
 }
 
 /**

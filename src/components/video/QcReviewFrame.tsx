@@ -278,6 +278,8 @@ function ReviewFooter() {
   const instIdx = selected && lf ? lf.userInstances.indexOf(selected) : -1;
   const flagged = entry?.anomalies.find(({ a }) => a.instIdx === instIdx);
   const rules = entry?.rules.filter((r) => r.instanceIdx === instIdx) ?? [];
+  // Nothing selected on a frame with box flags: say what's wrong with the box.
+  const boxRule = instIdx < 0 ? entry?.rules.find((r) => r.bboxIdx !== undefined) : undefined;
   const ignorable = !!entry && instIdx >= 0 && !entry.ok.includes(instIdx) && (!!flagged || rules.length > 0);
   // Re-scored after an edit and no longer flagged (rules aren't re-checked).
   const looksOk = !!flagged?.a.rescored && !flagged.v.flagged && rules.length === 0;
@@ -287,9 +289,11 @@ function ReviewFooter() {
       ? qcIssueText(flagged.a, flagged.v, (selected?.skeleton ?? skeleton)?.nodeNames ?? [])
       : rules[0]
         ? rules[0].message
-        : entry
-          ? "Select a flagged instance (outlined in red)."
-          : "No flags on this frame.";
+        : boxRule
+          ? boxRule.message
+          : entry
+            ? "Select a flagged instance (outlined in red)."
+            : "No flags on this frame.";
 
   const chip = (label: string, score: number | null, cut: number | null) =>
     score != null && (

@@ -174,11 +174,28 @@ function LabelQcPanelContent() {
       {e.rules.map((r, i) => {
         const soft = SOFT_QC_KINDS.has(r.kind);
         const ok = r.instanceIdx !== undefined && e.ok.includes(r.instanceIdx);
+        // A box flag selects its box (this card is the frame on screen).
+        const selectBox =
+          r.bboxIdx !== undefined
+            ? () => useAppStore.getState().set("selectedBboxIdx", r.bboxIdx!)
+            : undefined;
         return (
           <div
             key={`r${i}`}
+            {...(selectBox && {
+              role: "button",
+              tabIndex: 0,
+              title: "Select this box",
+              onClick: selectBox,
+              onKeyDown: (ev: React.KeyboardEvent) => {
+                if (ev.key !== "Enter" && ev.key !== " ") return;
+                ev.preventDefault();
+                selectBox();
+              },
+            })}
             className={cn(
               "rounded border px-2 py-1.5",
+              selectBox && "cursor-pointer hover:bg-muted/40",
               ok
                 ? "border-border/60"
                 : soft
@@ -202,6 +219,9 @@ function LabelQcPanelContent() {
               {QC_KIND_LABEL[r.kind]}
               {r.instanceIdx !== undefined && (
                 <span className="text-muted-foreground">· inst {r.instanceIdx + 1}</span>
+              )}
+              {r.bboxIdx !== undefined && (
+                <span className="text-muted-foreground">· box {r.bboxIdx + 1}</span>
               )}
               {r.instanceIdx !== undefined && okControl(e, r.instanceIdx)}
             </div>
