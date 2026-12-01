@@ -2573,12 +2573,22 @@ instances' tracks. To find where it goes wrong, set the seekbar header to
 <li>Check the worker is running: <code>sleap-connect serve</code> on the GPU machine. A worker
   that isn't shows <strong>Offline</strong> in the Connect window.</li>
 <li><strong>This pairing code expired</strong> — run <code>sleap-connect pair</code> again and paste the new code.</li>
-<li><strong>This ticket has no worker address</strong> — fill in <strong>Worker address</strong> under the code,
-  for example <code>ws://192.168.1.42:9631</code>. This computer must be able to reach that
-  address.</li>
+<li><strong>This ticket has no worker address</strong> — for a local worker or one forwarded over
+  an SSH tunnel (<code>ssh -L 9631:127.0.0.1:9631 -L 9632:127.0.0.1:9632 &lt;user&gt;@&lt;host&gt;</code>),
+  fill in <code>ws://127.0.0.1:9631</code> under <strong>Worker address</strong>. Direct <code>ws://</code> connections
+  to remote LAN or Tailscale IPs are blocked by the app's security policy — use
+  remote pairing (<code>--remote</code>) in the desktop app or an SSH tunnel instead.</li>
 <li><strong>Has a new identity</strong> — the address now answers as a different worker (it
   was reinstalled, or the IP moved). Click <strong>Re-pair</strong> on its card and paste a
   fresh code from <code>sleap-connect pair</code>.</li>
+<li><strong>This worker runs an older sleap-connect</strong> — the worker is a release this
+  app can't talk to (for example the 0.0.x releases a bare
+  <code>uvx sleap-connect</code> installs). Stop it and start it again with the
+  <code>uvx</code> command from the Connect panel (<code>sleap-connect[nn]&gt;=0.1.0a0</code>); the
+  message includes that command.</li>
+<li><strong>This worker runs a newer sleap-connect</strong> — update SLEAP.</li>
+<li><strong>Connection closed by the worker: …</strong> — the text after the colon is the
+  worker's own reason for closing the connection.</li>
 <li><strong>Reconnecting…</strong> — the app retries on its own. Jobs keep running on the
   worker meanwhile.</li>
 <li><strong>Busy</strong> is not an error: the worker is running a job, and new jobs wait in
