@@ -16,6 +16,7 @@ import {
   buildQcQueue,
   hideOkFlags,
   liveQcEntry,
+  qcIsBoxOk,
   qcIsOk,
   useQcStore,
 } from "@/stores/qcStore";
@@ -107,7 +108,13 @@ export function listQcFlags(): QcFlag[] {
   const qc = useQcStore.getState();
   const gmmThreshold = qc.anomaly?.gmmThreshold ?? null;
   const queue = hideOkFlags(
-    buildQcQueue(qc.findings, qc.anomaly, qc.threshold, qcIsOk(labels, qc.dismissed)),
+    buildQcQueue(
+      qc.findings,
+      qc.anomaly,
+      qc.threshold,
+      qcIsOk(labels, qc.dismissed),
+      qcIsBoxOk(labels, qc.dismissed),
+    ),
   );
   const skeleton = useAppStore.getState().skeleton ?? labels.skeletons[0];
   const nodeNames = skeleton?.nodeNames ?? [];

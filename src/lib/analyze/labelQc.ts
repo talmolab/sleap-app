@@ -85,10 +85,17 @@ export interface QcFinding {
   instanceIdx?: number;
   /**
    * Present for box findings: an index into `lf.bboxes` (all boxes, as the
-   * Boxes list numbers them). Box findings never set `instanceIdx`, so they
-   * read as frame-level to Mark OK and the connector's fix tools.
+   * Boxes list numbers them). Box findings never set `instanceIdx`: Ignore
+   * marks the box OK (qcBoxMarkKey), and the connector's fix tools refuse them.
    */
   bboxIdx?: number;
+  /** Duplicate boxes: the other box of the pair. */
+  otherBboxIdx?: number;
+  /**
+   * The flagged box object itself, so Review can tell when `lf.bboxes` has
+   * changed since the run (a deleted box shifts the indices after it).
+   */
+  bbox?: object;
 }
 
 export interface QcOptions {
@@ -117,7 +124,8 @@ type BoxLike = {
   y2: number;
   angle?: number;
   category?: string;
-  instance?: object | null;
+  track?: { name?: string } | null;
+  instance?: { track?: { name?: string } | null } | null;
   isPredicted?: boolean;
 };
 
@@ -131,6 +139,7 @@ function plainUserBoxes(
   bboxes.forEach((b, i) => {
     if (b.isPredicted) return;
     const linked = b.instance ? userInstances.indexOf(b.instance) : -1;
+    const track = b.track ?? b.instance?.track ?? null;
     boxes.push({
       x1: b.x1,
       y1: b.y1,
@@ -139,6 +148,7 @@ function plainUserBoxes(
       angle: b.angle ?? 0,
       category: b.category ?? "",
       link: !b.instance ? null : linked >= 0 ? linked : "other",
+      track: track ? (track.name ?? "") : null,
     });
     boxIdx.push(i);
   });
@@ -176,7 +186,7 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
   const findings: QcFinding[] = [];
   const videos = labels.videos;
   // User boxes per frame, checked together after the instance rules.
-  const boxFrames: BoxFrame<{ video: Video; videoIdx: number; frameIdx: number }>[] = [];
+  const boxFrames: BoxFrame<{ video: Video; videoIdx: number; frameIdx: number; raw: BoxLike[] }>[] = [];
 
   // The ordered chains for chain-order are derived once per skeleton: its
   // unbranched runs of 4+ nodes. Skeletons without one (star-shaped) skip it.
@@ -267,7 +277,7 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
         const { boxes, boxIdx } = plainUserBoxes(rawBoxes, insts as unknown as object[]);
         if (boxes.length > 0) {
           boxFrames.push({
-            key: { video, videoIdx: v, frameIdx: lf.frameIdx },
+            key: { video, videoIdx: v, frameIdx: lf.frameIdx, raw: rawBoxes },
             group: String(v),
             boxes,
             boxIdx,
@@ -363,12 +373,19 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
     }
   }
 
-  for (const b of runBoxQc(boxFrames, {
+  for (const { key: { raw, ...key }, ...b } of runBoxQc(boxFrames, {
     margin: opts.bboxMargin,
     duplicateIou: opts.bboxDuplicateIou,
     sizeZ: opts.bboxSizeZ,
   })) {
-    findings.push({ kind: b.kind, message: b.message, ...b.key, bboxIdx: b.boxIdx });
+    findings.push({
+      kind: b.kind,
+      message: b.message,
+      ...key,
+      bboxIdx: b.boxIdx,
+      bbox: raw[b.boxIdx],
+      ...(b.otherBoxIdx !== undefined && { otherBboxIdx: b.otherBoxIdx }),
+    });
   }
 
   return findings;

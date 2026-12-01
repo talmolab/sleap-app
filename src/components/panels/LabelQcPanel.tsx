@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/appStore";
 import {
   buildQcQueue,
+  focusQcBox,
   goToQcEntry,
   hasOpenFlags,
   hideOkFlags,
@@ -29,7 +30,9 @@ import {
   markQcOkAndAdvance,
   openQcReview,
   qcFrameKey,
+  qcIsBoxOk,
   qcIsOk,
+  qcRuleIsOk,
   sortQcQueue,
   stepQcQueue,
   useQcStore,
@@ -74,6 +77,7 @@ function LabelQcPanelContent() {
     setThreshold,
     setShowDismissed,
     unmarkOk,
+    unmarkBoxOk,
   } = useQcStore();
 
   // Switched-off detectors and hidden issue types left out (shared with every view).
@@ -84,7 +88,14 @@ function LabelQcPanelContent() {
   // The run's GMM threshold, even while the GMM is switched off (for the help text).
   const runGmmCut = useQcStore((s) => s.anomaly?.gmmThreshold ?? null);
   const full = useMemo(
-    () => buildQcQueue(view.findings, view.anomaly, view.threshold, qcIsOk(labels, dismissed)),
+    () =>
+      buildQcQueue(
+        view.findings,
+        view.anomaly,
+        view.threshold,
+        qcIsOk(labels, dismissed),
+        qcIsBoxOk(labels, dismissed),
+      ),
     // editSeq isn't read, but each edit can change a fingerprint.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [view, labels, dismissed, editSeq],
@@ -94,7 +105,7 @@ function LabelQcPanelContent() {
     [full, showDismissed, reviewOrder],
   );
   const openCount = useMemo(() => full.filter(hasOpenFlags).length, [full]);
-  const okCount = useMemo(() => full.reduce((n, e) => n + e.ok.length, 0), [full]);
+  const okCount = useMemo(() => full.reduce((n, e) => n + e.ok.length + e.okBoxes.length, 0), [full]);
   const videoIdx = labels && video ? labels.videos.indexOf(video) : -1;
   const pos = queue.findIndex((e) => e.videoIdx === videoIdx && e.frameIdx === frameIdx);
   // The current frame's card shows instances re-scored in Review with their new scores.
@@ -145,6 +156,33 @@ function LabelQcPanelContent() {
       </Button>
     );
 
+  /** The same for one flagged drawn box (Ignore marks the box OK as it is). */
+  const boxOkControl = (e: QcQueueEntry, bboxIdx: number) =>
+    e.okBoxes.includes(bboxIdx) ? (
+      <span className="ml-auto flex shrink-0 items-center gap-1">
+        <span className="rounded bg-green-500/15 px-1 text-[10px] text-green-500">Ignored</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-5 px-1.5 text-[10px]"
+          onClick={() => unmarkBoxOk(e.videoIdx, e.frameIdx, bboxIdx)}
+          title="Flag this box again"
+        >
+          Undo
+        </Button>
+      </span>
+    ) : (
+      <Button
+        size="sm"
+        variant="outline"
+        className="ml-auto h-5 shrink-0 border-blue-500/50 px-1.5 text-[10px] text-blue-400 hover:bg-blue-500/10"
+        onClick={() => markQcOkAndAdvance(e.videoIdx, e.frameIdx, bboxIdx, "box")}
+        title="This box is fine: hide its flags and go to the next one (3)"
+      >
+        Ignore
+      </Button>
+    );
+
   const scoreBar = (label: string, score: number | null, cut: number | null) => (
     <div className="flex items-center gap-1.5">
       <span className="w-12 text-[10px] text-muted-foreground">{label}</span>
@@ -173,11 +211,11 @@ function LabelQcPanelContent() {
       )}
       {e.rules.map((r, i) => {
         const soft = SOFT_QC_KINDS.has(r.kind);
-        const ok = r.instanceIdx !== undefined && e.ok.includes(r.instanceIdx);
-        // A box flag selects its box (this card is the frame on screen).
+        const ok = qcRuleIsOk(e, r);
+        // A box flag selects its box and zooms to it (this card is the frame on screen).
         const selectBox =
           r.bboxIdx !== undefined
-            ? () => useAppStore.getState().set("selectedBboxIdx", r.bboxIdx!)
+            ? () => focusQcBox(useAppStore.getState().labeledFrame ?? undefined, r.bboxIdx, r.otherBboxIdx)
             : undefined;
         return (
           <div
@@ -186,9 +224,12 @@ function LabelQcPanelContent() {
               role: "button",
               tabIndex: 0,
               title: "Select this box",
-              onClick: selectBox,
+              onClick: (ev: React.MouseEvent) => {
+                if ((ev.target as HTMLElement).closest("button")) return;
+                selectBox();
+              },
               onKeyDown: (ev: React.KeyboardEvent) => {
-                if (ev.key !== "Enter" && ev.key !== " ") return;
+                if (ev.target !== ev.currentTarget || (ev.key !== "Enter" && ev.key !== " ")) return;
                 ev.preventDefault();
                 selectBox();
               },
@@ -224,6 +265,7 @@ function LabelQcPanelContent() {
                 <span className="text-muted-foreground">· box {r.bboxIdx + 1}</span>
               )}
               {r.instanceIdx !== undefined && okControl(e, r.instanceIdx)}
+              {r.bboxIdx !== undefined && boxOkControl(e, r.bboxIdx)}
             </div>
             <p className={cn("mt-0.5 text-[11px] text-muted-foreground", ok && "opacity-60")}>
               {r.message}
@@ -293,7 +335,7 @@ function LabelQcPanelContent() {
     e.rules.length > 0 && (e.definite || e.anomalies.length === 0)
       ? QC_KIND_LABEL[e.rules[0].kind]
       : (e.anomalies[0]?.v.issue ?? "");
-  const allOk = (e: QcQueueEntry) => e.ok.length > 0 && !hasOpenFlags(e);
+  const allOk = (e: QcQueueEntry) => e.ok.length + e.okBoxes.length > 0 && !hasOpenFlags(e);
   /** Every issue on the frame, one per line (the row's hover text). */
   const allIssues = (e: QcQueueEntry) =>
     [

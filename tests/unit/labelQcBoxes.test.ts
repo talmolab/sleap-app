@@ -8,6 +8,7 @@ import {
   PredictedBoundingBox,
   PredictedInstance,
   Skeleton,
+  Track,
   UserBoundingBox,
   Video,
 } from "@talmolab/sleap-io.js";
@@ -194,6 +195,40 @@ describe("runBoxQc", () => {
     expect(runBoxQc([frame([box(0, 0, Number.NaN, 10)])])[0].message).toBe("Box 1 has no size (missing corners)");
   });
 
+  it("3. compares a tracked box with its own track's boxes, not other animals'", () => {
+    // Why: a small and a large mouse must not make each other size outliers.
+    const small = [0, 1, 2, 3, 4, 5].map((i) => frame([box(0, 0, 20 + (i % 2), 20, { track: "pup" })]));
+    const big = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) =>
+      frame([box(0, 0, 80 + (i % 2), 80, { track: "dam" })]),
+    );
+    expect(runBoxQc([...small, ...big])).toEqual([]);
+    // Untracked, the same boxes are one group: every small box is "too small".
+    const untracked = [...small, ...big].map((f) => ({
+      ...f,
+      key: seq++,
+      boxes: f.boxes.map((b) => ({ ...b, track: null })),
+    }));
+    expect(runBoxQc(untracked).filter((f) => f.kind === "bbox_size")).toHaveLength(6);
+    // A pup box the size of the dam's is flagged, and the message names the track.
+    const odd = frame([box(0, 0, 80, 80, { track: "pup" })]);
+    const fs = runBoxQc([...small, ...big, odd]);
+    expect(fs.map((f) => [f.kind, f.key])).toEqual([["bbox_size", odd.key]]);
+    expect(fs[0].message).toMatch(/^Box 1 is 1[56]× the usual area of track "pup"'s boxes in this video$/);
+  });
+
+  it("3. compares an untracked box with every box of its category in the video", () => {
+    const tracked = [0, 1, 2, 3, 4, 5].map((i) => frame([box(0, 0, 20 + (i % 2), 20, { track: "a" })]));
+    const stray = frame([box(0, 0, 80, 80)]);
+    const fs = runBoxQc([...tracked, stray]);
+    expect(fs.map((f) => [f.kind, f.key])).toEqual([["bbox_size", stray.key]]);
+    expect(fs[0].message).toMatch(/the usual box area in this video$/);
+  });
+
+  it("4. a duplicate names the other box of the pair", () => {
+    const [f] = runBoxQc([frame([box(0, 0, 20, 20), box(0, 0, 20, 21)])]);
+    expect(f).toMatchObject({ kind: "bbox_duplicate", boxIdx: 0, otherBoxIdx: 1 });
+  });
+
   it("numbers boxes by their place in lf.bboxes", () => {
     const f = frame([box(0, 0, 20, 0)]);
     f.boxIdx = [3];
@@ -231,6 +266,25 @@ describe("runLabelQc with drawn boxes", () => {
     ]);
     // Instance 1 = the first USER instance (the prediction is skipped).
     expect(fs[2].message).toBe("1 of 3 points of instance 1 lie outside its box 2");
+  });
+
+  it("takes a box's track from the box, else from its linked pose", () => {
+    const pup = new Track("pup");
+    const frames = [0, 1, 2, 3, 4, 5, 6].map((i) => {
+      const inst = user(i * 30, 0);
+      inst.track = pup;
+      const b = new UserBoundingBox({ x1: i * 30, y1: 0, x2: i * 30 + 20 + (i % 2), y2: 20 });
+      b.instance = inst;
+      return new LabeledFrame({ video, frameIdx: i, instances: [inst], bboxes: [b] });
+    });
+    const big = new UserBoundingBox({ x1: 0, y1: 100, x2: 80, y2: 180, track: pup });
+    frames.push(new LabeledFrame({ video, frameIdx: 9, bboxes: [big] }));
+    const labels = new Labels({ labeledFrames: frames, skeletons: [skeleton], videos: [video] });
+    const size = runLabelQc(labels).filter((f) => f.kind === "bbox_size");
+    expect(size.map((f) => f.frameIdx)).toEqual([9]);
+    expect(size[0].message).toContain('track "pup"');
+    // The finding keeps the box itself, so Review can tell when indices shift.
+    expect(size[0].bbox).toBe(big);
   });
 
   it("finds nothing about boxes in a box-only project", () => {
@@ -298,8 +352,86 @@ describe("going to a box flag", () => {
       anomalies: [],
       worst: 0,
       ok: [],
+      okBoxes: [],
     });
     expect(useAppStore.getState().frameIdx).toBe(3);
     expect(useQcStore.getState().bboxFocus?.box).toBe(boxes[1]);
+  });
+});
+
+describe("ignoring and targeting box flags", () => {
+  // Why: Review's Ignore / Delete box must act on the flagged box, and an
+  // ignored box must stay ignored only while it is unchanged.
+  const setup = async () => {
+    const { useAppStore } = await import("@/stores/appStore");
+    const qcStore = await import("@/stores/qcStore");
+    const skeleton = new Skeleton({ nodes: ["a"] });
+    const video = new Video({ filename: "/v/c.mp4", backendMetadata: { shape: [10, 64, 64, 1] }, openBackend: false });
+    const boxes = [
+      new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }),
+      new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 11 }),
+      new UserBoundingBox({ x1: 30, y1: 30, x2: 31, y2: 30 }),
+    ];
+    const lf = new LabeledFrame({ video, frameIdx: 2, bboxes: boxes });
+    const labels = new Labels({ labeledFrames: [lf], skeletons: [skeleton], videos: [video] });
+    useAppStore.getState().setLabels(labels, "t.slp");
+    const rule = (kind: "bbox_duplicate" | "bbox_degenerate", bboxIdx: number, otherBboxIdx?: number) => ({
+      kind,
+      message: kind,
+      video,
+      videoIdx: 0,
+      frameIdx: 2,
+      bboxIdx,
+      bbox: boxes[bboxIdx],
+      ...(otherBboxIdx !== undefined && { otherBboxIdx }),
+    });
+    const findings = [rule("bbox_duplicate", 0, 1), rule("bbox_degenerate", 2)];
+    return { useAppStore, ...qcStore, labels, lf, boxes, findings };
+  };
+
+  it("buildQcQueue lists boxes marked OK, and hideOkFlags drops their flags", async () => {
+    const { buildQcQueue, hideOkFlags, hasOpenFlags, findings } = await setup();
+    const [e] = buildQcQueue(findings, null, 0.7, undefined, (_v, _f, b) => b === 2);
+    expect(e.okBoxes).toEqual([2]);
+    expect(hasOpenFlags(e)).toBe(true);
+    expect(hideOkFlags([e])[0].rules.map((r) => r.bboxIdx)).toEqual([0]);
+    const [all] = buildQcQueue(findings, null, 0.7, undefined, () => true);
+    expect(all.definite).toBe(false);
+    expect(hasOpenFlags(all)).toBe(false);
+    expect(hideOkFlags([all])).toEqual([]);
+  });
+
+  it("a box mark matches the box as it is: resizing it flags it again", async () => {
+    const { useQcStore, qcIsBoxOk, labels, boxes } = await setup();
+    useQcStore.setState({ dismissed: new Set(), dismissedProject: "p" });
+    useQcStore.getState().markBoxOk(0, 2, 2);
+    expect(qcIsBoxOk(labels, useQcStore.getState().dismissed)?.(0, 2, 2)).toBe(true);
+    expect(qcIsBoxOk(labels, useQcStore.getState().dismissed)?.(0, 2, 0)).toBe(false);
+    boxes[2].x2 = 40;
+    expect(qcIsBoxOk(labels, useQcStore.getState().dismissed)?.(0, 2, 2)).toBe(false);
+    useQcStore.getState().unmarkBoxOk(0, 2, 2);
+    boxes[2].x2 = 31;
+    expect(qcIsBoxOk(labels, useQcStore.getState().dismissed)?.(0, 2, 2)).toBe(true);
+  });
+
+  it("qcTargetBox: the selected flagged box, else the first open one; never a shifted one", async () => {
+    const { buildQcQueue, qcTargetBox, findings, lf } = await setup();
+    const [e] = buildQcQueue(findings, null, 0.7);
+    expect(qcTargetBox(e, lf, null, false)).toBe(0);
+    expect(qcTargetBox(e, lf, 2, false)).toBe(2);
+    // Box 2 (index 1) has no flag of its own: fall back to the first.
+    expect(qcTargetBox(e, lf, 1, false)).toBe(0);
+    // With an instance selected, only a selected flagged box counts.
+    expect(qcTargetBox(e, lf, null, true)).toBe(null);
+    expect(qcTargetBox(e, lf, 2, true)).toBe(2);
+    // Box 1 deleted since the run: indices shifted, so no flag here is current.
+    lf.bboxes.splice(0, 1);
+    expect(qcTargetBox(e, lf, null, false)).toBe(null);
+  });
+
+  it("goToQcEntry zooms to a duplicate's pair", async () => {
+    const { buildQcQueue, goToQcEntry, useQcStore, labels, boxes, findings } = await setup();
+    goToQcEntry(labels, buildQcQueue(findings, null, 0.7)[0]);
+    expect(useQcStore.getState().bboxFocus).toEqual({ box: boxes[0], also: boxes[1] });
   });
 });

@@ -23,6 +23,11 @@ export interface PlainBox {
    * "other" for an instance QC doesn't check (a prediction), null if unlinked.
    */
   link: number | "other" | null;
+  /**
+   * The box's track (its own, else its linked pose's), as a name; null or
+   * absent when untracked. A tracked box's size is compared with its track's.
+   */
+  track?: string | null;
 }
 
 export interface BoxFrame<K> {
@@ -50,6 +55,8 @@ export interface BoxFinding<K> {
   kind: BoxIssueKind;
   /** Index in `lf.bboxes` (for duplicates, the first box of the pair). */
   boxIdx: number;
+  /** Duplicates: the other box of the pair (index in `lf.bboxes`). */
+  otherBoxIdx?: number;
   message: string;
 }
 
@@ -64,7 +71,7 @@ export interface BoxQcOptions {
 
 /** Boxes thinner than this many pixels on either side are degenerate. */
 export const MIN_BOX_SIDE = 2;
-/** The size check needs this many boxes in a group (video + category). */
+/** The size check needs this many boxes in a group (a track, or video + category). */
 export const MIN_SIZE_SAMPLES = 6;
 /** Floor on the log-area spread, so near-identical boxes don't make tiny differences outliers. */
 const MIN_LOG_MAD = Math.log(1.05);
@@ -164,17 +171,28 @@ function median(v: number[]): number {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
 
+/** Median and spread (MAD, floored) of log areas; null below MIN_SIZE_SAMPLES areas. */
+function logAreaStats(areas: number[]): { med: number; mad: number } | null {
+  if (areas.length < MIN_SIZE_SAMPLES) return null;
+  const logs = areas.map(Math.log);
+  const med = median(logs);
+  return { med, mad: Math.max(MIN_LOG_MAD, median(logs.map((l) => Math.abs(l - med)))) };
+}
+
+/** `area` as a multiple of the median when its robust z-score reaches `z`, else null. */
+function sizeRatio(area: number, stats: { med: number; mad: number }, z: number): number | null {
+  const d = Math.log(area) - stats.med;
+  return (0.6745 * Math.abs(d)) / stats.mad >= z ? Math.exp(d) : null;
+}
+
 /**
  * Size outliers among `areas`: for each, its area as a multiple of the median
  * when its robust z-score on log area (0.6745 · |log a − median| / MAD)
  * reaches `z`, else null. All null below MIN_SIZE_SAMPLES areas.
  */
 export function boxSizeOutliers(areas: number[], z = 3.5): (number | null)[] {
-  if (areas.length < MIN_SIZE_SAMPLES) return areas.map(() => null);
-  const logs = areas.map(Math.log);
-  const med = median(logs);
-  const mad = Math.max(MIN_LOG_MAD, median(logs.map((l) => Math.abs(l - med))));
-  return logs.map((l) => (0.6745 * Math.abs(l - med) / mad >= z ? Math.exp(l - med) : null));
+  const stats = logAreaStats(areas);
+  return areas.map((a) => (stats ? sizeRatio(a, stats, z) : null));
 }
 
 const fmt = (n: number) => (n >= 10 ? n.toFixed(0) : n.toFixed(1));
@@ -188,6 +206,10 @@ const ofCategory = (c: string) => (c ? `"${c}" ` : "");
  * "No pose" skips categories whose boxes never hold or link a pose anywhere in
  * the project (a box-only project, or a box-only category such as "pellet"
  * next to posed "mouse" boxes): there the boxes are the labels.
+ *
+ * "Size" compares a tracked box with its track's boxes in the same video, so
+ * a small and a large animal don't make each other outliers; an untracked box
+ * with every box of its category in the video.
  */
 export function runBoxQc<K>(frames: BoxFrame<K>[], opts: BoxQcOptions = {}): BoxFinding<K>[] {
   const margin = opts.margin ?? 0.1;
@@ -203,29 +225,47 @@ export function runBoxQc<K>(frames: BoxFrame<K>[], opts: BoxQcOptions = {}): Box
     }
   }
 
-  // Size outliers per video + category, over the boxes that have a size.
-  const sizeRatio = new Map<string, number>(); // `${frame}:${box}` → multiple of the median
-  const groups = new Map<string, { at: string; area: number }[]>();
+  // Size outliers, over the boxes that have a size. A tracked box is checked
+  // against its track's boxes in the video; an untracked one against all boxes
+  // of its category in the video (tracked ones included).
+  const ratios = new Map<string, number>(); // `${frame}:${box}` → multiple of the median
+  const groups = new Map<string, { at: string; area: number; check: boolean }[]>();
+  const addTo = (g: string, x: { at: string; area: number; check: boolean }) => {
+    let arr = groups.get(g);
+    if (!arr) groups.set(g, (arr = []));
+    arr.push(x);
+  };
   frames.forEach((f, fi) =>
     f.boxes.forEach((b, bi) => {
       if (isDegenerateBox(b)) return;
+      const at = `${fi}:${bi}`;
+      const area = boxWidth(b) * boxHeight(b);
       const g = `${f.group}\u0000${b.category}`;
-      let arr = groups.get(g);
-      if (!arr) groups.set(g, (arr = []));
-      arr.push({ at: `${fi}:${bi}`, area: boxWidth(b) * boxHeight(b) });
+      const track = b.track ?? null;
+      addTo(g, { at, area, check: track === null });
+      if (track !== null) addTo(`${g}\u0000${track}`, { at, area, check: true });
     }),
   );
   for (const arr of groups.values()) {
-    boxSizeOutliers(arr.map((x) => x.area), sizeZ).forEach((r, i) => {
-      if (r !== null) sizeRatio.set(arr[i].at, r);
-    });
+    const stats = logAreaStats(arr.map((x) => x.area));
+    if (!stats) continue;
+    for (const x of arr) {
+      const r = x.check ? sizeRatio(x.area, stats, sizeZ) : null;
+      if (r !== null) ratios.set(x.at, r);
+    }
   }
 
   const out: BoxFinding<K>[] = [];
   frames.forEach((f, fi) => {
     const n = (bi: number) => f.boxIdx[bi] + 1;
-    const push = (kind: BoxIssueKind, bi: number, message: string) =>
-      out.push({ key: f.key, kind, boxIdx: f.boxIdx[bi], message });
+    const push = (kind: BoxIssueKind, bi: number, message: string, other?: number) =>
+      out.push({
+        key: f.key,
+        kind,
+        boxIdx: f.boxIdx[bi],
+        message,
+        ...(other !== undefined && { otherBoxIdx: f.boxIdx[other] }),
+      });
     const ok = f.boxes.map((b) => !isDegenerateBox(b));
 
     f.boxes.forEach((b, bi) => {
@@ -246,7 +286,12 @@ export function runBoxQc<K>(frames: BoxFrame<K>[], opts: BoxQcOptions = {}): Box
         if (!ok[i] || !ok[j] || f.boxes[i].category !== f.boxes[j].category) continue;
         const iou = boxIoU(f.boxes[i], f.boxes[j]);
         if (iou >= duplicateIou) {
-          push("bbox_duplicate", i, `Boxes ${n(i)} & ${n(j)} overlap almost entirely (IoU ${iou.toFixed(2)})`);
+          push(
+            "bbox_duplicate",
+            i,
+            `Boxes ${n(i)} & ${n(j)} overlap almost entirely (IoU ${iou.toFixed(2)})`,
+            j,
+          );
         }
       }
     }
@@ -274,12 +319,15 @@ export function runBoxQc<K>(frames: BoxFrame<K>[], opts: BoxQcOptions = {}): Box
     }
 
     f.boxes.forEach((b, bi) => {
-      const r = sizeRatio.get(`${fi}:${bi}`);
+      const r = ratios.get(`${fi}:${bi}`);
       if (r === undefined) return;
+      const times = r >= 1 ? fmt(r) : r.toFixed(2);
       push(
         "bbox_size",
         bi,
-        `Box ${n(bi)} is ${r >= 1 ? fmt(r) : r.toFixed(2)}× the usual ${ofCategory(b.category)}box area in this video`,
+        b.track != null
+          ? `Box ${n(bi)} is ${times}× the usual area of track "${b.track}"'s boxes in this video`
+          : `Box ${n(bi)} is ${times}× the usual ${ofCategory(b.category)}box area in this video`,
       );
     });
   });

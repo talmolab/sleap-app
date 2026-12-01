@@ -130,7 +130,11 @@ export function LabelQcDialog({ open, onOpenChange }: LabelQcDialogProps) {
       setInstance(null);
     }
     if (f.bboxIdx !== undefined && labels) {
-      focusQcBox(labels.find({ video: f.video }).find((x) => x.frameIdx === f.frameIdx), f.bboxIdx);
+      focusQcBox(
+        labels.find({ video: f.video }).find((x) => x.frameIdx === f.frameIdx),
+        f.bboxIdx,
+        f.otherBboxIdx,
+      );
     }
     onOpenChange(false);
   };

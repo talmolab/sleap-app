@@ -148,8 +148,9 @@ export const QC_DETECTOR_ROWS: DetectorRow[] = [
     id: "bbox_size",
     name: "Box size outlier",
     help:
-      "Flags a drawn box far bigger or smaller than the other boxes of its category in the " +
-      "same video. The threshold is a robust z-score on box area; needs at least 6 boxes.",
+      "Flags a drawn box far bigger or smaller than usual in its video: a tracked box is " +
+      "compared with its track's boxes, an untracked one with every box of its category. The " +
+      "threshold is a robust z-score on box area; needs at least 6 boxes to compare with.",
     thresholds: [{ key: "bboxSizeZ", label: "z ≥" }],
   },
 ];
