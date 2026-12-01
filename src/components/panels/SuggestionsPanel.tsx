@@ -249,9 +249,9 @@ export function SuggestionsPanel({
   }, [resetImageFeatureRoi]);
   // stride/random per-video count.
   const [perVideo, setPerVideo] = useState<number | "">(20);
-  // frame_chunk bounds (1-based).
-  const [chunkFrom, setChunkFrom] = useState<number | "">(1);
-  const [chunkTo, setChunkTo] = useState<number | "">(1000);
+  // frame_chunk bounds (0-based, inclusive, like the status bar's frame number).
+  const [chunkFrom, setChunkFrom] = useState<number | "">(0);
+  const [chunkTo, setChunkTo] = useState<number | "">(999);
   // prediction_score params.
   const [scoreLimit, setScoreLimit] = useState(3);
   const [instanceLimitLower, setInstanceLimitLower] = useState(1);
@@ -282,8 +282,9 @@ export function SuggestionsPanel({
   // for image_features, avoids decoding every video in a multi-video project.
   const [target, setTarget] = useState<GenerationTarget>(initialTarget);
   const [frameRangeEnabled, setFrameRangeEnabled] = useState(false);
-  const [rangeFrom, setRangeFrom] = useState<number | "">(1);
-  const [rangeTo, setRangeTo] = useState<number | "">(1000);
+  // 0-based, inclusive (same as frame_chunk).
+  const [rangeFrom, setRangeFrom] = useState<number | "">(0);
+  const [rangeTo, setRangeTo] = useState<number | "">(999);
 
   const [sortCol, setSortCol] = useState<SortColumn>("index");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -558,6 +559,9 @@ export function SuggestionsPanel({
   /** A positive-integer numeric input value (not empty / NaN / < 1). */
   const validPosInt = (v: number | "") =>
     typeof v === "number" && Number.isInteger(v) && v >= 1;
+  /** A frame number: a whole number >= 0 (frames count from 0). */
+  const validFrame = (v: number | "") =>
+    typeof v === "number" && Number.isInteger(v) && v >= 0;
   /** Coerce an empty box to 0 for the params object (only the validated fields matter). */
   const asInt = (v: number | "") => (typeof v === "number" ? v : 0);
   /** number-input onChange that allows an EMPTY box (stored as "") so the user
@@ -594,14 +598,14 @@ export function SuggestionsPanel({
     }
     if (
       method === "frame_chunk" &&
-      (!validPosInt(chunkFrom) || !validPosInt(chunkTo))
+      (!validFrame(chunkFrom) || !validFrame(chunkTo))
     ) {
       toast.error("Frame chunk From/To can't be none or invalid");
       return;
     }
     if (
       frameRangeEnabled &&
-      (!validPosInt(rangeFrom) || !validPosInt(rangeTo))
+      (!validFrame(rangeFrom) || !validFrame(rangeTo))
     ) {
       toast.error("Frame range From/To can't be none or invalid");
       return;
@@ -715,7 +719,7 @@ export function SuggestionsPanel({
               </span>
               <Input
                 type="number"
-                min={1}
+                min={0}
                 value={chunkFrom}
                 onChange={onNumInput(setChunkFrom)}
                 className="h-7 w-16 text-xs"
@@ -724,7 +728,7 @@ export function SuggestionsPanel({
               <span className="text-xs text-muted-foreground shrink-0">To</span>
               <Input
                 type="number"
-                min={1}
+                min={0}
                 value={chunkTo}
                 onChange={onNumInput(setChunkTo)}
                 className="h-7 w-16 text-xs"
@@ -1128,7 +1132,7 @@ export function SuggestionsPanel({
                 </span>
                 <Input
                   type="number"
-                  min={1}
+                  min={0}
                   value={rangeFrom}
                   onChange={onNumInput(setRangeFrom)}
                   className="h-7 w-16 text-xs"
@@ -1139,7 +1143,7 @@ export function SuggestionsPanel({
                 </span>
                 <Input
                   type="number"
-                  min={1}
+                  min={0}
                   value={rangeTo}
                   onChange={onNumInput(setRangeTo)}
                   className="h-7 w-16 text-xs"

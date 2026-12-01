@@ -41,6 +41,22 @@ torso-and-tail in another. Their boxes may barely overlap, so plain IoU misses
 them; the check scores the combination of disjoint visible-node sets and body
 contact instead.
 
+### Drawn boxes
+
+Bounding boxes you draw with the Box tool are checked too:
+
+| Issue | What it means |
+|---|---|
+| **Pose outside box** | Points of the pose a box is linked to lie well outside the box |
+| **Box without pose** | A box holds no pose and isn't linked to one: a stray box, or a missing pose. Skipped for categories that never have poses (a box-only "pellet") |
+| **Box size outlier** | A box far bigger or smaller than usual in its video. A box on a track (its own, or its linked pose's) is compared with that track's boxes, so a small and a large animal don't flag each other; the message names the track. An untracked box is compared with every box of its category in the video |
+| **Duplicate box** | Two boxes of the same category that overlap almost entirely |
+| **Zero-size box** | A box under 2 pixels wide or tall, or missing a corner |
+
+Going to a box flag selects the box and zooms to it (both boxes, for a
+duplicate). In the Review window, **Delete box** deletes it and **Ignore**
+(++3++) hides its flags.
+
 ### Geometric checks
 
 These are the ones you cannot do by eye at scale.
@@ -185,8 +201,10 @@ were touching. To ignore one, select the instance (++f++ already does) and
 press ++3++, or click **Ignore** on its card. That hides every flag on
 that instance (its anomaly and GMM flag and any error QC found on it) and
 moves on: to the next flagged instance on the same frame, else to the next
-flagged frame (also **Go ▸ Ignore Label QC Flag**). Flags on the frame as a
-whole, such as an incomplete frame, can't be ignored this way.
+flagged frame (also **Go ▸ Ignore Label QC Flag**). A flagged drawn box is
+ignored the same way: select it, or with no instance selected ++3++ ignores
+the frame's flagged box. Flags on the frame as a whole, such as an incomplete
+frame, can't be ignored this way.
 
 Ignored instances leave the list, ++f++ / ++shift+f++ and the boxes on the
 video, and a frame whose flags are all ignored leaves the list. The top of the
@@ -194,8 +212,8 @@ panel counts them (**12 flagged frames · 3 ignored**). Click the eye button
 (**Show ignored**) to list them again, greyed with an **Ignored** tag (their
 boxes on the video faded), and click **Undo** on one to flag it again.
 
-Ignoring applies to that instance's pose as it is now. If you edit the pose
-later, it no longer applies: the instance shows up flagged again until you
+Ignoring applies to that instance's pose (or that box) as it is now. If you
+edit it later, it no longer applies: the instance shows up flagged again until you
 ignore it again or a **Rerun** no longer flags it.
 
 Ignored flags are kept on this computer (in the desktop app) or in this browser (on

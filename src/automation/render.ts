@@ -99,16 +99,26 @@ interface CropPicture {
   height: number;
 }
 
+type DrawnBox = LabeledFrame["bboxes"][number];
+
+/** Image-pixel corners of a (possibly rotated) box. */
+function boxCorners(video: LabeledFrame["video"], box: DrawnBox): [number, number][] {
+  return box.corners.map(([x, y]) => toImageCoords(video, x, y) as [number, number]);
+}
+
 /**
  * Draw `instance`'s frame cropped around it and enlarged, every pose drawn,
  * `instance` at full strength with node names and the others dimmed (or, with
- * no instance, the whole frame with every name).
+ * no instance, the whole frame with every name). With `box` (a box flag) the
+ * crop holds that box and its linked pose, and the frame's user boxes are
+ * drawn, the flagged one thick and yellow.
  */
 async function renderCrop(
   lf: LabeledFrame,
   instance: Instance | null,
   where: { videoIdx: number; frameIdx: number },
   maxEdge: number,
+  box: DrawnBox | null = null,
 ): Promise<CropPicture> {
   const labels = requireLabels();
   const video = lf.video;
@@ -134,8 +144,17 @@ async function renderCrop(
     const [x, y] = toImageCoords(video, p.xy[0], p.xy[1]);
     return { xy: [x, y] as [number, number], visible: p.visible };
   });
+  let focus = instance ? instanceBBox(imagePts) : null;
+  if (box) {
+    const linked = box.instance?.points ?? [];
+    const pts = [
+      ...boxCorners(video, box).map((xy) => ({ xy, visible: true })),
+      ...linked.map((p) => ({ xy: toImageCoords(video, p.xy[0], p.xy[1]), visible: p.visible })),
+    ];
+    focus = instanceBBox(pts);
+  }
   const crop = planCrop({
-    bbox: instance ? instanceBBox(imagePts) : null,
+    bbox: focus,
     frameW: frame.width,
     frameH: frame.height,
     maxEdge,
@@ -190,6 +209,20 @@ async function renderCrop(
     draw(rendered, { showLabels: true, poseOpacity: 1 });
   }
 
+  if (box) {
+    for (const b of lf.bboxes) {
+      if (b.isPredicted && b !== box) continue;
+      const c = boxCorners(video, b);
+      if (!c.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) continue;
+      ctx.beginPath();
+      c.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.lineWidth = (b === box ? 3 : 1.5) / crop.scale;
+      ctx.strokeStyle = b === box ? "#facc15" : "rgba(255,255,255,0.8)";
+      ctx.stroke();
+    }
+  }
+
   const blob = await out.convertToBlob({ type: "image/png" });
   return { png: new Uint8Array(await blob.arrayBuffer()), transform, width, height };
 }
@@ -209,12 +242,13 @@ function renderedNodes(instance: Instance | null, transform: RenderTransform): R
   });
 }
 
-/** Render a flag's instance (or, for a frame-level flag, the whole frame). */
+/** Render a flag's instance (or its box, for a box flag; or, for a frame-level flag, the whole frame). */
 export async function renderFlag(flagId: string, opts: { maxEdge?: number } = {}): Promise<FlagRender> {
   const labels = requireLabels();
   const flag = findQcFlag(flagId);
   const { lf, instance } = flagTarget(labels, flag);
-  const pic = await renderCrop(lf, instance, flag, opts.maxEdge ?? DEFAULT_MAX_EDGE);
+  const box = flag.boxIdx !== null ? (lf.bboxes[flag.boxIdx] ?? null) : null;
+  const pic = await renderCrop(lf, instance, flag, opts.maxEdge ?? DEFAULT_MAX_EDGE, box);
   const rec = rememberRender({
     labels,
     pose: instance ? poseOf(instance) : undefined,
