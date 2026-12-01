@@ -63,7 +63,7 @@ import {
   removeFile,
 } from "./nativeWrite";
 import { fileSize, readRange } from "./nativeRange";
-import { legacyV2WriteOptions } from "@/lib/slpFormat";
+import { legacyV2WriteOptions, markLabelsSavedToSource } from "@/lib/slpFormat";
 import { withImageFormat, type PackageImageOptions } from "@/lib/packageImageFormat";
 import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
@@ -102,6 +102,12 @@ export interface SaveEmbeddedPkgStreamingOptions {
    * no local on-disk `sourcePath` exists (e.g. a remote `.pkg.slp` opened from
    * SLEAP Share over HTTP Range requests). Ignored when `sourcePath` is set. */
   sourceRangeSource?: { source: RangeSource; filename: string };
+  /** When `true`, this full save overwrites or becomes the active project's
+   * source file on disk: strictly AFTER the final atomic rename succeeds,
+   * `markSavedToSource` is called on `labels` (with `{ layout }` when an
+   * explicit `"v2"` / `"v3"` `slpVersion` was used). Leave `false`/omitted for
+   * non-source copies (exports, job snapshots, uploads). */
+  savedToSource?: boolean;
 }
 
 /** Fresh, collision-resistant random suffix for a temp file name. */
@@ -437,6 +443,16 @@ async function saveEmbeddedPkgStreamingNow(
       } else {
         await renameFile(stagePath, destPath);
         console.log(`[saveEmbeddedPkgStreaming] renamed ${stagePath} -> ${destPath}`);
+      }
+      if (options?.savedToSource) {
+        const explicitLayout =
+          options.slpVersion === "v2" || options.slpVersion === "v3"
+            ? options.slpVersion
+            : undefined;
+        markLabelsSavedToSource(
+          labels,
+          explicitLayout ? { layout: explicitLayout } : undefined
+        );
       }
     } catch (err) {
       // Clean up in reverse order of creation. Both are best-effort deletes; the

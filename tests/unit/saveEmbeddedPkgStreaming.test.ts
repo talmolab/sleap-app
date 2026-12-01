@@ -12,7 +12,9 @@ class ExportCancelled extends Error {}
 
 const calls: string[] = [];
 const structureOpts: object[] = [];
+const markSavedCalls: Array<{ labels: unknown; options: unknown }> = [];
 const files = new Map<string, number>(); // path -> size
+let renameError: Error | null = null;
 let appendImpl: (opts: { onProgress?: (c: number, t: number) => unknown }) => Promise<void>;
 let plan: {
   sourcePath: string;
@@ -23,6 +25,10 @@ let framesOnDisk: Record<string, number>;
 
 vi.mock("@talmolab/sleap-io.js", () => ({
   ExportCancelled,
+  markSavedToSource: (l: unknown, opts?: unknown) => {
+    calls.push(`markSavedToSource(${JSON.stringify(opts ?? null)})`);
+    markSavedCalls.push({ labels: l, options: opts });
+  },
   saveSlpStructureToBytes: async (_l: unknown, opts: object) => {
     structureOpts.push(opts);
     return new Uint8Array(10);
@@ -74,6 +80,7 @@ vi.mock("@/lib/nativeWrite", () => ({
   writeClose: async () => {},
   renameFile: async (from: string, to: string) => {
     calls.push("rename");
+    if (renameError) throw renameError;
     files.set(to, files.get(from) ?? 0);
     files.delete(from);
   },
@@ -103,7 +110,9 @@ const labels = {} as never;
 beforeEach(() => {
   calls.length = 0;
   structureOpts.length = 0;
+  markSavedCalls.length = 0;
   files.clear();
+  renameError = null;
   (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated = true;
   plan = { sourcePath: "", entries: [], encodeEntries: [{ videoIndex: 0, frameNumbers: [0, 5, 9] }] };
   framesOnDisk = { "video0/frame_numbers": 3 };
@@ -193,5 +202,64 @@ describe("saveEmbeddedPkgStreaming — new embed (no source file)", () => {
     await expect(
       saveEmbeddedPkgStreaming(labels, "/out/x.pkg.slp", null, { embed: "user" })
     ).rejects.toThrow("needs the source file");
+  });
+
+  it("calls markSavedToSource strictly after atomic rename when savedToSource: true, and never for non-source writes or failed renames", async () => {
+    // Default (savedToSource omitted): non-source copy NEVER marks savedToSource.
+    await saveEmbeddedPkgStreaming(labels, "/out/copy.pkg.slp", null, {
+      embed: "user",
+    });
+    expect(markSavedCalls).toEqual([]);
+
+    // savedToSource: true with default slpVersion ("auto"): marks after rename with undefined options.
+    calls.length = 0;
+    await saveEmbeddedPkgStreaming(labels, "/out/source.pkg.slp", null, {
+      embed: "user",
+      savedToSource: true,
+    });
+    expect(markSavedCalls).toEqual([{ labels, options: undefined }]);
+    expect(calls.indexOf("rename")).toBeGreaterThan(-1);
+    expect(calls.indexOf("rename")).toBeLessThan(
+      calls.indexOf("markSavedToSource(null)")
+    );
+
+    // savedToSource: true with explicit slpVersion ("v2" / "v3"): passes { layout }.
+    markSavedCalls.length = 0;
+    await saveEmbeddedPkgStreaming(labels, "/out/source.pkg.slp", null, {
+      embed: "user",
+      slpVersion: "v2",
+      savedToSource: true,
+    });
+    expect(markSavedCalls).toEqual([{ labels, options: { layout: "v2" } }]);
+
+    markSavedCalls.length = 0;
+    await saveEmbeddedPkgStreaming(labels, "/out/source.pkg.slp", null, {
+      embed: "user",
+      slpVersion: "v3",
+      savedToSource: true,
+    });
+    expect(markSavedCalls).toEqual([{ labels, options: { layout: "v3" } }]);
+
+    // Failed atomic rename MUST NOT call markSavedToSource.
+    markSavedCalls.length = 0;
+    renameError = new Error("EXDEV rename failed");
+    await expect(
+      saveEmbeddedPkgStreaming(labels, "/out/source.pkg.slp", null, {
+        embed: "user",
+        savedToSource: true,
+      })
+    ).rejects.toThrow("EXDEV rename failed");
+    expect(markSavedCalls).toEqual([]);
+
+    // Verification failure before rename MUST NOT call markSavedToSource.
+    renameError = null;
+    framesOnDisk = { "video0/frame_numbers": 1 };
+    await expect(
+      saveEmbeddedPkgStreaming(labels, "/out/source.pkg.slp", null, {
+        embed: "user",
+        savedToSource: true,
+      })
+    ).rejects.toThrow("expected 3");
+    expect(markSavedCalls).toEqual([]);
   });
 });

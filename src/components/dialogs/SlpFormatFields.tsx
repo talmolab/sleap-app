@@ -8,8 +8,8 @@
  * metadata key, or carried column that would be dropped before writing.
  */
 import { useState } from "react";
-import type { Format3Summary, SlpVersion } from "@talmolab/sleap-io.js";
-import type { UnlabeledAs } from "@/lib/slpFormatStatus";
+import type { SlpVersion } from "@talmolab/sleap-io.js";
+import type { ProjectFormatSummary, UnlabeledAs } from "@/lib/slpFormatStatus";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { describeFormat3Drops } from "@/lib/slpAccess";
@@ -28,7 +28,7 @@ interface SlpFormatFieldsProps {
   value: SlpFormatExportChoice;
   onChange: (value: SlpFormatExportChoice) => void;
   /** Live format 3.0 feature summary for the project being exported. */
-  summary: Format3Summary | null;
+  summary: ProjectFormatSummary | null;
   /** What `slpVersion: "auto"` will write for this project right now. */
   effectiveAutoVersion: "v2" | "v3";
   /** Prefix for radio ids, unique per dialog. */
@@ -86,7 +86,7 @@ export function SlpFormatFields({
             <div className="text-muted-foreground">
               Writes{" "}
               {effectiveAutoVersion === "v3"
-                ? "SLP 3.0 (preserves unlabeled nodes & metadata)"
+                ? "SLP 3.0 (preserves unlabeled/occluded nodes & metadata)"
                 : "SLP 2.x (compatible with SLEAP 1.x)"}
               .
             </div>
@@ -107,8 +107,8 @@ export function SlpFormatFields({
               SLP 3.0 (sleap-io &gt;= 0.10)
             </div>
             <div className="text-muted-foreground">
-              Preserves unlabeled nodes and metadata. Requires SLEAP 0.2+ or
-              sleap-io &gt;= 0.10.
+              Preserves unlabeled/occluded nodes and metadata. Requires SLEAP
+              0.2+ or sleap-io &gt;= 0.10.
             </div>
           </div>
         </label>

@@ -13,6 +13,7 @@ import {
   loadSlp,
 } from "@talmolab/sleap-io.js";
 import { isUnlabeledPoint, metadataOf } from "@/lib/slpFormat";
+import { describeFormat3Drops } from "@/lib/slpAccess";
 import type { SlpFormatAnswer, SlpFormatPrompt } from "@/stores/slpFormatStore";
 
 const toastInfo = vi.fn();
@@ -206,29 +207,40 @@ describe("slpFormatStatus pure inspection helpers", () => {
       }),
     ).toEqual(["3 occluded nodes (2 in user instances, 1 in predictions)"]);
 
-    // On a 2.x project with ONLY an occluded point on sleap-io.js 0.6.0-alpha.1,
-    // resolveSlpVersion returns "v2", so inspectProjectFormat stays self-consistent
-    // (does not falsely claim an upgrade before alpha.2).
+    // On sleap-io.js 0.6.0-alpha.2+, an occluded point in a 2.x project promotes
+    // `resolveSlpVersion(..., "auto")` to "v3", so inspectProjectFormat marks a
+    // pending 2.x -> 3.0 upgrade and surfaces the occluded point in features & drops.
     const { labels, inst } = makeV2Project(false);
     inst.points = [
       { xy: [10, 20], visible: true, complete: true, name: "head" },
       { xy: [30, 40], visible: false, complete: false, labeled: true, name: "tail" },
     ];
-    const v2Status = inspectProjectFormat(labels)!;
-    expect(v2Status.willWriteFormat3).toBe(false);
-    expect(v2Status.pendingUpgradeFromV2).toBe(false);
-    expect(v2Status.summary.occludedPoints).toBe(0);
+    const pendingOccluded = inspectProjectFormat(labels)!;
+    expect(pendingOccluded.willWriteFormat3).toBe(true);
+    expect(pendingOccluded.pendingUpgradeFromV2).toBe(true);
+    expect(pendingOccluded.pillLabel).toBe("SLP 3.0 (pending save)");
+    expect(pendingOccluded.hasFormat3Content).toBe(true);
+    expect(pendingOccluded.summary.occludedPoints).toBe(1);
+    expect(pendingOccluded.summary.occludedUserPoints).toBe(1);
+    expect(describeFormat3Features(pendingOccluded.summary)).toContain(
+      "1 occluded node (1 in user instances)",
+    );
+    expect(describeFormat3Drops(pendingOccluded.summary)).toContain(
+      "1 occluded node (1 in user instances): hidden coordinates are cleared on load by default in SLP 2.x",
+    );
 
-    // Once the project targets format 3.0 (native 3.0 source or alpha.2 resolveSlpVersion),
-    // occluded points are counted and described in features.
+    // Once the project is native 3.0 (sourceFormat formatId 3 / keep), it is no
+    // longer pending an upgrade and still reports its occluded point.
     labels.sourceFormat = Object.freeze({
       formatId: 3,
       access: "keep" as const,
-      summary: v2Status.summary,
+      summary: pendingOccluded.summary,
       labelsPath: "/data/proj.slp",
     });
     const v3Status = inspectProjectFormat(labels)!;
     expect(v3Status.willWriteFormat3).toBe(true);
+    expect(v3Status.pendingUpgradeFromV2).toBe(false);
+    expect(v3Status.pillLabel).toBe("SLP 3.0");
     expect(v3Status.hasFormat3Content).toBe(true);
     expect(v3Status.summary.occludedPoints).toBe(1);
     expect(v3Status.summary.occludedUserPoints).toBe(1);
@@ -237,8 +249,11 @@ describe("slpFormatStatus pure inspection helpers", () => {
     );
 
     // _rawLegacyPoints exemption (cleanLegacyPoints: false) does not count stale coords.
+    labels.sourceFormat = null;
     (labels as unknown as { _rawLegacyPoints?: boolean })._rawLegacyPoints = true;
     const rawLegacyStatus = inspectProjectFormat(labels)!;
+    expect(rawLegacyStatus.willWriteFormat3).toBe(false);
+    expect(rawLegacyStatus.pendingUpgradeFromV2).toBe(false);
     expect(rawLegacyStatus.summary.occludedPoints).toBe(0);
     expect(rawLegacyStatus.hasFormat3Content).toBe(false);
   });

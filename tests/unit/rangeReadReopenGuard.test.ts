@@ -489,6 +489,12 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     saveDialogPath = destPath;
     reloadShouldFail = true;
     const { labels: origLabels, reader: origReader } = makeRangeBackedLabels(origPath, "GEN_ORIG");
+    const origInternals = origLabels as unknown as {
+      _slpLayout?: string | null;
+      _loadedCategories?: string | null;
+    };
+    origInternals._loadedCategories = null;
+    origLabels.categories.push(new realSio.Category({ name: "grooming" }));
 
     useAppStore.getState().setLabels(origLabels, "source.pkg.slp", origPath);
     useAppStore.getState().setVideo(origLabels.videos[0]);
@@ -503,11 +509,13 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     await saveProjectAsSlp(origLabels, "source.pkg.slp", /* forceDialog */ true);
 
     // Original file wasn't overwritten: keep reader live BEFORE and AFTER failed reload,
-    // and preserve projectPath and dirty flag.
+    // preserve projectPath and dirty flag, and NEVER mark the untouched original saved-to-source.
     expect(observed.closedDuringReload).toBe(false);
     expect(useAppStore.getState().projectPath).toBe(origPath);
     expect(useAppStore.getState().labels).toBe(origLabels);
     expect(useAppStore.getState().hasChanges).toBe(true);
+    expect(origInternals._slpLayout).toBeNull();
+    expect(origInternals._loadedCategories).toBeNull();
     expect(origReader.closed).toBe(false);
     expect(isRangeBackendsInvalidated(origLabels)).toBe(false);
     expect(toastWarningMock).toHaveBeenCalledTimes(1);
