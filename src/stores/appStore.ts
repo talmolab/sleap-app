@@ -649,6 +649,8 @@ export interface AppState {
   roiToolScope: "static" | "frame";
   /** The selected ROI: its scope and index into that list, or null. */
   selectedRoi: { scope: "static" | "frame"; index: number } | null;
+  /** Labels › Regions of Interest › Static Node to ROI dialog. */
+  staticNodeRoiOpen: boolean;
 
   // === Debug ===
   debugMode: boolean;
@@ -1141,6 +1143,7 @@ export const useAppStore = create<AppState>()(
       roiTool: null,
       roiToolScope: "static",
       selectedRoi: null,
+      staticNodeRoiOpen: false,
 
       // Debug
       debugMode: false,

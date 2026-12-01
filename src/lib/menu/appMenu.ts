@@ -804,6 +804,8 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         items: [
           { kind: "check", id: "labels.rois.tool", label: "Polygon ROI Tool", shortcut: "KeyO", checked: s.roiTool === "polygon", enabled: loaded, run: () => store().set("roiTool", s.roiTool === "polygon" ? null : "polygon") },
           { kind: "check", id: "labels.rois.pointTool", label: "Point ROI Tool", checked: s.roiTool === "point", enabled: loaded, run: () => store().set("roiTool", s.roiTool === "point" ? null : "point") },
+          SEP,
+          { kind: "item", id: "labels.rois.staticNode", label: "Static Node to ROI...", enabled: loaded, run: () => store().set("staticNodeRoiOpen", true) },
         ],
       },
       // Centroids: a Centroid Only run on a multi-node skeleton predicts these.
