@@ -106,16 +106,20 @@ function makeLabels(
 }
 
 describe("frameChunkFrames", () => {
-  it("returns the 0-based range [from-1, min(to, len))", () => {
+  it("returns frames from..to, both ends included (0-based)", () => {
     const video = makeVideo(100);
-    // 1-based 3..7 inclusive -> 0-based 2,3,4,5,6
-    expect(frameChunkFrames(video, 3, 7)).toEqual([2, 3, 4, 5, 6]);
+    expect(frameChunkFrames(video, 2, 6)).toEqual([2, 3, 4, 5, 6]);
   });
 
-  it("clamps the upper bound to len(video)", () => {
+  it("accepts frame 0 as the lower bound", () => {
+    const video = makeVideo(100);
+    expect(frameChunkFrames(video, 0, 2)).toEqual([0, 1, 2]);
+  });
+
+  it("clamps the upper bound to the last frame", () => {
     const video = makeVideo(5);
-    // 1-based 3..100 -> 0-based 2,3,4 (len=5)
-    expect(frameChunkFrames(video, 3, 100)).toEqual([2, 3, 4]);
+    // 2..100 on a 5-frame video (last frame 4) -> 2,3,4
+    expect(frameChunkFrames(video, 2, 100)).toEqual([2, 3, 4]);
   });
 
   it("returns [] when from > to", () => {
@@ -123,9 +127,11 @@ describe("frameChunkFrames", () => {
     expect(frameChunkFrames(video, 10, 5)).toEqual([]);
   });
 
-  it("returns [] when from > len(video)", () => {
+  it("returns [] when from is past the last frame", () => {
     const video = makeVideo(5);
     expect(frameChunkFrames(video, 10, 20)).toEqual([]);
+    // frame 5 doesn't exist on a 5-frame video (frames 0..4)
+    expect(frameChunkFrames(video, 5, 9)).toEqual([]);
   });
 });
 
@@ -477,13 +483,13 @@ describe("sampleFrames", () => {
     const video = makeVideo(100);
     const labels = makeLabels(makeVideo(0), makeSkeleton(), []);
     labels.suggestions = [];
-    // 1-based range 10..20 -> 0-based candidates 9..19 (11 frames)
+    // range 9..19, both ends included (11 frames)
     const out = sampleFrames(
       labels,
       video,
       5,
       "stride",
-      { frameFrom: 10, frameTo: 20 },
+      { frameFrom: 9, frameTo: 19 },
       Math.random,
     );
     for (const f of out) {
@@ -506,14 +512,14 @@ describe("sampleFrames", () => {
 });
 
 describe("applyFrameRangePostFilter", () => {
-  it("keeps from-1 <= frameIdx < to when enabled", () => {
-    const frames = [0, 5, 9, 10, 50];
-    // 1-based from=6, to=11 -> keep 5 <= idx < 11 -> [5, 9, 10]
+  it("keeps from <= frameIdx <= to when enabled", () => {
+    const frames = [0, 5, 9, 10, 11, 50];
+    // from=5, to=10 -> keep 5 <= idx <= 10 -> [5, 9, 10]
     expect(
       applyFrameRangePostFilter(frames, {
         enabled: true,
-        frameFrom: 6,
-        frameTo: 11,
+        frameFrom: 5,
+        frameTo: 10,
       }),
     ).toEqual([5, 9, 10]);
   });
@@ -538,8 +544,8 @@ describe("generateSuggestionFrames", () => {
     const out = generateSuggestionFrames(labels, {
       method: "frame_chunk",
       videos: [video],
-      frameFrom: 3,
-      frameTo: 7,
+      frameFrom: 2,
+      frameTo: 6,
       // a frame range that would otherwise drop everything is ignored for frame_chunk
       frameRange: { enabled: true, frameFrom: 90, frameTo: 95 },
     });
@@ -563,8 +569,8 @@ describe("generateSuggestionFrames", () => {
       scoreLimit: 3,
       instanceLimitLower: 1,
       instanceLimitUpper: 2,
-      // 1-based 1..10 -> keep 0 <= idx < 10 -> only frame 2 survives
-      frameRange: { enabled: true, frameFrom: 1, frameTo: 10 },
+      // 0..9 -> keep 0 <= idx <= 9 -> only frame 2 survives
+      frameRange: { enabled: true, frameFrom: 0, frameTo: 9 },
     });
     expect(out.map((s) => s.frameIdx)).toEqual([2]);
   });
@@ -582,8 +588,8 @@ describe("generateSuggestionFrames", () => {
     const out = generateSuggestionFrames(labels, {
       method: "frame_chunk",
       videos: [v2],
-      frameFrom: 1,
-      frameTo: 3,
+      frameFrom: 0,
+      frameTo: 2,
     });
     expect(out.every((s) => s.video === v2)).toBe(true);
     expect(out.map((s) => s.frameIdx)).toEqual([0, 1, 2]);
@@ -597,8 +603,8 @@ describe("generateSuggestionFrames", () => {
     const out = generateSuggestionFrames(labels, {
       method: "frame_chunk",
       videos: [video, video],
-      frameFrom: 1,
-      frameTo: 3,
+      frameFrom: 0,
+      frameTo: 2,
     });
     expect(out.map((s) => s.frameIdx)).toEqual([0, 1, 2]);
   });
