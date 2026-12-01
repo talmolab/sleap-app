@@ -171,11 +171,11 @@ describe("AI app approval", () => {
 
   // Why: decisions persist; who is waiting never does. Who is active is shared with other windows
   // (so a window taking AI apps over shows them at once) but a relaunch starts with nobody connected.
-  it("persists the switch and the decisions; activity is shared but not restored", () => {
+  it("persists the switch, the decisions and the levels; activity is shared but not restored", () => {
     type Opts = { partialize: (s: unknown) => unknown; merge: (saved: unknown, current: unknown) => { activity: unknown } };
     const opts = (useAiConnectorStore as unknown as { persist: { getOptions: () => Opts } }).persist.getOptions();
     const kept = opts.partialize({ ...useAiConnectorStore.getState(), pending: [{ name: "a", label: "A" }] });
-    expect(Object.keys(kept as object).sort()).toEqual(["activity", "clients", "enabled"]);
+    expect(Object.keys(kept as object).sort()).toEqual(["activity", "clients", "enabled", "levels"]);
     const restored = opts.merge({ enabled: true, activity: { x: { label: "X", lastSeen: 1 } } }, useAiConnectorStore.getState());
     expect(restored.activity).toEqual({});
   });

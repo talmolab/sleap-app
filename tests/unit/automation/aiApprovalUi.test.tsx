@@ -36,6 +36,7 @@ beforeEach(() => {
     pending: [],
     activity: {},
     connectOpen: false,
+    levels: {},
   });
 });
 afterEach(cleanup);
@@ -160,3 +161,21 @@ describe("taking AI apps over", () => {
   });
 });
 
+describe("permission levels in the panel", () => {
+  // Why: the user turns levels on and off here; Look can't be turned off, and levels with no tools yet aren't shown.
+  it("shows the ready levels and saves a change", async () => {
+    render(<AiConnectorSection />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const look = screen.getByRole("checkbox", { name: "Look" });
+    expect(look.getAttribute("data-state")).toBe("checked");
+    expect(look.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("checkbox", { name: "Suggest" }).getAttribute("data-state")).toBe("checked");
+    const nav = screen.getByRole("checkbox", { name: "Navigate" });
+    expect(nav.getAttribute("data-state")).toBe("unchecked");
+    expect(screen.queryByRole("checkbox", { name: "Run jobs" })).toBeNull();
+    fireEvent.click(nav);
+    expect(useAiConnectorStore.getState().levels).toEqual({ navigate: true });
+  });
+});

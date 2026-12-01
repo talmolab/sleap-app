@@ -13,7 +13,13 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
   CallToolRequestSchema,
+  ErrorCode,
+  GetPromptRequestSchema,
+  ListPromptsRequestSchema,
   ListToolsRequestSchema,
+  McpError,
+  type GetPromptResult,
+  type Prompt as McpPrompt,
   type CallToolResult,
   type JSONRPCMessage,
   type Tool as McpTool,
@@ -24,35 +30,36 @@ import type { ToolRegistry } from "./registry";
 import { APP_VERSION } from "@/lib/version";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { clientKey, clientLabel } from "./clients";
+import type { Level } from "./levels";
+import { findPrompt, PROMPTS } from "./prompts";
 
 /** What the AI app reads first: what SLEAP is and how the review tools fit together. */
 export const SERVER_INSTRUCTIONS = `SLEAP is a pose-tracking app: users label body parts ("nodes", joined by "edges" into a skeleton) on animals in video frames, train models, and check their labels. This server connects you to the SLEAP desktop window the user has open.
 
-What you can do here, in two jobs:
-- Review Label QC flags. Label QC finds labeled poses that look wrong (a node on the wrong body part, swapped left/right, an implausible shape, duplicates). You look at each flagged pose and PROPOSE a fix or propose ignoring the flag.
-- Correct predictions. A trained model's predicted poses ("predictions") can be wrong where the model was unsure (low scores) or where several models disagree. You look at each one and PROPOSE a corrected pose (or propose accepting it as is); if the user accepts, it becomes one of their labels.
-The user accepts or rejects each proposal in SLEAP: QC fixes in the Label QC Review window, prediction corrections in Compare Models' Review disagreements window. You never change labels yourself, and there is no save tool.
+Start with get_session: what is open, whether Label QC has run, how many predictions there are, which models are compared, and which permission levels are on (access).
 
-Start with get_session: it says what is open, whether Label QC has been run, how many predictions there are, and which models are loaded for comparison.
+Permission levels: the user decides in SLEAP (Environment panel ▸ AI apps) what AI apps may do; you only see the tools of levels that are on. Look (always on) reads: get_view is what the user is looking at, get_frame a frame's labels as text, render_frame a picture of any frame or instance. Suggest (on by default) is the propose_ tools. Navigate (off by default) moves the user's view: use it to show them something, not to look around (get_frame / render_frame leave the view alone). If a task needs a level that's off, tell the user which; after turning it on they must start a new chat.
 
-QC review:
-1. If Label QC hasn't been run, ask the user to run Analyze → Label Quality Check (or open the Label QC panel and run it), then continue.
-2. list_qc_flags: the open flags, most severe first, with stable ids. Skip flags whose 'proposal' is already 'pending' or 'accepted'.
-3. For each flag on an instance: render_flag(flag_id). Look at the picture carefully: node names are drawn next to each node of the flagged animal; other animals are dimmed. Decide whether a node is misplaced, whether a node that should be hidden (occluded, out of view) is placed, or whether the pose is actually fine.
+Two review jobs. You PROPOSE; the user accepts or rejects each proposal in SLEAP (QC fixes in the Label QC Review window, prediction corrections in Compare Models' Review disagreements window). You never change labels yourself, and there is no save tool.
+
+QC review (Label QC flags poses that look wrong: a node on the wrong body part, swapped left/right, an odd shape, duplicates):
+1. If Label QC hasn't run, ask the user to run Analyze → Label Quality Check.
+2. list_qc_flags: open flags, most severe first. Skip ones whose proposal is pending or accepted.
+3. For each flag on an instance: render_flag(flag_id). Node names are drawn by the flagged animal's nodes; others are dimmed. Is a node misplaced, should a placed node be hidden (occluded, out of view), or is the pose fine?
 4. propose_fix(flag_id, render_id, nodes, reason), or propose_ignore(flag_id, reason) if the pose is right.
 
-Prediction review:
-1. list_predictions_to_review: predictions the model was unsure of (instance or node score below a threshold) and, when two or more models are shown in Compare Model Predictions, ones whose nodes the models place far apart. Least confident first. Skip ones whose 'proposal' is already 'pending' or 'accepted'. If almost everything or almost nothing is listed, use score_summary to pick other thresholds (max_instance_score, max_node_score).
-2. For each: render_prediction(prediction_id). The low-scored nodes and the nodes the models disagree on are the ones to check first; where the models disagree you also get each model's placement, which can point at the right spot — but trust the picture, not the majority.
-3. propose_correction(prediction_id, render_id, nodes, reason) with only the nodes to change. If the prediction is right as it is, propose it with nodes {} so the user can accept it as a label. If the prediction isn't an animal at all, or is too wrong to fix node by node, don't propose; tell the user instead.
+Prediction review (a model's predicted poses can be wrong where it was unsure, or where models disagree):
+1. list_predictions_to_review: low-scored predictions and, with two or more models in Compare Model Predictions, ones the models place far apart. Least confident first; skip pending/accepted. If almost everything or nothing is listed, use score_summary to pick other thresholds.
+2. render_prediction(prediction_id). Check the low-scored and disputed nodes first; other models' placements can hint at the right spot, but trust the picture.
+3. propose_correction(prediction_id, render_id, nodes, reason) with only the nodes to change, or nodes {} if it is right as is. If it isn't an animal or is too wrong to fix, don't propose; tell the user.
 
-For both jobs:
-- Positions are in the PICTURE'S PIXELS (origin top-left, x right, y down) as returned by render_flag / render_prediction — the app converts them; do no math. null marks a node not visible.
-- Keep reasons to one short sentence the user can check at a glance ("head was on the left wing tip").
-- Only propose a change you can see is right in the picture. When unsure, say so in the reason or leave it for the user.
-- Never tell the user a change is applied, saved or done. Say it is proposed and waiting for them in SLEAP (SLEAP shows them a "Review" button). list_proposals shows what they accepted, rejected or undid, and which proposals are outdated because the pose changed.
-- Frame-level QC flags (instance null) can't be fixed or ignored here; mention them to the user instead.
-- Work in batches (for example 10 at a time) and summarize what you proposed.`;
+For both:
+- Positions are in the PICTURE'S PIXELS (origin top-left, x right, y down) of the render you pass; the app converts them. null marks a node not visible.
+- Reasons: one short sentence the user can check at a glance ("head was on the left wing tip").
+- Only propose what you can see is right. When unsure, say so or leave it for the user.
+- Never say a change is applied or saved: it is proposed and waiting in SLEAP. list_proposals shows what the user accepted, rejected or undid, and what is outdated.
+- Frame-level QC flags (instance null) can't be fixed here; mention them to the user.
+- Work in batches (say 10) and summarize what you proposed.`;
 
 /** The AI app behind a request, as the transport learned it at `initialize`. */
 export interface ClientIdent {
@@ -70,6 +77,8 @@ export interface McpServerOptions {
    * Omitted = no gate (tests, in-memory clients).
    */
   approve?: (client: ClientIdent | null) => Promise<"allowed" | "denied" | "timeout">;
+  /** The levels the user turned on (read per request). Omitted = every tool (tests, in-memory clients). */
+  levels?: () => ReadonlySet<Level>;
 }
 
 /** Wait this long for the user's Allow / Deny (under the bridge's 60 s limit). */
@@ -87,23 +96,40 @@ export function approvalMessage(verdict: "denied" | "timeout", label: string): s
 export function createMcpServer(registry: ToolRegistry = defaultRegistry, opts: McpServerOptions = {}): Server {
   const server = new Server(
     { name: "sleap", title: "SLEAP", version: APP_VERSION },
-    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
+    { capabilities: { tools: {}, prompts: {} }, instructions: SERVER_INSTRUCTIONS },
   );
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(registry) }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools(registry, opts.levels?.()) }));
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: listPrompts(opts.levels?.()) }));
+  server.setRequestHandler(GetPromptRequestSchema, async (req): Promise<GetPromptResult> => {
+    const p = findPrompt(req.params.name);
+    const levels = opts.levels?.();
+    if (!p || (levels && !levels.has(p.level))) {
+      throw new McpError(ErrorCode.InvalidParams, `No prompt "${req.params.name}" (or its level is turned off in SLEAP).`);
+    }
+    return {
+      description: p.description,
+      messages: [{ role: "user", content: { type: "text", text: p.text(req.params.arguments ?? {}) } }],
+    };
+  });
   server.setRequestHandler(CallToolRequestSchema, async (req, extra): Promise<CallToolResult> => {
     const client = opts.clientOf?.(extra.requestId) ?? null;
     if (opts.approve) {
       const verdict = await opts.approve(client);
       if (verdict !== "allowed") return errorResult(approvalMessage(verdict, client?.label ?? "this AI app"));
     }
-    return { ...(await registry.callSafe(req.params.name, req.params.arguments ?? {}, { client: client?.label })) };
+    return {
+      ...(await registry.callSafe(req.params.name, req.params.arguments ?? {}, {
+        client: client?.label,
+        levels: opts.levels?.(),
+      })),
+    };
   });
   return server;
 }
 
-/** tools/list's entries for a registry. */
-function listTools(registry: ToolRegistry): McpTool[] {
-  return registry.list().map((t) => ({
+/** tools/list's entries for a registry (only `levels`' tools, when given). */
+function listTools(registry: ToolRegistry, levels?: ReadonlySet<Level>): McpTool[] {
+  return registry.list(levels).map((t) => ({
     name: t.name,
     title: t.annotations.title,
     description: t.description,
@@ -112,27 +138,39 @@ function listTools(registry: ToolRegistry): McpTool[] {
   }));
 }
 
+/** prompts/list's entries (only `levels`' prompts, when given). */
+function listPrompts(levels?: ReadonlySet<Level>): McpPrompt[] {
+  return PROMPTS.filter((p) => !levels || levels.has(p.level)).map((p) => ({
+    name: p.name,
+    title: p.title,
+    description: p.description,
+    arguments: p.arguments,
+  }));
+}
+
 /**
  * What the `sleap-mcp` helper shows an AI app while SLEAP is closed
- * (~/.sleap-app/mcp-tools.json): the server's name, instructions and tools.
+ * (~/.sleap-app/mcp-tools.json): the server's name, instructions, and the
+ * tools and prompts of the levels that are on.
  */
-export function toolCache(registry: ToolRegistry = defaultRegistry) {
+export function toolCache(levels?: ReadonlySet<Level>, registry: ToolRegistry = defaultRegistry) {
   return {
     serverInfo: { name: "sleap", title: "SLEAP", version: APP_VERSION },
     instructions: SERVER_INSTRUCTIONS,
-    tools: listTools(registry),
+    tools: listTools(registry, levels),
+    prompts: listPrompts(levels),
   };
 }
 
 /** Write the tool cache next to the endpoint's port and token files. */
-export async function writeToolCache(registry: ToolRegistry = defaultRegistry): Promise<void> {
+export async function writeToolCache(levels?: ReadonlySet<Level>, registry: ToolRegistry = defaultRegistry): Promise<void> {
   const [{ homeDir, join }, { writeTextFile, mkdir }] = await Promise.all([
     import("@tauri-apps/api/path"),
     import("@tauri-apps/plugin-fs"),
   ]);
   const dir = await join(await homeDir(), ".sleap-app");
   await mkdir(dir, { recursive: true }).catch(() => {});
-  await writeTextFile(await join(dir, "mcp-tools.json"), JSON.stringify(toolCache(registry), null, 1));
+  await writeTextFile(await join(dir, "mcp-tools.json"), JSON.stringify(toolCache(levels, registry), null, 1));
 }
 
 /** One request from the desktop bridge: its id, the HTTP body, and the client's session. */
@@ -321,7 +359,7 @@ let running: { server: Server; transport: WebviewTransport } | null = null;
 
 /** The approval gate and connected-apps bookkeeping, backed by aiConnectorStore. */
 async function storeHooks() {
-  const { useAiConnectorStore, waitForDecision } = await import("@/stores/aiConnectorStore");
+  const { useAiConnectorStore, waitForDecision, currentLevels } = await import("@/stores/aiConnectorStore");
   const transportOpts: TransportOptions = {
     // Connecting (initialize, tools/list) asks nothing: AI apps connect to every
     // server they know as soon as they start. The approval comes with the
@@ -331,15 +369,15 @@ async function storeHooks() {
   };
   const approve: McpServerOptions["approve"] = (c) =>
     waitForDecision(c?.key ?? "unknown", c?.label ?? clientLabel("unknown"), APPROVAL_WAIT_MS);
-  return { transportOpts, approve };
+  return { transportOpts, approve, levels: currentLevels };
 }
 
 /** Start answering MCP requests in this window (idempotent). */
 export async function startMcpInWindow(): Promise<void> {
   if (running) return;
-  const { transportOpts, approve } = await storeHooks();
+  const { transportOpts, approve, levels } = await storeHooks();
   const transport = new WebviewTransport(await tauriBridge(), transportOpts);
-  const server = createMcpServer(defaultRegistry, { clientOf: (id) => transport.clientOf(id), approve });
+  const server = createMcpServer(defaultRegistry, { clientOf: (id) => transport.clientOf(id), approve, levels });
   await server.connect(transport);
   running = { server, transport };
 }

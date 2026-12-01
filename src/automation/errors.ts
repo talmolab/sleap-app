@@ -1,5 +1,5 @@
 /**
- * Errors a the AI app-connector (automation) tool returns. `code` is stable for
+ * Errors an AI connector (automation) tool returns. `code` is stable for
  * callers; `message` is written for the model (and the user) to read, and
  * says what to do next where there is something to do.
  */
@@ -17,7 +17,10 @@ export type AutomationErrorCode =
   | "OUTDATED"
   | "NOT_PENDING"
   | "RENDER_FAILED"
-  | "IGNORE_FAILED";
+  | "IGNORE_FAILED"
+  | "UNKNOWN_INSTANCE"
+  | "LEVEL_OFF"
+  | "BUSY";
 
 export class AutomationError extends Error {
   readonly code: AutomationErrorCode;

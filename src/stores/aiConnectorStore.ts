@@ -9,12 +9,17 @@
  * first time it connects (keyed on its MCP `clientInfo.name`). Approvals are
  * remembered and can be revoked.
  *
+ * What AI apps may do comes in levels (automation/levels.ts): Look and
+ * Suggest are on by default, Navigate / Edit / Run jobs only when the user
+ * turns them on.
+ *
  * The choice is remembered. At the next launch only the first window
  * ("main") turns it back on; windows opened later never take it over.
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { sleapCmd } from "@/lib/sleapPlugin";
+import { enabledLevels, type Level, type LevelSwitches } from "@/automation/levels";
 
 export interface McpInfo {
   port: number;
@@ -65,6 +70,8 @@ export interface ConnectorBackend {
   status(): Promise<McpStatus>;
   /** This window's label ("main" for the first window of a launch). */
   windowLabel(): Promise<string>;
+  /** The levels changed: refresh what sleap-mcp shows while SLEAP is closed. */
+  levelsChanged?(levels: ReadonlySet<Level>): Promise<void>;
 }
 
 const tauriBackend: ConnectorBackend = {
@@ -75,7 +82,7 @@ const tauriBackend: ConnectorBackend = {
     try {
       const status = await invoke<McpStatus>(sleapCmd("mcp_start"), { newPort });
       // What sleap-mcp shows AI apps while SLEAP is closed.
-      void writeToolCache().catch((e) => console.warn("Couldn't write the AI tool cache:", e));
+      void writeToolCache(currentLevels()).catch((e) => console.warn("Couldn't write the AI tool cache:", e));
       return status;
     } catch (e) {
       await stopMcpInWindow();
@@ -95,6 +102,10 @@ const tauriBackend: ConnectorBackend = {
   async windowLabel() {
     const { getCurrentWebviewWindow } = await import("@tauri-apps/api/webviewWindow");
     return getCurrentWebviewWindow().label;
+  },
+  async levelsChanged(levels) {
+    const { writeToolCache } = await import("@/automation/mcpServer");
+    await writeToolCache(levels);
   },
 };
 
@@ -121,6 +132,10 @@ interface ConnectorState {
   portChanged: boolean;
   /** AI apps the user allowed or denied (persisted). */
   clients: Record<string, AiClient>;
+  /** The permission levels the user changed from their defaults (persisted). */
+  levels: Partial<LevelSwitches>;
+  /** Turn a level on or off (locked levels stay on). */
+  setLevel: (level: Level, on: boolean) => void;
   /** AI apps waiting for the user's Allow / Deny, oldest first. */
   pending: Array<{ name: string; label: string }>;
   /** AI apps that talked to SLEAP this launch. */
@@ -168,6 +183,7 @@ export const useAiConnectorStore = create<ConnectorState>()(
       portInUse: false,
       portChanged: false,
       clients: {},
+      levels: {},
       pending: [],
       activity: {},
       connectOpen: false,
@@ -254,6 +270,13 @@ export const useAiConnectorStore = create<ConnectorState>()(
         set({ clients, activity });
       },
 
+      setLevel: (level, on) => {
+        set({ levels: { ...get().levels, [level]: on } });
+        if (get().enabled) {
+          void backend.levelsChanged?.(currentLevels()).catch((e) => console.warn("Couldn't write the AI tool cache:", e));
+        }
+      },
+
       noteActivity: (name, label) => {
         set({ activity: { ...get().activity, [name]: { label, lastSeen: Date.now() } } });
       },
@@ -262,7 +285,7 @@ export const useAiConnectorStore = create<ConnectorState>()(
       name: KEY,
       // `activity` is shared too, so the window that takes AI apps over shows
       // who is connected right away, not only after their next request.
-      partialize: (s) => ({ enabled: s.enabled, clients: s.clients, activity: s.activity }),
+      partialize: (s) => ({ enabled: s.enabled, clients: s.clients, levels: s.levels, activity: s.activity }),
       // ...but a relaunch starts with nobody connected: the old sessions are gone.
       merge: (saved, current) => ({ ...current, ...(saved as Partial<ConnectorState>), activity: current.activity }),
     },
@@ -343,4 +366,9 @@ export function activeClients(activity: Record<string, AiActivity>, now = Date.n
 /** Whether this window is the one answering AI apps. */
 export function ownsConnector(s: Pick<ConnectorState, "status" | "windowLabel">): boolean {
   return !!s.status?.running && !!s.windowLabel && s.status.owner === s.windowLabel;
+}
+
+/** The levels that are on now (what AI apps may see and call). */
+export function currentLevels(): ReadonlySet<Level> {
+  return enabledLevels(useAiConnectorStore.getState().levels);
 }
