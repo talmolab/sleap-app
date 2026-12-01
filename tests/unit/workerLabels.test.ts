@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "../bun-test";
+import "fake-indexeddb/auto";
 import { WorkerProtocolError, FS_NOT_FOUND, FS_FORBIDDEN, PROTO_UNKNOWN_METHOD } from "@/lib/protocolV1/errors";
-import type { WorkerClient } from "@/lib/protocolV1/client";
+import { WorkerClient } from "@/lib/protocolV1/client";
+import { getClientIdentity, clearClientIdentity, _resetClientIdentityCache } from "@/lib/protocolV1/identity";
+import { FakeWorkerSocket } from "./protocolV1FakeWorkerSocket";
 
 // `readSlpStreaming` runs its H5 parser in a real Worker over a
 // SharedArrayBuffer + `Atomics` bridge (sleap-io.js's "B-seam") — it can't
@@ -395,6 +398,59 @@ describe("checkWorkerFileVideos", () => {
         via: "rule",
       },
     ]);
+  });
+
+  it("treats a protocol-v2 worker's PATH_NOT_ALLOWED stat result as forbidden and tries the next candidate (#578)", async () => {
+    // End to end through a real WorkerClient: the worker's raw `{error, error_code}`
+    // result must come out as fs.forbidden, not fs.io_error (which would abort the check).
+    _resetClientIdentityCache();
+    await clearClientIdentity();
+    const identity = await getClientIdentity();
+    const statCalls: string[] = [];
+    const socket = new FakeWorkerSocket({
+      handleRequest: (method, params) => {
+        if (method === "pair.claim") return { result: {} };
+        if (method === "fs.stat") {
+          const path = params.path as string;
+          statCalls.push(path);
+          if (path === "/mnt/shared/mice.mp4") {
+            return { result: { path, type: "file", size: 1, modified: 0 } };
+          }
+          return { result: { error: "Path is outside the shared folders", error_code: "PATH_NOT_ALLOWED" } };
+        }
+        return { error: { code: "proto.unknown_method", msg: "?" } };
+      },
+    });
+    const client = new WorkerClient({
+      url: "ws://fake-worker",
+      identity,
+      createSocket: () => socket,
+      requestTimeoutMs: 1000,
+    });
+    const connecting = client.connect();
+    socket.simulateOpen();
+    await connecting;
+    await client.pairClaim("secret");
+
+    const labels = { videos: [fakeVideo("/Volumes/talmo/amick/mice.mp4", false)] } as unknown as Parameters<
+      typeof checkWorkerFileVideos
+    >[1];
+    const rules = [{ local: "/Volumes/talmo/amick", worker: "/mnt/shared" }];
+
+    const result = await checkWorkerFileVideos(client, labels, SLP_PATH, rules);
+
+    expect(result).toEqual([
+      {
+        index: 0,
+        path: "/Volumes/talmo/amick/mice.mp4",
+        embedded: false,
+        found: true,
+        workerPath: "/mnt/shared/mice.mp4",
+        via: "rule",
+      },
+    ]);
+    expect(statCalls).toEqual(["/Volumes/talmo/amick/mice.mp4", "/mnt/shared/mice.mp4"]);
+    client.close();
   });
 
   it("reports not-found (null workerPath/via) when every candidate fails", async () => {
