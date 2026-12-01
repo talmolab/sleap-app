@@ -11,7 +11,9 @@ import type {
   Format3Access,
   Format3Summary,
   Labels,
+  MarkSavedToSourceOptions,
   RecordMetadata,
+  SlpLayout,
   SlpSourceFormat,
   SlpViewOnlyError,
   SlpWriteOptions,
@@ -205,6 +207,31 @@ export function markSavedInLegacyLayout(labels: Labels): void {
   labels.sourceFormat = null;
 }
 
+/**
+ * Record that a full save of `labels` durably landed at the active project's
+ * source file on disk (`@talmolab/sleap-io.js`'s `markSavedToSource`).
+ *
+ * Updates `labels`'s remembered SLP layout and category/link source snapshot so
+ * subsequent default saves keep the written layout and pose-only saves can take
+ * the fast in-place path. Must ONLY be called strictly AFTER the disk write /
+ * atomic rename succeeds, and NEVER for non-source copies (drafts, exports,
+ * job snapshots, uploads).
+ *
+ * Defensive against partial mocks of `@talmolab/sleap-io.js` and minimal fake
+ * `Labels` stand-ins in unit tests.
+ */
+export function markLabelsSavedToSource(
+  labels: Labels,
+  options?: MarkSavedToSourceOptions,
+): void {
+  if (typeof sio.markSavedToSource !== "function") return;
+  if (typeof sio.Labels === "function" && !(labels instanceof sio.Labels)) return;
+  sio.markSavedToSource(
+    labels,
+    options?.layout ? { layout: options.layout } : undefined,
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Points (`labeled` flag helpers)
 // ---------------------------------------------------------------------------
@@ -298,4 +325,10 @@ export function copyMetadata<T extends { metadata?: RecordMetadata }>(
   return target;
 }
 
-export type { Format3Summary, RecordMetadata, SlpSourceFormat };
+export type {
+  Format3Summary,
+  MarkSavedToSourceOptions,
+  RecordMetadata,
+  SlpLayout,
+  SlpSourceFormat,
+};

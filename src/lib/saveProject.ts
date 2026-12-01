@@ -48,7 +48,7 @@ import { removeTauriDraft } from "@/lib/tauriDraft";
 import { isSameSaveTarget } from "@/lib/saveTargetGuard";
 import { isRecordableRecentPath } from "@/lib/recentProjects";
 import { shouldOverwriteOpenedFile } from "@/lib/browserSaveTarget";
-import { markSavedInLegacyLayout } from "@/lib/slpFormat";
+import { markLabelsSavedToSource, markSavedInLegacyLayout } from "@/lib/slpFormat";
 import {
   displayFileName,
   ensureWritable,
@@ -486,7 +486,9 @@ export async function saveProjectAsSlp(
             console.log(
               `[save] Saving via streaming embedded-pkg writer (Tauri, in-place, ~${estimatedOutputBytes} bytes): ${existingPath}`
             );
-            await saveEmbeddedPkgStreaming(labels, existingPath, sourcePath);
+            await saveEmbeddedPkgStreaming(labels, existingPath, sourcePath, {
+              savedToSource: true,
+            });
           } else {
             console.log(`[save] Saving via in-memory backend (Tauri, in-place): ${existingPath}`);
             if (!hasEmbeddedImages) {
@@ -502,6 +504,7 @@ export async function saveProjectAsSlp(
             } else {
               await platform.writeFile(existingPath, bytes);
             }
+            markLabelsSavedToSource(labels);
           }
           if (overwroteDiskRangeSource) {
             const reloadedOk = await reloadAfterDiskRangeRewrite(existingPath, true);
@@ -519,6 +522,11 @@ export async function saveProjectAsSlp(
 
         const overwroteDiskRangeSource = hasDiskRangeBackedVideos(labels, savePath);
         const hadDiskRangeSource = hasDiskRangeBackedVideos(labels);
+        // Only mark `labels` saved-to-source when this write becomes/overwrites
+        // the live source without risking a failed Save-As reload that leaves
+        // the window viewing the untouched original disk-range-backed file.
+        const markSourceAfterWrite =
+          !hadDiskRangeSource || overwroteDiskRangeSource;
 
         // Save-As is always a full write to a new path; show it (with size when
         // known) so it reads consistently with the in-place vs rewrite text.
@@ -527,7 +535,12 @@ export async function saveProjectAsSlp(
           console.log(
             `[save] Saving via streaming embedded-pkg writer (Tauri, Save As, ~${estimatedOutputBytes} bytes): ${savePath}`
           );
-          await saveEmbeddedPkgStreaming(labels, savePath, sourcePath);
+          await saveEmbeddedPkgStreaming(
+            labels,
+            savePath,
+            sourcePath,
+            markSourceAfterWrite ? { savedToSource: true } : undefined,
+          );
         } else {
           console.log(`[save] Saving via in-memory backend (Tauri, Save As): ${savePath}`);
           if (!hasEmbeddedImages) {
@@ -542,6 +555,9 @@ export async function saveProjectAsSlp(
             await writeSlpBytesAtomic(platform, savePath, bytes);
           } else {
             await platform.writeFile(savePath, bytes);
+          }
+          if (markSourceAfterWrite) {
+            markLabelsSavedToSource(labels);
           }
         }
         if (overwroteDiskRangeSource || hadDiskRangeSource) {
@@ -684,6 +700,7 @@ export async function saveProjectAsSlp(
         if (res === null) return; // user cancelled the save dialog
         displayName = res.name;
         if (res.durable) {
+          markLabelsSavedToSource(labels);
           projectFileRewritten = true;
           // VERIFIED write to disk (in-place or Save-As) → the disk copy is now
           // current, so drop any crash-recovery draft + its manifest entry + the

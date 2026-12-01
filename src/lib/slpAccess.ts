@@ -50,7 +50,13 @@ function plural(n: number, one: string, many: string): string {
  * What saving a format 3.0 file in the 2.x layout drops, one line per kind.
  * Empty when nothing is dropped.
  */
-export function describeFormat3Drops(summary: Format3Summary): string[] {
+export function describeFormat3Drops(
+  summary: Format3Summary & {
+    occludedPoints?: number;
+    occludedUserPoints?: number;
+    occludedPredictedPoints?: number;
+  },
+): string[] {
   const drops: string[] = [];
   if (summary.unlabeledPoints > 0) {
     const parts: string[] = [];
@@ -65,6 +71,21 @@ export function describeFormat3Drops(summary: Format3Summary): string[] {
       `${plural(summary.unlabeledPoints, "node", "nodes")} marked as not labeled` +
         (parts.length > 0 ? ` (${parts.join(", ")})` : "") +
         `: saved as ${one ? "a hidden node" : "hidden nodes"} with no position`,
+    );
+  }
+  const occludedPoints = summary.occludedPoints ?? 0;
+  if (occludedPoints > 0) {
+    const parts: string[] = [];
+    if ((summary.occludedUserPoints ?? 0) > 0) {
+      parts.push(`${summary.occludedUserPoints} in user instances`);
+    }
+    if ((summary.occludedPredictedPoints ?? 0) > 0) {
+      parts.push(`${summary.occludedPredictedPoints} in predictions`);
+    }
+    drops.push(
+      `${plural(occludedPoints, "occluded node", "occluded nodes")}` +
+        (parts.length > 0 ? ` (${parts.join(", ")})` : "") +
+        `: hidden coordinates are cleared on load by default in SLP 2.x`,
     );
   }
   const tables: Array<[keyof Format3Summary["metadataKeys"], string]> = [
