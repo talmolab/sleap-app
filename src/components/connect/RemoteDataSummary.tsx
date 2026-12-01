@@ -346,7 +346,7 @@ export function RemoteDataSummary({
         </p>
       )}
 
-      {isPurePackage && (!urlDecision || (!urlDecision.eligible && (urlDecision.reason === "no-url" || urlDecision.reason === "unsafe-url"))) && (
+      {isPurePackage && (!urlDecision || (!urlDecision.eligible && (urlDecision.reason === "no-url" || urlDecision.reason === "unsafe-url" || urlDecision.reason === "host-not-allowed"))) && (
         <p className="text-muted-foreground">
           Already on {workerLabel}? Choose <strong>Use copies on {workerLabel}</strong> above to skip uploading.
         </p>

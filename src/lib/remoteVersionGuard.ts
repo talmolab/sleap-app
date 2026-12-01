@@ -82,7 +82,7 @@ export function remoteTrainingVersionProblem(opts: {
     if (cf.reuse) continue;
     const req = configRequirements(cf);
     if (req.needs04 && below04) {
-      return `${req.label} requires sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker using the Pre-release (0.4) command.`;
+      return `${req.label} requires sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with sleap-connect[nn]>=0.1.0a0.`;
     }
     if (req.needsBackbones && info.sleapNnExtras?.backbones === false) {
       return `${req.label} requires the pretrained backbones extra (timm/transformers), which isn't installed on this worker. Start it with sleap-connect[nn]>=0.1.0a0.`;
@@ -90,7 +90,7 @@ export function remoteTrainingVersionProblem(opts: {
   }
 
   if (opts.labelsSource === "worker-file" && opts.isSlp3Labels && below04) {
-    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker using the Pre-release (0.4) command.`;
+    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with sleap-connect[nn]>=0.1.0a0.`;
   }
 
   return null;

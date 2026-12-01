@@ -63,6 +63,8 @@ const { useAppStore } = await import("@/stores/appStore");
 const { useSlpFormatStore } = await import("@/stores/slpFormatStore");
 const {
   inspectProjectFormat,
+  describeFormat3Features,
+  isOccludedPoint,
   deriveSlpCopyFilename,
   defaultUnmappedForLabels,
   resetFormat3UpgradeTracking,
@@ -178,6 +180,67 @@ describe("slpFormatStatus pure inspection helpers", () => {
     expect(deriveSlpCopyFilename("mouse.pkg.slp", "v2", true)).toBe("mouse.pkg.v2.slp");
     expect(deriveSlpCopyFilename("mouse.slp", "v3", false)).toBe("mouse.v3.slp");
     expect(deriveSlpCopyFilename("mouse.slp", "auto", true)).toBe("mouse.copy.slp");
+  });
+
+  it("accounts for occluded points (finite xy + visible === false + labeled !== false) consistently with resolveSlpVersion", () => {
+    expect(isOccludedPoint({ xy: [10, 20], visible: false })).toBe(true);
+    expect(isOccludedPoint({ xy: [10, 20], visible: false, labeled: true })).toBe(true);
+    expect(isOccludedPoint({ xy: [10, 20], visible: true, labeled: true })).toBe(false);
+    expect(isOccludedPoint({ xy: [NaN, NaN], visible: false, labeled: true })).toBe(false);
+    expect(isOccludedPoint({ xy: [10, 20], visible: false, labeled: false })).toBe(false);
+
+    // describeFormat3Features formats occluded points cleanly (singular + breakdown).
+    expect(
+      describeFormat3Features({
+        formatId: 3,
+        unlabeledPoints: 0,
+        unlabeledUserPoints: 0,
+        unlabeledPredictedPoints: 0,
+        occludedPoints: 3,
+        occludedUserPoints: 2,
+        occludedPredictedPoints: 1,
+        metadataKeys: { instances: [], frames: [], bboxes: [] },
+        unknownColumns: [],
+        unreadTables: [],
+        lossless: false,
+      }),
+    ).toEqual(["3 occluded nodes (2 in user instances, 1 in predictions)"]);
+
+    // On a 2.x project with ONLY an occluded point on sleap-io.js 0.6.0-alpha.1,
+    // resolveSlpVersion returns "v2", so inspectProjectFormat stays self-consistent
+    // (does not falsely claim an upgrade before alpha.2).
+    const { labels, inst } = makeV2Project(false);
+    inst.points = [
+      { xy: [10, 20], visible: true, complete: true, name: "head" },
+      { xy: [30, 40], visible: false, complete: false, labeled: true, name: "tail" },
+    ];
+    const v2Status = inspectProjectFormat(labels)!;
+    expect(v2Status.willWriteFormat3).toBe(false);
+    expect(v2Status.pendingUpgradeFromV2).toBe(false);
+    expect(v2Status.summary.occludedPoints).toBe(0);
+
+    // Once the project targets format 3.0 (native 3.0 source or alpha.2 resolveSlpVersion),
+    // occluded points are counted and described in features.
+    labels.sourceFormat = Object.freeze({
+      formatId: 3,
+      access: "keep" as const,
+      summary: v2Status.summary,
+      labelsPath: "/data/proj.slp",
+    });
+    const v3Status = inspectProjectFormat(labels)!;
+    expect(v3Status.willWriteFormat3).toBe(true);
+    expect(v3Status.hasFormat3Content).toBe(true);
+    expect(v3Status.summary.occludedPoints).toBe(1);
+    expect(v3Status.summary.occludedUserPoints).toBe(1);
+    expect(describeFormat3Features(v3Status.summary)).toContain(
+      "1 occluded node (1 in user instances)",
+    );
+
+    // _rawLegacyPoints exemption (cleanLegacyPoints: false) does not count stale coords.
+    (labels as unknown as { _rawLegacyPoints?: boolean })._rawLegacyPoints = true;
+    const rawLegacyStatus = inspectProjectFormat(labels)!;
+    expect(rawLegacyStatus.summary.occludedPoints).toBe(0);
+    expect(rawLegacyStatus.hasFormat3Content).toBe(false);
   });
 });
 

@@ -1823,7 +1823,7 @@ export const useConnectStore = create<ConnectState>()(
           addr = addrOverride || ticket.addrs?.[0];
           if (!addr) {
             throw new Error(
-              "This ticket has no worker address — enter one (e.g. ws://192.168.1.42:9631).",
+              "This ticket has no worker address — enter one (e.g. ws://127.0.0.1:9631 over an SSH tunnel).",
             );
           }
           dial = { transport: "ws", url: addr, display: addr };

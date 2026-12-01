@@ -8,6 +8,11 @@
  *
  * Security invariants:
  * - Enforces `isSafeRemoteUrl()` AND HTTPS-only (`https:`).
+ * - Restricts hosts to the worker's default `labels_url` allowlist
+ *   (`sleap_connect/protocol_v1/labels_fetch.py`: `slp.sh`, `data.slp.sh`,
+ *   `staging.slp.sh`, `staging-data.slp.sh`, `*.r2.cloudflarestorage.com`) so
+ *   other HTTPS hosts such as `raw.githubusercontent.com` fall back cleanly to
+ *   uploading instead of failing at `jobs.submit`.
  * - Disables direct `labels_url` when the dataset requires private auth headers
  *   (`activeRemoteHeaders` present) so account-wide `slp.sh` Bearer tokens are
  *   NEVER forwarded to workers!
@@ -18,6 +23,37 @@ import { isSafeRemoteUrl } from "@/lib/urlOpen";
 
 export const WORKER_LABELS_URL_FEATURE = "labels_url";
 
+/**
+ * Default host allowlist for direct worker `labels_url` downloads, kept in
+ * lockstep with `DEFAULT_ALLOWED_LABELS_DOMAINS` in `sleap-connect`'s
+ * `sleap_connect/protocol_v1/labels_fetch.py`.
+ */
+export const ALLOWED_REMOTE_LABELS_HOSTS: readonly string[] = [
+  "slp.sh",
+  "data.slp.sh",
+  "staging.slp.sh",
+  "staging-data.slp.sh",
+  "*.r2.cloudflarestorage.com",
+];
+
+/** True when `hostname` matches `sleap-connect`'s default `labels_url` allowlist. */
+export function isAllowedRemoteLabelsHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  for (const pat of ALLOWED_REMOTE_LABELS_HOSTS) {
+    const p = pat.toLowerCase().replace(/\.+$/, "");
+    if (p.startsWith("*.")) {
+      const suffix = p.slice(1); // ".r2.cloudflarestorage.com"
+      if (host.endsWith(suffix) && host.length > suffix.length) {
+        return true;
+      }
+    } else if (host === p) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export type RemoteLabelsUrlDecision =
   | { eligible: true; url: string; displayLabel: string }
   | {
@@ -25,6 +61,7 @@ export type RemoteLabelsUrlDecision =
       reason:
         | "no-url"
         | "unsafe-url"
+        | "host-not-allowed"
         | "private-auth"
         | "unsaved-edits"
         | "worker-unsupported"
@@ -80,6 +117,10 @@ export function canUseRemoteLabelsUrl(opts: {
   }
 
   const displayLabel = formatRemoteUrlLabel(rawUrl);
+
+  if (!isAllowedRemoteLabelsHost(parsed.hostname)) {
+    return { eligible: false, reason: "host-not-allowed", displayLabel };
+  }
 
   // Never forward account-wide SLEAP Share Bearer tokens or auth headers to workers.
   if (hasPrivateAuthHeaders(opts.activeRemoteHeaders)) {

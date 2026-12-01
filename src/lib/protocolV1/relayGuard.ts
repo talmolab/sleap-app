@@ -2,7 +2,7 @@
  * Relayed bulk-transfer guard for iroh connections.
  *
  * When hole-punching cannot establish a direct P2P UDP path and traffic falls
- * back to `relay.sleap.ai` (rate-limited at 64 KiB/s per client), control RPCs,
+ * back to `us.relay.sleap.ai` / `eu.relay.sleap.ai` (rate-limited at 64 KiB/s per client), control RPCs,
  * telemetry, and small files (< 5 MB) work smoothly, whereas bulk job uploads
  * or result downloads (> 5 MB) would crawl and burn shared relay bandwidth.
  *

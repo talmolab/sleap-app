@@ -293,7 +293,7 @@ export function StatusBar() {
                       if (features.length === 0) {
                         return (
                           <p className="text-muted-foreground">
-                            None (no unlabeled nodes, metadata, or carried columns).
+                            None (no unlabeled nodes, occluded nodes, metadata, or carried columns).
                           </p>
                         );
                       }

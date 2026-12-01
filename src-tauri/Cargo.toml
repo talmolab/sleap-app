@@ -6,7 +6,7 @@ authors = ["SLEAP"]
 license = "BSD-3-Clause"
 repository = "https://github.com/talmolab/sleap-app"
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.95"
 
 [lib]
 name = "app_lib"

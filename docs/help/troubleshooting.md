@@ -104,17 +104,19 @@ instances' tracks. To find where it goes wrong, set the seekbar header to
 - Check the worker is running: `sleap-connect serve` on the GPU machine. A worker
   that isn't shows **Offline** in the Connect window.
 - **This pairing code expired** — run `sleap-connect pair` again and paste the new code.
-- **This ticket has no worker address** — fill in **Worker address** under the code,
-  for example `ws://192.168.1.42:9631`. This computer must be able to reach that
-  address.
+- **This ticket has no worker address** — for a local worker or one forwarded over
+  an SSH tunnel (`ssh -L 9631:127.0.0.1:9631 -L 9632:127.0.0.1:9632 <user>@<host>`),
+  fill in `ws://127.0.0.1:9631` under **Worker address**. Direct `ws://` connections
+  to remote LAN or Tailscale IPs are blocked by the app's security policy — use
+  remote pairing (`--remote`) in the desktop app or an SSH tunnel instead.
 - **Has a new identity** — the address now answers as a different worker (it
   was reinstalled, or the IP moved). Click **Re-pair** on its card and paste a
   fresh code from `sleap-connect pair`.
 - **This worker runs an older sleap-connect** — the worker is a release this
   app can't talk to (for example the 0.0.x releases a bare
   `uvx sleap-connect` installs). Stop it and start it again with the
-  **Pre-release (0.4)** command from the Connect panel; the message includes
-  that command.
+  `uvx` command from the Connect panel (`sleap-connect[nn]>=0.1.0a0`); the
+  message includes that command.
 - **This worker runs a newer sleap-connect** — update SLEAP.
 - **Connection closed by the worker: …** — the text after the colon is the
   worker's own reason for closing the connection.

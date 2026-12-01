@@ -48,6 +48,10 @@ import { makeTauriJournalStore } from "@/lib/tauriDraft";
 import { replayJournal, baseBakPath } from "@/lib/incrementalAutosave";
 import type { TauriDraftManifestEntry } from "@/lib/tauriDraftManifest";
 import { nativePathExists, regrantTrustedProject } from "@/lib/fsGrants";
+import {
+  hasDiskRangeBackedVideos,
+  markDiskRangeBackedLabels,
+} from "@/lib/rangeReadGuard";
 
 // Same threshold + h5wasm URL as loadProject.ts: files over ~1 GB open via the
 // native range reader (lazy, on-disk) instead of being read whole into WASM.
@@ -79,7 +83,7 @@ async function readLabelsFromPath(
     bytes = 0;
   }
   if (bytes > RANGE_READER_THRESHOLD) {
-    return readSlpStreaming(
+    const streamed = await readSlpStreaming(
       { size: bytes, readRange: (o: number, l: number) => readRange(path, o, l) },
       {
         openVideos: !lazyMeta,
@@ -91,6 +95,8 @@ async function readLabelsFromPath(
         fileName: path,
       },
     );
+    markDiskRangeBackedLabels(streamed, path);
+    return streamed;
   }
   const raw = await readFile(path);
   return loadSlp(raw, {
@@ -271,6 +277,9 @@ export async function restoreTauriDraft(
           originalLabels,
           draftSigs,
         );
+        if (matched > 0 && hasDiskRangeBackedVideos(originalLabels)) {
+          markDiskRangeBackedLabels(draftLabels, origPath);
+        }
         if (matched === 0 && total > 0) {
           toast.warning("Couldn't attach video frames", {
             description:

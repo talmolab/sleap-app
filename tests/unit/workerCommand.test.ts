@@ -4,8 +4,10 @@ import {
   buildWorkerUvxCommand,
   sleapConnectToolSpec,
   SLEAP_CONNECT_PRERELEASE_SPEC,
-  SLEAP_CONNECT_STABLE_SPEC,
+  SLEAP_CONNECT_TOOL_SPEC,
 } from "@/lib/workerCommand";
+import { workerExposureBadge } from "@/components/connect/workerBadges";
+import { useEnvironmentStore } from "@/stores/environmentStore";
 import {
   remoteInferenceVersionWarning,
   remoteTrainingVersionProblem,
@@ -35,12 +37,13 @@ const WORKER_03: WorkerInfo = {
 };
 
 describe("workerCommand", () => {
-  it("builds single cross-platform uvx commands with explicit --local-only / --remote and optional --pair", () => {
+  it("builds single cross-platform uvx commands always pinning >=0.1.0a0 (never 0.0.8) with explicit --local-only / --remote and optional --pair", () => {
     expect(buildWorkerUvxCommand({ channel: "prerelease" })).toBe(
       `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
     );
+    // Even if a caller passes channel: "stable", release/0.2 requires protocol v2 (>=0.1.0a0).
     expect(buildWorkerUvxCommand({ channel: "stable", mode: "local" })).toBe(
-      `uvx --python 3.11 --from "${SLEAP_CONNECT_STABLE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
+      `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
     );
     expect(buildWorkerUvxCommand({ channel: "prerelease", mode: "remote", pairInvite: "sleap2abc" })).toBe(
       `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --remote --pair sleap2abc`,
@@ -56,9 +59,48 @@ describe("workerCommand", () => {
     );
   });
 
-  it("picks channel-appropriate bare sleap-connect tool spec", () => {
-    expect(sleapConnectToolSpec("prerelease")).toBe("sleap-connect>=0.1.0a0");
-    expect(sleapConnectToolSpec("stable")).toBe("sleap-connect");
+  it("always pins >=0.1.0a0 for bare sleap-connect tool spec on every channel", () => {
+    expect(sleapConnectToolSpec("prerelease")).toBe(SLEAP_CONNECT_TOOL_SPEC);
+    expect(sleapConnectToolSpec("stable")).toBe(SLEAP_CONNECT_TOOL_SPEC);
+    expect(SLEAP_CONNECT_TOOL_SPEC).toBe("sleap-connect>=0.1.0a0");
+  });
+
+  it("uses accurate regional relay fallback in workerExposureBadge (never bare relay.sleap.ai)", () => {
+    const badge = workerExposureBadge(undefined, "iroh", {
+      path: "relayed",
+      rttMs: null,
+      relayUrl: null,
+      connectedAt: 0,
+      updatedAt: 0,
+    });
+    expect(badge?.title).toContain("us.relay.sleap.ai");
+    expect(badge?.title).not.toMatch(/(?<![a-z.])relay\.sleap\.ai/);
+  });
+
+  it("migrates non-explicit v0 persisted stable channel to prerelease in environmentStore while preserving explicit choices", () => {
+    const migrate = useEnvironmentStore.persist.getOptions().migrate;
+    expect(typeof migrate).toBe("function");
+    expect(useEnvironmentStore.persist.getOptions().version).toBe(1);
+
+    // v0.1.3 upgraders (no explicit choice) migrate from "stable" -> "prerelease".
+    const migratedImplicit = migrate!(
+      { sleapNnChannel: "stable" },
+      0,
+    ) as { sleapNnChannel: string };
+    expect(migratedImplicit.sleapNnChannel).toBe("prerelease");
+
+    const migratedFalseFlag = migrate!(
+      { sleapNnChannel: "stable", sleapNnChannelExplicitlySet: false },
+      0,
+    ) as { sleapNnChannel: string };
+    expect(migratedFalseFlag.sleapNnChannel).toBe("prerelease");
+
+    // Explicit user choice of "stable" for local sleap-nn is preserved.
+    const preservedExplicit = migrate!(
+      { sleapNnChannel: "stable", sleapNnChannelExplicitlySet: true },
+      0,
+    ) as { sleapNnChannel: string };
+    expect(preservedExplicit.sleapNnChannel).toBe("stable");
   });
 });
 

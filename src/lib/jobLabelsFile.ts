@@ -30,6 +30,7 @@ import { saveSlpToBytes, type Labels } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { legacyV2WriteOptions } from "@/lib/slpFormat";
 import { installedSleapNnVersion, sleapNnSupportsSlp3 } from "@/lib/sleapNnVersion";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
 /** Whether the project file the labels were opened from is still in format 3.0 on disk. */
 export function projectFileIsFormat3(labels: Labels | null | undefined): boolean {
@@ -128,6 +129,7 @@ export async function sweepStaleJobCopies(now: number = Date.now()): Promise<num
  * app's own saves do; anything else is serialized in memory.
  */
 async function writeLegacyCopy(labels: Labels, path: string, sourcePath: string | null): Promise<void> {
+  assertRangeBackendsValid(labels);
   const hasEmbeddedImages = labels.videos.some((v) => v.hasEmbeddedImages);
   if (hasEmbeddedImages && sourcePath) {
     const [{ shouldStreamEmbeddedSave }, { fileSize }] = await Promise.all([

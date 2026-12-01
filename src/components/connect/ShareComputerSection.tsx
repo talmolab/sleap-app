@@ -82,7 +82,8 @@ const SCOPE_OPTIONS: {
   {
     value: "remote",
     label: "Remote (anywhere)",
-    description: "Direct P2P when possible, with encrypted fallback via relay.sleap.ai.",
+    description:
+      "Direct P2P when possible, with encrypted fallback via us.relay.sleap.ai / eu.relay.sleap.ai.",
     icon: Globe,
   },
 ];
@@ -707,7 +708,7 @@ export function ShareComputerSection({
               </div>
               <div className="text-[11px] text-muted-foreground">
                 {status.network_scope === "remote"
-                  ? `Remote via ${status.relay_host || "relay.sleap.ai"}`
+                  ? `Remote via ${status.relay_host || "us.relay.sleap.ai"}`
                   : status.network_scope === "lan"
                     ? "Local network / VPN (direct E2EE)"
                     : "Local / SSH only (127.0.0.1)"}

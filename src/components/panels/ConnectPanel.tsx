@@ -140,7 +140,7 @@ export function ConnectPanel() {
           <p className="text-[10px] text-muted-foreground leading-snug">
             {managedStatus?.state === "running"
               ? managedStatus.network_scope === "remote"
-                ? `Remote via ${managedStatus.relay_host || "relay.sleap.ai"} · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`
+                ? `Remote via ${managedStatus.relay_host || "us.relay.sleap.ai"} · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`
                 : managedStatus.network_scope === "lan"
                   ? `LAN direct · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`
                   : `Local / SSH · ${managedStatus.paired_devices.length} device${managedStatus.paired_devices.length === 1 ? "" : "s"}`

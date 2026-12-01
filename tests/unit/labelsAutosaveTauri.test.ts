@@ -46,6 +46,11 @@ vi.mock("sonner", () => ({
 const { maybeAutosaveLabelsDraft } = await import("@/lib/labelsAutosave");
 const { useAppStore } = await import("@/stores/appStore");
 const { dirtyFrameTracker } = await import("@/lib/autosaveDirty");
+const {
+  markDiskRangeBackedLabels,
+  markRangeBackendsInvalidated,
+  retireDiskRangeBackends,
+} = await import("@/lib/rangeReadGuard");
 
 /** Minimal fake Labels — the Tauri autosave only truthy-checks `labels` and
  *  hands it to the (mocked) recorder; `.videos` is read only by the real
@@ -170,5 +175,50 @@ describe("maybeAutosaveLabelsDraft — desktop (Tauri) branch", () => {
       draftPath: existing,
     });
     expect(useAppStore.getState().labelsDraftPath).toBe(existing);
+  });
+
+  it("skips autosave (and does not re-arm) when labels have invalidated range backends", async () => {
+    const invalidated = fakeLabels();
+    markRangeBackendsInvalidated(invalidated);
+    useAppStore.setState({
+      labels: invalidated,
+      hasChanges: true,
+      isLoading: false,
+      projectPath: "/data/big.pkg.slp",
+      filename: "big.pkg.slp",
+      labelsDraftPath: null,
+    });
+    dirtyFrameTracker.markStructural();
+    const reArm = vi.fn();
+
+    await maybeAutosaveLabelsDraft(reArm);
+
+    expect(newTauriDraftPathMock).not.toHaveBeenCalled();
+    expect(recordTauriDraftSaveMock).not.toHaveBeenCalled();
+    expect(useAppStore.getState().labelsDraftPath).toBeNull();
+    expect(reArm).not.toHaveBeenCalled();
+
+    // Also skipped when a live video holds an already-retired streaming reader.
+    const fakeReader = { close: async () => {}, getDatasetValue: async () => ({ value: new Uint8Array() }) };
+    const withRetiredReader = {
+      videos: [{ filename: "/data/big2.pkg.slp", hasEmbeddedImages: true, backend: { h5file: fakeReader } }],
+    } as unknown as Labels;
+    markDiskRangeBackedLabels(withRetiredReader, "/data/big2.pkg.slp");
+    await retireDiskRangeBackends(withRetiredReader);
+    useAppStore.setState({
+      labels: withRetiredReader,
+      hasChanges: true,
+      isLoading: false,
+      projectPath: "/data/big2.pkg.slp",
+      filename: "big2.pkg.slp",
+      labelsDraftPath: null,
+    });
+
+    await maybeAutosaveLabelsDraft(reArm);
+
+    expect(newTauriDraftPathMock).not.toHaveBeenCalled();
+    expect(recordTauriDraftSaveMock).not.toHaveBeenCalled();
+    expect(useAppStore.getState().labelsDraftPath).toBeNull();
+    expect(reArm).not.toHaveBeenCalled();
   });
 });

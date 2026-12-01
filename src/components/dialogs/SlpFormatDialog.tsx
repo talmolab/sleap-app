@@ -24,7 +24,10 @@ import {
   refusalReason,
   SLEAP_APP_RELEASES_PAGE_URL,
 } from "@/lib/slpAccess";
-import { describeFormat3Features } from "@/lib/slpFormatStatus";
+import {
+  describeFormat3Features,
+  type ProjectFormatSummary,
+} from "@/lib/slpFormatStatus";
 import { isTauri } from "@/platform/index";
 import { useAppStore } from "@/stores/appStore";
 import type { Format3Summary } from "@talmolab/sleap-io.js";
@@ -71,7 +74,7 @@ function DropList({ summary }: { summary: Format3Summary }) {
     <div className="space-y-1">
       <p className="text-sm text-muted-foreground">
         Saving writes SLP format {formatLabel(summary.formatId)} (preserving
-        unlabeled nodes and metadata), but drops:
+        unlabeled/occluded nodes and metadata), but drops:
       </p>
       <ul className="list-disc space-y-0.5 pl-5 text-sm" data-testid="slp-format-drops">
         {drops.map((d) => (
@@ -148,7 +151,7 @@ function title(prompt: SlpFormatPrompt): string {
   }
 }
 
-function UpgradeOnSaveBody({ summary }: { summary: Format3Summary }) {
+function UpgradeOnSaveBody({ summary }: { summary: ProjectFormatSummary }) {
   const features = describeFormat3Features(summary);
   return (
     <div className="flex flex-col gap-3 text-sm">

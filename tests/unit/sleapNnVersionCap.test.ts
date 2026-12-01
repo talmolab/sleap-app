@@ -425,7 +425,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     ]);
   });
 
-  it("matches sleap-connect to the selected channel and leaves other tools uncapped", async () => {
+  it("always pins sleap-connect>=0.1.0a0 regardless of channel and leaves other tools uncapped", async () => {
     const s = await store();
     await s.getState().doInstallTool("sleap-connect");
     await s.getState().doUpgradeTool("sleap-connect");
@@ -441,8 +441,8 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     await s.getState().doInstallTool("ruff");
     await s.getState().doUpgradeTool("ruff");
     expect(calls).toEqual([
-      "install sleap-connect",
-      "install sleap-connect --upgrade",
+      "install sleap-connect>=0.1.0a0",
+      "install sleap-connect>=0.1.0a0 --upgrade",
       "install ruff",
       "upgrade ruff",
     ]);

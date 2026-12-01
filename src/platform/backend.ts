@@ -10,6 +10,7 @@ import { sleapCmd } from "@/lib/sleapPlugin";
 import { saveSlpToBytes, type Labels, type Skeleton } from "@talmolab/sleap-io.js";
 import type { JobLabelsCopy } from "@/lib/jobLabelsFile";
 import { legacyV2WriteOptions } from "@/lib/slpFormat";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 import { installedSleapNnVersion, sleapNnSupportsSlp3 } from "@/lib/sleapNnVersion";
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import {
@@ -632,6 +633,7 @@ export async function runInference(
     const { useAppStore } = await import("@/stores/appStore");
     const labels = useAppStore.getState().labels;
     if (!labels) throw new Error("No project loaded");
+    assertRangeBackendsValid(labels);
     dataPath = await join(tmp, `sleap_inference_input_${ts}.slp`);
     console.log("[inference] Serializing project to temp file:", dataPath);
     const bytes = nativeSlp3
@@ -747,6 +749,7 @@ export async function runInference(
     dataPath = videoDataPath;
     console.log("[inference] Video-scoped run targeting the video file directly:", dataPath);
   } else if (opts.inputLabels) {
+    assertRangeBackendsValid(opts.inputLabels);
     const { writeFile } = await import("@tauri-apps/plugin-fs");
     const tag = opts.outputTag ? `_${opts.outputTag}` : "";
     dataPath = await join(tmp, `sleap_inference_input_${ts}${tag}.slp`);

@@ -47,6 +47,7 @@ import {
   prepareVideosForFrameReads,
 } from "@/lib/resolveVideos";
 import { saveEmbeddedPkgStreaming } from "@/lib/saveEmbeddedPkgStreaming";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import { fileSize } from "@/lib/nativeRange";
 import { removeFile } from "@/lib/nativeWrite";
@@ -504,6 +505,7 @@ export async function prepareUploadPayloads(
   if (!labels) {
     throw new Error("No project is currently loaded.");
   }
+  assertRangeBackendsValid(labels);
 
   const tempPaths: string[] = [];
   const tempOpfsNames: string[] = [];

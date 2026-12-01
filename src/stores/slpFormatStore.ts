@@ -26,6 +26,7 @@
 import { create } from "zustand";
 import type { Format3Summary, SlpVersion } from "@talmolab/sleap-io.js";
 import type { AllowEditAction } from "@/lib/slpAccess";
+import type { ProjectFormatSummary } from "@/lib/slpFormatStatus";
 
 export type SlpFormatPrompt =
   | {
@@ -54,7 +55,7 @@ export type SlpFormatPrompt =
   | {
       kind: "upgrade-on-save";
       fileName: string;
-      summary: Format3Summary;
+      summary: ProjectFormatSummary;
     };
 
 /**
