@@ -143,5 +143,12 @@ export {
   installSkeletonUndoInterceptor,
 } from "./skeletonCommands";
 
+// Edit-list frame shift (sleap-io.js #274)
+export {
+  ShiftVideoLabelsCommand,
+  SHIFT_VIDEO_LABELS_COMMAND_NAME,
+  shiftUndoLabel,
+} from "./editListCommands";
+
 // Video commands
 export { ToggleGrayscale } from "./videoCommands";
