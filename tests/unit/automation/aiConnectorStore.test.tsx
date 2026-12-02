@@ -6,6 +6,7 @@ import {
   setConnectorBackend,
   ownsConnector,
   waitForDecision,
+  syncAiConnectorFromStorage,
   activeClients,
   ACTIVE_MS,
   type McpStatus,
@@ -173,6 +174,28 @@ describe("AI app approval", () => {
     const opts = (useAiConnectorStore as unknown as { persist: { getOptions: () => { partialize: (s: unknown) => unknown } } }).persist.getOptions();
     const kept = opts.partialize({ ...useAiConnectorStore.getState(), pending: [{ name: "a", label: "A" }] });
     expect(Object.keys(kept as object).sort()).toEqual(["clients", "enabled"]);
+  });
+
+  // Why: a revoke (or Allow) made in another window must reach the window answering AI apps, and its next save must not undo it.
+  it("takes decisions saved by another window", async () => {
+    const st = () => useAiConnectorStore.getState();
+    useAiConnectorStore.setState({ enabled: true });
+    st().decide("cursor", true);
+    syncAiConnectorFromStorage(JSON.stringify({ state: { enabled: true, clients: {} }, version: 0 }));
+    expect(st().clients.cursor).toBeUndefined();
+    st().noteActivity("cursor", "Cursor");
+    expect(st().clients.cursor).toBeUndefined();
+    // An app allowed elsewhere stops waiting here.
+    const waiting = waitForDecision("zed", "Zed", 1000);
+    syncAiConnectorFromStorage(
+      JSON.stringify({ state: { enabled: true, clients: { zed: { name: "zed", label: "Zed", decision: "allowed", decidedAt: 1 } } } }),
+    );
+    expect(await waiting).toBe("allowed");
+    expect(st().pending).toEqual([]);
+    // Junk is ignored.
+    syncAiConnectorFromStorage("not json");
+    syncAiConnectorFromStorage(null);
+    expect(st().clients.zed?.decision).toBe("allowed");
   });
 
   // Why: the connected badge only lists apps that talked to SLEAP recently.

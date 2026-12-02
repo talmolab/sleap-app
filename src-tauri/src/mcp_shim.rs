@@ -419,6 +419,10 @@ pub fn launcher_script(program: &Path) -> String {
 /// (selects shim mode by name), refreshed when the size differs; if an AI app
 /// is running the old copy, it is left as is.
 pub fn install_launcher(dir: &Path, program: &Path) -> Result<PathBuf, String> {
+    // The startup refresh and turning AI access on can both run at launch;
+    // they share one temp file, so one at a time.
+    static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
     let path = launcher_path(dir);
     let parent = path.parent().ok_or("bad launcher path")?;
     std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
@@ -508,6 +512,24 @@ mod tests {
         // Re-running with a new program path rewrites it.
         install_launcher(&dir, Path::new("/opt/sleap2")).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("/opt/sleap2"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Why: at launch the startup refresh and "turn AI access on" install at the
+    // same time; neither may fail because the other moved the temp file away.
+    #[cfg(unix)]
+    #[test]
+    fn concurrent_installs_all_succeed() {
+        let dir = std::env::temp_dir().join(format!("sleap-mcp-race-{}", std::process::id()));
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || install_launcher(&dir, Path::new(&format!("/opt/sleap{i}"))))
+            })
+            .collect();
+        for h in handles {
+            assert!(h.join().unwrap().is_ok());
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

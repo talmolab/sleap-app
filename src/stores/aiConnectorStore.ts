@@ -266,6 +266,40 @@ export const useAiConnectorStore = create<ConnectorState>()(
 );
 
 /**
+ * Take what ANOTHER window saved (on/off, approvals; later steps add more).
+ * Every window keeps its own in-memory copy and the persist middleware saves
+ * it on any change, so without this a revoke made in a second window is
+ * ignored by the window answering AI apps, and undone by its next save.
+ * Takes the raw stored value (`storage` event `newValue`).
+ */
+export function syncAiConnectorFromStorage(newValue: string | null): void {
+  let saved: unknown;
+  try {
+    saved = newValue ? (JSON.parse(newValue) as { state?: unknown }).state : null;
+  } catch {
+    return;
+  }
+  if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
+  const theirs = saved as Partial<ConnectorState>;
+  const clients = theirs.clients && typeof theirs.clients === "object" ? theirs.clients : get().clients;
+  useAiConnectorStore.setState({
+    ...theirs,
+    clients,
+    // An app decided in the other window isn't waiting here any more.
+    pending: get().pending.filter((p) => !clients[p.name]),
+  });
+  function get() {
+    return useAiConnectorStore.getState();
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    if (e.key === KEY) syncAiConnectorFromStorage(e.newValue);
+  });
+}
+
+/**
  * Wait for the user's Allow / Deny for `name` (asking if needed). Resolves
  * "timeout" after `ms` so a request never outlives the bridge's 60 s limit.
  */
