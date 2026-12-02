@@ -22,6 +22,7 @@ import {
   inferSymmetryPairsByName,
   type ChiralityModel,
 } from "@/lib/analyze/labelQcChirality";
+import { runBoxQc, type BoxFrame, type BoxIssueKind, type PlainBox } from "@/lib/analyze/labelQcBoxes";
 
 export type QcIssueKind =
   | "duplicate"
@@ -31,7 +32,8 @@ export type QcIssueKind =
   | "empty_instance"
   | "out_of_range"
   | "chain_order"
-  | "chirality";
+  | "chirality"
+  | BoxIssueKind;
 
 /**
  * Rule findings that are only *possible* errors: geometric heuristics that can
@@ -49,9 +51,28 @@ export const QC_KIND_LABEL: Record<QcIssueKind, string> = {
   out_of_range: "Out of range",
   chain_order: "Chain order",
   chirality: "Chirality (L/R)",
+  bbox_points_outside: "Pose outside box",
+  bbox_no_pose: "Box without pose",
+  bbox_size: "Box size outlier",
+  bbox_duplicate: "Duplicate box",
+  bbox_degenerate: "Zero-size box",
 };
 
-export const SOFT_QC_KINDS: ReadonlySet<QcIssueKind> = new Set(["chain_order", "chirality"]);
+export const SOFT_QC_KINDS: ReadonlySet<QcIssueKind> = new Set([
+  "chain_order",
+  "chirality",
+  "bbox_no_pose",
+  "bbox_size",
+]);
+
+/** Checks on the boxes users draw (findings carry `bboxIdx`, not `instanceIdx`). */
+export const BOX_QC_KINDS: ReadonlySet<QcIssueKind> = new Set<QcIssueKind>([
+  "bbox_points_outside",
+  "bbox_no_pose",
+  "bbox_size",
+  "bbox_duplicate",
+  "bbox_degenerate",
+]);
 
 export interface QcFinding {
   kind: QcIssueKind;
@@ -62,6 +83,19 @@ export interface QcFinding {
   frameIdx: number;
   /** Present for instance-level findings (and duplicates, anchored to the first). */
   instanceIdx?: number;
+  /**
+   * Present for box findings: an index into `lf.bboxes` (all boxes, as the
+   * Boxes list numbers them). Box findings never set `instanceIdx`: Ignore
+   * marks the box OK (qcBoxMarkKey), and the connector's fix tools refuse them.
+   */
+  bboxIdx?: number;
+  /** Duplicate boxes: the other box of the pair. */
+  otherBboxIdx?: number;
+  /**
+   * The flagged box object itself, so Review can tell when `lf.bboxes` has
+   * changed since the run (a deleted box shifts the indices after it).
+   */
+  bbox?: object;
 }
 
 export interface QcOptions {
@@ -75,6 +109,50 @@ export interface QcOptions {
   chainTurnDeg?: number;
   /** Share of a chain's turns that must be out of order. Default 0.3. */
   chainInversion?: number;
+  /** Points further outside their linked box than this share of its longer side. Default 0.1. */
+  bboxMargin?: number;
+  /** IoU at which two drawn boxes are duplicates. Default 0.8. */
+  bboxDuplicateIou?: number;
+  /** Robust z-score of a box's (log) area that makes it a size outlier. Default 3.5. */
+  bboxSizeZ?: number;
+}
+
+type BoxLike = {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  angle?: number;
+  category?: string;
+  track?: { name?: string } | null;
+  instance?: { track?: { name?: string } | null } | null;
+  isPredicted?: boolean;
+};
+
+/** A frame's user boxes as plain records, with their `lf.bboxes` indices. */
+function plainUserBoxes(
+  bboxes: BoxLike[],
+  userInstances: object[],
+): { boxes: PlainBox[]; boxIdx: number[] } {
+  const boxes: PlainBox[] = [];
+  const boxIdx: number[] = [];
+  bboxes.forEach((b, i) => {
+    if (b.isPredicted) return;
+    const linked = b.instance ? userInstances.indexOf(b.instance) : -1;
+    const track = b.track ?? b.instance?.track ?? null;
+    boxes.push({
+      x1: b.x1,
+      y1: b.y1,
+      x2: b.x2,
+      y2: b.y2,
+      angle: b.angle ?? 0,
+      category: b.category ?? "",
+      link: !b.instance ? null : linked >= 0 ? linked : "other",
+      track: track ? (track.name ?? "") : null,
+    });
+    boxIdx.push(i);
+  });
+  return { boxes, boxIdx };
 }
 
 type SkeletonLike = {
@@ -107,6 +185,8 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
   const chainInversion = opts.chainInversion ?? 0.3;
   const findings: QcFinding[] = [];
   const videos = labels.videos;
+  // User boxes per frame, checked together after the instance rules.
+  const boxFrames: BoxFrame<{ video: Video; videoIdx: number; frameIdx: number; raw: BoxLike[] }>[] = [];
 
   // The ordered chains for chain-order are derived once per skeleton: its
   // unbranched runs of 4+ nodes. Skeletons without one (star-shaped) skip it.
@@ -191,6 +271,20 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
       }
 
       const pts = insts.map((inst) => inst.numpy());
+
+      const rawBoxes = (lf as unknown as { bboxes?: BoxLike[] }).bboxes ?? [];
+      if (rawBoxes.length > 0) {
+        const { boxes, boxIdx } = plainUserBoxes(rawBoxes, insts as unknown as object[]);
+        if (boxes.length > 0) {
+          boxFrames.push({
+            key: { video, videoIdx: v, frameIdx: lf.frameIdx, raw: rawBoxes },
+            group: String(v),
+            boxes,
+            boxIdx,
+            instances: pts,
+          });
+        }
+      }
 
       for (const d of detectDuplicates(pts, { iouThreshold: duplicateIou })) {
         const detail =
@@ -277,6 +371,21 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
         }
       });
     }
+  }
+
+  for (const { key: { raw, ...key }, ...b } of runBoxQc(boxFrames, {
+    margin: opts.bboxMargin,
+    duplicateIou: opts.bboxDuplicateIou,
+    sizeZ: opts.bboxSizeZ,
+  })) {
+    findings.push({
+      kind: b.kind,
+      message: b.message,
+      ...key,
+      bboxIdx: b.boxIdx,
+      bbox: raw[b.boxIdx],
+      ...(b.otherBoxIdx !== undefined && { otherBboxIdx: b.otherBoxIdx }),
+    });
   }
 
   return findings;

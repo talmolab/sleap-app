@@ -168,7 +168,7 @@ describe("requestToggleNegativeFrame (menu, right-click, shortcut)", () => {
     useAppStore.getState().setFrameIdx(0);
     await requestToggleNegativeFrame(ctx);
     expect(confirms).toEqual([
-      "Frame 1 has 1 instance. Marking it as a negative (background) frame will remove it.\n\nContinue?",
+      "Frame 0 has 1 instance. Marking it as a negative (background) frame will remove it.\n\nContinue?",
     ]);
     expect(at(labels, video, 0)[0].isNegative).toBe(true);
   });

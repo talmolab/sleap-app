@@ -34,7 +34,8 @@ Depending on the method:
 
 - **Per video** — how many frames to sample (stride/random, default 20)
 - **Frame range** — **Frame chunk** takes its own range; for the other methods,
-  tick **Limit to frame range**
+  tick **Limit to frame range**. Both ends are included, and frames count from
+  0, like the frame number in the status bar
 - **Score limit** and **instance count bounds** — for prediction score, what
   counts as "low confidence" and how many low-confidence instances a frame needs
 - **Node** and **threshold** — for velocity, which node's motion to measure

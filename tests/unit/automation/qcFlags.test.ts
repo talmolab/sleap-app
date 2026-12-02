@@ -82,10 +82,38 @@ describe("listQcFlags", () => {
     expect(listQcFlags().map((f) => f.id)).toEqual(["v0:f20:i1:anomaly"]);
   });
 
+  // Why: box flags are about a drawn box, not a user instance, so Claude needs the box number and no instance.
+  it("lists box flags with their box and no instance", async () => {
+    await seed(
+      [
+        { kind: "bbox_duplicate", message: "Boxes 1 & 3", videoIdx: 0, frameIdx: 10, bboxIdx: 0 },
+        { kind: "bbox_degenerate", message: "Box 2", videoIdx: 0, frameIdx: 10, bboxIdx: 1 },
+      ],
+      [],
+    );
+    const flags = listQcFlags();
+    expect(flags.map((f) => f.id)).toEqual(["v0:f10:b0:bbox_duplicate", "v0:f10:b1:bbox_degenerate"]);
+    expect(flags[1]).toMatchObject({ instIdx: null, boxIdx: 1, score: null });
+    expect(findQcFlag("v0:f10:b1:bbox_degenerate").message).toBe("Box 2");
+  });
+
   // Why: a bad or stale id should say what went wrong, not crash.
   it("parses ids and rejects bad ones", async () => {
-    expect(parseFlagId("v0:f120:i1:joint_angle")).toEqual({ videoIdx: 0, frameIdx: 120, instIdx: 1, kind: "joint_angle" });
+    expect(parseFlagId("v0:f120:i1:joint_angle")).toEqual({
+      videoIdx: 0,
+      frameIdx: 120,
+      instIdx: 1,
+      boxIdx: null,
+      kind: "joint_angle",
+    });
     expect(parseFlagId("v2:f3:i-:incomplete_frame").instIdx).toBeNull();
+    expect(parseFlagId("v2:f3:b4:bbox_duplicate#2")).toEqual({
+      videoIdx: 2,
+      frameIdx: 3,
+      instIdx: null,
+      boxIdx: 4,
+      kind: "bbox_duplicate",
+    });
     expect(codeOf(() => parseFlagId("frame 3"))).toBe("BAD_INPUT");
     await seed([], [anomalyAt(10, 0, 0.9)]);
     expect(codeOf(() => findQcFlag("v0:f99:i0:anomaly"))).toBe("UNKNOWN_FLAG");

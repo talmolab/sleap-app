@@ -66,6 +66,12 @@ const latestState = (p: Proposal | undefined) => (p ? proposalState(p) : null);
 /** A flag the proposal tools can act on: one user instance, still open. */
 function instanceFlag(flagId: string): QcFlag & { instIdx: number } {
   const flag = findQcFlag(flagId);
+  if (flag.boxIdx !== null) {
+    throw new AutomationError(
+      "BAD_INPUT",
+      `Flag "${flagId}" is about a drawn bounding box, not a pose. The connector can't fix or ignore box flags: describe the problem and leave it for the user.`,
+    );
+  }
   if (flag.instIdx === null) {
     throw new AutomationError(
       "BAD_INPUT",
@@ -185,7 +191,7 @@ export const getSession: Tool = {
 export const listQcFlagsTool: Tool = {
   name: "list_qc_flags",
   description:
-    "The open Label QC flags, most severe first. Each flag is one problem on one user instance (or, with instance null, on a whole frame): a rule finding (duplicate, out_of_range, chirality, …) or a statistical 'anomaly' with a score in [0,1] and the nodes it is about. Flags the user ignored are left out. Each has a stable id to pass to render_flag and the propose_ tools, and the status of Claude's latest proposal for it, if any. Errors if Label QC hasn't been run: then ask the user to run Analyze → Label Quality Check.",
+    "The open Label QC flags, most severe first. Each flag is one problem on one user instance (or, with instance null, on a whole frame): a rule finding (duplicate, out_of_range, chirality, …) or a statistical 'anomaly' with a score in [0,1] and the nodes it is about. Flags on drawn bounding boxes (kinds bbox_*) have instance null and box set to the box's number on the frame (0-based); they can be rendered but not fixed or ignored, so leave them for the user. Flags the user ignored are left out. Each has a stable id to pass to render_flag and the propose_ tools, and the status of Claude's latest proposal for it, if any. Errors if Label QC hasn't been run: then ask the user to run Analyze → Label Quality Check.",
   inputSchema: {
     type: "object",
     properties: {
@@ -208,6 +214,7 @@ export const listQcFlagsTool: Tool = {
         video: f.videoIdx,
         frame: f.frameIdx,
         instance: f.instIdx,
+        box: f.boxIdx,
         kind: f.kind,
         message: f.message,
         score: f.score,
@@ -221,7 +228,7 @@ export const listQcFlagsTool: Tool = {
 export const renderFlagTool: Tool = {
   name: "render_flag",
   description:
-    "A picture of a flagged instance: the video frame cropped around it and enlarged, every pose drawn with node names, the flagged instance at full strength and others dimmed. Also returns a render_id and the flagged instance's node positions IN THIS PICTURE'S PIXELS (origin top-left, x right, y down; null = not placed). Always call this before propose_fix and give propose_fix positions in the picture's pixels with this render_id. The user's view doesn't move.",
+    "A picture of a flagged instance: the video frame cropped around it and enlarged, every pose drawn with node names, the flagged instance at full strength and others dimmed. Also returns a render_id and the flagged instance's node positions IN THIS PICTURE'S PIXELS (origin top-left, x right, y down; null = not placed). Always call this before propose_fix and give propose_fix positions in the picture's pixels with this render_id. For a box flag (bbox_*) the picture is cropped around the box and its linked pose, with the frame's drawn boxes outlined and the flagged one thick and yellow. The user's view doesn't move.",
   inputSchema: {
     type: "object",
     properties: {

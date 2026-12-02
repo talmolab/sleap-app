@@ -18,6 +18,7 @@
  *
  * Pure (no store / Tauri imports) so discovery and tests can use it.
  */
+import { compareVersions } from "@/platform/inferenceArgs";
 
 /** sleap-nn head keys of the box-detector family. */
 export const BBOX_HEAD_KEYS = ["bbox_centernet", "bbox_ssd"] as const;
@@ -63,4 +64,45 @@ export function headTypeMatches(
     default:
       return run.headKey === headType;
   }
+}
+
+/** First sleap-nn that trains and runs box detectors. */
+export const MIN_SLEAP_NN_BBOX_VERSION = "0.3.5";
+
+/**
+ * Why a worker can't train box models, or null when it can. `sleapNnVersion`
+ * is what the worker reports in `worker.info` ("unknown" when sleap-nn isn't
+ * installed or its version couldn't be read). Unlike a local run, an unknown
+ * version is refused: a worker has nothing else to say it's ready, and a
+ * too-old one only fails after the labels are uploaded.
+ */
+export function bboxRemoteProblem(sleapNnVersion: string | null | undefined): string | null {
+  const raw = sleapNnVersion?.trim() ?? "";
+  // The release numbers only: a 0.3.5 pre-release or dev build counts as 0.3.5.
+  const core = raw.replace(/^v/i, "").match(/^\d+(\.\d+)*/)?.[0];
+  if (core && compareVersions(core, MIN_SLEAP_NN_BBOX_VERSION) >= 0) return null;
+  const has = core ? `has sleap-nn ${raw}` : "didn't report its sleap-nn version";
+  return (
+    `Box models need sleap-nn ${MIN_SLEAP_NN_BBOX_VERSION} or newer on the worker, which ${has}. ` +
+    `On the worker, run: uv tool install "sleap-connect[nn]" --torch-backend auto --reinstall ` +
+    `(or uv tool upgrade sleap-nn if it's installed on its own), then restart the worker.`
+  );
+}
+
+/** `worker.info.features` entry: the worker runs box models' inference with `sleap-nn predict`. */
+export const BBOX_INFERENCE_FEATURE = "bbox_inference";
+
+/**
+ * Why a worker can't run inference with box models, or null when it can.
+ * Older sleap-connect workers run every inference job as `sleap-nn track`,
+ * which refuses box detectors (alone or as a top-down first stage), so the
+ * job would fail only after it starts.
+ */
+export function bboxRemoteInferenceProblem(features: readonly string[] | null | undefined): string | null {
+  if (features?.includes(BBOX_INFERENCE_FEATURE)) return null;
+  return (
+    "This worker's sleap-connect can't run inference with box models yet. " +
+    `On the worker, run: uv tool install "sleap-connect[nn]" --torch-backend auto --reinstall, ` +
+    `then restart it. Or run inference on this computer.`
+  );
 }

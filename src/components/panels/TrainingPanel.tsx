@@ -9,7 +9,7 @@
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, BBOX_REMOTE_UNSUPPORTED, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
@@ -80,7 +80,7 @@ import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
 import { SingleSkeletonGate } from "./SingleSkeletonGate";
 import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
-import { headTypeMatches } from "@/lib/bboxModels";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem, headTypeMatches } from "@/lib/bboxModels";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -1016,6 +1016,15 @@ function TrainingPanelContent() {
   const selectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
   const connectedMounts = useConnectStore((s) => s.workerMounts);
+  const selectedWorkerInfo = useConnectStore((s) => (selectedWorkerId ? s.workerInfo[selectedWorkerId] : undefined));
+  const refreshWorkerInfo = useConnectStore((s) => s.refreshWorkerInfo);
+  // A box model needs the worker's sleap-nn version: fetch `worker.info` if
+  // the Connect window hasn't yet.
+  const wantsWorkerInfo =
+    remoteEnabled && isBboxModelType(config.modelType) && !!selectedWorkerId && connectionStatus === "connected";
+  useEffect(() => {
+    if (wantsWorkerInfo && selectedWorkerId && !selectedWorkerInfo) void refreshWorkerInfo(selectedWorkerId);
+  }, [wantsWorkerInfo, selectedWorkerId, selectedWorkerInfo, refreshWorkerInfo]);
 
   // Empty (not ["/"]) while disconnected: RemoteFileBrowser treats a single
   // mount as "browse it directly", which would immediately hit connectStore's
@@ -1166,7 +1175,14 @@ function TrainingPanelContent() {
         includeBoxes: config.modelType === "bbox",
         version: editSeq,
       }) ?? 0) > 0;
-  const remoteUnsupported = remoteEnabled && isBboxModelType(config.modelType);
+  // Box models need sleap-nn >= 0.3.5 on the worker (and, for post-training
+  // inference there, a sleap-connect that runs it with `predict`). Said here
+  // once the worker's info is known; Start re-asks the worker either way.
+  const remoteBboxProblem =
+    remoteEnabled && isBboxModelType(config.modelType) && selectedWorkerInfo
+      ? (bboxRemoteProblem(selectedWorkerInfo.sleapNnVersion) ??
+        (inferenceTarget !== "nothing" ? bboxRemoteInferenceProblem(selectedWorkerInfo.features) : null))
+      : null;
   const hasValidLossWeights = config.configs.every((cf) =>
     !!cf.reuse ||
     cf.hyperparams.confmapsLossWeight > 0 &&
@@ -1222,7 +1238,7 @@ function TrainingPanelContent() {
     hasValidCheckpointSelection &&
     !reuseProblem &&
     !isModelTypeIncompatible &&
-    !remoteUnsupported &&
+    !remoteBboxProblem &&
     !visibilityPending &&
     status === "idle" &&
     (remoteEnabled ? !!selectedWorkerId && connectionStatus === "connected" : true);
@@ -1815,8 +1831,8 @@ function TrainingPanelContent() {
               <p className="text-[10px] text-muted-foreground text-center mt-1">
                 {pipelineProblem
                   ? "Fix the problem under Model Type to start"
-                  : remoteUnsupported
-                  ? BBOX_REMOTE_UNSUPPORTED
+                  : remoteBboxProblem
+                  ? remoteBboxProblem
                   : !hasAllConfigs
                   ? "Upload config file(s) to begin"
                   : !hasData
