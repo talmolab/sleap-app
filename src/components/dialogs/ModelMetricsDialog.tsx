@@ -40,6 +40,21 @@ import { DetailedModelMetricsDialog } from "@/components/dialogs/DetailedModelMe
 import { ModelEvaluationDialog } from "@/components/dialogs/evaluation/ModelEvaluationDialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { hasInstanceErrors } from "@/lib/metrics/evaluation";
+import { defaultRunFileDeps, runSplitFiles, showOnVideo, type RunFileDeps } from "@/lib/metrics/evalOnVideo";
+import type { ShowInstance } from "@/components/dialogs/evaluation/EvalInstances";
+import { useModelOverlayStore } from "@/stores/modelOverlayStore";
+import { toast } from "@/lib/notify";
+
+/** Used where run folders can't be read (the browser): the frame still opens, without predictions. */
+const NO_FILES: RunFileDeps = {
+  exists: async () => false,
+  loadPath: async () => {
+    throw new Error("Run folders can only be read in the desktop app");
+  },
+  loadFile: async () => {
+    throw new Error("Run folders can only be read in the desktop app");
+  },
+};
 import { findTrainedModels } from "@/lib/modelDiscovery";
 import { useAppStore } from "@/stores/appStore";
 
@@ -70,6 +85,8 @@ export interface ModelMetricsDialogProps {
   runDirs: string[];
   /** Injectable row builder (defaults to the real fs-backed loader; for tests). */
   buildRow?: (runDir: string) => Promise<ModelMetricsRow>;
+  /** Injectable reader for run folders' .slp files (defaults to the desktop filesystem; for tests). */
+  runFileDeps?: RunFileDeps;
 }
 
 export function ModelMetricsDialog({
@@ -77,6 +94,7 @@ export function ModelMetricsDialog({
   onOpenChange,
   runDirs,
   buildRow,
+  runFileDeps,
 }: ModelMetricsDialogProps) {
   const builder = useMemo(() => buildRow ?? buildModelMetricsRow, [buildRow]);
   const projectPath = useAppStore((s) => s.projectPath);
@@ -88,6 +106,18 @@ export function ModelMetricsDialog({
   // Run dirs ticked for the evaluation window.
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const [evalOpen, setEvalOpen] = useState(false);
+  // "Back to evaluation": reopen this window first, then the evaluation window
+  // on the next tick. Opened together, the evaluation window sees focus move to
+  // this one as a click outside it and closes again.
+  const [reopenEval, setReopenEval] = useState(false);
+  useEffect(() => {
+    if (!open || !reopenEval) return;
+    const t = setTimeout(() => {
+      setEvalOpen(true);
+      setReopenEval(false);
+    }, 0);
+    return () => clearTimeout(t);
+  }, [open, reopenEval]);
 
   // Reset the working dir set whenever the seed changes.
   useEffect(() => {
@@ -159,6 +189,47 @@ export function ModelMetricsDialog({
 
   const evaluable = rows.filter((r) => hasInstanceErrors(r.metrics));
   const tickedRows = evaluable.filter((r) => ticked.has(r.path));
+  // Close both windows (they cover the video), open the frame, draw the run's
+  // predictions over it, and offer a way straight back.
+  const showInstance: ShowInstance = async (model, videoPath, frameIdx) => {
+    setEvalOpen(false);
+    onOpenChange(false);
+    const app = useAppStore.getState();
+    const overlay = useModelOverlayStore.getState();
+    const deps = runFileDeps ?? (await defaultRunFileDeps().catch(() => NO_FILES));
+    const result = await showOnVideo(
+      { runDir: model.key, split: model.metrics.split, modelName: model.name, metricsVideoPath: videoPath, frameIdx },
+      {
+        labels: app.labels,
+        nodeNames: app.skeleton?.nodes.map((n) => n.name) ?? model.nodes,
+        goTo: (video, frame) => {
+          app.setVideo(video);
+          app.setFrameIdx(frame);
+          app.setInstance(null);
+        },
+        hasOverlay: (source, video) => overlay.models.some((m) => m.source === source && m.video === video),
+        addOverlay: (labels, m) => overlay.addModels(labels, [m]),
+      },
+      deps,
+    );
+    // An overlay added earlier may have been hidden since: show it again.
+    const pr = runSplitFiles(model.key, model.metrics.split).pr;
+    const shown = useModelOverlayStore.getState();
+    const added = shown.models.find((m) => m.source === pr && m.video === useAppStore.getState().video);
+    if (added && !added.visible) shown.setVisible(added.id, true);
+    if (added && shown.hideModels) shown.toggleHideModels();
+    (result.ok ? toast.info : toast.error)(result.message, {
+      duration: 8000,
+      action: {
+        label: "Back to evaluation",
+        onClick: () => {
+          setReopenEval(true);
+          onOpenChange(true);
+        },
+      },
+    });
+  };
+
   const toggleTick = (path: string, on: boolean) =>
     setTicked((prev) => {
       const next = new Set(prev);
@@ -279,7 +350,7 @@ export function ModelMetricsDialog({
       </Dialog>
 
       <DetailedModelMetricsDialog open={detailOpen} onOpenChange={setDetailOpen} row={selected} />
-      <ModelEvaluationDialog open={evalOpen} onOpenChange={setEvalOpen} rows={tickedRows} />
+      <ModelEvaluationDialog open={evalOpen} onOpenChange={setEvalOpen} rows={tickedRows} onShow={showInstance} runFileDeps={runFileDeps} />
     </>
   );
 }
