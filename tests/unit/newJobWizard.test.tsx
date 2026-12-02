@@ -814,3 +814,97 @@ describe("NewJobWizard — Inference: Submit", () => {
     expect(spec.model_paths).toEqual([MODEL_DIR_PATH]);
   });
 });
+
+describe("NewJobWizard — box models", () => {
+  const info = (sleapNnVersion: string) => ({
+    gpuModel: "CPU",
+    gpuMemoryMb: 0,
+    gpuCount: 0,
+    cudaVersion: "N/A",
+    sleapNnVersion,
+    busy: false,
+    features: [],
+  });
+
+  afterEach(() => {
+    useConnectStore.setState({ workerInfo: {}, workerErrors: {} });
+  });
+
+  function pickModelType(label: string) {
+    const trigger = screen.getAllByRole("combobox")[0]!;
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent.click(screen.getByRole("option", { name: label }));
+  }
+
+  it("offers Box Detector and Top-Down (Box Crops)", async () => {
+    renderWizard();
+    const trigger = screen.getAllByRole("combobox")[0]!;
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(screen.getByRole("option", { name: "Box Detector" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Top-Down (Box Crops)" })).toBeInTheDocument();
+  });
+
+  it("refuses a worker on sleap-nn older than 0.3.5, saying which version it has", async () => {
+    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.3.3") } });
+    renderWizard();
+    await loadViaBrowse();
+    pickModelType("Box Detector");
+
+    await waitFor(() => expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("has sleap-nn 0.3.3"));
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+
+  it("submits a Box Detector run to a worker on sleap-nn 0.3.5", async () => {
+    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.3.5") } });
+    renderWizard();
+    await loadViaBrowse();
+    pickModelType("Box Detector");
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+    expect(screen.queryByTestId("wizard-bbox-problem")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+
+    await waitFor(() => expect(submitCalls).toHaveLength(1));
+    const spec = submitCalls[0]!.spec as TrainJobSpec;
+    expect(spec.model_types).toEqual(["bbox_centernet"]);
+    expect(spec.config_contents[0]).toContain("bbox_centernet");
+  });
+
+  it("refuses inference after training on a worker whose sleap-connect would run it with `track`", async () => {
+    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.3.5") } });
+    renderWizard();
+    await loadViaBrowse();
+    pickModelType("Box Detector");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Run inference after training/ }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("can't run inference with box models"),
+    );
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+
+  it("allows inference after training on a worker with bbox_inference", async () => {
+    useConnectStore.setState({ workerInfo: { [WORKER_ID]: { ...info("0.3.5"), features: ["bbox_inference"] } } });
+    renderWizard();
+    await loadViaBrowse();
+    pickModelType("Box Detector");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Run inference after training/ }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+    expect(screen.queryByTestId("wizard-bbox-problem")).toBeNull();
+  });
+
+  it("asks the worker for its version when the Connect window hasn't", async () => {
+    useConnectStore.setState({
+      clientFor: async () => ({ ...fakeClient(), workerInfo: async () => info("0.3.4") }) as unknown as WorkerClient,
+    });
+    renderWizard();
+    await loadViaBrowse();
+    pickModelType("Top-Down (Box Crops)");
+
+    await waitFor(() => expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("has sleap-nn 0.3.4"));
+    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+  });
+});

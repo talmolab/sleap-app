@@ -54,6 +54,7 @@ import {
   useTrainingStore,
   getConfigSlots,
   buildPostTrainingInferenceConfig,
+  isBboxModelType,
   type ConfigFile,
   type ConfigHyperparams,
   type ModelType,
@@ -79,6 +80,7 @@ import { projectTag } from "@/lib/projectTag";
 import { timeAgo, modelRunTimestamp } from "@/lib/timestamp";
 import { TrainingConfigDialog, type TrainingConfigActions } from "@/components/dialogs/TrainingConfigDialog";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem, isBboxHeadKey } from "@/lib/bboxModels";
 
 /** Last path segment of a worker path (handles both `/` and `\`). */
 function basename(p: string): string {
@@ -92,6 +94,9 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   { value: "bottom_up", label: "Bottom-Up" },
   { value: "top_down_id", label: "Top-Down + ID" },
   { value: "bottom_up_id", label: "Bottom-Up + ID" },
+  // Box models need sleap-nn >= 0.3.5 on the worker (checked below).
+  { value: "bbox", label: "Box Detector" },
+  { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
 ];
 
 /**
@@ -392,6 +397,15 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   const [submitting, setSubmitting] = useState(false);
   const [justSubmitted, setJustSubmitted] = useState(false);
 
+  // The worker's sleap-nn version, for box models (they need 0.3.5+). The
+  // Connect window usually has it already; otherwise it's asked for once.
+  const workerInfo = useConnectStore((s) => s.workerInfo[workerId]);
+  const workerInfoError = useConnectStore((s) => s.workerErrors[workerId] ?? null);
+  const refreshWorkerInfo = useConnectStore((s) => s.refreshWorkerInfo);
+  useEffect(() => {
+    if (!workerInfo) void refreshWorkerInfo(workerId);
+  }, [workerInfo, workerId, refreshWorkerInfo]);
+
   // TrainingConfigDialog's own post-training-inference controls (target/
   // sample-count/skip-user-labeled/existing-predictions) are hidden entirely
   // in mode="worker-file" (this wizard owns that toggle + its own restricted
@@ -650,15 +664,41 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   // lose its frames. Rare (a pkg.slp that also references external videos);
   // blocked rather than sent broken.
   const repointLosesEmbedded = needsRepoint && (videoCheck ?? []).some((v) => v.embedded);
+  // Box models: refused until the worker reports sleap-nn 0.3.5 or newer.
+  const bboxProblem = isBboxModelType(modelType)
+    ? workerInfo
+      ? (bboxRemoteProblem(workerInfo.sleapNnVersion) ??
+        (postInferenceEnabled ? bboxRemoteInferenceProblem(workerInfo.features) : null))
+      : workerInfoError
+        ? bboxRemoteProblem(null)
+        : "Checking the worker's sleap-nn version…"
+    : null;
   const canSubmit =
-    !!labels && !!labelsPath && allVideosFound && !repointLosesEmbedded && configsReady && !submitting;
+    !!labels &&
+    !!labelsPath &&
+    allVideosFound &&
+    !repointLosesEmbedded &&
+    configsReady &&
+    !bboxProblem &&
+    !submitting;
   // Inference needs the videos too (it reads them, not just the .slp's
   // metadata) — same allVideosFound gate as Train. Unlike Train, a
   // TrackJobSpec has no labels_content concept at all (sleap-connect's
   // `_materialize_labels_content` is a no-op for it), so re-pointed videos
   // block Inference outright instead of being sent inline.
+  // Inference with box models (known from a picked run's head types).
+  const inferenceBboxProblem =
+    modelHeadTypes.some((h) => isBboxHeadKey(h)) && workerInfo
+      ? (bboxRemoteProblem(workerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerInfo.features))
+      : null;
   const canSubmitInference =
-    !!labels && !!labelsPath && allVideosFound && !needsRepoint && modelDirs.length > 0 && !submitting;
+    !!labels &&
+    !!labelsPath &&
+    allVideosFound &&
+    !needsRepoint &&
+    modelDirs.length > 0 &&
+    !inferenceBboxProblem &&
+    !submitting;
 
   const handleSubmit = async () => {
     if (!labels || !labelsPath) return;
@@ -912,6 +952,11 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
                       ))}
                     </SelectContent>
                   </Select>
+                  {bboxProblem && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400" data-testid="wizard-bbox-problem">
+                      {bboxProblem}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -1055,6 +1100,11 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
                       Browse model folder on {workerLabel}…
                     </Button>
                   </div>
+                  {inferenceBboxProblem && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400" data-testid="wizard-bbox-inference-problem">
+                      {inferenceBboxProblem}
+                    </p>
+                  )}
                   {modelDirs.length > 0 && (
                     <div className="space-y-1">
                       {modelDirs.map((dir) => (
