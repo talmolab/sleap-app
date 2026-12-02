@@ -31,6 +31,8 @@ export interface MiniLineChartProps {
   formatX?: (v: number) => string;
   /** Tick formatter for the y axis (default: two decimals). */
   formatY?: (v: number) => string;
+  /** Makes dots clickable: called with the series' index and the point's x. */
+  onPointClick?: (seriesIdx: number, x: number) => void;
   width?: number;
   height?: number;
   ariaLabel: string;
@@ -69,6 +71,7 @@ export function MiniLineChart({
   xTicks,
   formatX = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2)),
   formatY = (v) => v.toFixed(2),
+  onPointClick,
   width = 330,
   height = 190,
   ariaLabel,
@@ -121,7 +124,7 @@ export function MiniLineChart({
         >
           {yLabel}
         </text>
-        {series.map((s) =>
+        {series.map((s, si) =>
           finiteRuns(s.x, s.y).map((run, ri) => (
             <g key={`${s.label}-${ri}`}>
               <polyline
@@ -131,7 +134,24 @@ export function MiniLineChart({
                 points={run.map(([x, y]) => `${sx(x)},${sy(y)}`).join(" ")}
               />
               {(s.dots || run.length === 1) &&
-                run.map(([x, y], pi) => <circle key={pi} cx={sx(x)} cy={sy(y)} r={2.5} fill={s.color} />)}
+                run.map(([x, y], pi) =>
+                  onPointClick ? (
+                    <circle
+                      key={pi}
+                      cx={sx(x)}
+                      cy={sy(y)}
+                      r={3.5}
+                      fill={s.color}
+                      className="cursor-pointer"
+                      data-x={x}
+                      onClick={() => onPointClick(si, x)}
+                    >
+                      <title>{`${s.label}: ${formatX(x)} · ${formatY(y)}`}</title>
+                    </circle>
+                  ) : (
+                    <circle key={pi} cx={sx(x)} cy={sy(y)} r={2.5} fill={s.color} />
+                  ),
+                )}
             </g>
           )),
         )}
