@@ -190,6 +190,8 @@ export interface AppState {
   showBboxes: boolean;
   /** Draw centroids (`LabeledFrame.centroids`, e.g. a Centroid Only run's) on the canvas. */
   showCentroids: boolean;
+  /** Draw regions of interest (static `labels.staticRois` and per-frame `LabeledFrame.rois`). */
+  showRois: boolean;
   /** The Inference panel's settings, remembered between sessions (see lib/inferenceSettings.ts). */
   inferenceSettings: SavedInferenceSettings | null;
   /**
@@ -640,6 +642,14 @@ export interface AppState {
   /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
   bboxPosePreviewIncludePredicted: boolean;
 
+  // === Regions of interest ===
+  /** ROI tool: clicks on the canvas draw a polygon or point ROI; null = off. */
+  roiTool: "polygon" | "point" | null;
+  /** Where the ROI tool puts new ROIs: every frame of the video, or this frame only. */
+  roiToolScope: "static" | "frame";
+  /** The selected ROI: its scope and index into that list, or null. */
+  selectedRoi: { scope: "static" | "frame"; index: number } | null;
+
   // === Debug ===
   debugMode: boolean;
 
@@ -850,6 +860,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showEdges",
   "showBboxes",
   "showCentroids",
+  "showRois",
+  "roiToolScope",
   "inferenceSettings",
   "showPoseBboxes",
   "poseBboxPadding",
@@ -964,6 +976,7 @@ export const useAppStore = create<AppState>()(
       showEdges: true,
       showBboxes: true,
       showCentroids: true,
+      showRois: true,
       inferenceSettings: null,
       showPoseBboxes: false,
       poseBboxPadding: 0,
@@ -1125,6 +1138,9 @@ export const useAppStore = create<AppState>()(
       bboxFromPosesOpen: false,
       bboxPosePreviewPadding: null,
       bboxPosePreviewIncludePredicted: false,
+      roiTool: null,
+      roiToolScope: "static",
+      selectedRoi: null,
 
       // Debug
       debugMode: false,
