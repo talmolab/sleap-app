@@ -1,0 +1,102 @@
+/**
+ * Predict ▸ Evaluation Metrics ▸ Evaluate: compare trained models and find
+ * their worst predictions, from the metrics sleap-nn writes after training
+ * (`metrics.{split}.{idx}.json`).
+ *
+ * Overview: headline metrics side by side and comparison charts. Per video:
+ * each video's error, PCK and OKS. Instances: matched instances ranked by a
+ * metric, with filters, a per-frame timeline and a node × frame heatmap.
+ */
+import { useEffect, useMemo, useState } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { evalModelsFrom, pckThresholds } from "@/lib/metrics/evaluation";
+import type { ModelMetricsRow } from "@/lib/metrics/types";
+import { EvalOverview } from "./EvalOverview";
+import { EvalPerVideo } from "./EvalPerVideo";
+import { EvalInstances } from "./EvalInstances";
+
+export interface ModelEvaluationDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  rows: ModelMetricsRow[];
+}
+
+export function ModelEvaluationDialog({ open, onOpenChange, rows }: ModelEvaluationDialogProps) {
+  const models = useMemo(() => evalModelsFrom(rows), [rows]);
+  const skipped = rows.length - models.length;
+  const thresholds = useMemo(() => pckThresholds(models[0]?.metrics), [models]);
+  const defaultThreshold = thresholds.includes(5) ? 5 : thresholds[Math.floor(thresholds.length / 2)];
+  const [pckThreshold, setPckThreshold] = useState(defaultThreshold);
+  useEffect(() => setPckThreshold(defaultThreshold), [defaultThreshold]);
+  const splits = Array.from(new Set(models.map((m) => m.metrics.split)));
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-6xl sm:max-w-6xl">
+        <DialogHeader>
+          <DialogTitle>{models.length > 1 ? `Compare ${models.length} Models` : "Evaluate Model"}</DialogTitle>
+          <DialogDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {models.map((m) => (
+              <span key={m.key} className="inline-flex items-center gap-1.5" title={m.key}>
+                <span className="h-2 w-2 rounded-full" style={{ background: m.color }} />
+                {m.name}
+              </span>
+            ))}
+            {splits.length > 0 && <span className="text-muted-foreground">· {splits.join(" / ")} split</span>}
+            {skipped > 0 && (
+              <span className="text-muted-foreground">
+                · {skipped} model{skipped > 1 ? "s" : ""} without per-instance keypoint metrics left out
+              </span>
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        {models.length === 0 ? (
+          <p className="text-sm text-muted-foreground py-4">
+            None of these models have per-instance keypoint metrics. They appear once sleap-nn has evaluated a pose
+            model after training.
+          </p>
+        ) : (
+          <Tabs defaultValue="overview" className="gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <TabsList>
+                <TabsTrigger value="overview">Overview</TabsTrigger>
+                <TabsTrigger value="videos">Per video</TabsTrigger>
+                <TabsTrigger value="instances">Instances</TabsTrigger>
+              </TabsList>
+              <label className="flex items-center gap-1.5 text-[11px]">
+                <span className="text-muted-foreground">PCK threshold</span>
+                <Select value={String(pckThreshold)} onValueChange={(v) => setPckThreshold(Number(v))}>
+                  <SelectTrigger size="sm" className="h-7 w-20 text-[11px]" aria-label="PCK threshold">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {thresholds.map((t) => (
+                      <SelectItem key={t} value={String(t)} className="text-[11px]">
+                        {t} px
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </label>
+            </div>
+            <ScrollArea className="max-h-[70vh] pr-3">
+              <TabsContent value="overview">
+                <EvalOverview models={models} pckThreshold={pckThreshold} />
+              </TabsContent>
+              <TabsContent value="videos">
+                <EvalPerVideo models={models} pckThreshold={pckThreshold} />
+              </TabsContent>
+              <TabsContent value="instances">
+                <EvalInstances models={models} pckThreshold={pckThreshold} />
+              </TabsContent>
+            </ScrollArea>
+          </Tabs>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

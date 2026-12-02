@@ -1,0 +1,31 @@
+# Minimal sleap-nn run config for evaluation tests. The sibling
+# metrics.train.0.json is a real sleap-nn metrics file (73 matched instances,
+# 7 nodes), converted from .npz the way sleap-nn writes its JSON sibling.
+data_config:
+  skeletons:
+  - name: mouse
+    nodes:
+    - name: nose
+    - name: chin
+    - name: rf paw
+    - name: lf paw
+    - name: rr paw
+    - name: lr paw
+    - name: tail base
+model_config:
+  backbone_config:
+    unet:
+      max_stride: 16
+      filters: 24
+    convnext: null
+    swint: null
+  head_configs:
+    single_instance:
+      confmaps:
+        sigma: 5.0
+        output_stride: 2
+    centroid: null
+    centered_instance: null
+    bottomup: null
+trainer_config:
+  run_name: 260302_090000.single_instance.n=73

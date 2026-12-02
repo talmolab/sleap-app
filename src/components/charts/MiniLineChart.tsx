@@ -29,6 +29,8 @@ export interface MiniLineChartProps {
   xTicks?: number[];
   /** Tick formatter for the x axis. */
   formatX?: (v: number) => string;
+  /** Tick formatter for the y axis (default: two decimals). */
+  formatY?: (v: number) => string;
   width?: number;
   height?: number;
   ariaLabel: string;
@@ -66,6 +68,7 @@ export function MiniLineChart({
   xDomain,
   xTicks,
   formatX = (v) => (Number.isInteger(v) ? String(v) : v.toFixed(2)),
+  formatY = (v) => v.toFixed(2),
   width = 330,
   height = 190,
   ariaLabel,
@@ -94,7 +97,7 @@ export function MiniLineChart({
           <g key={`y${t}`}>
             <line x1={PAD.left} x2={PAD.left + w} y1={sy(t)} y2={sy(t)} stroke="currentColor" strokeOpacity={0.15} />
             <text x={PAD.left - 5} y={sy(t)} fontSize={9} textAnchor="end" dominantBaseline="middle" fill="currentColor">
-              {t.toFixed(2)}
+              {formatY(t)}
             </text>
           </g>
         ))}
