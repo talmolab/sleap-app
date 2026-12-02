@@ -152,6 +152,35 @@ describe("Run jobs", () => {
     expect(stopped).toEqual(["stop", "inference"]);
   });
 
+  // Why: SLEAP shows one confirm at a time; asking over the user's own dialog would cancel it and catch their click.
+  it("stop_job refuses while the user has a dialog open", async () => {
+    useTrainingStore.setState({ status: "running" });
+    const theirs = { title: "Delete all predictions?", message: "x" };
+    useConfirmStore.setState({ request: theirs as never });
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "alertdialog");
+    document.body.appendChild(dialog);
+    try {
+      expect(await code(() => registry.call("stop_job", { job_id: "training" }, JOBS))).toBe("BUSY");
+      expect(useConfirmStore.getState().request).toBe(theirs as never);
+      expect(stopped).toEqual([]);
+    } finally {
+      dialog.remove();
+    }
+  });
+
+  // Why: a "no" must leave the Training panel as the user had it.
+  it("start_training puts the user's model type back when they say no", async () => {
+    const { config } = useTrainingStore.getState();
+    useTrainingStore.setState({ config: { ...config, configs: [...config.configs, { ...config.configs[0], slot: "config", filename: "config.yaml" }] } });
+    const call = registry.call("start_training", { model_type: "single_animal" }, JOBS);
+    const req = await answer(false);
+    expect(req?.message).toContain("single-animal");
+    expect(json(await call).status).toBe("declined");
+    expect(useTrainingStore.getState().config.modelType).toBe("top_down");
+    expect(trained).toBe(0);
+  });
+
   it("refuses outside the desktop app, before saving, and when already running", async () => {
     useAppStore.setState({ hasChanges: false });
     expect(json(await registry.call("save_project", {}, JOBS)).status).toBe("unchanged");

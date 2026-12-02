@@ -55,10 +55,21 @@ export async function askThenRun(
   req: ConfirmRequest,
   action: () => Promise<unknown> | unknown,
   waitMs = JOB_CONFIRM_WAIT_MS,
+  opts: { onDecline?: () => void } = {},
 ): Promise<"started" | "declined" | "waiting"> {
   const who = ctx.client || "An AI app";
+  // Checked again right before asking: SLEAP shows one confirm at a time, so
+  // asking now would cancel a dialog the user opened meanwhile (and their
+  // click could land on ours).
+  try {
+    requireIdleView();
+  } catch (e) {
+    opts.onDecline?.();
+    throw e;
+  }
   const answer = confirmDialog({ ...req, title: `${who}: ${req.title ?? "Run a job?"}` }).then(async (ok) => {
     if (ok) await action();
+    else opts.onDecline?.();
     return ok ? ("started" as const) : ("declined" as const);
   });
   const timeout = new Promise<"waiting">((r) => setTimeout(() => r("waiting"), waitMs));
@@ -168,10 +179,17 @@ export const startTrainingTool: Tool = {
     if (training.status === "running") throw new AutomationError("BUSY", "Training is already running. Use get_jobs, or stop_job first.");
     const app = useAppStore.getState();
     app.openPanel("training");
-    if (args.model_type && args.model_type !== training.config.modelType) {
+    // The confirm lists the other model type's settings, so the panel switches
+    // to it now; a no (or an error before asking) puts the user's choice back.
+    const userType = training.config.modelType;
+    const restoreType = () => {
+      if (useTrainingStore.getState().config.modelType !== userType) useTrainingStore.getState().setConfig("modelType", userType);
+    };
+    if (args.model_type && args.model_type !== userType) {
       training.setConfig("modelType", args.model_type as ModelType);
     }
     if (!(await trainingConfigsReady())) {
+      restoreType();
       throw new AutomationError("BUSY", "The Training panel hasn't loaded its settings yet. Try again in a few seconds.");
     }
     const { config } = useTrainingStore.getState();
@@ -197,6 +215,8 @@ export const startTrainingTool: Tool = {
         // Runs until training ends; don't hold the AI app's request open.
         void useTrainingStore.getState().startTraining({});
       },
+      JOB_CONFIRM_WAIT_MS,
+      { onDecline: restoreType },
     );
     return outcome(r, "training", { model_type: config.modelType });
   },
