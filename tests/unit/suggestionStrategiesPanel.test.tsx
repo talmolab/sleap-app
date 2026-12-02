@@ -223,17 +223,17 @@ describe("SuggestionsPanel generation methods (#162)", () => {
     );
     render(<SuggestionsPanel initialMethod="frame_chunk" />);
 
-    // Narrow the (1-based) chunk to a small deterministic window.
+    // Narrow the (0-based, inclusive) chunk to a small deterministic window.
     fireEvent.change(screen.getByLabelText(/frame chunk from/i), {
-      target: { value: "3" },
+      target: { value: "2" },
     });
     fireEvent.change(screen.getByLabelText(/frame chunk to/i), {
-      target: { value: "6" },
+      target: { value: "5" },
     });
 
     fireEvent.click(screen.getByRole("button", { name: /generate suggestions/i }));
 
-    // Default Add: existing [99] kept, then 1-based 3..6 -> 0-based 2,3,4,5 appended.
+    // Default Add: existing [99] kept, then frames 2..5 appended.
     // Generation is async now (it yields to keep the progress bar live), so wait.
     await waitFor(() =>
       expect(
@@ -256,11 +256,12 @@ describe("SuggestionsPanel generation methods (#162)", () => {
     );
     render(<SuggestionsPanel initialMethod="frame_chunk" />);
 
+    // From 0 is allowed: frames count from 0, like the status bar (#581).
     fireEvent.change(screen.getByLabelText(/frame chunk from/i), {
-      target: { value: "3" },
+      target: { value: "0" },
     });
     fireEvent.change(screen.getByLabelText(/frame chunk to/i), {
-      target: { value: "6" },
+      target: { value: "3" },
     });
 
     // Switch to Replace, then Generate: the prior [99] is discarded.
@@ -270,7 +271,7 @@ describe("SuggestionsPanel generation methods (#162)", () => {
     await waitFor(() =>
       expect(
         (useAppStore.getState().labels?.suggestions ?? []).map((s) => s.frameIdx),
-      ).toEqual([2, 3, 4, 5]),
+      ).toEqual([0, 1, 2, 3]),
     );
   });
 

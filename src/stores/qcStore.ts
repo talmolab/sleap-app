@@ -38,7 +38,7 @@ import { useAppStore } from "@/stores/appStore";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { toast } from "@/lib/notify";
 import { resolveProjectKey } from "@/lib/trackColorOverrides";
-import { addQcMarks, loadQcMarks, qcMarkKey, removeQcMark } from "@/lib/qcReviewed";
+import { addQcMarks, loadQcMarks, qcBoxMarkKey, qcMarkKey, removeQcMark } from "@/lib/qcReviewed";
 import {
   DEFAULT_QC_SETTINGS,
   filterQcResults,
@@ -71,6 +71,8 @@ export interface QcQueueEntry {
    * `hideOkFlags` drops them.
    */
   ok: number[];
+  /** Drawn boxes (`lf.bboxes` indices) marked OK on this frame, likewise. */
+  okBoxes: number[];
 }
 
 /**
@@ -82,6 +84,8 @@ export type QcReviewOrder = "severity" | "detectors" | "frame";
 
 /** Whether a user instance is marked OK with its current pose. */
 export type QcIsOk = (videoIdx: number, frameIdx: number, userInstIdx: number) => boolean;
+/** Whether a drawn box is marked OK as it is now. */
+export type QcIsBoxOk = (videoIdx: number, frameIdx: number, bboxIdx: number) => boolean;
 
 interface QcState {
   /** The labels the current results were computed from. */
@@ -113,6 +117,11 @@ interface QcState {
    * screen, then clears it.
    */
   nodeFocus: { instance: Instance; node: number } | null;
+  /**
+   * One-shot request for the canvas to select this drawn box (a box flag).
+   * VideoPlayer applies it once the box's frame is on screen, then clears it.
+   */
+  bboxFocus: { box: object; also?: object } | null;
   /** Detector Settings for the current project (`threshold` mirrors anomalyThreshold). */
   settings: QcSettings;
   /** The settings the current results were computed with (null before a run). */
@@ -133,6 +142,9 @@ interface QcState {
   /** Mark a user instance OK with its current pose, or take that back. */
   markOk: (videoIdx: number, frameIdx: number, userInstIdx: number) => void;
   unmarkOk: (videoIdx: number, frameIdx: number, userInstIdx: number) => void;
+  /** Mark a drawn box's flags OK with the box as it is, or take that back. */
+  markBoxOk: (videoIdx: number, frameIdx: number, bboxIdx: number) => void;
+  unmarkBoxOk: (videoIdx: number, frameIdx: number, bboxIdx: number) => void;
   /** Load a project's marks (on project load). */
   loadDismissed: (projectKey: string | null) => Promise<void>;
   /** Drop results (project changed). */
@@ -146,6 +158,15 @@ function userInstanceAt(videoIdx: number, frameIdx: number, userInstIdx: number)
   if (!labels || !video) return null;
   const lf = labels.find({ video, frameIdx })[0];
   return lf?.userInstances[userInstIdx] ?? null;
+}
+
+/** The current drawn box at a QC position (`lf.bboxes` index), or null. */
+function boxAt(videoIdx: number, frameIdx: number, bboxIdx: number) {
+  const labels = useAppStore.getState().labels;
+  const video = labels?.videos[videoIdx];
+  if (!labels || !video) return null;
+  const lf = labels.find({ video, frameIdx })[0];
+  return lf?.bboxes?.[bboxIdx] ?? null;
 }
 
 let abort: AbortController | null = null;
@@ -165,6 +186,7 @@ export const useQcStore = create<QcState>((set, get) => ({
   reviewOrder: "severity",
   rescored: new Map(),
   nodeFocus: null,
+  bboxFocus: null,
   settings: DEFAULT_QC_SETTINGS,
   runSettings: null,
   hiddenIssues: new Set(),
@@ -195,6 +217,9 @@ export const useQcStore = create<QcState>((set, get) => ({
         duplicateIou: settings.duplicateIou,
         chainTurnDeg: settings.chainTurnDeg,
         chainInversion: settings.chainInversion,
+        bboxMargin: settings.bboxMargin,
+        bboxDuplicateIou: settings.bboxDuplicateIou,
+        bboxSizeZ: settings.bboxSizeZ,
       });
     } catch {
       findings = [];
@@ -275,6 +300,28 @@ export const useQcStore = create<QcState>((set, get) => ({
     void removeQcMark(project, key);
   },
 
+  markBoxOk: (videoIdx, frameIdx, bboxIdx) => {
+    const box = boxAt(videoIdx, frameIdx, bboxIdx);
+    const project = get().dismissedProject;
+    if (!box || project === null) return;
+    const key = qcBoxMarkKey(videoIdx, frameIdx, bboxIdx, box);
+    if (get().dismissed.has(key)) return;
+    set({ dismissed: new Set(get().dismissed).add(key) });
+    void addQcMarks(project, [key]);
+  },
+
+  unmarkBoxOk: (videoIdx, frameIdx, bboxIdx) => {
+    const box = boxAt(videoIdx, frameIdx, bboxIdx);
+    const project = get().dismissedProject;
+    if (!box || project === null) return;
+    const key = qcBoxMarkKey(videoIdx, frameIdx, bboxIdx, box);
+    if (!get().dismissed.has(key)) return;
+    const dismissed = new Set(get().dismissed);
+    dismissed.delete(key);
+    set({ dismissed });
+    void removeQcMark(project, key);
+  },
+
   loadDismissed: async (projectKey) => {
     // Settings are per project too (synchronous, so they apply before any run).
     const settings = projectKey === null ? DEFAULT_QC_SETTINGS : loadQcSettings(projectKey);
@@ -301,6 +348,7 @@ export const useQcStore = create<QcState>((set, get) => ({
       reviewOpen: false,
       rescored: new Map(),
       nodeFocus: null,
+      bboxFocus: null,
       labels: null,
       state: "idle",
       progress: 0,
@@ -333,13 +381,14 @@ export function buildQcQueue(
   anomaly: AnomalyResult | null,
   threshold: number,
   isOk?: QcIsOk,
+  isBoxOk?: QcIsBoxOk,
 ): QcQueueEntry[] {
   const byFrame = new Map<string, QcQueueEntry>();
   const entry = (videoIdx: number, frameIdx: number): QcQueueEntry => {
     const key = `${videoIdx}:${frameIdx}`;
     let e = byFrame.get(key);
     if (!e) {
-      e = { videoIdx, frameIdx, rules: [], definite: false, anomalies: [], worst: 0, ok: [] };
+      e = { videoIdx, frameIdx, rules: [], definite: false, anomalies: [], worst: 0, ok: [], okBoxes: [] };
       byFrame.set(key, e);
     }
     return e;
@@ -351,10 +400,18 @@ export function buildQcQueue(
     e.ok.push(instIdx);
     return true;
   };
+  const boxOkHere = (e: QcQueueEntry, bboxIdx: number | undefined) => {
+    if (bboxIdx === undefined || !isBoxOk) return false;
+    if (e.okBoxes.includes(bboxIdx)) return true;
+    if (!isBoxOk(e.videoIdx, e.frameIdx, bboxIdx)) return false;
+    e.okBoxes.push(bboxIdx);
+    return true;
+  };
   for (const f of findings) {
     const e = entry(f.videoIdx, f.frameIdx);
     e.rules.push(f);
-    if (!SOFT_QC_KINDS.has(f.kind) && !okHere(e, f.instanceIdx)) e.definite = true;
+    const ok = f.bboxIdx !== undefined ? boxOkHere(e, f.bboxIdx) : okHere(e, f.instanceIdx);
+    if (!SOFT_QC_KINDS.has(f.kind) && !ok) e.definite = true;
   }
   for (const a of anomaly?.instances ?? []) {
     const v = anomalyVerdict(a, threshold, anomaly?.gmmThreshold ?? null);
@@ -367,9 +424,13 @@ export function buildQcQueue(
   const soft = (f: QcFinding) => Number(SOFT_QC_KINDS.has(f.kind));
   for (const e of out) {
     const ok = (i: number | undefined) => Number(i !== undefined && e.ok.includes(i));
+    const okRule = (r: QcFinding) => Number(qcRuleIsOk(e, r));
     // Soft rules don't set `definite`, so okHere may not have seen them yet.
-    for (const r of e.rules) okHere(e, r.instanceIdx);
-    e.rules.sort((x, y) => ok(x.instanceIdx) - ok(y.instanceIdx) || soft(x) - soft(y));
+    for (const r of e.rules) {
+      if (r.bboxIdx !== undefined) boxOkHere(e, r.bboxIdx);
+      else okHere(e, r.instanceIdx);
+    }
+    e.rules.sort((x, y) => okRule(x) - okRule(y) || soft(x) - soft(y));
     e.anomalies.sort((x, y) => ok(x.a.instIdx) - ok(y.a.instIdx) || y.v.score - x.v.score);
   }
   return out.sort(
@@ -381,22 +442,41 @@ export function buildQcQueue(
   );
 }
 
+/** Whether a rule finding is on an instance or drawn box marked OK. */
+export const qcRuleIsOk = (e: QcQueueEntry, r: QcFinding) =>
+  r.bboxIdx !== undefined
+    ? e.okBoxes.includes(r.bboxIdx)
+    : r.instanceIdx !== undefined && e.ok.includes(r.instanceIdx);
+
 /** Whether a frame still has a flag not marked OK. */
 export const hasOpenFlags = (e: QcQueueEntry) =>
-  e.rules.some((r) => r.instanceIdx === undefined || !e.ok.includes(r.instanceIdx)) ||
-  e.anomalies.some(({ a }) => !e.ok.includes(a.instIdx));
+  e.rules.some((r) => !qcRuleIsOk(e, r)) || e.anomalies.some(({ a }) => !e.ok.includes(a.instIdx));
 
-/** The queue without flags on OK instances, and without frames left with none. */
+/**
+ * Open box flags on the frame (not marked OK), in the entry's order. With
+ * the frame, only those whose box is still at its index (a box deleted since
+ * the run shifts the ones after it; their flags wait for a Rerun).
+ */
+export const openBoxRules = (e: QcQueueEntry, lf?: { bboxes?: readonly object[] } | null) =>
+  e.rules.filter(
+    (r) =>
+      r.bboxIdx !== undefined &&
+      !e.okBoxes.includes(r.bboxIdx) &&
+      (lf === undefined || !r.bbox || lf?.bboxes?.[r.bboxIdx] === r.bbox),
+  );
+
+/** The queue without flags on OK instances and boxes, and without frames left with none. */
 export function hideOkFlags(queue: QcQueueEntry[]): QcQueueEntry[] {
   const out: QcQueueEntry[] = [];
   for (const e of queue) {
-    if (e.ok.length === 0) out.push(e);
+    if (e.ok.length === 0 && e.okBoxes.length === 0) out.push(e);
     else if (hasOpenFlags(e))
       out.push({
         ...e,
-        rules: e.rules.filter((r) => r.instanceIdx === undefined || !e.ok.includes(r.instanceIdx)),
+        rules: e.rules.filter((r) => !qcRuleIsOk(e, r)),
         anomalies: e.anomalies.filter(({ a }) => !e.ok.includes(a.instIdx)),
         ok: [],
+        okBoxes: [],
       });
   }
   return out;
@@ -503,6 +583,24 @@ export function qcIsOk(labels: Labels | null, dismissed: ReadonlySet<string>): Q
 }
 
 /**
+ * `isBoxOk` for buildQcQueue: a drawn box is OK when a mark matches its
+ * position and current corners. Undefined when there are no box marks.
+ */
+export function qcIsBoxOk(labels: Labels | null, dismissed: ReadonlySet<string>): QcIsBoxOk | undefined {
+  if (!labels) return undefined;
+  let any = false;
+  for (const k of dismissed) if (k.split(":")[2]?.startsWith("b")) { any = true; break; }
+  if (!any) return undefined;
+  const videoIdxOf = new Map(labels.videos.map((v, i) => [v, i]));
+  return (videoIdx, frameIdx, bboxIdx) => {
+    const video = labels.videos[videoIdx];
+    if (!video || videoIdxOf.get(video) !== videoIdx) return false;
+    const box = labels.find({ video, frameIdx })[0]?.bboxes?.[bboxIdx];
+    return !!box && dismissed.has(qcBoxMarkKey(videoIdx, frameIdx, bboxIdx, box));
+  };
+}
+
+/**
  * The review queue as the panel shows it: OK instances' flags hidden unless
  * "show dismissed" is on, in the review order. Edits change fingerprints, so
  * rebuild after them.
@@ -515,6 +613,7 @@ export function liveQcQueue(): QcQueueEntry[] {
     view.anomaly,
     view.threshold,
     qcIsOk(useAppStore.getState().labels, qc.dismissed),
+    qcIsBoxOk(useAppStore.getState().labels, qc.dismissed),
   );
   return sortQcQueue(qc.showDismissed ? full : hideOkFlags(full), qc.reviewOrder);
 }
@@ -533,7 +632,28 @@ export function goToQcEntry(labels: Labels, e: QcQueueEntry): void {
   app.setInstance(inst);
   // Zoom to it (the canvas waits for the new frame to render first).
   if (inst) app.set("fitSelection", true);
+  // Only box flags (no instance to pick): select the first open flagged box
+  // (and its duplicate partner) and zoom to it.
+  const boxRule = inst
+    ? undefined
+    : (openBoxRules(e, lf ?? null)[0] ?? e.rules.find((r) => r.bboxIdx !== undefined));
+  focusQcBox(lf, boxRule?.bboxIdx, boxRule?.otherBboxIdx);
   if (useQcStore.getState().reviewOpen) focusProblemNode(e, instIdx, inst);
+}
+
+/**
+ * Select a flagged drawn box (`lf.bboxes[bboxIdx]`) once its frame is on
+ * screen, and zoom to it (with `otherIdx`, a duplicate's partner, in view
+ * too). Call after switching to the frame; a no-op without a box.
+ */
+export function focusQcBox(
+  lf: LabeledFrame | undefined,
+  bboxIdx: number | undefined,
+  otherIdx?: number,
+): void {
+  const box = bboxIdx !== undefined ? lf?.bboxes?.[bboxIdx] : undefined;
+  const also = otherIdx !== undefined ? lf?.bboxes?.[otherIdx] : undefined;
+  useQcStore.setState({ bboxFocus: box ? { box, ...(also && { also }) } : null });
 }
 
 /**
@@ -724,21 +844,29 @@ export function rescoreQcFrame(): void {
 }
 
 /**
- * Mark a flagged instance OK (key 3 / the card's Mark OK), then move on: to
- * the next open instance flag on this frame, else to the next flagged frame.
+ * Mark a flagged instance (or, with `what` "box", a flagged drawn box) OK
+ * (key 3 / Ignore), then move on: to the next open instance or box flag on
+ * this frame, else to the next flagged frame.
  */
-export function markQcOkAndAdvance(videoIdx: number, frameIdx: number, userInstIdx: number): void {
+export function markQcOkAndAdvance(
+  videoIdx: number,
+  frameIdx: number,
+  idx: number,
+  what: "instance" | "box" = "instance",
+): void {
   const labels = useAppStore.getState().labels;
   if (!labels) return;
   const before = liveQcQueue();
   const pos = before.findIndex((e) => e.videoIdx === videoIdx && e.frameIdx === frameIdx);
-  useQcStore.getState().markOk(videoIdx, frameIdx, userInstIdx);
+  if (what === "box") useQcStore.getState().markBoxOk(videoIdx, frameIdx, idx);
+  else useQcStore.getState().markOk(videoIdx, frameIdx, idx);
   const after = liveQcQueue();
   const here = after.find((e) => e.videoIdx === videoIdx && e.frameIdx === frameIdx);
-  const openInstance = (e: QcQueueEntry) =>
+  // Frame-level flags (an incomplete frame) can't be ignored: don't stay for them.
+  const openIgnorable = (e: QcQueueEntry) =>
     e.anomalies.some(({ a }) => !e.ok.includes(a.instIdx)) ||
-    e.rules.some((r) => r.instanceIdx !== undefined && !e.ok.includes(r.instanceIdx));
-  if (here && openInstance(here)) {
+    e.rules.some((r) => (r.instanceIdx !== undefined || r.bboxIdx !== undefined) && !qcRuleIsOk(e, r));
+  if (here && openIgnorable(here)) {
     goToQcEntry(labels, here);
     return;
   }
@@ -757,8 +885,25 @@ export function markQcOkAndAdvance(videoIdx: number, frameIdx: number, userInstI
 }
 
 /**
- * Key 3: mark the selected instance OK if it is flagged on this frame, then
- * go to the next flag.
+ * The drawn box Review's Delete box / Ignore act on: the selected box when it
+ * is flagged, else (no instance selected) the frame's first open box flag.
+ * null when the frame has no open box flag.
+ */
+export function qcTargetBox(
+  e: QcQueueEntry | undefined,
+  lf: { bboxes?: readonly object[] } | null | undefined,
+  selectedBboxIdx: number | null,
+  instanceSelected: boolean,
+): number | null {
+  if (!e) return null;
+  const open = openBoxRules(e, lf ?? null);
+  if (selectedBboxIdx !== null && open.some((r) => r.bboxIdx === selectedBboxIdx)) return selectedBboxIdx;
+  return instanceSelected ? null : (open[0]?.bboxIdx ?? null);
+}
+
+/**
+ * Key 3: mark the selected instance OK if it is flagged on this frame (or the
+ * flagged box, see qcTargetBox), then go to the next flag.
  */
 export function markSelectedQcOk(): void {
   const app = useAppStore.getState();
@@ -779,11 +924,16 @@ export function markSelectedQcOk(): void {
     !e.ok.includes(instIdx) &&
     (e.anomalies.some(({ a }) => a.instIdx === instIdx) ||
       e.rules.some((r) => r.instanceIdx === instIdx));
-  if (!flagged) {
-    toast.info("Select a flagged instance on this frame to ignore it.");
+  if (flagged) {
+    markQcOkAndAdvance(videoIdx, app.frameIdx, instIdx);
     return;
   }
-  markQcOkAndAdvance(videoIdx, app.frameIdx, instIdx);
+  const box = qcTargetBox(e, lf, app.selectedBboxIdx, instIdx >= 0);
+  if (box !== null) {
+    markQcOkAndAdvance(videoIdx, app.frameIdx, box, "box");
+    return;
+  }
+  toast.info("Select a flagged instance or box on this frame to ignore it.");
 }
 
 const projectKeyOf = (s: ReturnType<typeof useAppStore.getState>) =>

@@ -20,7 +20,7 @@ export async function requestToggleNegativeFrame(ctx: CommandContext = commandCo
     const ok = await confirmDialog({
       title: "Mark frame as negative",
       message:
-        `Frame ${frameIdx + 1} has ${n} instance${n === 1 ? "" : "s"}. ` +
+        `Frame ${frameIdx} has ${n} instance${n === 1 ? "" : "s"}. ` +
         `Marking it as a negative (background) frame will remove ${n === 1 ? "it" : "them"}.\n\nContinue?`,
       confirmLabel: "Mark as Negative",
       destructive: true,

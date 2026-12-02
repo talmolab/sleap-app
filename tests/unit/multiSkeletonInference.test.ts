@@ -17,6 +17,7 @@ import {
   Video,
 } from "@talmolab/sleap-io.js";
 import {
+  configDialogPipeline,
   configForSkeletonRun,
   remoteIgnoredRunSettings,
   forgetFailedModelReads,
@@ -772,5 +773,55 @@ describe("per-skeleton settings (one tab per skeleton)", () => {
     expect(s.robust).toBe(DEFAULT_SKELETON_RUN_SETTINGS.robust);
     expect("extra" in s).toBe(false);
     expect(resolveSkeletonInferenceSettings("garbage")).toEqual(DEFAULT_SKELETON_INFERENCE_SETTINGS);
+  });
+});
+
+describe("Full Configuration window with several skeletons", () => {
+  // Bug: the window showed the first bottom-up skeleton's pipeline (and its PAF
+  // options) whichever skeleton was open.
+  it("shows the open skeleton's own pipeline", () => {
+    expect(configDialogPipeline(true, { pipeline: "centroid-only" }, "bottom-up")).toBe("centroid-only");
+    expect(configDialogPipeline(true, { pipeline: "bottom-up" }, "top-down")).toBe("bottom-up");
+    // No run yet (models still loading): the panel's pipeline.
+    expect(configDialogPipeline(true, null, "top-down")).toBe("top-down");
+    // One skeleton: the panel's pipeline picker, as before.
+    expect(configDialogPipeline(false, { pipeline: "bottom-up" }, "top-down")).toBe("top-down");
+  });
+});
+
+describe("Kalman tracked nodes per skeleton", () => {
+  // Bug: with several skeletons the picker was empty. Each skeleton now picks
+  // its own nodes, saved with its other settings.
+  it("keeps a skeleton's saved node picks and drops corrupt ones", () => {
+    expect(resolveSkeletonInferenceSettings({ kfNodeIndices: [0, 2] }).kfNodeIndices).toEqual([0, 2]);
+    expect(resolveSkeletonInferenceSettings({ kfNodeIndices: [0, "x"] }).kfNodeIndices).toEqual([]);
+    expect(resolveSkeletonInferenceSettings({ kfNodeIndices: [-1] }).kfNodeIndices).toEqual([]);
+    expect(resolveSkeletonInferenceSettings({ kfNodeIndices: 3 }).kfNodeIndices).toEqual([]);
+    // Defaults are copies: editing one skeleton's list never edits another's.
+    const a = resolveSkeletonInferenceSettings(undefined);
+    a.kfNodeIndices.push(1);
+    expect(resolveSkeletonInferenceSettings(undefined).kfNodeIndices).toEqual([]);
+    expect(DEFAULT_SKELETON_INFERENCE_SETTINGS.kfNodeIndices).toEqual([]);
+  });
+
+  // Each run sends its own skeleton's nodes; the shared config's never leak in.
+  it("sends each run its own Kalman nodes", () => {
+    const base = {
+      ...DEFAULT_SKELETON_RUN_SETTINGS, pipeline: "top-down", trackOnly: false, modelPaths: [], videoIndex: 0,
+      frameRange: "video", sampleCount: 20, excludeUserLabeled: false, existingPredictions: "replace", batchSize: 4,
+      device: "auto", runtime: "auto", kfNodeIndices: [2], ensureChannels: "auto", filterOverlapping: false,
+    } as unknown as InferenceConfig;
+    const mouse = configForSkeletonRun(base, {
+      skeletonName: "mouse", skeletonIndex: 0, modelPaths: ["/m/c", "/m/ci"], pipeline: "top-down", nodeCount: 3,
+      settings: { ...DEFAULT_SKELETON_RUN_SETTINGS, tracking: true, trackerMethod: "kalman", kfNodeIndices: [0, 1] },
+    });
+    expect(mouse.kfNodeIndices).toEqual([0, 1]);
+    expect(buildInferenceArgs(mouse, { dataPath: "/p.slp", outputPath: "/o.slp" }).join(" ")).toContain("--kf_node_indices 0,1");
+    // A node index past the skeleton's nodes is dropped.
+    const pellet = configForSkeletonRun(base, {
+      skeletonName: "pellet", skeletonIndex: 1, modelPaths: ["/m/p"], pipeline: "centroid-only", nodeCount: 1,
+      settings: { ...DEFAULT_SKELETON_RUN_SETTINGS, kfNodeIndices: [0, 2] },
+    });
+    expect(pellet.kfNodeIndices).toEqual([0]);
   });
 });

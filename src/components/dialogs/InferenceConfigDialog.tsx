@@ -7,6 +7,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/NumberInput";
 import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -75,6 +76,15 @@ interface InferenceConfigDialogProps {
   subtitle?: string;
   /** Several skeletons: the skeleton whose tab is being edited, shown as a green text by the title. */
   skeletonName?: string;
+  /**
+   * Several skeletons: one switcher tab per skeleton (the panel's tabs). With
+   * `onSkeletonChange`, the header shows them in place of the plain name, and
+   * picking one edits that skeleton's own settings.
+   */
+  skeletonTabs?: { value: string; label: string }[];
+  /** The `skeletonTabs` value being edited. */
+  activeSkeleton?: string;
+  onSkeletonChange?: (value: string) => void;
 }
 
 const CATEGORIES = [
@@ -283,6 +293,9 @@ export function InferenceConfigDialog({
   onResetDefaults,
   subtitle,
   skeletonName,
+  skeletonTabs,
+  activeSkeleton,
+  onSkeletonChange,
 }: InferenceConfigDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -329,7 +342,22 @@ export function InferenceConfigDialog({
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <DialogTitle className="text-base font-semibold">Inference Configuration</DialogTitle>
-              {skeletonName && (
+              {skeletonTabs && skeletonTabs.length > 0 && activeSkeleton !== undefined && onSkeletonChange ? (
+                <div className="flex items-center gap-2 min-w-0" data-testid="inference-config-skeleton-switcher">
+                  <span className="text-sm text-muted-foreground shrink-0">Skeleton:</span>
+                  <Tabs value={activeSkeleton} onValueChange={onSkeletonChange}>
+                    <TabsList className="h-7">
+                      {skeletonTabs.map((t) => (
+                        <TabsTrigger key={t.value} value={t.value}
+                          className="text-xs h-6 px-3 data-[state=active]:font-semibold data-[state=active]:text-green-600 dark:data-[state=active]:text-green-400"
+                          data-testid={`inference-config-skeleton-tab-${t.label}`}>
+                          {t.label}
+                        </TabsTrigger>
+                      ))}
+                    </TabsList>
+                  </Tabs>
+                </div>
+              ) : skeletonName && (
                 <span
                   className="truncate text-sm font-semibold text-green-600 dark:text-green-400"
                   data-testid="inference-config-skeleton"

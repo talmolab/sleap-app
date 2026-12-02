@@ -200,12 +200,17 @@ export interface FsReadResult {
   eof: boolean;
 }
 
-/** Maps the worker's `file_manager.py` `error_code` strings to this client's `fs.*` codes. */
+/**
+ * Maps the worker's `file_manager.py` `error_code` strings to this client's `fs.*` codes.
+ * `PATH_NOT_ALLOWED` is the protocol-v2 worker's (sleap-connect #126) code for a path
+ * outside its shared folders — the same meaning as the older `ACCESS_DENIED`.
+ */
 function _fsErrorCode(workerCode: unknown): string {
   switch (workerCode) {
     case "PATH_NOT_FOUND":
       return FS_NOT_FOUND;
     case "ACCESS_DENIED":
+    case "PATH_NOT_ALLOWED":
       return FS_FORBIDDEN;
     default:
       return FS_IO_ERROR;
