@@ -24,6 +24,7 @@ import {
   type DlcFileSystem,
 } from "@talmolab/sleap-io.js";
 import { loadSlp, readSlpStreaming } from "@/lib/slpRead";
+import { recordOnDiskBaseline } from "@/lib/inPlaceSaveGuard";
 import { handleSlpFormatError } from "./slpFormatRefusal";
 import { useAppStore } from "../stores/appStore";
 import { useEnvironmentStore } from "../stores/environmentStore";
@@ -359,6 +360,11 @@ export async function loadProjectFromPath(
         onProgress: reportParseProgress,
       });
     }
+
+    // Record what the file holds outside the label tables now, before anything
+    // can edit it, so the fast in-place save knows when it may skip rewriting
+    // annotations (see inPlaceSaveGuard.ts). Embedded projects only.
+    recordOnDiskBaseline(labels, path);
 
     store.setLoading(true, "Locating videos...");
     // Try auto-resolving video paths if we have filesystem access
