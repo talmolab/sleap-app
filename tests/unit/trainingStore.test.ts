@@ -2360,3 +2360,100 @@ describe("top-down anchor part is shared by the centroid and centered-instance c
   });
 });
 
+describe("sub-head, flip, optimizer, steps-per-epoch and GPU settings", () => {
+  const PROFILES = join(import.meta.dir, "../../src/assets/training_profiles");
+  // Deep YAML paths read in assertions only.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Doc = Record<string, any>;
+  const parse = (name: string, slot = "config") =>
+    useTrainingStore.getState().parseYamlConfig(readFileSync(join(PROFILES, name), "utf8"), name, slot)!;
+  const apply = (name: string, hp: Partial<typeof defaultHyperparams>, slot = "config"): Doc => {
+    const parsed = parse(name, slot);
+    return yaml.load(applyHyperparamsToYaml(parsed.content, { ...parsed.hyperparams, ...hp })) as Doc;
+  };
+
+  beforeEach(() => useTrainingStore.getState().reset());
+
+  it("reads the bundled profiles' sub-head values", () => {
+    const bu = parse("baseline_medium_rf.bottomup.yaml").hyperparams;
+    expect(bu.pafsSigma).toBe(75);
+    expect(bu.pafsOutputStride).toBe(8);
+    const mcb = parse("baseline.multi_class_bottomup.yaml").hyperparams;
+    expect(mcb.classMapsSigma).toBe(50);
+    expect(mcb.classMapsOutputStride).toBe(4);
+    const mct = parse("baseline.multi_class_topdown.yaml", "centered_instance").hyperparams;
+    expect(mct.classVectorsFcLayers).toBe(3);
+    expect(mct.classVectorsFcUnits).toBe(64);
+    expect(mct.classVectorsGlobalPool).toBe(true);
+  });
+
+  it("leaves a profile's sub-heads as they were when nothing is changed", () => {
+    const bu = apply("baseline_medium_rf.bottomup.yaml", {});
+    expect(bu.model_config.head_configs.bottomup.pafs).toMatchObject({ sigma: 75, output_stride: 8 });
+    expect(bu.model_config.head_configs.bottomup.confmaps.output_stride).toBe(4);
+  });
+
+  it("writes PAF, class-map and class-vector settings to their own sub-heads only", () => {
+    const bu = apply("baseline_medium_rf.bottomup.yaml", { pafsSigma: 40, pafsOutputStride: 4 });
+    expect(bu.model_config.head_configs.bottomup.pafs).toMatchObject({ sigma: 40, output_stride: 4 });
+    expect(bu.model_config.head_configs.bottomup.confmaps.sigma).not.toBe(40);
+
+    const mcb = apply("baseline.multi_class_bottomup.yaml", { classMapsSigma: 20, classMapsOutputStride: 8 });
+    expect(mcb.model_config.head_configs.multi_class_bottomup.class_maps).toMatchObject({ sigma: 20, output_stride: 8 });
+
+    const mct = apply(
+      "baseline.multi_class_topdown.yaml",
+      { classVectorsFcLayers: 2, classVectorsFcUnits: 128, classVectorsGlobalPool: false },
+      "centered_instance",
+    );
+    expect(mct.model_config.head_configs.multi_class_topdown.class_vectors).toMatchObject({
+      num_fc_layers: 2,
+      num_fc_units: 128,
+      global_pool: false,
+    });
+
+    // A head without the sub-head never gets one.
+    const centroid = apply("baseline_medium_rf.centroid.yaml", { pafsSigma: 40 }, "centroid");
+    expect(centroid.model_config.head_configs.centroid.pafs).toBeUndefined();
+  });
+
+  it("adds flip_p only when flip is on (older sleap-nn rejects the key)", () => {
+    const off = apply("baseline_medium_rf.centroid.yaml", {}, "centroid");
+    expect("flip_p" in off.data_config.augmentation_config.geometric).toBe(false);
+    const on = apply("baseline_medium_rf.centroid.yaml", { flipEnabled: true, flipProbability: 0.3 }, "centroid");
+    expect(on.data_config.augmentation_config.geometric.flip_p).toBe(0.3);
+
+    // Turning it off on a config that has the key really turns it off.
+    const reparsed = useTrainingStore.getState().parseYamlConfig(yaml.dump(on), "c.yaml", "centroid")!;
+    expect(reparsed.hyperparams.flipEnabled).toBe(true);
+    expect(reparsed.hyperparams.flipProbability).toBe(0.3);
+    const offAgain = yaml.load(
+      applyHyperparamsToYaml(reparsed.content, { ...reparsed.hyperparams, flipEnabled: false }),
+    ) as Doc;
+    expect(offAgain.data_config.augmentation_config.geometric.flip_p).toBe(0);
+  });
+
+  it("writes optimizer, steps per epoch and GPU indices, and reads them back", () => {
+    const out = apply(
+      "baseline_medium_rf.centroid.yaml",
+      { optimizerName: "AdamW", trainStepsPerEpoch: 50, minTrainStepsPerEpoch: 20, deviceIndices: [1, 3] },
+      "centroid",
+    );
+    expect(out.trainer_config.optimizer_name).toBe("AdamW");
+    expect(out.trainer_config.train_steps_per_epoch).toBe(50);
+    expect(out.trainer_config.min_train_steps_per_epoch).toBe(20);
+    expect(out.trainer_config.trainer_device_indices).toEqual([1, 3]);
+
+    const hp = useTrainingStore.getState().parseYamlConfig(yaml.dump(out), "c.yaml", "centroid")!.hyperparams;
+    expect(hp.optimizerName).toBe("AdamW");
+    expect(hp.trainStepsPerEpoch).toBe(50);
+    expect(hp.minTrainStepsPerEpoch).toBe(20);
+    // Machine-specific, like the accelerator: never taken from a loaded file.
+    expect(hp.deviceIndices).toBeNull();
+
+    const auto = apply("baseline_medium_rf.centroid.yaml", { trainStepsPerEpoch: null, deviceIndices: [] }, "centroid");
+    expect(auto.trainer_config.train_steps_per_epoch).toBeNull();
+    expect(auto.trainer_config.trainer_device_indices).toBeNull();
+  });
+});
+
