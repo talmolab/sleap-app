@@ -116,7 +116,7 @@ export function AiConnectorSection() {
 /** What turning AI access on means, behind an info icon. */
 export const AI_ACCESS_ABOUT =
   "AI apps on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project and suggest fixes. " +
-  "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, and AI apps can't save.";
+  "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, unless you turn on Edit below.";
 
 function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (

@@ -88,6 +88,21 @@ describe("Edit tools", () => {
     expect(useAppStore.getState().labels!.tracks).toHaveLength(0);
   });
 
+  // Why: a batch edit gets its single tool's checks — a string "false" must not mark a frame negative, a number must not become a track.
+  it("batch checks each edit's fields like the single tools", async () => {
+    const [a] = await ids(20);
+    const call = (edits: unknown[]) => code(() => registry.call("batch", { edits, reason: "x" }, EDIT));
+    expect(await call([{ op: "mark_negative", video: 0, frame: 70, negative: "false" }])).toBe("BAD_INPUT");
+    expect(await call([{ op: "set_track", instance: a, track: 5 }])).toBe("BAD_INPUT");
+    expect(await call([{ op: "set_nodes", instance: a }])).toBe("BAD_INPUT");
+    expect(await call([{ op: "delete_instances", instances: [a], extra: 1 }])).toBe("BAD_INPUT");
+    expect(frame(70)).toBeUndefined();
+    expect(project.labels.tracks).toHaveLength(0);
+    // add_instance may still say "no track" with null.
+    await registry.call("batch", { edits: [{ op: "add_instance", video: 0, frame: 50, nodes: { nose: [10, 10] }, track: null }], reason: "x" }, EDIT);
+    expect(frame(50).instances).toHaveLength(1);
+  });
+
   it("changes nothing when any edit in a call is bad or stale", async () => {
     const [a] = await ids(20);
     const before = JSON.stringify(frame(20).instances.map((i) => i.points.map((p) => p.xy)));

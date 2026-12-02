@@ -10,7 +10,7 @@ import { instanceId } from "./instances";
 import { requireIdleView } from "./navigateTools";
 import { requireLabels } from "./qcFlags";
 import { REASON_ARG } from "./suggestTools";
-import { textResult, type JsonSchema, type Tool, type ToolContext, type ToolAnnotations } from "./registry";
+import { textResult, validateArgs, type JsonSchema, type Tool, type ToolContext, type ToolAnnotations } from "./registry";
 import { undoLabel } from "@/stores/proposalStore";
 
 const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, maxItems: MAX_EDITS };
@@ -190,9 +190,35 @@ export const batchTool: Tool = {
   async handler(args, ctx) {
     const edits = args.edits as EditOp[];
     if (edits.some((e) => !OPS.includes(e.op))) throw new AutomationError("BAD_INPUT", `Each edit's op is one of ${OPS.join(", ")}.`);
+    // Each edit gets the same checks as its single tool ("negative": "false" must not mark a frame).
+    edits.forEach((e, i) => {
+      const problem = validateArgs(opSchema(e.op), e, `edits[${i}]`);
+      if (problem) throw new AutomationError("BAD_INPUT", problem);
+    });
     return run(edits, args, ctx);
   },
 };
+
+/** The single tool each batch op stands for. */
+const OP_TOOL: Record<string, Tool> = {
+  set_nodes: setNodesTool,
+  add_instance: addInstanceTool,
+  delete_instances: deleteInstancesTool,
+  set_track: setTrackTool,
+  swap_tracks: transposeInstancesTool,
+  accept_predictions: acceptPredictionsTool,
+  mark_negative: markNegativeFrameTool,
+};
+
+/** A batch op's schema: its single tool's, with "op" instead of "reason". */
+function opSchema(op: string): JsonSchema {
+  const s = OP_TOOL[op].inputSchema;
+  const properties = { ...s.properties };
+  delete properties.reason;
+  // add_instance in a batch may say "no track" with null.
+  if (op === "add_instance" && properties.track) properties.track = { ...properties.track, type: ["string", "null"] };
+  return { ...s, properties: { ...properties, op: { type: "string" } }, required: (s.required ?? []).filter((k) => k !== "reason") };
+}
 
 export const EDIT_TOOLS: Tool[] = [
   setNodesTool,
