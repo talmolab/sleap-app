@@ -210,7 +210,11 @@ export function convertLegacyConfig(legacy: unknown): LegacyConversion | null {
   }
   copy(trainer, "max_epochs", lOpt, "epochs");
   copy(trainer, "min_train_steps_per_epoch", lOpt, "min_batches_per_epoch");
-  copy(trainer, "train_steps_per_epoch", lOpt, "batches_per_epoch");
+  // Unlike sleap-nn's mapper, `batches_per_epoch` is not carried over: legacy
+  // SLEAP's dialog never set it, and its trainer writes the value it computed
+  // into the run's training_config.json. Keeping it would pin a new run's
+  // epoch length to the old dataset's size.
+  trainer.train_steps_per_epoch = null;
   if (typeof lOpt.optimizer === "string") {
     trainer.optimizer_name = lOpt.optimizer.toLowerCase() === "adamw" ? "AdamW" : "Adam";
   }

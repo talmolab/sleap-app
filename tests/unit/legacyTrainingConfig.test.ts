@@ -68,7 +68,8 @@ describe("convertLegacyConfig", () => {
     expect(at(doc, "model_config.backbone_config.unet.filters_rate")).toBe(1.5);
     expect(at(doc, "data_config.preprocessing.crop_size")).toBe(128);
     expect(at(doc, "trainer_config.max_epochs")).toBe(200);
-    expect(at(doc, "trainer_config.train_steps_per_epoch")).toBe(200);
+    // The file's batches_per_epoch (200) is the value the old run computed, not a setting.
+    expect(at(doc, "trainer_config.train_steps_per_epoch")).toBeNull();
     expect(at(doc, "trainer_config.min_train_steps_per_epoch")).toBe(200);
     expect(at(doc, "trainer_config.optimizer_name")).toBe("Adam");
     expect(at(doc, "trainer_config.lr_scheduler.reduce_lr_on_plateau.factor")).toBe(0.1);
@@ -143,7 +144,8 @@ describe("parseYamlConfig with a legacy .json", () => {
     expect(hp.classVectorsGlobalPool).toBe(true);
     expect(hp.classLossWeight).toBe(0.01);
     expect(hp.maxEpochs).toBe(200);
-    expect(hp.trainStepsPerEpoch).toBe(200);
+    expect(hp.trainStepsPerEpoch).toBeNull();
+    expect(hp.minTrainStepsPerEpoch).toBe(200);
     expect(hp.rotationPreset).toBe("off");
     expect(hp.lrSchedulerType).toBe("reduce_lr_on_plateau");
     expect(hp.reduceLRFactor).toBe(0.1);
