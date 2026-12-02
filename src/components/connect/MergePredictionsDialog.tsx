@@ -36,7 +36,7 @@ import { saveBytesFile } from "@/commands/fileCommands";
 import { commandContext } from "@/commands";
 import { MergePredictions } from "@/commands/editCommands";
 import { confirmDiscardUnsavedWork } from "@/lib/unsavedGuard";
-import { resolveExternalVideos } from "@/lib/resolveVideos";
+import { resolveExternalVideos, setVideoPath } from "@/lib/resolveVideos";
 
 /** Last path segment of a worker path (handles both `/` and `\`). */
 function basename(p: string): string {
@@ -76,7 +76,7 @@ export function MergePredictionsDialog({ workerId, jobId, mine, onClose }: Merge
     for (const video of predictions.videos) {
       if (typeof video.filename !== "string") continue;
       const local = translatePathToLocal(video.filename, rules);
-      if (local) video.filename = local;
+      if (local) setVideoPath(video, local);
     }
     await resolveExternalVideos(predictions);
     const store = useAppStore.getState();

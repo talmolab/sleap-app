@@ -405,6 +405,37 @@ describe("Skeleton commands", () => {
       }
     });
 
+    it("drops symmetries too, so a new skeleton built after it saves and reopens", async () => {
+      const project = setupProject({ numNodes: 3, numFrames: 1 });
+      const sk = project.skeleton;
+      sk.addSymmetry(sk.nodes[1], sk.nodes[2]);
+
+      await ctx.execute(DeleteSkeletonCommand);
+      expect(sk.symmetries).toEqual([]);
+
+      // Start a new skeleton in its place, then save and reopen.
+      await ctx.execute(AddNodeCommand, { name: "nose" });
+      await ctx.execute(AddNodeCommand, { name: "tail" });
+      const bytes = await saveSlpToBytes(project.labels);
+      const reloaded = await loadSlp(
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+        { openVideos: false },
+      );
+      expect(reloaded.skeletons[0].nodeNames).toEqual(["nose", "tail"]);
+      expect(reloaded.skeletons[0].symmetryNames).toEqual([]);
+    });
+
+    it("undo brings the symmetries back", async () => {
+      const project = setupProject({ numNodes: 3, numFrames: 1 });
+      installSkeletonUndoInterceptor(ctx);
+      project.skeleton.addSymmetry(project.skeleton.nodes[1], project.skeleton.nodes[2]);
+
+      await ctx.execute(DeleteSkeletonCommand);
+      ctx.undo();
+
+      expect(project.skeleton.symmetryNames).toEqual([["node_1", "node_2"]]);
+    });
+
     it("is a no-op on an already-empty skeleton (pushes no undo entry)", async () => {
       const project = setupProject({ numNodes: 3 });
       // Empty the skeleton directly so it starts with 0 nodes AND 0 edges.

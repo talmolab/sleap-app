@@ -13,8 +13,7 @@ import { Instance, InstanceMatcher, InstanceMatchMethod } from "@talmolab/sleap-
 import type { MergeResult } from "@talmolab/sleap-io.js";
 import type { Labels, Video } from "@/types";
 
-/** Matchers shared by A2's merge and A3's conflict apply (see MergeIntoProjectCommand). */
-const MERGE_MATCHERS = { video: "basename", track: "name" } as const;
+import { mergeIntoProjectMatchers } from "@/lib/mergeVideoMatch";
 
 /** A conflict cluster as index sets into a frame's base/donor instance arrays. */
 export interface Cluster {
@@ -125,7 +124,7 @@ export async function enumerateConflicts(
   opts: { threshold?: number } = {}
 ): Promise<Conflict[]> {
   const threshold = opts.threshold ?? 5;
-  const matchResult = await base.match(donor, MERGE_MATCHERS);
+  const matchResult = await base.match(donor, mergeIntoProjectMatchers());
   const videoMap = matchResult.videoMap as Map<Video, Video>;
   const matcher = new InstanceMatcher(InstanceMatchMethod.SPATIAL, { threshold });
 
@@ -292,5 +291,5 @@ export async function applyConflictResolutions(
   const { base: baseDel, donor: donorDel } = compileDeletions(resolved);
   deleteInstances(base, baseDel);
   deleteInstances(donor, donorDel);
-  return base.merge(donor, { ...MERGE_MATCHERS, frame: "keep_both" });
+  return base.merge(donor, { ...mergeIntoProjectMatchers(), frame: "keep_both" });
 }
