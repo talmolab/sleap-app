@@ -25,6 +25,7 @@ import {
   type PipelineType,
 } from "@/stores/inferenceStore";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
 import { remoteInferenceVersionWarning } from "@/lib/remoteVersionGuard";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
@@ -79,6 +80,7 @@ import {
   remoteIgnoredRunSettings,
   remoteMixedFramesProblem,
   remoteMultiSkeletonTargetProblem,
+  configDialogPipeline,
   runSpecsFromPlan,
   skeletonRunSettings,
   skeletonSettingsKey,
@@ -380,7 +382,8 @@ function NodeCheckboxList({
 
 // ── Tracking fields (single-skeleton Tracking section, and each skeleton tab) ─
 
-type TrackingKey = Exclude<SkeletonRunSettingKey, "maxInstances" | "peakThreshold">;
+// Kalman nodes are passed in as `kalmanNodes` (each caller lists its own skeleton's).
+type TrackingKey = Exclude<SkeletonRunSettingKey, "maxInstances" | "peakThreshold" | "kfNodeIndices">;
 /** The tracking settings one run uses, plus the Max tracks "No limit" box. */
 type TrackingValues = Pick<SkeletonInferenceSettings, TrackingKey | "noMaxTracks">;
 
@@ -614,8 +617,8 @@ function InferencePanelContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [labels, skeleton, editSeq, overlayVersion, skeletonObjects]
   );
-  // Several skeletons: node-based options (Kalman nodes) can't name one
-  // skeleton's nodes for every run, so they use all nodes.
+  // The single-skeleton Kalman node picker's nodes. Several skeletons: each
+  // skeleton's tab (and the Full Configuration window) lists its own nodes.
   const skeletonNodeNames = multiSkeleton ? [] : (skeleton?.nodes?.map((n) => n.name) ?? []);
   const tools = useEnvironmentStore((s) => s.tools);
   const detectionStatus = useEnvironmentStore((s) => s.detectionStatus);
@@ -961,7 +964,10 @@ function InferencePanelContent() {
           sleapNnVersion: remoteEnabled ? activeWorkerInfo?.sleapNnVersion : sleapNnVersion,
           workerFeatures: remoteEnabled ? workerFeatures : undefined,
         })
-      : null;
+      : !multiSkeleton && !trackOnly && remoteEnabled && activeWorkerInfo &&
+          (pipeline === "bbox" || pipeline === "top-down-bbox")
+        ? (bboxRemoteProblem(activeWorkerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerFeatures))
+        : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
   // on frames mixing skeletons: refuse targets that read such frames. Random
   // samples are checked on submit (their frames are drawn then).
@@ -1256,7 +1262,8 @@ function InferencePanelContent() {
           disabled={isRunning}
           trackingUnavailable={r.pipeline === "bbox"}
           nodeCount={r.skeleton.nodeNames.length}
-          kalmanNodes={<NodeCheckboxList nodes={[]} selected={[]} onChange={() => {}} emptyText="Several skeletons — all of this skeleton's nodes are used." />}
+          kalmanNodes={<NodeCheckboxList nodes={r.skeleton.nodeNames} selected={st.kfNodeIndices}
+            onChange={(ix) => set({ kfNodeIndices: ix })} disabled={isRunning} />}
         />
         <button type="button" className="text-[10px] text-muted-foreground underline hover:text-foreground disabled:opacity-50"
           onClick={() => resetSkeletonSettings(key)} disabled={isRunning} data-testid="skeleton-tab-reset">
@@ -1888,17 +1895,19 @@ function InferencePanelContent() {
       <InferenceConfigDialog
         open={configDialogOpen}
         onClose={() => setConfigDialogOpen(false)}
-        pipeline={multiSkeleton
-          // Bottom-up options are shared: show them when any skeleton runs bottom-up.
-          ? (skeletonRuns.find((r) => r.pipeline === "bottom-up" || r.pipeline === "bottom-up-id")?.pipeline
-            ?? activeRun?.pipeline ?? pipeline)
-          : pipeline}
+        // Several skeletons: the open skeleton's pipeline (its PAF options show
+        // only when it runs bottom-up), tracking and Kalman nodes.
+        pipeline={configDialogPipeline(multiSkeleton, activeRun, pipeline)}
         tracking={activeRunSettings ? activeRunSettings.tracking : tracking}
         onTrackingChange={activeRunKey ? (t) => updateSkeletonSettings(activeRunKey, { tracking: t }) : setTracking}
-        skeletonNodes={skeletonNodeNames}
+        skeletonNodes={activeRun ? activeRun.skeleton.nodeNames : skeletonNodeNames}
         skeletonName={activeRun?.skeletonName}
+        // The same tabs as the panel's: switching here switches there too.
+        skeletonTabs={activeRun ? skeletonRuns.map((r) => ({ value: String(r.skeletonIndex), label: r.skeletonName })) : undefined}
+        activeSkeleton={activeRun ? String(activeRun.skeletonIndex) : undefined}
+        onSkeletonChange={activeRun ? setActiveSkeletonTab : undefined}
         subtitle={activeRun
-          ? `Peak threshold, Max instances and Tracking apply to ${activeRun.skeletonName} only (its tab in the panel). Other settings apply to every skeleton.`
+          ? `${activeRun.pipeline ? SKELETON_PIPELINE_LABELS[activeRun.pipeline] : "No pipeline"}. Peak threshold, Max instances and Tracking apply to ${activeRun.skeletonName} only. Other settings apply to every skeleton.`
           : undefined}
         onResetDefaults={() => {
           if (activeRunKey) resetSkeletonSettings(activeRunKey);

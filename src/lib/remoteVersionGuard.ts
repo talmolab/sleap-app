@@ -1,38 +1,82 @@
 /**
- * Version & capability guards for remote `sleap-connect` workers (SLP 3.0 / sleap-nn 0.4).
+ * Version & capability guards for remote `sleap-connect` workers (Split Policy):
+ *
+ * - CenterNet / SSD training: `sleap-nn >= 0.3.5`.
+ * - CenterNet / SSD inference or post-training inference: `sleap-nn >= 0.3.5`
+ *   AND (`"bbox_inference"` OR `"track_options_v2"`).
+ * - `bbox_detr`, `pretrained` / `dinov2_windowed` backbones, and `worker-file`
+ *   SLP 3.0 labels: `sleap-nn >= 0.4.0a0` + `backbones` extra (plus the
+ *   inference feature above when running box inference / post-training inference).
  *
  * Pure helpers shared by `trainingStore`, `TrainingPanel`, `InferencePanel`, and
- * `NewJobWizard` so incompatibilities (e.g. submitting SLP 3.0 files, `bbox_detr`,
- * pretrained backbones, or DARK refinement to a `0.3.x` worker) surface cleanly
- * before upload/submission.
+ * `NewJobWizard` so incompatibilities surface cleanly before upload/submission.
  */
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import type { InferenceConfig } from "@/stores/inferenceStore";
-import { WORKER_ALL_TRACK_OPTIONS_FEATURE } from "@/lib/remoteInferenceSupport";
+import {
+  bboxRemoteInferenceProblem,
+  bboxRemoteProblem,
+  isBboxHeadKey,
+} from "@/lib/bboxModels";
 import {
   isSleapNnVersionBelowFloor,
   parseSleapNnVersion,
   sleapNnSupportsSlp3,
 } from "@/lib/sleapNnVersion";
+import { SLEAP_CONNECT_PRERELEASE_SPEC } from "@/lib/workerCommand";
 import { normalizeIntegralRefinement } from "@/platform/inferenceArgs";
 
-/** Whether a remote worker supports box-detector training & predict (`track_options_v2` + `sleap-nn >= 0.4.0a0`). */
-export function remoteWorkerSupportsBbox(info: WorkerInfo | undefined): boolean {
+/** Minimal config shape inspected by `remoteTrainingVersionProblem`. */
+export interface GuardConfigEntry {
+  reuse?: unknown;
+  modelType?: string;
+  hyperparams?: { backbone?: string };
+  rawYaml?: string;
+  content?: string;
+}
+
+/**
+ * Whether a remote worker supports box-detector jobs under the split policy:
+ * - CenterNet / SSD training (default): `sleap-nn >= 0.3.5`.
+ * - CenterNet / SSD inference (`inference: true`): `sleap-nn >= 0.3.5` AND
+ *   (`"bbox_inference"` OR `"track_options_v2"`).
+ * - DETR (`detr: true`): `sleap-nn >= 0.4.0a0` + `backbones` extra (and the
+ *   inference feature above when `inference: true`).
+ */
+export function remoteWorkerSupportsBbox(
+  info: WorkerInfo | undefined,
+  opts?: { inference?: boolean; detr?: boolean },
+): boolean {
   if (!info) return false;
-  return (
-    info.features.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE) &&
-    sleapNnSupportsSlp3(info.sleapNnVersion)
-  );
+  if (opts?.detr) {
+    if (!sleapNnSupportsSlp3(info.sleapNnVersion)) return false;
+    if (info.sleapNnExtras?.backbones === false) return false;
+  } else if (bboxRemoteProblem(info.sleapNnVersion) !== null) {
+    return false;
+  }
+  if (opts?.inference && bboxRemoteInferenceProblem(info.features) !== null) {
+    return false;
+  }
+  return true;
+}
+
+function isBboxDetrConfig(cf: GuardConfigEntry): boolean {
+  if (cf.modelType !== undefined) {
+    return cf.modelType === "bbox_detr";
+  }
+  const yaml = cf.rawYaml ?? cf.content ?? "";
+  if (!/bbox_detr\s*:/i.test(yaml)) return false;
+  return !/^\s*bbox_detr\s*:\s*(?:null|~)\s*(?:#.*)?$/im.test(yaml);
 }
 
 /** Whether a training config YAML / hyperparams entry requires the `backbones` extra (timm/transformers) or sleap-nn 0.4. */
-function configRequirements(cf: {
-  hyperparams?: { backbone?: string };
-  rawYaml?: string;
-}): { needs04: boolean; needsBackbones: boolean; label: string | null } {
+function configRequirements(cf: GuardConfigEntry): {
+  needs04: boolean;
+  needsBackbones: boolean;
+  label: string | null;
+} {
   const backbone = cf.hyperparams?.backbone;
-  const yaml = cf.rawYaml ?? "";
-  const isBboxDetr = /bbox_detr\s*:/i.test(yaml);
+  const isBboxDetr = isBboxDetrConfig(cf);
   const isPretrained = backbone === "pretrained" || backbone === "dinov2_windowed";
   if (isBboxDetr) {
     return { needs04: true, needsBackbones: true, label: "DETR box detector (bbox_detr)" };
@@ -53,27 +97,36 @@ function configRequirements(cf: {
 /**
  * Returns an actionable error string if the target worker cannot run this
  * remote training configuration, or `null` when compatible (or when worker
- * version metadata isn't available yet for non-bbox jobs).
+ * version metadata isn't available yet and no `pendingMessage` was supplied).
  */
 export function remoteTrainingVersionProblem(opts: {
   modelType: string;
-  configs: ReadonlyArray<{
-    reuse?: unknown;
-    hyperparams?: { backbone?: string };
-    rawYaml?: string;
-  }>;
+  configs: ReadonlyArray<GuardConfigEntry>;
   workerInfo: WorkerInfo | undefined;
+  /** True when post-training inference is enabled on the worker. */
+  postInference?: boolean;
   labelsSource?: "window" | "worker-file";
   isSlp3Labels?: boolean;
-  bboxUnsupportedMessage: string;
+  /** Error recorded while fetching `worker.info`, if any. */
+  workerInfoError?: string | null;
+  /** Optional message returned while `workerInfo` is still loading for a bbox job. */
+  pendingMessage?: string | null;
 }): string | null {
   const isBbox = opts.modelType === "bbox" || opts.modelType === "top_down_bbox";
-  if (isBbox && !remoteWorkerSupportsBbox(opts.workerInfo)) {
-    return opts.bboxUnsupportedMessage;
+  const info = opts.workerInfo;
+
+  if (!info) {
+    if (isBbox) {
+      if (opts.workerInfoError) return bboxRemoteProblem(null);
+      if (opts.pendingMessage) return opts.pendingMessage;
+    }
+    return null;
   }
 
-  const info = opts.workerInfo;
-  if (!info) return null;
+  if (isBbox) {
+    const bboxVersionErr = bboxRemoteProblem(info.sleapNnVersion);
+    if (bboxVersionErr) return bboxVersionErr;
+  }
 
   const knownVersion = parseSleapNnVersion(info.sleapNnVersion) !== null;
   const below04 = knownVersion && isSleapNnVersionBelowFloor(info.sleapNnVersion);
@@ -82,23 +135,75 @@ export function remoteTrainingVersionProblem(opts: {
     if (cf.reuse) continue;
     const req = configRequirements(cf);
     if (req.needs04 && below04) {
-      return `${req.label} requires sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with sleap-connect[nn]>=0.1.0a0.`;
+      return `${req.label} requires sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
     }
     if (req.needsBackbones && info.sleapNnExtras?.backbones === false) {
-      return `${req.label} requires the pretrained backbones extra (timm/transformers), which isn't installed on this worker. Start it with sleap-connect[nn]>=0.1.0a0.`;
+      return `${req.label} requires the pretrained backbones extra (timm/transformers), which isn't installed on this worker. Start it with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
     }
   }
 
   if (opts.labelsSource === "worker-file" && opts.isSlp3Labels && below04) {
-    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with sleap-connect[nn]>=0.1.0a0.`;
+    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+  }
+
+  if (isBbox && opts.postInference) {
+    const inferErr = bboxRemoteInferenceProblem(info.features);
+    if (inferErr) return inferErr;
   }
 
   return null;
 }
 
 /**
+ * Blocking version/capability check for remote worker-file inference
+ * (`NewJobWizard` Inference tab):
+ * - Any box head (`bbox_centernet`, `bbox_ssd`, `bbox_detr`): requires
+ *   `sleap-nn >= 0.3.5` AND (`"bbox_inference"` OR `"track_options_v2"`).
+ * - `bbox_detr`: additionally requires `sleap-nn >= 0.4.0a0` + `backbones` extra.
+ * - SLP 3.0 worker-file labels: requires `sleap-nn >= 0.4.0a0`.
+ */
+export function remoteWorkerInferenceProblem(opts: {
+  modelHeadTypes: readonly string[];
+  workerInfo: WorkerInfo | undefined;
+  isSlp3Labels?: boolean;
+}): string | null {
+  const info = opts.workerInfo;
+  if (!info) return null;
+
+  const hasBbox = opts.modelHeadTypes.some((h) => isBboxHeadKey(h));
+  const hasDetr = opts.modelHeadTypes.includes("bbox_detr");
+  const knownVersion = parseSleapNnVersion(info.sleapNnVersion) !== null;
+  const below04 = knownVersion && isSleapNnVersionBelowFloor(info.sleapNnVersion);
+
+  if (hasBbox) {
+    const versionErr = bboxRemoteProblem(info.sleapNnVersion);
+    if (versionErr) return versionErr;
+  }
+  if (hasDetr) {
+    if (below04) {
+      return `DETR box detector (bbox_detr) requires sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+    }
+    if (info.sleapNnExtras?.backbones === false) {
+      return `DETR box detector (bbox_detr) requires the pretrained backbones extra (timm/transformers), which isn't installed on this worker. Start it with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+    }
+  }
+  if (hasBbox) {
+    const inferErr = bboxRemoteInferenceProblem(info.features);
+    if (inferErr) return inferErr;
+  }
+  if (opts.isSlp3Labels && below04) {
+    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+  }
+  return null;
+}
+
+/**
  * Returns a warning string if the selected remote inference options require
  * `sleap-nn >= 0.4.0a0` while the worker is known to run `< 0.4.0a0`, or `null`.
+ *
+ * CenterNet/SSD box pipelines work on `sleap-nn >= 0.3.5` (guarded by
+ * `bboxRemoteProblem` / `bboxRemoteInferenceProblem`), so they are NOT flagged
+ * here as requiring `0.4.0a0`.
  */
 export function remoteInferenceVersionWarning(
   config: InferenceConfig,
@@ -112,9 +217,6 @@ export function remoteInferenceVersionWarning(
     return null;
   }
   const needs04: string[] = [];
-  if (config.pipeline === "bbox" || config.pipeline === "top-down-bbox") {
-    needs04.push("Box detector pipeline");
-  }
   const refinement = normalizeIntegralRefinement(config.integralRefinement);
   if (refinement === "dark" || refinement === "local") {
     needs04.push(`${refinement.toUpperCase()} peak refinement`);
@@ -126,5 +228,5 @@ export function remoteInferenceVersionWarning(
     needs04.push("SLP 3.0 output");
   }
   if (needs04.length === 0) return null;
-  return `This worker runs sleap-nn ${workerInfo.sleapNnVersion}; ${needs04.join(", ")} require sleap-nn >= 0.4.0a0 (Pre-release channel).`;
+  return `This worker runs sleap-nn ${workerInfo.sleapNnVersion}; ${needs04.join(", ")} require sleap-nn >= 0.4.0a0. Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
 }

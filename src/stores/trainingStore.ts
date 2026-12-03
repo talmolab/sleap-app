@@ -30,12 +30,15 @@ import {
 } from "@/lib/remoteDownloadProgress";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { sanitizeWandbUrl, type JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
+import type { WorkerInfo } from "@/lib/protocolV1/client";
 import {
   evaluateRelayTransferGuard,
   type RelayTransferDecision,
 } from "@/lib/protocolV1/relayGuard";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
 import { isBboxHeadKey } from "@/lib/bboxModels";
+import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
+import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
 import {
   applyReusePins,
@@ -227,13 +230,6 @@ export type CropBboxAspect = "square" | "letterbox" | "stretch";
  */
 export const SHARED_BBOX_HYPERPARAMS = ["bboxSource", "bboxPadding"] as const;
 
-/**
- * Box models train locally only: a worker's sleap-nn version (box models need
- * 0.3.5+) and its handling of the new model types haven't been checked.
- */
-export const BBOX_REMOTE_UNSUPPORTED =
-  "Box detector models train on this computer only for now: remote workers aren't supported yet.";
-
 export type Backbone = "unet" | "convnext" | "swint" | "pretrained" | "dinov2_windowed";
 
 /** Size variant of a ConvNeXt/SwinT backbone — sleap-nn's `model_type`.
@@ -350,6 +346,16 @@ export interface ConfigHyperparams {
   confmapsLossWeight: number;
   pafsLossWeight: number;
   classLossWeight: number;
+  // Sub-head params (PyQt "Sigma for Edges" etc.). Written only to configs
+  // that have the sub-head: `pafs` (bottom-up), `class_maps` (bottom-up ID),
+  // `class_vectors` (top-down ID). Sigma/Output Stride above cover `confmaps`.
+  pafsSigma: number;
+  pafsOutputStride: number;
+  classMapsSigma: number;
+  classMapsOutputStride: number;
+  classVectorsFcLayers: number;
+  classVectorsFcUnits: number;
+  classVectorsGlobalPool: boolean;
   // Augmentation — individual controls (PyQt model)
   rotationPreset: "off" | "15" | "180" | "custom";
   rotationCustomAngle: number;
@@ -368,6 +374,10 @@ export interface ConfigHyperparams {
   brightnessEnabled: boolean;
   brightnessMin: number;
   brightnessMax: number;
+  /** Left/right mirror augmentation (sleap-nn >= 0.3.0 `geometric.flip_p`);
+   *  symmetric nodes are swapped using the skeleton's symmetries. */
+  flipEnabled: boolean;
+  flipProbability: number;
   // Data
   cropSize: number | null;
   randomSeed: number | null;
@@ -376,6 +386,11 @@ export interface ConfigHyperparams {
   /** sleap-nn `data_config.negative_loss_weight` (PyQt "Negative Loss Weight"); must be > 0. */
   negativeLossWeight: number;
   // Optimization
+  optimizerName: "Adam" | "AdamW";
+  /** `trainer_config.train_steps_per_epoch`; `null` = one pass over the
+   *  training data, or `minTrainStepsPerEpoch` if that's larger. */
+  trainStepsPerEpoch: number | null;
+  minTrainStepsPerEpoch: number;
   stopOnPlateau: boolean;
   plateauMinDelta: number;
   onlineMining: boolean;
@@ -408,6 +423,9 @@ export interface ConfigHyperparams {
   dataPipeline: DataPipeline;
   dataloaderWorkers: number;
   numDevices: number | "auto";
+  /** `trainer_config.trainer_device_indices`: which GPUs to train on (e.g.
+   *  `[1]`). Overrides `numDevices`; `null` = start from device 0. */
+  deviceIndices: number[] | null;
   // Output — checkpoint saving
   saveBestModel: boolean;
   saveLastModel: boolean;
@@ -474,6 +492,15 @@ export const defaultHyperparams: ConfigHyperparams = {
   confmapsLossWeight: 1.0,
   pafsLossWeight: 1.0,
   classLossWeight: 1.0,
+  // The bundled profiles' values (bottom-up, bottom-up ID, top-down ID), so
+  // applying these defaults to a profile leaves its sub-heads as shipped.
+  pafsSigma: 75.0,
+  pafsOutputStride: 8,
+  classMapsSigma: 50.0,
+  classMapsOutputStride: 4,
+  classVectorsFcLayers: 3,
+  classVectorsFcUnits: 64,
+  classVectorsGlobalPool: true,
   rotationPreset: "180",
   rotationCustomAngle: 45,
   scaleEnabled: false,
@@ -491,10 +518,15 @@ export const defaultHyperparams: ConfigHyperparams = {
   brightnessEnabled: false,
   brightnessMin: 0.0,
   brightnessMax: 0.2,
+  flipEnabled: false,
+  flipProbability: 0.5,
   cropSize: null,
   randomSeed: null,
   useNegativeFrames: false,
   negativeLossWeight: 1.0,
+  optimizerName: "Adam",
+  trainStepsPerEpoch: null,
+  minTrainStepsPerEpoch: 200,
   stopOnPlateau: true,
   plateauMinDelta: 1e-08,
   onlineMining: false,
@@ -526,6 +558,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   dataPipeline: "memory",
   dataloaderWorkers: 2,
   numDevices: "auto",
+  deviceIndices: null,
   saveBestModel: true,
   saveLastModel: false,
   saveTopKCount: 1,
@@ -594,6 +627,8 @@ export interface RemoteTrainingOptions {
   labelsSource: "window" | "worker-file";
   /** labelsSource: "worker-file" — the path on the worker. */
   workerLabelsPath?: string;
+  /** labelsSource: "worker-file" — true when the worker file is known to be SLP 3.0. */
+  isSlp3Labels?: boolean;
   /**
    * labelsSource: "window" — precomputed visibility (e.g. already known from
    * PR3b's data-summary UI). Computed on demand via `checkVideoVisibility`
@@ -1310,7 +1345,11 @@ export function applyHyperparamsToYaml(
 
   if (!trainer.optimizer) trainer.optimizer = {};
   (trainer.optimizer as Record<string, unknown>).lr = hp.learningRate;
+  trainer.optimizer_name = hp.optimizerName;
   if (hp.runName) trainer.run_name = hp.runName;
+
+  trainer.train_steps_per_epoch = hp.trainStepsPerEpoch;
+  trainer.min_train_steps_per_epoch = hp.minTrainStepsPerEpoch;
 
   // Resume / fine-tune — mutually exclusive; always write both branches so a
   // stale value baked into an uploaded/auto-loaded trained config (itself the
@@ -1391,6 +1430,8 @@ export function applyHyperparamsToYaml(
 
   // Number of devices ("auto" or a positive integer)
   trainer.trainer_devices = hp.numDevices;
+  // Specific device indices override trainer_devices in sleap-nn.
+  trainer.trainer_device_indices = hp.deviceIndices && hp.deviceIndices.length > 0 ? hp.deviceIndices : null;
 
   // Multi-GPU distribution strategy ("auto"/"ddp"/"fsdp"); Lightning ignores it
   // for single-device runs, so it only matters when trainer_devices > 1.
@@ -1603,6 +1644,33 @@ export function applyHyperparamsToYaml(
     }
   }
 
+  // Sub-head sigma / stride / FC layers. The Sigma and Output Stride controls
+  // above only reach `confmaps`; these sub-heads keep their own values (e.g. a
+  // bottom-up profile's PAFs at stride 8 next to confmaps at stride 4).
+  // sleap-nn sets the backbone's output_stride to the smallest head stride, and
+  // forces `class_vectors.output_stride` to the backbone's max stride, so the
+  // latter has no control here.
+  for (const headVal of Object.values(headConfigs)) {
+    if (!headVal || typeof headVal !== "object") continue;
+    const head = headVal as Record<string, unknown>;
+    if (head.pafs && typeof head.pafs === "object") {
+      const pafs = head.pafs as Record<string, unknown>;
+      pafs.sigma = hp.pafsSigma;
+      pafs.output_stride = hp.pafsOutputStride;
+    }
+    if (head.class_maps && typeof head.class_maps === "object") {
+      const classMaps = head.class_maps as Record<string, unknown>;
+      classMaps.sigma = hp.classMapsSigma;
+      classMaps.output_stride = hp.classMapsOutputStride;
+    }
+    if (head.class_vectors && typeof head.class_vectors === "object") {
+      const classVectors = head.class_vectors as Record<string, unknown>;
+      classVectors.num_fc_layers = hp.classVectorsFcLayers;
+      classVectors.num_fc_units = hp.classVectorsFcUnits;
+      classVectors.global_pool = hp.classVectorsGlobalPool;
+    }
+  }
+
   // Bounding boxes. Only written where they're used (a detector head, or a
   // centered-instance head with box crops) or where the config already has the
   // keys, so a pose config stays loadable by a sleap-nn older than 0.3.5.
@@ -1677,6 +1745,12 @@ export function applyHyperparamsToYaml(
   int.brightness_min = hp.brightnessMin;
   int.brightness_max = hp.brightnessMax;
   int.brightness_p = hp.brightnessEnabled ? keptProbability(int.brightness_p) : 0;
+
+  // Flip. `flip_p` only exists in sleap-nn >= 0.3.0, so (as with negative
+  // frames) it's only added when turned on, and kept up to date once present.
+  if (hp.flipEnabled || "flip_p" in geo) {
+    geo.flip_p = hp.flipEnabled && hp.flipProbability > 0 && hp.flipProbability <= 1 ? hp.flipProbability : 0;
+  }
 
   // ZMQ — always on for GUI-launched training, unconditionally.
   //
@@ -2008,8 +2082,22 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
   parseYamlConfig: (yamlText: string, filename: string, slot: string, checkpointPath: string | null = null): ConfigFile | null => {
     try {
-      const doc = yaml.load(yamlText) as Record<string, unknown>;
+      let doc = yaml.load(yamlText) as Record<string, unknown>;
       if (!doc || typeof doc !== "object") return null;
+
+      // Legacy SLEAP training_config.json (JSON parses as YAML): convert it to
+      // a sleap-nn config, the way sleap-nn's own `load_sleap_config` does.
+      if (isLegacySleapConfig(doc)) {
+        const converted = convertLegacyConfig(doc);
+        if (!converted) {
+          toast.error("Couldn't convert this SLEAP config", { description: `${filename} has no model head the app can train.` });
+          return null;
+        }
+        doc = converted.doc;
+        toast.info(`Converted legacy SLEAP config ${filename}`, {
+          description: converted.warnings.length > 0 ? converted.warnings.join(" ") : undefined,
+        });
+      }
 
       // Strip fields specific to whichever run/machine produced this config,
       // right at load time — unlike accelerator/numDevices/dataPipeline/
@@ -2181,6 +2269,21 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         }
       }
 
+      // Sub-head params. An absent key falls back to sleap-nn's schema default
+      // (not the app's), so loading and re-applying a config doesn't change
+      // what sleap-nn would have trained with.
+      const subHead = (key: "pafs" | "class_maps" | "class_vectors"): Record<string, unknown> => {
+        for (const headVal of Object.values(headConfigs)) {
+          const sub = headVal && typeof headVal === "object" ? (headVal as Record<string, unknown>)[key] : undefined;
+          if (sub && typeof sub === "object") return sub as Record<string, unknown>;
+        }
+        return {};
+      };
+      const pafsCfg = subHead("pafs");
+      const classMapsCfg = subHead("class_maps");
+      const classVectorsCfg = subHead("class_vectors");
+      const num = (v: unknown, fallback: number) => (typeof v === "number" ? v : fallback);
+
       // Augmentation reverse-map
       const augCfg = (dataConfig.augmentation_config ?? {}) as Record<string, unknown>;
       const geoCfg = (augCfg.geometric ?? {}) as Record<string, unknown>;
@@ -2256,6 +2359,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         confmapsLossWeight,
         pafsLossWeight,
         classLossWeight,
+        pafsSigma: num(pafsCfg.sigma, 15.0),
+        pafsOutputStride: num(pafsCfg.output_stride, 1),
+        classMapsSigma: num(classMapsCfg.sigma, 5.0),
+        classMapsOutputStride: num(classMapsCfg.output_stride, 1),
+        classVectorsFcLayers: num(classVectorsCfg.num_fc_layers, 1),
+        classVectorsFcUnits: num(classVectorsCfg.num_fc_units, 64),
+        classVectorsGlobalPool: classVectorsCfg.global_pool !== false,
         rotationPreset,
         rotationCustomAngle: rotationPreset === "custom" ? Math.abs(rotMax) : 45,
         scaleEnabled,
@@ -2273,8 +2383,19 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         brightnessEnabled: brightnessP > 0,
         brightnessMin: typeof intCfg.brightness_min === "number" ? intCfg.brightness_min : 0.0,
         brightnessMax: typeof intCfg.brightness_max === "number" ? intCfg.brightness_max : 0.2,
+        flipEnabled: typeof geoCfg.flip_p === "number" && geoCfg.flip_p > 0,
+        flipProbability:
+          typeof geoCfg.flip_p === "number" && geoCfg.flip_p > 0 && geoCfg.flip_p <= 1
+            ? geoCfg.flip_p
+            : defaultHyperparams.flipProbability,
         cropSize: typeof preprocessing.crop_size === "number" ? preprocessing.crop_size : null,
         randomSeed: typeof trainer.seed === "number" ? trainer.seed : null,
+        optimizerName: typeof trainer.optimizer_name === "string" && trainer.optimizer_name.toLowerCase() === "adamw" ? "AdamW" : "Adam",
+        trainStepsPerEpoch:
+          typeof trainer.train_steps_per_epoch === "number" && trainer.train_steps_per_epoch > 0
+            ? trainer.train_steps_per_epoch
+            : null,
+        minTrainStepsPerEpoch: num(trainer.min_train_steps_per_epoch, defaultHyperparams.minTrainStepsPerEpoch),
         stopOnPlateau: earlyStopping.stop_training_on_plateau !== false,
         plateauMinDelta: typeof earlyStopping.min_delta === "number" ? earlyStopping.min_delta : 1e-08,
         onlineMining: ohkmCfg.online_mining === true,
@@ -2312,6 +2433,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         dataPipeline: defaultHyperparams.dataPipeline,
         dataloaderWorkers: defaultHyperparams.dataloaderWorkers,
         numDevices: defaultHyperparams.numDevices,
+        deviceIndices: defaultHyperparams.deviceIndices,
         // Checkpoint saving — sleap-nn's own default is save_top_k=1 (best
         // model on), save_last=None (off), so an absent key means "on"/"off"
         // respectively, matching those real defaults.
@@ -2471,17 +2593,34 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     if (remoteOpts?.remote) {
       const { useConnectStore } = await import("@/stores/connectStore");
       const { remoteTrainingVersionProblem } = await import("@/lib/remoteVersionGuard");
-      let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
-      if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
+      let wInfo: WorkerInfo | undefined = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      if (isBboxModelType(config.modelType)) {
+        // Box models need a fresh `worker.info` (not the Connect window's
+        // cached one) so version, features, and backbones checks run against
+        // live worker state before anything is uploaded.
+        try {
+          const freshInfo = await (await useConnectStore.getState().clientFor(remoteOpts.workerId)).workerInfo();
+          useConnectStore.setState((st) => ({ workerInfo: { ...st.workerInfo, [remoteOpts.workerId]: freshInfo } }));
+          wInfo = freshInfo;
+        } catch (err) {
+          set({
+            status: "error",
+            error: `Couldn't ask the worker which sleap-nn it has: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          return;
+        }
+      } else if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
         await useConnectStore.getState().refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
         wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
       }
+      const wantsInference = !!remoteOpts.inferenceTarget && remoteOpts.inferenceTarget !== "nothing";
       const versionProblem = remoteTrainingVersionProblem({
         modelType: config.modelType,
         configs: config.configs,
         workerInfo: wInfo,
+        postInference: wantsInference,
         labelsSource: remoteOpts.labelsSource,
-        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+        isSlp3Labels: remoteOpts.isSlp3Labels,
       });
       if (versionProblem) {
         set({ status: "error", error: versionProblem });

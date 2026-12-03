@@ -79,6 +79,10 @@ import { projectTag } from "@/lib/projectTag";
 import { timeAgo, modelRunTimestamp } from "@/lib/timestamp";
 import { TrainingConfigDialog, type TrainingConfigActions } from "@/components/dialogs/TrainingConfigDialog";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
+import {
+  remoteTrainingVersionProblem,
+  remoteWorkerInferenceProblem,
+} from "@/lib/remoteVersionGuard";
 
 /** Last path segment of a worker path (handles both `/` and `\`). */
 function basename(p: string): string {
@@ -92,6 +96,9 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   { value: "bottom_up", label: "Bottom-Up" },
   { value: "top_down_id", label: "Top-Down + ID" },
   { value: "bottom_up_id", label: "Bottom-Up + ID" },
+  // Box models need sleap-nn >= 0.3.5 (CenterNet/SSD) or >= 0.4.0a0 + backbones (DETR).
+  { value: "bbox", label: "Box Detector" },
+  { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
 ];
 
 /**
@@ -392,6 +399,16 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   const [submitting, setSubmitting] = useState(false);
   const [justSubmitted, setJustSubmitted] = useState(false);
 
+  // Worker capabilities & sleap-nn version, for box models, 0.4 backbones, and
+  // SLP 3.0 worker-files. The Connect window usually has it already; otherwise
+  // ask once.
+  const workerInfo = useConnectStore((s) => s.workerInfo[workerId]);
+  const workerInfoError = useConnectStore((s) => s.workerErrors[workerId] ?? null);
+  const refreshWorkerInfo = useConnectStore((s) => s.refreshWorkerInfo);
+  useEffect(() => {
+    if (!workerInfo) void refreshWorkerInfo(workerId);
+  }, [workerInfo, workerId, refreshWorkerInfo]);
+
   // TrainingConfigDialog's own post-training-inference controls (target/
   // sample-count/skip-user-labeled/existing-predictions) are hidden entirely
   // in mode="worker-file" (this wizard owns that toggle + its own restricted
@@ -571,11 +588,13 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   const handleModelFolderPicked = (path: string) => {
     setModelDirs((prev) => (prev.includes(path) ? prev : [...prev, path]));
     setSelectedRunId(null);
+    setModelHeadTypes([]);
   };
 
   const removeModelDir = (path: string) => {
     setModelDirs((prev) => prev.filter((d) => d !== path));
     setSelectedRunId(null);
+    setModelHeadTypes([]);
   };
 
   const onUpdateSlot = (slot: string, updates: Partial<ConfigHyperparams>) =>
@@ -650,15 +669,46 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   // lose its frames. Rare (a pkg.slp that also references external videos);
   // blocked rather than sent broken.
   const repointLosesEmbedded = needsRepoint && (videoCheck ?? []).some((v) => v.embedded);
+  const isSlp3Labels = (labels?.sourceFormat?.formatId ?? 0) >= 3;
+  // Split-policy version/capability guard (box models, bbox_detr, 0.4 backbones,
+  // SLP 3.0 worker-files, and box post-training inference).
+  const trainVersionProblem = remoteTrainingVersionProblem({
+    modelType,
+    configs,
+    workerInfo,
+    postInference: postInferenceEnabled,
+    labelsSource: "worker-file",
+    isSlp3Labels,
+    workerInfoError,
+    pendingMessage: "Checking the worker's sleap-nn version…",
+  });
   const canSubmit =
-    !!labels && !!labelsPath && allVideosFound && !repointLosesEmbedded && configsReady && !submitting;
+    !!labels &&
+    !!labelsPath &&
+    allVideosFound &&
+    !repointLosesEmbedded &&
+    configsReady &&
+    !trainVersionProblem &&
+    !submitting;
   // Inference needs the videos too (it reads them, not just the .slp's
   // metadata) — same allVideosFound gate as Train. Unlike Train, a
   // TrackJobSpec has no labels_content concept at all (sleap-connect's
   // `_materialize_labels_content` is a no-op for it), so re-pointed videos
   // block Inference outright instead of being sent inline.
+  // Inference version/capability guard (box models, bbox_detr, SLP 3.0 labels).
+  const inferenceVersionProblem = remoteWorkerInferenceProblem({
+    modelHeadTypes,
+    workerInfo,
+    isSlp3Labels,
+  });
   const canSubmitInference =
-    !!labels && !!labelsPath && allVideosFound && !needsRepoint && modelDirs.length > 0 && !submitting;
+    !!labels &&
+    !!labelsPath &&
+    allVideosFound &&
+    !needsRepoint &&
+    modelDirs.length > 0 &&
+    !inferenceVersionProblem &&
+    !submitting;
 
   const handleSubmit = async () => {
     if (!labels || !labelsPath) return;
@@ -925,6 +975,11 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
                       ))}
                     </SelectContent>
                   </Select>
+                  {trainVersionProblem && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400" data-testid="wizard-bbox-problem">
+                      {trainVersionProblem}
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -1068,6 +1123,11 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
                       Browse model folder on {workerLabel}…
                     </Button>
                   </div>
+                  {inferenceVersionProblem && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400" data-testid="wizard-bbox-inference-problem">
+                      {inferenceVersionProblem}
+                    </p>
+                  )}
                   {modelDirs.length > 0 && (
                     <div className="space-y-1">
                       {modelDirs.map((dir) => (

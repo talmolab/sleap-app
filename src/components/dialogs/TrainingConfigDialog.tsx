@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/NumberInput";
 import { toast } from "@/lib/notify";
 import { keepOpenOnToastClick } from "@/lib/dialogToasts";
+import { TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
 import { LogNumberInput } from "@/components/LogNumberInput";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -206,6 +207,7 @@ const PIPELINE_FIELD_DEFS = {
   accelerator: { id: "field-accelerator", label: "Accelerator", hint: "Hardware to use for training. 'Auto' detects available hardware. Use 'cuda' for NVIDIA GPUs, 'mps' for Apple Silicon, or 'cpu' for CPU-only (slow).", keywords: "gpu cuda mps cpu device hardware" },
   numDevices: { id: "field-numdevices", label: "Number of Devices", hint: "Number of GPUs/devices to use for training. Set to 1 for single-GPU training.", keywords: "gpu devices" },
   trainerStrategy: { id: "field-trainerstrategy", label: "Multi-GPU Strategy", hint: "Distributed-training strategy across multiple GPUs. 'auto' lets Lightning choose; 'ddp' (DistributedDataParallel) is the common multi-GPU default; 'fsdp' (Fully Sharded Data Parallel) shards model state for very large models. Only applies when Number of Devices > 1.", keywords: "gpu multi ddp fsdp strategy distributed parallel" },
+  deviceIndices: { id: "field-deviceindices", label: "GPU Indices", hint: "Which GPUs to train on, by index, e.g. \"1\" or \"0, 2\". Overrides Number of Devices. Leave empty to start from GPU 0.", keywords: "gpu device index indices cuda select which" },
   secWandb: { id: "pipeline-wandb", label: "WandB", keywords: "weights and biases w&b logging" },
   wandbEnable: { id: "field-wandb-enable", label: "Enable WandB for logging", hint: "Log training metrics, loss curves, and visualizations to Weights & Biases for experiment tracking.", keywords: "wandb w&b weights and biases" },
   wandbOffline: { id: "field-wandb-offline", label: "Offline Mode", hint: "Log to local disk only — no network or W&B login required. Upload later with `wandb sync`.", keywords: "wandb w&b offline mode local sync network airgap" },
@@ -251,7 +253,11 @@ const HEAD_FIELD_DEFS = {
   gaussianNoise: { id: "field-gaussiannoise", label: "Gaussian Noise", keywords: "augmentation noise" },
   contrast: { id: "field-contrast", label: "Contrast", keywords: "augmentation gamma" },
   brightness: { id: "field-brightness", label: "Brightness", keywords: "augmentation" },
+  flip: { id: "field-flip", label: "Flip Left/Right", keywords: "augmentation mirror horizontal flip symmetry symmetries" },
   secOptimization: { id: "head-optimization", label: "Optimization" },
+  optimizer: { id: "field-optimizer", label: "Optimizer", hint: "Adam is the default. AdamW applies weight decay separately from the gradient update.", keywords: "adam adamw optimizer" },
+  trainStepsPerEpoch: { id: "field-trainstepsperepoch", label: "Steps per Epoch", hint: "Batches per epoch. Auto runs one pass over the training data, or Min Steps per Epoch if that's more.", keywords: "batches per epoch iterations steps" },
+  minTrainStepsPerEpoch: { id: "field-mintrainstepsperepoch", label: "Min Steps per Epoch", hint: "Fewest batches per epoch when Steps per Epoch is Auto. Keeps epochs from being very short on small datasets; lower it to finish epochs sooner.", keywords: "min batches per epoch iterations steps small dataset" },
   batchSize: { id: "field-batchsize", label: "Batch Size", hint: "Number of examples per minibatch. Higher numbers can increase generalization by averaging gradient updates over more examples, at the cost of more GPU memory. Lower numbers may lead to overfitting but can help optimization with few varied examples." },
   maxEpochs: { id: "field-maxepochs", label: "Epochs", hint: "Maximum number of epochs to train for. Training can be stopped manually or automatically if early stopping is enabled and a plateau is detected.", keywords: "max epochs" },
   learningRate: { id: "field-learningrate", label: "Initial Learning Rate", hint: "The initial learning rate for the optimizer. Typically 1e-3 or 1e-4. Can be decreased automatically with learning rate reduction on plateau. If too high or too low, training may fail to find good initial local minima.", keywords: "lr learning rate" },
@@ -294,6 +300,13 @@ const HEAD_FIELD_DEFS = {
   pafsLossWeight: { id: "field-pafsweight", label: "PAFs Loss Weight", keywords: "loss weight part affinity fields", conditional: true },
   classVectorsLossWeight: { id: "field-classvectorsweight", label: "Class Vectors Loss Weight", keywords: "loss weight identity classification", conditional: true },
   classMapsLossWeight: { id: "field-classmapsweight", label: "Class Maps Loss Weight", keywords: "loss weight identity classification", conditional: true },
+  pafsSigma: { id: "field-pafssigma", label: "Sigma for Edges", hint: "Spread of the part affinity fields around each edge, in pixels of the model input.", keywords: "sigma pafs part affinity fields edges", conditional: true },
+  pafsOutputStride: { id: "field-pafsoutputstride", label: "PAFs Output Stride", hint: "Output stride of the part affinity fields. Often coarser than the confidence maps'.", keywords: "stride pafs part affinity fields resolution", conditional: true },
+  classMapsSigma: { id: "field-classmapssigma", label: "Class Maps Sigma", hint: "Spread of the identity class maps, in pixels of the model input.", keywords: "sigma class maps identity", conditional: true },
+  classMapsOutputStride: { id: "field-classmapsoutputstride", label: "Class Maps Output Stride", keywords: "stride class maps identity resolution", conditional: true },
+  classVectorsFcLayers: { id: "field-classvectorsfclayers", label: "FC Layers", hint: "Fully connected layers in the identity classifier.", keywords: "identity class vectors fully connected layers", conditional: true },
+  classVectorsFcUnits: { id: "field-classvectorsfcunits", label: "FC Units", hint: "Units in each fully connected layer of the identity classifier.", keywords: "identity class vectors fully connected units", conditional: true },
+  classVectorsGlobalPool: { id: "field-classvectorsglobalpool", label: "Global Pool", hint: "Pool the features over the whole crop before the fully connected layers.", keywords: "identity class vectors global pooling", conditional: true },
 } satisfies Record<string, SearchField>;
 
 export type IndexedField = SearchField & { tab: "pipeline" | "head" };
@@ -370,6 +383,50 @@ function Toggle({ label, id, hint, checked, onChange, disabled = false }: { labe
         <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${checked ? "translate-x-4" : ""}`} />
       </button>
     </div>
+  );
+}
+
+const STRIDE_OPTIONS = [1, 2, 4, 8, 16, 32, 64];
+
+function StrideSelect({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  return (
+    <Select value={String(value)} onValueChange={(v) => onChange(Number(v))}>
+      <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {STRIDE_OPTIONS.map((v) => <SelectItem key={v} value={String(v)}>{v}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** "0, 2" → [0, 2]; empty → null; anything else → undefined (invalid). */
+export function parseDeviceIndices(text: string): number[] | null | undefined {
+  const parts = text.split(/[\s,]+/).filter(Boolean);
+  if (parts.length === 0) return null;
+  if (!parts.every((p) => /^\d+$/.test(p))) return undefined;
+  return [...new Set(parts.map(Number))];
+}
+
+function DeviceIndicesInput({ value, onCommit }: { value: number[] | null; onCommit: (v: number[] | null) => void }) {
+  const shown = value?.join(", ") ?? "";
+  const [text, setText] = useState(shown);
+  useEffect(() => setText(shown), [shown]);
+  const commit = () => {
+    const parsed = parseDeviceIndices(text);
+    if (parsed === undefined) setText(shown);
+    else onCommit(parsed);
+  };
+  return (
+    <input
+      type="text"
+      value={text}
+      placeholder="All"
+      aria-label="GPU indices"
+      onChange={(e) => setText(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(); }}
+      className="h-8 w-24 rounded-md border border-input bg-transparent px-2 text-sm"
+    />
   );
 }
 
@@ -575,7 +632,7 @@ function HeadTabContent({
   const handleConfigBrowse = () => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".yaml,.yml";
+    input.accept = TRAINING_CONFIG_ACCEPT;
     input.onchange = () => {
       const file = input.files?.[0];
       if (file) {
@@ -957,6 +1014,20 @@ function HeadTabContent({
               </div>
             </div>
           )}
+
+          {/* Flip */}
+          <label id={HEAD_FIELD_DEFS.flip.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+            <input type="checkbox" checked={hp.flipEnabled} onChange={(e) => onUpdate({ flipEnabled: e.target.checked })} className="accent-primary" />
+            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.flip.label} <HintBubble text="Mirror images left/right. Left and right nodes are swapped using the skeleton's symmetries, so set those up first (Skeleton panel). Without symmetries, only use this if your animal looks the same mirrored. Needs sleap-nn 0.3 or newer." /></span>
+          </label>
+          {hp.flipEnabled && (
+            <div className="flex items-center gap-4 pl-6">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-muted-foreground">Probability</span>
+                <NumberInput min={0.01} max={1} value={hp.flipProbability} onCommit={(n) => onUpdate({ flipProbability: n })} step={0.05} className="h-8 text-sm w-20" />
+              </div>
+            </div>
+          )}
         </div>
       </div>
       </div>
@@ -972,6 +1043,27 @@ function HeadTabContent({
         </Field>
         <Field {...HEAD_FIELD_DEFS.maxEpochs}>
           <NumberInput min={1} max={1000} integer value={hp.maxEpochs} onCommit={(n) => onUpdate({ maxEpochs: n })} className="h-9 text-sm" />
+        </Field>
+        <Field {...HEAD_FIELD_DEFS.trainStepsPerEpoch}>
+          <div className="flex items-center gap-2">
+            <NumberInput min={1} integer nullable value={hp.trainStepsPerEpoch} onCommit={(n) => onUpdate({ trainStepsPerEpoch: n })} disabled={hp.trainStepsPerEpoch === null} placeholder="Auto" className="h-9 text-sm w-24" />
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={hp.trainStepsPerEpoch === null} onChange={(e) => onUpdate({ trainStepsPerEpoch: e.target.checked ? null : hp.minTrainStepsPerEpoch })} className="accent-primary" />
+              <span className="text-sm">Auto</span>
+            </label>
+          </div>
+        </Field>
+        <Field {...HEAD_FIELD_DEFS.minTrainStepsPerEpoch}>
+          <NumberInput min={1} integer value={hp.minTrainStepsPerEpoch} onCommit={(n) => onUpdate({ minTrainStepsPerEpoch: n })} disabled={hp.trainStepsPerEpoch !== null} className="h-9 text-sm" />
+        </Field>
+        <Field {...HEAD_FIELD_DEFS.optimizer}>
+          <Select value={hp.optimizerName} onValueChange={(v) => onUpdate({ optimizerName: v as ConfigHyperparams["optimizerName"] })}>
+            <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="Adam">Adam</SelectItem>
+              <SelectItem value="AdamW">AdamW</SelectItem>
+            </SelectContent>
+          </Select>
         </Field>
         <Field {...HEAD_FIELD_DEFS.learningRate}>
           <NumberInput min={0} value={hp.learningRate} onCommit={(n) => onUpdate({ learningRate: n })} step={0.0001} className="h-9 text-sm" />
@@ -1264,12 +1356,7 @@ function HeadTabContent({
             {HEAD_FIELD_DEFS.outputStride.label}
             <HintBubble text="The stride of the output confidence maps relative to the input image. This is the reciprocal of the resolution (e.g., stride 2 = 0.5x size). Increasing this value speeds up performance and decreases memory, at the cost of spatial resolution." />
           </span>
-          <Select value={String(hp.outputStride)} onValueChange={(v) => onUpdate({ outputStride: Number(v) })}>
-            <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {[1, 2, 4, 8, 16, 32, 64].map((v) => <SelectItem key={v} value={String(v)}>{v}</SelectItem>)}
-            </SelectContent>
-          </Select>
+          <StrideSelect value={hp.outputStride} onChange={(v) => onUpdate({ outputStride: v })} />
         </div>
         {headType === "bottomup" && (
           <>
@@ -1278,6 +1365,12 @@ function HeadTabContent({
             </Field>
             <Field {...HEAD_FIELD_DEFS.pafsLossWeight} hint="Loss weight for the part affinity fields head. Increase to prioritize this head during multi-head training.">
               <LogNumberInput value={hp.pafsLossWeight} onChange={(v) => onUpdate({ pafsLossWeight: v })} className="h-9 text-sm" />
+            </Field>
+            <Field {...HEAD_FIELD_DEFS.pafsSigma}>
+              <NumberInput min={0.1} value={hp.pafsSigma} onCommit={(n) => onUpdate({ pafsSigma: n })} step={1} className="h-9 text-sm" />
+            </Field>
+            <Field {...HEAD_FIELD_DEFS.pafsOutputStride}>
+              <StrideSelect value={hp.pafsOutputStride} onChange={(v) => onUpdate({ pafsOutputStride: v })} />
             </Field>
           </>
         )}
@@ -1289,6 +1382,13 @@ function HeadTabContent({
             <Field {...HEAD_FIELD_DEFS.classVectorsLossWeight} hint="Loss weight for the classification head. Increase to prioritize this head during multi-head training.">
               <LogNumberInput value={hp.classLossWeight} onChange={(v) => onUpdate({ classLossWeight: v })} className="h-9 text-sm" />
             </Field>
+            <Field {...HEAD_FIELD_DEFS.classVectorsFcLayers}>
+              <NumberInput min={1} max={8} integer value={hp.classVectorsFcLayers} onCommit={(n) => onUpdate({ classVectorsFcLayers: n })} className="h-9 text-sm" />
+            </Field>
+            <Field {...HEAD_FIELD_DEFS.classVectorsFcUnits}>
+              <NumberInput min={1} max={4096} integer value={hp.classVectorsFcUnits} onCommit={(n) => onUpdate({ classVectorsFcUnits: n })} className="h-9 text-sm" />
+            </Field>
+            <Toggle {...HEAD_FIELD_DEFS.classVectorsGlobalPool} checked={hp.classVectorsGlobalPool} onChange={(v) => onUpdate({ classVectorsGlobalPool: v })} />
           </>
         )}
         {headType === "multi_class_bottomup" && (
@@ -1298,6 +1398,12 @@ function HeadTabContent({
             </Field>
             <Field {...HEAD_FIELD_DEFS.classMapsLossWeight} hint="Loss weight for the classification maps head. Increase to prioritize this head during multi-head training.">
               <LogNumberInput value={hp.classLossWeight} onChange={(v) => onUpdate({ classLossWeight: v })} className="h-9 text-sm" />
+            </Field>
+            <Field {...HEAD_FIELD_DEFS.classMapsSigma}>
+              <NumberInput min={0.1} value={hp.classMapsSigma} onCommit={(n) => onUpdate({ classMapsSigma: n })} step={1} className="h-9 text-sm" />
+            </Field>
+            <Field {...HEAD_FIELD_DEFS.classMapsOutputStride}>
+              <StrideSelect value={hp.classMapsOutputStride} onChange={(v) => onUpdate({ classMapsOutputStride: v })} />
             </Field>
           </>
         )}
@@ -1925,6 +2031,13 @@ export function TrainingConfigDialog({
                           <SelectItem value="fsdp">fsdp</SelectItem>
                         </SelectContent>
                       </Select>
+                    </div>
+                    <div id={PIPELINE_FIELD_DEFS.deviceIndices.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                        {PIPELINE_FIELD_DEFS.deviceIndices.label}
+                        <HintBubble text={PIPELINE_FIELD_DEFS.deviceIndices.hint} />
+                      </span>
+                      <DeviceIndicesInput value={firstHp?.deviceIndices ?? null} onCommit={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { deviceIndices: v }))} />
                     </div>
                   </div>
                 </div>
