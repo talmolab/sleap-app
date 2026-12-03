@@ -18,15 +18,22 @@ import {
 import {
   centroidOutputFor,
   normalizeIntegralRefinement,
+  type ChiralityView,
   type InferenceConfig,
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
   type PipelineType,
 } from "@/stores/inferenceStore";
+import { DEFAULT_POSE_NMS_BOX_IOU } from "@/platform/inferenceArgs";
+import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
 import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
-import { remoteInferenceVersionWarning } from "@/lib/remoteVersionGuard";
+import {
+  localPredictOptionsV3Problem,
+  remoteInferenceVersionWarning,
+  remotePredictOptionsV3Problem,
+} from "@/lib/remoteVersionGuard";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
 import { describeClip, normalizeClip } from "@/lib/postTrainingTarget";
@@ -621,6 +628,7 @@ function InferencePanelContent() {
   // skeleton's tab (and the Full Configuration window) lists its own nodes.
   const skeletonNodeNames = multiSkeleton ? [] : (skeleton?.nodes?.map((n) => n.name) ?? []);
   const tools = useEnvironmentStore((s) => s.tools);
+  const pythonCheck = useEnvironmentStore((s) => s.pythonCheck);
   const detectionStatus = useEnvironmentStore((s) => s.detectionStatus);
   const refresh = useEnvironmentStore((s) => s.refresh);
 
@@ -673,6 +681,15 @@ function InferencePanelContent() {
   const [flipTest, setFlipTest] = useState(DEFAULTS.flipTest ?? false);
   const [rescore, setRescore] = useState(DEFAULTS.rescore ?? false);
   const [bboxNmsIou, setBboxNmsIou] = useState<number | null>(DEFAULTS.bboxNmsIou ?? null);
+  const [bboxVisBeta, setBboxVisBeta] = useState<number>(DEFAULTS.bboxVisBeta ?? 0);
+  const [probposeThreshold, setProbposeThreshold] = useState<number>(DEFAULTS.probposeThreshold ?? 0);
+  const [chiralityView, setChiralityView] = useState<ChiralityView>(DEFAULTS.chiralityView ?? "auto");
+  const [poseNmsOksThreshold, setPoseNmsOksThreshold] = useState<number | null>(
+    DEFAULTS.poseNmsOksThreshold ?? null,
+  );
+  const [poseNmsBoxIou, setPoseNmsBoxIou] = useState<number>(
+    DEFAULTS.poseNmsBoxIou ?? DEFAULT_POSE_NMS_BOX_IOU,
+  );
   const [slpVersion, setSlpVersion] = useState<InferenceSlpVersion>(DEFAULTS.slpVersion ?? "auto");
   const [nPoints, setNPoints] = useState(DEFAULTS.nPoints);
   const [maxEdgeLengthRatio, setMaxEdgeLengthRatio] = useState(DEFAULTS.maxEdgeLengthRatio);
@@ -954,7 +971,21 @@ function InferencePanelContent() {
     isNaN(Number(frameEnd))
   );
 
-  const sleapNnVersion = tools.find((t) => t.name === "sleap-nn")?.version ?? null;
+  const sleapNnVersion = installedSleapNnVersion({ tools, pythonCheck });
+  const predictV3Fields = {
+    bboxVisBeta,
+    probposeThreshold,
+    chiralityView,
+    poseNmsOksThreshold,
+    poseNmsBoxIou,
+  };
+  const localV3Problem = !remoteEnabled
+    ? localPredictOptionsV3Problem(predictV3Fields, sleapNnVersion)
+    : null;
+  const remoteV3Problem = remoteEnabled
+    ? remotePredictOptionsV3Problem(predictV3Fields, activeWorkerInfo)
+    : null;
+  const predictOptionsV3Problem = remoteEnabled ? remoteV3Problem : localV3Problem;
   // Shown under the pipeline as soon as it's picked, before any model is added.
   // (Several skeletons pick a pipeline per skeleton instead.)
   const pipelineProblem =
@@ -996,7 +1027,7 @@ function InferencePanelContent() {
     : trackOnly
       ? null
       : pipelineModelsProblem(pipeline, activeModelPaths.map((p) => (remoteEnabled ? null : (modelHeads[p] ?? null))));
-  const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
+  const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && !predictOptionsV3Problem && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
   const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox";
   // sleap-nn tracks poses and masks only, not a detector's boxes.
   // A Centroid Only run on a multi-node skeleton writes centroids, which
@@ -1033,6 +1064,11 @@ function InferencePanelContent() {
       flipTest: (v) => v != null && setFlipTest(v),
       rescore: (v) => v != null && setRescore(v),
       bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
+      bboxVisBeta: (v) => setBboxVisBeta(v ?? 0),
+      probposeThreshold: (v) => setProbposeThreshold(v ?? 0),
+      chiralityView: (v) => v && setChiralityView(v),
+      poseNmsOksThreshold: (v) => setPoseNmsOksThreshold(v ?? null),
+      poseNmsBoxIou: (v) => setPoseNmsBoxIou(v ?? DEFAULT_POSE_NMS_BOX_IOU),
       slpVersion: (v) => v && setSlpVersion(v),
       nPoints: (v) => v != null && setNPoints(v),
       maxEdgeLengthRatio: (v) => v != null && setMaxEdgeLengthRatio(v),
@@ -1125,7 +1161,9 @@ function InferencePanelContent() {
       maxInstances: noMaxInstances ? null : maxInstances,
       peakThreshold,
       integralRefinement, integralPatchSize,
-      precision, uploadBatches, flipTest, rescore, bboxNmsIou, slpVersion,
+      precision, uploadBatches, flipTest, rescore, bboxNmsIou,
+      bboxVisBeta, probposeThreshold, chiralityView, poseNmsOksThreshold, poseNmsBoxIou,
+      slpVersion,
       nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
       // Track-only implies tracking is always on, regardless of the
       // (hidden, in this mode) "Enable tracking" checkbox's own state.
@@ -1627,6 +1665,28 @@ function InferencePanelContent() {
             </>
           )}
           <Separator />
+          <NullableNumField
+            label="Pose-NMS OKS threshold"
+            value={poseNmsOksThreshold}
+            onChange={setPoseNmsOksThreshold}
+            hint="Stage-2 Pose-OKS duplicate NMS threshold in [0, 1] for top-down inference (--pose_nms_oks_threshold, sleap-nn >= 0.4.0a2). Leave empty to disable."
+            min={0}
+            max={1}
+            step={0.05}
+            placeholder="Off"
+            disabled={isRunning}
+          />
+          <NumField
+            label="Pose-NMS box IoU"
+            value={poseNmsBoxIou}
+            onChange={setPoseNmsBoxIou}
+            hint="Box-IoU threshold in [0, 1] for unconditional duplicate suppression when Pose-NMS is enabled (--pose_nms_box_iou, sleap-nn >= 0.4.0a2). Default: 0.6."
+            min={0}
+            max={1}
+            step={0.05}
+            disabled={isRunning}
+          />
+          <Separator />
           <ToggleNumField label="Min visible nodes" valueLabel="Minimum nodes" value={filterMinVisibleNodes}
             hint="Minimum number of visible (non-missing) keypoints an instance must have to be kept."
             onChange={setFilterMinVisibleNodes} defaultValue={1} min={0} disabled={isRunning} />
@@ -1671,6 +1731,14 @@ function InferencePanelContent() {
           <Settings2 className="h-3 w-3 mr-1.5" />
           Full Configuration...
         </Button>
+        {!remoteEnabled && localV3Problem && (
+          <div
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-700 dark:text-amber-400"
+            data-testid="local-version-warning"
+          >
+            {localV3Problem}
+          </div>
+        )}
         {remoteEnabled && (() => {
           const cfg = buildInferenceConfig();
           const ignored = remoteIgnoredRunSettings(cfg, workerFeatures);
@@ -1678,7 +1746,7 @@ function InferencePanelContent() {
           return (
             <>
               {versionWarn && (
-                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-400" data-testid="remote-version-warning">
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-700 dark:text-amber-400" data-testid="remote-version-warning">
                   {versionWarn}
                 </div>
               )}
@@ -1920,6 +1988,11 @@ function InferencePanelContent() {
           setFlipTest(DEFAULTS.flipTest ?? false);
           setRescore(DEFAULTS.rescore ?? false);
           setBboxNmsIou(DEFAULTS.bboxNmsIou ?? null);
+          setBboxVisBeta(DEFAULTS.bboxVisBeta ?? 0);
+          setProbposeThreshold(DEFAULTS.probposeThreshold ?? 0);
+          setChiralityView(DEFAULTS.chiralityView ?? "auto");
+          setPoseNmsOksThreshold(DEFAULTS.poseNmsOksThreshold ?? null);
+          setPoseNmsBoxIou(DEFAULTS.poseNmsBoxIou ?? DEFAULT_POSE_NMS_BOX_IOU);
           setSlpVersion(DEFAULTS.slpVersion ?? "auto");
           setNPoints(DEFAULTS.nPoints);
           setMaxEdgeLengthRatio(DEFAULTS.maxEdgeLengthRatio);
@@ -1961,7 +2034,9 @@ function InferencePanelContent() {
         values={{
           peakThreshold, maxInstances: noMaxInstances ? null : maxInstances,
           integralRefinement, integralPatchSize,
-          precision, uploadBatches, flipTest, rescore, bboxNmsIou, slpVersion,
+          precision, uploadBatches, flipTest, rescore, bboxNmsIou,
+          bboxVisBeta, probposeThreshold, chiralityView, poseNmsOksThreshold, poseNmsBoxIou,
+          slpVersion,
           nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
           trackerMethod, similarityMethod, matchingMethod,
           trackingWindowSize, maxTracks: noMaxTracks ? null : maxTracks, connectSingleBreaks, robust,
@@ -2009,6 +2084,11 @@ function InferencePanelContent() {
           if ("flipTest" in updates) setFlipTest(updates.flipTest!);
           if ("rescore" in updates) setRescore(updates.rescore!);
           if ("bboxNmsIou" in updates) setBboxNmsIou(updates.bboxNmsIou!);
+          if ("bboxVisBeta" in updates) setBboxVisBeta(updates.bboxVisBeta!);
+          if ("probposeThreshold" in updates) setProbposeThreshold(updates.probposeThreshold!);
+          if ("chiralityView" in updates) setChiralityView(updates.chiralityView!);
+          if ("poseNmsOksThreshold" in updates) setPoseNmsOksThreshold(updates.poseNmsOksThreshold!);
+          if ("poseNmsBoxIou" in updates) setPoseNmsBoxIou(updates.poseNmsBoxIou!);
           if ("slpVersion" in updates) setSlpVersion(updates.slpVersion!);
           if ("nPoints" in updates) setNPoints(updates.nPoints!);
           if ("maxEdgeLengthRatio" in updates) setMaxEdgeLengthRatio(updates.maxEdgeLengthRatio!);

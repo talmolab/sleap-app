@@ -48,12 +48,14 @@ export type PipelineType =
 
 import {
   normalizeIntegralRefinement,
+  type ChiralityView,
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
 } from "@/platform/inferenceArgs";
 export {
   normalizeIntegralRefinement,
+  type ChiralityView,
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
@@ -108,6 +110,16 @@ export interface InferenceConfig {
   rescore?: boolean;
   /** Class-wise IoU NMS threshold for box detectors (`--bbox_nms_iou`). */
   bboxNmsIou?: number | null;
+  /** Visibility rescoring exponent for keypoint DETR detectors (`--bbox_vis_beta`, sleap-nn >= 0.4.0a2). */
+  bboxVisBeta?: number | null;
+  /** Minimum ProbPose in-crop probability to retain keypoints (`--probpose_threshold`, sleap-nn >= 0.4.0a2). */
+  probposeThreshold?: number | null;
+  /** Handedness prior for view-factored chirality models (`--chirality_view`, sleap-nn >= 0.4.0a2). */
+  chiralityView?: ChiralityView;
+  /** Stage-2 Pose-OKS duplicate NMS threshold in [0, 1] (`--pose_nms_oks_threshold`, sleap-nn >= 0.4.0a2). */
+  poseNmsOksThreshold?: number | null;
+  /** Box-IoU threshold in [0, 1] for unconditional duplicate suppression when Pose-NMS is enabled (`--pose_nms_box_iou`, sleap-nn >= 0.4.0a2). */
+  poseNmsBoxIou?: number | null;
   /** Output .slp file layout (`--slp_version`, sleap-nn >= 0.4.0a0). */
   slpVersion?: InferenceSlpVersion;
   nPoints: number;
@@ -695,6 +707,52 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       if (problem) {
         toast.info(problem);
         return;
+      }
+    }
+    // predict_options_v3 version & capability guard: only triggers when any of
+    // the 5 sleap-nn >= 0.4.0a2 options is non-default.
+    {
+      const { nonDefaultPredictOptionsV3 } = await import("@/platform/inferenceArgs");
+      if (nonDefaultPredictOptionsV3(config).length > 0) {
+        if (remoteOpts?.remote) {
+          const [{ useConnectStore }, { remotePredictOptionsV3Problem }] = await Promise.all([
+            import("@/stores/connectStore"),
+            import("@/lib/remoteVersionGuard"),
+          ]);
+          const connectState = useConnectStore.getState();
+          let wInfo = connectState.workerInfo?.[remoteOpts.workerId];
+          if (!wInfo && connectState.connectionStatus === "connected") {
+            await connectState.refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+            wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+          }
+          const v3Problem = remotePredictOptionsV3Problem(config, wInfo);
+          if (v3Problem) {
+            set({ status: "error", error: v3Problem });
+            toast.error("Worker does not support selected inference options", {
+              description: v3Problem,
+            });
+            return;
+          }
+        } else {
+          const [
+            { useEnvironmentStore },
+            { installedSleapNnVersion },
+            { localPredictOptionsV3Problem },
+          ] = await Promise.all([
+            import("@/stores/environmentStore"),
+            import("@/lib/sleapNnVersion"),
+            import("@/lib/remoteVersionGuard"),
+          ]);
+          const localVersion = installedSleapNnVersion(useEnvironmentStore.getState());
+          const v3Problem = localPredictOptionsV3Problem(config, localVersion);
+          if (v3Problem) {
+            set({ status: "error", error: v3Problem });
+            toast.error("Local sleap-nn does not support selected inference options", {
+              description: v3Problem,
+            });
+            return;
+          }
+        }
       }
     }
     // The predictions come back into the project: a View only project asks

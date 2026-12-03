@@ -19,6 +19,76 @@ import { comparePep440Versions } from "@/lib/sleapNnVersion";
 export type IntegralRefinementMethod = "auto" | "dark" | "integral" | "local" | "none";
 export type InferencePrecision = "32" | "bf16-encoder" | "bf16" | "fp16";
 export type InferenceSlpVersion = "auto" | "v2" | "v3";
+export type ChiralityView = "auto" | "positive" | "negative";
+
+/** Default Stage-2 Pose-NMS box-IoU threshold in sleap-nn (`--pose_nms_box_iou`). */
+export const DEFAULT_POSE_NMS_BOX_IOU = 0.6;
+
+/** Subset of `InferenceConfig` carrying the `predict_options_v3` fields (sleap-nn >= 0.4.0a2). */
+export type PredictOptionsV3Config = Pick<
+  InferenceConfig,
+  | "bboxVisBeta"
+  | "probposeThreshold"
+  | "chiralityView"
+  | "poseNmsOksThreshold"
+  | "poseNmsBoxIou"
+>;
+
+/** Whether `bboxVisBeta` is set to a non-default value (`> 0`). */
+export function hasNonDefaultBboxVisBeta(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Whether `probposeThreshold` is set to a non-default value (`> 0`). */
+export function hasNonDefaultProbposeThreshold(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Whether `chiralityView` is set to a non-default value (`"positive"` or `"negative"`). */
+export function hasNonDefaultChiralityView(
+  value: ChiralityView | null | undefined,
+): value is Exclude<ChiralityView, "auto"> {
+  return value === "positive" || value === "negative";
+}
+
+/** Whether `poseNmsOksThreshold` is set to a finite threshold in `[0, 1]`. */
+export function hasNonDefaultPoseNmsOksThreshold(
+  value: number | null | undefined,
+): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+/** Whether `poseNmsBoxIou` is set to a finite value in `[0, 1]` differing from default `0.6`. */
+export function hasNonDefaultPoseNmsBoxIou(value: number | null | undefined): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1 &&
+    value !== DEFAULT_POSE_NMS_BOX_IOU
+  );
+}
+
+/** Human-readable descriptions of any non-default `predict_options_v3` options set on `config`. */
+export function nonDefaultPredictOptionsV3(config: PredictOptionsV3Config): string[] {
+  const out: string[] = [];
+  if (hasNonDefaultBboxVisBeta(config.bboxVisBeta)) {
+    out.push(`BBox visibility beta (${config.bboxVisBeta})`);
+  }
+  if (hasNonDefaultProbposeThreshold(config.probposeThreshold)) {
+    out.push(`ProbPose threshold (${config.probposeThreshold})`);
+  }
+  if (hasNonDefaultChiralityView(config.chiralityView)) {
+    out.push(`Chirality view (${config.chiralityView})`);
+  }
+  if (hasNonDefaultPoseNmsOksThreshold(config.poseNmsOksThreshold)) {
+    out.push(`Pose-NMS OKS threshold (${config.poseNmsOksThreshold})`);
+  }
+  if (hasNonDefaultPoseNmsBoxIou(config.poseNmsBoxIou)) {
+    out.push(`Pose-NMS box IoU (${config.poseNmsBoxIou})`);
+  }
+  return out;
+}
 
 /** Normalize legacy boolean or string integralRefinement to a canonical method. */
 export function normalizeIntegralRefinement(
@@ -305,6 +375,23 @@ export function buildInferenceArgs(
     }
     if (config.bboxNmsIou != null) {
       args.push("--bbox_nms_iou", String(config.bboxNmsIou));
+    }
+    // sleap-nn 0.4.0a2 predict_options_v3 — emitted only when non-default so
+    // sleap-nn 0.4.0a1 and 0.3.x installs never see unknown flags at defaults.
+    if (hasNonDefaultBboxVisBeta(config.bboxVisBeta)) {
+      args.push("--bbox_vis_beta", String(config.bboxVisBeta));
+    }
+    if (hasNonDefaultProbposeThreshold(config.probposeThreshold)) {
+      args.push("--probpose_threshold", String(config.probposeThreshold));
+    }
+    if (hasNonDefaultChiralityView(config.chiralityView)) {
+      args.push("--chirality_view", config.chiralityView);
+    }
+    if (hasNonDefaultPoseNmsOksThreshold(config.poseNmsOksThreshold)) {
+      args.push("--pose_nms_oks_threshold", String(config.poseNmsOksThreshold));
+    }
+    if (hasNonDefaultPoseNmsBoxIou(config.poseNmsBoxIou)) {
+      args.push("--pose_nms_box_iou", String(config.poseNmsBoxIou));
     }
   }
   if (config.slpVersion && config.slpVersion !== "auto") {

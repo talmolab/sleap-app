@@ -44,6 +44,16 @@ function sameKind(def: unknown, value: unknown): boolean {
 const REFINEMENT_VALUES = new Set(["auto", "dark", "integral", "local", "none"]);
 const PRECISION_VALUES = new Set(["32", "bf16-encoder", "bf16", "fp16"]);
 const SLP_VERSION_VALUES = new Set(["auto", "v2", "v3"]);
+const CHIRALITY_VIEW_VALUES = new Set(["auto", "positive", "negative"]);
+
+function isFiniteInRange(value: unknown, min: number, max?: number): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= min &&
+    (max === undefined || value <= max)
+  );
+}
 
 /**
  * The usable part of stored settings: known keys with the right kind of value.
@@ -65,6 +75,16 @@ export function sanitizeSavedInferenceSettings(raw: unknown): SavedInferenceSett
       if (typeof v === "string" && PRECISION_VALUES.has(v)) out.precision = v;
     } else if (k === "slpVersion") {
       if (typeof v === "string" && SLP_VERSION_VALUES.has(v)) out.slpVersion = v;
+    } else if (k === "chiralityView") {
+      if (typeof v === "string" && CHIRALITY_VIEW_VALUES.has(v)) out.chiralityView = v;
+    } else if (k === "bboxVisBeta") {
+      if (v === null || isFiniteInRange(v, 0)) out.bboxVisBeta = v;
+    } else if (k === "probposeThreshold") {
+      if (v === null || isFiniteInRange(v, 0, 1)) out.probposeThreshold = v;
+    } else if (k === "poseNmsOksThreshold") {
+      if (v === null || isFiniteInRange(v, 0, 1)) out.poseNmsOksThreshold = v;
+    } else if (k === "poseNmsBoxIou") {
+      if (v === null || isFiniteInRange(v, 0, 1)) out.poseNmsBoxIou = v;
     } else if (k in SETTING_DEFAULTS && sameKind(SETTING_DEFAULTS[k], v)) {
       out[k] = v;
     }

@@ -6,7 +6,14 @@
  */
 import type { TrackJobSpec } from "@/lib/sleapConnect";
 import type { InferenceConfig } from "@/stores/inferenceStore";
-import { normalizeIntegralRefinement } from "@/platform/inferenceArgs";
+import {
+  hasNonDefaultBboxVisBeta,
+  hasNonDefaultChiralityView,
+  hasNonDefaultPoseNmsBoxIou,
+  hasNonDefaultPoseNmsOksThreshold,
+  hasNonDefaultProbposeThreshold,
+  normalizeIntegralRefinement,
+} from "@/platform/inferenceArgs";
 
 export interface RemoteTrackSpecContext {
   /** Worker-side labels/data path. */
@@ -77,6 +84,21 @@ function trackOptionFields(config: InferenceConfig) {
     flip_test: config.flipTest || undefined,
     rescore: config.rescore || undefined,
     bbox_nms_iou: config.bboxNmsIou ?? undefined,
+    ...(hasNonDefaultBboxVisBeta(config.bboxVisBeta)
+      ? { bbox_vis_beta: config.bboxVisBeta }
+      : {}),
+    ...(hasNonDefaultProbposeThreshold(config.probposeThreshold)
+      ? { probpose_threshold: config.probposeThreshold }
+      : {}),
+    ...(hasNonDefaultChiralityView(config.chiralityView)
+      ? { chirality_view: config.chiralityView }
+      : {}),
+    ...(hasNonDefaultPoseNmsOksThreshold(config.poseNmsOksThreshold)
+      ? { pose_nms_oks_threshold: config.poseNmsOksThreshold }
+      : {}),
+    ...(hasNonDefaultPoseNmsBoxIou(config.poseNmsBoxIou)
+      ? { pose_nms_box_iou: config.poseNmsBoxIou }
+      : {}),
     slp_version: config.slpVersion && config.slpVersion !== "auto" ? config.slpVersion : undefined,
     centroid_only: config.pipeline === "centroid" ? true : undefined,
     centroid_output:

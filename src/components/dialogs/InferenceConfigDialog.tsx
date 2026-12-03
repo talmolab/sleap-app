@@ -20,6 +20,7 @@ import { HintBubble } from "@/components/HintBubble";
 import { confirmDialog } from "@/stores/confirmStore";
 import {
   normalizeIntegralRefinement,
+  type ChiralityView,
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
@@ -35,6 +36,11 @@ export interface InferenceConfigValues {
   flipTest: boolean;
   rescore: boolean;
   bboxNmsIou: number | null;
+  bboxVisBeta: number;
+  probposeThreshold: number;
+  chiralityView: ChiralityView;
+  poseNmsOksThreshold: number | null;
+  poseNmsBoxIou: number;
   slpVersion: InferenceSlpVersion;
   nPoints: number;
   maxEdgeLengthRatio: number;
@@ -141,6 +147,9 @@ const SEARCHABLE_FIELDS = [
   { label: "Flip Test", section: "advanced", fieldId: "field-fliptest" },
   { label: "Rescore Instances", section: "advanced", fieldId: "field-rescore" },
   { label: "BBox NMS IoU", section: "advanced", fieldId: "field-bboxnmsi" },
+  { label: "BBox Visibility Beta", section: "advanced", fieldId: "field-bboxvisbeta" },
+  { label: "ProbPose Threshold", section: "advanced", fieldId: "field-probposethreshold" },
+  { label: "Chirality View", section: "advanced", fieldId: "field-chiralityview" },
   { label: "Output SLP Format", section: "advanced", fieldId: "field-slpversion" },
   { label: "Sample Points", section: "advanced", fieldId: "field-npoints" },
   { label: "Max Edge Ratio", section: "advanced", fieldId: "field-maxedgeratio" },
@@ -149,6 +158,8 @@ const SEARCHABLE_FIELDS = [
   { label: "Filter Overlapping", section: "postprocess", fieldId: "field-filteroverlapping" },
   { label: "Filter Method", section: "postprocess", fieldId: "field-filtermethod" },
   { label: "Filter Threshold", section: "postprocess", fieldId: "field-filterthreshold" },
+  { label: "Pose-NMS OKS Threshold", section: "postprocess", fieldId: "field-posenmsoksthreshold" },
+  { label: "Pose-NMS Box IoU", section: "postprocess", fieldId: "field-posenmsboxiou" },
   { label: "Min Visible Nodes", section: "postprocess", fieldId: "field-filterminvisiblenodes" },
   { label: "Min Visible Node Fraction", section: "postprocess", fieldId: "field-filterminvisiblenodefraction" },
   { label: "Min Mean Node Score", section: "postprocess", fieldId: "field-filterminmeannodescore" },
@@ -868,6 +879,52 @@ export function InferenceConfigDialog({
                 />
               </Field>
               <Field
+                label="BBox Visibility Beta"
+                id="field-bboxvisbeta"
+                hint="Visibility rescoring exponent for keypoint DETR detectors (--bbox_vis_beta, sleap-nn >= 0.4.0a2). Rescales detection scores by mean(kpt_vis) ** beta before thresholding and NMS. Leave at 0 to disable."
+              >
+                <NumberInput
+                  value={v.bboxVisBeta}
+                  onCommit={(n) => onUpdate({ bboxVisBeta: n })}
+                  min={0}
+                  step={0.1}
+                  className="h-9 text-sm"
+                />
+              </Field>
+              <Field
+                label="ProbPose Threshold"
+                id="field-probposethreshold"
+                hint="Minimum ProbPose in-crop probability to retain predicted keypoints (--probpose_threshold, sleap-nn >= 0.4.0a2). Leave at 0 to disable."
+              >
+                <NumberInput
+                  value={v.probposeThreshold}
+                  onCommit={(n) => onUpdate({ probposeThreshold: n })}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  className="h-9 text-sm"
+                />
+              </Field>
+              <Field
+                label="Chirality View"
+                id="field-chiralityview"
+                hint="Handedness prior for view-factored chirality pose models (--chirality_view, sleap-nn >= 0.4.0a2). Auto uses the model's predicted chirality; Positive or Negative fixes the view prior."
+              >
+                <Select
+                  value={v.chiralityView}
+                  onValueChange={(val) => onUpdate({ chiralityView: val as ChiralityView })}
+                >
+                  <SelectTrigger className="h-9 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (predicted)</SelectItem>
+                    <SelectItem value="positive">Positive</SelectItem>
+                    <SelectItem value="negative">Negative</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field
                 label="Output SLP Format"
                 id="field-slpversion"
                 hint="Output .slp file layout written by sleap-nn (--slp_version). Auto uses 2.x when content fits and 3.0 when needed."
@@ -973,6 +1030,39 @@ export function InferenceConfigDialog({
                   </Field>
                 </>
               )}
+
+              <Separator className="my-4" />
+
+              <Field
+                label="Pose-NMS OKS Threshold"
+                id="field-posenmsoksthreshold"
+                hint="Stage-2 Pose-OKS duplicate NMS threshold in [0, 1] for top-down inference (--pose_nms_oks_threshold, sleap-nn >= 0.4.0a2). Leave empty to disable."
+              >
+                <NumberInput
+                  nullable
+                  value={v.poseNmsOksThreshold}
+                  onCommit={(n) => onUpdate({ poseNmsOksThreshold: n })}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  placeholder="Off"
+                  className="h-9 text-sm"
+                />
+              </Field>
+              <Field
+                label="Pose-NMS Box IoU"
+                id="field-posenmsboxiou"
+                hint="Box-IoU threshold in [0, 1] for unconditional duplicate suppression when Pose-NMS is enabled (--pose_nms_box_iou, sleap-nn >= 0.4.0a2). Default: 0.6."
+              >
+                <NumberInput
+                  value={v.poseNmsBoxIou}
+                  onCommit={(n) => onUpdate({ poseNmsBoxIou: n })}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  className="h-9 text-sm"
+                />
+              </Field>
 
               <Separator className="my-4" />
 

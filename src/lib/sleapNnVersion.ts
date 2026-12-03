@@ -19,6 +19,13 @@ export const DEFAULT_SLEAP_NN_CHANNEL: SleapNnChannel = "prerelease";
 /** The first sleap-nn 0.4 release the app targets (pre-release inclusive). */
 export const SLEAP_NN_VERSION_FLOOR = "0.4.0a0";
 
+/**
+ * First sleap-nn version supporting the `predict_options_v3` inference flags
+ * (`--bbox_vis_beta`, `--probpose_threshold`, `--chirality_view`,
+ * `--pose_nms_oks_threshold`, `--pose_nms_box_iou`).
+ */
+export const MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION = "0.4.0a2";
+
 /** The first sleap-nn version the app does not install. */
 export const SLEAP_NN_VERSION_CAP = "0.5";
 
@@ -228,6 +235,16 @@ export function isSleapNnVersionBelowCap(version: string): boolean {
  */
 export function isSleapNnVersionBelowFloor(version: string | null | undefined): boolean {
   const cmp = comparePep440Versions(version, SLEAP_NN_VERSION_FLOOR);
+  return cmp !== null && cmp < 0;
+}
+
+/**
+ * Whether `version` is parseable and strictly below `0.4.0a2` (the first
+ * sleap-nn release supporting `predict_options_v3` inference flags).
+ * Returns `false` when `version` is unknown/unparseable.
+ */
+export function isSleapNnBelowPredictOptionsV3(version: string | null | undefined): boolean {
+  const cmp = comparePep440Versions(version, MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION);
   return cmp !== null && cmp < 0;
 }
 
