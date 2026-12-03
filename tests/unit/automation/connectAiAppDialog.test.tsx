@@ -28,7 +28,7 @@ vi.mock("@/lib/notify", () => ({
 let confirmAnswer = true;
 vi.mock("@/stores/confirmStore", () => ({ confirmDialog: async () => confirmAnswer }));
 
-const { ConnectAiAppDialog, editConfigFile } = await import("@/components/dialogs/ConnectAiAppDialog");
+const { ConnectAiAppDialog, editConfigFile, AI_APPS } = await import("@/components/dialogs/ConnectAiAppDialog");
 const { useAiConnectorStore } = await import("@/stores/aiConnectorStore");
 
 const merge = (before: string) => ({ after: `${before}+sleap`, replaced: false, unchanged: false });
@@ -59,8 +59,9 @@ describe("Connect an AI app", () => {
     });
     render(<ConnectAiAppDialog />);
     expect(screen.getByTestId("ai-app-picker")).toBeTruthy();
-    expect(screen.getAllByText("Install extension")).toHaveLength(1);
-    expect(screen.queryByText("Open in Cursor")).toBeNull();
+    // The first app in the list (Claude Desktop, or Cursor on Linux, which has no Claude Desktop).
+    expect(screen.getByTestId(`ai-app-${AI_APPS[0].id}`)).toBeTruthy();
+    expect(screen.queryByText("Open in VS Code")).toBeNull();
     expect(screen.queryByText("Add to Codex config…")).toBeNull();
   });
 });
