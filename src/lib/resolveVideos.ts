@@ -27,6 +27,7 @@ import { tailGraftCandidates } from "./pathCandidates";
 import { applyPrefixSwap } from "./videoPrefixSwaps";
 import { fileSize, readRange } from "./nativeRange";
 import { useAppStore } from "@/stores/appStore";
+import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   ensureDecodablePath,
   getTranscodeCacheInfo,
@@ -379,6 +380,32 @@ async function autoLocateImageSequence(
 export function isFetchableUrl(filename: string | string[]): boolean {
   const f = Array.isArray(filename) ? filename[0] ?? "" : filename;
   return /^(https?:|blob:|data:)/i.test(f);
+}
+
+/**
+ * Point a single-file video at a new path, in memory AND in what gets saved.
+ * sleap-io.js writes `backendMetadata.filename` (set in every SLEAP-written
+ * file) in place of `video.filename` when one exists, so changing only
+ * `video.filename` would keep the old path in the saved `.slp`, and sleap-nn
+ * (which reads the saved file) would look for the video there.
+ */
+export function setVideoPath(video: Video, path: string): void {
+  video.filename = path;
+  const meta = video.backendMetadata as Record<string, unknown> | undefined;
+  if (meta && typeof meta.filename === "string") meta.filename = path;
+}
+
+/**
+ * A video the user relinked by hand: the project now differs from the file, so
+ * it needs saving, and crash recovery must rewrite its base (a path is not a
+ * per-frame edit).
+ */
+export function markVideoRelinked(): void {
+  const state = useAppStore.getState();
+  // Relinking a missing video to view a View-only file must not dirty it.
+  if (state.labels?.sourceFormat?.access === "view") return;
+  state.markChanged();
+  dirtyFrameTracker.markStructural();
 }
 
 /** Check if a video is missing its backend (unresolved external file). */
@@ -763,7 +790,7 @@ export async function resolveExternalVideos(
               // read + decode to first view (ensureVideoBackend). No I/O here.
               if (origFilename !== candidatePath) meta.sourceFilename = origFilename;
               meta.lazyPath = candidatePath;
-              video.filename = candidatePath;
+              setVideoPath(video, candidatePath);
               resolvedCount++;
               break;
             }
@@ -775,7 +802,7 @@ export async function resolveExternalVideos(
               if (origFilename !== candidatePath) {
                 meta.sourceFilename = origFilename;
               }
-              video.filename = candidatePath;
+              setVideoPath(video, candidatePath);
               resolvedCount++;
               break;
             }
@@ -915,7 +942,7 @@ async function propagatePrefixSwap(
           (video.backendMetadata as Record<string, unknown>).sourceFilename =
             orig;
         }
-        video.filename = candidate;
+        setVideoPath(video, candidate);
         count++;
       }
     } catch (err) {
@@ -1009,7 +1036,8 @@ export async function resolveVideoFile(
       });
       if (!ok) return false; // assignVideoBackendFromPath already surfaced the reason
       // Update the video's filename to the resolved absolute path
-      video.filename = result;
+      setVideoPath(video, result);
+      markVideoRelinked();
       toast.success(`Loaded video: ${name}`);
 
       // Propagate the same move to the other missing videos (#188).
@@ -1126,6 +1154,7 @@ export async function resolveAllVideoFiles(
   }
 
   let matchCount = 0;
+  let relinked = false;
 
   for (const video of unresolvedVideos) {
     const expectedName = getBasename(video.filename).toLowerCase();
@@ -1137,7 +1166,8 @@ export async function resolveAllVideoFiles(
       if (match.path) {
         // Tauri: lazy byte-range open by path (no whole-file read).
         await assignVideoBackendFromPath(video, match.path);
-        video.filename = match.path;
+        setVideoPath(video, match.path);
+        relinked = true;
       } else {
         await assignVideoBackend(video, await match.getFile());
       }
@@ -1154,13 +1184,15 @@ export async function resolveAllVideoFiles(
     const only = picked[0];
     if (only.path) {
       await assignVideoBackendFromPath(unresolvedVideos[0], only.path);
-      unresolvedVideos[0].filename = only.path;
+      setVideoPath(unresolvedVideos[0], only.path);
+      relinked = true;
     } else {
       await assignVideoBackend(unresolvedVideos[0], await only.getFile());
     }
     matchCount = 1;
   }
 
+  if (relinked) markVideoRelinked();
   if (matchCount > 0) {
     toast.success(`Loaded ${matchCount} video${matchCount > 1 ? "s" : ""}`);
   }

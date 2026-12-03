@@ -424,7 +424,10 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         commandContext.execute(AddInstance);
       },
+      // ⌘/Ctrl+Backspace deletes a word (or to the line start) in a text
+      // field, so these two leave the key to whatever field has focus.
       "delete instance": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(DeleteSelectedInstance);
       },
@@ -455,6 +458,7 @@ export function useKeyboardShortcuts() {
         commandContext.execute(AddTrack);
       },
       "delete track": async (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         if (await confirmDeleteInstanceAndTrack(commandContext.state)) {
           commandContext.execute(DeleteInstanceAndTrack);

@@ -8,10 +8,9 @@
  * file-pick, the non-mutating `Labels.match` preview, and the skeleton-mismatch
  * block; this command is the thin, undoable apply step.
  *
- * Matchers are LOCKED to `{ video: "basename", track: "name" }` — mirroring
- * MergePredictions: a donor file references the same videos under a possibly
- * different path (basename matches; also matches a pkg.slp's embedded video via
- * its retained source filename) and its tracks are matched by name so shared
+ * Matchers come from {@link mergeIntoProjectMatchers}: videos by path, falling
+ * back to an unambiguous filename (a donor may reference the same videos under
+ * another path, or embed them in a pkg.slp); tracks by name, so shared
  * identities collapse instead of duplicating under io's IDENTITY default. The
  * frame conflict strategy comes from the dialog's radio.
  */
@@ -26,12 +25,7 @@ import {
   mergeResultSummary,
   type MergeStrategyChoice,
 } from "@/lib/mergeProject";
-
-/** Video/track matchers used for BOTH the preview `match` and the `merge`. */
-export const MERGE_INTO_PROJECT_MATCHERS = {
-  video: "basename",
-  track: "name",
-} as const;
+import { mergeIntoProjectMatchers } from "@/lib/mergeVideoMatch";
 
 export const MergeIntoProjectCommand: Command = {
   name: "MergeIntoProject",
@@ -48,7 +42,7 @@ export const MergeIntoProjectCommand: Command = {
 
     const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject");
     const result = await labels.merge(other, {
-      ...MERGE_INTO_PROJECT_MATCHERS,
+      ...mergeIntoProjectMatchers(),
       frame: mergeStrategyToFrameStrategy(choice),
     });
     ctx.pushUndoSnapshot(snapshot);

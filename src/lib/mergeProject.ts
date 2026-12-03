@@ -26,6 +26,7 @@ import {
 import type { Video } from "@/types";
 import { remapInstancePoints, type UnmappedNodeFill } from "@/lib/skeletonIO";
 import { buildClusters, type Conflict } from "@/lib/mergeConflicts";
+import { mergeIntoProjectMatchers } from "@/lib/mergeVideoMatch";
 
 /** The four conflict-resolution choices the dialog exposes. */
 export type MergeStrategyChoice = "smart" | "keep_both" | "new_wins" | "base_wins";
@@ -319,7 +320,7 @@ export async function enumerateUnifiedConflicts(
   const unified = buildUnifiedSkeleton(baseSkel, donorSkel);
   const threshold = opts.threshold ?? 5;
 
-  const matchResult = await base.match(donor, { video: "basename", track: "name" });
+  const matchResult = await base.match(donor, mergeIntoProjectMatchers());
   const videoMap = matchResult.videoMap as Map<Video, Video>;
   const matcher = new InstanceMatcher(InstanceMatchMethod.SPATIAL, { threshold });
   const emptyLinks = new Map<string, string>();

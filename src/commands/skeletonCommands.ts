@@ -512,6 +512,9 @@ export const DeleteSkeletonCommand: Command = {
 
     skeleton.nodes = [];
     skeleton.edges = [];
+    // Symmetries too: left behind, they'd point at nodes that no longer exist,
+    // and the saved file would fail to open.
+    skeleton.symmetries = [];
     skeleton.rebuildCache([]);
 
     // Clear every instance's points. Reassign, don't splice in place:

@@ -181,6 +181,47 @@ describe("skeleton merge reconciliation helpers", () => {
     expect(base.skeletons[0].nodeNames).toEqual(["head", "tail"]);
     expect(donor.skeletons[0].nodeNames).toEqual(["head", "tail", "ear"]);
   });
+
+  it("enumerateUnifiedConflicts pairs same-named videos by path via mergeIntoProjectMatchers", async () => {
+    const baseSk = new Skeleton({ nodes: ["head", "tail"], name: "s" });
+    const donorSk = new Skeleton({ nodes: ["head", "tail", "ear"], name: "s2" });
+    const v1 = makeVideo("/data/session1");
+    const v2 = makeVideo("/data/session2");
+    const donorV = makeVideo("/data/session2");
+
+    const baseInst = new Instance({
+      skeleton: baseSk,
+      points: [
+        { xy: [10, 20], visible: true, complete: true },
+        { xy: [30, 40], visible: true, complete: true },
+      ],
+    });
+    const donorInst = new Instance({
+      skeleton: donorSk,
+      points: [
+        { xy: [11, 20], visible: true, complete: true },
+        { xy: [30, 41], visible: true, complete: true },
+        { xy: [NaN, NaN], visible: false, complete: false },
+      ],
+    });
+
+    const base = new Labels({
+      videos: [v1, v2],
+      skeletons: [baseSk],
+      labeledFrames: [new LabeledFrame({ video: v2, frameIdx: 5, instances: [baseInst] })],
+    });
+    const donor = new Labels({
+      videos: [donorV],
+      skeletons: [donorSk],
+      labeledFrames: [new LabeledFrame({ video: donorV, frameIdx: 5, instances: [donorInst] })],
+    });
+
+    const conflicts = await enumerateUnifiedConflicts(base, donor, "unlabeled");
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].video).toBe(v2);
+    expect(conflicts[0].baseInstances).toEqual([baseInst]);
+    expect(conflicts[0].donorInstances).toEqual([donorInst]);
+  });
 });
 
 describe("MergeConflictsCommand with differing skeletons", () => {
