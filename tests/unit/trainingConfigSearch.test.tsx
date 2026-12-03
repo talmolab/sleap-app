@@ -255,3 +255,36 @@ describe("TrainingConfigDialog search navigation", () => {
     expect(tabs[1].getAttribute("aria-selected")).toBe("false"); // centroid
   });
 });
+
+describe("per-head sub-head controls", () => {
+  const cases: [ModelType, number, string[]][] = [
+    ["bottom_up", 1, ["field-pafssigma", "field-pafsoutputstride"]],
+    ["bottom_up_id", 1, ["field-classmapssigma", "field-classmapsoutputstride"]],
+    ["top_down_id", 2, ["field-classvectorsfclayers", "field-classvectorsfcunits", "field-classvectorsglobalpool"]],
+  ];
+  for (const [modelType, tab, ids] of cases) {
+    it(`${modelType}: shows its sub-head fields, labeled as indexed`, async () => {
+      renderDialog(modelType);
+      switchToTab(tab);
+      await waitFor(() => expect(document.getElementById("head-data")).toBeTruthy());
+      for (const id of ids) {
+        const field = mod.SEARCHABLE_FIELDS.find((f) => f.id === id)!;
+        expect(document.getElementById(id)?.textContent?.toLowerCase()).toContain(field.label.toLowerCase());
+      }
+      // Sub-head fields of other model types stay hidden.
+      const others = cases.filter(([m]) => m !== modelType).flatMap(([, , i]) => i);
+      for (const id of others) expect(document.getElementById(id)).toBeNull();
+    });
+  }
+});
+
+describe("parseDeviceIndices", () => {
+  it("parses comma/space separated indices, empty as null, junk as invalid", async () => {
+    const { parseDeviceIndices } = await load();
+    expect(parseDeviceIndices("")).toBeNull();
+    expect(parseDeviceIndices(" 1 ")).toEqual([1]);
+    expect(parseDeviceIndices("0, 2,2 3")).toEqual([0, 2, 3]);
+    expect(parseDeviceIndices("gpu1")).toBeUndefined();
+    expect(parseDeviceIndices("-1")).toBeUndefined();
+  });
+});

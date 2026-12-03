@@ -36,6 +36,7 @@ import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
+import { isTrainingConfigFilename, TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
 import { computeInstanceSizeStats, hasUserLabeledInstances, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, estimateHeadGpuMemory, estimateHeadCacheMemory, formatBytes, formatParamCount, type GpuMemoryLevel } from "@/lib/modelStats";
 import type { DiscoveredModel } from "@/lib/modelDiscovery";
 import { Button } from "@/components/ui/button";
@@ -366,7 +367,7 @@ function ConfigSlot({
   const selectValue = !configFile ? "" : matchingRun ? matchingRun.path : configFile.filename;
 
   const handleFile = (file: File) => {
-    if (!file.name.endsWith(".yaml") && !file.name.endsWith(".yml")) return;
+    if (!isTrainingConfigFilename(file.name)) return;
     const reader = new FileReader();
     reader.onload = () => {
       const text = reader.result as string;
@@ -476,7 +477,7 @@ function ConfigSlot({
         </div>
       ) : (
         <div className="text-[10px] text-muted-foreground mt-1 text-center">
-          or drop a YAML config here
+          or drop a YAML (or legacy SLEAP JSON) config here
         </div>
       )}
     </div>
@@ -1283,7 +1284,7 @@ function TrainingPanelContent() {
   const handleConfigBrowse = (slot: string) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".yaml,.yml";
+    input.accept = TRAINING_CONFIG_ACCEPT;
     input.onchange = () => {
       const file = input.files?.[0];
       if (file) {
