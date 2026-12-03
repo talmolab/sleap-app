@@ -30,6 +30,7 @@ import {
 } from "@/lib/remoteDownloadProgress";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { sanitizeWandbUrl, type JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
+import type { WorkerInfo } from "@/lib/protocolV1/client";
 import {
   evaluateRelayTransferGuard,
   type RelayTransferDecision,
@@ -226,13 +227,6 @@ export type CropBboxAspect = "square" | "letterbox" | "stretch";
  * a top-down-box pipeline sets it on both configs.
  */
 export const SHARED_BBOX_HYPERPARAMS = ["bboxSource", "bboxPadding"] as const;
-
-/**
- * Box models train locally only: a worker's sleap-nn version (box models need
- * 0.3.5+) and its handling of the new model types haven't been checked.
- */
-export const BBOX_REMOTE_UNSUPPORTED =
-  "Box detector models train on this computer only for now: remote workers aren't supported yet.";
 
 export type Backbone = "unet" | "convnext" | "swint" | "pretrained" | "dinov2_windowed";
 
@@ -594,6 +588,8 @@ export interface RemoteTrainingOptions {
   labelsSource: "window" | "worker-file";
   /** labelsSource: "worker-file" — the path on the worker. */
   workerLabelsPath?: string;
+  /** labelsSource: "worker-file" — true when the worker file is known to be SLP 3.0. */
+  isSlp3Labels?: boolean;
   /**
    * labelsSource: "window" — precomputed visibility (e.g. already known from
    * PR3b's data-summary UI). Computed on demand via `checkVideoVisibility`
@@ -2471,17 +2467,34 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     if (remoteOpts?.remote) {
       const { useConnectStore } = await import("@/stores/connectStore");
       const { remoteTrainingVersionProblem } = await import("@/lib/remoteVersionGuard");
-      let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
-      if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
+      let wInfo: WorkerInfo | undefined = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      if (isBboxModelType(config.modelType)) {
+        // Box models need a fresh `worker.info` (not the Connect window's
+        // cached one) so version, features, and backbones checks run against
+        // live worker state before anything is uploaded.
+        try {
+          const freshInfo = await (await useConnectStore.getState().clientFor(remoteOpts.workerId)).workerInfo();
+          useConnectStore.setState((st) => ({ workerInfo: { ...st.workerInfo, [remoteOpts.workerId]: freshInfo } }));
+          wInfo = freshInfo;
+        } catch (err) {
+          set({
+            status: "error",
+            error: `Couldn't ask the worker which sleap-nn it has: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          return;
+        }
+      } else if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
         await useConnectStore.getState().refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
         wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
       }
+      const wantsInference = !!remoteOpts.inferenceTarget && remoteOpts.inferenceTarget !== "nothing";
       const versionProblem = remoteTrainingVersionProblem({
         modelType: config.modelType,
         configs: config.configs,
         workerInfo: wInfo,
+        postInference: wantsInference,
         labelsSource: remoteOpts.labelsSource,
-        bboxUnsupportedMessage: BBOX_REMOTE_UNSUPPORTED,
+        isSlp3Labels: remoteOpts.isSlp3Labels,
       });
       if (versionProblem) {
         set({ status: "error", error: versionProblem });

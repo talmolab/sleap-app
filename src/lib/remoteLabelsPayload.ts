@@ -76,6 +76,38 @@ function retargetFilename(original: string | string[], workerFirst: string): str
   return original.map((p, i) => (i === 0 ? workerFirst : (translatePath(p, [rule]) ?? p)));
 }
 
+/** Per-frame annotation lists that can point at one of the frame's instances. */
+const LINKABLE_ANNOTATIONS = ["bboxes", "centroids", "masks", "rois"] as const;
+
+/**
+ * Puts back the annotation -> instance links `Labels.copy()` drops (`sleap-io.js`
+ * 0.5.17 / 0.6.0-alpha.2 nulls `instance` on every copied box, centroid, mask
+ * and ROI). A box linked to its pose is how sleap-nn pairs them, so without
+ * this a remote run would train on unlinked boxes. The copy keeps frame,
+ * instance and annotation order, so links are restored by position; anything
+ * that doesn't line up is left as the copy made it.
+ */
+export function relinkAnnotationInstances(original: Labels, copy: Labels): void {
+  const frames = original.labeledFrames ?? [];
+  const copied = copy.labeledFrames ?? [];
+  if (frames.length !== copied.length) return;
+  for (let f = 0; f < frames.length; f++) {
+    const lf = frames[f];
+    const nlf = copied[f];
+    if (lf.instances.length !== nlf.instances.length) continue;
+    for (const key of LINKABLE_ANNOTATIONS) {
+      const items = (lf[key] ?? []) as Array<{ instance?: unknown }>;
+      const newItems = (nlf[key] ?? []) as Array<{ instance?: unknown }>;
+      if (items.length !== newItems.length) continue;
+      items.forEach((item, i) => {
+        if (item.instance == null || newItems[i].instance != null) return;
+        const at = lf.instances.indexOf(item.instance as (typeof lf.instances)[number]);
+        if (at >= 0) newItems[i].instance = nlf.instances[at];
+      });
+    }
+  }
+}
+
 export async function buildRemoteLabelsPayload(
   labels: Labels,
   visibility: VideoVisibility[],
@@ -94,6 +126,7 @@ export async function buildRemoteLabelsPayload(
 ): Promise<LabelsPayload> {
   assertRangeBackendsValid(labels);
   const copy = labels.copy();
+  relinkAnnotationInstances(labels, copy);
   if (opts.allowViewOnlyCopy && copy.sourceFormat?.access === "view") {
     setSourceAccess(copy, opts.slpVersion === "v3" ? "keep" : "edit");
   }

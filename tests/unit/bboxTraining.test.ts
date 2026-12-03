@@ -22,7 +22,6 @@ import {
   buildPostTrainingInferenceConfig,
   planPostTrainingExports,
   isBboxModelType,
-  BBOX_REMOTE_UNSUPPORTED,
   type ConfigFile,
 } from "@/stores/trainingStore";
 import {
@@ -231,15 +230,6 @@ describe("box model types: store", () => {
     useTrainingStore.getState().updateConfigHyperparams("centroid", { bboxPadding: 6 });
     const ci = useTrainingStore.getState().config.configs.find((c) => c.slot === "centered_instance")!;
     expect(ci.hyperparams.bboxPadding).toBe(0);
-  });
-
-  it("refuses remote training for box models", async () => {
-    const store = useTrainingStore.getState();
-    store.setConfig("modelType", "bbox");
-    store.addConfigFile(loadPreset("baseline.bbox_centernet.yaml", "bbox"));
-    await useTrainingStore.getState().startTraining({ remote: true, workerId: "w", labelsSource: "worker-file", workerLabelsPath: "/x.slp" });
-    expect(useTrainingStore.getState().status).toBe("error");
-    expect(useTrainingStore.getState().error).toBe(BBOX_REMOTE_UNSUPPORTED);
   });
 
   it("maps the box model types to their inference pipelines", () => {

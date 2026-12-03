@@ -25,6 +25,7 @@ import {
   type PipelineType,
 } from "@/stores/inferenceStore";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
 import { remoteInferenceVersionWarning } from "@/lib/remoteVersionGuard";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
@@ -963,7 +964,10 @@ function InferencePanelContent() {
           sleapNnVersion: remoteEnabled ? activeWorkerInfo?.sleapNnVersion : sleapNnVersion,
           workerFeatures: remoteEnabled ? workerFeatures : undefined,
         })
-      : null;
+      : !multiSkeleton && !trackOnly && remoteEnabled && activeWorkerInfo &&
+          (pipeline === "bbox" || pipeline === "top-down-bbox")
+        ? (bboxRemoteProblem(activeWorkerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerFeatures))
+        : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
   // on frames mixing skeletons: refuse targets that read such frames. Random
   // samples are checked on submit (their frames are drawn then).
