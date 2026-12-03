@@ -24,6 +24,7 @@ import {
   type DlcFileSystem,
 } from "@talmolab/sleap-io.js";
 import { loadSlp, readSlpStreaming } from "@/lib/slpRead";
+import { recordOnDiskBaseline } from "@/lib/inPlaceSaveGuard";
 import { useAppStore } from "../stores/appStore";
 import { useEnvironmentStore } from "../stores/environmentStore";
 import {
@@ -38,6 +39,7 @@ import { isRecordableRecentPath } from "./recentProjects";
 import { toast } from "@/lib/notify";
 import { confirmDiscardUnsavedWork } from "./unsavedGuard";
 import { resolveExternalVideos } from "./resolveVideos";
+import { expectEditListCheck, runEditListCheck } from "./editListCheck";
 import { installTauriFsResolver } from "./fsResolver";
 import { fileSize, readRange } from "./nativeRange";
 import { sleapCmd } from "./sleapPlugin";
@@ -212,8 +214,11 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
     // stale after a dialog / elapsed time / on a network volume. Name-match
     // guards against a stale handle from a prior pick (a later drag-drop sets none).
     const handle = picked && picked.name === file.name ? picked : null;
+    expectEditListCheck(labels); // #274: ask before stamping the frame-index marker
     store.setLabels(labels, file.name, undefined, file, handle);
     await openFirstLabeledFrame(labels);
+    // Labels made before frames were numbered like ffmpeg? Ask (never silent).
+    void runEditListCheck(labels);
     toast.success(`Loaded ${file.name}`, {
       description: `${labels.videos.length} video(s), ${labels.labeledFrames.length} labeled frames`,
     });
@@ -427,6 +432,7 @@ export async function loadProjectFromUrl(
     store.setLoading(true, "Locating videos...");
     await resolveExternalVideos(labels);
     // No projectPath/handle → plain Save is disabled; user must Save As.
+    expectEditListCheck(labels); // #274: ask before stamping the frame-index marker
     store.setLabels(labels, displayName);
     const shareStore = useSleapShareStore.getState();
     shareStore.setActiveRemoteUrl(url);
@@ -463,6 +469,9 @@ export async function loadProjectFromUrl(
     } else if (typeof location !== "undefined" && location.hash) {
       applyHashState();
     }
+
+    // Labels made before frames were numbered like ffmpeg? Ask (never silent).
+    void runEditListCheck(labels);
 
     toast.success(`Loaded ${displayName}`, {
       description: `${labels.videos.length} video(s), ${labels.labeledFrames.length} labeled frames`,
@@ -591,6 +600,11 @@ export async function loadProjectFromPath(
       labels = await loadEager();
     }
 
+    // Record what the file holds outside the label tables now, before anything
+    // can edit it, so the fast in-place save knows when it may skip rewriting
+    // annotations (see inPlaceSaveGuard.ts). Embedded projects only.
+    recordOnDiskBaseline(labels, path);
+
     store.setLoading(true, "Locating videos...");
     // Try auto-resolving video paths if we have filesystem access
     if (exists) {
@@ -604,11 +618,14 @@ export async function loadProjectFromPath(
       await resolveExternalVideos(labels);
     }
 
+    expectEditListCheck(labels); // #274: ask before stamping the frame-index marker
     store.setLabels(labels, filename, path);
     await openFirstLabeledFrame(labels);
     if (isTauri && isRecordableRecentPath(path)) {
       useAppStore.getState().addRecentProject(path);
     }
+    // Labels made before frames were numbered like ffmpeg? Ask (never silent).
+    void runEditListCheck(labels);
 
     toast.success(`Loaded ${filename}`, {
       description: `${labels.videos.length} video(s), ${labels.labeledFrames.length} labeled frames`,
@@ -715,6 +732,11 @@ export async function reloadProjectFromPath(
     labels = await loadEager();
   }
 
+  // Record what the reloaded file holds outside the label tables so a
+  // subsequent pose-only save can take the fast in-place path instead of
+  // falling back to a full rewrite for lack of a baseline.
+  recordOnDiskBaseline(labels, path);
+
   if (opts.exists && opts.readFile) {
     await resolveExternalVideos(labels, {
       projectPath: path,
@@ -726,6 +748,7 @@ export async function reloadProjectFromPath(
     await resolveExternalVideos(labels);
   }
 
+  expectEditListCheck(labels); // #274: keep reloaded videos marked as file-sourced
   store.setLabels(labels, filename, path);
 
   const preserve = opts.preserveView;

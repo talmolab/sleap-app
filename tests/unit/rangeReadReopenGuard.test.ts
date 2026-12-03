@@ -30,6 +30,7 @@ import {
   markDiskRangeBackedLabels,
   normalizeDiskPath,
 } from "@/lib/rangeReadGuard";
+import { inPlaceSaveBlocker, recordOnDiskBaseline } from "@/lib/inPlaceSaveGuard";
 
 // --- simulated disk + range reader state (reset per test) --------------------
 type InPlaceResult = { ok: true } | { ok: false; reason: string };
@@ -142,6 +143,7 @@ function makeRangeBackedLabels(
     labeledFrames: [],
   });
   markDiskRangeBackedLabels(labels, path);
+  recordOnDiskBaseline(labels, path);
   return { labels, reader };
 }
 
@@ -516,6 +518,9 @@ describe("saveProjectAsSlp — >1 GB range-read reopen-after-rewrite guard", () 
     expect(useAppStore.getState().hasChanges).toBe(true);
     expect(origInternals._slpLayout).toBeNull();
     expect(origInternals._loadedCategories).toBeNull();
+    // Baseline must stay bound to the untouched original path, not the failed Save-As target.
+    expect(inPlaceSaveBlocker(origLabels, origPath)).toBeNull();
+    expect(inPlaceSaveBlocker(origLabels, destPath)).not.toBeNull();
     expect(origReader.closed).toBe(false);
     expect(isRangeBackendsInvalidated(origLabels)).toBe(false);
     expect(toastWarningMock).toHaveBeenCalledTimes(1);

@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import { Labels, Skeleton, Video, type VideoBackend } from "@talmolab/sleap-io.js";
 import * as realResolveVideos from "@/lib/resolveVideos";
 import { hasDiskRangeBackedVideos } from "@/lib/rangeReadGuard";
+import { inPlaceSaveBlocker } from "@/lib/inPlaceSaveGuard";
 
 let mockFileSize = 1_500_000_000;
 let streamingError: Error | null = null;
@@ -116,6 +117,7 @@ describe("reloadProjectFromPath", () => {
     expect(lastStreamingOpts?.format3).toBe("keep");
     expect(lastStreamingOpts?.refusal).toBe("throw");
     expect(hasDiskRangeBackedVideos(reloaded, path)).toBe(true);
+    expect(inPlaceSaveBlocker(reloaded, path)).toBeNull();
     expect(loadedEnsureCount).toBe(1);
 
     const state = useAppStore.getState();
@@ -147,6 +149,7 @@ describe("reloadProjectFromPath", () => {
     expect(readFileCalls).toBe(1);
     expect(lastEagerOpts?.format3).toBe("keep");
     expect(hasDiskRangeBackedVideos(reloaded)).toBe(false);
+    expect(inPlaceSaveBlocker(reloaded, "/data/smaller.pkg.slp")).toBeNull();
     // Out-of-range videoIdx falls back safely to video 0.
     expect(useAppStore.getState().video).toBe(reloaded.videos[0]);
     expect(useAppStore.getState().frameIdx).toBe(10);
