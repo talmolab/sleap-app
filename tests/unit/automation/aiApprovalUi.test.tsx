@@ -75,9 +75,10 @@ describe("AI app approval dialog", () => {
 });
 
 describe("connected indicator", () => {
-  it("is hidden until an app talks to SLEAP, then names it and can disconnect all", async () => {
+  it("shows once AI access is on, then names the app that talks to SLEAP, and can disconnect all", async () => {
     render(<AiConnectedIndicator />);
-    expect(screen.queryByTestId("ai-connected")).toBeNull();
+    // Shown before any app has talked, so the window AI apps use is obvious.
+    expect(screen.getByTestId("ai-connected").textContent).toContain("AI apps");
     act(() => {
       useAiConnectorStore.getState().decide("cursor-vscode", true);
       useAiConnectorStore.getState().noteActivity("cursor-vscode", "Cursor");
@@ -121,6 +122,41 @@ describe("other window", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(started).toBe(1);
+  });
+});
+
+describe("per-app disconnect", () => {
+  // Why: hand-test asked to cut off one AI app without turning AI access off for all of them.
+  it("disconnects one app, which must ask again, and leaves the others", () => {
+    act(() => {
+      const st = useAiConnectorStore.getState();
+      st.decide("cursor-vscode", true);
+      st.noteActivity("cursor-vscode", "Cursor");
+      st.decide("claude-code", true);
+      st.noteActivity("claude-code", "Claude Code");
+    });
+    render(<AiConnectedIndicator />);
+    fireEvent.click(screen.getByTestId("ai-connected"));
+    act(() => {
+      fireEvent.click(screen.getByTestId("ai-disconnect-cursor-vscode"));
+    });
+    const st = useAiConnectorStore.getState();
+    expect(st.clients["cursor-vscode"]).toBeUndefined();
+    expect(st.clients["claude-code"].decision).toBe("allowed");
+    expect(st.enabled).toBe(true);
+    expect(screen.getByTestId("ai-connected").textContent).toContain("Claude Code");
+  });
+});
+
+describe("taking AI apps over", () => {
+  // Why: hand-test: after "Use this window" the new window showed no badge until the app's next request.
+  it("shares who is active with other windows", async () => {
+    const { syncAiConnectorFromStorage } = await import("@/stores/aiConnectorStore");
+    syncAiConnectorFromStorage(
+      JSON.stringify({ state: { enabled: true, clients: {}, activity: { "claude-code": { label: "Claude Code", lastSeen: Date.now() } } } }),
+    );
+    render(<AiConnectedIndicator />);
+    expect(screen.getByTestId("ai-connected").textContent).toContain("Claude Code");
   });
 });
 

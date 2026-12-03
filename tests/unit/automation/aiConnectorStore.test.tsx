@@ -169,11 +169,15 @@ describe("AI app approval", () => {
     expect(st().pending).toEqual([]);
   });
 
-  // Why: only the decisions persist (not who is waiting or connected now).
-  it("persists only the switch and the decisions", () => {
-    const opts = (useAiConnectorStore as unknown as { persist: { getOptions: () => { partialize: (s: unknown) => unknown } } }).persist.getOptions();
+  // Why: decisions persist; who is waiting never does. Who is active is shared with other windows
+  // (so a window taking AI apps over shows them at once) but a relaunch starts with nobody connected.
+  it("persists the switch and the decisions; activity is shared but not restored", () => {
+    type Opts = { partialize: (s: unknown) => unknown; merge: (saved: unknown, current: unknown) => { activity: unknown } };
+    const opts = (useAiConnectorStore as unknown as { persist: { getOptions: () => Opts } }).persist.getOptions();
     const kept = opts.partialize({ ...useAiConnectorStore.getState(), pending: [{ name: "a", label: "A" }] });
-    expect(Object.keys(kept as object).sort()).toEqual(["clients", "enabled"]);
+    expect(Object.keys(kept as object).sort()).toEqual(["activity", "clients", "enabled"]);
+    const restored = opts.merge({ enabled: true, activity: { x: { label: "X", lastSeen: 1 } } }, useAiConnectorStore.getState());
+    expect(restored.activity).toEqual({});
   });
 
   // Why: a revoke (or Allow) made in another window must reach the window answering AI apps, and its next save must not undo it.

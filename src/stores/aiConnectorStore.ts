@@ -260,13 +260,17 @@ export const useAiConnectorStore = create<ConnectorState>()(
     }),
     {
       name: KEY,
-      partialize: (s) => ({ enabled: s.enabled, clients: s.clients }),
+      // `activity` is shared too, so the window that takes AI apps over shows
+      // who is connected right away, not only after their next request.
+      partialize: (s) => ({ enabled: s.enabled, clients: s.clients, activity: s.activity }),
+      // ...but a relaunch starts with nobody connected: the old sessions are gone.
+      merge: (saved, current) => ({ ...current, ...(saved as Partial<ConnectorState>), activity: current.activity }),
     },
   ),
 );
 
 /**
- * Take what ANOTHER window saved (on/off, approvals; later steps add more).
+ * Take what ANOTHER window saved (on/off, approvals, who is active; later steps add more).
  * Every window keeps its own in-memory copy and the persist middleware saves
  * it on any change, so without this a revoke made in a second window is
  * ignored by the window answering AI apps, and undone by its next save.
