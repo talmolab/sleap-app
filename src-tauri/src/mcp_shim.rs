@@ -414,6 +414,30 @@ pub fn launcher_script(program: &Path) -> String {
     )
 }
 
+/// The program an existing Unix launcher script runs, if it's one of ours.
+pub fn launcher_target(script: &str) -> Option<PathBuf> {
+    let line = script.lines().find(|l| l.starts_with("exec '"))?;
+    let rest = &line["exec '".len()..];
+    let end = rest.find(&format!("' {SHIM_FLAG}"))?;
+    Some(PathBuf::from(rest[..end].replace(r"'\''", "'")))
+}
+
+/// Whether a development build (`tauri dev`, a `target/debug` binary) should
+/// leave the launcher alone: it already runs an installed SLEAP that still
+/// exists. Otherwise every dev or worktree run would repoint AI apps at a
+/// binary that goes away with the worktree.
+pub fn dev_build_keeps_launcher(existing_target: Option<&Path>, target_exists: bool) -> bool {
+    match existing_target {
+        Some(t) => target_exists && !is_dev_binary(t),
+        None => false,
+    }
+}
+
+fn is_dev_binary(p: &Path) -> bool {
+    let s = p.to_string_lossy().replace('\\', "/");
+    s.contains("/target/debug/") || s.contains("/target/release/")
+}
+
 /// Put (or refresh) the launcher. Unix: a small script that runs this binary
 /// with `--mcp-stdio`. Windows: a copy of this binary named `sleap-mcp.exe`
 /// (selects shim mode by name), refreshed when the size differs; if an AI app
@@ -429,6 +453,13 @@ pub fn install_launcher(dir: &Path, program: &Path) -> Result<PathBuf, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        if cfg!(debug_assertions) {
+            let target = std::fs::read_to_string(&path).ok().as_deref().and_then(launcher_target);
+            let exists = target.as_deref().is_some_and(Path::exists);
+            if dev_build_keeps_launcher(target.as_deref(), exists) {
+                return Ok(path);
+            }
+        }
         let script = launcher_script(program);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(script.as_str()) {
             let tmp = path.with_extension("tmp");
@@ -439,6 +470,10 @@ pub fn install_launcher(dir: &Path, program: &Path) -> Result<PathBuf, String> {
     }
     #[cfg(windows)]
     {
+        // A dev build never replaces an existing copy (it can't tell whose it is).
+        if cfg!(debug_assertions) && path.exists() {
+            return Ok(path);
+        }
         let want = std::fs::metadata(program).map(|m| m.len()).ok();
         let have = std::fs::metadata(&path).map(|m| m.len()).ok();
         if want != have {
@@ -476,6 +511,22 @@ mod tests {
         assert!(!is_shim_invocation(&s(&["/usr/bin/sleap-app"])));
         assert!(!is_shim_invocation(&s(&["/usr/bin/sleap-app", "project.slp"])));
         assert!(!is_shim_invocation(&s(&[])));
+    }
+
+    // Why: hand-test/overnight review: every `tauri dev` run repointed AI apps at a worktree binary
+    // that later disappeared. A dev build must keep a launcher that runs an installed SLEAP.
+    #[test]
+    fn dev_builds_keep_an_installed_apps_launcher() {
+        let installed = launcher_script(Path::new("/Applications/SLEAP.app/Contents/MacOS/sleap-app"));
+        let t = launcher_target(&installed).unwrap();
+        assert_eq!(t, Path::new("/Applications/SLEAP.app/Contents/MacOS/sleap-app"));
+        assert!(dev_build_keeps_launcher(Some(&t), true));
+        assert!(!dev_build_keeps_launcher(Some(&t), false), "installed app gone: repoint");
+        let dev = launcher_target(&launcher_script(Path::new("/w/tree/src-tauri/target/debug/sleap-app"))).unwrap();
+        assert!(!dev_build_keeps_launcher(Some(&dev), true), "another dev build's launcher: repoint");
+        assert!(!dev_build_keeps_launcher(None, false), "no launcher yet: write it");
+        let quoted = launcher_target(&launcher_script(Path::new("/A/it's/sleap-app"))).unwrap();
+        assert_eq!(quoted, Path::new("/A/it's/sleap-app"));
     }
 
     // Why: the endpoint's replies must be read whatever framing tiny_http uses.
