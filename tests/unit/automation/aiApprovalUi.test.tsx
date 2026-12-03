@@ -179,3 +179,18 @@ describe("permission levels in the panel", () => {
     expect(useAiConnectorStore.getState().levels).toEqual({ navigate: true });
   });
 });
+
+describe("approval lists the levels", () => {
+  // Why: levels are global, so the popup must say what this app would get right now.
+  it("shows exactly the levels that are on", () => {
+    useAiConnectorStore.setState({ levels: { navigate: true } });
+    render(<AiApprovalDialog />);
+    act(() => useAiConnectorStore.getState().requestApproval("cursor-vscode", "Cursor"));
+    const text = screen.getByTestId("ai-approval-levels").textContent ?? "";
+    expect(text).toContain("Look:");
+    expect(text).toContain("Suggest:");
+    expect(text).toContain("Navigate:");
+    expect(text).not.toContain("Edit:");
+  });
+});
+
