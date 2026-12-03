@@ -81,6 +81,7 @@ vi.mock("sonner", () => ({
 
 import { saveProjectAsSlp } from "@/lib/saveProject";
 import { useAppStore } from "@/stores/appStore";
+import { recordOnDiskBaseline } from "@/lib/inPlaceSaveGuard";
 
 const THRESHOLD = 3 * 1024 * 1024 * 1024; // STREAMING_SAVE_THRESHOLD_BYTES
 
@@ -94,10 +95,27 @@ function callArg(
   return m.mock.calls[call][idx];
 }
 
-/** Minimal fake Labels — only `.videos[].hasEmbeddedImages` is read by the
- *  router; the labels are otherwise passed straight to the (mocked) writers. */
+/** Minimal fake Labels — the router reads `.videos[].hasEmbeddedImages` and
+ *  the in-place guard walks the (empty) frame/annotation collections; the
+ *  labels are otherwise passed straight to the (mocked) writers. */
 function fakeLabels(embedded: boolean): Labels {
-  return { videos: [{ hasEmbeddedImages: embedded }] } as unknown as Labels;
+  return {
+    videos: [{ hasEmbeddedImages: embedded }],
+    labeledFrames: [],
+    tracks: [],
+    skeletons: [],
+    identities: [],
+    sessions: [],
+    staticRois: [],
+  } as unknown as Labels;
+}
+
+/** Fake embedded labels as just read from `path` (as loadProjectFromPath
+ *  records them), so the in-place guard lets the save try the fast path. */
+function loadedEmbedded(path: string): Labels {
+  const labels = fakeLabels(true);
+  recordOnDiskBaseline(labels, path);
+  return labels;
 }
 
 function resetAll() {
@@ -128,7 +146,7 @@ describe("saveProjectAsSlp — in-place routing", () => {
     useAppStore.setState({ projectPath: "/proj.pkg.slp" });
     inPlaceResult = { ok: true };
 
-    await saveProjectAsSlp(fakeLabels(true), "proj.pkg.slp");
+    await saveProjectAsSlp(loadedEmbedded("/proj.pkg.slp"), "proj.pkg.slp");
 
     expect(saveLabelsInPlaceMock).toHaveBeenCalledTimes(1);
     expect(callArg(saveLabelsInPlaceMock, 0, 1)).toBe("/proj.pkg.slp");
@@ -143,7 +161,7 @@ describe("saveProjectAsSlp — in-place routing", () => {
     inPlaceResult = { ok: false, reason: "tracks changed" };
     fileSizeResult = 1000; // below threshold → in-memory
 
-    await saveProjectAsSlp(fakeLabels(true), "proj.pkg.slp");
+    await saveProjectAsSlp(loadedEmbedded("/proj.pkg.slp"), "proj.pkg.slp");
 
     expect(saveLabelsInPlaceMock).toHaveBeenCalledTimes(1);
     expect(saveEmbeddedPkgStreamingMock).not.toHaveBeenCalled();
@@ -159,7 +177,7 @@ describe("saveProjectAsSlp — in-place routing", () => {
     inPlaceResult = { ok: false, reason: "video added" };
     fileSizeResult = THRESHOLD + 1; // above threshold → streaming
 
-    await saveProjectAsSlp(fakeLabels(true), "big.pkg.slp");
+    await saveProjectAsSlp(loadedEmbedded("/big.pkg.slp"), "big.pkg.slp");
 
     expect(saveLabelsInPlaceMock).toHaveBeenCalledTimes(1);
     expect(saveEmbeddedPkgStreamingMock).toHaveBeenCalledTimes(1);
@@ -190,7 +208,7 @@ describe("saveProjectAsSlp — in-place routing", () => {
     useAppStore.setState({ projectPath: "/proj.pkg.slp" });
     inPlaceThrows = true;
 
-    await saveProjectAsSlp(fakeLabels(true), "proj.pkg.slp");
+    await saveProjectAsSlp(loadedEmbedded("/proj.pkg.slp"), "proj.pkg.slp");
 
     expect(saveLabelsInPlaceMock).toHaveBeenCalledTimes(1);
     // No full re-save of any kind after a mid-write in-place throw.
@@ -249,7 +267,7 @@ describe("saveProjectAsSlp — in-place routing", () => {
     useAppStore.setState({ projectPath: "/proj.pkg.slp", filename: null });
     inPlaceResult = { ok: true };
 
-    await saveProjectAsSlp(fakeLabels(true), "proj.pkg.slp");
+    await saveProjectAsSlp(loadedEmbedded("/proj.pkg.slp"), "proj.pkg.slp");
 
     expect(useAppStore.getState().filename).toBe("proj.pkg.slp");
   });
