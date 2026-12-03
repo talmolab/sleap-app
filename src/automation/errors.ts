@@ -20,6 +20,8 @@ export type AutomationErrorCode =
   | "IGNORE_FAILED"
   | "UNKNOWN_INSTANCE"
   | "LEVEL_OFF"
+  | "NOT_RECENT"
+  | "OPEN_FAILED"
   | "BUSY";
 
 export class AutomationError extends Error {

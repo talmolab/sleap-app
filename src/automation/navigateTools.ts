@@ -1,11 +1,12 @@
 /**
  * Navigate tools (off until the user turns on "Navigate"): they move the
  * user's view — go to a frame, select and zoom to an instance, toggle what is
- * drawn, open a panel, run Label QC. None changes a label. They refuse while
+ * drawn, open a panel, run Label QC, open a recent project. None changes a label. They refuse while
  * the user is in the middle of something (a dialog, a drag, placing nodes,
  * building a skeleton, loading).
  */
 import { useAppStore } from "@/stores/appStore";
+import { openRecentProject, sameRecentPath } from "@/lib/recentProjects";
 import { openQcReview, useQcStore } from "@/stores/qcStore";
 import { AutomationError } from "./errors";
 import { findInstance } from "./instances";
@@ -173,6 +174,67 @@ export const openPanelTool: Tool = {
   },
 };
 
+/** Recent Projects, newest first, as AI apps see them. */
+export function recentProjectsView() {
+  const app = useAppStore.getState();
+  return [...app.recentProjects]
+    .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
+    .map((r) => ({ path: r.path, name: r.name, open_here: !!app.projectPath && sameRecentPath(r.path, app.projectPath) }));
+}
+
+export const listRecentProjectsTool: Tool = {
+  name: "list_recent_projects",
+  level: "look",
+  description:
+    "The user's Recent Projects (File ▸ Open Recent), newest first: path, name, and whether it's the project open in this window. open_project can open any of them.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  annotations: { title: "List recent projects", readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  async handler() {
+    return textResult({ recent_projects: recentProjectsView() });
+  },
+};
+
+export const openProjectTool: Tool = {
+  name: "open_project",
+  level: "navigate",
+  description:
+    "Open one of the user's Recent Projects (path from list_recent_projects). Only Recent Projects can be opened; for any other file, ask the user to open it (File ▸ Open). If this window already has a project, it opens in a new SLEAP window and nothing here is closed; AI apps keep seeing this window until the user clicks \"Use this window\" in the new one.",
+  inputSchema: {
+    type: "object",
+    properties: { path: { type: "string", description: "A path exactly as list_recent_projects gives it." } },
+    required: ["path"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Open a recent project", readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  async handler(args) {
+    const path = String(args.path ?? "");
+    const app = useAppStore.getState();
+    const recent = app.recentProjects.find((r) => sameRecentPath(r.path, path));
+    if (!recent) {
+      throw new AutomationError(
+        "NOT_RECENT",
+        "That isn't in the user's Recent Projects (see list_recent_projects). Ask the user to open it with File ▸ Open.",
+      );
+    }
+    if (app.projectPath && sameRecentPath(app.projectPath, recent.path)) {
+      return textResult({ opened: recent.path, where: "already open in this window" });
+    }
+    requireIdleView();
+    const hadProject = !!app.labels;
+    const ok = await openRecentProject(recent.path);
+    if (!ok) throw new AutomationError("OPEN_FAILED", `SLEAP couldn't open ${recent.name}; the user sees why in SLEAP.`);
+    return textResult(
+      hadProject
+        ? {
+            opened: recent.path,
+            where: "a new SLEAP window",
+            note: 'AI apps still see this window. Ask the user to click "Use this window" (the robot badge in the new window\'s status bar) if you need the new one.',
+          }
+        : { opened: recent.path, where: "this window" },
+    );
+  },
+};
+
 /** Longest a run_label_qc call waits before answering "still running". */
 export const QC_WAIT_MS = 40_000;
 
@@ -205,4 +267,13 @@ export const runLabelQcTool: Tool = {
   },
 };
 
-export const NAVIGATE_TOOLS: Tool[] = [goToFrameTool, selectInstanceTool, zoomToTool, setOverlayTool, openPanelTool, runLabelQcTool];
+export const NAVIGATE_TOOLS: Tool[] = [
+  goToFrameTool,
+  selectInstanceTool,
+  zoomToTool,
+  setOverlayTool,
+  openPanelTool,
+  runLabelQcTool,
+  listRecentProjectsTool,
+  openProjectTool,
+];

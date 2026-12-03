@@ -170,6 +170,26 @@ describe("Navigate tools", () => {
   });
 });
 
+describe("recent projects", () => {
+  // Why: hand-test: asked to open a file, the AI app had no tool and fumbled for 25 s. It may open only
+  // the user's Recent Projects (paths SLEAP already trusts), never an arbitrary path.
+  it("lists Recent Projects newest first and opens only those", async () => {
+    useAppStore.setState({
+      projectPath: "/p/b.slp",
+      recentProjects: [
+        { path: "/p/a.slp", name: "a.slp", lastOpenedAt: 1 },
+        { path: "/p/b.slp", name: "b.slp", lastOpenedAt: 2 },
+      ],
+    });
+    expect(json(await registry.call("list_recent_projects", {})).recent_projects).toEqual([
+      { path: "/p/b.slp", name: "b.slp", open_here: true },
+      { path: "/p/a.slp", name: "a.slp", open_here: false },
+    ]);
+    expect(await code(() => registry.call("open_project", { path: "/etc/passwd" }))).toBe("NOT_RECENT");
+    expect(json(await registry.call("open_project", { path: "/p/b.slp" })).where).toBe("already open in this window");
+  });
+});
+
 describe("permission levels", () => {
   // Why: a level that's off must hide its tools and refuse calls to them.
   it("hides and refuses the tools of levels that are off", async () => {

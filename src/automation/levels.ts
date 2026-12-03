@@ -38,7 +38,7 @@ export const LEVELS: LevelInfo[] = [
   {
     id: "navigate",
     label: "Navigate",
-    description: "Move your view: go to frames, select and zoom to instances, open panels, run Label QC.",
+    description: "Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project.",
     defaultOn: false,
     ready: true,
   },
