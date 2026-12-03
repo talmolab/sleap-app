@@ -296,12 +296,13 @@ tests/                           # bun unit tests + Playwright E2E
 
 Deployment is automated via GitHub Actions:
 
-- **On merge to `main`** -- the browser app is built and deployed to the **dev** site at [https://app.sleap.ai/dev/](https://app.sleap.ai/dev/) (`.github/workflows/deploy.yml`, published to the `gh-pages` branch).
-- **On GitHub Release** (published) -- the desktop installers are built for all three platforms and attached to the release (`.github/workflows/build.yml`): Linux `.deb` / `.AppImage` / `.rpm`, a universal macOS `.dmg`, and Windows `.msi` / `-setup.exe`, along with a `latest.json` auto-update manifest. A **non-pre-release** additionally deploys the browser app to **production** at [https://app.sleap.ai](https://app.sleap.ai); a **pre-release** deploys to `/dev/` instead, so tester builds never replace the production site.
+- **On merge to `main`** -- the browser app and docs are built and deployed to [https://app.sleap.ai/main/](https://app.sleap.ai/main/) (`.github/workflows/deploy.yml`, published to the `gh-pages` branch).
+- **Nightly on `main`** -- `.github/workflows/build-dev.yml` builds desktop installers for the rolling `dev` pre-release; on success, `deploy.yml` syncs [https://app.sleap.ai/dev/](https://app.sleap.ai/dev/) and `/docs/dev/` to the same commit.
+- **On GitHub Release** (published) -- `.github/workflows/build.yml` builds desktop installers for all three platforms and attaches them to the release (Linux `.deb` / `.AppImage` / `.rpm`, universal macOS `.dmg`, Windows `.msi` / `-setup.exe`, plus `latest.json`). Once all desktop builds succeed, `deploy.yml` publishes the browser app to its permanent `/<tag>/` path, advances `/latest/` (and `/docs/latest/`) if it is the highest version, and for a **non-pre-release** also updates **production** at [https://app.sleap.ai](https://app.sleap.ai) (and `/docs/stable/`).
 
-  Note that `latest.json` is served from `releases/latest/download/`, which skips pre-releases -- so the in-app updater only ever sees full releases.
+  The desktop in-app updater supports switching between **Stable**, **Latest** (includes pre-releases), and **Dev (main)** channels in the **Environment** panel.
 
-Both targets can also be run manually from the **Actions** tab (`deploy.yml` / `build.yml` `workflow_dispatch`).
+Both workflows can also be run manually from the **Actions** tab (`deploy.yml` / `build.yml` `workflow_dispatch`).
 
 ## License
 

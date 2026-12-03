@@ -26,8 +26,8 @@ SLEAP v1.5 added an anomaly score. [Label Quality Check](guides/label-qc.md)
 goes further:
 
 - **[Structural and geometric checks](guides/label-qc.md#what-it-checks)** —
-  duplicate instances, left/right swaps, chains labeled out of order, one
-  animal split into two instances.
+  duplicate instances, drawn bounding boxes, left/right swaps, chains labeled
+  out of order, one animal split into two instances.
 - **[GMM score](guides/label-qc.md#the-gmm-score)** next to the anomaly score.
 - **[Flags on the video](guides/label-qc.md#the-label-qc-panel)** and a side
   panel to step through them frame by frame.
@@ -49,6 +49,10 @@ goes further:
   before you start.
 - **[ONNX and TensorRT](guides/inference.md#exporting-a-model)** — export a
   trained model for faster inference, and run it from the Inference panel.
+- **[Box detectors and multi-skeleton inference](guides/inference.md#models)** —
+  train and run **Box Detector** (CenterNet, SSD, DETR) and **Top-Down (Box
+  Crops)** pipelines locally or remotely, and configure per-skeleton pipelines
+  and **Kalman Tracked Nodes** in multi-skeleton projects.
 
 ## Videos and saving
 

@@ -15,10 +15,17 @@ Pick the **Pipeline**, then point the panel at your trained model directories:
 | **Single Animal** | One confidence-map model |
 | **Top-Down + ID** | Top-down models with identity classification |
 | **Bottom-Up + ID** | Bottom-up with identity classification |
+| **Box Detector** | One box-detector model (CenterNet, SSD, or DETR) — boxes only, no poses (`sleap-nn >= 0.3.5`; DETR requires `>= 0.4.0a0` + backbones extra) |
+| **Top-Down (Box Crops)** | Two — box detector and centered-instance using box-scaled crops (`sleap-nn >= 0.3.5`) |
+| **Centroid Only** | One centroid model — one point per animal (`sleap-nn >= 0.3.5`) |
 
 On the desktop app, the most recently trained models in the project's `models/`
 folder are picked for you. Click **Add** to choose a directory yourself, or
 **Browse Worker** for one on a [remote worker](remote-compute.md).
+
+In projects with **multiple skeletons**, the Inference panel and its **Full
+Configuration…** dialog show a tab per skeleton, so each skeleton can use its
+own pipeline, models, bottom-up PAF settings, and **Kalman Tracked Nodes**.
 
 ### What's in a model folder
 
@@ -85,17 +92,59 @@ project:
 - **Peak threshold** — minimum confidence for a detected point
 - **Max instances** — cap per frame, or check **No limit**
 
+### Advanced (Full Configuration…)
+
+Click **Full Configuration…** at the bottom of the Inference panel for
+additional decoding, precision, and model-specific options:
+
+- **Integral Refinement** — sub-pixel peak refinement (**Auto**, **DARK**,
+  **Integral**, **Local**, or **None**; DARK and Local require
+  `sleap-nn >= 0.4.0a0`)
+- **Precision** — forward-pass autocast precision on CUDA GPUs (**32 (fp32)**,
+  **bf16-encoder**, **bf16**, or **fp16**; non-fp32 requires
+  `sleap-nn >= 0.4.0a0`)
+- **Upload Batches to GPU** — copy batches to CUDA before resizing and cropping
+- **Flip Test** — top-down test-time augmentation averaging horizontally
+  mirrored crops using skeleton symmetries
+- **Rescore Instances** — multiply stage-1 scores by mean visible keypoint score
+- **BBox NMS IoU** — class-wise IoU NMS threshold for box detectors
+- **BBox Visibility Beta** (`sleap-nn >= 0.4.0a2`) — visibility rescoring
+  exponent for keypoint DETR detectors (`mean(kpt_vis) ** beta` before
+  thresholding and NMS; leave at `0` to disable)
+- **ProbPose Threshold** (`sleap-nn >= 0.4.0a2`) — minimum ProbPose in-crop
+  probability to retain predicted keypoints (leave at `0` to disable)
+- **Chirality View** (`sleap-nn >= 0.4.0a2`) — handedness prior for
+  view-factored chirality pose models (**Auto (predicted)**, **Positive**, or
+  **Negative**)
+- **Output SLP Format** — **Auto**, **SLP 2.x (v2)**, or **SLP 3.0 (v3)**
+  (`v3` requires `sleap-nn >= 0.4.0a0`)
+- **PAF Matching** (bottom-up pipelines) — **Sample Points**, **Max Edge
+  Ratio**, **Distance Penalty**, and **Min Line Scores**
+
 ## Post-processing
 
 Filters that clean up predictions before they land in the project:
 
 - **Filter overlapping instances**, with a **Method** (IoU or OKS) and
   **Threshold**
+- **Pose-NMS OKS threshold** and **Pose-NMS box IoU** (`sleap-nn >= 0.4.0a2`) —
+  stage-2 Pose-OKS duplicate NMS for top-down inference (leave OKS threshold
+  empty / **Off** to disable; **Pose-NMS box IoU** defaults to `0.6` for
+  unconditional duplicate suppression when Pose-NMS is enabled)
 - **Min visible nodes** / **Min visible node fraction**
 - **Min mean node score**, **Min instance score**
 - **Min centroid distance**
 
 These are much cheaper than deleting bad instances by hand afterwards.
+
+!!! note "`sleap-nn >= 0.4.0a2` inference options"
+
+    **BBox Visibility Beta**, **ProbPose Threshold**, **Chirality View**,
+    **Pose-NMS OKS threshold**, and **Pose-NMS box IoU** are only forwarded when
+    changed from their defaults, so older `sleap-nn` installs and workers keep
+    working unchanged. When any of these five options is non-default, local runs
+    require `sleap-nn >= 0.4.0a2` and remote runs require `sleap-nn >= 0.4.0a2`
+    on a `sleap-connect` worker advertising `predict_options_v3`.
 
 ## Tracking
 

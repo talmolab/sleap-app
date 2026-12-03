@@ -152,16 +152,20 @@ matching PyTorch build (`--torch-backend=auto`) — you do not choose a CUDA
 version by hand.
 
 If you plan to [export models](guides/inference.md#exporting-a-model) to ONNX or
-TensorRT, use the **Extras** field in the panel's `sleap-nn` section: tick
-**ONNX** and/or **TensorRT**, then click **Apply**, which reinstalls `sleap-nn`
-with exactly those extras. **TensorRT** is greyed out where it can't be used —
-on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.
+TensorRT, or train DETR / pretrained ViT models, use the **Extras** field in the
+panel's `sleap-nn` section: tick **ONNX**, **TensorRT**, and/or **Pretrained
+backbones** (`timm`, `transformers`), then click **Apply**, which reinstalls
+`sleap-nn` with exactly those extras. **TensorRT** is greyed out where it can't
+be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.
 
 ### Keeping sleap-nn up to date
 
-The panel reports the installed `sleap-nn` version, links to its release notes,
-and offers **Update** or **Force reinstall**. `uv` itself can be updated from the
-same place.
+The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
+version), links to release notes, and offers **Update** or **Force reinstall**.
+The **Channel** selector chooses between **Stable** (full releases `<0.5`) and
+**Pre-release** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for native SLP
+3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options). `uv` itself
+and `sleap-connect` can be updated from the same panel.
 
 !!! tip "No GPU? No problem"
 

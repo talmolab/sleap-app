@@ -157,6 +157,21 @@ Remote inference runs on files already on the worker. In the **Inference**
 panel, set **Data Path (on worker)** to a `.slp` or video on the worker and add
 model folders with **Browse Worker**.
 
+### Worker version requirements
+
+Starting the worker with `sleap-connect[nn]>=0.1.0a0` installs the latest
+`0.1.x` pre-release of `sleap-connect` along with `sleap-nn 0.4` and the
+pretrained backbones extra (`timm`, `transformers`). If you connect to a worker
+running an older environment, the app checks compatibility before starting a
+job:
+
+| Feature | Worker requirement |
+|---|---|
+| **Box Detector** (CenterNet / SSD) & **Top-Down (Box Crops)** training | `sleap-nn >= 0.3.5` |
+| **Box Detector** / **Top-Down (Box Crops)** inference (including post-training) | `sleap-nn >= 0.3.5` and `bbox_inference` or `track_options_v2` (`sleap-connect >= 0.1.0a0`) |
+| **DETR** (`bbox_detr`), pretrained backbones, **DARK**/**Local** refinement, non-fp32 **Precision**, and **SLP 3.0** worker-file labels / output | `sleap-nn >= 0.4.0a0` (plus the `backbones` extra for DETR and pretrained backbones) |
+| **BBox Visibility Beta**, **ProbPose Threshold**, **Chirality View**, and **Pose-NMS** (when non-default) | `sleap-nn >= 0.4.0a2` and a worker advertising `predict_options_v3` |
+
 ### While it runs
 
 A remote training run starts as a compact card with each model's epoch and loss.

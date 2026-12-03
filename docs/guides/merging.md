@@ -24,8 +24,11 @@ preview and conflict review:
 Each merged file is its own undo step. A file that can't be read, or whose
 skeleton differs, can only be skipped; the others still merge.
 
-Videos are matched by **basename** and tracks by **name**, so two projects
-labeling the same videos line up even if the files sit at different paths.
+Videos are matched by **full path** first, then by the shortest unambiguous path
+ending (for example `session2/cam.mp4` when a project has both
+`session1/cam.mp4` and `session2/cam.mp4`), and finally by unique filename —
+ambiguous filenames are added as new videos rather than merged onto the wrong
+one. Tracks are matched by **name**.
 
 !!! warning "The skeletons must match"
 
