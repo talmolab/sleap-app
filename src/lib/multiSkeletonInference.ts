@@ -451,6 +451,8 @@ export const SKELETON_RUN_SETTING_KEYS = [
   "kfTrackFeatures",
   "kfInitFrameCount",
   "kfResetGapSize",
+  // Node indices point into ONE skeleton's nodes, so each skeleton picks its own.
+  "kfNodeIndices",
 ] as const satisfies readonly (keyof InferenceConfig)[];
 
 export type SkeletonRunSettingKey = (typeof SKELETON_RUN_SETTING_KEYS)[number];
@@ -470,11 +472,15 @@ export interface SkeletonInferenceSettings extends SkeletonRunSettings {
 /** Defaults — the same values the single-skeleton panel starts from. */
 /** The panel's defaults for the per-skeleton settings (one source: inferenceDefaults.ts). */
 export const DEFAULT_SKELETON_RUN_SETTINGS: SkeletonRunSettings = Object.fromEntries(
-  SKELETON_RUN_SETTING_KEYS.map((k) => [k, INFERENCE_DEFAULTS[k]]),
+  SKELETON_RUN_SETTING_KEYS.map((k) => {
+    const v = INFERENCE_DEFAULTS[k];
+    return [k, Array.isArray(v) ? [...v] : v];
+  }),
 ) as unknown as SkeletonRunSettings;
 
 export const DEFAULT_SKELETON_INFERENCE_SETTINGS: SkeletonInferenceSettings = {
   ...DEFAULT_SKELETON_RUN_SETTINGS,
+  kfNodeIndices: [...DEFAULT_SKELETON_RUN_SETTINGS.kfNodeIndices],
   noMaxInstances: true,
   noMaxTracks: true,
 };
@@ -492,12 +498,19 @@ const NULLABLE_SETTINGS = new Set<keyof SkeletonInferenceSettings>([
  * later version, or a corrupt entry, falls back to its default).
  */
 export function resolveSkeletonInferenceSettings(saved: unknown): SkeletonInferenceSettings {
-  const out: SkeletonInferenceSettings = { ...DEFAULT_SKELETON_INFERENCE_SETTINGS };
+  const out: SkeletonInferenceSettings = {
+    ...DEFAULT_SKELETON_INFERENCE_SETTINGS,
+    kfNodeIndices: [...DEFAULT_SKELETON_INFERENCE_SETTINGS.kfNodeIndices],
+  };
   if (!saved || typeof saved !== "object") return out;
   const rec = saved as Record<string, unknown>;
   const target = out as unknown as Record<string, unknown>;
   for (const key of Object.keys(out) as (keyof SkeletonInferenceSettings)[]) {
     const v = rec[key];
+    if (key === "kfNodeIndices") {
+      if (Array.isArray(v) && v.every((i) => Number.isInteger(i) && i >= 0)) out.kfNodeIndices = [...v];
+      continue;
+    }
     const ok = NULLABLE_SETTINGS.has(key)
       ? v === null || (typeof v === "number" && Number.isFinite(v))
       : typeof v === typeof out[key] && (typeof v !== "number" || Number.isFinite(v));
@@ -523,6 +536,19 @@ export function skeletonRunSettings(s: SkeletonInferenceSettings): SkeletonRunSe
  */
 export function skeletonSettingsKey(skeleton: Pick<Skeleton, "name" | "nodeNames">): string {
   return `${skeleton.name?.trim() ?? ""}|${[...skeleton.nodeNames].sort().join(",")}`;
+}
+
+/**
+ * The pipeline the Full Configuration window shows options for (e.g. the PAF
+ * options only for bottom-up). Several skeletons: the open skeleton's own —
+ * another skeleton running bottom-up doesn't make this one bottom-up.
+ */
+export function configDialogPipeline(
+  multiSkeleton: boolean,
+  activeRun: Pick<SkeletonRunPlan, "pipeline"> | null,
+  panelPipeline: string,
+): string {
+  return multiSkeleton ? (activeRun?.pipeline ?? panelPipeline) : panelPipeline;
 }
 
 /** Why a 1-node skeleton is matched by point distance (shown in its tab). */
@@ -585,8 +611,11 @@ export function configForSkeletonRun(config: InferenceConfig, run: SkeletonRunSp
     ...run.settings,
     modelPaths: run.modelPaths,
     pipeline: configPipeline(run.pipeline),
-    // Kalman node indices point into ONE skeleton's nodes; use all nodes.
-    kfNodeIndices: [],
+    // Kalman node indices point into ONE skeleton's nodes: only the run's own
+    // (its tab's) apply; none picked = all of its nodes.
+    kfNodeIndices: (run.settings?.kfNodeIndices ?? []).filter(
+      (i) => run.nodeCount === undefined || i < run.nodeCount,
+    ),
     skeletonRuns: undefined,
   };
   cfg.similarityMethod = similarityForNodeCount(cfg.similarityMethod, run.nodeCount);
