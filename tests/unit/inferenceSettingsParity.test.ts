@@ -140,6 +140,11 @@ describe("remembered Inference panel settings", () => {
       flipTest: true,
       rescore: true,
       bboxNmsIou: 0.45,
+      bboxVisBeta: 0.5,
+      probposeThreshold: 0.25,
+      chiralityView: "positive",
+      poseNmsOksThreshold: 0.7,
+      poseNmsBoxIou: 0.5,
       slpVersion: "v3",
     }), {
       target: "clip",
@@ -156,6 +161,11 @@ describe("remembered Inference panel settings", () => {
     expect(back.flipTest).toBe(true);
     expect(back.rescore).toBe(true);
     expect(back.bboxNmsIou).toBe(0.45);
+    expect(back.bboxVisBeta).toBe(0.5);
+    expect(back.probposeThreshold).toBe(0.25);
+    expect(back.chiralityView).toBe("positive");
+    expect(back.poseNmsOksThreshold).toBe(0.7);
+    expect(back.poseNmsBoxIou).toBe(0.5);
     expect(back.slpVersion).toBe("v3");
     expect([back.target, back.customStart, back.customEnd]).toEqual(["clip", "10", "20"]);
     expect("trackOnly" in back).toBe(false);
@@ -170,7 +180,19 @@ describe("remembered Inference panel settings", () => {
 
   it("drops unknown keys and wrongly typed values", () => {
     expect(
-      sanitizeSavedInferenceSettings({ peakThreshold: "high", batchSize: 8, bogus: 1, target: "nowhere", maxInstances: null, kfNodeIndices: [1, "x"] }),
+      sanitizeSavedInferenceSettings({
+        peakThreshold: "high",
+        batchSize: 8,
+        bogus: 1,
+        target: "nowhere",
+        maxInstances: null,
+        kfNodeIndices: [1, "x"],
+        chiralityView: "flipped",
+        bboxVisBeta: -1,
+        probposeThreshold: 1.5,
+        poseNmsOksThreshold: -0.1,
+        poseNmsBoxIou: 2,
+      }),
     ).toEqual({ batchSize: 8, maxInstances: null });
     expect(sanitizeSavedInferenceSettings(null)).toEqual({});
     expect(sanitizeSavedInferenceSettings("junk")).toEqual({});

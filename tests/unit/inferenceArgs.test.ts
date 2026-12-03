@@ -711,3 +711,80 @@ describe("tracking args per skeleton run (#99)", () => {
     expect(centroids.similarityMethod).toBe("centroids");
   });
 });
+
+describe("buildInferenceArgs — predict_options_v3 (sleap-nn >= 0.4.0a2)", () => {
+  const V3_FLAGS = [
+    "--bbox_vis_beta",
+    "--probpose_threshold",
+    "--chirality_view",
+    "--pose_nms_oks_threshold",
+    "--pose_nms_box_iou",
+  ];
+
+  it("emits ZERO predict_options_v3 flags when unset or at default values", () => {
+    const unset = buildInferenceArgs(baseConfig(), io());
+    for (const flag of V3_FLAGS) expect(unset).not.toContain(flag);
+
+    const explicitDefaults = buildInferenceArgs(
+      baseConfig({
+        bboxVisBeta: 0,
+        probposeThreshold: 0,
+        chiralityView: "auto",
+        poseNmsOksThreshold: null,
+        poseNmsBoxIou: 0.6,
+      }),
+      io(),
+    );
+    for (const flag of V3_FLAGS) expect(explicitDefaults).not.toContain(flag);
+  });
+
+  it("emits canonical snake_case flags individually only when non-default", () => {
+    const beta = buildInferenceArgs(baseConfig({ bboxVisBeta: 0.5 }), io());
+    expect(valAfter(beta, "--bbox_vis_beta")).toBe("0.5");
+    expect(beta).not.toContain("--probpose_threshold");
+    expect(beta).not.toContain("--chirality_view");
+    expect(beta).not.toContain("--pose_nms_oks_threshold");
+    expect(beta).not.toContain("--pose_nms_box_iou");
+
+    const probpose = buildInferenceArgs(baseConfig({ probposeThreshold: 0.25 }), io());
+    expect(valAfter(probpose, "--probpose_threshold")).toBe("0.25");
+    expect(probpose).not.toContain("--bbox_vis_beta");
+
+    const pos = buildInferenceArgs(baseConfig({ chiralityView: "positive" }), io());
+    expect(valAfter(pos, "--chirality_view")).toBe("positive");
+
+    const neg = buildInferenceArgs(baseConfig({ chiralityView: "negative" }), io());
+    expect(valAfter(neg, "--chirality_view")).toBe("negative");
+
+    // 0 is a valid finite threshold in [0, 1] for poseNmsOksThreshold
+    const nmsZero = buildInferenceArgs(baseConfig({ poseNmsOksThreshold: 0 }), io());
+    expect(valAfter(nmsZero, "--pose_nms_oks_threshold")).toBe("0");
+
+    const nmsOks = buildInferenceArgs(baseConfig({ poseNmsOksThreshold: 0.7 }), io());
+    expect(valAfter(nmsOks, "--pose_nms_oks_threshold")).toBe("0.7");
+    expect(nmsOks).not.toContain("--pose_nms_box_iou");
+
+    const boxIou = buildInferenceArgs(baseConfig({ poseNmsBoxIou: 0.45 }), io());
+    expect(valAfter(boxIou, "--pose_nms_box_iou")).toBe("0.45");
+    expect(boxIou).not.toContain("--pose_nms_oks_threshold");
+  });
+
+  it("emits all 5 flags together on predict and omits all 5 on legacy track fallback", () => {
+    const cfg = baseConfig({
+      bboxVisBeta: 1.0,
+      probposeThreshold: 0.3,
+      chiralityView: "positive",
+      poseNmsOksThreshold: 0.75,
+      poseNmsBoxIou: 0.5,
+    });
+    const predictArgs = buildInferenceArgs(cfg, io());
+    expect(valAfter(predictArgs, "--bbox_vis_beta")).toBe("1");
+    expect(valAfter(predictArgs, "--probpose_threshold")).toBe("0.3");
+    expect(valAfter(predictArgs, "--chirality_view")).toBe("positive");
+    expect(valAfter(predictArgs, "--pose_nms_oks_threshold")).toBe("0.75");
+    expect(valAfter(predictArgs, "--pose_nms_box_iou")).toBe("0.5");
+
+    const trackArgs = buildInferenceArgs(cfg, { ...io(), subcommand: "track" });
+    for (const flag of V3_FLAGS) expect(trackArgs).not.toContain(flag);
+  });
+});

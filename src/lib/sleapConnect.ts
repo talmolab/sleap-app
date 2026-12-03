@@ -75,6 +75,11 @@ export interface TrackJobSpec {
   flip_test?: boolean;
   rescore?: boolean;
   bbox_nms_iou?: number;
+  bbox_vis_beta?: number;
+  probpose_threshold?: number;
+  chirality_view?: "auto" | "positive" | "negative";
+  pose_nms_oks_threshold?: number;
+  pose_nms_box_iou?: number;
   slp_version?: "auto" | "v2" | "v3";
   centroid_only?: boolean;
   centroid_output?: "instance" | "centroid";

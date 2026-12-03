@@ -21,6 +21,9 @@ import { INFERENCE_DEFAULTS as D } from "@/lib/inferenceDefaults";
 /** `worker.info.features` entry for a worker that applies every inference field the app sends. */
 export const WORKER_ALL_TRACK_OPTIONS_FEATURE = "track_options_v2";
 
+/** `worker.info.features` entry for a worker that supports `predict_options_v3` fields (sleap-nn >= 0.4.0a2). */
+export const WORKER_PREDICT_OPTIONS_V3_FEATURE = "predict_options_v3";
+
 /**
  * Names of the settings in `config` that differ from the default but that a
  * worker without {@link WORKER_ALL_TRACK_OPTIONS_FEATURE} won't apply. Empty

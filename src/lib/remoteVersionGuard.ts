@@ -19,12 +19,19 @@ import {
   isBboxHeadKey,
 } from "@/lib/bboxModels";
 import {
+  isSleapNnBelowPredictOptionsV3,
   isSleapNnVersionBelowFloor,
+  MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION,
   parseSleapNnVersion,
   sleapNnSupportsSlp3,
 } from "@/lib/sleapNnVersion";
+import { WORKER_PREDICT_OPTIONS_V3_FEATURE } from "@/lib/remoteInferenceSupport";
 import { SLEAP_CONNECT_PRERELEASE_SPEC } from "@/lib/workerCommand";
-import { normalizeIntegralRefinement } from "@/platform/inferenceArgs";
+import {
+  nonDefaultPredictOptionsV3,
+  normalizeIntegralRefinement,
+  type PredictOptionsV3Config,
+} from "@/platform/inferenceArgs";
 
 /** Minimal config shape inspected by `remoteTrainingVersionProblem`. */
 export interface GuardConfigEntry {
@@ -198,8 +205,75 @@ export function remoteWorkerInferenceProblem(opts: {
 }
 
 /**
+ * Local version guard for `predict_options_v3` inference options
+ * (`bboxVisBeta`, `probposeThreshold`, `chiralityView`, `poseNmsOksThreshold`,
+ * `poseNmsBoxIou`): returns an actionable message when any non-default option
+ * is set and the local `sleap-nn` version is known to be `< 0.4.0a2`, or `null`
+ * otherwise (including when all 5 options are at defaults or version is unknown).
+ */
+export function localPredictOptionsV3Problem(
+  config: PredictOptionsV3Config,
+  sleapNnVersion: string | null | undefined,
+): string | null {
+  const v3Options = nonDefaultPredictOptionsV3(config);
+  if (v3Options.length === 0) return null;
+  if (!isSleapNnBelowPredictOptionsV3(sleapNnVersion)) return null;
+  const verb = v3Options.length === 1 ? "requires" : "require";
+  return (
+    `${v3Options.join(", ")} ${verb} sleap-nn >= ${MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION} ` +
+    `(installed: ${sleapNnVersion}). Update sleap-nn in the Environment panel, or reset these options to defaults.`
+  );
+}
+
+/**
+ * Remote version & capability guard for `predict_options_v3` inference options:
+ * returns an actionable message when any non-default option is set and the
+ * remote worker either has `sleap-nn < 0.4.0a2` OR is missing
+ * `"predict_options_v3"` in `workerInfo.features`.
+ *
+ * Returns `null` when all 5 options are at defaults/unset (zero warnings or
+ * blocks for `0.4.0a1` / `v0.1.0a0` workers), when `workerInfo` isn't available
+ * yet, or when the worker has BOTH `sleap-nn >= 0.4.0a2` and `"predict_options_v3"`.
+ */
+export function remotePredictOptionsV3Problem(
+  config: PredictOptionsV3Config,
+  workerInfo: WorkerInfo | undefined,
+): string | null {
+  const v3Options = nonDefaultPredictOptionsV3(config);
+  if (v3Options.length === 0 || !workerInfo) return null;
+
+  const missingFeature = !(workerInfo.features ?? []).includes(
+    WORKER_PREDICT_OPTIONS_V3_FEATURE,
+  );
+  const belowV3 = isSleapNnBelowPredictOptionsV3(workerInfo.sleapNnVersion);
+  if (!missingFeature && !belowV3) return null;
+
+  const list = v3Options.join(", ");
+  const verb = v3Options.length === 1 ? "requires" : "require";
+  const upgrade = `Upgrade the worker with "${SLEAP_CONNECT_PRERELEASE_SPEC}" (which requires sleap-nn >= ${MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION}) or reset these options to defaults.`;
+
+  if (missingFeature && belowV3) {
+    return (
+      `This worker runs sleap-nn ${workerInfo.sleapNnVersion} and does not advertise "${WORKER_PREDICT_OPTIONS_V3_FEATURE}"; ` +
+      `${list} ${verb} sleap-nn >= ${MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION} and an updated sleap-connect worker. ${upgrade}`
+    );
+  }
+  if (missingFeature) {
+    return (
+      `This worker's sleap-connect does not advertise "${WORKER_PREDICT_OPTIONS_V3_FEATURE}"; ` +
+      `${list} ${verb} an updated sleap-connect worker with sleap-nn >= ${MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION}. ${upgrade}`
+    );
+  }
+  return (
+    `This worker runs sleap-nn ${workerInfo.sleapNnVersion}; ` +
+    `${list} ${verb} sleap-nn >= ${MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION}. ${upgrade}`
+  );
+}
+
+/**
  * Returns a warning string if the selected remote inference options require
- * `sleap-nn >= 0.4.0a0` while the worker is known to run `< 0.4.0a0`, or `null`.
+ * `sleap-nn >= 0.4.0a0` (on a `< 0.4.0a0` worker) or `sleap-nn >= 0.4.0a2` +
+ * `"predict_options_v3"` (when any v3 predict option is non-default), or `null`.
  *
  * CenterNet/SSD box pipelines work on `sleap-nn >= 0.3.5` (guarded by
  * `bboxRemoteProblem` / `bboxRemoteInferenceProblem`), so they are NOT flagged
@@ -210,23 +284,31 @@ export function remoteInferenceVersionWarning(
   workerInfo: WorkerInfo | undefined,
 ): string | null {
   if (!workerInfo) return null;
+  const warnings: string[] = [];
   if (
-    parseSleapNnVersion(workerInfo.sleapNnVersion) === null ||
-    !isSleapNnVersionBelowFloor(workerInfo.sleapNnVersion)
+    parseSleapNnVersion(workerInfo.sleapNnVersion) !== null &&
+    isSleapNnVersionBelowFloor(workerInfo.sleapNnVersion)
   ) {
-    return null;
+    const needs04: string[] = [];
+    const refinement = normalizeIntegralRefinement(config.integralRefinement);
+    if (refinement === "dark" || refinement === "local") {
+      needs04.push(`${refinement.toUpperCase()} peak refinement`);
+    }
+    if (config.precision && config.precision !== "32") {
+      needs04.push(`Precision (${config.precision})`);
+    }
+    if (config.slpVersion === "v3") {
+      needs04.push("SLP 3.0 output");
+    }
+    if (needs04.length > 0) {
+      warnings.push(
+        `This worker runs sleap-nn ${workerInfo.sleapNnVersion}; ${needs04.join(", ")} require sleap-nn >= 0.4.0a0. Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`,
+      );
+    }
   }
-  const needs04: string[] = [];
-  const refinement = normalizeIntegralRefinement(config.integralRefinement);
-  if (refinement === "dark" || refinement === "local") {
-    needs04.push(`${refinement.toUpperCase()} peak refinement`);
+  const v3Problem = remotePredictOptionsV3Problem(config, workerInfo);
+  if (v3Problem) {
+    warnings.push(v3Problem);
   }
-  if (config.precision && config.precision !== "32") {
-    needs04.push(`Precision (${config.precision})`);
-  }
-  if (config.slpVersion === "v3") {
-    needs04.push("SLP 3.0 output");
-  }
-  if (needs04.length === 0) return null;
-  return `This worker runs sleap-nn ${workerInfo.sleapNnVersion}; ${needs04.join(", ")} require sleap-nn >= 0.4.0a0. Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+  return warnings.length > 0 ? warnings.join(" ") : null;
 }
