@@ -2421,10 +2421,21 @@ the <a href="../../tutorial/">Tutorial</a> walks the whole loop.</p>
 <td>Bottom-up, plus identity classes</td>
 <td>Same, for the bottom-up pipeline</td>
 </tr>
+<tr>
+<td><strong>Box Detector</strong></td>
+<td>Predicts a bounding box (with score) around each animal, no poses. Pick <strong>CenterNet</strong>, <strong>SSD</strong>, or <strong>DETR</strong> via preset (<code>sleap-nn &gt;= 0.3.5</code>; DETR needs <code>&gt;= 0.4.0a0</code> + backbones extra)</td>
+<td>Detecting animals as boxes, from drawn boxes or boxes derived from poses/masks</td>
+</tr>
+<tr>
+<td><strong>Top-Down (Box Crops)</strong></td>
+<td>Finds a box per animal, then crops and resizes each box for a centered-instance pose model (<code>sleap-nn &gt;= 0.3.5</code>)</td>
+<td>Multiple animals whose sizes vary across the frame or camera</td>
+</tr>
 </tbody>
 </table>
-<p>Top-down trains <strong>two</strong> models — a <strong>centroid</strong> model and a <strong>centered instance</strong>
-model — so the panel shows two config slots. The other types use one.</p>
+<p>Two-stage pipelines (<strong>Top-Down</strong>, <strong>Top-Down + ID</strong>, and <strong>Top-Down (Box
+Crops)</strong>) train <strong>two</strong> models, so the panel shows two config slots. The other
+types use one.</p>
 <div class="admonition tip">
 <p class="admonition-title">Pick the anchor part deliberately</p>
 <p>Top-down crops around the anchor part on every frame, so it must be central
@@ -2467,7 +2478,9 @@ current frame before committing.</p>
   slot under <strong>Model Type &amp; Configs</strong>. These settings are <em>hyperparameters</em>:
   you choose them before training. The model's <em>parameters</em>, its weights, are
   what training learns. The app fills each slot from your last trained run, or
-  from a built-in baseline profile.</li>
+  from a built-in baseline profile. You can also load a legacy TensorFlow SLEAP
+  (1.4 and earlier) <code>training_config.json</code> file — the app converts its settings
+  onto the matching <code>sleap-nn</code> baseline profile automatically.</li>
 <li><strong>Backbone.</strong> The network the model is built on. <strong>UNet</strong> is the default and
   works well for most projects. <strong>ConvNeXt</strong> and <strong>Swin Transformer</strong> can start
   from weights pretrained on ImageNet, but they need color (RGB) input. See sleap-nn's
@@ -2509,7 +2522,7 @@ defaults…</strong> to start over.</p>
 <tbody>
 <tr>
 <td><strong>Pipeline Type</strong></td>
-<td>The pipeline, plus pipeline-wide fields such as <strong>Anchor Part</strong> and sigma</td>
+<td>The pipeline, plus pipeline-wide fields such as <strong>Anchor Part</strong> and sigma, and for box pipelines <strong>Box source</strong>, <strong>Box padding (px)</strong>, <strong>Instance crops</strong>, <strong>Crop shape</strong>, and <strong>Crop margin</strong></td>
 </tr>
 <tr>
 <td><strong>Inference Target</strong></td>
@@ -2521,7 +2534,7 @@ defaults…</strong> to start over.</p>
 </tr>
 <tr>
 <td><strong>Performance</strong></td>
-<td><strong>Data Pipeline</strong> (Stream (no caching), Cache in Memory, Cache to Disk), <strong>Dataloader Workers</strong>, <strong>Accelerator</strong>, <strong>Number of Devices</strong>, <strong>Multi-GPU Strategy</strong></td>
+<td><strong>Data Pipeline</strong> (Stream (no caching), Cache in Memory, Cache to Disk), <strong>Dataloader Workers</strong>, <strong>Accelerator</strong>, <strong>Number of Devices</strong>, <strong>Multi-GPU Strategy</strong>, <strong>GPU Indices</strong></td>
 </tr>
 <tr>
 <td><strong>W&amp;B</strong></td>
@@ -2552,19 +2565,19 @@ defaults…</strong> to start over.</p>
 <tbody>
 <tr>
 <td><strong>Data</strong></td>
-<td><strong>Validation Fraction</strong>, <strong>Overfit Mode (train=val)</strong>, <strong>Random Seed</strong>, <strong>Input Scaling</strong>, and <strong>Crop Size</strong>. Size the crop from <a href="../instance-size/">Instance Size Distribution</a>, not from a guess</td>
+<td><strong>Validation Fraction</strong>, <strong>Overfit Mode (train=val)</strong>, <strong>Random Seed</strong>, <strong>Use Negative Frames</strong> / <strong>Negative Loss Weight</strong>, <strong>Input Scaling</strong>, and <strong>Crop Size</strong>. Size fixed crops from <a href="../instance-size/">Instance Size Distribution</a>, not from a guess</td>
 </tr>
 <tr>
 <td><strong>Augmentation</strong></td>
-<td><strong>Rotation</strong>, <strong>Scale</strong>, <strong>Uniform Noise</strong>, <strong>Gaussian Noise</strong>, <strong>Contrast</strong>, <strong>Brightness</strong>. Usually the cheapest accuracy you can buy on a small labeled set</td>
+<td><strong>Rotation</strong>, <strong>Scale</strong>, <strong>Uniform Noise</strong>, <strong>Gaussian Noise</strong>, <strong>Contrast</strong>, <strong>Brightness</strong>, <strong>Flip Left/Right</strong>. Usually the cheapest accuracy you can buy on a small labeled set</td>
 </tr>
 <tr>
 <td><strong>Optimization</strong></td>
-<td><strong>Batch Size</strong>, <strong>Epochs</strong>, <strong>Initial Learning Rate</strong>, <strong>LR Scheduler</strong>, <strong>Stop Training on Plateau</strong>, and <strong>Online Mining</strong> for datasets with a few very hard frames</td>
+<td><strong>Optimizer</strong> (<code>Adam</code> / <code>AdamW</code>), <strong>Steps per Epoch</strong> / <strong>Min Steps per Epoch</strong>, <strong>Batch Size</strong>, <strong>Epochs</strong>, <strong>Initial Learning Rate</strong>, <strong>LR Scheduler</strong>, <strong>Stop Training on Plateau</strong>, and <strong>Online Mining</strong> for datasets with a few very hard frames</td>
 </tr>
 <tr>
 <td><strong>Model</strong></td>
-<td><strong>Backbone</strong> (UNet, ConvNeXt, Swin Transformer), <strong>Max Stride</strong>, <strong>Filters</strong>, <strong>Filters Rate</strong>, <strong>Middle Block</strong>, and more</td>
+<td><strong>Backbone</strong> (UNet, ConvNeXt, Swin Transformer), <strong>Max Stride</strong>, <strong>Filters</strong>, <strong>Filters Rate</strong>, <strong>Middle Block</strong>, sub-head settings (bottom-up <strong>Sigma for Edges</strong> / <strong>PAFs Output Stride</strong>, bottom-up ID <strong>Class Maps Sigma</strong> / <strong>Class Maps Output Stride</strong>, top-down ID <strong>FC Layers</strong> / <strong>FC Units</strong> / <strong>Global Pool</strong>), and more</td>
 </tr>
 </tbody>
 </table>

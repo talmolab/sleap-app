@@ -1306,6 +1306,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Checking a video&#x27;s frames">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#trimmed-mp4-and-mov-videos-edit-lists" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Trimmed MP4 and MOV videos (edit lists)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2317,6 +2334,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Checking a video&#x27;s frames">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#trimmed-mp4-and-mov-videos-edit-lists" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Trimmed MP4 and MOV videos (edit lists)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2535,6 +2569,28 @@ read or that showed a different image when jumped to.</p>
 numbers, so if the re-encoded copy has a different number of frames and the
 video already has labels, the app won't switch to it (the labels would land on
 the wrong images). The project keeps using the original.</p>
+<h3 id="trimmed-mp4-and-mov-videos-edit-lists">Trimmed MP4 and MOV videos (edit lists)<a class="headerlink" href="#trimmed-mp4-and-mov-videos-edit-lists" title="Permanent link">&para;</a></h3>
+<p>Clips cut with <code>ffmpeg -c copy</code> (stream copy) often carry an MP4/MOV edit list
+that hides a few leading reference frames before the cut point. Like <code>ffmpeg</code>
+and Python SLEAP, SLEAP App skips those hidden frames so frame 0 is the first
+frame actually shown.</p>
+<p>Earlier versions of SLEAP App counted those hidden frames, placing labels made
+in them <code>N</code> frames too late. When you open a <code>.slp</code> project (or locate a
+missing video) that already has user-made labels or suggestions on an MP4/MOV
+file with hidden leading frames, the app detects them and asks per video:</p>
+<ul>
+<li><strong>Keep as is</strong> <em>(default, and chosen if you close the prompt)</em> — keeps frame
+  numbers unchanged. Choose this for labels made in Python SLEAP or another
+  <code>ffmpeg</code>-based tool.</li>
+<li><strong>Shift N frames earlier</strong> — moves user-made labels (instances, boxes,
+  centroids, masks, label images, ROIs, negative-frame marks) and suggestions
+  <code>N</code> frames earlier in one undoable step (<strong>Edit ▸ Undo</strong>), drops any that
+  sat on hidden frames before frame 0, and leaves predictions (and user
+  instances linked to a prediction on the same frame) in place.</li>
+</ul>
+<p>Your answer is recorded per video in the project's provenance so you aren't
+asked about that video again. View-only SLP 3.0 projects are left untouched
+and are not prompted.</p>
 <h2 id="when-videos-move">When videos move<a class="headerlink" href="#when-videos-move" title="Permanent link">&para;</a></h2>
 <p>A <code>.slp</code> project stores paths to its videos. Move the videos, or open the project
 on another machine, and those paths stop resolving.</p>

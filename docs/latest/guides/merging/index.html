@@ -2300,8 +2300,11 @@ preview and conflict review:</p>
 </ul>
 <p>Each merged file is its own undo step. A file that can't be read, or whose
 skeleton differs, can only be skipped; the others still merge.</p>
-<p>Videos are matched by <strong>basename</strong> and tracks by <strong>name</strong>, so two projects
-labeling the same videos line up even if the files sit at different paths.</p>
+<p>Videos are matched by <strong>full path</strong> first, then by the shortest unambiguous path
+ending (for example <code>session2/cam.mp4</code> when a project has both
+<code>session1/cam.mp4</code> and <code>session2/cam.mp4</code>), and finally by unique filename —
+ambiguous filenames are added as new videos rather than merged onto the wrong
+one. Tracks are matched by <strong>name</strong>.</p>
 <div class="admonition warning">
 <p class="admonition-title">The skeletons must match</p>
 <p>If the incoming file's skeleton differs from this project's, the preview

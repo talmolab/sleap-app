@@ -2261,8 +2261,8 @@ have.</p>
 goes further:</p>
 <ul>
 <li><strong><a href="../guides/label-qc/#what-it-checks">Structural and geometric checks</a></strong> —
-  duplicate instances, left/right swaps, chains labeled out of order, one
-  animal split into two instances.</li>
+  duplicate instances, drawn bounding boxes, left/right swaps, chains labeled
+  out of order, one animal split into two instances.</li>
 <li><strong><a href="../guides/label-qc/#the-gmm-score">GMM score</a></strong> next to the anomaly score.</li>
 <li><strong><a href="../guides/label-qc/#the-label-qc-panel">Flags on the video</a></strong> and a side
   panel to step through them frame by frame.</li>
@@ -2284,6 +2284,11 @@ goes further:</p>
   before you start.</li>
 <li><strong><a href="../guides/inference/#exporting-a-model">ONNX and TensorRT</a></strong> — export a
   trained model for faster inference, and run it from the Inference panel.</li>
+<li><strong><a href="../guides/inference/#models">Box detectors and multi-skeleton inference</a></strong> —
+  train and run <strong>Box Detector</strong> (CenterNet, SSD, DETR) and <strong>Top-Down (Box
+  Crops)</strong> pipelines locally or remotely, and run matched models per skeleton
+  with per-skeleton inference and tracking settings (including <strong>Kalman Tracked
+  Nodes</strong>) in multi-skeleton projects.</li>
 </ul>
 <h2 id="videos-and-saving">Videos and saving<a class="headerlink" href="#videos-and-saving" title="Permanent link">&para;</a></h2>
 <ul>

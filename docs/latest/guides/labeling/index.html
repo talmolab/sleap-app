@@ -2714,12 +2714,13 @@ negative frame is a deliberate statement that there are no animals. That's why
 marking one asks before removing instances: marking a frame with an animal on
 it would teach the model the wrong thing.</p>
 <div class="admonition note">
-<p class="admonition-title">Training doesn't use negative frames yet</p>
-<p>sleap-nn can train on negative frames, but only when its
-<code>use_negative_frames</code> setting is on, and it's off by default. The Training
-panel doesn't turn it on yet, so marking frames negative records them in
-the project (and in the <a href="../label-qc/">Label Quality Check</a>) but doesn't
-change training today.</p>
+<p class="admonition-title">Enabling negative frames in training</p>
+<p><code>sleap-nn</code> skips negative frames by default. To train on them, enable <strong>Use
+Negative Frames</strong> (and optionally adjust <strong>Negative Loss Weight</strong>) under
+<strong>Data</strong> in the training <a href="../training/#full-configuration">Full Configuration…</a>
+dialog. This applies to centroid, single-animal, bottom-up, and box-detector
+models; it has no effect on centered-instance or top-down-ID cropping
+models.</p>
 </div>
 <h2 id="undo">Undo<a class="headerlink" href="#undo" title="Permanent link">&para;</a></h2>
 <p>Every edit goes through a command with a frame-level snapshot, so <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-z">Z</kbd></span> /

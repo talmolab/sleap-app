@@ -1506,6 +1506,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#worker-version-requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Worker version requirements
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#while-it-runs" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2431,6 +2442,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#worker-version-requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Worker version requirements
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#while-it-runs" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2695,6 +2717,38 @@ offers to <strong>Also embed</strong> those frames so they can be predicted too.
 <p>Remote inference runs on files already on the worker. In the <strong>Inference</strong>
 panel, set <strong>Data Path (on worker)</strong> to a <code>.slp</code> or video on the worker and add
 model folders with <strong>Browse Worker</strong>.</p>
+<h3 id="worker-version-requirements">Worker version requirements<a class="headerlink" href="#worker-version-requirements" title="Permanent link">&para;</a></h3>
+<p>Starting the worker with <code>sleap-connect[nn]&gt;=0.1.0a0</code> installs the latest
+<code>0.1.x</code> pre-release of <code>sleap-connect</code> along with <code>sleap-nn 0.4</code> and the
+pretrained backbones extra (<code>timm</code>, <code>transformers</code>). If you connect to a worker
+running an older environment, the app checks compatibility before starting a
+job:</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Worker requirement</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Box Detector</strong> (CenterNet / SSD) &amp; <strong>Top-Down (Box Crops)</strong> training</td>
+<td><code>sleap-nn &gt;= 0.3.5</code></td>
+</tr>
+<tr>
+<td><strong>Box Detector</strong> / <strong>Top-Down (Box Crops)</strong> inference (including post-training)</td>
+<td><code>sleap-nn &gt;= 0.3.5</code> and <code>bbox_inference</code> or <code>track_options_v2</code> (<code>sleap-connect &gt;= 0.1.0a0</code>)</td>
+</tr>
+<tr>
+<td><strong>DETR</strong> (<code>bbox_detr</code>), pretrained backbones, <strong>DARK</strong>/<strong>Local</strong> refinement, non-fp32 <strong>Precision</strong>, and <strong>SLP 3.0</strong> worker-file labels / output</td>
+<td><code>sleap-nn &gt;= 0.4.0a0</code> (plus the <code>backbones</code> extra for DETR and pretrained backbones)</td>
+</tr>
+<tr>
+<td><strong>BBox Visibility Beta</strong>, <strong>ProbPose Threshold</strong>, <strong>Chirality View</strong>, and <strong>Pose-NMS</strong> (when non-default)</td>
+<td><code>sleap-nn &gt;= 0.4.0a2</code> and a worker advertising <code>predict_options_v3</code></td>
+</tr>
+</tbody>
+</table>
 <h3 id="while-it-runs">While it runs<a class="headerlink" href="#while-it-runs" title="Permanent link">&para;</a></h3>
 <p>A remote training run starts as a compact card with each model's epoch and loss.
 <strong>Watch Live</strong> switches to the full progress view and loss plot. <strong>Open in
