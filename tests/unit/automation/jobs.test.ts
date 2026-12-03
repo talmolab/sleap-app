@@ -4,9 +4,10 @@ import { describe, it, expect, beforeEach } from "../../bun-test";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useInferenceStore, type InferenceConfig } from "@/stores/inferenceStore";
-import { defaultHyperparams, useTrainingStore, type ConfigFile } from "@/stores/trainingStore";
+import { defaultHyperparams, useTrainingStore, withRunMaxEpochs, type ConfigFile } from "@/stores/trainingStore";
 import { registry } from "@/automation/tools";
 import { askThenRun, jobEnv } from "@/automation/jobTools";
+import { setTrainingPanelStart, type TrainingPanelStart } from "@/stores/trainingPanelStart";
 import { enabledLevels } from "@/automation/levels";
 import type { DiscoveredModel } from "@/lib/modelDiscovery";
 import { AutomationError } from "@/automation/errors";
@@ -38,6 +39,18 @@ const MODELS = [model("c2", "centroid", 3), model("ci2", "centered_instance", 2)
 let started: InferenceConfig[] = [];
 let trained = 0;
 let stopped: string[] = [];
+let runEpochs: (number | undefined)[] = [];
+/** The Training panel's Start Training, as the panel publishes it. */
+const panel = (over: Partial<TrainingPanelStart> = {}): TrainingPanelStart => ({
+  problem: null,
+  remote: false,
+  start: async (o) => {
+    trained++;
+    runEpochs.push(o?.maxEpochs);
+    useTrainingStore.setState({ status: "running" });
+  },
+  ...over,
+});
 
 beforeEach(() => {
   loadFixtureWithOneInstance();
@@ -47,10 +60,16 @@ beforeEach(() => {
   started = [];
   trained = 0;
   stopped = [];
+  runEpochs = [];
+  jobEnv.startWaitMs = 200;
+  setTrainingPanelStart(panel());
   useConfirmStore.setState({ request: null });
   useInferenceStore.setState({
     status: "idle",
-    startInference: async (c: InferenceConfig) => void started.push(c),
+    startInference: async (c: InferenceConfig) => {
+      started.push(c);
+      useInferenceStore.setState({ status: "running" });
+    },
     cancelInference: async () => void stopped.push("inference"),
   });
   const cfg = (slot: string): ConfigFile =>
@@ -106,6 +125,7 @@ describe("Run jobs", () => {
     await answer(true);
     expect(json(await call).pipeline).toBe("bottom-up");
     expect(started[0]).toMatchObject({ frameRange: { start: 5, end: 9 }, videoIndex: 0 });
+    useInferenceStore.setState({ status: "idle" });
     expect(await code(() => registry.call("start_inference", { models: ["c2", "bu"], target: "suggestions" }, JOBS))).toBe("BAD_INPUT");
     expect(await code(() => registry.call("start_inference", { models: ["nope"], target: "suggestions" }, JOBS))).toBe("BAD_INPUT");
     expect(await code(() => registry.call("start_inference", { target: "range", start: 9, end: 5 }, JOBS))).toBe("BAD_INPUT");
@@ -128,15 +148,40 @@ describe("Run jobs", () => {
     expect(ran).toBe(1);
   });
 
-  it("start_training shows the models and applies max_epochs only after the OK", async () => {
+  // Why: AI-started training must be the Train button's run (its checks, its post-training inference), and an
+  // epoch count the AI asked for is for that run only, never written into the user's saved configs.
+  it("start_training runs the panel's Start Training, with max_epochs for this run only", async () => {
     const call = registry.call("start_training", { max_epochs: 7 }, JOBS);
     const req = await answer(true);
     expect(req?.message).toContain("Centroid: ");
     expect(req?.message).toContain("7 epochs");
-    expect(json(await call)).toMatchObject({ status: "started", job_id: "training", model_type: "top_down" });
+    expect(req?.message).toContain("this run only");
+    expect(json(await call)).toMatchObject({ status: "started", job_id: "training", model_type: "top_down", max_epochs_this_run: 7 });
     expect(trained).toBe(1);
-    expect(useTrainingStore.getState().config.configs.every((c) => c.hyperparams.maxEpochs === 7)).toBe(true);
+    expect(runEpochs).toEqual([7]);
+    expect(useTrainingStore.getState().config.configs.every((c) => c.hyperparams.maxEpochs === defaultHyperparams.maxEpochs)).toBe(true);
     expect(useAppStore.getState().sidebarOpenPanels).toContain("training");
+  });
+
+  it("start_training refuses what the Train button would, and remote training", async () => {
+    setTrainingPanelStart(panel({ problem: "There are no labeled frames to train on." }));
+    const msg = await registry.call("start_training", {}, JOBS).catch((e: AutomationError) => e.message);
+    expect(msg).toContain("no labeled frames");
+    setTrainingPanelStart(panel({ remote: true }));
+    const r = await registry.call("start_training", {}, JOBS).then((x) => json(x), (e: AutomationError) => e.code);
+    expect(r).toBe("BAD_INPUT");
+    expect(useTrainingStore.getState().config.modelType).toBe("top_down");
+    expect(trained).toBe(0);
+  });
+
+  // Why: after the user's yes, the job can still back out (SLEAP asks to save first, a check fails);
+  // the AI must not be told it started.
+  it("answers 'requested' when the job doesn't start after the OK", async () => {
+    setTrainingPanelStart(panel({ start: async () => void trained++ }));
+    const call = registry.call("start_training", {}, JOBS);
+    await answer(true);
+    expect(json(await call).status).toBe("requested");
+    expect(trained).toBe(1);
   });
 
   it("stop_job stops early or cancels, after the OK", async () => {
@@ -193,3 +238,14 @@ describe("Run jobs", () => {
     expect(await code(() => registry.call("list_models", {}))).toBe("BAD_INPUT");
   });
 });
+
+describe("max epochs for one run", () => {
+  it("sets every model's max epochs on a copy and leaves the saved config alone", () => {
+    const saved = useTrainingStore.getState().config;
+    const run = withRunMaxEpochs(saved, 3);
+    expect(run.configs.every((c) => c.hyperparams.maxEpochs === 3)).toBe(true);
+    expect(saved.configs.every((c) => c.hyperparams.maxEpochs === defaultHyperparams.maxEpochs)).toBe(true);
+    expect(withRunMaxEpochs(saved, undefined)).toBe(saved);
+  });
+});
+

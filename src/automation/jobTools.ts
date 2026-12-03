@@ -7,6 +7,7 @@
  * One training and one inference run at a time, so their job ids are simply
  * "training" and "inference".
  */
+import { trainingPanelStart } from "@/stores/trainingPanelStart";
 import { useAppStore } from "@/stores/appStore";
 import { confirmDialog, type ConfirmRequest } from "@/stores/confirmStore";
 import { useInferenceStore, type InferenceConfig, type PipelineType } from "@/stores/inferenceStore";
@@ -30,6 +31,8 @@ const JOB: Omit<ToolAnnotations, "title"> = { readOnlyHint: false, destructiveHi
 export const jobEnv = {
   desktop: (): boolean => isTauri,
   findModels: (dir: string): Promise<DiscoveredModel[]> => findTrainedModels(dir),
+  /** How long after the user's yes a job has to show it's running before we say "requested". */
+  startWaitMs: 4000,
 };
 
 function requireDesktop(): void {
@@ -55,8 +58,8 @@ export async function askThenRun(
   req: ConfirmRequest,
   action: () => Promise<unknown> | unknown,
   waitMs = JOB_CONFIRM_WAIT_MS,
-  opts: { onDecline?: () => void } = {},
-): Promise<"started" | "declined" | "waiting"> {
+  opts: { onDecline?: () => void; running?: () => boolean } = {},
+): Promise<"started" | "requested" | "declined" | "waiting"> {
   const who = ctx.client || "An AI app";
   // Checked again right before asking: SLEAP shows one confirm at a time, so
   // asking now would cancel a dialog the user opened meanwhile (and their
@@ -68,16 +71,35 @@ export async function askThenRun(
     throw e;
   }
   const answer = confirmDialog({ ...req, title: `${who}: ${req.title ?? "Run a job?"}` }).then(async (ok) => {
-    if (ok) await action();
-    else opts.onDecline?.();
-    return ok ? ("started" as const) : ("declined" as const);
+    if (!ok) {
+      opts.onDecline?.();
+      return "declined" as const;
+    }
+    await action();
+    // The job can still back out after the user's yes (SLEAP asks to save
+    // first, a check fails): say "started" only once it really is running.
+    if (opts.running && !(await becomes(opts.running, jobEnv.startWaitMs))) return "requested" as const;
+    return "started" as const;
   });
   const timeout = new Promise<"waiting">((r) => setTimeout(() => r("waiting"), waitMs));
   return Promise.race([answer, timeout]);
 }
 
-const outcome = (r: "started" | "declined" | "waiting", job: string, extra: Record<string, unknown> = {}) =>
-  r === "declined"
+async function becomes(check: () => boolean, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (!check() && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+  return check();
+}
+
+const outcome = (r: "started" | "requested" | "declined" | "waiting", job: string, extra: Record<string, unknown> = {}) =>
+  r === "requested"
+    ? textResult({
+        status: "requested",
+        job_id: job,
+        message: "The user said yes, but it isn't running yet: SLEAP may be asking them something first (like saving), or a check stopped it. Call get_jobs to see.",
+        ...extra,
+      })
+    : r === "declined"
     ? textResult({ status: "declined", message: "The user said no in SLEAP. Don't retry unless they ask." })
     : r === "waiting"
       ? textResult({ status: "waiting_for_user", job_id: job, message: "SLEAP is asking the user. Call get_jobs in a minute to see whether it started." })
@@ -160,12 +182,12 @@ export const startTrainingTool: Tool = {
   name: "start_training",
   level: "jobs",
   description:
-    "Train models on this computer with the Training panel's settings (optionally another model type and max epochs). SLEAP opens the Training panel and asks the user first, showing what will train. Returns job_id \"training\"; follow it with get_jobs. One training at a time.",
+    "Train models on this computer exactly as the Training panel's Start Training button does: its settings, its checks, and the post-training inference it shows. Optionally another model type, and max epochs for this run only. SLEAP opens the Training panel and asks the user first, showing what will train. Returns job_id \"training\"; follow it with get_jobs. One training at a time.",
   inputSchema: {
     type: "object",
     properties: {
       model_type: { type: "string", enum: MODEL_TYPES, description: "Default: what the Training panel has selected." },
-      max_epochs: { type: "integer", minimum: 1, maximum: 1000, description: "Override every model's max epochs." },
+      max_epochs: { type: "integer", minimum: 1, maximum: 1000, description: "Max epochs for every model, this run only." },
     },
     additionalProperties: false,
   },
@@ -188,9 +210,21 @@ export const startTrainingTool: Tool = {
     if (args.model_type && args.model_type !== userType) {
       training.setConfig("modelType", args.model_type as ModelType);
     }
-    if (!(await trainingConfigsReady())) {
+    if (!(await trainingConfigsReady()) || !(await panelReady())) {
       restoreType();
       throw new AutomationError("BUSY", "The Training panel hasn't loaded its settings yet. Try again in a few seconds.");
+    }
+    const panel = trainingPanelStart()!;
+    if (panel.remote) {
+      restoreType();
+      throw new AutomationError(
+        "BAD_INPUT",
+        "The Training panel is set to train on a remote worker; AI apps can only start training on this computer. Ask the user to switch it to this computer.",
+      );
+    }
+    if (panel.problem) {
+      restoreType();
+      throw new AutomationError("BAD_INPUT", `Start Training is disabled: ${panel.problem}`);
     }
     const { config } = useTrainingStore.getState();
     const epochs = args.max_epochs as number | undefined;
@@ -204,23 +238,27 @@ export const startTrainingTool: Tool = {
       ctx,
       {
         title: "Start training?",
-        message: `Train ${config.modelType.replace(/_/g, "-")} on this computer with the Training panel's settings:\n${lines.join("\n")}\n\nYou can stop it any time from the Training panel.`,
+        message:
+          `Train ${config.modelType.replace(/_/g, "-")} on this computer, as Start Training in the Training panel would:\n${lines.join("\n")}` +
+          (epochs !== undefined ? `\n\n${epochs} epochs is for this run only; your saved settings don't change.` : "") +
+          "\n\nYou can stop it any time from the Training panel.",
         confirmLabel: "Start training",
       },
       () => {
-        if (epochs !== undefined) {
-          const st = useTrainingStore.getState();
-          for (const c of st.config.configs) st.updateConfigHyperparams(c.slot, { maxEpochs: epochs });
-        }
         // Runs until training ends; don't hold the AI app's request open.
-        void useTrainingStore.getState().startTraining({});
+        void trainingPanelStart()?.start({ maxEpochs: epochs });
       },
       JOB_CONFIRM_WAIT_MS,
-      { onDecline: restoreType },
+      { onDecline: restoreType, running: () => useTrainingStore.getState().status === "running" },
     );
-    return outcome(r, "training", { model_type: config.modelType });
+    return outcome(r, "training", { model_type: config.modelType, ...(epochs !== undefined ? { max_epochs_this_run: epochs } : {}) });
   },
 };
+
+/** Wait for the Training panel to publish its Start Training (it just opened). */
+async function panelReady(ms = 5000): Promise<boolean> {
+  return becomes(() => trainingPanelStart() !== null, ms);
+}
 
 const TARGETS = ["suggestions", "all_videos", "video", "user_labeled", "predicted", "range"] as const;
 
@@ -321,6 +359,8 @@ export const startInferenceTool: Tool = {
         useAppStore.getState().openPanel("inference");
         void useInferenceStore.getState().startInference(config);
       },
+      JOB_CONFIRM_WAIT_MS,
+      { running: () => useInferenceStore.getState().status === "running" },
     );
     return outcome(r, "inference", { pipeline, models: chosen.map(runName), target });
   },
