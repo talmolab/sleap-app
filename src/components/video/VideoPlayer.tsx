@@ -969,6 +969,14 @@ export function VideoPlayer() {
   const offsetX = displayW > 0 && displayH > 0 ? (cw - displayW * baseScale) / 2 : 0;
   const offsetY = displayW > 0 && displayH > 0 ? (ch - displayH * baseScale) / 2 : 0;
   const canvasFit: CanvasFit = { cw, ch, baseScale, offsetX, offsetY };
+  /** Zoom and pan so these drawn boxes (their rotated corners, + padding) fill the view. */
+  const fitBoxes = (boxes: object[]) => {
+    const pts = boxes.flatMap((b) =>
+      ((b as { corners?: number[][] }).corners ?? []).map(([x, y]) => ({ x, y })),
+    );
+    applyView(fitPointsView(pts, canvasFit));
+  };
+
   /** Jump to a computed view (no-op for null). */
   const applyView = (v: CanvasView | null) => {
     if (!v) return;
@@ -1812,6 +1820,22 @@ export function VideoPlayer() {
   useEffect(() => {
     useAppStore.getState().set("selectedBboxIdx", null);
   }, [frameIdx, video]);
+
+  // Label QC: select a flagged box once its frame is on screen (after the
+  // frame-change clear above, which runs first), and zoom to it (with a
+  // duplicate's partner box in view too).
+  const qcBboxFocus = useQcStore((s) => s.bboxFocus);
+  useEffect(() => {
+    if (!qcBboxFocus || !labeledFrame) return;
+    const boxes = labeledFrame.bboxes ?? [];
+    const idx = boxes.indexOf(qcBboxFocus.box as never);
+    if (idx < 0) return;
+    useQcStore.setState({ bboxFocus: null });
+    useAppStore.getState().set("selectedBboxIdx", idx);
+    const also = qcBboxFocus.also && boxes.includes(qcBboxFocus.also as never) ? [qcBboxFocus.also] : [];
+    fitBoxes([qcBboxFocus.box, ...also]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qcBboxFocus, labeledFrame]);
 
   // Esc leaves the box tool, else drops the box selection.
   useEffect(() => {
@@ -2728,10 +2752,16 @@ export function VideoPlayer() {
   }, [actualSize, baseScale]);
 
   // Opening or closing the Label QC Review window resizes the canvas: zoom
-  // back to the instance under review.
+  // back to the instance (or flagged box) under review.
   useEffect(() => {
-    if (useQcStore.getState().reviewOpen && useAppStore.getState().instance)
-      useAppStore.getState().set("fitSelection", true);
+    if (!useQcStore.getState().reviewOpen) return;
+    const st = useAppStore.getState();
+    if (st.instance) st.set("fitSelection", true);
+    else if (st.selectedBboxIdx !== null) {
+      const box = labeledFrame?.bboxes?.[st.selectedBboxIdx];
+      if (box) fitBoxes([box]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [containerSize]);
 
   // Reset the view to default (zoom=1, no pan, fit-frame) on demand. Driven by a

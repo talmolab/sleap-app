@@ -5,7 +5,8 @@
  * Given the LabeledFrame under the cursor (or `null` if none) and whether that
  * frame is a video suggestion, it produces the tooltip lines:
  *
- *   Frame {frameIdx + 1}          — 1-based, exactly like PyQt
+ *   Frame {frameIdx}              — 0-based, like the status bar, Go to Frame
+ *                                   and the URL `#f=` (PyQt shows idx + 1)
  *   <semantic line>               — one line describing the frame's mark
  *   {n} predicted instance(s)     — only when > 0 (PyQt lists predicted first)
  *   {n} user instance(s)          — only when > 0
@@ -34,7 +35,7 @@ export interface FrameHoverInfoOptions {
 }
 
 export interface FrameHoverInfo {
-  /** Tooltip lines, top to bottom (already 1-based, PyQt-worded). */
+  /** Tooltip lines, top to bottom (0-based frame header, PyQt-worded). */
   lines: string[];
 }
 
@@ -42,7 +43,7 @@ export interface FrameHoverInfo {
  * Build the hover-tooltip lines for `frameIdx`.
  *
  * @param lf The LabeledFrame at this frame, or `null` if none exists.
- * @param frameIdx 0-based frame index (rendered 1-based in the header line).
+ * @param frameIdx 0-based frame index (rendered as-is in the header line).
  * @param options `isSuggested` marks the frame as a video suggestion.
  */
 export function frameHoverInfo(
@@ -50,7 +51,7 @@ export function frameHoverInfo(
   frameIdx: number,
   options: FrameHoverInfoOptions = {},
 ): FrameHoverInfo {
-  const lines: string[] = [`Frame ${frameIdx + 1}`];
+  const lines: string[] = [`Frame ${frameIdx}`];
 
   const isSuggested = options.isSuggested ?? false;
   const userCount = lf ? lf.userInstances.length : 0;

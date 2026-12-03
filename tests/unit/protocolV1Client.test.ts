@@ -743,6 +743,26 @@ describe("protocolV1 WorkerClient", () => {
         code: FS_FORBIDDEN,
       });
     });
+
+    it("fsStat maps the protocol-v2 worker's PATH_NOT_ALLOWED to fs.forbidden, not fs.io_error (#578)", async () => {
+      const identity = await freshIdentity();
+      const socket = new FakeWorkerSocket({
+        handleRequest: (method) => {
+          if (method === "pair.claim") return { result: {} };
+          if (method === "fs.stat") {
+            return {
+              result: { error: "Path is outside the shared folders", error_code: "PATH_NOT_ALLOWED" },
+            };
+          }
+          return { error: { code: "proto.unknown_method", msg: "?" } };
+        },
+      });
+      const client = await pairedClient(identity, socket);
+
+      await expect(client.fsStat("/Volumes/talmo/amick/mice.mp4")).rejects.toMatchObject({
+        code: FS_FORBIDDEN,
+      });
+    });
   });
 
   describe("worker.info / richer job summaries", () => {

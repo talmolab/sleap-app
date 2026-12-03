@@ -57,9 +57,9 @@ export interface GenerateParams {
   perVideo?: number;
   /** Injectable RNG for random sampling (default Math.random). */
   sampleRng?: () => number;
-  /** frame_chunk lower bound, 1-based (default 1). */
+  /** frame_chunk lower bound, 0-based inclusive (default 0). */
   frameFrom?: number;
-  /** frame_chunk upper bound, 1-based inclusive (default 1000). */
+  /** frame_chunk upper bound, 0-based inclusive (default 999). */
   frameTo?: number;
   /** prediction_score: max score to count as "low" (default 3). */
   scoreLimit?: number;
@@ -73,7 +73,7 @@ export interface GenerateParams {
   threshold?: number;
   /** max_displacement: per-track mean-node displacement threshold (default 10). */
   displacementThreshold?: number;
-  /** Global frame-range post-filter (1-based `frameFrom`, exclusive-ish upper). */
+  /** Global frame-range post-filter (0-based, inclusive on both ends). */
   frameRange?: { enabled: boolean; frameFrom: number; frameTo: number };
 }
 
@@ -103,12 +103,15 @@ function isScoredPredicted(inst: unknown): inst is { score: number } {
 /**
  * frame_chunk (suggestions.py:351 `_n_chunk` / `_frame_increment`).
  *
- * For one video: 0-based `range(frameFrom-1, min(frameTo, len(video)))`.
- * `frameFrom > len(video)` -> [] (whole chunk past the end is skipped).
+ * For one video: frames `frameFrom..min(frameTo, len(video)-1)`.
+ * `frameFrom >= len(video)` -> [] (whole chunk past the end is skipped).
  * `frameFrom > frameTo` -> [].
  *
- * @param frameFrom 1-based inclusive lower bound.
- * @param frameTo   1-based inclusive upper bound.
+ * Bounds are 0-based like every other frame number in the app (PyQt's dialog
+ * counts from 1; see #581).
+ *
+ * @param frameFrom 0-based inclusive lower bound.
+ * @param frameTo   0-based inclusive upper bound.
  */
 export function frameChunkFrames(
   video: Video,
@@ -117,11 +120,11 @@ export function frameChunkFrames(
 ): number[] {
   if (frameFrom > frameTo) return [];
   const len = videoLength(video);
-  if (frameFrom > len) return [];
-  const start = frameFrom - 1; // to 0-based
-  const end = Math.min(frameTo, len); // exclusive upper in 0-based range()
+  if (frameFrom >= len) return [];
+  const start = Math.max(0, frameFrom);
+  const end = Math.min(frameTo, len - 1);
   const out: number[] = [];
-  for (let f = start; f < end; f++) out.push(f);
+  for (let f = start; f <= end; f++) out.push(f);
   return out;
 }
 
@@ -304,8 +307,8 @@ function maxDisplacementChunk(
 }
 
 /**
- * Candidate-range for sampling: `{ frameFrom, frameTo }` are 1-based; the
- * resulting 0-based inclusive candidate indices are `[frameFrom-1, frameTo-1]`.
+ * Candidate-range for sampling: `{ frameFrom, frameTo }` are 0-based and
+ * inclusive, so the candidate indices are `[frameFrom, frameTo]`.
  */
 export interface CandidateRange {
   frameFrom: number;
@@ -316,7 +319,7 @@ export interface CandidateRange {
  * stride/random sampling (suggestions.py:82 `basic_form` / `_strided_indices`).
  *
  * Candidate indices for the video are the candidate range (full
- * `0..len(video)-1`, or `frameFrom-1..frameTo-1` when `candidateRange` is set)
+ * `0..len(video)-1`, or `frameFrom..frameTo` when `candidateRange` is set)
  * MINUS frame indices already present in `labels.suggestions` for that video.
  * Then:
  *  - `"stride"`: `inc = max(1, floor(n / perVideo))`; take
@@ -344,8 +347,8 @@ export function sampleFrames(
   let lo = 0;
   let hi = len - 1;
   if (candidateRange) {
-    lo = Math.max(0, candidateRange.frameFrom - 1);
-    hi = Math.min(len - 1, candidateRange.frameTo - 1);
+    lo = Math.max(0, candidateRange.frameFrom);
+    hi = Math.min(len - 1, candidateRange.frameTo);
   }
   if (lo > hi) return [];
 
@@ -395,14 +398,14 @@ export function sampleFrames(
 /** Frame-range descriptor used by the global post-filter and sampling. */
 export interface FrameRange {
   enabled: boolean;
-  frameFrom: number; // 1-based
-  frameTo: number; // 1-based, treated as exclusive upper here
+  frameFrom: number; // 0-based, inclusive
+  frameTo: number; // 0-based, inclusive
 }
 
 /**
  * Global frame-range post-filter (suggestions.py:67-75).
  *
- * When `enabled`, keep frames with `frameFrom-1 <= frameIdx < frameTo`
+ * When `enabled`, keep frames with `frameFrom <= frameIdx <= frameTo`
  * (0-based). When disabled, returns the input unchanged. Applies to
  * velocity/prediction_score/max_displacement only (the dispatcher excludes
  * frame_chunk and stride/random).
@@ -412,9 +415,9 @@ export function applyFrameRangePostFilter(
   frameRange?: FrameRange,
 ): number[] {
   if (!frameRange || !frameRange.enabled) return frames;
-  const lo = frameRange.frameFrom - 1;
+  const lo = frameRange.frameFrom;
   const hi = frameRange.frameTo;
-  return frames.filter((f) => f >= lo && f < hi);
+  return frames.filter((f) => f >= lo && f <= hi);
 }
 
 /**
@@ -447,8 +450,8 @@ function resolveParams(params: GenerateParams): ResolvedParams {
     method,
     perVideo = 20,
     sampleRng = Math.random,
-    frameFrom = 1,
-    frameTo = 1000,
+    frameFrom = 0,
+    frameTo = 999,
     scoreLimit = 3,
     instanceLimitLower = 1,
     instanceLimitUpper = 2,

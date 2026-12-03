@@ -15,6 +15,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { NumberInput } from "@/components/NumberInput";
 import { cn } from "@/lib/utils";
 import { useQcStore } from "@/stores/qcStore";
+import { useAppStore } from "@/stores/appStore";
+import { BOX_QC_KINDS } from "@/lib/analyze/labelQc";
 import { makeQCConfig } from "@/lib/analyze/qc/config";
 import {
   QC_RUN_SETTINGS,
@@ -115,6 +117,44 @@ export const QC_DETECTOR_ROWS: DetectorRow[] = [
     name: "Negative frame",
     help: "Flags a frame marked as having no animals that still has instances on it.",
   },
+  {
+    id: "bbox_points_outside",
+    name: "Pose outside box",
+    help:
+      "Flags a drawn box whose linked instance has points well outside it: the box or the " +
+      "pose is wrong. The threshold is how far outside, as a share of the box's longer side.",
+    thresholds: [{ key: "bboxMargin", label: "margin >" }],
+  },
+  {
+    id: "bbox_no_pose",
+    name: "Box without pose",
+    help:
+      "Flags a drawn box that holds no pose and isn't linked to one, on a frame that has " +
+      "poses: a stray box, or an animal still to label. Skips box categories that never have " +
+      "poses (box-only projects, or boxes such as a pellet's).",
+  },
+  {
+    id: "bbox_duplicate",
+    name: "Duplicate box",
+    help:
+      "Flags two drawn boxes of the same category that sit almost on top of each other on " +
+      "one frame: usually the same thing boxed twice. The threshold is their overlap (IoU).",
+    thresholds: [{ key: "bboxDuplicateIou", label: "IoU ≥" }],
+  },
+  {
+    id: "bbox_degenerate",
+    name: "Zero-size box",
+    help: "Flags a drawn box narrower or shorter than 2 pixels, or missing a corner.",
+  },
+  {
+    id: "bbox_size",
+    name: "Box size outlier",
+    help:
+      "Flags a drawn box far bigger or smaller than usual in its video: a tracked box is " +
+      "compared with its track's boxes, an untracked one with every box of its category. The " +
+      "threshold is a robust z-score on box area; needs at least 6 boxes to compare with.",
+    thresholds: [{ key: "bboxSizeZ", label: "z ≥" }],
+  },
 ];
 
 const RUN_KEYS = new Set<QcNumericSetting>(QC_RUN_SETTINGS);
@@ -133,6 +173,14 @@ export function QcDetectorSettings({
   const setSettings = useQcStore((s) => s.setSettings);
   const resetSettings = useQcStore((s) => s.resetSettings);
   const off = Object.values(settings.enabled).filter((on) => !on).length;
+  // The drawn-box checks are listed only in projects with drawn boxes.
+  const labels = useAppStore((s) => s.labels);
+  // (Checked only while open, so it's current each time the section opens.)
+  const hasDrawnBoxes =
+    open && !!labels?.labeledFrames.some((lf) => (lf.bboxes ?? []).some((b) => !b.isPredicted));
+  const rows = hasDrawnBoxes
+    ? QC_DETECTOR_ROWS
+    : QC_DETECTOR_ROWS.filter((r) => !BOX_QC_KINDS.has(r.id as never));
   const stale = state === "done" && runSettings !== null && runSettingsDiffer(settings, runSettings);
 
   return (
@@ -152,7 +200,7 @@ export function QcDetectorSettings({
       {open && (
         <div className="flex flex-col gap-1.5 border-t border-border/60 px-2 py-1.5">
           <TooltipProvider delayDuration={150}>
-            {QC_DETECTOR_ROWS.map((row) => {
+            {rows.map((row) => {
               const on = settings.enabled[row.id];
               return (
                 <div key={row.id} className="flex flex-col gap-0.5">
