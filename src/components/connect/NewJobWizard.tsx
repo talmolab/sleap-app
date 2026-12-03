@@ -588,11 +588,13 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   const handleModelFolderPicked = (path: string) => {
     setModelDirs((prev) => (prev.includes(path) ? prev : [...prev, path]));
     setSelectedRunId(null);
+    setModelHeadTypes([]);
   };
 
   const removeModelDir = (path: string) => {
     setModelDirs((prev) => prev.filter((d) => d !== path));
     setSelectedRunId(null);
+    setModelHeadTypes([]);
   };
 
   const onUpdateSlot = (slot: string, updates: Partial<ConfigHyperparams>) =>

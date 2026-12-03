@@ -162,6 +162,31 @@ describe("remoteVersionGuard", () => {
         postInference: false,
       }),
     ).toBeNull();
+    // YAML fallback path (no `modelType` field): `bbox_detr: null` / `~` is ignored while active `bbox_detr:` is caught
+    expect(
+      remoteTrainingVersionProblem({
+        modelType: "bbox",
+        configs: [{ content: "model_config:\n  head_configs:\n    bbox_centernet:\n      confmaps: {}\n    bbox_detr: null\n" }],
+        workerInfo: WORKER_03,
+        postInference: false,
+      }),
+    ).toBeNull();
+    expect(
+      remoteTrainingVersionProblem({
+        modelType: "bbox",
+        configs: [{ content: "model_config:\n  head_configs:\n    bbox_centernet:\n      confmaps: {}\n    bbox_detr: ~\n" }],
+        workerInfo: WORKER_03,
+        postInference: false,
+      }),
+    ).toBeNull();
+    expect(
+      remoteTrainingVersionProblem({
+        modelType: "bbox",
+        configs: [{ content: "model_config:\n  head_configs:\n    bbox_detr:\n      detr:\n        hidden_dim: 256\n" }],
+        workerInfo: WORKER_03,
+        postInference: false,
+      }),
+    ).toMatch(/DETR.*0\.4\.0a0/);
     expect(
       remoteTrainingVersionProblem({
         modelType: "top_down_bbox",

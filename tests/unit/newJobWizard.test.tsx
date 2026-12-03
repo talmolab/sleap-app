@@ -25,7 +25,7 @@
  * unlike a bare mocked element would.
  */
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "../bun-test";
-import { render, screen, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from "@testing-library/react";
 import { Skeleton, Video, Labels, LabeledFrame, Instance } from "@talmolab/sleap-io.js";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useConnectStore, type PairedWorker } from "@/stores/connectStore";
@@ -831,6 +831,7 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
   });
 
   afterEach(() => {
+    cleanup();
     useConnectStore.setState({ workerInfo: {}, workerErrors: {} });
   });
 
@@ -842,7 +843,9 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
   }
 
   it("offers Box Detector and Top-Down (Box Crops)", async () => {
+    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.3.5") } });
     renderWizard();
+    await act(async () => {});
     const trigger = screen.getAllByRole("combobox")[0]!;
     fireEvent.pointerDown(trigger, { button: 0 });
     fireEvent.keyDown(trigger, { key: "Enter" });
@@ -858,7 +861,7 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
 
     await waitFor(() => expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("has sleap-nn 0.3.3"));
     expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("sleap-connect[nn]>=0.1.0a0");
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("submits a Box Detector run to a worker on sleap-nn 0.3.5", async () => {
@@ -867,7 +870,9 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     await loadViaBrowse();
     pickModelType("Box Detector");
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(false),
+    );
     expect(screen.queryByTestId("wizard-bbox-problem")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add to queue" }));
 
@@ -887,7 +892,7 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     await waitFor(() =>
       expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("can't run inference with box models"),
     );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("allows inference after training on a worker with bbox_inference OR track_options_v2", async () => {
@@ -899,7 +904,9 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
       pickModelType("Box Detector");
       fireEvent.click(screen.getByRole("checkbox", { name: /Run inference after training/ }));
 
-      await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+      await waitFor(() =>
+        expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(false),
+      );
       expect(screen.queryByTestId("wizard-bbox-problem")).toBeNull();
     }
   });
@@ -913,7 +920,7 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     pickModelType("Top-Down (Box Crops)");
 
     await waitFor(() => expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("has sleap-nn 0.3.4"));
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("blocks bbox_detr on a 0.3.5 worker and on 0.4.0a0 without backbones extra, allows on 0.4.0a0 + backbones", async () => {
@@ -926,10 +933,9 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
       workerInfo: { [WORKER_ID]: info("0.3.5", { features: ["track_options_v2"] }) },
     });
     renderWizard({ labelsPath: SLP_PATH, modelType: "bbox", configs: [detrCfg] });
-    await waitFor(() =>
-      expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("0.4.0a0"),
-    );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await screen.findByText(/worker-skeleton/);
+    expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("0.4.0a0");
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
 
     // 0.4.0a0 without backbones extra -> blocked
     cleanup();
@@ -939,10 +945,9 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
       },
     });
     renderWizard({ labelsPath: SLP_PATH, modelType: "bbox", configs: [detrCfg] });
-    await waitFor(() =>
-      expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("pretrained backbones extra"),
-    );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await screen.findByText(/worker-skeleton/);
+    expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("pretrained backbones extra");
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
 
     // 0.4.0a0 with backbones extra -> allowed
     cleanup();
@@ -952,7 +957,10 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
       },
     });
     renderWizard({ labelsPath: SLP_PATH, modelType: "bbox", configs: [detrCfg] });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+    await screen.findByText(/worker-skeleton/);
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(false),
+    );
     expect(screen.queryByTestId("wizard-bbox-problem")).toBeNull();
   });
 
@@ -962,11 +970,10 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     const pretrainedCfg = useTrainingStore.getState().parseYamlConfig(pretrainedYaml, "pretrained.yaml", "config")!;
     useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.3.5") } });
     renderWizard({ labelsPath: SLP_PATH, modelType: "single_animal", configs: [pretrainedCfg] });
+    await screen.findByText(/worker-skeleton/);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("0.4.0a0"),
-    );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("0.4.0a0");
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("blocks SLP 3.0 worker-file labels on a 0.3.5 worker for both Train and Inference, allows on 0.4.0a0", async () => {
@@ -995,27 +1002,28 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     await waitFor(() =>
       expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("SLP 3.0"),
     );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
 
     // Inference on 0.3.5 -> blocked
     switchToInference();
     fireEvent.click(screen.getByRole("button", { name: /Browse model folder on gpu-box…/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Pick model folder/ }));
-    await waitFor(() =>
-      expect(screen.getByTestId("wizard-bbox-inference-problem").textContent).toContain("SLP 3.0"),
-    );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await screen.findByText(MODEL_DIR_PATH);
+    expect(screen.getByTestId("wizard-bbox-inference-problem").textContent).toContain("SLP 3.0");
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
 
     // Train on 0.4.0a0 -> allowed
     cleanup();
     useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.4.0a0", { features: ["track_options_v2"] }) } });
     renderWizard();
     await loadViaBrowse();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(false),
+    );
     expect(screen.queryByTestId("wizard-bbox-problem")).toBeNull();
   });
 
-  it("enforces split policy on Inference tab for picked bbox_centernet vs bbox_detr runs", async () => {
+  it("enforces split policy on Inference tab for picked bbox_centernet vs bbox_detr runs and clears block on removal", async () => {
     const centernetRun = jobSummary({ jobId: "cn_1", modelTypes: ["bbox_centernet"], labelsPath: "/w/cn.slp" });
     const detrRun = jobSummary({ jobId: "detr_1", modelTypes: ["bbox_detr"], labelsPath: "/w/detr.slp" });
     useConnectStore.setState({
@@ -1036,15 +1044,24 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     // Pick CenterNet on 0.3.5 + track_options_v2 -> allowed!
     const cnBtn = await screen.findByRole("button", { name: /bbox_centernet/ });
     fireEvent.click(cnBtn);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Add to queue" })).not.toBeDisabled());
+    await screen.findByText("/w/models/cn");
     expect(screen.queryByTestId("wizard-bbox-inference-problem")).toBeNull();
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(false);
 
     // Pick DETR on 0.3.5 + track_options_v2 -> blocked as requiring 0.4.0a0!
     const detrBtn = screen.getByRole("button", { name: /bbox_detr/ });
     fireEvent.click(detrBtn);
-    await waitFor(() =>
-      expect(screen.getByTestId("wizard-bbox-inference-problem").textContent).toContain("0.4.0a0"),
-    );
-    expect(screen.getByRole("button", { name: "Add to queue" })).toBeDisabled();
+    await screen.findByText("/w/models/detr");
+    expect(screen.getByTestId("wizard-bbox-inference-problem").textContent).toContain("0.4.0a0");
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
+
+    // Removing the blocked DETR model dir clears stale modelHeadTypes so a manually picked folder can submit.
+    fireEvent.click(screen.getByRole("button", { name: "Remove /w/models/detr" }));
+    expect(screen.queryByTestId("wizard-bbox-inference-problem")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Browse model folder on gpu-box…/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Pick model folder/ }));
+    await screen.findByText(MODEL_DIR_PATH);
+    expect(screen.queryByTestId("wizard-bbox-inference-problem")).toBeNull();
+    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
