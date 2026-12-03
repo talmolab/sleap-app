@@ -4,7 +4,8 @@
  * Desktop only.
  */
 import { useEffect } from "react";
-import { Loader2 } from "lucide-react";
+import { Info, Loader2 } from "lucide-react";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiConnectorStore";
@@ -40,22 +41,15 @@ export function AiConnectorSection() {
         <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">AI apps</h4>
         {busy && <Loader2 className="ml-auto h-3 w-3 animate-spin text-muted-foreground" />}
       </div>
-      <label className="flex cursor-pointer items-start gap-2 text-xs">
+      <label className="flex cursor-pointer items-center gap-2 text-xs">
         <Checkbox
           checked={!!status?.running || (enabled && busy)}
           disabled={busy}
           onCheckedChange={(v) => void setEnabled(v === true)}
           aria-label="Allow AI apps to control SLEAP"
-          className="mt-0.5"
         />
-        <span>
-          Allow AI apps to control SLEAP
-          <span className="block text-[10px] text-muted-foreground">
-            AI apps on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project and suggest
-            fixes. Each app asks you once before it can do anything. Nothing changes until you accept a suggestion,
-            and AI apps can&apos;t save.
-          </span>
-        </span>
+        <span>Allow AI apps to control SLEAP</span>
+        <AboutAiApps />
       </label>
 
       {error && (
@@ -112,6 +106,26 @@ export function AiConnectorSection() {
       <ReviewSuggestionsButton />
       <AiAppList />
     </section>
+  );
+}
+
+/** What turning AI access on means, behind an info icon. */
+export const AI_ACCESS_ABOUT =
+  "AI apps on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project and suggest fixes. " +
+  "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, and AI apps can't save.";
+
+function AboutAiApps() {
+  return (
+    <TooltipProvider delayDuration={200}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Info className="h-3 w-3 shrink-0 cursor-help text-muted-foreground" aria-label="About AI apps" />
+        </TooltipTrigger>
+        <TooltipContent side="bottom" className="max-w-64 text-left" data-testid="ai-access-about">
+          {AI_ACCESS_ABOUT}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
 }
 

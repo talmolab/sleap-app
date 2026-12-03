@@ -1,7 +1,10 @@
 /**
- * Status-bar badge while AI apps are connected to SLEAP ("AI: Cursor"), with
+ * Status-bar badge while AI apps are connected to SLEAP (robot icon + "Cursor"), with
  * a menu to see them, set up another, or turn AI access off. Hidden while
  * nothing is connected, so people who never use AI apps never see it.
+ *
+ * Only one SLEAP window answers AI apps. Every other window shows a muted
+ * badge that says so, with a button to move AI apps to that window.
  */
 import { useEffect, useState } from "react";
 import { Bot } from "lucide-react";
@@ -11,6 +14,8 @@ import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiCo
 
 /** How often the badge re-checks who is still active. */
 const TICK_MS = 30_000;
+/** How often a window re-checks which window answers AI apps. */
+const OWNER_POLL_MS = 5_000;
 
 export function AiConnectedIndicator() {
   const activity = useAiConnectorStore((s) => s.activity);
@@ -22,8 +27,18 @@ export function AiConnectedIndicator() {
     const t = setInterval(() => setNow(Date.now()), TICK_MS);
     return () => clearInterval(t);
   }, []);
+  // Another window can take AI apps over (or give them back): re-read who answers.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const st = useAiConnectorStore.getState();
+      if (st.enabled) void st.refresh();
+    }, OWNER_POLL_MS);
+    return () => clearInterval(t);
+  }, []);
 
-  if (!ownsConnector({ status, windowLabel })) return null;
+  if (!ownsConnector({ status, windowLabel })) {
+    return status?.running ? <OtherWindowBadge ownerAlive={!!status.owner_alive} /> : null;
+  }
   const active = activeClients(activity, now).filter((c) => clients[c.name]?.decision !== "denied");
   if (active.length === 0) return null;
   const names = active.map((c) => c.label);
@@ -38,8 +53,8 @@ export function AiConnectedIndicator() {
           data-testid="ai-connected"
           title={`Connected: ${names.join(", ")}`}
         >
-          <Bot className="h-3 w-3" />
-          AI: {summary}
+          <Bot className="h-3 w-3" aria-label="AI app" />
+          {summary}
         </button>
       </PopoverTrigger>
       <PopoverContent side="top" align="end" className="w-64 p-3 text-xs">
@@ -48,7 +63,7 @@ export function AiConnectedIndicator() {
           {active.map((c) => (
             <li key={c.name}>
               {c.label}
-              {clients[c.name]?.decision !== "allowed" && " (waiting for your OK)"}
+              {clients[c.name]?.decision !== "allowed" && " (not allowed yet)"}
             </li>
           ))}
         </ul>
@@ -69,6 +84,42 @@ export function AiConnectedIndicator() {
         <p className="mt-2 text-[10px] text-muted-foreground">
           Disconnect all turns off &quot;Allow AI apps to control SLEAP&quot;.
         </p>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** In a window that doesn't answer AI apps: say where they are, offer to move them here. */
+function OtherWindowBadge({ ownerAlive }: { ownerAlive: boolean }) {
+  const busy = useAiConnectorStore((s) => s.busy);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="flex h-4 items-center gap-1 rounded-sm border border-border px-1.5 text-[10px] text-muted-foreground hover:bg-accent"
+          data-testid="ai-other-window"
+          title={ownerAlive ? "AI apps are using another SLEAP window" : "AI apps aren't using any SLEAP window"}
+        >
+          <Bot className="h-3 w-3" aria-label="AI app" />
+          {ownerAlive ? "Other window" : "No window"}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="end" className="w-64 p-3 text-xs">
+        <p className="mb-2 text-muted-foreground">
+          {ownerAlive
+            ? "AI apps see and control another SLEAP window, not this one."
+            : "The SLEAP window AI apps used was closed."}
+        </p>
+        <Button
+          size="sm"
+          className="h-6 text-[11px]"
+          disabled={busy}
+          data-testid="ai-use-this-window"
+          onClick={() => void useAiConnectorStore.getState().setEnabled(true)}
+        >
+          Use this window
+        </Button>
       </PopoverContent>
     </Popover>
   );

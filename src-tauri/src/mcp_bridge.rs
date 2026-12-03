@@ -612,6 +612,92 @@ pub fn mcp_open_install_link(link: String) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| format!("Couldn't open the link: {e}"))
 }
 
+/// Open a file with the OS (what a double-click does).
+fn open_with_os(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(path).spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(path).spawn();
+    r.map(|_| ()).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+}
+
+/// Save the Claude Desktop extension as `~/.sleap-app/SLEAP.mcpb` and open it,
+/// so Claude Desktop shows its Install screen. Native because the WebView's fs
+/// scope denies `~/.sleap-app`. The path is fixed; the bytes must be a zip.
+#[tauri::command]
+pub fn mcp_install_claude_extension(data: Vec<u8>) -> Result<(), String> {
+    if !data.starts_with(b"PK\x03\x04") || data.len() > 1_000_000 {
+        return Err("That isn't a SLEAP extension file.".into());
+    }
+    let dir = sleap_dir().ok_or("Couldn't find the home folder.")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    let path = dir.join("SLEAP.mcpb");
+    std::fs::write(&path, &data).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    open_with_os(&path)
+}
+
+/// The AI app config files SLEAP may edit, and nothing else.
+fn app_config_path(app: &str) -> Result<PathBuf, String> {
+    match app {
+        "claude-desktop" => dirs::config_dir()
+            .map(|d| d.join("Claude").join("claude_desktop_config.json"))
+            .ok_or_else(|| "Couldn't find the config folder.".into()),
+        "codex" => dirs::home_dir()
+            .map(|h| h.join(".codex").join("config.toml"))
+            .ok_or_else(|| "Couldn't find the home folder.".into()),
+        _ => Err(format!("SLEAP doesn't edit {app}'s config.")),
+    }
+}
+
+/// An AI app's config file as it is now.
+#[derive(Debug, Serialize)]
+pub struct AppConfig {
+    path: String,
+    exists: bool,
+    contents: String,
+}
+
+/// Read Claude Desktop's or Codex's config, so the WebView can merge SLEAP's
+/// entry in and show the user what changes.
+#[tauri::command]
+pub fn mcp_read_app_config(app: String) -> Result<AppConfig, String> {
+    let path = app_config_path(&app)?;
+    let (exists, contents) = match std::fs::read_to_string(&path) {
+        Ok(s) => (true, s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (false, String::new()),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
+    };
+    Ok(AppConfig { path: path.display().to_string(), exists, contents })
+}
+
+/// Write an AI app's config after the user confirmed: back the old file up as
+/// `<file>.sleap.bak` first. Returns the backup path, if there was a file.
+#[tauri::command]
+pub fn mcp_write_app_config(app: String, contents: String) -> Result<Option<String>, String> {
+    write_app_config(&app_config_path(&app)?, &contents)
+}
+
+fn write_app_config(path: &std::path::Path, contents: &str) -> Result<Option<String>, String> {
+    let mut backup = None;
+    if path.exists() {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".sleap.bak");
+        let bak = path.with_file_name(name);
+        std::fs::copy(path, &bak).map_err(|e| format!("Couldn't back up {}: {e}", path.display()))?;
+        backup = Some(bak.display().to_string());
+    } else if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+    }
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".sleap.tmp");
+    let tmp = path.with_file_name(tmp_name);
+    std::fs::write(&tmp, contents).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    Ok(backup)
+}
+
 /// At launch: refresh the `sleap-mcp` launcher if the user set it up before
 /// (so it points at this app after an update or a move). Never creates it:
 /// nothing is written for people who never turned AI access on.
@@ -631,6 +717,35 @@ mod tests {
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
     const AUTH: &str = "Bearer 0123456789abcdef0123456789abcdef";
+
+    // Why: SLEAP may only edit the two known AI-app configs, never a path the WebView picks.
+    #[test]
+    fn app_config_path_only_knows_two_apps() {
+        assert!(app_config_path("claude-desktop").unwrap().ends_with("Claude/claude_desktop_config.json"));
+        assert!(app_config_path("codex").unwrap().ends_with(".codex/config.toml"));
+        assert!(app_config_path("../../etc/passwd").is_err());
+        assert!(app_config_path("cursor").is_err());
+    }
+
+    // Why: the user's existing config must survive as a backup before SLEAP writes it.
+    #[test]
+    fn write_app_config_backs_up_then_replaces() {
+        let dir = std::env::temp_dir().join(format!("sleap-mcp-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("Claude").join("cfg.json");
+        assert_eq!(write_app_config(&path, "{\"a\":1}").unwrap(), None, "a new file has no backup");
+        let bak = write_app_config(&path, "{\"b\":2}").unwrap().expect("backup");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "{\"a\":1}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"b\":2}");
+        assert!(!dir.join("Claude").join("cfg.json.sleap.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Why: the extension command writes a fixed file; it must refuse anything that isn't a zip.
+    #[test]
+    fn install_extension_refuses_non_zip() {
+        assert!(mcp_install_claude_extension(b"#!/bin/sh\nrm -rf ~".to_vec()).is_err());
+    }
 
     fn check(method: &str, host: Option<&str>, origin: Option<&str>, auth: Option<&str>) -> Verdict {
         check_request(method, "/mcp", host, origin, auth, TOKEN)

@@ -82,7 +82,7 @@ describe("connected indicator", () => {
       useAiConnectorStore.getState().decide("cursor-vscode", true);
       useAiConnectorStore.getState().noteActivity("cursor-vscode", "Cursor");
     });
-    expect(screen.getByTestId("ai-connected").textContent).toContain("AI: Cursor");
+    expect(screen.getByTestId("ai-connected").textContent).toContain("Cursor");
     fireEvent.click(screen.getByTestId("ai-connected"));
     await act(async () => {
       fireEvent.click(screen.getByTestId("ai-disconnect-all"));
@@ -99,3 +99,28 @@ describe("connected indicator", () => {
     expect(screen.queryByTestId("ai-connected")).toBeNull();
   });
 });
+
+describe("other window", () => {
+  it("says AI apps use another window and can move them here", async () => {
+    let started = 0;
+    setConnectorBackend({
+      start: async () => {
+        started++;
+        return RUNNING;
+      },
+      stop: async () => {},
+      status: async () => RUNNING,
+      windowLabel: async () => "second",
+    });
+    useAiConnectorStore.setState({ windowLabel: "second" });
+    render(<AiConnectedIndicator />);
+    expect(screen.queryByTestId("ai-connected")).toBeNull();
+    fireEvent.click(screen.getByTestId("ai-other-window"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("ai-use-this-window"));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(started).toBe(1);
+  });
+});
+

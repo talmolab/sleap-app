@@ -850,6 +850,9 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             tray::managed_worker_take_tray_action,
             app_quit_clean,
             mcp_bridge::mcp_open_install_link,
+            mcp_bridge::mcp_install_claude_extension,
+            mcp_bridge::mcp_read_app_config,
+            mcp_bridge::mcp_write_app_config,
         ])
         .build()
 }

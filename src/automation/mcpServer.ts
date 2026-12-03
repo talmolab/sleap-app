@@ -323,11 +323,10 @@ let running: { server: Server; transport: WebviewTransport } | null = null;
 async function storeHooks() {
   const { useAiConnectorStore, waitForDecision } = await import("@/stores/aiConnectorStore");
   const transportOpts: TransportOptions = {
-    onClient: (_s, c) => {
-      const st = useAiConnectorStore.getState();
-      st.noteActivity(c.key, c.label);
-      st.requestApproval(c.key, c.label);
-    },
+    // Connecting (initialize, tools/list) asks nothing: AI apps connect to every
+    // server they know as soon as they start. The approval comes with the
+    // app's first tool call (`approve` below), when the user is using it.
+    onClient: (_s, c) => useAiConnectorStore.getState().noteActivity(c.key, c.label),
     onActivity: (c) => useAiConnectorStore.getState().noteActivity(c.key, c.label),
   };
   const approve: McpServerOptions["approve"] = (c) =>

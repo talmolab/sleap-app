@@ -127,6 +127,9 @@ fn main() {
                     "managed_worker_take_tray_action",
                     "app_quit_clean",
                     "mcp_open_install_link",
+                    "mcp_install_claude_extension",
+                    "mcp_read_app_config",
+                    "mcp_write_app_config",
                 ])
                 .default_permission(DefaultPermissionRule::AllowAllCommands),
         ),
