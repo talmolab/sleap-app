@@ -120,6 +120,31 @@ numbers, so if the re-encoded copy has a different number of frames and the
 video already has labels, the app won't switch to it (the labels would land on
 the wrong images). The project keeps using the original.
 
+### Trimmed MP4 and MOV videos (edit lists)
+
+Clips cut with `ffmpeg -c copy` (stream copy) often carry an MP4/MOV edit list
+that hides a few leading reference frames before the cut point. Like `ffmpeg`
+and Python SLEAP, SLEAP App skips those hidden frames so frame 0 is the first
+frame actually shown.
+
+Earlier versions of SLEAP App counted those hidden frames, placing labels made
+in them `N` frames too late. When you open a `.slp` project (or locate a
+missing video) that already has user-made labels or suggestions on an MP4/MOV
+file with hidden leading frames, the app detects them and asks per video:
+
+- **Keep as is** *(default, and chosen if you close the prompt)* — keeps frame
+  numbers unchanged. Choose this for labels made in Python SLEAP or another
+  `ffmpeg`-based tool.
+- **Shift N frames earlier** — moves user-made labels (instances, boxes,
+  centroids, masks, label images, ROIs, negative-frame marks) and suggestions
+  `N` frames earlier in one undoable step (**Edit ▸ Undo**), drops any that
+  sat on hidden frames before frame 0, and leaves predictions (and user
+  instances linked to a prediction on the same frame) in place.
+
+Your answer is recorded per video in the project's provenance so you aren't
+asked about that video again. View-only SLP 3.0 projects are left untouched
+and are not prompted.
+
 ## When videos move
 
 A `.slp` project stores paths to its videos. Move the videos, or open the project
