@@ -22,7 +22,7 @@ import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
 import { commandContext } from "../../commands/CommandContext";
-import { MERGE_INTO_PROJECT_MATCHERS } from "../../commands/mergeProjectCommands";
+import { mergeIntoProjectMatchers } from "@/lib/mergeVideoMatch";
 import { MergeConflictsCommand } from "../../commands/mergeConflictCommands";
 import {
   enumerateConflicts,
@@ -162,7 +162,7 @@ export function MergeProjectDialog() {
             ? await loadLabelsFromSlpPath(source, platform.readFile)
             : await loadLabelsFromSlpFile(source);
         // Same matchers as the merge, so the preview reflects what will happen.
-        const match = await labels.match(donorLabels, MERGE_INTO_PROJECT_MATCHERS);
+        const match = await labels.match(donorLabels, mergeIntoProjectMatchers());
         if (stale()) return;
         const previewSummary = summarizeMatch(match);
         const diff = describeSkeletonMergeDiff(labels, donorLabels, match);

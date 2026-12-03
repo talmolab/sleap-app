@@ -83,6 +83,11 @@ vi.mock("@/lib/unsavedGuard", () => ({
 const resolveExternalVideosMock = vi.fn(async () => {});
 vi.mock("@/lib/resolveVideos", () => ({
   resolveExternalVideos: resolveExternalVideosMock,
+  // Same as the real one: both the in-memory and the saved path.
+  setVideoPath: (video: { filename: string; backendMetadata?: Record<string, unknown> }, path: string) => {
+    video.filename = path;
+    if (typeof video.backendMetadata?.filename === "string") video.backendMetadata.filename = path;
+  },
 }));
 
 const { MergePredictionsDialog } = await import("@/components/connect/MergePredictionsDialog");
