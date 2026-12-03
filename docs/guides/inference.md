@@ -24,8 +24,12 @@ folder are picked for you. Click **Add** to choose a directory yourself, or
 **Browse Worker** for one on a [remote worker](remote-compute.md).
 
 In projects with **multiple skeletons**, the Inference panel and its **Full
-Configuration…** dialog show a tab per skeleton, so each skeleton can use its
-own pipeline, models, bottom-up PAF settings, and **Kalman Tracked Nodes**.
+Configuration…** dialog show a tab per skeleton: each skeleton uses its own
+matched models (with its pipeline inferred from the model types) and its own
+**Peak threshold**, **Max instances**, and **Tracking** settings (including
+**Kalman Tracked Nodes**). Bottom-up **PAF Matching** options appear in **Full
+Configuration…** when the active skeleton runs a bottom-up pipeline and are
+shared across bottom-up skeletons.
 
 ### What's in a model folder
 

@@ -51,8 +51,9 @@ goes further:
   trained model for faster inference, and run it from the Inference panel.
 - **[Box detectors and multi-skeleton inference](guides/inference.md#models)** —
   train and run **Box Detector** (CenterNet, SSD, DETR) and **Top-Down (Box
-  Crops)** pipelines locally or remotely, and configure per-skeleton pipelines
-  and **Kalman Tracked Nodes** in multi-skeleton projects.
+  Crops)** pipelines locally or remotely, and run matched models per skeleton
+  with per-skeleton inference and tracking settings (including **Kalman Tracked
+  Nodes**) in multi-skeleton projects.
 
 ## Videos and saving
 

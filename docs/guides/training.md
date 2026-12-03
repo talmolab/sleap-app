@@ -105,7 +105,7 @@ The **Pipeline** tab:
 
 | Section | What's in it |
 |---|---|
-| **Pipeline Type** | The pipeline, plus pipeline-wide fields such as **Anchor Part** and sigma |
+| **Pipeline Type** | The pipeline, plus pipeline-wide fields such as **Anchor Part** and sigma, and for box pipelines **Box source**, **Box padding (px)**, **Instance crops**, **Crop shape**, and **Crop margin** |
 | **Inference Target** | **Post-Training Inference Target**, **Skip user labeled frames**, and **Existing predictions** (Replace, Keep, Clear all) |
 | **Pre/Post-proc.** | **Convert Colors** (Auto, RGB, Grayscale), **Max Instances**, **Filter Overlapping Instances** |
 | **Performance** | **Data Pipeline** (Stream (no caching), Cache in Memory, Cache to Disk), **Dataloader Workers**, **Accelerator**, **Number of Devices**, **Multi-GPU Strategy**, **GPU Indices** |
@@ -118,10 +118,10 @@ Each model's tab:
 
 | Section | What's in it |
 |---|---|
-| **Data** | **Validation Fraction**, **Overfit Mode (train=val)**, **Random Seed**, **Use Negative Frames** / **Negative Loss Weight**, **Input Scaling**, and **Crop Size** (plus box source, padding, and crop aspect for box pipelines). Size fixed crops from [Instance Size Distribution](instance-size.md), not from a guess |
+| **Data** | **Validation Fraction**, **Overfit Mode (train=val)**, **Random Seed**, **Use Negative Frames** / **Negative Loss Weight**, **Input Scaling**, and **Crop Size**. Size fixed crops from [Instance Size Distribution](instance-size.md), not from a guess |
 | **Augmentation** | **Rotation**, **Scale**, **Uniform Noise**, **Gaussian Noise**, **Contrast**, **Brightness**, **Flip Left/Right**. Usually the cheapest accuracy you can buy on a small labeled set |
 | **Optimization** | **Optimizer** (`Adam` / `AdamW`), **Steps per Epoch** / **Min Steps per Epoch**, **Batch Size**, **Epochs**, **Initial Learning Rate**, **LR Scheduler**, **Stop Training on Plateau**, and **Online Mining** for datasets with a few very hard frames |
-| **Model** | **Backbone** (UNet, ConvNeXt, Swin Transformer), **Max Stride**, **Filters**, **Filters Rate**, **Middle Block**, sub-head settings (bottom-up **PAFs** sigma/output stride, bottom-up ID **Class Maps** sigma/output stride, top-down ID **FC Layers** / **FC Units** / **Global Pool**), and more |
+| **Model** | **Backbone** (UNet, ConvNeXt, Swin Transformer), **Max Stride**, **Filters**, **Filters Rate**, **Middle Block**, sub-head settings (bottom-up **Sigma for Edges** / **PAFs Output Stride**, bottom-up ID **Class Maps Sigma** / **Class Maps Output Stride**, top-down ID **FC Layers** / **FC Units** / **Global Pool**), and more |
 
 ### Scratch, fine-tune, or resume
 
