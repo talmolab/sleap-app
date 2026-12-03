@@ -88,6 +88,38 @@ describe("Edit tools", () => {
     expect(useAppStore.getState().labels!.tracks).toHaveLength(0);
   });
 
+  // Why: an all-frames undo copy per AI call ran big projects out of memory (#487 measured seconds and
+  // hundreds of MB per step); undo keeps only the frames the edit touched, and still undoes and redoes cleanly.
+  it("undo keeps only the touched frames, and undo/redo restore them", async () => {
+    const [a, b] = await ids(20);
+    await registry.call(
+      "batch",
+      {
+        edits: [
+          { op: "add_instance", video: 0, frame: 50, nodes: { nose: [10, 10] } },
+          { op: "delete_instances", instances: [b] },
+          { op: "set_nodes", instance: a, nodes: { nose: [5, 6] } },
+        ],
+        reason: "x",
+      },
+      EDIT,
+    );
+    const stack = (commandContext as unknown as { undoStack: { allFrames: unknown; editedFrames: { frameIdx: number }[] }[] }).undoStack;
+    const step = stack[stack.length - 1];
+    expect(step.allFrames).toBeNull();
+    expect(step.editedFrames.map((f) => f.frameIdx).sort((x, y) => x - y)).toEqual([20, 50]);
+    const before = project.labels.labeledFrames.length;
+    commandContext.undo();
+    expect(frame(50)).toBeUndefined();
+    expect(frame(20).instances).toHaveLength(2);
+    expect(frame(10).instances.length).toBeGreaterThan(0);
+    commandContext.redo();
+    expect(frame(50).instances).toHaveLength(1);
+    expect(frame(20).instances).toHaveLength(1);
+    expect(frame(20).instances[0].points[0].xy).toEqual([5, 6]);
+    expect(project.labels.labeledFrames.length).toBe(before);
+  });
+
   // Why: a batch edit gets its single tool's checks — a string "false" must not mark a frame negative, a number must not become a track.
   it("batch checks each edit's fields like the single tools", async () => {
     const [a] = await ids(20);

@@ -303,8 +303,9 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
 }
 
 /**
- * Runs a checked plan as one undo step. Bulk, so it snapshots every frame
- * (like Delete All Predictions): undo restores frames it made or removed.
+ * Runs a checked plan as one undo step. It snapshots only the frames the plan
+ * touches (including ones it creates or removes), not the whole project, so
+ * many small AI edits stay cheap on a big project.
  *
  * Params: plan: EditPlan, label: string
  */
@@ -316,7 +317,10 @@ export const ApplyAiEdits: Command = {
     const { labels, video, frameIdx } = ctx.state;
     const plan = params?.plan as EditPlan | undefined;
     if (!labels || !plan) return;
-    const snapshot = ctx.takeAllFramesSnapshot("ApplyAiEdits");
+    const snapshot = ctx.takeEditedFramesSnapshot(
+      "ApplyAiEdits",
+      plan.frames.map((f) => ({ video: labels.videos[f.videoIdx], frameIdx: f.frameIdx })),
+    );
     if (typeof params?.label === "string") snapshot.label = params.label;
     plan.apply(labels);
     labels.reindex();
