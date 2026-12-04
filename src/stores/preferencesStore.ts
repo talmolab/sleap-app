@@ -14,6 +14,11 @@ import { getSetting, valuesEqual } from "@/lib/settings/registry";
 import { isValueSetting, type SettingDef, type SettingsPageId } from "@/lib/settings/types";
 import { countPreference } from "@/lib/analytics";
 import { isTauri } from "@/lib/platform";
+import {
+  onPreferencesFileStatus,
+  PREFERENCES_FILE_PATH,
+  retryPreferencesFile,
+} from "@/lib/settings/preferencesFile";
 
 export interface SettingChange {
   id: string;
@@ -69,9 +74,10 @@ interface PreferencesState {
   clearFocus: () => void;
   /**
    * Change one setting: validate, write, confirm it was saved, and record it
-   * for undo. Returns the validation or save error, or null.
+   * for undo. Returns the validation or save error, or null. `label`
+   * replaces the undo toast's "Name: old → new" (e.g. "Add Track: ⌘K").
    */
-  applySetting: (id: string, value: unknown, opts?: { record?: boolean }) => Promise<string | null>;
+  applySetting: (id: string, value: unknown, opts?: { record?: boolean; label?: string }) => Promise<string | null>;
   /** Change several at once as one undo step (page reset, Reset all). */
   applyMany: (changes: { id: string; value: unknown }[], label: string) => Promise<void>;
   undo: () => Promise<void>;
@@ -215,7 +221,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       markSaved(id, error);
       countPreference(id);
       if (opts.record !== false) {
-        const label = describe(def, prev, def.get());
+        const label = opts.label ?? describe(def, prev, def.get());
         set((s) => ({
           history: [...s.history, { label, changes: [{ id, prev, next: def.get() }] }].slice(-100),
           toast: { text: label, undo: true, at: Date.now() },
@@ -271,6 +277,9 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       const def = last ? getSetting(last.id) : undefined;
       const error = def ? verifySaved(def) : verifySaved({ id: "", page: "advanced", label: "", description: "", control: { kind: "toggle" } });
       set(error === null ? { saveError: null, lastSavedAt: Date.now() } : { saveError: error });
+      // Desktop: write the preferences file again too (a failure comes back
+      // through onPreferencesFileStatus below).
+      if (error === null) void retryPreferencesFile();
     },
 
     dismissToast: () => set({ toast: null }),
@@ -284,6 +293,35 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       }
     },
   };
+});
+
+const FILE_ERROR_PREFIX = `Not written to ${PREFERENCES_FILE_PATH}: `;
+
+/** The footer's message when the desktop preferences file can't be written. */
+export function preferencesFileError(error: string): string {
+  return `${FILE_ERROR_PREFIX}${error}`;
+}
+
+/**
+ * Whether `saveError` is only about the desktop preferences file: the change
+ * is saved in this app's storage, but a new localhost port would lose it.
+ */
+export function isPreferencesFileError(saveError: string | null): boolean {
+  return !!saveError && saveError.startsWith(FILE_ERROR_PREFIX);
+}
+
+// Desktop: the copy in ~/.sleap-app/preferences.json is part of saving, so a
+// failed write is a save error in the footer, cleared by the next good write.
+onPreferencesFileStatus((error) => {
+  const current = usePreferencesStore.getState().saveError;
+  if (error) {
+    // A storage error says more; don't replace it.
+    if (current === null || isPreferencesFileError(current)) {
+      usePreferencesStore.setState({ saveError: preferencesFileError(error) });
+    }
+  } else if (isPreferencesFileError(current)) {
+    usePreferencesStore.setState({ saveError: null, lastSavedAt: Date.now() });
+  }
 });
 
 /** Open the Preferences window, optionally at a page or a specific setting. */

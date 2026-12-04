@@ -33,7 +33,7 @@ import { matchesQuery } from "@/lib/settings/search";
 import type { SettingDef } from "@/lib/settings/types";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
-import { usePreferencesStore } from "@/stores/preferencesStore";
+import { isPreferencesFileError, usePreferencesStore } from "@/stores/preferencesStore";
 import { SettingRow } from "./SettingRow";
 
 const W = 760;
@@ -364,7 +364,10 @@ function PreferencesWindowBody() {
             <>
               <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
               <span className="text-amber-700 dark:text-amber-300">
-                Applied, but couldn’t save. These changes will be lost when SLEAP closes. {st.saveError}
+                {isPreferencesFileError(st.saveError)
+                  ? "Applied and saved, but not backed up: a new localhost port would lose these changes."
+                  : "Applied, but couldn’t save. These changes will be lost when SLEAP closes."}{" "}
+                {st.saveError}
               </span>
               <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={st.retrySave}>
                 Try again

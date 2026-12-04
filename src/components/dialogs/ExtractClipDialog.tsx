@@ -52,12 +52,16 @@ export function ExtractClipDialog() {
 
   const videoFps = video?.fps && video.fps > 0 ? Math.round(video.fps) : 30;
   const [fps, setFps] = useState(videoFps);
-  const [openWhenDone, setOpenWhenDone] = useState(true);
+  // Opens on the user's last choice (Preferences ▸ Files & export).
+  const [openWhenDone, setOpenWhenDone] = useState(() => useAppStore.getState().extractClipOpenWhenDone);
   const image = usePackageImageChoice(variant === "package");
   const { choice, valid: imageValid, remember } = image;
   useEffect(() => {
     if (variant) setFps(videoFps);
   }, [variant, videoFps]);
+  useEffect(() => {
+    if (variant) setOpenWhenDone(useAppStore.getState().extractClipOpenWhenDone);
+  }, [variant]);
 
   const range = video ? extractRange(frameRange, video) : null;
   const inRange = (v: unknown, f: number) =>
@@ -72,6 +76,7 @@ export function ExtractClipDialog() {
       if (!imageValid) return;
       remember();
     }
+    if (isTauri) useAppStore.getState().set("extractClipOpenWhenDone", openWhenDone);
     // Close first so the extract's progress overlay (below dialogs) shows.
     setVariant(null);
     await commandContext.execute(

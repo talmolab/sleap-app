@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { loadSlp, readSlpStreaming } from "@/lib/slpRead";
 import type { JobResult } from "@/lib/sleapConnect";
 import type { ProcessEvent } from "@/platform/backend";
@@ -1214,6 +1215,8 @@ interface SkeletonInferenceSettingsState {
   update: (key: string, patch: Partial<SkeletonInferenceSettings>) => void;
   /** Back to defaults for one skeleton. */
   resetSkeleton: (key: string) => void;
+  /** Back to defaults for every skeleton (Reset Preferences, Reset inference defaults). */
+  resetAll: () => void;
 }
 
 /**
@@ -1239,14 +1242,16 @@ export const useSkeletonInferenceSettingsStore = create<SkeletonInferenceSetting
           delete next[key];
           return { bySkeleton: next };
         }),
+      resetAll: () => set({ bySkeleton: {} }),
     }),
     {
       name: SKELETON_INFERENCE_SETTINGS_STORAGE_KEY,
-      storage: createJSONStorage(() => localStorage),
+      storage: crossWindowStorage<{ bySkeleton: SkeletonInferenceSettingsState["bySkeleton"] }>(),
       partialize: (s) => ({ bySkeleton: s.bySkeleton }),
     },
   ),
 );
+followOtherWindows(useSkeletonInferenceSettingsStore);
 
 /** One skeleton's settings (saved ones, filled out with defaults). */
 export function skeletonInferenceSettings(

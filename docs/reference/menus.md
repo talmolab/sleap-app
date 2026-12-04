@@ -25,9 +25,7 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | **Export ▸** JSON Package… | The labels as JSON plus a list of the project's videos; no images |
 | **Export ▸** Labeled Clip (Video)… | An MP4 with the poses drawn on |
 | Reveal Project in File Manager | Desktop only |
-| Preferences… | Opens the Preferences window (++cmd+comma++, or the gear at the right of the status bar): every lasting, app-wide setting, with search. Each change applies and saves at once |
-| Reset Preferences to Defaults… | Lists the preferences that differ from their defaults, then resets them, along with the panel layout and keyboard shortcuts (asks first). Keeps your update channel, usage-data choice, recent projects, video path fixes and track colors |
-| Open Preferences Directory… | Desktop only |
+| Preferences… | Opens the Preferences window (++cmd+comma++, or the gear at the right of the status bar): every lasting, app-wide setting, with search. Each change applies and saves at once. Resetting every preference, and opening the `.sleap-app` folder (desktop), are on its **Advanced** page. On the macOS desktop app this item is **SLEAP ▸ Settings…** instead |
 | Clear Video Transcode Cache… | Desktop only |
 | Quit | ++cmd+q++ |
 
@@ -36,7 +34,7 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | Item | Notes |
 |---|---|
 | Go to Frame… / Select to Frame… | ++cmd+j++ / ++cmd+shift+j++ |
-| Frame Step Sizes… | How many frames the medium (++cmd+right++) and large (++cmd+shift+right++) steps jump; 10 and 100 by default |
+| Frame Step Sizes… | Opens Preferences ▸ Navigation & playback at the medium (++cmd+right++) and large (++cmd+shift+right++) step sizes; 10 and 100 frames by default |
 | Next / Previous Labeled Frame | ++alt+right++ / ++alt+left++ |
 | Navigate All Frames / Navigate Labeled Frames Only / Navigate Suggested Frames Only / Navigate Imaged Frames Only | Sets what ++right++ / ++left++ step through |
 | Next / Previous Suggestion | ++space++ / ++shift+space++ |
@@ -53,7 +51,8 @@ Every menu and what its items do, in the order they appear in the menu bar.
 
 | Item | Notes |
 |---|---|
-| Side Panel / Sidebar on Left / Allow Multiple Panels | Layout |
+| Open View Panel | Opens the [View panel](panels.md): intensity, colormap, rotation and the overlay toggles |
+| Side Panel | Shows or hides the side panels. Which side they sit on, and whether several can be open at once, are in **Preferences ▸ General** |
 | **Panels ▸** *(one checkbox per panel)* / Reset to Defaults… | Each checkbox shows or hides that panel's button in the sidebar strip; it doesn't open the panel. See [Panels](panels.md) |
 | Fit View to Instances | Checkbox; ++cmd+equal++ toggles it. Re-fits each time the frame changes |
 | Fit View to Selection | Checkbox. Re-fits to the selected instance each time the frame changes, following its track onto the new frame |
@@ -64,26 +63,15 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | **Text Size ▸** Increase / Decrease / Reset to Default | ++cmd+shift+equal++ / ++cmd+minus++ |
 | Show Instances | ++h++ |
 | Show Non-Visible Nodes | ++shift+v++ |
-| **Display ▸** Manual / Only selected (with hidden points) / All instances, visible points only / All visible + selected hidden points | How much hidden geometry is drawn |
 | Show Node Names / Show Edges | ++t++ / ++cmd+shift+tab++ |
-| Show Mean Node Score | Adds a *Mean node score* column to the Instances panel |
-| Crosshair When Zoomed / Magnifier When Moving Nodes | Precision aids |
-| Play Neighboring Frames in Magnifier | Loops the frames around the current one inside the magnifier |
-| **Edge Style ▸** Line / Wedge | |
-| Bold Lines | Edges and node outlines twice as thick |
-| **Node Marker Size ▸** Small (2) / Medium (4) / Large (6) / Extra Large (8) | |
-| **Pose Opacity ▸** 100% / 75% / 50% / 25% | |
-| **Node Label Size ▸** Small (8) / Medium (10) / Large (12) / Extra Large (14) | |
-| **Trail Length ▸** Off / Short (10) / Medium (50) / Long (100) / Very Long (250) / Maximum (500) | Frames of motion history drawn behind each instance |
-| **Trail Node ▸** Centroid / *(each skeleton node)* | The point the trail follows |
-| Fade Older Trail Segments | On by default: older parts of a trail are fainter |
-| **Trail Opacity ▸** 25% / 50% / 75% / 100% | |
-| **Trail Width ▸** 1 px … 8 px | Screen pixels, whatever the zoom; default 4 px |
-| **Color Palette ▸** standard / five+ / alphabet | |
-| **Apply Distinct Colors To ▸** Auto (Node / Track) / Tracks / Instances / Nodes / Edges | |
 | Color Predicted Instances | Off by default: predictions are drawn yellow until you turn this on |
-| Show Track Scores | |
-| Create Local Scrub Proxies for Network Videos (Desktop) | Desktop only; off by default. Builds a local copy of large network-drive videos for smoother scrubbing |
+| **Display ▸** Manual / Only selected (with hidden points) / All instances, visible points only / All visible + selected hidden points | How much hidden geometry is drawn |
+| Magnifier When Moving Nodes | The inset that follows a dragged node |
+
+The Show …, Display, Text Size and Magnifier items are quick toggles of
+settings that are also in **File ▸ Preferences…**. Edge style, marker and label sizes, opacity, palette, trails, the magnifier's
+size and zoom, neighboring frames and scrub copies for network videos are
+changed only there ([Display](../guides/view.md#color), [Sizing](../guides/view.md#sizing)).
 
 [View guide](../guides/view.md)
 
@@ -94,7 +82,6 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | Undo / Redo | ++cmd+z++ / ++cmd+shift+z++ — the label names the action, e.g. *Undo Add Instance* |
 | Add Instance | ++cmd+i++ |
 | **Instance Placement Method ▸** Best / Template / Force Directed / Random / Copy Prior Frame / Copy Predictions | [Labeling](../guides/labeling.md#placement-methods) |
-| Show Hints During Labeling | |
 | Delete Instance | ++cmd+backspace++ |
 | Merge Instance | ++shift+m++ — fills the selected instance's missing nodes from another user instance on the frame, then removes that one. [Labeling](../guides/labeling.md#editing) |
 | Copy Instance / Paste Instance | ++cmd+c++ / ++cmd+v++ |
@@ -164,7 +151,7 @@ Buttons in the menu bar, not menus.
 | Item | Notes |
 |---|---|
 | Search Menus… | Find and run any menu command by name |
-| Keyboard Shortcuts… | [Reference](shortcuts.md) |
+| Keyboard Shortcuts… | Opens Preferences ▸ Keyboard shortcuts, where you change them. [Reference](shortcuts.md) |
 | Labeling Tips… | |
 | Documentation | Opens this site, for the channel the app is on (`app.sleap.ai/docs/<channel>/`) |
 | New in SLEAP App | Opens [New in SLEAP App](../whats-new.md): what this app adds over the Qt GUI |

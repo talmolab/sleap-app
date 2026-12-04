@@ -75,10 +75,9 @@ your labels, and **Labels ▸ Undo** never changes a preference.
 page you're on. The first click names them — *Reset Marker size, Palette and
 Bold lines?* — and a second click does it. The whole reset is one **Undo**.
 
-**File ▸ Reset Preferences to Defaults…** (also **Reset all preferences** under
-**Advanced**) resets everything. Before changing anything it lists the
+**Reset all preferences**, on the **Advanced** page, resets everything. Before changing anything it lists the
 preferences that will go back to their defaults, along with anything else it
-resets, such as custom keyboard shortcuts and the panel layout, and what it
+resets, such as the panel layout, and what it
 keeps: your projects, recent projects, video path fixes, track colors, update
 channel and usage-data choice.
 
@@ -151,8 +150,9 @@ saved in your project, so a `.slp` you send someone doesn't carry them.
 
 === "Desktop"
 
-    Saved by the desktop app on this computer, for your user account. All SLEAP
-    windows use the same preferences.
+    Saved by the desktop app on this computer, for your user account, with a
+    backup copy in `~/.sleap-app/preferences.json`. All SLEAP windows use the
+    same preferences: a change in one window shows in the others.
 
 === "Browser"
 
@@ -165,5 +165,5 @@ saved in your project, so a `.slp` you send someone doesn't carry them.
 
 The **Saved** line in a setting's details says where that setting is kept. A
 few things SLEAP remembers are kept apart from preferences — on the desktop, in
-the folder **File ▸ Open Preferences Directory…** opens. See
+the folder **Advanced ▸ Preferences folder** opens. See
 [Saving & Recovery ▸ Where preferences live](saving.md#where-preferences-live).

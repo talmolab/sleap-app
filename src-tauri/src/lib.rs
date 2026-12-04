@@ -7,6 +7,7 @@ mod fs_grants;
 mod iroh_client;
 mod managed_worker;
 mod mcp_bridge;
+mod preferences_file;
 mod sleap_share;
 mod tray;
 pub mod mcp_shim;
@@ -779,6 +780,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             reveal_in_file_manager,
             open_in_default_app,
             open_preferences_directory,
+            preferences_file::preferences_file_update,
             computer_name,
             fs_grants::pick_open_paths,
             fs_grants::pick_save_path,
@@ -1235,6 +1237,23 @@ pub fn run() {
     .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(tauri_plugin_process::init())
     .plugin(tauri_plugin_deep_link::init())
+    // Reopen the main window at the size, position and maximized/fullscreen
+    // state it was closed at (saved to the app config dir; 1280×800 below is
+    // only the first-launch size). Only "main": the extra `main-<time>` windows
+    // (⌘N, training visualizations; see newInstance.ts) have one-off labels
+    // that would pile up in the file.
+    // Visibility is not restored, so a window hidden to the tray still opens.
+    .plugin(
+      tauri_plugin_window_state::Builder::new()
+        .with_state_flags(
+          tauri_plugin_window_state::StateFlags::SIZE
+            | tauri_plugin_window_state::StateFlags::POSITION
+            | tauri_plugin_window_state::StateFlags::MAXIMIZED
+            | tauri_plugin_window_state::StateFlags::FULLSCREEN,
+        )
+        .with_filter(|label| label == "main")
+        .build(),
+    )
     // SPIKE (spike/tauri-localhost-origin): expose read_range + file_size as an INLINED
     // plugin so they're reachable from the http://localhost (remote) origin — bare custom
     // commands are blocked there (see build.rs). Command names become
@@ -1343,12 +1362,18 @@ pub fn run() {
       tauri::WebviewUrl::App("index.html".into())
     };
     app.manage(tray::MainWindowUrl(url.clone()));
-    tauri::WebviewWindowBuilder::new(app, "main", url)
+    let mut main_window = tauri::WebviewWindowBuilder::new(app, "main", url)
       .title("SLEAP")
       .inner_size(1280.0, 800.0)
       .min_inner_size(800.0, 600.0)
-      .resizable(true)
-      .build()?;
+      .resizable(true);
+    // Hand ~/.sleap-app/preferences.json to the page before its scripts run, so
+    // a fresh origin (new localhost port, cleared WebView) can restore the
+    // preferences before any store reads localStorage (restorePreferences.ts).
+    if let Some(script) = preferences_file::restore_init_script() {
+      main_window = main_window.initialization_script(&script);
+    }
+    main_window.build()?;
 
     Ok(())
   });

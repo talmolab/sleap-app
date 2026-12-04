@@ -168,8 +168,8 @@ describe("Help ▸ Keyboard Shortcuts", () => {
   beforeEach(() => cleanup());
 
   it("lists Merge Instance (Shift+M), Shift+A and the canvas gestures", async () => {
-    const { ShortcutsDialog } = await import("@/components/dialogs/ShortcutsDialog");
-    render(<ShortcutsDialog open={true} onOpenChange={() => {}} />);
+    const { ShortcutsEditor } = await import("@/components/preferences/ShortcutsEditor");
+    render(<ShortcutsEditor />);
 
     const row = (label: string) => screen.getByText(label).closest("tr")!;
     expect(row("Merge Instance").textContent).toContain("Shift+M");

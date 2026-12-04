@@ -30,6 +30,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ExportFormat, ExportPrecision } from "@/platform/exportArgs";
+import { useAppStore } from "@/stores/appStore";
+import { DEFAULT_MODEL_EXPORT, sanitizeModelExportDefaults, startingExportFormat } from "@/lib/computeDefaults";
 
 export function ExportModelDialog() {
   const open = useExportStore((s) => s.open);
@@ -46,14 +48,23 @@ export function ExportModelDialog() {
   const installLog = useEnvironmentStore((s) => s.installLog);
   const installExportExtra = useEnvironmentStore((s) => s.installExportExtra);
 
-  const [format, setFormat] = useState<ExportFormat>("onnx");
-  const [precision, setPrecision] = useState<ExportPrecision>("fp16");
+  const [format, setFormat] = useState<ExportFormat>(DEFAULT_MODEL_EXPORT.format);
+  const [precision, setPrecision] = useState<ExportPrecision>(DEFAULT_MODEL_EXPORT.precision);
   const [gpuBackend, setGpuBackend] = useState<string | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     if (isTauri) detectGpu().then(setGpuBackend).catch(() => setGpuBackend(null));
   }, []);
+
+  // Each time it opens, start from Preferences ▸ Compute ▸ Model export.
+  useEffect(() => {
+    if (!open) return;
+    const defaults = sanitizeModelExportDefaults(useAppStore.getState().modelExportDefaults);
+    setFormat(startingExportFormat(defaults, gpuBackend));
+    setPrecision(defaults.precision);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on open, not when the GPU check lands
+  }, [open]);
 
   // Auto-scroll the log to the bottom as lines stream in.
   useEffect(() => {

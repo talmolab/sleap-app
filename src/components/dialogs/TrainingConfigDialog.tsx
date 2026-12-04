@@ -47,6 +47,7 @@ import { headTypeMatches } from "@/lib/bboxModels";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
+import { parseDeviceIndices } from "@/lib/computeDefaults";
 
 /** Tailwind text color per visibility tier, matching the Training panel's log coloring. */
 const VISIBILITY_COLOR: Record<ReturnType<typeof visibilityTier>, string> = {
@@ -399,13 +400,8 @@ function StrideSelect({ value, onChange }: { value: number; onChange: (v: number
   );
 }
 
-/** "0, 2" → [0, 2]; empty → null; anything else → undefined (invalid). */
-export function parseDeviceIndices(text: string): number[] | null | undefined {
-  const parts = text.split(/[\s,]+/).filter(Boolean);
-  if (parts.length === 0) return null;
-  if (!parts.every((p) => /^\d+$/.test(p))) return undefined;
-  return [...new Set(parts.map(Number))];
-}
+// Shared with Preferences ▸ Compute (lib/computeDefaults.ts).
+export { parseDeviceIndices };
 
 function DeviceIndicesInput({ value, onCommit }: { value: number[] | null; onCommit: (v: number[] | null) => void }) {
   const shown = value?.join(", ") ?? "";

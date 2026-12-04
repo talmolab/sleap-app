@@ -13,6 +13,7 @@ import { isTauri } from "@/lib/platform";
 import { DISPLAY_SETTINGS, MAGNIFIER_SETTINGS } from "./pages/display";
 import { GENERAL_SETTINGS, LABELING_SETTINGS, NAVIGATION_SETTINGS } from "./pages/general";
 import { FILES_SETTINGS } from "./pages/files";
+import { COMPUTE_SETTINGS, LABEL_QC_SETTINGS } from "./pages/compute";
 import {
   ADVANCED_SETTINGS,
   CONNECT_SETTINGS,
@@ -29,8 +30,10 @@ export const SETTINGS: readonly SettingDef[] = [
   ...MAGNIFIER_SETTINGS,
   ...NAVIGATION_SETTINGS,
   ...LABELING_SETTINGS,
+  ...LABEL_QC_SETTINGS,
   ...SHORTCUT_SETTINGS,
   ...FILES_SETTINGS,
+  ...COMPUTE_SETTINGS,
   ...CONNECT_SETTINGS,
   ...UPDATE_SETTINGS,
   ...PRIVACY_SETTINGS,

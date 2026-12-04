@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
+import { initialRemoteEnabled } from "@/lib/computeDefaults";
 import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
@@ -997,7 +998,10 @@ function TrainingPanelContent() {
   }, [startedAt]);
 
   // Remote state
-  const [remoteEnabled, setRemoteEnabled] = useState(!isTauri);
+  // Where it starts: Preferences ▸ Compute ▸ Run jobs on (always a worker on the web).
+  const [remoteEnabled, setRemoteEnabled] = useState(() =>
+    initialRemoteEnabled(isTauri, useAppStore.getState().runJobsOn, useConnectStore.getState().selectedWorkerId),
+  );
   // Default "this window" (unsaved edits included) — the worker-file picker
   // (pre-PR3's only option) stays as the alternative. See remoteVisibility.ts
   // / remoteLabelsPayload.ts for how "window" gets turned into a payload.
@@ -1021,7 +1025,10 @@ function TrainingPanelContent() {
   const [autoOpenWandb, setAutoOpenWandb] = useState(false);
   // Client-side only — post-training model export ("none" = don't export) + whether to
   // run the post-training inference on the exported model (see trainingStore.ts).
-  const [exportFormat, setExportFormat] = useState<"none" | "onnx" | "tensorrt">("none");
+  // Starts from Preferences ▸ Compute ▸ Export after training.
+  const [exportFormat, setExportFormat] = useState<"none" | "onnx" | "tensorrt">(
+    () => useAppStore.getState().modelExportDefaults.afterTraining,
+  );
   const [useExportedForInference, setUseExportedForInference] = useState(false);
   // Auto-open the W&B run page once its URL becomes available, if requested.
   const safeWandbUrl = sanitizeWandbUrl(wandbUrl);

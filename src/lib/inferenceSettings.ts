@@ -92,6 +92,23 @@ export function sanitizeSavedInferenceSettings(raw: unknown): SavedInferenceSett
   return out as SavedInferenceSettings;
 }
 
+/** Every remembered setting at its default: what a fresh Inference panel shows. */
+export const SAVED_INFERENCE_DEFAULTS: Readonly<Required<SavedInferenceSettings>> = Object.freeze({
+  ...(SETTING_DEFAULTS as unknown as Required<PanelSettings>),
+  target: "suggestions",
+  customStart: "0",
+  customEnd: "1000",
+});
+
+/**
+ * Stored settings filled out with the defaults: every key, each a usable
+ * value. A missing store value (`null`, after Reset Preferences) is all
+ * defaults.
+ */
+export function resolveSavedInferenceSettings(raw: unknown): Required<SavedInferenceSettings> {
+  return { ...SAVED_INFERENCE_DEFAULTS, ...sanitizeSavedInferenceSettings(raw) } as Required<SavedInferenceSettings>;
+}
+
 /** The part of a run's config that's remembered. */
 export function settingsToSave(
   config: InferenceConfig,

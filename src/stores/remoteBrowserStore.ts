@@ -6,6 +6,7 @@
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { DEFAULT_SORT, type BrowserView, type SortSpec } from "@/lib/remoteBrowser";
 
 export interface RecentItem {
@@ -69,6 +70,7 @@ export const useRemoteBrowserStore = create<RemoteBrowserState>()(
           return { recents: { ...s.recents, [workerKey]: next } };
         }),
     }),
-    { name: "sleap-app-remote-browser", version: 1 },
+    { name: "sleap-app-remote-browser", version: 1, storage: crossWindowStorage<RemoteBrowserState>() },
   ),
 );
+followOtherWindows(useRemoteBrowserStore);

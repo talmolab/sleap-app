@@ -20,9 +20,10 @@ Window layout, text size and hints. See [View & Display](../guides/view.md#layou
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Text size**](../guides/view.md#layout) | Scales all text and controls in the window. | 100% | View ▸ Text Size · status bar | Right away. |  |
-| [**Panels on the**](../guides/view.md#layout) | Which edge of the window the side panels sit on. | Right | View ▸ Sidebar on Left | Right away. |  |
-| [**Allow several panels open at once**](../guides/view.md#layout) | When off, opening a panel closes the one that was open. | On | View ▸ Allow Multiple Panels | Right away. |  |
-| [**Show hints during labeling**](../guides/labeling.md#hints) | Short tips the first time you use a labeling action. | On | Help ▸ Show Hints During Labeling | Right away. |  |
+| [**Panels on the**](../guides/view.md#layout) | Which edge of the window the side panels sit on. | Right | — | Right away. |  |
+| [**Allow several panels open at once**](../guides/view.md#layout) | When off, opening a panel closes the one that was open. | On | — | Right away. |  |
+| [**Show hints during labeling**](../guides/labeling.md#hints) | Short tips the first time you use a labeling action. | On | — | Right away. |  |
+| [**Show dismissed tips and prompts again**](../guides/saving.md#where-preferences-live) | Brings back reminders you closed and questions you answered with Always do this. Button: **Show again…** | — | — | — |  |
 
 ## Display
 
@@ -31,6 +32,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Palette**](../guides/view.md#color) | Colors given to instances, tracks or nodes. | Standard | — | Right away. |  |
+| [**Color by**](../guides/view.md#color) | What each palette color marks: instances, tracks, nodes or edges. | Auto (Node / Track) | View panel ▸ Color by | Right away. |  |
 | [**Color predicted instances**](../guides/view.md#color) | When off, predictions are grey so they stand apart from your labels. | Off | View ▸ Color Predicted Instances | Right away. |  |
 | [**Edge style**](../guides/view.md#sizing) | Wedges taper from the parent node to the child. | Line | — | Right away. |  |
 | [**Bold lines**](../guides/view.md#sizing) | Draws edges twice as thick. | Off | — | Right away. |  |
@@ -76,11 +78,13 @@ How far the arrow keys jump, which frames they visit, and the seekbar. See [Navi
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Medium step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS). | 10 frames | Go ▸ Frame Step Sizes… | Right away. |  |
-| [**Large step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right. | 100 frames | Go ▸ Frame Step Sizes… | Right away. |  |
+| [**Medium step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS). | 10 frames | — | Right away. |  |
+| [**Large step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right. | 100 frames | — | Right away. |  |
 | [**Frames to step through**](../guides/navigation.md#navigation-scope) | Which frames the arrow keys visit. | All frames | Go ▸ Navigate … · the seekbar's scope button | Right away. |  |
 | [**Seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic drawn above the seekbar. | Instance Count | Tracks ▸ Seekbar Header · the seekbar's graph picker | Right away. |  |
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |
+| [**Playback speed**](../guides/navigation.md#the-seekbar) | How fast Play runs, relative to the frame rate below. | 1× | The seekbar's speed button | Right away. |  |
+| [**Frame rate**](../guides/navigation.md#the-seekbar) | Play at the video's own frame rate, or always at 30 fps. | Video's own frame rate | — | Right away. |  |
 
 ## Labeling
 
@@ -89,6 +93,9 @@ Defaults used while you add and edit instances. See [Labeling Instances](../guid
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Propagate track changes forward**](../guides/tracks.md#propagating) | Changing an instance's track also changes it on later frames. | Off | Tracks ▸ Propagate Track Labels · Shift+P | Right away. |  |
+| [**Placement method**](../guides/labeling.md#placement-methods) | The starting pose of an instance added with Add Instance. | Best | Labels ▸ Instance Placement Method | Right away. |  |
+| [**New nodes on existing instances**](../guides/skeletons.md#editing-in-the-panel) | State given to a node added to a skeleton that already has instances. | Match the project's format | Skeleton panel ▸ New Node (remembers your last choice) | Right away. |  |
+| [**Detector Settings for new projects**](../guides/label-qc.md#detector-settings) | Which Label QC checks run, and their thresholds, in projects without their own. Button: **Edit defaults…** | — | Label QC ▸ Detector Settings ▸ Save as default for new projects | — |  |
 
 ## Keyboard shortcuts
 
@@ -96,7 +103,7 @@ Change, reset, import and export keyboard shortcuts. See [Keyboard Shortcuts](..
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Keyboard shortcuts**](../reference/shortcuts.md#changing-shortcuts) | Rebind keys, reset them, or import and export SLEAP 1.x's shortcuts.yaml. Button: **Edit shortcuts…** | — | Help ▸ Keyboard Shortcuts… | — |  |
+| [**Shortcut keys**](../reference/shortcuts.md#changing-shortcuts) | Click a key, then press the new one. Esc cancels. | Defaults | Help ▸ Keyboard Shortcuts… | Right away. |  |
 
 ## Files & export
 
@@ -104,11 +111,45 @@ Export defaults, and what SLEAP keeps about your files. See [Import & Export](..
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
+| [**Open SLP 3.0 files**](../guides/import-export.md#opening-projects) | For SLP 3.0 files with parts this version doesn't read. | Ask each time | The Open SLP format 3.0 file prompt ▸ Always do this | Right away. |  |
+| [**Dropping a project onto an open one**](../guides/import-export.md#opening-projects) | What happens when you drag a different .slp onto a window in use. | Ask each time | The Add this project? prompt ▸ Always do this | Right away. | Yes |
+| [**Frames to include**](../guides/import-export.md#labels-packages) | Which frames a labels package holds unless you pick others. | Labeled + suggested frames | Export Labels Package, Upload to SLEAP Share | Right away. |  |
 | [**Frame image format**](../guides/import-export.md#labels-packages) | How frames are stored inside .pkg.slp packages. JPEG files are smaller. | PNG | Export Labels Package, Extract Clip, Upload to SLEAP Share | Right away. |  |
 | [**JPEG quality**](../guides/import-export.md#labels-packages) | Higher keeps more detail and makes larger files. | 95 | — | Right away. |  |
-| [**Local scrub copies for network videos**](../guides/videos.md#playback) | A small local copy keeps scrubbing smooth over network drives. | Off | View ▸ Create Local Scrub Proxies for Network Videos | **From now on** — For videos opened from now on. | Yes |
+| [**SLP format for copies and packages**](../guides/import-export.md#exporting) | Auto writes SLP 2.x unless the project needs SLP 3.0. | Auto (recommended) | File ▸ Export ▸ SLP Copy…, Export Labels Package, Upload to SLEAP Share | Right away. |  |
+| [**Unlabeled points in SLP 2.x**](../guides/import-export.md#exporting) | SLP 2.x can't store unlabeled points: save them hidden, or refuse. | Save as absent | File ▸ Export ▸ SLP Copy… | Right away. |  |
+| [**Clip quality**](../guides/videos.md#exporting-a-labeled-clip) | Bitrate of exported clips. Higher looks better and makes larger files. | High | File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality | Right away. |  |
+| [**Open exported clips when done**](../guides/videos.md#exporting-a-labeled-clip) | Plays the clip, or shows the folder when you export several. | On | File ▸ Export ▸ Labeled Clip (Video)… ▸ Open when done | Right away. | Yes |
+| [**Open extracted projects when done**](../guides/import-export.md#labeled-clips) | Opens the new project made by Extract Clip. | On | Labels ▸ Extract Clip and Labels… ▸ Open the new project when done | Right away. | Yes |
+| [**Legacy-codec videos**](../guides/videos.md#transcoding-desktop-only) | Whether to make a playable copy of Xvid, WMV or MPEG-2 videos. | Ask each time | The Convert legacy video prompt ▸ Always do this | Right away. | Yes |
+| [**Local scrub copies for network videos**](../guides/videos.md#playback) | A small local copy keeps scrubbing smooth over network drives. | Off | — | **From now on** — For videos opened from now on. | Yes |
 | [**Converted video cache**](../guides/videos.md#transcoding-desktop-only) | Copies made when legacy-codec videos are converted to play. Button: **Clear…** | — | File ▸ Clear Video Transcode Cache… | — | Yes |
+| [**Video path fixes**](../guides/videos.md#when-videos-move) | Folder moves SLEAP learned when you located a video, used to find others. | — | — | — |  |
 | [**Recent projects**](../guides/import-export.md#recent-projects-desktop) | Projects listed under File ▸ Open Recent. Button: **Clear list…** | — | File ▸ Open Recent ▸ Clear Recent Projects | — | Yes |
+
+## Compute
+
+Where jobs run, and the defaults each new training or inference run starts from. Jobs already running keep their settings. See [Training](../guides/training.md).
+
+| Setting | What it does | Default | Also in | Takes effect | Desktop only |
+|---|---|---|---|---|---|
+| [**Run jobs on**](../guides/remote-compute.md#running-a-job) | Where the Training and Inference panels start: here, or the worker you used last. | This computer | Training and Inference panels ▸ Backend | **Next run** — For Training and Inference panels opened from now on. | Yes |
+| [**Device**](../guides/inference.md#inference-settings) | The hardware inference runs on. | Auto | Inference panel ▸ Inference | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
+| [**Runtime**](../guides/inference.md#inference-settings) | The engine for exported models. Auto lets sleap-nn choose. | Auto | Inference panel ▸ Inference | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
+| [**Batch size**](../guides/inference.md#inference-settings) | Frames predicted at once. Larger is faster but needs more memory. | 4 | Inference panel ▸ Inference | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**Other inference settings**](../guides/inference.md#advanced-full-configuration) | Peak threshold, tracking, filters and about 50 more, as in Full Configuration. Button: **Edit defaults…** | — | Inference panel ▸ Full Configuration… | — |  |
+| [**Reset inference settings**](../guides/inference.md#inference-settings) | Every inference setting back to its default, including each skeleton's. Button: **Reset…** | — | — | — |  |
+| [**Accelerator**](../guides/training.md#full-configuration) | The hardware new training configs train on. | Auto | Training ▸ Full Configuration ▸ Accelerator | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**Number of devices**](../guides/training.md#full-configuration) | How many GPUs to train on. | Auto | Training ▸ Full Configuration ▸ Number of Devices | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**GPU indices**](../guides/training.md#full-configuration) | Which GPUs to train on, e.g. “1” or “0, 2”. Empty starts from GPU 0. | — | Training ▸ Full Configuration ▸ GPU Indices | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**Multi-GPU strategy**](../guides/training.md#full-configuration) | How training is split across GPUs. Only used with more than one. | Auto | Training ▸ Full Configuration ▸ Multi-GPU Strategy | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**Dataloader workers**](../guides/training.md#full-configuration) | Processes loading training data. Only used with a caching data pipeline. | 2 | Training ▸ Full Configuration ▸ Dataloader Workers | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**Data pipeline**](../guides/training.md#full-configuration) | How training frames are loaded. Caching in memory is fastest but uses RAM. | Cache in memory | Training ▸ Full Configuration ▸ Data Pipeline | **Next run** — From the next run. Jobs already running keep their settings. |  |
+| [**Entity**](../guides/training.md#full-configuration) | The W&B team or user new training configs log to. | — | Training ▸ Full Configuration ▸ W&B ▸ Entity Name | **Next run** — For training configs set up from now on, unless a config names its own. |  |
+| [**Project**](../guides/training.md#full-configuration) | The W&B project new training configs log to. | — | Training ▸ Full Configuration ▸ W&B ▸ Project Name | **Next run** — For training configs set up from now on, unless a config names its own. |  |
+| [**Export format**](../guides/inference.md#exporting-a-model) | The format Export Model starts with. | ONNX | Predict ▸ Export Model… | **Next run** — The next time Export Model opens. Without an NVIDIA GPU it starts on ONNX. | Yes |
+| [**TensorRT precision**](../guides/inference.md#exporting-a-model) | Number precision of TensorRT exports. fp16 is fast and accurate enough for most. | fp16 | Predict ▸ Export Model… ▸ Precision | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
+| [**Export after training**](../guides/inference.md#exporting-a-model) | Whether the Training panel exports each trained model, and to which format. | Don't export | Training ▸ Full Configuration ▸ Export Model | **Next run** — For Training panels opened from now on. | Yes |
 
 ## Connect & sharing
 
@@ -126,9 +167,9 @@ Release channels and the Python environment used for training and inference. See
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Update channel**](../installation.md#release-channels) | Which SLEAP releases are offered as updates. Help links follow it too. Reset leaves it alone. | Stable | Environment panel | **Next update check** — At the next update check. | Yes |
-| [**sleap-nn channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-nn releases are offered when you install or update it. | Pre-release | Environment panel | **Next update check** — At the next update check. | Yes |
-| [**Python interpreter**](../installation.md#environment-setup) | The Python that runs training and inference on this computer. Reset leaves it alone. | — | Environment panel ▸ Interpreters and paths | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
+| [**Update channel**](../installation.md#release-channels) | Which SLEAP releases are offered as updates. Help links follow it too. Reset leaves it alone. | Stable | — | **Next update check** — At the next update check. | Yes |
+| [**sleap-nn channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-nn releases are offered when you install or update it. | Pre-release | — | **Next update check** — At the next update check. | Yes |
+| [**Python interpreter**](../installation.md#environment-setup) | The Python that runs training and inference on this computer. Reset leaves it alone. | — | — | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
 
 ## Privacy & integrations
 
@@ -137,7 +178,7 @@ What SLEAP sends, and what may control it. See [Usage Data](../usage-data.md).
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Share usage data**](../usage-data.md#turning-it-off) | Anonymous feature counts and errors. Never file names, paths or anything you typed. Reset leaves it alone. | On | Help ▸ Share Usage Data | Right away. |  |
-| [**Allow AI apps to control SLEAP**](../installation.md#ai-apps) | Lets AI apps you allow see the open project and suggest changes you review. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
+| [**Allow AI apps to control SLEAP**](../installation.md#ai-apps) | Lets AI apps you allow see the open project and suggest changes you review. Asks first. | Off | — | Right away. | Yes |
 
 ## Advanced
 
@@ -145,5 +186,7 @@ Where your preferences are kept, and resetting them. See [Preferences](../guides
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Preferences folder**](../guides/saving.md#where-preferences-live) | Opens SLEAP's .sleap-app folder in your home folder. Button: **Open folder** | — | File ▸ Open Preferences Directory… | — | Yes |
-| [**Reset all preferences**](../guides/preferences.md#resetting) | Puts every preference back to its default. Lists what will change first. Button: **Reset…** | — | File ▸ Reset Preferences to Defaults… | — |  |
+| [**Preferences folder**](../guides/saving.md#where-preferences-live) | Opens the .sleap-app folder, which keeps a backup copy of these preferences. Button: **Open folder** | — | — | — | Yes |
+| [**Export preferences**](../guides/saving.md#where-preferences-live) | Saves your preferences to a file. Never sign-ins, recent files or projects. Button: **Export…** | — | — | — |  |
+| [**Import preferences**](../guides/saving.md#where-preferences-live) | Loads preferences from an exported file. Lists what will change first. Button: **Import…** | — | — | — |  |
+| [**Reset all preferences**](../guides/preferences.md#resetting) | Puts every preference back to its default. Lists what will change first. Button: **Reset…** | — | — | — |  |

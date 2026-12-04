@@ -9,10 +9,10 @@
 import { useEffect } from "react";
 import { tinykeys } from "tinykeys";
 import { STEP_SIZES, bindActions, type ShortcutOverrides } from "../lib/shortcuts";
-import { EDITABLE_ACTIONS, isEditableAction, sanitizeOverrides } from "../lib/shortcutEditing";
+import { EDITABLE_ACTIONS, isEditableAction } from "../lib/shortcutEditing";
 import { currentAppMenu } from "../lib/menu/useAppMenu";
 import { menuItemForAction } from "../lib/menu/menuShortcuts";
-import { useAppStore, PREFERENCES_STORAGE_KEY } from "../stores/appStore";
+import { useAppStore } from "../stores/appStore";
 import { Track } from "@talmolab/sleap-io.js";
 import { confirmDeleteInstanceAndTrack } from "@/lib/trackDeleteConfirms";
 import { quitApp } from "../lib/quit";
@@ -711,36 +711,11 @@ export function useKeyboardShortcuts() {
       unsubscribeSuggestionNav();
     };
   }, [overrides]);
-
-  // Another window saved new shortcuts: take them, so this window neither
-  // keeps the old keys nor writes them back over the new ones.
-  useEffect(() => syncShortcutsAcrossWindows(), []);
+  // Shortcuts saved in another window reach this one through the app store's
+  // cross-window sync (`followOtherWindows` in appStore), like every preference.
 }
 
 /** The bindings whose key is Space (with any modifiers). */
 function onlySpaceKeys(bindings: Bindings): Bindings {
   return Object.fromEntries(Object.entries(bindings).filter(([key]) => key.split("+").includes("Space")));
-}
-
-/**
- * Follow shortcut changes saved by another window (desktop windows and
- * browser tabs share the preferences in localStorage). Returns unsubscribe.
- */
-export function syncShortcutsAcrossWindows(): () => void {
-  if (typeof window === "undefined") return () => {};
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== PREFERENCES_STORAGE_KEY || !e.newValue) return;
-    let saved: unknown;
-    try {
-      saved = (JSON.parse(e.newValue) as { state?: { shortcutOverrides?: unknown } }).state?.shortcutOverrides;
-    } catch {
-      return;
-    }
-    const next = sanitizeOverrides(saved);
-    if (JSON.stringify(next) !== JSON.stringify(useAppStore.getState().shortcutOverrides)) {
-      useAppStore.getState().set("shortcutOverrides", next);
-    }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => window.removeEventListener("storage", onStorage);
 }

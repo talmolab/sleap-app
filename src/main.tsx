@@ -1,6 +1,10 @@
 // Must stay the first import: fixes an invalid navigator.language ("C" under
 // LANG=C on Linux WebKitGTK) before uPlot reads it at module load. See the file.
 import "./lib/localeGuard";
+// Must come before anything that creates a store: on desktop, restores
+// preferences from ~/.sleap-app/preferences.json into a fresh origin before
+// the stores read localStorage. See the file.
+import "./lib/settings/restorePreferences";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";

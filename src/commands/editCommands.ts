@@ -11,7 +11,7 @@ import { repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
-import { UpdateTopic } from "../types";
+import { UpdateTopic, type InstancePlacementMethod } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { useAppStore } from "../stores/appStore";
@@ -55,6 +55,9 @@ import {
  *     instance on (e.g. the right-click point that opened "Add Instance" in
  *     the context menu). When omitted (menu bar / hotkey invocation), the
  *     configured placement method's own default anchor is used unchanged.
+ *   method?: InstancePlacementMethod - place with this method instead of the
+ *     saved one, leaving the saved one alone (the canvas context menu's
+ *     "Add Instance ▸ <method>" items).
  */
 export const AddInstance: Command = {
   name: "AddInstance",
@@ -70,8 +73,9 @@ export const AddInstance: Command = {
       return;
     }
 
-    // Get the placement method from app settings
-    const method = useAppStore.getState().instanceInitMethod;
+    // The method passed in (context menu), else the saved preference.
+    const method =
+      (params?.method as InstancePlacementMethod | undefined) ?? useAppStore.getState().instanceInitMethod;
 
     // Get existing instances on the current frame
     const currentFrames = labels.find({ video, frameIdx });

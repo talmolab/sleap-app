@@ -49,6 +49,7 @@ import {
   TRACKS_TOP_PAD_PX,
 } from "@/lib/seekbarHeaderHeight";
 import { inferFrameCount } from "@/lib/inferFrameCount";
+import { PLAYBACK_SPEEDS, playbackFrameRate } from "@/lib/persistedUiState";
 import { isFastScrub, FAST_SCRUB_FRAMES_PER_TICK } from "@/lib/videoPrefetch";
 import { isUserLabeledFrame } from "@/lib/frameLabeling";
 import { frameHoverInfo } from "@/lib/seekbarHoverInfo";
@@ -84,9 +85,6 @@ import {
   Images,
   Lightbulb,
 } from "lucide-react";
-
-/** Playback speed presets. */
-const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
 /** Snap threshold in pixels for snapping to labeled frames. */
 const SNAP_THRESHOLD_PX = 12;
@@ -267,10 +265,11 @@ export function Seekbar() {
 
   // Playback state — lifted into the store so any seek source (keyboard nav,
   // transport buttons) can pause playback (rule #3) and VideoPlayer can gate
-  // decode-ahead on it. Speed stays local (UI-only).
+  // decode-ahead on it. Speed and frame rate are saved preferences.
   const isPlaying = useAppStore((s) => s.isPlaying);
   const togglePlay = useAppStore((s) => s.togglePlay);
-  const [playbackSpeed, setPlaybackSpeed] = useState(1);
+  const playbackSpeed = useAppStore((s) => s.playbackSpeed);
+  const playbackFps = useAppStore((s) => s.playbackFps);
   const animFrameRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
 
@@ -282,8 +281,15 @@ export function Seekbar() {
   // at the new width; otherwise the header alone goes blurry after a resize.
   const [resizeTick, setResizeTick] = useState(0);
 
-  // Assumed FPS for playback (30 fps default)
-  const fps = 30;
+  // Playback frame rate: the video's own when known (and chosen in
+  // Preferences ▸ Navigation), else 30 fps. videoRevision: a backend that
+  // opens later fills in video.fps.
+  const fps = useMemo(
+    () => playbackFrameRate(playbackFps, video?.fps),
+    // videoRevision is an intentional invalidation signal (video.fps changes in place).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [playbackFps, video, videoRevision]
+  );
 
   // Use video shape if available, otherwise infer from labeled frames.
   // videoRevision is a dep so a deferred backend opening (which corrects
@@ -1572,7 +1578,7 @@ export function Seekbar() {
                 variant="subtle"
                 size="xs"
                 className="text-[10px] text-muted-foreground tabular-nums w-8 px-0"
-                title="Playback speed"
+                title={`Playback speed (${playbackSpeed}x of ${Math.round(fps * 100) / 100} fps)`}
               >
                 {playbackSpeed}x
               </Button>
@@ -1585,7 +1591,7 @@ export function Seekbar() {
                     variant={speed === playbackSpeed ? "secondary" : "ghost"}
                     size="xs"
                     className="justify-center tabular-nums text-xs"
-                    onClick={() => setPlaybackSpeed(speed)}
+                    onClick={() => setKey("playbackSpeed", speed)}
                   >
                     {speed}x
                   </Button>
