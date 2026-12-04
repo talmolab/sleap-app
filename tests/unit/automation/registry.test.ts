@@ -63,12 +63,10 @@ describe("tool registry", () => {
       for (const req of t.inputSchema.required ?? []) expect(t.inputSchema.properties).toHaveProperty(req);
     }
     expect(names.size).toBe(TOOLS.length);
-    // Only the propose_ tools change anything (and only after the user accepts).
-    expect(registry.list().filter((t) => !t.annotations.readOnlyHint).map((t) => t.name).sort()).toEqual([
-      "propose_correction",
-      "propose_fix",
-      "propose_ignore",
-    ]);
+    // Never exposed (survey §6): eval, file deletion, settings, approvals, accepting proposals.
+    for (const n of names) expect(n).not.toMatch(/eval|delete_file|setting|approv|pair|accept_proposal|save_as/);
+    // Look tools change nothing; every other level's tools say they do.
+    for (const t of registry.list()) expect(t.annotations.readOnlyHint).toBe(t.level === "look");
   });
 
   // Why: the tool and the function behind it must agree.
@@ -162,7 +160,7 @@ describe("tool registry", () => {
 
   // Why: mistakes in Claude's arguments should come back as readable errors, not crashes or wrong edits.
   it("rejects unknown tools, bad arguments, unknown nodes, wrong renders and off-picture points", async () => {
-    expect(await errCode(() => registry.call("save_project", {}))).toBe("UNKNOWN_TOOL");
+    expect(await errCode(() => registry.call("delete_file", {}))).toBe("UNKNOWN_TOOL");
     expect(await errCode(() => registry.call("render_flag", {}))).toBe("BAD_INPUT");
     expect(await errCode(() => registry.call("list_qc_flags", { limit: "ten" }))).toBe("BAD_INPUT");
     expect(await errCode(() => registry.call("list_qc_flags", { verbose: true }))).toBe("BAD_INPUT");
