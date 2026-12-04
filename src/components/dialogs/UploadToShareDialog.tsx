@@ -59,6 +59,8 @@ import {
 import {
   DEFAULT_SLP_FORMAT_CHOICE,
   SlpFormatFields,
+  rememberSlpFormatChoice,
+  savedSlpFormatChoice,
   type SlpFormatExportChoice,
 } from "./SlpFormatFields";
 import { SleapShareAccountCard } from "./SleapShareAccountCard";
@@ -156,7 +158,7 @@ export function UploadToShareDialog() {
     setUploadError(null);
     setResult(null);
     setCopied(false);
-    setSlpFormat(DEFAULT_SLP_FORMAT_CHOICE);
+    setSlpFormat(savedSlpFormatChoice());
     setAttachedFiles({});
     setInspecting(true);
 
@@ -166,7 +168,13 @@ export function UploadToShareDialog() {
         setSummary(res);
         if (res) {
           setMode(res.defaultMode);
-          setPackageLevel(res.defaultPackageLevel);
+          // The user's default contents (their last choice), unless it holds
+          // no frames in this project.
+          const saved = useAppStore.getState().exportPackageLevel;
+          const appLabels = useAppStore.getState().labels;
+          setPackageLevel(
+            appLabels && frameCountForLevel(appLabels, saved) > 0 ? saved : res.defaultPackageLevel
+          );
           setName(res.defaultName);
           const readyIds = res.companions
             .filter((c) => c.supported && (c.localPath || c.browserFile))
@@ -316,7 +324,11 @@ export function UploadToShareDialog() {
 
   const handleStartUpload = useCallback(async () => {
     if (!summary || !canSubmit) return;
-    if (mode === "package") image.remember();
+    if (mode === "package") {
+      image.remember();
+      useAppStore.getState().set("exportPackageLevel", packageLevel);
+    }
+    rememberSlpFormatChoice(slpFormat);
 
     const controller = new AbortController();
     abortRef.current = controller;

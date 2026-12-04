@@ -4,8 +4,9 @@
  * file (View only or Edit), merging such a file, and allowing edits of a
  * project opened View only. Rendered once near the app root.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
+import { AlwaysDoThisCheckbox } from "./AlwaysDoThisCheckbox";
 import { useSlpFormatStore, type SlpFormatPrompt } from "@/stores/slpFormatStore";
 import {
   Dialog,
@@ -180,6 +181,10 @@ function UpgradeOnSaveBody({ summary }: { summary: ProjectFormatSummary }) {
 export function SlpFormatDialog() {
   const prompt = useSlpFormatStore((s) => s.prompt);
   const respond = useSlpFormatStore((s) => s.respond);
+  // "Always do this" on the open choice: saved as the default for SLP 3.0
+  // files (Preferences ▸ Files & export). Each prompt starts unticked.
+  const [always, setAlways] = useState(false);
+  useEffect(() => setAlways(false), [prompt]);
 
   return (
     <Dialog
@@ -250,7 +255,7 @@ export function SlpFormatDialog() {
               <UpgradeOnSaveBody summary={prompt.summary} />
             )}
 
-            <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               {prompt.kind === "refused" ? (
                 <>
                   <Button
@@ -273,17 +278,20 @@ export function SlpFormatDialog() {
                 </>
               ) : (
                 <>
+                  {prompt.kind === "open" && (
+                    <AlwaysDoThisCheckbox id="slp-format-always" checked={always} onCheckedChange={setAlways} />
+                  )}
                   <Button variant="outline" size="sm" onClick={() => respond(null)}>
                     Cancel
                   </Button>
                   {prompt.kind === "open" && (
                     <>
-                      <Button variant="secondary" size="sm" onClick={() => respond("keep")}>
+                      <Button variant="secondary" size="sm" onClick={() => respond("keep", always)}>
                         {(prompt.summary.unreadTables?.length ?? 0) > 0
                           ? "Edit (drop unread tables)"
                           : "Edit"}
                       </Button>
-                      <Button size="sm" onClick={() => respond("view")}>
+                      <Button size="sm" onClick={() => respond("view", always)}>
                         View only
                       </Button>
                     </>

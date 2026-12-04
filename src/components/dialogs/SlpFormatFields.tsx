@@ -1,7 +1,9 @@
 /**
  * Reusable SLP output format controls (`auto` / `v3` / `v2` + `unlabeledAs`
- * when `v2` is selected), shared by `SaveSlpCopyDialog` and
- * `ExportPackageDialog`.
+ * when `v2` is selected), shared by `SaveSlpCopyDialog`, `ExportPackageDialog`
+ * and `UploadToShareDialog`. Like the frame image format, each opens on the
+ * user's last choice (`savedSlpFormatChoice`) and stores it on export
+ * (`rememberSlpFormatChoice`); Preferences ▸ Files & export shows it.
  *
  * When `v2` is selected, renders a live `DropList` powered by
  * {@link describeFormat3Drops} so users can see every unlabeled point,
@@ -13,6 +15,7 @@ import type { ProjectFormatSummary, UnlabeledAs } from "@/lib/slpFormatStatus";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { describeFormat3Drops } from "@/lib/slpAccess";
+import { useAppStore } from "@/stores/appStore";
 
 export interface SlpFormatExportChoice {
   slpVersion: SlpVersion;
@@ -23,6 +26,19 @@ export const DEFAULT_SLP_FORMAT_CHOICE: SlpFormatExportChoice = {
   slpVersion: "auto",
   unlabeledAs: "absent",
 };
+
+/** The user's default SLP export format: their last choice in an export dialog. */
+export function savedSlpFormatChoice(): SlpFormatExportChoice {
+  const { exportSlpVersion, exportUnlabeledAs } = useAppStore.getState();
+  return { slpVersion: exportSlpVersion, unlabeledAs: exportUnlabeledAs };
+}
+
+/** Store `choice` as the default the export dialogs open on (call it on Export). */
+export function rememberSlpFormatChoice(choice: SlpFormatExportChoice): void {
+  const s = useAppStore.getState();
+  s.set("exportSlpVersion", choice.slpVersion);
+  s.set("exportUnlabeledAs", choice.unlabeledAs);
+}
 
 interface SlpFormatFieldsProps {
   value: SlpFormatExportChoice;

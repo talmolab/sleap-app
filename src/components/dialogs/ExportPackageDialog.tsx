@@ -5,8 +5,9 @@
  * embedded-image `.pkg.slp` (see exportPackageCommands.ts for the io mapping and
  * the continuous-video embedding gap). Each option previews a LIVE frame count
  * from the current project. The frame images are stored as PNG (the default)
- * or JPEG at a chosen quality (`PackageImageFormatFields`); the dialog opens
- * on the user's last choice.
+ * or JPEG at a chosen quality (`PackageImageFormatFields`). The dialog opens
+ * on the user's last choice of level, frame format and SLP format, which
+ * Preferences ▸ Files & export also shows.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -33,6 +34,8 @@ import { PackageImageFormatFields, usePackageImageChoice } from "./PackageImageF
 import {
   DEFAULT_SLP_FORMAT_CHOICE,
   SlpFormatFields,
+  rememberSlpFormatChoice,
+  savedSlpFormatChoice,
   type SlpFormatExportChoice,
 } from "./SlpFormatFields";
 
@@ -77,15 +80,20 @@ export function ExportPackageDialog({
 }: ExportPackageDialogProps) {
   const labels = useAppStore((s) => s.labels);
   const editSeq = useAppStore((s) => s.editSeq);
-  const [level, setLevel] = useState<ExportPackageLevel>("training");
+  const [level, setLevel] = useState<ExportPackageLevel>(
+    () => useAppStore.getState().exportPackageLevel,
+  );
   const image = usePackageImageChoice(open);
   const { choice, valid, remember } = image;
   const [slpFormat, setSlpFormat] = useState<SlpFormatExportChoice>(
     DEFAULT_SLP_FORMAT_CHOICE,
   );
 
+  // Open on the user's last choices (their defaults in Preferences ▸ Files & export).
   useEffect(() => {
-    if (open) setSlpFormat(DEFAULT_SLP_FORMAT_CHOICE);
+    if (!open) return;
+    setSlpFormat(savedSlpFormatChoice());
+    setLevel(useAppStore.getState().exportPackageLevel);
   }, [open]);
 
   const formatStatus = useMemo(
@@ -97,6 +105,8 @@ export function ExportPackageDialog({
   const handleExport = useCallback(async () => {
     if (!valid) return;
     remember();
+    rememberSlpFormatChoice(slpFormat);
+    useAppStore.getState().set("exportPackageLevel", level);
     // Close first, as PyQt does: the export's progress overlay (with Cancel)
     // sits below dialogs, so an open dialog would hide it for the whole export.
     onOpenChange(false);

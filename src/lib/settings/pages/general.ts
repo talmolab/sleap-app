@@ -4,6 +4,7 @@ import { useAppStore } from "@/stores/appStore";
 import { GRAPH_SPECS, getGraphSpec, reconcileReduction, type StatisticGraphType } from "@/lib/statisticSeries";
 import { isValidStepSize, MAX_STEP_SIZE } from "@/lib/shortcuts";
 import { appSetting } from "../adapters";
+import { confirmAndShowDismissedAgain } from "../dismissed";
 import type { SettingDef } from "../types";
 
 const onOff = (v: unknown) => (v ? "On" : "Off");
@@ -78,6 +79,16 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("showLabelingHints"),
+  },
+  {
+    id: "general.showDismissedAgain",
+    page: "general",
+    section: "Help",
+    label: "Show dismissed tips and prompts again",
+    description: "Brings back reminders you closed and questions you answered with Always do this.",
+    docs: "guides/saving#where-preferences-live",
+    aliases: ["always do this", "remembered answers", "don't ask again", "reset prompts", "tips"],
+    control: { kind: "action", buttonLabel: "Show again…", run: () => void confirmAndShowDismissedAgain() },
   },
 ];
 

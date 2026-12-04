@@ -13,6 +13,8 @@
  * never changes how or where it is saved.
  */
 
+import type { ReactNode } from "react";
+
 /** A page of the Preferences window. */
 export type SettingsPageId =
   | "general"
@@ -72,6 +74,15 @@ export type SettingControl =
       kind: "action";
       buttonLabel: string;
       run: () => void | Promise<void>;
+    }
+  | {
+      /**
+       * Content the standard controls don't cover (a list to manage), shown
+       * full width under the description. Return an element, e.g.
+       * `createElement(MyList)`, so it can use hooks. Holds no single value.
+       */
+      kind: "custom";
+      render: () => ReactNode;
     };
 
 // Lists hold settings of many value types; `any` lets one array hold them all
@@ -136,5 +147,5 @@ export type ValueSetting<T = any> = SettingDef<T> & {
 };
 
 export function isValueSetting(def: SettingDef): def is ValueSetting {
-  return def.control.kind !== "action" && typeof def.get === "function";
+  return def.control.kind !== "action" && def.control.kind !== "custom" && typeof def.get === "function";
 }

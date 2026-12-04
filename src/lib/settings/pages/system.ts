@@ -10,6 +10,7 @@ import { DEVICE_NAME_MAX } from "@/lib/protocolV1/deviceName";
 import { openPreferencesDirectory } from "@/lib/menu/menuActions";
 import { appSetting, storeSetting } from "../adapters";
 import { confirmAndResetAll } from "../reset";
+import { exportPreferences, importPreferences } from "../transfer";
 import type { SettingDef } from "../types";
 
 const onOff = (v: unknown) => (v ? "On" : "Off");
@@ -237,6 +238,24 @@ export const ADVANCED_SETTINGS: SettingDef[] = [
     alsoIn: "File ▸ Open Preferences Directory…",
     platform: "desktop",
     control: { kind: "action", buttonLabel: "Open folder", run: () => openPreferencesDirectory() },
+  },
+  {
+    id: "advanced.exportPreferences",
+    page: "advanced",
+    label: "Export preferences",
+    description: "Saves your preferences to a file. Never sign-ins, recent files or projects.",
+    docs: "guides/saving#where-preferences-live",
+    aliases: ["backup", "save settings", "copy settings", "json", "transfer"],
+    control: { kind: "action", buttonLabel: "Export…", run: () => void exportPreferences() },
+  },
+  {
+    id: "advanced.importPreferences",
+    page: "advanced",
+    label: "Import preferences",
+    description: "Loads preferences from an exported file. Lists what will change first.",
+    docs: "guides/saving#where-preferences-live",
+    aliases: ["restore", "load settings", "copy settings", "json", "transfer"],
+    control: { kind: "action", buttonLabel: "Import…", run: () => void importPreferences() },
   },
   {
     id: "advanced.resetAll",

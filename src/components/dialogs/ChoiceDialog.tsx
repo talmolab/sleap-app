@@ -4,10 +4,12 @@
  * call surfaces here. Dismissing (Esc / click-outside / ✕) resolves `null` (Cancel).
  *
  * The 3+-option sibling of {@link import("@/components/dialogs/ConfirmDialog").ConfirmDialog}.
+ * A `rememberable` request also shows "Always do this" (see `choiceDialogRemember`).
  */
 
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useChoiceStore } from "@/stores/choiceStore";
+import { AlwaysDoThisCheckbox } from "./AlwaysDoThisCheckbox";
 import {
   Dialog,
   DialogContent,
@@ -24,6 +26,8 @@ export function ChoiceDialog() {
   // which made Enter pick a non-default option (e.g. "Shift" in the edit-list
   // prompt, whose default is "Keep as is").
   const primaryRef = useRef<HTMLButtonElement>(null);
+  const [always, setAlways] = useState(false);
+  useEffect(() => setAlways(false), [request]);
 
   return (
     <Dialog
@@ -49,7 +53,10 @@ export function ChoiceDialog() {
             <p className="text-muted-foreground whitespace-pre-line text-sm">
               {request.message}
             </p>
-            <div className="flex flex-wrap justify-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {request.rememberable && (
+                <AlwaysDoThisCheckbox id="choice-always" checked={always} onCheckedChange={setAlways} />
+              )}
               {!request.hideCancel && (
                 <Button
                   variant="outline"
@@ -65,7 +72,7 @@ export function ChoiceDialog() {
                   ref={o.primary ? primaryRef : undefined}
                   variant={o.primary ? "default" : "secondary"}
                   size="sm"
-                  onClick={() => respond(o.key)}
+                  onClick={() => respond(o.key, always)}
                 >
                   {o.label}
                 </Button>

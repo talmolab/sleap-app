@@ -53,6 +53,23 @@ import {
   type PackageImageFormat,
   type PackageImageOptions,
 } from "@/lib/packageImageFormat";
+import {
+  CLIP_QUALITIES,
+  LEGACY_VIDEO_ANSWERS,
+  PACKAGE_LEVELS,
+  SLP_DROP_ANSWERS,
+  SLP_FORMAT3_OPEN_ANSWERS,
+  SLP_VERSIONS,
+  UNLABELED_AS,
+  oneOf,
+  type LegacyVideoAnswer,
+  type SlpDropAnswer,
+  type SlpFormat3OpenAnswer,
+} from "@/lib/promptDefaults";
+import type { SlpVersion } from "@talmolab/sleap-io.js";
+import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
+import type { UnlabeledAs } from "@/lib/slpFormatStatus";
+import type { ClipQuality } from "@/lib/videoExport";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 export type { NavigationDomain };
@@ -489,6 +506,26 @@ export interface AppState {
   /** The JPEG quality (1-100) last chosen with it (default 95). */
   packageJpegQuality: number;
 
+  // === Remembered prompt answers + export defaults (persisted; see @/lib/promptDefaults) ===
+  /** Converting a legacy-codec video so it plays: ask, or the remembered answer. */
+  legacyVideoConvert: LegacyVideoAnswer;
+  /** How an SLP format 3.0 file opens: ask, Edit (`keep`) or View only. */
+  slpFormat3OpenAs: SlpFormat3OpenAnswer;
+  /** A different .slp dropped onto an open project: ask, merge, or a new window. */
+  slpDropOnProject: SlpDropAnswer;
+  /** SLP format the export dialogs (SLP Copy, Labels Package, Upload) open on. */
+  exportSlpVersion: SlpVersion;
+  /** With SLP 2.x: save unlabeled points as absent, or refuse. */
+  exportUnlabeledAs: UnlabeledAs;
+  /** Frames a labels package holds by default (Export Labels Package, Upload). */
+  exportPackageLevel: ExportPackageLevel;
+  /** Export Clip's quality (bitrate) for all clips. */
+  clipExportQuality: ClipQuality;
+  /** Export Clip: open the clip (or its folder) when done (desktop). */
+  clipOpenWhenDone: boolean;
+  /** Extract Clip: open the new project when done (desktop). */
+  extractClipOpenWhenDone: boolean;
+
   // === Labeling mode state (transient, not persisted) ===
   labelingMode: "select" | "place";
   placementNodeIdx: number | null;
@@ -732,6 +769,10 @@ export interface AppState {
   setLatestUpdateInfo: (available: boolean, version: string | null) => void;
   /** Remember a learned video path prefix swap (deduped, newest-first, capped). */
   addVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
+  /** Forget one remembered video path fix (Preferences ▸ Files & export). */
+  removeVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
+  /** Forget every remembered video path fix. */
+  clearVideoPrefixSwaps: () => void;
   /** Record a desktop project file path in the recent projects list (deduped, newest-first, capped). */
   addRecentProject: (path: string) => void;
   /**
@@ -957,6 +998,15 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "recentProjects",
   "packageImageFormat",
   "packageJpegQuality",
+  "legacyVideoConvert",
+  "slpFormat3OpenAs",
+  "slpDropOnProject",
+  "exportSlpVersion",
+  "exportUnlabeledAs",
+  "exportPackageLevel",
+  "clipExportQuality",
+  "clipOpenWhenDone",
+  "extractClipOpenWhenDone",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
   "panelOrder",
   "hiddenPanels",
@@ -1123,6 +1173,17 @@ export const useAppStore = create<AppState>()(
       // Package export frame format (persisted preference)
       packageImageFormat: DEFAULT_PACKAGE_IMAGE.format,
       packageJpegQuality: DEFAULT_PACKAGE_IMAGE.quality,
+
+      // Remembered prompt answers + export defaults (persisted preferences)
+      legacyVideoConvert: "ask" as LegacyVideoAnswer,
+      slpFormat3OpenAs: "ask" as SlpFormat3OpenAnswer,
+      slpDropOnProject: "ask" as SlpDropAnswer,
+      exportSlpVersion: "auto" as SlpVersion,
+      exportUnlabeledAs: "absent" as UnlabeledAs,
+      exportPackageLevel: "training" as ExportPackageLevel,
+      clipExportQuality: "high" as ClipQuality,
+      clipOpenWhenDone: true,
+      extractClipOpenWhenDone: true,
 
       // Labeling mode state (transient)
       labelingMode: "select" as "select" | "place",
@@ -1482,6 +1543,18 @@ export const useAppStore = create<AppState>()(
           state.videoPrefixSwaps = next;
         });
       },
+
+      removeVideoPrefixSwap: (swap) =>
+        set((state) => {
+          state.videoPrefixSwaps = state.videoPrefixSwaps.filter(
+            (s) => s.oldPrefix !== swap.oldPrefix || s.newPrefix !== swap.newPrefix
+          );
+        }),
+
+      clearVideoPrefixSwaps: () =>
+        set((state) => {
+          state.videoPrefixSwaps = [];
+        }),
 
       addRecentProject: (path) => {
         if (!path.trim()) return;
@@ -2303,6 +2376,21 @@ export const useAppStore = create<AppState>()(
           largeStepSize: isValidStepSize(p.largeStepSize) ? p.largeStepSize : current.largeStepSize,
           packageImageFormat: packageImage.format,
           packageJpegQuality: packageImage.quality,
+          // Remembered answers and export defaults: an unknown value (hand
+          // edited, or from a newer build) means the default.
+          legacyVideoConvert: oneOf(p.legacyVideoConvert, LEGACY_VIDEO_ANSWERS, current.legacyVideoConvert),
+          slpFormat3OpenAs: oneOf(p.slpFormat3OpenAs, SLP_FORMAT3_OPEN_ANSWERS, current.slpFormat3OpenAs),
+          slpDropOnProject: oneOf(p.slpDropOnProject, SLP_DROP_ANSWERS, current.slpDropOnProject),
+          exportSlpVersion: oneOf(p.exportSlpVersion, SLP_VERSIONS, current.exportSlpVersion),
+          exportUnlabeledAs: oneOf(p.exportUnlabeledAs, UNLABELED_AS, current.exportUnlabeledAs),
+          exportPackageLevel: oneOf(p.exportPackageLevel, PACKAGE_LEVELS, current.exportPackageLevel),
+          clipExportQuality: oneOf(p.clipExportQuality, CLIP_QUALITIES, current.clipExportQuality),
+          clipOpenWhenDone:
+            typeof p.clipOpenWhenDone === "boolean" ? p.clipOpenWhenDone : current.clipOpenWhenDone,
+          extractClipOpenWhenDone:
+            typeof p.extractClipOpenWhenDone === "boolean"
+              ? p.extractClipOpenWhenDone
+              : current.extractClipOpenWhenDone,
           // Only well-formed keys for actions this build has.
           shortcutOverrides: sanitizeOverrides(p.shortcutOverrides),
           recentProjects: sanitizeRecentProjects(p.recentProjects),
