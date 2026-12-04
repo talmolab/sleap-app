@@ -1,13 +1,13 @@
 /**
- * Review disagreements window — Claude's panes.
+ * Review disagreements window — the AI app's panes.
  *
- * "Claude's suggestion": Claude's corrected pose for the animal, drawn in its
+ * "the AI app's suggestion": the AI app's corrected pose for the animal, drawn in its
  * own pane whatever the Show project instances (H) / model toggles say, with
  * the reason, "Use this one" (accept: the prediction becomes a user instance
- * with Claude's changes, one undo step) and the suggestion's state:
+ * with the AI app's changes, one undo step) and the suggestion's state:
  * accepted (Revert), undone, outdated (can't be used), rejected (Undo reject).
  *
- * "Project prediction": for an item that is Claude's alone (no models
+ * "Project prediction": for an item that is the AI app's alone (no models
  * disagree on it), the project's own prediction stands in as the one model:
  * "Use this one" turns it into a user instance as is.
  */
@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import type { RGB } from "@/lib/colorPalettes";
 import { rgbToCSS } from "@/lib/colorPalettes";
 import { useAppStore } from "@/stores/appStore";
-import { canAccept, canRevert, proposalInstance, proposalState, useProposalStore, type Proposal } from "@/stores/proposalStore";
+import { canAccept, canRevert, proposalInstance, proposalState, proposer, useProposalStore, type Proposal } from "@/stores/proposalStore";
 import { isReviewed, useCompareReviewStore } from "@/stores/compareReviewStore";
 import { acceptProposal, proposalChangeText, rejectProposal, revertProposal, unrejectProposal } from "@/lib/proposalReview";
 import { commandContext, ConvertPredictionToInstance } from "@/commands";
@@ -27,7 +27,7 @@ import type { Video } from "@/types";
 import { ModelCropCanvas } from "./ModelCropCanvas";
 import { changedNodes, correctedPoseXy, proposalPoseXy } from "./claudeEntries";
 
-/** Claude's colour (the ghost pose's warm orange). */
+/** the AI app's colour (the ghost pose's warm orange). */
 export const CLAUDE_COLOR: RGB = [232, 116, 59];
 /** The project's prediction when it stands in as the one model. */
 export const PREDICTION_COLOR: RGB = [56, 189, 248];
@@ -43,7 +43,7 @@ interface PaneProps {
   height: number;
 }
 
-/** Name tags on the nodes Claude changes, at `xy` (a hidden node at the prediction's spot, "(hidden)"). */
+/** Name tags on the nodes the AI app changes, at `xy` (a hidden node at the prediction's spot, "(hidden)"). */
 function changedMarks(p: Proposal, nodeNames: readonly string[], xy: Float64Array, fallback: Float64Array): NodeMark[] {
   return changedNodes(p, nodeNames)
     .map((k) => {
@@ -55,7 +55,7 @@ function changedMarks(p: Proposal, nodeNames: readonly string[], xy: Float64Arra
 }
 
 /**
- * Claude's reason: two lines, so the card keeps its size and its buttons stay
+ * the AI app's reason: two lines, so the card keeps its size and its buttons stay
  * in view; click it to read it all in place (click again to fold it). A
  * "more" / "less" cue shows when there is more to read.
  */
@@ -134,7 +134,7 @@ function DecidedActions({ p, className }: { p: Proposal; className?: string }) {
   return null;
 }
 
-const OUTDATED_TEXT = "Outdated: the prediction changed, or that animal was labeled, since Claude looked";
+const OUTDATED_TEXT = "Outdated: the prediction changed, or that animal was labeled, since the AI app looked";
 
 /** Go to the frame in the main view (the window's crops follow the item, the main view follows this). */
 function goToFrame(frame: number) {
@@ -168,7 +168,7 @@ export function ClaudePane({
       className={cn("flex flex-col rounded border p-1", st === "accepted" ? "border-green-500 bg-green-500/10" : "border-orange-500/60")}
       data-testid="review-claude-pane"
     >
-      {/* No projectPoses: Claude's pose shows whatever H says. */}
+      {/* No projectPoses: the suggested pose shows whatever H says. */}
       <ModelCropCanvas
         video={video}
         frame={frame}
@@ -182,7 +182,9 @@ export function ClaudePane({
       />
       <div className="flex items-center gap-1 px-1 pt-1">
         <Sparkles className="h-3 w-3 shrink-0" style={{ color: rgbToCSS(CLAUDE_COLOR) }} aria-hidden />
-        <span className="whitespace-nowrap font-medium">Claude&apos;s suggestion</span>
+        <span className="truncate whitespace-nowrap font-medium" title={`Suggested by ${proposer(p)}`}>
+          AI suggestion{p.client ? ` (${p.client})` : ""}
+        </span>
       </div>
       {/* What it changes, naming the nodes, then the reason in full (wrapped, never cut off). */}
       <div className="px-1 text-[11px] text-muted-foreground" data-testid="review-claude-summary">
@@ -208,7 +210,7 @@ export function ClaudePane({
             title={
               st === "outdated"
                 ? OUTDATED_TEXT
-                : "Make the prediction a user instance with Claude's changes (one edit; Revert or ⌘Z takes it back), then the next one"
+                : `Make the prediction a user instance with ${proposer(p)}'s changes (one edit; Revert or ⌘Z takes it back), then the next one`
             }
             data-testid="review-claude-use"
           >
@@ -221,7 +223,7 @@ export function ClaudePane({
             variant="ghost"
             className="h-7 px-2 text-[11px]"
             onClick={() => rejectProposal(p.id)}
-            title="Claude's suggestion is wrong; nothing changes (Undo reject takes it back)"
+            title={`${proposer(p)}'s suggestion is wrong; nothing changes (Undo reject takes it back)`}
             data-testid="review-claude-reject"
           >
             <X className="mr-1 h-3 w-3" /> Reject
@@ -233,7 +235,7 @@ export function ClaudePane({
   );
 }
 
-/** For a Claude-only item: the project's own prediction, as the one "model". */
+/** For a the AI app-only item: the project's own prediction, as the one "model". */
 export function PredictionPane({
   proposal,
   entryKey,
@@ -253,7 +255,7 @@ export function PredictionPane({
   const xy = useMemo(() => proposalPoseXy(proposal, nodeNames), [proposal, nodeNames]);
   const poses = useMemo(() => [{ modelId: "prediction", color: PREDICTION_COLOR, xy }], [xy]);
   const marks = useMemo(() => changedMarks(proposal, nodeNames, xy, xy), [proposal, nodeNames, xy]);
-  // Still there and not labeled yet (the same check that makes Claude's suggestion outdated).
+  // Still there and not labeled yet (the same check that makes the AI app's suggestion outdated).
   const pred = proposalInstance(proposal);
   const score = pred && "score" in pred && Number.isFinite(pred.score) ? (pred.score as number) : null;
   const accepted = decision?.accepted === "prediction";
@@ -339,7 +341,7 @@ export function PredictionPane({
   );
 }
 
-/** Whether an item is decided: a decision in the window, or Claude's suggestion accepted. */
+/** Whether an item is decided: a decision in the window, or the AI app's suggestion accepted. */
 export function entryDone(decisionReviewed: ReturnType<typeof isReviewed>, claude: Proposal | null): boolean {
   return decisionReviewed || (!!claude && proposalState(claude) === "accepted");
 }

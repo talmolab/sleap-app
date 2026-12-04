@@ -1,5 +1,5 @@
 /**
- * Off-screen picture of one flagged instance (or one prediction) for Claude:
+ * Off-screen picture of one flagged instance (or one prediction) for the AI app:
  * the video frame cropped around the instance, enlarged, with every pose
  * drawn and node names on. The instance under review is drawn at full
  * strength and the others dimmed. The user's view doesn't move.
@@ -20,7 +20,7 @@ import { findPrediction, type PredictionTarget } from "./predictions";
 import type { Instance, LabeledFrame } from "@/types";
 import { frameToRender, instanceBBox, planCrop, type RenderTransform } from "./coords";
 
-/** Long-edge budget: Claude's vision downsizes anything larger. */
+/** Long-edge budget: the AI app's vision downsizes anything larger. */
 export const DEFAULT_MAX_EDGE = 1092;
 /** How many render transforms to remember (oldest dropped first). */
 const MAX_RENDERS = 50;
@@ -29,7 +29,7 @@ export interface RenderRecord {
   renderId: string;
   /** The project it was rendered from; a render from another project is refused. */
   labels?: object | null;
-  /** The flagged instance's pose when rendered (what Claude looked at). */
+  /** The flagged instance's pose when rendered (what the AI app looked at). */
   pose?: PoseSnapshot;
   /** The flag id, or prediction id, it was rendered for. */
   flagId: string;

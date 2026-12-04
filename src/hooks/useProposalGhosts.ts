@@ -1,5 +1,5 @@
 /**
- * Claude's pending (or undone) fixes on the frame on screen, as ghost poses
+ * the AI app's pending (or undone) fixes on the frame on screen, as ghost poses
  * for the canvas (QC Review window only). Outdated proposals aren't drawn:
  * they no longer describe a change to the pose that is there.
  */

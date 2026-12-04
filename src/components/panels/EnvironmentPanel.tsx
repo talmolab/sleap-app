@@ -39,7 +39,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { isTauri } from "../../platform/index";
-import { ClaudeConnectorSection } from "./ClaudeConnectorSection";
+import { AiConnectorSection } from "./AiConnectorSection";
 import {
   classifyVersion,
   releaseNotesUrlFor,
@@ -1816,8 +1816,8 @@ export function EnvironmentPanel({
             </Actions>
           </Section>
         )}
-        {/* Claude connector: lets Claude Code review Label QC flags (desktop only). */}
-        {isTauri && <ClaudeConnectorSection />}
+        {/* AI apps: lets AI apps (via sleap-mcp) review and suggest fixes (desktop only). */}
+        {isTauri && <AiConnectorSection />}
         {/* Install log (shared for all install operations) */}
         <InstallLog
           lines={installLog}

@@ -41,6 +41,9 @@ import { TranscodeConfirmDialog } from "../dialogs/TranscodeConfirmDialog";
 import { VideoCheckDialog } from "../dialogs/VideoCheckDialog";
 import { useQuickVideoChecks } from "@/hooks/useQuickVideoChecks";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
+import { isTauri } from "../../lib/platform";
+import { AiApprovalDialog } from "../dialogs/AiApprovalDialog";
+import { ConnectAiAppDialog } from "../dialogs/ConnectAiAppDialog";
 import { ChoiceDialog } from "../dialogs/ChoiceDialog";
 import { SlpFormatDialog } from "../dialogs/SlpFormatDialog";
 import { SaveSlpCopyDialog } from "../dialogs/SaveSlpCopyDialog";
@@ -354,6 +357,8 @@ export function AppShell() {
       <NewProjectDialog />
       <GoToFrameDialog />
       <FrameStepSizesDialog />
+      {isTauri && <ConnectAiAppDialog />}
+      {isTauri && <AiApprovalDialog />}
       <ConfirmDialog />
       <ChoiceDialog />
       <SlpFormatDialog />

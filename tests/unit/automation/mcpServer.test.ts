@@ -5,7 +5,15 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { useQcStore } from "@/stores/qcStore";
 import { useProposalStore } from "@/stores/proposalStore";
 import { setQcReviewedBackend, memoryBackend } from "@/lib/qcReviewed";
-import { createMcpServer, WebviewTransport, SERVER_INSTRUCTIONS, type WebviewBridge } from "@/automation/mcpServer";
+import {
+  createMcpServer,
+  WebviewTransport,
+  SERVER_INSTRUCTIONS,
+  toolCache,
+  approvalMessage,
+  type WebviewBridge,
+  type ClientIdent,
+} from "@/automation/mcpServer";
 import { TOOLS } from "@/automation/tools";
 import { loadFixtureWithOneInstance, anomalyAt } from "../helpers/automationFixture";
 
@@ -32,7 +40,7 @@ beforeEach(async () => {
 });
 
 describe("MCP server", () => {
-  // Why: this is what Claude Code does on connect: initialize, read instructions, list tools, call one.
+  // Why: this is what an AI app does on connect: initialize, read instructions, list tools, call one.
   it("lists the tools and calls one through a real MCP client", async () => {
     const server = createMcpServer();
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -45,7 +53,7 @@ describe("MCP server", () => {
     expect(tools.find((t) => t.name === "propose_fix")?.annotations?.readOnlyHint).toBe(false);
     const res = await client.callTool({ name: "list_qc_flags", arguments: {} });
     expect(JSON.parse(text(res)).flags[0].id).toBe("v0:f20:i1:anomaly");
-    // Bad input comes back as a tool error Claude can read, not a protocol failure.
+    // Bad input comes back as a tool error the AI app can read, not a protocol failure.
     const bad = await client.callTool({ name: "render_flag", arguments: {} });
     expect(bad.isError).toBe(true);
     expect(text(bad)).toContain("BAD_INPUT");
@@ -62,14 +70,16 @@ describe("MCP server", () => {
 function fakeBridge() {
   let handler: ((r: { id: number; body: string; session?: string | null }) => void) | null = null;
   const sessions = new Map<number, string | undefined>();
+  const statuses = new Map<number, number | undefined>();
   const waiters = new Map<number, (body: string) => void>();
   const bridge: WebviewBridge = {
     listen: async (fn) => {
       handler = fn;
       return () => (handler = null);
     },
-    respond: async (id, body, session) => {
+    respond: async (id, body, session, status) => {
       sessions.set(id, session);
+      statuses.set(id, status);
       waiters.get(id)?.(body);
     },
   };
@@ -81,18 +91,24 @@ function fakeBridge() {
       waiters.set(id, resolve);
       handler!({ id, body: typeof msg === "string" ? msg : JSON.stringify(msg), session: session ?? null });
     });
-  return { bridge, post, sessions, lastId: () => bridgeId };
+  return { bridge, post, sessions, statuses, lastId: () => bridgeId };
 }
 
-const init = (id: number) => ({
+const init = (id: number, name = "c") => ({
   jsonrpc: "2.0",
   id,
   method: "initialize",
-  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "c", version: "0" } },
+  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name, version: "0" } },
 });
 
+/** Initialize a session over `fb`; returns its id. */
+async function open(fb: ReturnType<typeof fakeBridge>, name = "c"): Promise<string> {
+  await fb.post(init(1, name));
+  return fb.sessions.get(fb.lastId())!;
+}
+
 describe("WebviewTransport", () => {
-  // Why: two Claude sessions can both send id 7; each must get its own answer back with its own id.
+  // Why: two AI app sessions can both send id 7; each must get its own answer back with its own id.
   it("answers each request on its own HTTP request, with the client's id and a session", async () => {
     const fb = fakeBridge();
     await createMcpServer().connect(new WebviewTransport(fb.bridge));
@@ -103,32 +119,55 @@ describe("WebviewTransport", () => {
     expect(typeof session).toBe("string");
     // A notification gets an empty reply (the bridge answers 202).
     expect(await fb.post({ jsonrpc: "2.0", method: "notifications/initialized" }, session)).toBe("");
+    const other = await open(fb, "other");
+    expect(other).not.toBe(session);
     const [a, b] = await Promise.all([
       fb.post({ jsonrpc: "2.0", id: 7, method: "tools/list" }, session),
-      fb.post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "get_session", arguments: {} } }, "other"),
+      fb.post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "get_session", arguments: {} } }, other),
     ]);
     expect(JSON.parse(a)).toMatchObject({ id: 7, result: { tools: expect.any(Array) } });
     expect(JSON.parse(b)).toMatchObject({ id: 7, result: { content: expect.any(Array) } });
   });
 
-  // Why: one Claude session must not be able to cancel another session's request with the same id.
-  it("routes a cancellation only to the same session's request", () => {
+  // Why: one AI app session must not be able to cancel another session's request with the same id.
+  it("routes a cancellation only to the same session's request", async () => {
     const fb = fakeBridge();
     const t = new WebviewTransport(fb.bridge);
-    const got: unknown[] = [];
-    t.onmessage = (m) => got.push(m);
-    void t.start();
-    return Promise.resolve().then(() => {
-      void fb.post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "x" } }, "A");
-      void fb.post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "x" } }, "B");
-      const ourA = (got[0] as { id: number }).id;
-      const ourB = (got[1] as { id: number }).id;
-      expect(ourA).not.toBe(ourB);
-      void fb.post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } }, "B");
-      void fb.post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 99 } }, "A");
-      expect(got).toHaveLength(3); // the unknown id 99 is dropped
-      expect((got[2] as { params: { requestId: number } }).params.requestId).toBe(ourB);
-    });
+    const got: { id?: number; method?: string; params?: { requestId?: number } }[] = [];
+    t.onmessage = (m) => got.push(m as (typeof got)[number]);
+    await t.start();
+    void fb.post(init(1, "A"));
+    void fb.post(init(1, "B"));
+    const [initA, initB] = got.splice(0, 2);
+    await t.send({ jsonrpc: "2.0", id: initA.id!, result: {} } as never);
+    const A = fb.sessions.get(1)!;
+    await t.send({ jsonrpc: "2.0", id: initB.id!, result: {} } as never);
+    const B = fb.sessions.get(2)!;
+    void fb.post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "x" } }, A);
+    void fb.post({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "x" } }, B);
+    const ourA = got[0].id;
+    const ourB = got[1].id;
+    expect(ourA).not.toBe(ourB);
+    expect(t.clientOf(ourA!)?.key).toBe("A");
+    expect(t.clientOf(ourB!)?.key).toBe("B");
+    void fb.post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 7 } }, B);
+    void fb.post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 99 } }, A);
+    expect(got).toHaveLength(3); // the unknown id 99 is dropped
+    expect(got[2].params?.requestId).toBe(ourB);
+  });
+
+  // Why: after SLEAP restarts (or AI access is turned off and on), old sessions must get 404 so clients re-initialize (MCP spec).
+  it("answers an unknown session with 404 and a missing one with 400", async () => {
+    const fb = fakeBridge();
+    await createMcpServer().connect(new WebviewTransport(fb.bridge));
+    const r = JSON.parse(await fb.post({ jsonrpc: "2.0", id: 3, method: "tools/list" }, "stale"));
+    expect(fb.statuses.get(fb.lastId())).toBe(404);
+    expect(r).toMatchObject({ id: 3, error: { code: -32001 } });
+    await fb.post({ jsonrpc: "2.0", id: 4, method: "tools/list" });
+    expect(fb.statuses.get(fb.lastId())).toBe(400);
+    // initialize needs no session.
+    await fb.post(init(5));
+    expect(fb.statuses.get(fb.lastId())).toBeUndefined();
   });
 
   // Why: garbage in must get a JSON-RPC error out, not a hung request.
@@ -137,5 +176,71 @@ describe("WebviewTransport", () => {
     await createMcpServer().connect(new WebviewTransport(fb.bridge));
     expect(JSON.parse(await fb.post("{not json")).error.code).toBe(-32700);
     expect(JSON.parse(await fb.post([{ jsonrpc: "2.0", id: 1, method: "tools/list" }])).error.code).toBe(-32600);
+  });
+});
+
+describe("AI app approval and attribution", () => {
+  /** Server + transport with a fake approval, like the window runs them. */
+  async function setup(answer: "allowed" | "denied" | "timeout") {
+    const fb = fakeBridge();
+    const seen: Array<ClientIdent | null> = [];
+    const connected: string[] = [];
+    const t = new WebviewTransport(fb.bridge, { onClient: (_s, c) => connected.push(c.label) });
+    const server = createMcpServer(undefined, {
+      clientOf: (id) => t.clientOf(id),
+      approve: async (c) => {
+        seen.push(c);
+        return answer;
+      },
+    });
+    await server.connect(t);
+    const session = await open(fb, "cursor-vscode");
+    const call = (name: string, args: Record<string, unknown>) =>
+      fb.post({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name, arguments: args } }, session).then(JSON.parse);
+    return { call, seen, connected };
+  }
+
+  // Why: a tool call runs only once the user allowed that AI app, and its proposals carry the app's name.
+  it("runs calls from an allowed app and names it on its proposals", async () => {
+    const { call, seen, connected } = await setup("allowed");
+    expect(connected).toEqual(["Cursor"]);
+    const flags = await call("list_qc_flags", {});
+    expect(flags.result.isError).toBeUndefined();
+    expect(seen[0]).toEqual({ key: "cursor-vscode", label: "Cursor" });
+    const res = await call("propose_ignore", { flag_id: "v0:f20:i1:anomaly", reason: "looks fine" });
+    expect(res.result.isError).toBeUndefined();
+    expect(useProposalStore.getState().proposals[0].client).toBe("Cursor");
+  });
+
+  // Why: a denied (or not yet answered) app gets a readable error, and nothing runs.
+  it("refuses calls from an app the user hasn't allowed", async () => {
+    for (const [answer, code] of [
+      ["denied", "NOT_ALLOWED"],
+      ["timeout", "WAITING_FOR_USER"],
+    ] as const) {
+      useProposalStore.getState().clear();
+      const { call } = await setup(answer);
+      const res = await call("propose_ignore", { flag_id: "v0:f20:i1:anomaly", reason: "x" });
+      expect(res.result.isError).toBe(true);
+      expect(res.result.content[0].text).toContain(code);
+      expect(res.result.content[0].text).toContain("Cursor");
+      expect(useProposalStore.getState().proposals).toHaveLength(0);
+    }
+    expect(approvalMessage("denied", "Zed")).toContain("Environment panel ▸ AI apps");
+  });
+
+  // Why: sleap-mcp shows these tools while SLEAP is closed; they must match what SLEAP serves.
+  it("the tool cache matches the live tool list", () => {
+    const cache = toolCache();
+    expect(cache.serverInfo.name).toBe("sleap");
+    expect(cache.instructions).toBe(SERVER_INSTRUCTIONS);
+    expect(cache.tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
+    expect(cache.tools.every((t) => t.inputSchema.type === "object")).toBe(true);
+  });
+
+  // Why: the instructions must not assume one vendor's AI.
+  it("uses client-neutral wording", () => {
+    expect(SERVER_INSTRUCTIONS).not.toMatch(/Claude/);
+    for (const t of TOOLS) expect(t.description).not.toMatch(/Claude/);
   });
 });

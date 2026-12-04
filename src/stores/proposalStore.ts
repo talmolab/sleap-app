@@ -1,12 +1,12 @@
 /**
- * Claude's proposals: a node fix or "ignore this flag" for one flagged user
+ * An AI app's proposals: a node fix or "ignore this flag" for one flagged user
  * instance (QC review), or a corrected pose for one predicted instance
- * (prediction review). Claude only proposes; nothing changes until the user
+ * (prediction review). The AI app only proposes; nothing changes until the user
  * accepts in the Review window. Accepting a fix runs `SetNodes` — one undo
- * step labeled "Claude: <reason>" — accepting an ignore marks the instance OK
+ * step labeled "<AI app>: <reason>" — accepting an ignore marks the instance OK
  * (#470), as key 3 would, and accepting a correction runs
  * `AcceptCorrectedPrediction`, which turns the prediction into a user instance
- * with Claude's changes (one undo step, like double-clicking it).
+ * with the suggested changes (one undo step, like double-clicking it).
  *
  * A proposal remembers the instance's pose when it was made; if the pose has
  * changed since (the user edited it, or undid something), the proposal is
@@ -55,6 +55,8 @@ export interface Proposal {
   status: ProposalStatus;
   /** Correction, after Accept: the user instance's pose (fingerprint), so Revert can tell whether it was edited since. */
   resultFingerprint?: string;
+  /** The AI app that proposed it ("Cursor"); unset = unknown. */
+  client?: string;
 }
 
 export interface ProposalTarget {
@@ -63,12 +65,17 @@ export interface ProposalTarget {
   frameIdx: number;
   instIdx: number;
   reason: string;
+  /** The AI app proposing it. */
+  client?: string;
 }
+
+/** Who suggested it, for labels: the AI app's name, or "AI". */
+export const proposer = (p: Pick<Proposal, "client">): string => p.client || "AI";
 
 interface ProposalState {
   proposals: Proposal[];
   /**
-   * `pose` is the pose Claude looked at (taken by render_flag). The proposal
+   * `pose` is the pose the AI app looked at (taken by render_flag). The proposal
    * is judged against it, so a node moved between the render and the
    * proposal makes the proposal outdated. Defaults to the pose now.
    */
@@ -76,7 +83,7 @@ interface ProposalState {
   addIgnore: (target: ProposalTarget) => Proposal;
   /**
    * A corrected pose for a predicted instance. `pose` is the prediction's
-   * pose Claude looked at (render_prediction); the proposal follows that
+   * pose the AI app looked at (render_prediction); the proposal follows that
    * prediction, and is outdated once no prediction on the frame has it.
    */
   addCorrection: (target: ProposalTarget, nodes: NodeEdits, opts: { pose: PoseSnapshot }) => Proposal;
@@ -121,7 +128,7 @@ export function findPredictionByPose(lf: LabeledFrame | null, fingerprint: strin
 
 /**
  * The instance a proposal is about, if it still exists: the user instance for
- * a fix or ignore; for a correction, the prediction with the pose Claude saw —
+ * a fix or ignore; for a correction, the prediction with the pose the AI app saw —
  * unless the user has labeled that animal since (a user instance was made
  * from it or overlaps it), when accepting would label it twice.
  */
@@ -136,7 +143,7 @@ export function proposalInstance(p: ProposalWhere): Instance | null {
 
 /**
  * The user instance an accepted correction made: the one whose prediction
- * (fromPredicted) has the pose Claude saw. Null if there is none (yet).
+ * (fromPredicted) has the pose the AI app saw. Null if there is none (yet).
  */
 export function correctionResult(p: Proposal): Instance | null {
   if (p.kind !== "correct") return null;
@@ -209,9 +216,10 @@ function requireInstance(t: ProposalTarget): Instance {
   return inst;
 }
 
-function undoLabel(reason: string): string {
+/** "<AI app>: <reason>" for Edit ▸ Undo. */
+export function undoLabel(reason: string, client?: string): string {
   const r = reason.trim().replace(/\s+/g, " ");
-  return `Claude: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;
+  return `${client || "AI"}: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;
 }
 
 export const useProposalStore = create<ProposalState>((set, get) => {
@@ -314,8 +322,8 @@ export const useProposalStore = create<ProposalState>((set, get) => {
         throw new AutomationError(
           "OUTDATED",
           p.kind === "correct"
-            ? "This prediction changed, or that animal was labeled, after Claude's suggestion, so it can't be applied. Ask Claude to look again."
-            : "This instance changed after Claude's suggestion, so it can't be applied. Ask Claude to look again.",
+            ? `This prediction changed, or that animal was labeled, after ${proposer(p)}'s suggestion, so it can't be applied. Ask ${proposer(p)} to look again.`
+            : `This instance changed after ${proposer(p)}'s suggestion, so it can't be applied. Ask ${proposer(p)} to look again.`,
         );
       }
       if (p.kind === "ignore") {
@@ -350,7 +358,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       const done = cc.execute(
         p.kind === "correct" ? AcceptCorrectedPrediction : SetNodes,
         { nodes: p.after, instance: inst },
-        { undoLabel: undoLabel(p.reason) },
+        { undoLabel: undoLabel(p.reason, p.client) },
       );
       setStatus(id, "accepted");
       await done;
@@ -369,7 +377,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       if (!canRevert(p)) {
         throw new AutomationError(
           "OUTDATED",
-          "This instance was changed after you accepted Claude's suggestion, so Revert would undo your edits too. Change it back by hand.",
+          "This instance was changed after you accepted the AI suggestion, so Revert would undo your edits too. Change it back by hand.",
         );
       }
       const cc = ctx ?? (await import("@/commands/CommandContext")).commandContext;
@@ -377,7 +385,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       if (!now || !canRevert(now)) throw new AutomationError("NOT_PENDING", `Proposal "${id}" can't be reverted any more.`);
       const inst = correctionResult(now)!;
       goTo(now, inst);
-      await cc.execute(RevertCorrectedPrediction, { instance: inst }, { undoLabel: `Revert ${undoLabel(now.reason)}` });
+      await cc.execute(RevertCorrectedPrediction, { instance: inst }, { undoLabel: `Revert ${undoLabel(now.reason, now.client)}` });
       // The proposal now reads "undone": the prediction is back as it was.
     },
 

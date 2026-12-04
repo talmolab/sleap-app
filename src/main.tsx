@@ -24,7 +24,7 @@ declare global {
       store: typeof useAppStore;
       commandContext: typeof commandContext;
       loadProjectFromFile: typeof loadProjectFromFile;
-      /** Claude connector tools (QC review): list them, or call one by name. */
+      /** AI connector tools (the MCP server's): list them, or call one by name. */
       automation: {
         tools: () => ToolInfo[];
         call: (name: string, args?: Record<string, unknown>) => Promise<ToolResult>;
@@ -56,9 +56,9 @@ if (!vizRunDir) {
   // Usage analytics (Help ▸ Share Usage Data). Loaded off the boot path; it
   // waits for diagnostics, which mints the install and session ids it uses.
   void import("./lib/analytics/init").then((m) => m.initAnalytics());
-  // "Allow Claude to control SLEAP" was left on: start the connector again.
+  // "Allow AI apps to control SLEAP" was left on: start the connector again.
   if (isTauri) {
-    void import("./stores/claudeConnectorStore").then((m) => m.useClaudeConnectorStore.getState().resume());
+    void import("./stores/aiConnectorStore").then((m) => m.useAiConnectorStore.getState().resume());
   }
 }
 

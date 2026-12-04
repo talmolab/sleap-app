@@ -69,7 +69,7 @@ describe("Claude suggests row", () => {
     useProposalStore.getState().addFix(target, { 0: [5, 6], 2: null });
     renderReview();
     const row = screen.getByTestId("claude-suggestion");
-    expect(row.textContent).toContain("Claude suggests");
+    expect(row.textContent).toContain("AI suggests");
     const names = inst().skeleton.nodeNames;
     // Hand-test: the summary names the nodes ("Moves head · hides tail_base"), not just counts.
     expect(screen.getByTestId("claude-suggestion-summary").textContent).toBe(`Moves ${names[0]} · hides ${names[2]}`);
@@ -106,7 +106,7 @@ describe("Claude suggests row", () => {
     expect(inst().points[0].xy).toEqual([5, 6]);
     expect(screen.getByTestId("claude-suggestion").textContent).toContain("Accepted (Ctrl+Z to undo)");
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
-    expect(commandContext.undoCommandName).toBe("Claude: nose was on the ear");
+    expect(commandContext.undoCommandName).toBe("AI: nose was on the ear");
     act(() => {
       commandContext.undo();
     });
@@ -190,7 +190,7 @@ describe("review fixes", () => {
   it("shows Claude's reason in the undo label as written", async () => {
     useProposalStore.getState().addFix({ ...target, reason: "noseTip sat on theLeftWing" }, { 0: [5, 6] });
     await useProposalStore.getState().accept(useProposalStore.getState().proposals[0].id);
-    expect(commandContext.undoLabel).toBe("Claude: noseTip sat on theLeftWing");
+    expect(commandContext.undoLabel).toBe("AI: noseTip sat on theLeftWing");
   });
 
   // Why: if the instance can't be marked OK, the row must not say "Ignored".

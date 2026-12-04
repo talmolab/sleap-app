@@ -270,7 +270,7 @@ export const SetPointLocation: Command = {
 
 /**
  * Batch node edit on the selected instance, as one undo step. Used to apply a
- * fix Claude proposed and the user accepted (QC review).
+ * fix the AI app proposed and the user accepted (QC review).
  *
  * Params:
  *   nodes: { [nodeIdx]: [x, y] | null } - source-frame coordinates; null marks

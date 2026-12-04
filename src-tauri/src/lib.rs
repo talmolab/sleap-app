@@ -9,6 +9,7 @@ mod managed_worker;
 mod mcp_bridge;
 mod sleap_share;
 mod tray;
+pub mod mcp_shim;
 mod update_channels;
 
 use std::collections::HashMap;
@@ -848,6 +849,10 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             managed_worker::managed_worker_gpu_hold_end,
             tray::managed_worker_take_tray_action,
             app_quit_clean,
+            mcp_bridge::mcp_open_install_link,
+            mcp_bridge::mcp_install_claude_extension,
+            mcp_bridge::mcp_read_app_config,
+            mcp_bridge::mcp_write_app_config,
         ])
         .build()
 }
@@ -1255,6 +1260,9 @@ pub fn run() {
     use tauri::Manager; // for add_capability (dynamic-acl)
     // Linux: where the bundled ffmpeg/ffprobe resources live (#507).
     bundled_tools::init(app.handle());
+    // Point an existing ~/.sleap-app/bin/sleap-mcp at this app (after an update
+    // or a move). Only if the user set up AI access before; off the main thread.
+    std::thread::spawn(mcp_bridge::refresh_launcher_at_startup);
     if cfg!(debug_assertions) {
       // iroh and its networking stack log every packet path at Info (e.g.
       // `poll_send; network_path=...` spans), which buried the app's own

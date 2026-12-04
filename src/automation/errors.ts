@@ -1,5 +1,5 @@
 /**
- * Errors a Claude-connector (automation) tool returns. `code` is stable for
+ * Errors a the AI app-connector (automation) tool returns. `code` is stable for
  * callers; `message` is written for the model (and the user) to read, and
  * says what to do next where there is something to do.
  */

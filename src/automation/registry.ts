@@ -1,5 +1,5 @@
 /**
- * The Claude connector's tool registry. Each tool is defined once — name,
+ * The AI connector's tool registry. Each tool is defined once — name,
  * description, JSON Schema input, MCP annotations, handler — and both
  * `window.sleap.automation` and the MCP server's tools/list + tools/call are
  * built from it, so the two can't drift.
@@ -50,12 +50,18 @@ export interface ToolAnnotations {
   openWorldHint?: boolean;
 }
 
+/** Who is calling a tool. */
+export interface ToolContext {
+  /** The AI app's name as the user sees it ("Cursor", "the AI app Desktop"); unset for in-page automation. */
+  client?: string;
+}
+
 export interface Tool {
   name: string;
   description: string;
   inputSchema: ObjectSchema;
   annotations: ToolAnnotations;
-  handler(args: Record<string, unknown>): Promise<ToolResult>;
+  handler(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 }
 
 /** What tools/list shows: everything but the handler. */
@@ -146,6 +152,10 @@ export class ToolRegistry {
     this.tools.set(tool.name, tool);
   }
 
+  has(name: string): boolean {
+    return this.tools.has(name);
+  }
+
   list(): ToolInfo[] {
     return [...this.tools.values()].map(({ name, description, inputSchema, annotations }) => ({
       name,
@@ -156,7 +166,7 @@ export class ToolRegistry {
   }
 
   /** Validate and run a tool. Throws AutomationError on unknown tool, bad input, or a handler error. */
-  async call(name: string, args: unknown = {}): Promise<ToolResult> {
+  async call(name: string, args: unknown = {}, ctx: ToolContext = {}): Promise<ToolResult> {
     const tool = this.tools.get(name);
     if (!tool) {
       throw new AutomationError(
@@ -167,13 +177,13 @@ export class ToolRegistry {
     const a = args ?? {};
     const problem = validateArgs(tool.inputSchema, a);
     if (problem) throw new AutomationError("BAD_INPUT", `${name}: ${problem}.`);
-    return tool.handler(a as Record<string, unknown>);
+    return tool.handler(a as Record<string, unknown>, ctx);
   }
 
   /** Like call, but returns errors as an `isError` result (what MCP expects). */
-  async callSafe(name: string, args: unknown = {}): Promise<ToolResult> {
+  async callSafe(name: string, args: unknown = {}, ctx: ToolContext = {}): Promise<ToolResult> {
     try {
-      return await this.call(name, args);
+      return await this.call(name, args, ctx);
     } catch (e) {
       const msg =
         e instanceof AutomationError ? `${e.code}: ${e.message}` : `Unexpected error: ${(e as Error)?.message ?? e}`;

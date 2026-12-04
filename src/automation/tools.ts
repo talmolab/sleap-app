@@ -1,8 +1,8 @@
 /**
- * The Claude connector's tools. QC review: Claude looks at Label QC flags and
- * proposes fixes. Prediction review: Claude looks at predictions the model
+ * The AI connector's tools. QC review: the AI app looks at Label QC flags and
+ * proposes fixes. Prediction review: the AI app looks at predictions the model
  * was unsure of (or that Compare Models' models disagree on) and proposes
- * corrected poses. Claude can't edit or save anything itself — every change
+ * corrected poses. the AI app can't edit or save anything itself — every change
  * waits for the user to accept it (QC fixes in Label QC Review, corrections
  * in Compare Models' Review disagreements window).
  */
@@ -93,6 +93,7 @@ function describeProposal(p: Proposal) {
   const correct = p.kind === "correct";
   return {
     proposal_id: p.id,
+    suggested_by: p.client,
     flag_id: correct ? undefined : p.flagId,
     prediction_id: correct ? p.flagId : undefined,
     kind: p.kind,
@@ -191,7 +192,7 @@ export const getSession: Tool = {
 export const listQcFlagsTool: Tool = {
   name: "list_qc_flags",
   description:
-    "The open Label QC flags, most severe first. Each flag is one problem on one user instance (or, with instance null, on a whole frame): a rule finding (duplicate, out_of_range, chirality, …) or a statistical 'anomaly' with a score in [0,1] and the nodes it is about. Flags on drawn bounding boxes (kinds bbox_*) have instance null and box set to the box's number on the frame (0-based); they can be rendered but not fixed or ignored, so leave them for the user. Flags the user ignored are left out. Each has a stable id to pass to render_flag and the propose_ tools, and the status of Claude's latest proposal for it, if any. Errors if Label QC hasn't been run: then ask the user to run Analyze → Label Quality Check.",
+    "The open Label QC flags, most severe first. Each flag is one problem on one user instance (or, with instance null, on a whole frame): a rule finding (duplicate, out_of_range, chirality, …) or a statistical 'anomaly' with a score in [0,1] and the nodes it is about. Flags on drawn bounding boxes (kinds bbox_*) have instance null and box set to the box's number on the frame (0-based); they can be rendered but not fixed or ignored, so leave them for the user. Flags the user ignored are left out. Each has a stable id to pass to render_flag and the propose_ tools, and the status of the latest proposal for it, if any. Errors if Label QC hasn't been run: then ask the user to run Analyze → Label Quality Check.",
   inputSchema: {
     type: "object",
     properties: {
@@ -296,7 +297,7 @@ export const proposeFixTool: Tool = {
     idempotentHint: false,
     openWorldHint: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const labels = requireLabels();
     const flag = instanceFlag(args.flag_id as string);
     const render = getRender(args.render_id as string);
@@ -336,7 +337,14 @@ export const proposeFixTool: Tool = {
       edits[idx] = renderToFrame(render.transform, x, y);
     }
     const p = useProposalStore.getState().addFix(
-      { flagId: flag.id, videoIdx: flag.videoIdx, frameIdx: flag.frameIdx, instIdx: flag.instIdx, reason: args.reason as string },
+      {
+        flagId: flag.id,
+        videoIdx: flag.videoIdx,
+        frameIdx: flag.frameIdx,
+        instIdx: flag.instIdx,
+        reason: args.reason as string,
+        client: ctx.client,
+      },
       edits,
       { pose: render.pose },
     );
@@ -373,7 +381,7 @@ export const proposeIgnoreTool: Tool = {
     idempotentHint: false,
     openWorldHint: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const flag = instanceFlag(args.flag_id as string);
     const p = useProposalStore.getState().addIgnore({
       flagId: flag.id,
@@ -381,6 +389,7 @@ export const proposeIgnoreTool: Tool = {
       frameIdx: flag.frameIdx,
       instIdx: flag.instIdx,
       reason: args.reason as string,
+      client: ctx.client,
     });
     return textResult({
       proposal_id: p.id,
@@ -398,7 +407,7 @@ const PREDICTION_ID = {
 export const listPredictionsTool: Tool = {
   name: "list_predictions_to_review",
   description:
-    "Predicted instances (the model's poses) worth a second look, least confident first: those whose instance score or some node's score is below a threshold, and — when two or more models are shown in Compare Model Predictions — those whose nodes the models place far apart. Predictions the user already turned into user instances, or that overlap a user instance, are left out. Each has an id to pass to render_prediction and propose_correction, why it is listed, and the status of Claude's latest correction for it, if any. score_summary gives the spread of scores in the project, to pick thresholds by. On a long video the model-disagreement check runs a few seconds per call and continues on the next call (compare_models.disagreement_scan says how far it got). Errors if the project has no predictions.",
+    "Predicted instances (the model's poses) worth a second look, least confident first: those whose instance score or some node's score is below a threshold, and — when two or more models are shown in Compare Model Predictions — those whose nodes the models place far apart. Predictions the user already turned into user instances, or that overlap a user instance, are left out. Each has an id to pass to render_prediction and propose_correction, why it is listed, and the status of the latest correction for it, if any. score_summary gives the spread of scores in the project, to pick thresholds by. On a long video the model-disagreement check runs a few seconds per call and continues on the next call (compare_models.disagreement_scan says how far it got). Errors if the project has no predictions.",
   inputSchema: {
     type: "object",
     properties: {
@@ -626,7 +635,7 @@ export const proposeCorrectionTool: Tool = {
     idempotentHint: false,
     openWorldHint: false,
   },
-  async handler(args) {
+  async handler(args, ctx) {
     const labels = requireLabels();
     const predictionId = args.prediction_id as string;
     const render = predictionRender(args.render_id as string, predictionId);
@@ -659,6 +668,7 @@ export const proposeCorrectionTool: Tool = {
         frameIdx: target.frameIdx,
         instIdx: target.predIdx,
         reason: args.reason as string,
+        client: ctx.client,
       },
       edits,
       { pose: render.pose! },
@@ -686,7 +696,7 @@ export const proposeCorrectionTool: Tool = {
 export const listProposalsTool: Tool = {
   name: "list_proposals",
   description:
-    "Claude's proposals in this session and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags) or correct (predictions). Fix and correction positions are in frame coordinates, by node name.",
+    "The AI proposals in this session (yours and other AI apps') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags) or correct (predictions). Fix and correction positions are in frame coordinates, by node name.",
   inputSchema: {
     type: "object",
     properties: {

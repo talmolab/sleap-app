@@ -1,6 +1,8 @@
-//! Loopback MCP endpoint for the Claude connector (QC review prototype).
+//! Loopback MCP endpoint that lets AI apps (Claude, Cursor, VS Code, Codex, …)
+//! control SLEAP.
 //!
-//! Claude Code talks MCP's Streamable HTTP transport: one JSON-RPC message per
+//! AI apps reach it through the `sleap-mcp` stdio helper (mcp_shim.rs), or
+//! directly (Claude Code, Codex). Both talk MCP's Streamable HTTP transport: one JSON-RPC message per
 //! `POST /mcp`, the reply in the response body. This module only carries
 //! bytes: it checks the request is from this machine and carries the token,
 //! hands the body to the SLEAP window that owns the connector (an
@@ -8,14 +10,14 @@
 //! `mcp_response {id, body, session}` to answer. The MCP server itself —
 //! tools, schemas, instructions — runs in the window (src/automation/mcpServer.ts).
 //!
-//! Safety: off until the user turns on "Allow Claude to control SLEAP"; binds
+//! Safety: off until the user turns on "Allow AI apps to control SLEAP"; binds
 //! 127.0.0.1 only; every request needs `Authorization: Bearer <token>`; a
 //! `Host` or `Origin` that isn't loopback is refused (DNS rebinding).
 //!
 //! Token and port: the token is new every launch and kept only in memory and
-//! in `~/.sleap-app/mcp-headers.json` (mode 600), which Claude Code reads with
-//! a `headersHelper` on every connection — so the connect command is run once,
-//! not once per launch. The port is picked once and saved in
+//! in `~/.sleap-app/mcp-headers.json` (mode 600), which the `sleap-mcp` helper
+//! (or Claude Code's `headersHelper`) reads on every message — so no token is
+//! ever written into an AI app's config. The port is picked once and saved in
 //! `~/.sleap-app/mcp.json`; if it's taken later, starting fails with a clear
 //! message instead of quietly moving (which would break the saved command).
 //! Picking a new port is an explicit choice in the UI.
@@ -60,8 +62,12 @@ pub struct McpStatus {
     pub owner_alive: bool,
     /// The last problem (the listener stopped, …), if any.
     pub error: Option<String>,
-    /// The command that connects Claude Code (needs the headers file path).
+    /// The command that connects Claude Code over HTTP directly (needs the headers file path).
     pub connect_command: Option<String>,
+    /// The stable `sleap-mcp` launcher AI apps run (~/.sleap-app/bin/sleap-mcp).
+    pub shim_path: Option<String>,
+    /// Why the launcher couldn't be written, if it couldn't.
+    pub shim_error: Option<String>,
 }
 
 /// One request handed to the window.
@@ -73,11 +79,13 @@ pub struct RequestPayload {
     pub session: Option<String>,
 }
 
-/// The window's answer: a body (empty = none) and, for `initialize`, a new session id.
+/// The window's answer: a body (empty = none), for `initialize` a new session
+/// id, and an HTTP status when it isn't 200/202 (404 = unknown session).
 #[derive(Debug)]
 pub struct Reply {
     pub body: String,
     pub session: Option<String>,
+    pub status: Option<u16>,
 }
 
 /// How requests reach the window (a seam so the HTTP path can be tested without Tauri).
@@ -117,6 +125,8 @@ pub struct McpBridge {
     token: OnceLock<String>,
     last_error: Arc<Mutex<Option<String>>>,
     timeout: Duration,
+    /// Where the launcher was installed, or why it wasn't.
+    shim: Mutex<Option<Result<String, String>>>,
 }
 
 impl Default for McpBridge {
@@ -187,7 +197,7 @@ pub fn check_request(
         _ => {
             return Verdict::Reject(
                 401,
-                "Unauthorized: missing or wrong token. SLEAP makes a new token each launch; Claude Code reads it with the headersHelper from SLEAP's connect command.",
+                "Unauthorized: missing or wrong token. SLEAP makes a new token each launch; connect through ~/.sleap-app/bin/sleap-mcp, which reads it for you.",
             )
         }
     }
@@ -281,7 +291,7 @@ fn handle(ctx: &HandleCtx, mut req: tiny_http::Request) {
             req,
             503,
             error_body(
-                "The SLEAP window running the Claude connector was closed. Turn on \"Allow Claude to control SLEAP\" in an open SLEAP window.",
+                "The SLEAP window AI apps were connected to was closed. Turn on \"Allow AI apps to control SLEAP\" in an open SLEAP window.",
             ),
             true,
             None,
@@ -299,6 +309,10 @@ fn handle(ctx: &HandleCtx, mut req: tiny_http::Request) {
         return;
     }
     match rx.recv_timeout(ctx.timeout) {
+        Ok(Reply { status: Some(status), body, session }) => {
+            let json = !body.is_empty();
+            respond(req, status, body, json, session.as_deref())
+        }
         Ok(reply) if reply.body.is_empty() => respond(req, 202, String::new(), false, reply.session.as_deref()),
         Ok(reply) => respond(req, 200, reply.body, true, reply.session.as_deref()),
         Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -312,7 +326,7 @@ fn handle(ctx: &HandleCtx, mut req: tiny_http::Request) {
             );
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
-            respond(req, 503, error_body("SLEAP stopped the Claude connector."), true, None);
+            respond(req, 503, error_body("SLEAP turned off AI access."), true, None);
         }
     }
 }
@@ -326,6 +340,7 @@ impl McpBridge {
             token: OnceLock::new(),
             last_error: Arc::default(),
             timeout,
+            shim: Mutex::new(None),
         }
     }
 
@@ -354,10 +369,10 @@ impl McpBridge {
         let server = match port {
             Some(p) => tiny_http::Server::http(("127.0.0.1", p)).map_err(|e| {
                 format!(
-                    "PORT_IN_USE: Port {p} (where Claude Code expects SLEAP) is in use by another program ({e}). Close that program, or choose a new port and run the connect command again."
+                    "PORT_IN_USE: Port {p} (where AI apps expect SLEAP) is in use by another program ({e}). Close that program, or choose a new port."
                 )
             })?,
-            None => tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Couldn't start the Claude connector: {e}"))?,
+            None => tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Couldn't start AI access: {e}"))?,
         };
         let port = server.server_addr().to_ip().map(|a| a.port()).ok_or("Couldn't read the connector's port")?;
         let info = McpInfo { port, url: format!("http://127.0.0.1:{port}/mcp") };
@@ -393,10 +408,10 @@ impl McpBridge {
                             Err(e) => {
                                 // A passing accept error: keep listening, but don't spin.
                                 errors += 1;
-                                log::warn!("Claude connector: accept error: {e}");
+                                log::warn!("AI access: accept error: {e}");
                                 if errors >= MAX_ACCEPT_ERRORS {
                                     *last_error.lock().unwrap() =
-                                        Some(format!("The Claude connector stopped listening: {e}. Turn it off and on again."));
+                                        Some(format!("AI access stopped listening: {e}. Turn it off and on again."));
                                     break;
                                 }
                                 std::thread::sleep(Duration::from_millis(50));
@@ -405,7 +420,7 @@ impl McpBridge {
                     }
                     listening.store(false, Ordering::SeqCst);
                 })
-                .map_err(|e| format!("Couldn't start the Claude connector: {e}"))?;
+                .map_err(|e| format!("Couldn't start AI access: {e}"))?;
         }
         *running = Some(Running { server, info: info.clone(), target, stopped, listening });
         Ok(info)
@@ -421,10 +436,15 @@ impl McpBridge {
     }
 
     /// The window's reply to request `id`.
-    pub fn respond(&self, id: u64, body: String, session: Option<String>) {
+    pub fn respond(&self, id: u64, body: String, session: Option<String>, status: Option<u16>) {
         if let Some(tx) = self.pending.lock().unwrap().remove(&id) {
-            let _ = tx.send(Reply { body, session });
+            let _ = tx.send(Reply { body, session, status });
         }
+    }
+
+    /// Record where the `sleap-mcp` launcher is (or why it isn't).
+    pub fn set_shim(&self, shim: Result<String, String>) {
+        *self.shim.lock().unwrap() = Some(shim);
     }
 
     pub fn status(&self, deliver: &dyn Deliver) -> McpStatus {
@@ -432,6 +452,9 @@ impl McpBridge {
         let r = running.as_ref();
         let listening = r.is_some_and(|r| r.listening.load(Ordering::SeqCst));
         let owner = r.map(|r| r.target.lock().unwrap().clone());
+        // One lock, taken and released here: a guard in the struct literal below
+        // would live to the end of it, and a second lock() would deadlock.
+        let shim = self.shim.lock().unwrap().clone();
         McpStatus {
             running: listening,
             info: r.map(|r| r.info.clone()),
@@ -439,6 +462,8 @@ impl McpBridge {
             owner,
             error: self.last_error.lock().unwrap().clone(),
             connect_command: r.and_then(|r| connect_command(&r.info)),
+            shim_path: shim.clone().and_then(Result::ok),
+            shim_error: shim.and_then(Result::err),
         }
     }
 }
@@ -446,7 +471,7 @@ impl McpBridge {
 // ---- files under ~/.sleap-app ----
 
 fn sleap_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".sleap-app"))
+    crate::mcp_shim::sleap_dir()
 }
 
 fn config_path() -> Option<PathBuf> {
@@ -485,7 +510,7 @@ fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The headers Claude Code sends, as its headersHelper prints them.
+/// The headers the helper (or Claude Code's headersHelper) sends.
 pub fn headers_json(token: &str) -> String {
     serde_json::json!({ "Authorization": format!("Bearer {token}") }).to_string()
 }
@@ -521,6 +546,9 @@ pub fn mcp_start<R: Runtime>(
     let deliver: Arc<dyn Deliver> = Arc::new(TauriDeliver(app.clone()));
     let port = choose_port(read_saved_port(), new_port.unwrap_or(false));
     let info = state.start(deliver.clone(), window.label(), port)?;
+    if let Some(dir) = sleap_dir() {
+        state.set_shim(crate::mcp_shim::install_for_this_app(&dir).map(|p| p.to_string_lossy().into_owned()));
+    }
     let token = state.token()?;
     let headers = headers_path().ok_or("Couldn't find the home folder")?;
     write_private(&headers, &headers_json(&token)).map_err(|e| format!("Couldn't write {}: {e}", headers.display()))?;
@@ -530,7 +558,7 @@ pub fn mcp_start<R: Runtime>(
     Ok(state.status(deliver.as_ref()))
 }
 
-/// Stop the endpoint. Claude's next call fails to connect.
+/// Stop the endpoint. AI apps' next call gets "open SLEAP and turn it on".
 #[tauri::command]
 pub fn mcp_stop<R: Runtime>(app: AppHandle<R>) {
     bridge(&app).stop();
@@ -544,10 +572,142 @@ pub fn mcp_status<R: Runtime>(app: AppHandle<R>) -> McpStatus {
 }
 
 /// The window's reply to request `id` (empty body = none; `session` = a new
-/// session id to return, on `initialize`).
+/// session id to return, on `initialize`; `status` = an HTTP status other
+/// than 200/202, e.g. 404 for a session the window doesn't know).
 #[tauri::command]
-pub fn mcp_response<R: Runtime>(app: AppHandle<R>, id: u64, body: String, session: Option<String>) {
-    bridge(&app).respond(id, body, session);
+pub fn mcp_response<R: Runtime>(
+    app: AppHandle<R>,
+    id: u64,
+    body: String,
+    session: Option<String>,
+    status: Option<u16>,
+) {
+    bridge(&app).respond(id, body, session, status.filter(|s| (200..600).contains(s)));
+}
+
+/// What AI apps' setup links may open: only these install deeplinks, and only
+/// ones that point at the local `sleap-mcp` launcher (no URLs, no tokens).
+pub fn allowed_install_link(link: &str) -> bool {
+    const PREFIXES: [&str; 3] = [
+        "cursor://anysphere.cursor-deeplink/mcp/install?",
+        "vscode:mcp/install?",
+        "vscode-insiders:mcp/install?",
+    ];
+    PREFIXES.iter().any(|p| link.starts_with(p)) && !link.contains(char::is_whitespace) && link.len() < 4096
+}
+
+/// Open an AI app's install deeplink (Cursor, VS Code) so it shows its own
+/// "install this MCP server?" dialog.
+#[tauri::command]
+pub fn mcp_open_install_link(link: String) -> Result<(), String> {
+    if !allowed_install_link(&link) {
+        return Err("Not an AI app install link SLEAP can open.".into());
+    }
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&link).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &link]).spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(&link).spawn();
+    r.map(|_| ()).map_err(|e| format!("Couldn't open the link: {e}"))
+}
+
+/// Open a file with the OS (what a double-click does).
+fn open_with_os(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("rundll32").arg("url.dll,FileProtocolHandler").arg(path).spawn();
+    #[cfg(target_os = "linux")]
+    let r = std::process::Command::new("xdg-open").arg(path).spawn();
+    r.map(|_| ()).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
+}
+
+/// Save the Claude Desktop extension as `~/.sleap-app/SLEAP.mcpb` and open it,
+/// so Claude Desktop shows its Install screen. Native because the WebView's fs
+/// scope denies `~/.sleap-app`. The path is fixed; the bytes must be a zip.
+#[tauri::command]
+pub fn mcp_install_claude_extension(data: Vec<u8>) -> Result<(), String> {
+    if !data.starts_with(b"PK\x03\x04") || data.len() > 1_000_000 {
+        return Err("That isn't a SLEAP extension file.".into());
+    }
+    let dir = sleap_dir().ok_or("Couldn't find the home folder.")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    let path = dir.join("SLEAP.mcpb");
+    std::fs::write(&path, &data).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    open_with_os(&path)
+}
+
+/// The AI app config files SLEAP may edit, and nothing else.
+fn app_config_path(app: &str) -> Result<PathBuf, String> {
+    match app {
+        "claude-desktop" => dirs::config_dir()
+            .map(|d| d.join("Claude").join("claude_desktop_config.json"))
+            .ok_or_else(|| "Couldn't find the config folder.".into()),
+        "codex" => dirs::home_dir()
+            .map(|h| h.join(".codex").join("config.toml"))
+            .ok_or_else(|| "Couldn't find the home folder.".into()),
+        _ => Err(format!("SLEAP doesn't edit {app}'s config.")),
+    }
+}
+
+/// An AI app's config file as it is now.
+#[derive(Debug, Serialize)]
+pub struct AppConfig {
+    path: String,
+    exists: bool,
+    contents: String,
+}
+
+/// Read Claude Desktop's or Codex's config, so the WebView can merge SLEAP's
+/// entry in and show the user what changes.
+#[tauri::command]
+pub fn mcp_read_app_config(app: String) -> Result<AppConfig, String> {
+    let path = app_config_path(&app)?;
+    let (exists, contents) = match std::fs::read_to_string(&path) {
+        Ok(s) => (true, s),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (false, String::new()),
+        Err(e) => return Err(format!("Couldn't read {}: {e}", path.display())),
+    };
+    Ok(AppConfig { path: path.display().to_string(), exists, contents })
+}
+
+/// Write an AI app's config after the user confirmed: back the old file up as
+/// `<file>.sleap.bak` first. Returns the backup path, if there was a file.
+#[tauri::command]
+pub fn mcp_write_app_config(app: String, contents: String) -> Result<Option<String>, String> {
+    write_app_config(&app_config_path(&app)?, &contents)
+}
+
+fn write_app_config(path: &std::path::Path, contents: &str) -> Result<Option<String>, String> {
+    let mut backup = None;
+    if path.exists() {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".sleap.bak");
+        let bak = path.with_file_name(name);
+        std::fs::copy(path, &bak).map_err(|e| format!("Couldn't back up {}: {e}", path.display()))?;
+        backup = Some(bak.display().to_string());
+    } else if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+    }
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".sleap.tmp");
+    let tmp = path.with_file_name(tmp_name);
+    std::fs::write(&tmp, contents).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    Ok(backup)
+}
+
+/// At launch: refresh the `sleap-mcp` launcher if the user set it up before
+/// (so it points at this app after an update or a move). Never creates it:
+/// nothing is written for people who never turned AI access on.
+pub fn refresh_launcher_at_startup() {
+    let Some(dir) = sleap_dir() else { return };
+    if crate::mcp_shim::launcher_path(&dir).exists() {
+        if let Err(e) = crate::mcp_shim::install_for_this_app(&dir) {
+            log::warn!("Couldn't refresh the sleap-mcp launcher: {e}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -558,11 +718,40 @@ mod tests {
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
     const AUTH: &str = "Bearer 0123456789abcdef0123456789abcdef";
 
+    // Why: SLEAP may only edit the two known AI-app configs, never a path the WebView picks.
+    #[test]
+    fn app_config_path_only_knows_two_apps() {
+        assert!(app_config_path("claude-desktop").unwrap().ends_with("Claude/claude_desktop_config.json"));
+        assert!(app_config_path("codex").unwrap().ends_with(".codex/config.toml"));
+        assert!(app_config_path("../../etc/passwd").is_err());
+        assert!(app_config_path("cursor").is_err());
+    }
+
+    // Why: the user's existing config must survive as a backup before SLEAP writes it.
+    #[test]
+    fn write_app_config_backs_up_then_replaces() {
+        let dir = std::env::temp_dir().join(format!("sleap-mcp-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("Claude").join("cfg.json");
+        assert_eq!(write_app_config(&path, "{\"a\":1}").unwrap(), None, "a new file has no backup");
+        let bak = write_app_config(&path, "{\"b\":2}").unwrap().expect("backup");
+        assert_eq!(std::fs::read_to_string(&bak).unwrap(), "{\"a\":1}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"b\":2}");
+        assert!(!dir.join("Claude").join("cfg.json.sleap.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Why: the extension command writes a fixed file; it must refuse anything that isn't a zip.
+    #[test]
+    fn install_extension_refuses_non_zip() {
+        assert!(mcp_install_claude_extension(b"#!/bin/sh\nrm -rf ~".to_vec()).is_err());
+    }
+
     fn check(method: &str, host: Option<&str>, origin: Option<&str>, auth: Option<&str>) -> Verdict {
         check_request(method, "/mcp", host, origin, auth, TOKEN)
     }
 
-    // Why: the endpoint must only answer this machine's Claude, with the token.
+    // Why: the endpoint must only answer this machine's AI apps, with the token.
     #[test]
     fn forwards_a_good_request() {
         assert_eq!(check("POST", Some("127.0.0.1:5555"), None, Some(AUTH)), Verdict::Forward);
@@ -635,7 +824,7 @@ mod tests {
             self.seen.lock().unwrap().push(payload.clone());
             if let Some(r) = (self.reply)(&payload) {
                 let bridge = self.bridge.lock().unwrap().clone().unwrap();
-                std::thread::spawn(move || bridge.respond(payload.id, r.body, r.session));
+                std::thread::spawn(move || bridge.respond(payload.id, r.body, r.session, r.status));
             }
             Ok(())
         }
@@ -671,7 +860,8 @@ mod tests {
     fn echo(p: &RequestPayload) -> Option<Reply> {
         let session = if p.body.contains("initialize") { Some("s-1".to_string()) } else { None };
         let body = if p.body.contains("notifications/") { String::new() } else { format!("{{\"echo\":{}}}", p.body) };
-        Some(Reply { body, session })
+        let status = if p.body.contains("unknown-session") { Some(404) } else { None };
+        Some(Reply { body, session, status })
     }
 
     // Why: end to end through the real server, handle() and the window seam: a good request is answered.
@@ -713,7 +903,44 @@ mod tests {
         bridge.stop();
     }
 
-    // Why: a window that never answers must not hang Claude forever.
+    // Why: the window can say "unknown session" (404) so clients re-initialize, per the MCP spec.
+    #[test]
+    fn passes_the_windows_status_through() {
+        let (bridge, _win, info) = setup(echo);
+        let auth = format!("Bearer {}", bridge.token().unwrap());
+        let out = post(info.port, &format!("127.0.0.1:{}", info.port), Some(&auth), "", r#"{"unknown-session":1}"#);
+        assert!(out.starts_with("HTTP/1.1 404"), "{out}");
+        bridge.stop();
+    }
+
+    // Why: SLEAP may only open AI apps' own install links, never an arbitrary URL.
+    #[test]
+    fn only_install_deeplinks_can_be_opened() {
+        assert!(allowed_install_link("cursor://anysphere.cursor-deeplink/mcp/install?name=sleap&config=e30="));
+        assert!(allowed_install_link("vscode:mcp/install?%7B%7D"));
+        assert!(!allowed_install_link("https://evil.example/"));
+        assert!(!allowed_install_link("file:///etc/passwd"));
+        assert!(!allowed_install_link("vscode:mcp/install?a b"));
+        assert!(!allowed_install_link("cursor://anysphere.cursor-deeplink/other?x"));
+    }
+
+    // Why: end to end — the sleap-mcp helper's HTTP client talks to the real bridge.
+    #[test]
+    fn the_helper_reaches_the_real_bridge() {
+        let (bridge, _win, info) = setup(echo);
+        let ep = crate::mcp_shim::Endpoint { port: info.port, auth: format!("Bearer {}", bridge.token().unwrap()) };
+        let r = crate::mcp_shim::post(&ep, None, r#"{"method":"initialize"}"#).unwrap();
+        assert_eq!(r.status, 200);
+        assert_eq!(r.session.as_deref(), Some("s-1"));
+        assert!(r.body.contains("echo"));
+        let bad = crate::mcp_shim::Endpoint { port: info.port, auth: "Bearer nope".into() };
+        assert_eq!(crate::mcp_shim::post(&bad, None, "{}").unwrap().status, 401);
+        bridge.stop();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(crate::mcp_shim::post(&ep, None, "{}").is_err());
+    }
+
+    // Why: a window that never answers must not hang an AI app forever.
     #[test]
     fn times_out_when_the_window_doesnt_answer() {
         let (bridge, _win, info) = setup(|_| None);
@@ -723,7 +950,7 @@ mod tests {
         bridge.stop();
     }
 
-    // Why: a taken port must fail with a clear message, not move somewhere Claude Code doesn't know.
+    // Why: a taken port must fail with a clear message, not move somewhere AI apps don't know.
     #[test]
     fn a_taken_port_fails_visibly() {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -740,7 +967,7 @@ mod tests {
         assert!(err.contains(&port.to_string()));
     }
 
-    // Why: once stopped, Claude's next call must fail to connect; starting again re-targets the owner.
+    // Why: once stopped, the next call must fail to connect; starting again re-targets the owner.
     #[test]
     fn stop_closes_the_port_and_start_retargets() {
         let (bridge, win, info) = setup(echo);
