@@ -155,6 +155,16 @@ describe("changing a preference", () => {
     expect(usePreferencesStore.getState().toast?.text).toMatch(/^Undone: Bold lines/);
   });
 
+  it("switches AI permission levels through the AI connector store", async () => {
+    const { useAiConnectorStore } = await import("@/stores/aiConnectorStore");
+    expect(getSetting("privacy.aiLevel.edit")?.get?.()).toBe(false);
+    await usePreferencesStore.getState().applySetting("privacy.aiLevel.edit", true);
+    expect(useAiConnectorStore.getState().levels.edit).toBe(true);
+    expect(getSetting("privacy.aiLevel.edit")?.get?.()).toBe(true);
+    // Look is always on, so it has no row.
+    expect(getSetting("privacy.aiLevel.look")).toBeUndefined();
+  });
+
   it("goes through a store's own setter where it has one", async () => {
     await usePreferencesStore.getState().applySetting("navigation.seekbarHeaderGraph", "tracking-score");
     // Tracking score has no "sum": the reduction follows the graph, as the seekbar picker does.

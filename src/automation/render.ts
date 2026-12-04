@@ -18,7 +18,8 @@ import { AutomationError } from "./errors";
 import { findQcFlag, flagTarget, requireLabels } from "./qcFlags";
 import { findPrediction, type PredictionTarget } from "./predictions";
 import type { Instance, LabeledFrame } from "@/types";
-import { frameToRender, instanceBBox, planCrop, type RenderTransform } from "./coords";
+import { frameToRender, instanceBBox, planCrop, type BBox, type RenderTransform } from "./coords";
+import { findInstance, isPredicted } from "./instances";
 
 /** Long-edge budget: the AI app's vision downsizes anything larger. */
 export const DEFAULT_MAX_EDGE = 1092;
@@ -114,11 +115,11 @@ function boxCorners(video: LabeledFrame["video"], box: DrawnBox): [number, numbe
  * drawn, the flagged one thick and yellow.
  */
 async function renderCrop(
-  lf: LabeledFrame,
+  lf: Pick<LabeledFrame, "video" | "instances"> & { bboxes?: LabeledFrame["bboxes"] },
   instance: Instance | null,
   where: { videoIdx: number; frameIdx: number },
   maxEdge: number,
-  box: DrawnBox | null = null,
+  opts: { show?: (inst: Instance) => boolean; bbox?: BBox | null; box?: DrawnBox | null } = {},
 ): Promise<CropPicture> {
   const labels = requireLabels();
   const video = lf.video;
@@ -144,7 +145,16 @@ async function renderCrop(
     const [x, y] = toImageCoords(video, p.xy[0], p.xy[1]);
     return { xy: [x, y] as [number, number], visible: p.visible };
   });
-  let focus = instance ? instanceBBox(imagePts) : null;
+  // A requested box is in frame pixels, like every position the tools report.
+  let focus: BBox | null = null;
+  if (instance) {
+    focus = instanceBBox(imagePts);
+  } else if (opts.bbox) {
+    const [ax, ay] = toImageCoords(video, opts.bbox[0], opts.bbox[1]);
+    const [bx, by] = toImageCoords(video, opts.bbox[2], opts.bbox[3]);
+    focus = [Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by)];
+  }
+  const box = opts.box ?? null;
   if (box) {
     const linked = box.instance?.points ?? [];
     const pts = [
@@ -180,7 +190,8 @@ async function renderCrop(
 
   const app = useAppStore.getState();
   // Color by node so each node is easy to tell apart, whatever the view uses.
-  const rendered = buildExportRenderedInstances(lf.instances, {
+  const shown = opts.show ? lf.instances.filter((i) => i === instance || opts.show!(i)) : lf.instances;
+  const rendered = buildExportRenderedInstances(shown, {
     palette: app.palette,
     distinctlyColor: "node",
     colorPredicted: true,
@@ -188,7 +199,7 @@ async function renderCrop(
     tracks: labels.tracks ?? [],
     video,
   });
-  const focusIdx = instance ? lf.instances.indexOf(instance) : -1;
+  const focusIdx = instance ? shown.indexOf(instance) : -1;
   const draw = (list: typeof rendered, extra: { showLabels: boolean; poseOpacity: number }) =>
     renderInstances(ctx as unknown as CanvasRenderingContext2D, list, {
       markerSize: Math.max(app.markerSize, 4),
@@ -210,7 +221,7 @@ async function renderCrop(
   }
 
   if (box) {
-    for (const b of lf.bboxes) {
+    for (const b of lf.bboxes ?? []) {
       if (b.isPredicted && b !== box) continue;
       const c = boxCorners(video, b);
       if (!c.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) continue;
@@ -248,7 +259,7 @@ export async function renderFlag(flagId: string, opts: { maxEdge?: number } = {}
   const flag = findQcFlag(flagId);
   const { lf, instance } = flagTarget(labels, flag);
   const box = flag.boxIdx !== null ? (lf.bboxes[flag.boxIdx] ?? null) : null;
-  const pic = await renderCrop(lf, instance, flag, opts.maxEdge ?? DEFAULT_MAX_EDGE, box);
+  const pic = await renderCrop(lf, instance, flag, opts.maxEdge ?? DEFAULT_MAX_EDGE, { box });
   const rec = rememberRender({
     labels,
     pose: instance ? poseOf(instance) : undefined,
@@ -295,4 +306,65 @@ export async function renderPrediction(predictionId: string, opts: { maxEdge?: n
     return { ...n, score: typeof score === "number" && Number.isFinite(score) ? Math.round(score * 1000) / 1000 : null };
   });
   return { ...rec, png: pic.png, nodes, target };
+}
+
+/** Which poses render_frame draws. */
+export type RenderOverlay = "both" | "labels" | "predictions" | "none";
+
+export interface FrameRender extends RenderRecord {
+  png: Uint8Array;
+  /** The focus instance's nodes in render pixels (empty without one). */
+  nodes: RenderedNodeInfo[];
+  /** The focus instance's id, as it is now. */
+  instanceId: string | null;
+}
+
+/**
+ * Render any frame: whole (optionally cropped to a box in frame pixels), or
+ * around one instance (by id) with the others dimmed. Positions in it can be
+ * turned back into frame pixels with its render_id, like render_flag's.
+ */
+export async function renderFrame(
+  videoIdx: number,
+  frameIdx: number,
+  opts: { instanceId?: string; maxEdge?: number; overlay?: RenderOverlay; crop?: BBox | null } = {},
+): Promise<FrameRender> {
+  const labels = requireLabels();
+  const video = labels.videos[videoIdx];
+  if (!video) throw new AutomationError("BAD_INPUT", `No video ${videoIdx}; the project has ${labels.videos.length}.`);
+  const frames = video.shape?.[0];
+  if (frameIdx < 0 || (typeof frames === "number" && frames > 0 && frameIdx >= frames)) {
+    throw new AutomationError("BAD_INPUT", `Video ${videoIdx} has frames 0–${(frames ?? 1) - 1}; there is no frame ${frameIdx}.`);
+  }
+  let lf: Pick<LabeledFrame, "video" | "instances"> = labels.find({ video, frameIdx })[0] ?? { video, instances: [] };
+  let instance: Instance | null = null;
+  let id: string | null = null;
+  if (opts.instanceId) {
+    const t = findInstance(labels, opts.instanceId);
+    if (t.videoIdx !== videoIdx || t.frameIdx !== frameIdx) {
+      throw new AutomationError("BAD_INPUT", `Instance ${opts.instanceId} is on video ${t.videoIdx} frame ${t.frameIdx}, not this frame.`);
+    }
+    lf = t.lf;
+    instance = t.instance;
+    id = t.id;
+  }
+  const overlay = opts.overlay ?? "both";
+  const show = (i: Instance) =>
+    overlay === "both" || (overlay === "labels" && !isPredicted(i)) || (overlay === "predictions" && isPredicted(i));
+  const pic = await renderCrop(lf, instance, { videoIdx, frameIdx }, opts.maxEdge ?? DEFAULT_MAX_EDGE, {
+    show,
+    bbox: opts.crop ?? null,
+  });
+  const rec = rememberRender({
+    labels,
+    pose: instance ? poseOf(instance) : undefined,
+    flagId: id ?? `frame:v${videoIdx}:f${frameIdx}`,
+    videoIdx,
+    frameIdx,
+    instIdx: null,
+    transform: pic.transform,
+    width: pic.width,
+    height: pic.height,
+  });
+  return { ...rec, png: pic.png, nodes: renderedNodes(instance, pic.transform), instanceId: id };
 }
