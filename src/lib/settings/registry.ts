@@ -22,6 +22,8 @@ import {
   UPDATE_SETTINGS,
 } from "./pages/system";
 import { SETTINGS_PAGES } from "./pageList";
+import { registerSettingsLookup } from "@/stores/preferencesStore";
+import { valuesEqual } from "./values";
 import { isValueSetting, type SettingDef, type SettingsPageId, type ValueSetting } from "./types";
 
 export const SETTINGS: readonly SettingDef[] = [
@@ -46,6 +48,8 @@ export function getSetting(id: string): SettingDef | undefined {
   return BY_ID.get(id);
 }
 
+registerSettingsLookup(getSetting);
+
 /** Whether a setting works in this build (desktop-only ones don't on the web). */
 export function isAvailable(def: SettingDef, desktop: boolean = isTauri): boolean {
   return def.platform !== "desktop" || desktop;
@@ -60,12 +64,7 @@ export function pagesWithSettings() {
   return SETTINGS_PAGES.filter((p) => SETTINGS.some((s) => s.page === p.id));
 }
 
-/** Structural equality for setting values (primitives, arrays, plain objects). */
-export function valuesEqual(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
-}
+export { valuesEqual };
 
 /** A value setting whose current value differs from its default. */
 export function isModified(def: SettingDef): def is ValueSetting {
