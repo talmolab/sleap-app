@@ -36,6 +36,14 @@ import {
   type CandidateOrder,
 } from "./predictions";
 import { textResult, ToolRegistry, type Tool } from "./registry";
+import { bytesToBase64 } from "./bytes";
+import { LOOK_TOOLS } from "./lookTools";
+import { NAVIGATE_TOOLS } from "./navigateTools";
+import { describeChange, SUGGEST_TOOLS } from "./suggestTools";
+import { EDIT_TOOLS } from "./editTools";
+import { JOB_LOOK_TOOLS, JOB_TOOLS } from "./jobTools";
+import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
+import { LEVELS } from "./levels";
 
 const FLAG_ID = { type: "string", description: 'A flag id from list_qc_flags, e.g. "v0:f120:i1:anomaly".' };
 const REASON = {
@@ -45,14 +53,7 @@ const REASON = {
   description: "One short sentence the user will read, saying what is wrong and why this is right.",
 };
 
-/** Base64 of bytes, in chunks (String.fromCharCode can't take a huge array). */
-export function bytesToBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(s);
-}
+export { bytesToBase64 };
 
 /** The latest proposal for each flag. */
 function latestProposals(): Map<string, Proposal> {
@@ -129,14 +130,20 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 export const getSession: Tool = {
   name: "get_session",
+  level: "look",
   description:
-    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges, the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, and how many proposals are pending. Call this first.",
+    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges, the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, and which permission levels the user turned on for AI apps (access). Call this first.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { title: "Get SLEAP session", readOnlyHint: true, openWorldHint: false },
-  async handler() {
+  async handler(_args, ctx) {
     const app = useAppStore.getState();
     const labels = app.labels;
-    if (!labels) return textResult({ project: null, message: "No project is open in SLEAP." });
+    const access = {
+      you_are: ctx.client ?? null,
+      levels_on: ctx.levels ? LEVELS.filter((l) => ctx.levels!.has(l.id)).map((l) => l.label) : LEVELS.map((l) => l.label),
+      levels_off: ctx.levels ? LEVELS.filter((l) => !ctx.levels!.has(l.id)).map((l) => l.label) : [],
+    };
+    if (!labels) return textResult({ project: null, message: "No project is open in SLEAP.", access });
     const qc = useQcStore.getState();
     const qcState = qc.labels === labels ? qc.state : "idle";
     let openFlags: number | null = null;
@@ -185,12 +192,14 @@ export const getSession: Tool = {
         accepted: proposals.filter((p) => p.status === "accepted").length,
         rejected: proposals.filter((p) => p.status === "rejected").length,
       },
+      access,
     });
   },
 };
 
 export const listQcFlagsTool: Tool = {
   name: "list_qc_flags",
+  level: "look",
   description:
     "The open Label QC flags, most severe first. Each flag is one problem on one user instance (or, with instance null, on a whole frame): a rule finding (duplicate, out_of_range, chirality, …) or a statistical 'anomaly' with a score in [0,1] and the nodes it is about. Flags on drawn bounding boxes (kinds bbox_*) have instance null and box set to the box's number on the frame (0-based); they can be rendered but not fixed or ignored, so leave them for the user. Flags the user ignored are left out. Each has a stable id to pass to render_flag and the propose_ tools, and the status of the latest proposal for it, if any. Errors if Label QC hasn't been run: then ask the user to run Analyze → Label Quality Check.",
   inputSchema: {
@@ -228,6 +237,7 @@ export const listQcFlagsTool: Tool = {
 
 export const renderFlagTool: Tool = {
   name: "render_flag",
+  level: "look",
   description:
     "A picture of a flagged instance: the video frame cropped around it and enlarged, every pose drawn with node names, the flagged instance at full strength and others dimmed. Also returns a render_id and the flagged instance's node positions IN THIS PICTURE'S PIXELS (origin top-left, x right, y down; null = not placed). Always call this before propose_fix and give propose_fix positions in the picture's pixels with this render_id. For a box flag (bbox_*) the picture is cropped around the box and its linked pose, with the frame's drawn boxes outlined and the flagged one thick and yellow. The user's view doesn't move.",
   inputSchema: {
@@ -273,6 +283,7 @@ export const renderFlagTool: Tool = {
 
 export const proposeFixTool: Tool = {
   name: "propose_fix",
+  level: "suggest",
   description:
     "Propose moving or hiding nodes of a flagged instance. Positions are pixels in the picture render_flag returned for this flag (pass its render_id); the app converts them to frame coordinates. Map node names to [x, y], or to null to mark the node not visible (occluded or out of view). Only list nodes you want to change. Nothing changes until the user accepts the proposal in SLEAP's QC Review window — never tell the user a fix is applied. A new proposal for the same flag replaces a pending one.",
   inputSchema: {
@@ -366,6 +377,7 @@ export const proposeFixTool: Tool = {
 
 export const proposeIgnoreTool: Tool = {
   name: "propose_ignore",
+  level: "suggest",
   description:
     "Propose ignoring a flag because the pose is actually right (a false alarm, e.g. an unusual but real posture). If the user accepts, the instance is marked OK and its flags stop showing — the same as pressing 3 in the Review window. Nothing changes until the user accepts.",
   inputSchema: {
@@ -406,6 +418,7 @@ const PREDICTION_ID = {
 
 export const listPredictionsTool: Tool = {
   name: "list_predictions_to_review",
+  level: "look",
   description:
     "Predicted instances (the model's poses) worth a second look, least confident first: those whose instance score or some node's score is below a threshold, and — when two or more models are shown in Compare Model Predictions — those whose nodes the models place far apart. Predictions the user already turned into user instances, or that overlap a user instance, are left out. Each has an id to pass to render_prediction and propose_correction, why it is listed, and the status of the latest correction for it, if any. score_summary gives the spread of scores in the project, to pick thresholds by. On a long video the model-disagreement check runs a few seconds per call and continues on the next call (compare_models.disagreement_scan says how far it got). Errors if the project has no predictions.",
   inputSchema: {
@@ -521,6 +534,7 @@ export const listPredictionsTool: Tool = {
 
 export const renderPredictionTool: Tool = {
   name: "render_prediction",
+  level: "look",
   description:
     "A picture of one predicted instance: the video frame cropped around it and enlarged, every pose drawn, this prediction at full strength with node names and the others dimmed. Also returns a render_id, the prediction's node positions IN THIS PICTURE'S PIXELS (origin top-left, x right, y down; null = not placed) with the model's score for each node, and — when the Compare Models models disagree on this animal — where each model put each node, in the same pixels. Always call this before propose_correction and give propose_correction positions in the picture's pixels with this render_id. The user's view doesn't move.",
   inputSchema: {
@@ -610,6 +624,7 @@ function predictionRender(renderId: string, predictionId: string): RenderRecord 
 
 export const proposeCorrectionTool: Tool = {
   name: "propose_correction",
+  level: "suggest",
   description:
     "Propose a corrected pose for a prediction: if the user accepts, the prediction becomes a user instance with your changes (one undo step). Positions are pixels in the picture render_prediction returned for this prediction (pass its render_id); the app converts them to frame coordinates. Map node names to [x, y], or to null to mark a node not visible (occluded or out of view). Only list nodes you want to change; the rest keep the model's positions. An empty nodes object proposes accepting the prediction as it is (it is right). Nothing changes until the user accepts it in SLEAP's Review disagreements window — never tell the user a correction is applied. A new proposal for the same prediction replaces a pending one.",
   inputSchema: {
@@ -695,8 +710,9 @@ export const proposeCorrectionTool: Tool = {
 
 export const listProposalsTool: Tool = {
   name: "list_proposals",
+  level: "look",
   description:
-    "The AI proposals in this session (yours and other AI apps') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags) or correct (predictions). Fix and correction positions are in frame coordinates, by node name.",
+    "The AI proposals in this session (yours and other AI apps') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags), correct (predictions), or instance / track_fix / delete / frames_to_label (the other propose_ tools; 'will' lists what accepting does). Fix and correction positions are in frame coordinates, by node name.",
   inputSchema: {
     type: "object",
     properties: {
@@ -711,16 +727,22 @@ export const listProposalsTool: Tool = {
   annotations: { title: "List proposals", readOnlyHint: true, openWorldHint: false },
   async handler(args) {
     const status = args.status as string | undefined;
-    const proposals = useProposalStore
+    const proposals: object[] = useProposalStore
       .getState()
       .proposals.filter((p) => !status || proposalState(p) === status)
       .map(describeProposal);
+    for (const c of useAiChangeStore.getState().changes) {
+      const st = changeState(c);
+      if (!status || st === status) proposals.push(describeChange(c, st));
+    }
     return textResult({ proposals });
   },
 };
 
 export const TOOLS: Tool[] = [
   getSession,
+  ...LOOK_TOOLS,
+  ...JOB_LOOK_TOOLS,
   listQcFlagsTool,
   renderFlagTool,
   proposeFixTool,
@@ -728,7 +750,11 @@ export const TOOLS: Tool[] = [
   listPredictionsTool,
   renderPredictionTool,
   proposeCorrectionTool,
+  ...SUGGEST_TOOLS,
   listProposalsTool,
+  ...NAVIGATE_TOOLS,
+  ...EDIT_TOOLS,
+  ...JOB_TOOLS,
 ];
 
 /** The app's tool registry (window.sleap.automation and the MCP server use this). */
