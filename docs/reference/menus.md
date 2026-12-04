@@ -26,7 +26,7 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | **Export ▸** Labeled Clip (Video)… | An MP4 with the poses drawn on |
 | Reveal Project in File Manager | Desktop only |
 | Preferences… | Opens the Preferences window (++cmd+comma++, or the gear at the right of the status bar): every lasting, app-wide setting, with search. Each change applies and saves at once |
-| Reset Preferences to Defaults… | Lists the preferences that differ from their defaults, then resets them, along with the panel layout and keyboard shortcuts (asks first). Keeps your update channel, usage-data choice, video path fixes and track colors |
+| Reset Preferences to Defaults… | Lists the preferences that differ from their defaults, then resets them, along with the panel layout and keyboard shortcuts (asks first). Keeps your update channel, usage-data choice, recent projects, video path fixes and track colors |
 | Open Preferences Directory… | Desktop only |
 | Clear Video Transcode Cache… | Desktop only |
 | Quit | ++cmd+q++ |

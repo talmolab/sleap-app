@@ -174,6 +174,39 @@ and `sleap-connect` can be updated from the same panel.
     training and inference jobs to it — this works from the browser too. See
     [Remote Compute](guides/remote-compute.md).
 
+### AI apps
+
+**Allow AI apps to control SLEAP**, in the Environment panel's **AI apps**
+section (and under **Privacy & integrations** in the
+[Preferences window](guides/preferences.md)), lets AI apps on this computer —
+Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
+other app that speaks MCP — work with the project you have open. It is off until
+you turn it on, and exists only in the desktop app.
+
+With it on, an AI app you allow can:
+
+- look at the open project: videos, labels, predictions and
+  [Label QC](guides/label-qc.md) flags;
+- suggest changes: fixes for Label QC flags, and corrected poses for
+  predictions the model was unsure of.
+
+Nothing changes until you accept a suggestion in SLEAP. AI apps can't save,
+delete files or change settings.
+
+To set an app up, turn the switch on, click **Connect an AI app…** and pick the
+app. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the app's config file after showing you the change and
+backing the file up). Every app runs the same small helper SLEAP installs in
+`~/.sleap-app/bin`, so the setup holds no password or token.
+
+The first time an app uses SLEAP, SLEAP asks whether to allow it. Your answer is
+remembered per app; the **AI apps** section lists the apps you've answered, with
+**Revoke** (or **Forget**) to make an app ask again.
+
+One SLEAP window answers AI apps at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show **Connect AI apps
+to this window** to take over.
+
 ### Checking what the app sees
 
 **Help ▸ Collect Diagnostics…** gathers the runtime, versions, detected GPU,

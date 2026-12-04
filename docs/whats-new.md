@@ -75,3 +75,8 @@ goes further:
   video** in New Project, to try things out without your own data.
 - **[Search Menus](reference/menus.md#help)** — **Help ▸ Search Menus…** finds
   any command by name.
+- **[Preferences window](guides/preferences.md)** — every app-wide setting in
+  one window you can search and keep open beside your work. Changes apply and
+  save as you make them, with **Undo**, a mark on anything you've changed, and
+  reset for one setting or a whole page. Settings link to their section of these
+  docs, and the [full list](reference/preferences.md) is in the reference.
