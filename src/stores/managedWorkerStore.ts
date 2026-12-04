@@ -8,6 +8,7 @@
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { sleapCmd } from "@/lib/sleapPlugin";
 
 export type ManagedWorkerScope = "local" | "lan" | "remote";
@@ -489,6 +490,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
     }),
     {
       name: "sleap-managed-worker",
+      storage: crossWindowStorage<Partial<ManagedWorkerState>>(),
       // v1: the default exposure became "local". Pre-release builds persisted
       // "lan" without the user ever choosing it, so reset that once.
       version: 1,
@@ -505,6 +507,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
     },
   ),
 );
+followOtherWindows(useManagedWorkerStore);
 
 /**
  * Subscribe to Rust `"managed-worker-status"` push events and perform an initial

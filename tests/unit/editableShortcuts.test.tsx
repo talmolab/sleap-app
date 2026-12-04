@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll } from "../bun-t
 import { render, renderHook, screen, fireEvent, cleanup, act, waitFor } from "@testing-library/react";
 import { useAppStore, PERSISTED_KEYS, PREFERENCES_STORAGE_KEY, type AppState } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
-import { useKeyboardShortcuts, syncShortcutsAcrossWindows } from "@/hooks/useKeyboardShortcuts";
+import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { ownedShortcuts } from "@/lib/menu/useNativeMenu";
 import { shortcutText } from "@/lib/shortcutPrefs";
 import { commandContext } from "@/commands";
@@ -636,8 +636,8 @@ describe("review fixes", () => {
 
   // Shortcuts saved in another window reach this one, so this window
   // neither keeps the old keys nor writes them back over the new ones.
+  // (The app store's cross-window sync, `followOtherWindows`, does this.)
   it("takes shortcuts saved by another window", () => {
-    const stop = syncShortcutsAcrossWindows();
     act(() => {
       window.dispatchEvent(
         new StorageEvent("storage", {
@@ -646,7 +646,6 @@ describe("review fixes", () => {
         }),
       );
     });
-    stop();
     expect(useAppStore.getState().shortcutOverrides).toEqual({ save: ["$mod+KeyG"] });
   });
 
