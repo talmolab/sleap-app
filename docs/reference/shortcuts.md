@@ -5,23 +5,26 @@ over from the legacy GUI.
 
 ++cmd++ is shown for macOS; on Windows and Linux it is ++ctrl++.
 
-**Help ▸ Keyboard Shortcuts…** shows these inside the app, and lets you
-change them; this page lists the defaults.
+**Help ▸ Keyboard Shortcuts…** opens the **Keyboard shortcuts** page of the
+Preferences window, which shows these inside the app and lets you change
+them; this page lists the defaults.
 
 ## Changing shortcuts
 
-In **Help ▸ Keyboard Shortcuts…**, click an action's key, then press the new
-key (++esc++ cancels). If another action already uses that key, the app asks
+In **Preferences ▸ Keyboard shortcuts** (**Help ▸ Keyboard Shortcuts…** opens
+it), click an action's key, then press the new key (++esc++ cancels). If another action already uses that key, the app asks
 whether to move it; if you say yes, the other action is left without a key.
 The ✕ next to a key removes it, and ↺ puts an action back on its default.
-Changes apply when you click **Save**, everywhere: on the canvas, in the
-menus (including the macOS menu bar), and in **Help ▸ Search Menus**.
+Like every preference, a change applies and is saved at once, everywhere: on
+the canvas, in the menus (including the macOS menu bar), and in **Help ▸
+Search Menus**. ++cmd+z++ in the Preferences window undoes the last change;
+undoing a move gives the key back to the action it came from.
 
 - Your shortcuts are saved on this computer with your other preferences.
-  **File ▸ Reset Preferences to Defaults…** (or **Reset to Defaults** in the
-  dialog) puts them all back.
+  **Reset all shortcuts** on that page puts them all back, as does
+  **Preferences ▸ Advanced ▸ Reset all preferences**.
 - **Export…** saves them as a `shortcuts.yaml` file, and **Import…** loads
-  one, for example to use the same keys on another computer. The file uses
+  one (it applies at once, and can be undone), for example to use the same keys on another computer. The file uses
   the same format as SLEAP's own `shortcuts.yaml`, so you can import your
   shortcuts from the legacy SLEAP GUI too (there, `Ctrl` means ++cmd++ on
   macOS). Entries you never changed in SLEAP keep this app's keys (for

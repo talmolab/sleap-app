@@ -53,6 +53,23 @@ import {
   type PackageImageFormat,
   type PackageImageOptions,
 } from "@/lib/packageImageFormat";
+import {
+  CLIP_QUALITIES,
+  LEGACY_VIDEO_ANSWERS,
+  PACKAGE_LEVELS,
+  SLP_DROP_ANSWERS,
+  SLP_FORMAT3_OPEN_ANSWERS,
+  SLP_VERSIONS,
+  UNLABELED_AS,
+  oneOf,
+  type LegacyVideoAnswer,
+  type SlpDropAnswer,
+  type SlpFormat3OpenAnswer,
+} from "@/lib/promptDefaults";
+import type { SlpVersion } from "@talmolab/sleap-io.js";
+import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
+import type { UnlabeledAs } from "@/lib/slpFormatStatus";
+import type { ClipQuality } from "@/lib/videoExport";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 export type { NavigationDomain };
@@ -69,6 +86,12 @@ import { buildTutorialSteps, type TutorialStep } from "@/lib/tutorial/steps";
 import { isTauri } from "@/platform/index";
 import { STEP_SIZES, isValidStepSize, type ShortcutOverrides } from "@/lib/shortcuts";
 import { sanitizeOverrides } from "@/lib/shortcutEditing";
+import {
+  SIDEBAR_WIDTH_DEFAULT,
+  sanitizePersistedUiState,
+  type NewNodeState,
+  type PlaybackFps,
+} from "@/lib/persistedUiState";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 import type { QcSettings } from "@/lib/analyze/qc/settings";
 import {
@@ -206,6 +229,13 @@ export interface AppState {
   sidebarMultiPanel: boolean;
   panelOrder: string[];
   hiddenPanels: string[];
+  /** Width (px) of the open side panel, dragged with its edge handle. Persisted. */
+  sidebarPanelWidth: number;
+  /**
+   * Relative heights (flex-grow weights) of stacked panel sections, keyed by
+   * panel id; a missing id has weight 1. Persisted.
+   */
+  sidebarSectionWeights: Record<string, number>;
 
   // === View state ===
   showInstances: boolean;
@@ -291,7 +321,7 @@ export interface AppState {
    * Show contextual "gentle hint" toasts for common novice labeling pitfalls
    * (e.g. right-clicking to reveal missing nodes, double-clicking predictions
    * instead of drawing from scratch). Default on; toggled from
-   * Labels > Show Hints During Labeling for expert users who find them
+   * Preferences ▸ General ▸ Show hints during labeling for experts who find them
    * unnecessary. Persisted. See `lib/labelingHints.ts`.
    */
   showLabelingHints: boolean;
@@ -386,6 +416,10 @@ export interface AppState {
    * and so VideoPlayer can drive proactive decode-ahead only while playing.
    */
   isPlaying: boolean;
+  /** Playback speed multiplier (seekbar speed button). Persisted. */
+  playbackSpeed: number;
+  /** Play at the video's own frame rate, or a fixed 30 fps. Persisted. */
+  playbackFps: PlaybackFps;
   colormap: string;
   rotation: 0 | 90 | 180 | 270;
   seekbarHeaderGraph: StatisticGraphType;
@@ -484,6 +518,21 @@ export interface AppState {
 
   // === Editing state ===
   instanceInitMethod: InstancePlacementMethod;
+  /**
+   * State of a node added to the skeleton on instances that already exist
+   * (Skeleton panel ▸ New Node). `auto` follows the project's format. The
+   * dialog remembers the last choice. Persisted.
+   */
+  newNodeState: NewNodeState;
+  /**
+   * Frames panel columns the user showed (true) or hid (false); a column not
+   * listed keeps its default. Persisted.
+   */
+  framesPanelColumns: Record<string, boolean>;
+  /** Log viewer toggles (training/inference logs). Persisted. */
+  logViewerErrorsOnly: boolean;
+  logViewerWrap: boolean;
+  logViewerFollow: boolean;
   clipboardTrack: Track | null;
   clipboardInstance: Instance | null;
 
@@ -511,6 +560,26 @@ export interface AppState {
   packageImageFormat: PackageImageFormat;
   /** The JPEG quality (1-100) last chosen with it (default 95). */
   packageJpegQuality: number;
+
+  // === Remembered prompt answers + export defaults (persisted; see @/lib/promptDefaults) ===
+  /** Converting a legacy-codec video so it plays: ask, or the remembered answer. */
+  legacyVideoConvert: LegacyVideoAnswer;
+  /** How an SLP format 3.0 file opens: ask, Edit (`keep`) or View only. */
+  slpFormat3OpenAs: SlpFormat3OpenAnswer;
+  /** A different .slp dropped onto an open project: ask, merge, or a new window. */
+  slpDropOnProject: SlpDropAnswer;
+  /** SLP format the export dialogs (SLP Copy, Labels Package, Upload) open on. */
+  exportSlpVersion: SlpVersion;
+  /** With SLP 2.x: save unlabeled points as absent, or refuse. */
+  exportUnlabeledAs: UnlabeledAs;
+  /** Frames a labels package holds by default (Export Labels Package, Upload). */
+  exportPackageLevel: ExportPackageLevel;
+  /** Export Clip's quality (bitrate) for all clips. */
+  clipExportQuality: ClipQuality;
+  /** Export Clip: open the clip (or its folder) when done (desktop). */
+  clipOpenWhenDone: boolean;
+  /** Extract Clip: open the new project when done (desktop). */
+  extractClipOpenWhenDone: boolean;
 
   // === Labeling mode state (transient, not persisted) ===
   labelingMode: "select" | "place";
@@ -625,8 +694,6 @@ export interface AppState {
   newProjectDialogOpen: boolean;
   goToFrameDialogOpen: boolean;
   selectToFrameDialogOpen: boolean;
-  /** Go ▸ Frame Step Sizes… dialog. */
-  frameStepSizesDialogOpen: boolean;
   deletePredictionsDialogOpen: boolean;
   mergeProjectDialogOpen: boolean;
   /** Path to auto-load into the Merge dialog when it opens (seeded by an .slp drop). */
@@ -642,7 +709,6 @@ export interface AppState {
   exportPackageDialogOpen: boolean;
   /** Labels → Extract Clip options dialog: which variant is open, if any. */
   extractClipDialog: "clip" | "package" | null;
-  shortcutsDialogOpen: boolean;
   labelingTipsDialogOpen: boolean;
   helpDialogOpen: boolean;
   menuSearchDialogOpen: boolean;
@@ -755,6 +821,10 @@ export interface AppState {
   setLatestUpdateInfo: (available: boolean, version: string | null) => void;
   /** Remember a learned video path prefix swap (deduped, newest-first, capped). */
   addVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
+  /** Forget one remembered video path fix (Preferences ▸ Files & export). */
+  removeVideoPrefixSwap: (swap: VideoPrefixSwap) => void;
+  /** Forget every remembered video path fix. */
+  clearVideoPrefixSwaps: () => void;
   /** Record a desktop project file path in the recent projects list (deduped, newest-first, capped). */
   addRecentProject: (path: string) => void;
   /**
@@ -818,7 +888,6 @@ export interface AppState {
   setOverlayModelsDialogOpen: (open: boolean) => void;
   setExportPackageDialogOpen: (open: boolean) => void;
   setExtractClipDialog: (variant: "clip" | "package" | null) => void;
-  setShortcutsDialogOpen: (open: boolean) => void;
   setLabelingTipsDialogOpen: (open: boolean) => void;
   setHelpDialogOpen: (open: boolean) => void;
   setDiagnosticsDialogOpen: (open: boolean) => void;
@@ -984,6 +1053,15 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "recentProjects",
   "packageImageFormat",
   "packageJpegQuality",
+  "legacyVideoConvert",
+  "slpFormat3OpenAs",
+  "slpDropOnProject",
+  "exportSlpVersion",
+  "exportUnlabeledAs",
+  "exportPackageLevel",
+  "clipExportQuality",
+  "clipOpenWhenDone",
+  "extractClipOpenWhenDone",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
   "panelOrder",
   "hiddenPanels",
@@ -993,8 +1071,20 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "sidebarCollapsedSections",
   "sidebarMultiPanel",
   "uiScale",
+  "sidebarPanelWidth",
+  "sidebarSectionWeights",
   "propagateTrackLabels",
   "trackColorOverrides",
+  // Settings that used to reset on every reload (see persistedUiState.ts).
+  "distinctlyColor",
+  "instanceInitMethod",
+  "playbackSpeed",
+  "playbackFps",
+  "newNodeState",
+  "framesPanelColumns",
+  "logViewerErrorsOnly",
+  "logViewerWrap",
+  "logViewerFollow",
 ];
 
 /**
@@ -1051,6 +1141,8 @@ export const useAppStore = create<AppState>()(
       sidebarMultiPanel: true,
       panelOrder: [...DEFAULT_PANEL_ORDER],
       hiddenPanels: [],
+      sidebarPanelWidth: SIDEBAR_WIDTH_DEFAULT,
+      sidebarSectionWeights: {},
 
       // View state
       showInstances: true,
@@ -1115,6 +1207,8 @@ export const useAppStore = create<AppState>()(
       frameLoading: false,
       isScrubbing: false,
       isPlaying: false,
+      playbackSpeed: 1,
+      playbackFps: "video" as PlaybackFps,
       colormap: "grayscale",
       rotation: 0 as 0 | 90 | 180 | 270,
       seekbarHeaderGraph: "instance-count" as StatisticGraphType,
@@ -1142,6 +1236,11 @@ export const useAppStore = create<AppState>()(
 
       // Editing state
       instanceInitMethod: "best" as InstancePlacementMethod,
+      newNodeState: "auto" as NewNodeState,
+      framesPanelColumns: {},
+      logViewerErrorsOnly: false,
+      logViewerWrap: true,
+      logViewerFollow: true,
       clipboardTrack: null,
       clipboardInstance: null,
 
@@ -1154,6 +1253,17 @@ export const useAppStore = create<AppState>()(
       // Package export frame format (persisted preference)
       packageImageFormat: DEFAULT_PACKAGE_IMAGE.format,
       packageJpegQuality: DEFAULT_PACKAGE_IMAGE.quality,
+
+      // Remembered prompt answers + export defaults (persisted preferences)
+      legacyVideoConvert: "ask" as LegacyVideoAnswer,
+      slpFormat3OpenAs: "ask" as SlpFormat3OpenAnswer,
+      slpDropOnProject: "ask" as SlpDropAnswer,
+      exportSlpVersion: "auto" as SlpVersion,
+      exportUnlabeledAs: "absent" as UnlabeledAs,
+      exportPackageLevel: "training" as ExportPackageLevel,
+      clipExportQuality: "high" as ClipQuality,
+      clipOpenWhenDone: true,
+      extractClipOpenWhenDone: true,
 
       // Labeling mode state (transient)
       labelingMode: "select" as "select" | "place",
@@ -1196,7 +1306,6 @@ export const useAppStore = create<AppState>()(
       newProjectDialogOpen: false,
       goToFrameDialogOpen: false,
       selectToFrameDialogOpen: false,
-      frameStepSizesDialogOpen: false,
       deletePredictionsDialogOpen: false,
       mergeProjectDialogOpen: false,
       mergeProjectSeedPath: null,
@@ -1209,7 +1318,6 @@ export const useAppStore = create<AppState>()(
       overlayModelsDialogOpen: false,
       exportPackageDialogOpen: false,
       extractClipDialog: null,
-      shortcutsDialogOpen: false,
       labelingTipsDialogOpen: false,
       helpDialogOpen: false,
       menuSearchDialogOpen: false,
@@ -1514,6 +1622,18 @@ export const useAppStore = create<AppState>()(
         });
       },
 
+      removeVideoPrefixSwap: (swap) =>
+        set((state) => {
+          state.videoPrefixSwaps = state.videoPrefixSwaps.filter(
+            (s) => s.oldPrefix !== swap.oldPrefix || s.newPrefix !== swap.newPrefix
+          );
+        }),
+
+      clearVideoPrefixSwaps: () =>
+        set((state) => {
+          state.videoPrefixSwaps = [];
+        }),
+
       addRecentProject: (path) => {
         if (!path.trim()) return;
         const next = recordRecentProject(get().recentProjects, path);
@@ -1779,11 +1899,6 @@ export const useAppStore = create<AppState>()(
       setExtractClipDialog: (variant) =>
         set((state) => {
           state.extractClipDialog = variant;
-        }),
-
-      setShortcutsDialogOpen: (open) =>
-        set((state) => {
-          state.shortcutsDialogOpen = open;
         }),
 
       setLabelingTipsDialogOpen: (open) =>
@@ -2160,13 +2275,15 @@ export const useAppStore = create<AppState>()(
           state.hiddenPanels = [...hidden];
         }),
 
-      // Restore the default panel order and visibility ("Reset to defaults", #135).
+      // Restore the default panel order, visibility and sizes ("Reset to defaults", #135).
       resetPanels: () =>
         set((state) => {
           state.panelOrder = [...DEFAULT_PANEL_ORDER];
           state.hiddenPanels = [];
           state.sidebarOpenPanels = [...DEFAULT_OPEN_PANELS];
           state.sidebarCollapsedSections = [];
+          state.sidebarPanelWidth = SIDEBAR_WIDTH_DEFAULT;
+          state.sidebarSectionWeights = {};
         }),
 
       // Rail click: reveal a collapsed column (opening the clicked panel too),
@@ -2338,6 +2455,21 @@ export const useAppStore = create<AppState>()(
           runJobsOn: sanitizeRunJobsOn(p.runJobsOn ?? current.runJobsOn),
           trainingDefaults: sanitizeTrainingDefaults(p.trainingDefaults ?? current.trainingDefaults),
           modelExportDefaults: sanitizeModelExportDefaults(p.modelExportDefaults ?? current.modelExportDefaults),
+          // Remembered answers and export defaults: an unknown value (hand
+          // edited, or from a newer build) means the default.
+          legacyVideoConvert: oneOf(p.legacyVideoConvert, LEGACY_VIDEO_ANSWERS, current.legacyVideoConvert),
+          slpFormat3OpenAs: oneOf(p.slpFormat3OpenAs, SLP_FORMAT3_OPEN_ANSWERS, current.slpFormat3OpenAs),
+          slpDropOnProject: oneOf(p.slpDropOnProject, SLP_DROP_ANSWERS, current.slpDropOnProject),
+          exportSlpVersion: oneOf(p.exportSlpVersion, SLP_VERSIONS, current.exportSlpVersion),
+          exportUnlabeledAs: oneOf(p.exportUnlabeledAs, UNLABELED_AS, current.exportUnlabeledAs),
+          exportPackageLevel: oneOf(p.exportPackageLevel, PACKAGE_LEVELS, current.exportPackageLevel),
+          clipExportQuality: oneOf(p.clipExportQuality, CLIP_QUALITIES, current.clipExportQuality),
+          clipOpenWhenDone:
+            typeof p.clipOpenWhenDone === "boolean" ? p.clipOpenWhenDone : current.clipOpenWhenDone,
+          extractClipOpenWhenDone:
+            typeof p.extractClipOpenWhenDone === "boolean"
+              ? p.extractClipOpenWhenDone
+              : current.extractClipOpenWhenDone,
           // Only well-formed keys for actions this build has.
           shortcutOverrides: sanitizeOverrides(p.shortcutOverrides),
           recentProjects: sanitizeRecentProjects(p.recentProjects),
@@ -2352,6 +2484,9 @@ export const useAppStore = create<AppState>()(
           sidebarCollapsedSections: reconcileOpenPanels(
             p.sidebarCollapsedSections,
           ),
+          // Out-of-range or malformed values from an older build or a
+          // hand-edited file fall back to the defaults.
+          ...sanitizePersistedUiState(p, current),
         };
         delete (merged as { navigateLabeledOnly?: boolean }).navigateLabeledOnly;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;

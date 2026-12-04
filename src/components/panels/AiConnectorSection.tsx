@@ -1,14 +1,15 @@
 /**
- * Environment panel section: "Allow AI apps to control SLEAP", the "Connect an
- * AI app" button, and the AI apps the user allowed or denied (revocable).
+ * Environment panel section: whether AI apps may control SLEAP (switched in
+ * Preferences ▸ Privacy & integrations), the "Connect an AI app" button, and
+ * the AI apps the user allowed or denied (revocable).
  * Desktop only.
  */
 import { useEffect } from "react";
 import { Info, Loader2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { openPreferences } from "@/stores/preferencesStore";
 import { useProposalStore } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
 import { openAiSuggestions, undecidedCount } from "@/lib/proposalReview";
@@ -41,16 +42,24 @@ export function AiConnectorSection() {
         <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">AI apps</h4>
         {busy && <Loader2 className="ml-auto h-3 w-3 animate-spin text-muted-foreground" />}
       </div>
-      <label className="flex cursor-pointer items-center gap-2 text-xs">
-        <Checkbox
-          checked={!!status?.running || (enabled && busy)}
-          disabled={busy}
-          onCheckedChange={(v) => void setEnabled(v === true)}
-          aria-label="Allow AI apps to control SLEAP"
-        />
-        <span>Allow AI apps to control SLEAP</span>
+      {/* The switch itself is in Preferences ▸ Privacy & integrations (one
+          place to change it, with its consequence spelled out); this shows
+          its state and keeps the connection controls that follow from it. */}
+      <div className="flex items-center gap-2 text-xs" data-testid="ai-connector-state">
+        <span>
+          Allow AI apps to control SLEAP:{" "}
+          <span className="font-medium">{status?.running || (enabled && busy) ? "On" : "Off"}</span>
+        </span>
         <AboutAiApps />
-      </label>
+        <button
+          type="button"
+          className="ml-auto shrink-0 text-[10px] text-primary underline-offset-2 hover:underline disabled:opacity-50"
+          disabled={busy}
+          onClick={() => openPreferences({ id: "privacy.aiConnector" })}
+        >
+          Change in Preferences
+        </button>
+      </div>
 
       {error && (
         <p className="mt-1 text-[10px] text-red-400" data-testid="ai-connector-error">

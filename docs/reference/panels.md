@@ -4,20 +4,21 @@ Panels live in a column beside the video. Click a panel's icon in the sidebar
 strip to open it. The **Panels** menu chooses which panels' icons appear in the
 strip — tick or untick each one.
 
-**View ▸ Allow Multiple Panels** lets several be open at once; **View ▸ Sidebar on
-Left** moves the column; **Panels ▸ Reset to Defaults…** restores the layout.
+Whether several panels can be open at once, and which side of the window the
+column sits on, are set in **Preferences ▸ General**; **View ▸ Panels ▸ Reset to
+Defaults…** restores the layout.
 
 | Panel | What it's for |
 |---|---|
 | **Videos** | List, switch between, and remove the project's videos |
 | **Skeleton** | Nodes, edges, and symmetries — [guide](../guides/skeletons.md) |
 | **Instances** | The current frame's instances, with track, type, and score |
-| **View** | Display settings, same as the View menu — [guide](../guides/view.md) |
+| **View** | Intensity, colormap, rotation and the overlay toggles, with links to the display settings in Preferences — [guide](../guides/view.md) |
 | **Suggestions** | Generate and work through frames worth labeling — [guide](../guides/suggestions.md) |
 | **Frames** | Every labeled frame in the project, with instance counts and prediction scores |
 | **Training** | Configure and run sleap-nn training — [guide](../guides/training.md) |
 | **Inference** | Configure and run predictions — [guide](../guides/inference.md) |
-| **Environment** | Python toolchain setup via `uv` (desktop only) — [guide](../installation.md#environment-setup) |
+| **Environment** | Python toolchain setup via `uv`: installs, updates and status (desktop only). It shows the update channels, the interpreter and whether AI apps may control SLEAP; change those in **Preferences ▸ Updates & environment** and **Privacy & integrations** — [guide](../installation.md#environment-setup) |
 | **Connect** | Connect to remote GPU workers — [guide](../guides/remote-compute.md) |
 | **Notifications** | History of toasts and messages |
 | **Debug** | Internal state, for bug reports |

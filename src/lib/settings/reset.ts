@@ -44,18 +44,18 @@ export async function resetPage(page: SettingsPageId): Promise<number> {
 }
 
 /**
- * File ▸ Reset Preferences / Advanced ▸ Reset all: list what will change,
+ * Preferences ▸ Advanced ▸ Reset all: list what will change,
  * ask, then reset every resettable setting plus the panel layout and
  * keyboard shortcuts. The update channel, usage-data choice, recent projects,
  * video path fixes and track colors are kept.
  */
 export async function confirmAndResetAll(): Promise<boolean> {
+  // Custom keyboard shortcuts are a setting of their own ("Shortcut keys"),
+  // so they are listed with the rest.
   const defs = changedResettable();
   const s = useAppStore.getState();
-  const customKeys = Object.keys(s.shortcutOverrides ?? {}).length;
   const skeletons = Object.keys(useSkeletonInferenceSettingsStore.getState().bySkeleton).length;
   const extras = [
-    customKeys > 0 ? `${customKeys} custom keyboard shortcut${customKeys === 1 ? "" : "s"}` : null,
     skeletons > 0 ? `inference settings saved for ${skeletons} skeleton${skeletons === 1 ? "" : "s"}` : null,
     s.qcDefaultSettings ? "the Label QC defaults for new projects" : null,
     "the panel layout",

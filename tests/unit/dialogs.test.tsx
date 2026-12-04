@@ -177,30 +177,23 @@ describe("Dialog components", () => {
     });
   });
 
-  describe("ShortcutsDialog", () => {
-    it("renders when open", async () => {
-      const { ShortcutsDialog } = await import(
-        "@/components/dialogs/ShortcutsDialog"
+  describe("ShortcutsEditor (Preferences ▸ Keyboard shortcuts)", () => {
+    it("renders the import, export and reset actions", async () => {
+      const { ShortcutsEditor } = await import(
+        "@/components/preferences/ShortcutsEditor"
       );
-      render(<ShortcutsDialog open={true} onOpenChange={() => {}} />);
+      render(<ShortcutsEditor />);
 
-      expect(screen.getByText("Keyboard Shortcuts")).toBeInTheDocument();
-    });
-
-    it("does not render when closed", async () => {
-      const { ShortcutsDialog } = await import(
-        "@/components/dialogs/ShortcutsDialog"
-      );
-      render(<ShortcutsDialog open={false} onOpenChange={() => {}} />);
-
-      expect(screen.queryByText("Keyboard Shortcuts")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Import…" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Export…" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Reset all shortcuts" })).toBeDisabled();
     });
 
     it("renders shortcut categories", async () => {
-      const { ShortcutsDialog } = await import(
-        "@/components/dialogs/ShortcutsDialog"
+      const { ShortcutsEditor } = await import(
+        "@/components/preferences/ShortcutsEditor"
       );
-      render(<ShortcutsDialog open={true} onOpenChange={() => {}} />);
+      render(<ShortcutsEditor />);
 
       expect(screen.getByText("File")).toBeInTheDocument();
       expect(screen.getByText("Navigation")).toBeInTheDocument();

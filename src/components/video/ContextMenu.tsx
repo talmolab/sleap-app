@@ -116,12 +116,10 @@ export function ContextMenu({
     commandContext.execute(cmd, params);
   };
 
+  // A one-off method goes to the command as a parameter, so the saved
+  // placement method (a persisted preference) is never touched.
   const addWithMethod = (method: InstancePlacementMethod) => {
-    const store = useAppStore.getState();
-    const saved = store.instanceInitMethod;
-    store.set("instanceInitMethod", method);
-    exec(AddInstance, { location: sceneLocation });
-    store.set("instanceInitMethod", saved);
+    exec(AddInstance, { location: sceneLocation, method });
   };
 
   const hasInstance = instance !== null;

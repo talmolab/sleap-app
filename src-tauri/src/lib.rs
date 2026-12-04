@@ -1235,6 +1235,23 @@ pub fn run() {
     .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(tauri_plugin_process::init())
     .plugin(tauri_plugin_deep_link::init())
+    // Reopen the main window at the size, position and maximized/fullscreen
+    // state it was closed at (saved to the app config dir; 1280×800 below is
+    // only the first-launch size). Only "main": the extra `main-<time>` windows
+    // (⌘N, training visualizations; see newInstance.ts) have one-off labels
+    // that would pile up in the file.
+    // Visibility is not restored, so a window hidden to the tray still opens.
+    .plugin(
+      tauri_plugin_window_state::Builder::new()
+        .with_state_flags(
+          tauri_plugin_window_state::StateFlags::SIZE
+            | tauri_plugin_window_state::StateFlags::POSITION
+            | tauri_plugin_window_state::StateFlags::MAXIMIZED
+            | tauri_plugin_window_state::StateFlags::FULLSCREEN,
+        )
+        .with_filter(|label| label == "main")
+        .build(),
+    )
     // SPIKE (spike/tauri-localhost-origin): expose read_range + file_size as an INLINED
     // plugin so they're reachable from the http://localhost (remote) origin — bare custom
     // commands are blocked there (see build.rs). Command names become

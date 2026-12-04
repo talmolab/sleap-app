@@ -7,6 +7,8 @@ import { runNativeMenuItem, toAccelerator, toNativeSpec, type NativeNode } from 
 import { buildAppMenu } from "@/lib/menu/appMenu";
 import { currentAppMenu, pickInputs, snapshotFrom } from "@/lib/menu/useAppMenu";
 import { useAppStore } from "@/stores/appStore";
+import { usePreferencesStore } from "@/stores/preferencesStore";
+import { ownedShortcuts } from "@/lib/menu/useNativeMenu";
 import type { AppMenu } from "@/lib/menu/types";
 
 const calls: string[] = [];
@@ -126,7 +128,7 @@ describe("toNativeSpec", () => {
     const help = appSpec.menus.find((m) => m.id === "help")!.items;
     expect(help[0]).toMatchObject({ id: "help.docs", label: "Documentation" });
     expect(help[1]).toMatchObject({ id: "help.tutorial", label: "Start Tutorial" });
-    expect(byId(help, "help.hints")).toMatchObject({ kind: "check", label: "Show Hints During Labeling" });
+    expect(byId(help, "help.hints")).toBeUndefined();
     expect(byId(help, "tutorial")).toBeUndefined();
 
     const labels = appSpec.menus.find((m) => m.id === "labels")!.items;
@@ -203,5 +205,39 @@ describe("runNativeMenuItem", () => {
     expect(runNativeMenuItem(MENU, "file.saveAs")).toBe(false);
     expect(runNativeMenuItem(MENU, "copy")).toBe(false);
     expect(calls).toEqual([]);
+  });
+});
+
+describe("SLEAP ▸ Settings… (macOS application menu)", () => {
+  // macOS keeps Preferences in the application menu as Settings… ⌘,; File
+  // leaves it out so ⌘, belongs to one item, not two.
+  it("moves File ▸ Preferences… to Settings… with ⌘, and owns that key once", () => {
+    useAppStore.setState({ shortcutOverrides: {}, shortcutCaptureActive: false });
+    const menu = currentAppMenu();
+    const spec = toNativeSpec(menu);
+    expect(spec.settings).toEqual({ label: "Settings…", accelerator: "CmdOrCtrl+Comma" });
+    const file = spec.menus.find((m) => m.id === "file")!.items;
+    expect(byId(file, "file.preferences")).toBeUndefined();
+    const all = JSON.stringify(spec.menus);
+    expect(all).not.toContain("CmdOrCtrl+Comma");
+    expect(ownedShortcuts(menu).filter((k) => k === "$mod+Comma")).toHaveLength(1);
+  });
+
+  // Its key follows the user's Preferences shortcut, and goes away while
+  // the shortcuts editor captures a key.
+  it("follows the user's key and drops it while a key is captured", () => {
+    useAppStore.setState({ shortcutOverrides: { preferences: ["$mod+Shift+KeyP"] } });
+    expect(toNativeSpec(currentAppMenu()).settings?.accelerator).toBe("CmdOrCtrl+Shift+P");
+    useAppStore.setState({ shortcutOverrides: {}, shortcutCaptureActive: true });
+    expect(toNativeSpec(currentAppMenu()).settings?.accelerator).toBeUndefined();
+    useAppStore.setState({ shortcutCaptureActive: false });
+  });
+
+  // A click on it runs File ▸ Preferences…, opening the window.
+  it("opens the Preferences window", () => {
+    usePreferencesStore.setState({ open: false });
+    expect(runNativeMenuItem(currentAppMenu(), "file.preferences")).toBe(true);
+    expect(usePreferencesStore.getState().open).toBe(true);
+    usePreferencesStore.setState({ open: false });
   });
 });

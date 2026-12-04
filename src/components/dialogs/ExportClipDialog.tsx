@@ -115,8 +115,9 @@ export function ExportClipDialog() {
   const [, bumpProbe] = useReducer((n: number) => n + 1, 0);
   const abortRef = useRef<AbortController | null>(null);
   // Whole-export output options (PyQt's Quality group / "Open video when done").
-  const [quality, setQuality] = useState<ClipQuality>("high");
-  const [openWhenDone, setOpenWhenDone] = useState(true);
+  // They open on the user's last choice (Preferences ▸ Files & export).
+  const [quality, setQuality] = useState<ClipQuality>(() => useAppStore.getState().clipExportQuality);
+  const [openWhenDone, setOpenWhenDone] = useState(() => useAppStore.getState().clipOpenWhenDone);
   const [overlay, setOverlay] = useState<ClipOverlayStyle>(() =>
     initialClipOverlayStyle(useAppStore.getState())
   );
@@ -132,6 +133,8 @@ export function ExportClipDialog() {
     setSupportMessage("");
     setJobs(new Map());
     setOverlay(initialClipOverlayStyle(useAppStore.getState()));
+    setQuality(useAppStore.getState().clipExportQuality);
+    setOpenWhenDone(useAppStore.getState().clipOpenWhenDone);
     dispatch({
       type: "reset",
       state: buildInitialClipConfigs(
@@ -321,6 +324,9 @@ export function ExportClipDialog() {
       // Choose the destination once (desktop folder) or per-file (browser).
       const dest = await pickClipDestination();
       if (dest.mode === "cancelled") return;
+      const app = useAppStore.getState();
+      app.set("clipExportQuality", quality);
+      app.set("clipOpenWhenDone", openWhenDone);
       const dir = dest.mode === "dir" ? dest.dir : null;
 
       const queued = new Map<Video, ClipJobInfo>();
@@ -381,7 +387,7 @@ export function ExportClipDialog() {
         setPhase((p) => (p === "encoding" ? "form" : p));
       }
     },
-    [labels, state.configs, filename, encodeOne, openWhenDone]
+    [labels, state.configs, filename, encodeOne, openWhenDone, quality]
   );
 
   if (!video || !labels) return null;
