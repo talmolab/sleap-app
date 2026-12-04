@@ -44,6 +44,7 @@ menus (including the macOS menu bar), and in **Help ▸ Search Menus**.
 | Open project | ++cmd+o++ |
 | Save | ++cmd+s++ |
 | Save As | ++cmd+shift+s++ |
+| Preferences (opens or closes the window) | ++cmd+comma++ |
 | Quit | ++cmd+q++ |
 
 ## Frame navigation

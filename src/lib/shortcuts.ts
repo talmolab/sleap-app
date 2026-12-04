@@ -9,6 +9,8 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   save: "$mod+KeyS",
   "save as": "$mod+Shift+KeyS",
   close: "$mod+KeyQ",
+  // Opens and closes the Preferences window (the standard ⌘, / Ctrl+, key).
+  preferences: "$mod+Comma",
 
   // Navigation - frames
   "frame next": "ArrowRight",

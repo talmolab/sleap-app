@@ -108,6 +108,18 @@ export function countCommand(commandName: string): void {
   countAction(`c:${commandName}`);
 }
 
+/**
+ * A setting was changed in the Preferences window. Only the setting's id
+ * (`display.markerSize`) is counted — never the value it was changed to.
+ */
+export function countPreference(settingId: string): void {
+  try {
+    client?.count(`s:${settingId}`);
+  } catch {
+    /* never let instrumentation break the caller */
+  }
+}
+
 /** A sidebar panel was opened by the user. */
 export function countPanel(panelId: string): void {
   try {

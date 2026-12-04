@@ -1,0 +1,292 @@
+/**
+ * The Preferences window: whether it's open and on which page, plus the
+ * record of what each change did — saved or not, what to undo, what waits
+ * for a restart. Every change made in the window goes through
+ * `applySetting`, so the footer and the row's "Saved" mark report what
+ * actually happened, not what was attempted.
+ *
+ * The settings themselves live in their own stores (see lib/settings); this
+ * store never holds a setting's value.
+ */
+
+import { create } from "zustand";
+import { getSetting, valuesEqual } from "@/lib/settings/registry";
+import { isValueSetting, type SettingDef, type SettingsPageId } from "@/lib/settings/types";
+import { countPreference } from "@/lib/analytics";
+import { isTauri } from "@/lib/platform";
+
+export interface SettingChange {
+  id: string;
+  prev: unknown;
+  next: unknown;
+}
+
+export interface HistoryEntry {
+  /** What the undo toast says, e.g. "Marker size: 4 px → 6 px". */
+  label: string;
+  changes: SettingChange[];
+}
+
+export interface PreferencesToast {
+  text: string;
+  /** Show an Undo button (only right after a change). */
+  undo: boolean;
+  at: number;
+}
+
+export interface OpenTarget {
+  page?: SettingsPageId;
+  /** A setting to scroll to and highlight; its page wins over `page`. */
+  id?: string;
+  query?: string;
+}
+
+interface PreferencesState {
+  open: boolean;
+  page: SettingsPageId;
+  query: string;
+  changedOnly: boolean;
+  /** Setting to scroll to and highlight once (deep links). */
+  focusId: string | null;
+  /** When the last change was confirmed saved (ms), if any this session. */
+  lastSavedAt: number | null;
+  /** Why the last save failed; cleared by a later successful save or Try again. */
+  saveError: string | null;
+  /** The setting whose row shows the "Saved" / "Not saved" mark. */
+  flash: { id: string; ok: boolean; at: number } | null;
+  history: HistoryEntry[];
+  /** Ids of settings changed this session that only take effect after a restart. */
+  pendingRestart: string[];
+  restartBannerHidden: boolean;
+  toast: PreferencesToast | null;
+
+  openPreferences: (target?: OpenTarget) => void;
+  closePreferences: () => void;
+  togglePreferences: () => void;
+  setPage: (page: SettingsPageId) => void;
+  setQuery: (query: string) => void;
+  setChangedOnly: (on: boolean) => void;
+  clearFocus: () => void;
+  /**
+   * Change one setting: validate, write, confirm it was saved, and record it
+   * for undo. Returns the validation or save error, or null.
+   */
+  applySetting: (id: string, value: unknown, opts?: { record?: boolean }) => Promise<string | null>;
+  /** Change several at once as one undo step (page reset, Reset all). */
+  applyMany: (changes: { id: string; value: unknown }[], label: string) => Promise<void>;
+  undo: () => Promise<void>;
+  retrySave: () => void;
+  dismissToast: () => void;
+  hideRestartBanner: () => void;
+  restartNow: () => Promise<void>;
+}
+
+const LAST_PAGE_KEY = "sleap-app-preferences-window";
+
+function loadLastPage(): SettingsPageId {
+  try {
+    const v = localStorage.getItem(LAST_PAGE_KEY);
+    if (v) return v as SettingsPageId;
+  } catch {
+    /* storage blocked: start on Display */
+  }
+  return "display";
+}
+
+function saveLastPage(page: SettingsPageId) {
+  try {
+    localStorage.setItem(LAST_PAGE_KEY, page);
+  } catch {
+    /* not worth reporting: it's only where the window reopens */
+  }
+}
+
+/**
+ * Whether a change really reached storage: storage must accept writes, and
+ * the setting's saved copy must now equal its live value. Returns why not, or
+ * null. Settings without a `persisted` description are only checked for
+ * storage being writable.
+ */
+export function verifySaved(def: SettingDef, storage: Storage = localStorage): string | null {
+  try {
+    const probe = "__sleap_pref_probe";
+    storage.setItem(probe, "1");
+    storage.removeItem(probe);
+  } catch {
+    return "This browser isn't letting SLEAP save (private browsing, or storage is full or blocked).";
+  }
+  const p = def.persisted;
+  if (!p) return null;
+  try {
+    const raw = storage.getItem(p.storageKey);
+    if (raw == null) return "The saved copy wasn't written.";
+    const saved = (JSON.parse(raw) as { state?: Record<string, unknown> })?.state?.[p.path];
+    return valuesEqual(saved, p.live()) ? null : "The saved copy doesn't match the new value.";
+  } catch {
+    return "The saved copy couldn't be read back.";
+  }
+}
+
+/** Value captured the first time a restart-only setting changes, so going back to it clears the banner. */
+const valueAtLaunch = new Map<string, unknown>();
+
+function describe(def: SettingDef, prev: unknown, next: unknown): string {
+  const fmt = (v: unknown) => (def.format ? def.format(v) : typeof v === "boolean" ? (v ? "On" : "Off") : String(v));
+  return `${def.label}: ${fmt(prev)} → ${fmt(next)}`;
+}
+
+export const usePreferencesStore = create<PreferencesState>()((set, get) => {
+  /** Write one value; returns an error message or null. Records nothing. */
+  const write = async (def: SettingDef, value: unknown): Promise<string | null> => {
+    if (!isValueSetting(def)) return null;
+    const invalid = def.validate?.(value);
+    if (invalid) return invalid;
+    const prev = def.get();
+    if (def.apply === "restart" && !valueAtLaunch.has(def.id)) valueAtLaunch.set(def.id, prev);
+    try {
+      await def.set(value);
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+    if (def.apply === "restart") {
+      const back = valuesEqual(def.get(), valueAtLaunch.get(def.id));
+      set((s) => ({
+        pendingRestart: back
+          ? s.pendingRestart.filter((id) => id !== def.id)
+          : s.pendingRestart.includes(def.id)
+            ? s.pendingRestart
+            : [...s.pendingRestart, def.id],
+        restartBannerHidden: back ? s.restartBannerHidden : false,
+      }));
+    }
+    return verifySaved(def);
+  };
+
+  const markSaved = (id: string, error: string | null) =>
+    set({
+      flash: { id, ok: error === null, at: Date.now() },
+      ...(error === null ? { lastSavedAt: Date.now(), saveError: null } : { saveError: error }),
+    });
+
+  return {
+    open: false,
+    page: loadLastPage(),
+    query: "",
+    changedOnly: false,
+    focusId: null,
+    lastSavedAt: null,
+    saveError: null,
+    flash: null,
+    history: [],
+    pendingRestart: [],
+    restartBannerHidden: false,
+    toast: null,
+
+    openPreferences: (target) => {
+      const def = target?.id ? getSetting(target.id) : undefined;
+      const page = def?.page ?? target?.page ?? get().page;
+      saveLastPage(page);
+      set({
+        open: true,
+        page,
+        query: target?.query ?? (target ? "" : get().query),
+        focusId: def?.id ?? null,
+        changedOnly: target ? false : get().changedOnly,
+      });
+    },
+    closePreferences: () => set({ open: false, toast: null }),
+    togglePreferences: () => (get().open ? get().closePreferences() : get().openPreferences()),
+    setPage: (page) => {
+      saveLastPage(page);
+      set({ page, query: "", focusId: null });
+    },
+    setQuery: (query) => set({ query }),
+    setChangedOnly: (changedOnly) => set({ changedOnly }),
+    clearFocus: () => set({ focusId: null }),
+
+    applySetting: async (id, value, opts = {}) => {
+      const def = getSetting(id);
+      if (!def || !isValueSetting(def)) return `Unknown setting: ${id}`;
+      const prev = def.get();
+      if (valuesEqual(prev, value)) return null;
+      const invalid = def.validate?.(value);
+      if (invalid) return invalid;
+      const error = await write(def, value);
+      markSaved(id, error);
+      countPreference(id);
+      if (opts.record !== false) {
+        const label = describe(def, prev, def.get());
+        set((s) => ({
+          history: [...s.history, { label, changes: [{ id, prev, next: def.get() }] }].slice(-100),
+          toast: { text: label, undo: true, at: Date.now() },
+        }));
+      }
+      return error;
+    },
+
+    applyMany: async (changes, label) => {
+      const recorded: SettingChange[] = [];
+      let error: string | null = null;
+      for (const { id, value } of changes) {
+        const def = getSetting(id);
+        if (!def || !isValueSetting(def)) continue;
+        const prev = def.get();
+        if (valuesEqual(prev, value)) continue;
+        error = (await write(def, value)) ?? error;
+        recorded.push({ id, prev, next: def.get() });
+      }
+      if (recorded.length === 0) return;
+      set((s) => ({
+        history: [...s.history, { label, changes: recorded }].slice(-100),
+        toast: { text: label, undo: true, at: Date.now() },
+        flash: null,
+        ...(error === null ? { lastSavedAt: Date.now(), saveError: null } : { saveError: error }),
+      }));
+    },
+
+    undo: async () => {
+      const entry = get().history.at(-1);
+      if (!entry) {
+        set({ toast: { text: "Nothing to undo.", undo: false, at: Date.now() } });
+        return;
+      }
+      set((s) => ({ history: s.history.slice(0, -1) }));
+      let error: string | null = null;
+      for (const c of [...entry.changes].reverse()) {
+        const def = getSetting(c.id);
+        if (def) error = (await write(def, c.prev)) ?? error;
+      }
+      const only = entry.changes.length === 1 ? getSetting(entry.changes[0].id) : undefined;
+      set({
+        toast: { text: `Undone: ${entry.label}`, undo: false, at: Date.now() },
+        flash: only ? { id: only.id, ok: error === null, at: Date.now() } : null,
+        ...(error === null ? { lastSavedAt: Date.now(), saveError: null } : { saveError: error }),
+      });
+    },
+
+    retrySave: () => {
+      // Every setting is saved by its own store on each change, so trying
+      // again means checking storage works now and re-saving the last one.
+      const last = get().history.at(-1)?.changes.at(-1);
+      const def = last ? getSetting(last.id) : undefined;
+      const error = def ? verifySaved(def) : verifySaved({ id: "", page: "advanced", label: "", description: "", control: { kind: "toggle" } });
+      set(error === null ? { saveError: null, lastSavedAt: Date.now() } : { saveError: error });
+    },
+
+    dismissToast: () => set({ toast: null }),
+    hideRestartBanner: () => set({ restartBannerHidden: true }),
+    restartNow: async () => {
+      if (isTauri) {
+        const { relaunch } = await import("@tauri-apps/plugin-process");
+        await relaunch();
+      } else {
+        window.location.reload();
+      }
+    },
+  };
+});
+
+/** Open the Preferences window, optionally at a page or a specific setting. */
+export function openPreferences(target?: OpenTarget): void {
+  usePreferencesStore.getState().openPreferences(target);
+}
