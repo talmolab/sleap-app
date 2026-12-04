@@ -153,6 +153,14 @@ export function registerSettingsLookup(lookup: (id: string) => SettingDef | unde
 
 const getSetting = (id: string) => lookupSetting(id);
 
+/** Like `getSetting`, but loads the registry first if nothing has yet. */
+async function findSetting(id: string): Promise<SettingDef | undefined> {
+  const hit = lookupSetting(id);
+  if (hit) return hit;
+  await import("@/lib/settings/registry");
+  return lookupSetting(id);
+}
+
 export const usePreferencesStore = create<PreferencesState>()((set, get) => {
   /** Write one value; returns an error message or null. Records nothing. */
   const write = async (def: SettingDef, value: unknown): Promise<string | null> => {
@@ -227,7 +235,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     clearFocus: () => set({ focusId: null }),
 
     applySetting: async (id, value, opts = {}) => {
-      const def = getSetting(id);
+      const def = await findSetting(id);
       if (!def || !isValueSetting(def)) return `Unknown setting: ${id}`;
       const prev = def.get();
       if (valuesEqual(prev, value)) return null;
@@ -250,7 +258,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       const recorded: SettingChange[] = [];
       let error: string | null = null;
       for (const { id, value } of changes) {
-        const def = getSetting(id);
+        const def = await findSetting(id);
         if (!def || !isValueSetting(def)) continue;
         const prev = def.get();
         if (valuesEqual(prev, value)) continue;
@@ -275,7 +283,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       set((s) => ({ history: s.history.slice(0, -1) }));
       let error: string | null = null;
       for (const c of [...entry.changes].reverse()) {
-        const def = getSetting(c.id);
+        const def = await findSetting(c.id);
         if (def) error = (await write(def, c.prev)) ?? error;
       }
       const only = entry.changes.length === 1 ? getSetting(entry.changes[0].id) : undefined;
