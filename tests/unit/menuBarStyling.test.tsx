@@ -89,12 +89,12 @@ describe("MenuBar web styling and structure", () => {
     expect(content).toBeTruthy();
     expect(content?.className).toContain("rounded-t-none");
 
-    // Documentation is first, followed by Start Tutorial, Labeling Tips..., Show Hints During Labeling.
+    // Documentation is first, followed by Start Tutorial, Labeling Tips... and Search Menus.
     const items = Array.from(content!.querySelectorAll('[data-slot="menubar-item"], [data-slot="menubar-checkbox-item"]'));
     expect(items[0]?.textContent).toContain("Documentation");
     expect(items[1]?.textContent).toContain("Start Tutorial");
     expect(items[2]?.textContent).toContain("Labeling Tips...");
-    expect(items[3]?.textContent).toContain("Show Hints During Labeling");
+    expect(items[3]?.textContent).toContain("Search Menus...");
 
     // Every menu item and checkbox item uses text-xs (not text-sm).
     for (const el of items) {
@@ -137,12 +137,12 @@ describe("MenuBar web styling and structure", () => {
 });
 
 describe("Help menu UI copy", () => {
-  it("points users to Help -> Start Tutorial and Help -> Show Hints During Labeling", async () => {
+  it("points users to Help -> Start Tutorial and the labeling hints preference", async () => {
     const { LabelingTipsDialog } = await import("@/components/dialogs/LabelingTipsDialog");
     const { TutorialCompletionCard } = await import("@/components/tutorial/TutorialCompletionCard");
 
     render(<LabelingTipsDialog open onOpenChange={() => {}} />);
-    expect(screen.getByText("Help → Show Hints During Labeling")).toBeInTheDocument();
+    expect(screen.getByText("Preferences → General → Show hints during labeling")).toBeInTheDocument();
     expect(screen.getByText("Help → Start Tutorial")).toBeInTheDocument();
     cleanup();
 
