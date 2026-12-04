@@ -14,6 +14,8 @@ import {
 import { formatRunTimestamp } from "@/lib/timestamp";
 import { computeInstanceSizeStats, recommendMaxStride, detectVideoChannels, resolveInputChannels, formatBytes } from "@/lib/modelStats";
 import { confirmDialog } from "@/stores/confirmStore";
+import { useAppStore } from "@/stores/appStore";
+import { sanitizeModelExportDefaults, sanitizeTrainingDefaults, withTrainingDefaults } from "@/lib/computeDefaults";
 import type { Labels } from "@/types";
 import type { JobResult, TrainJobSpec } from "@/lib/sleapConnect";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
@@ -2313,7 +2315,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const contrastP = typeof intCfg.contrast_p === "number" ? intCfg.contrast_p : 0;
       const brightnessP = typeof intCfg.brightness_p === "number" ? intCfg.brightness_p : 0;
 
-      const hyperparams: ConfigHyperparams = {
+      const parsedHyperparams: ConfigHyperparams = {
         backbone: backboneMap[activeBackbone.toLowerCase()] ?? "",
         maxEpochs: typeof trainer.max_epochs === "number" ? trainer.max_epochs : 100,
         batchSize: typeof trainLoader.batch_size === "number" ? trainLoader.batch_size
@@ -2420,7 +2422,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         linearEndLR: typeof linearLRCfg.end_lr === "number" ? linearLRCfg.end_lr : 0.0,
         trainingMode: detectedTrainingMode,
         // Performance/machine-specific settings — never taken from the
-        // uploaded file, always the app's own defaults. A profile trained on
+        // uploaded file, always this computer's training defaults
+        // (Preferences ▸ Compute; applied below by withTrainingDefaults,
+        // these are placeholders). A profile trained on
         // someone else's machine (e.g. `trainer_accelerator: mps` from a Mac,
         // or a data_pipeline_fw/num_workers tuned for a different machine's
         // RAM/disk/CPU) shouldn't silently populate these here (same
@@ -2481,6 +2485,12 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         cropBboxMinSize:
           typeof preprocessing.crop_bbox_min_size === "number" ? preprocessing.crop_bbox_min_size : null,
       };
+      // This computer's machine settings, and the default W&B entity/project
+      // where the config names none (Preferences ▸ Compute).
+      const hyperparams = withTrainingDefaults(
+        parsedHyperparams,
+        sanitizeTrainingDefaults(useAppStore.getState().trainingDefaults),
+      );
 
       // Deliberately NOT auto-filling trainingLabelsPath/validationLabelsPath
       // from the uploaded config's data_config.*_labels_path here — those are
@@ -3571,7 +3581,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             pipelinePaths,
             outputDir,
             exportFormat,
-            "fp16",
+            // TensorRT precision: Preferences ▸ Compute (ONNX ignores it).
+            sanitizeModelExportDefaults(useAppStore.getState().modelExportDefaults).precision,
           );
           const exportLogEvent = (event: import("@/platform/backend").ProcessEvent) => {
             if (event.event === "stdout" || event.event === "stderr") {

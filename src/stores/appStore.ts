@@ -70,6 +70,18 @@ import { isTauri } from "@/platform/index";
 import { STEP_SIZES, isValidStepSize, type ShortcutOverrides } from "@/lib/shortcuts";
 import { sanitizeOverrides } from "@/lib/shortcutEditing";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
+import type { QcSettings } from "@/lib/analyze/qc/settings";
+import {
+  DEFAULT_MODEL_EXPORT,
+  DEFAULT_RUN_JOBS_ON,
+  DEFAULT_TRAINING_DEFAULTS,
+  sanitizeModelExportDefaults,
+  sanitizeRunJobsOn,
+  sanitizeTrainingDefaults,
+  type ModelExportDefaults,
+  type RunJobsOn,
+  type TrainingDefaults,
+} from "@/lib/computeDefaults";
 
 // Required before immer can draft Set/Map fields (hiddenInstances /
 // showNonVisibleOverride). Idempotent global; must run before store creation.
@@ -205,6 +217,17 @@ export interface AppState {
   showCentroids: boolean;
   /** The Inference panel's settings, remembered between sessions (see lib/inferenceSettings.ts). */
   inferenceSettings: SavedInferenceSettings | null;
+  /** Where new Training and Inference panels start on the desktop (Preferences ▸ Compute). */
+  runJobsOn: RunJobsOn;
+  /** Machine settings and W&B names new training configs start from (lib/computeDefaults.ts). */
+  trainingDefaults: TrainingDefaults;
+  /** Model export format and precision new exports start from (lib/computeDefaults.ts). */
+  modelExportDefaults: ModelExportDefaults;
+  /**
+   * Label QC Detector Settings for projects with none saved, or null for the
+   * built-in ones. Read through `qcDefaultSettings()` in qcStore, which sanitizes it.
+   */
+  qcDefaultSettings: QcSettings | null;
   /**
    * View ▸ Show Boxes Around Poses: draw the box around each pose (as sleap-nn
    * derives a box detector's training boxes from poses). Drawn only, never
@@ -913,6 +936,10 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showBboxes",
   "showCentroids",
   "inferenceSettings",
+  "runJobsOn",
+  "trainingDefaults",
+  "modelExportDefaults",
+  "qcDefaultSettings",
   "showPoseBboxes",
   "poseBboxPadding",
   "poseBboxIncludePredicted",
@@ -1032,6 +1059,10 @@ export const useAppStore = create<AppState>()(
       showBboxes: true,
       showCentroids: true,
       inferenceSettings: null,
+      runJobsOn: DEFAULT_RUN_JOBS_ON,
+      trainingDefaults: { ...DEFAULT_TRAINING_DEFAULTS },
+      modelExportDefaults: { ...DEFAULT_MODEL_EXPORT },
+      qcDefaultSettings: null,
       showPoseBboxes: false,
       poseBboxPadding: 0,
       poseBboxIncludePredicted: false,
@@ -2303,6 +2334,10 @@ export const useAppStore = create<AppState>()(
           largeStepSize: isValidStepSize(p.largeStepSize) ? p.largeStepSize : current.largeStepSize,
           packageImageFormat: packageImage.format,
           packageJpegQuality: packageImage.quality,
+          // Hand-edited or older values fall back to their defaults.
+          runJobsOn: sanitizeRunJobsOn(p.runJobsOn ?? current.runJobsOn),
+          trainingDefaults: sanitizeTrainingDefaults(p.trainingDefaults ?? current.trainingDefaults),
+          modelExportDefaults: sanitizeModelExportDefaults(p.modelExportDefaults ?? current.modelExportDefaults),
           // Only well-formed keys for actions this build has.
           shortcutOverrides: sanitizeOverrides(p.shortcutOverrides),
           recentProjects: sanitizeRecentProjects(p.recentProjects),
