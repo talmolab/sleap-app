@@ -47,7 +47,7 @@ export const LEVELS: LevelInfo[] = [
     label: "Edit",
     description: "Change labels directly. Each change is one Undo step named after the AI app.",
     defaultOn: false,
-    ready: false,
+    ready: true,
   },
   {
     id: "jobs",
