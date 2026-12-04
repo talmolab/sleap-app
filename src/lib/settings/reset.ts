@@ -4,7 +4,6 @@
  * undo step in the Preferences window.
  */
 
-import { useAppStore } from "@/stores/appStore";
 import { confirmDialog } from "@/stores/confirmStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { resetPreferencesToDefaults } from "@/lib/preferences";
@@ -43,24 +42,20 @@ export async function resetPage(page: SettingsPageId): Promise<number> {
 }
 
 /**
- * File ▸ Reset Preferences / Advanced ▸ Reset all: list what will change,
+ * Preferences ▸ Advanced ▸ Reset all: list what will change,
  * ask, then reset every resettable setting plus the panel layout and
  * keyboard shortcuts. The update channel, usage-data choice, recent projects,
  * video path fixes and track colors are kept.
  */
 export async function confirmAndResetAll(): Promise<boolean> {
+  // Custom keyboard shortcuts are a setting of their own ("Shortcut keys"),
+  // so they are listed with the rest.
   const defs = changedResettable();
-  const s = useAppStore.getState();
-  const customKeys = Object.keys(s.shortcutOverrides ?? {}).length;
-  const extras = [
-    customKeys > 0 ? `${customKeys} custom keyboard shortcut${customKeys === 1 ? "" : "s"}` : null,
-    "the panel layout",
-  ].filter(Boolean);
   const message =
     (defs.length > 0
       ? `These ${defs.length} preference${defs.length === 1 ? "" : "s"} go back to their defaults: ${listNames(defs)}.`
       : "None of your preferences differ from the defaults.") +
-    `\n\nAlso reset: ${extras.join(" and ")}.` +
+    "\n\nAlso reset: the panel layout." +
     "\n\nKept: your projects, recent projects, video path fixes, track colors, update channel and usage-data choice.";
   const ok = await confirmDialog({
     title: "Reset Preferences",

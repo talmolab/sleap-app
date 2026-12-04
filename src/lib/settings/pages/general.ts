@@ -3,6 +3,7 @@
 import { useAppStore } from "@/stores/appStore";
 import { GRAPH_SPECS, getGraphSpec, reconcileReduction, type StatisticGraphType } from "@/lib/statisticSeries";
 import { isValidStepSize, MAX_STEP_SIZE } from "@/lib/shortcuts";
+import { PLAYBACK_SPEEDS } from "@/lib/persistedUiState";
 import { appSetting } from "../adapters";
 import { confirmAndShowDismissedAgain } from "../dismissed";
 import type { SettingDef } from "../types";
@@ -49,8 +50,7 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     label: "Panels on the",
     description: "Which edge of the window the side panels sit on.",
     docs: "guides/view#layout",
-    alsoIn: "View ▸ Sidebar on Left",
-    aliases: ["sidebar", "dock"],
+    aliases: ["sidebar", "dock", "sidebar on left"],
     control: { kind: "select", options: [{ value: "right", label: "Right" }, { value: "left", label: "Left" }] },
     format: (v) => (v === "left" ? "Left" : "Right"),
     ...appSetting("sidebarSide"),
@@ -62,7 +62,7 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     label: "Allow several panels open at once",
     description: "When off, opening a panel closes the one that was open.",
     docs: "guides/view#layout",
-    alsoIn: "View ▸ Allow Multiple Panels",
+    aliases: ["allow multiple panels"],
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("sidebarMultiPanel", { write: (v) => useAppStore.getState().setSidebarMultiPanel(v) }),
@@ -74,8 +74,7 @@ export const GENERAL_SETTINGS: SettingDef[] = [
     label: "Show hints during labeling",
     description: "Short tips the first time you use a labeling action.",
     docs: "guides/labeling#hints",
-    alsoIn: "Help ▸ Show Hints During Labeling",
-    aliases: ["tips"],
+    aliases: ["tips", "show hints during labeling"],
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("showLabelingHints"),
@@ -95,6 +94,27 @@ export const GENERAL_SETTINGS: SettingDef[] = [
 const stepValidate = (v: unknown) =>
   isValidStepSize(v) ? null : `Enter a whole number of frames from 1 to ${MAX_STEP_SIZE.toLocaleString()}.`;
 
+const PLAYBACK_FPS_OPTIONS = [
+  { value: "video", label: "Video's own frame rate" },
+  { value: "30", label: "30 fps" },
+];
+
+// Same choices and wording as Labels ▸ Instance Placement Method.
+const PLACEMENT_OPTIONS = [
+  { value: "best", label: "Best" },
+  { value: "template", label: "Template" },
+  { value: "force_directed", label: "Force Directed" },
+  { value: "random", label: "Random" },
+  { value: "prior_frame", label: "Copy Prior Frame" },
+  { value: "prediction", label: "Copy Predictions" },
+];
+
+const NEW_NODE_OPTIONS = [
+  { value: "auto", label: "Match the project's format" },
+  { value: "unlabeled", label: "Unlabeled (SLP 3.0)" },
+  { value: "absent", label: "Absent (SLP 2.x)" },
+];
+
 const NAV_DOMAINS = [
   { value: "all", label: "All frames" },
   { value: "labeled", label: "Labeled frames only" },
@@ -110,7 +130,6 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     label: "Medium step",
     description: "Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS).",
     docs: "guides/navigation#moving-between-frames",
-    alsoIn: "Go ▸ Frame Step Sizes…",
     aliases: ["frame step sizes", "medium step size", "jump"],
     control: { kind: "number", min: 1, max: MAX_STEP_SIZE, unit: "frames" },
     validate: stepValidate,
@@ -124,7 +143,6 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     label: "Large step",
     description: "Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right.",
     docs: "guides/navigation#moving-between-frames",
-    alsoIn: "Go ▸ Frame Step Sizes…",
     aliases: ["frame step sizes", "large step size", "jump"],
     control: { kind: "number", min: 1, max: MAX_STEP_SIZE, unit: "frames" },
     validate: stepValidate,
@@ -184,6 +202,40 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     hidden: () => (getGraphSpec(useAppStore.getState().seekbarHeaderGraph)?.reductions.length ?? 0) === 0,
     ...appSetting("seekbarHeaderReduction"),
   },
+  {
+    id: "navigation.playbackSpeed",
+    page: "navigation",
+    section: "Playback",
+    label: "Playback speed",
+    description: "How fast Play runs, relative to the frame rate below.",
+    docs: "guides/navigation#the-seekbar",
+    alsoIn: "The seekbar's speed button",
+    aliases: ["play speed", "slow motion"],
+    control: { kind: "select", options: PLAYBACK_SPEEDS.map((v) => ({ value: String(v), label: `${v}×` })) },
+    format: (v) => `${v}×`,
+    ...(() => {
+      const b = appSetting("playbackSpeed");
+      // The select works in strings; the store keeps a number.
+      return {
+        ...b,
+        default: String(b.default),
+        get: () => String(b.get()),
+        set: (v: string) => b.set(Number(v)),
+      };
+    })(),
+  } as SettingDef,
+  {
+    id: "navigation.playbackFps",
+    page: "navigation",
+    section: "Playback",
+    label: "Frame rate",
+    description: "Play at the video's own frame rate, or always at 30 fps.",
+    docs: "guides/navigation#the-seekbar",
+    aliases: ["fps", "frames per second"],
+    control: { kind: "select", options: PLAYBACK_FPS_OPTIONS },
+    format: (v) => PLAYBACK_FPS_OPTIONS.find((o) => o.value === v)?.label ?? String(v),
+    ...appSetting("playbackFps"),
+  },
 ];
 
 export const LABELING_SETTINGS: SettingDef[] = [
@@ -199,5 +251,31 @@ export const LABELING_SETTINGS: SettingDef[] = [
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("propagateTrackLabels"),
+  },
+  {
+    id: "labeling.placementMethod",
+    page: "labeling",
+    section: "New instances",
+    label: "Placement method",
+    description: "The starting pose of an instance added with Add Instance.",
+    docs: "guides/labeling#placement-methods",
+    alsoIn: "Labels ▸ Instance Placement Method",
+    aliases: ["instance placement method", "init method", "copy prior frame", "copy predictions"],
+    control: { kind: "select", options: PLACEMENT_OPTIONS },
+    format: (v) => PLACEMENT_OPTIONS.find((o) => o.value === v)?.label ?? String(v),
+    ...appSetting("instanceInitMethod"),
+  },
+  {
+    id: "labeling.newNodeState",
+    page: "labeling",
+    section: "Skeleton",
+    label: "New nodes on existing instances",
+    description: "State given to a node added to a skeleton that already has instances.",
+    docs: "guides/skeletons#editing-in-the-panel",
+    alsoIn: "Skeleton panel ▸ New Node (remembers your last choice)",
+    aliases: ["unlabeled", "absent", "add node", "new node"],
+    control: { kind: "select", options: NEW_NODE_OPTIONS },
+    format: (v) => NEW_NODE_OPTIONS.find((o) => o.value === v)?.label ?? String(v),
+    ...appSetting("newNodeState"),
   },
 ];

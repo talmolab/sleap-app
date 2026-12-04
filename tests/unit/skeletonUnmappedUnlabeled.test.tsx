@@ -212,6 +212,32 @@ describe("SkeletonPanel Add Node dialog & ReplaceSkeletonDialog UI", () => {
     );
   });
 
+  // The choice is remembered (Preferences ▸ Labeling ▸ New nodes on existing
+  // instances) and preselected next time, even on a project of the other format.
+  it("remembers the state picked in Add Node for next time", () => {
+    makeProject(true, false);
+    render(<SkeletonPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "New Node" }));
+    // Opening and adding without a pick leaves the preference on "auto".
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(useAppStore.getState().newNodeState).toBe("auto");
+
+    fireEvent.click(screen.getByRole("button", { name: "New Node" }));
+    fireEvent.click(
+      within(screen.getByTestId("add-node-unmapped")).getByRole("radio", { name: /Mark new node as Unlabeled/i }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    expect(useAppStore.getState().newNodeState).toBe("unlabeled");
+    cleanup();
+
+    makeProject(true, false);
+    render(<SkeletonPanel />);
+    fireEvent.click(screen.getByRole("button", { name: "New Node" }));
+    expect(
+      within(screen.getByTestId("add-node-unmapped")).getByRole("radio", { name: /Mark new node as Unlabeled/i }),
+    ).toHaveAttribute("aria-checked", "true");
+  });
+
   it("ReplaceSkeletonDialog renders unmapped selector when instances and added nodes exist and forwards selection", () => {
     const diff: SkeletonDiff = {
       renameNodes: ["head"],

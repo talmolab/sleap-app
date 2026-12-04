@@ -27,6 +27,7 @@ import { VideoPlayer } from "../video/VideoPlayer";
 
 import { PANELS } from "./panelRegistry";
 import { reorderById, visibleOpenPanels } from "@/lib/panelLayout";
+import { clampSidebarWidth } from "@/lib/persistedUiState";
 import { hasUnsavedWork } from "@/lib/unsavedGuard";
 import { toast } from "@/lib/notify";
 import { ClearAllToastsButton } from "@/components/layout/ClearAllToastsButton";
@@ -34,7 +35,6 @@ import { diagnosticsReady, getPriorCrashInfo } from "@/lib/diagnostics";
 import { setupLabelsAutosave } from "@/lib/labelsAutosave";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { GoToFrameDialog } from "../dialogs/GoToFrameDialog";
-import { FrameStepSizesDialog } from "../dialogs/FrameStepSizesDialog";
 import { NewProjectDialog } from "../dialogs/NewProjectDialog";
 import { TranscodeProgressDialog } from "../dialogs/TranscodeProgressDialog";
 import { TranscodeConfirmDialog } from "../dialogs/TranscodeConfirmDialog";
@@ -66,7 +66,6 @@ import { OverlayModelsDialog } from "../dialogs/OverlayModelsDialog";
 import { CompareModelsDialog } from "../dialogs/CompareModelsDialog";
 import { ExportPackageDialog } from "../dialogs/ExportPackageDialog";
 import { ExtractClipDialog } from "../dialogs/ExtractClipDialog";
-import { ShortcutsDialog } from "../dialogs/ShortcutsDialog";
 import { PreferencesWindow } from "../preferences/PreferencesWindow";
 import { LabelingTipsDialog } from "../dialogs/LabelingTipsDialog";
 import { HelpDialog } from "../dialogs/HelpDialog";
@@ -189,8 +188,6 @@ export function AppShell() {
   const setExportPackageDialogOpen = useAppStore(
     (s) => s.setExportPackageDialogOpen
   );
-  const shortcutsDialogOpen = useAppStore((s) => s.shortcutsDialogOpen);
-  const setShortcutsDialogOpen = useAppStore((s) => s.setShortcutsDialogOpen);
   const labelingTipsDialogOpen = useAppStore((s) => s.labelingTipsDialogOpen);
   const setLabelingTipsDialogOpen = useAppStore((s) => s.setLabelingTipsDialogOpen);
   const helpDialogOpen = useAppStore((s) => s.helpDialogOpen);
@@ -357,7 +354,6 @@ export function AppShell() {
       {/* Global dialogs */}
       <NewProjectDialog />
       <GoToFrameDialog />
-      <FrameStepSizesDialog />
       {isTauri && <ConnectAiAppDialog />}
       {isTauri && <AiApprovalDialog />}
       <ConfirmDialog />
@@ -405,10 +401,6 @@ export function AppShell() {
       />
       <ExtractClipDialog />
       <PreferencesWindow />
-      <ShortcutsDialog
-        open={shortcutsDialogOpen}
-        onOpenChange={setShortcutsDialogOpen}
-      />
       <LabelingTipsDialog
         open={labelingTipsDialogOpen}
         onOpenChange={setLabelingTipsDialogOpen}
@@ -466,15 +458,18 @@ function Sidebar() {
   // icon rail sits on the window edge and the resize handle faces the canvas.
   const onLeft = sidebarSide === "left";
 
-  // Sidebar resize state
-  const [panelWidth, setPanelWidth] = useState(320);
-  // Per-section flex-grow weights for the stacked panels (keyed by panel id).
-  // Local + non-persisted, matching panelWidth; a section defaults to weight 1.
-  // Dragging a divider between two expanded sections redistributes weight
-  // between just that pair, leaving the others untouched.
-  const [sectionWeights, setSectionWeights] = useState<Record<string, number>>(
-    {},
-  );
+  // Sidebar resize state. The width and the per-section flex-grow weights of
+  // the stacked panels (keyed by panel id; a section defaults to weight 1) are
+  // saved preferences. Dragging a divider between two expanded sections
+  // redistributes weight between just that pair, leaving the others untouched.
+  // While a drag is in progress the live value is held locally and saved once,
+  // on release.
+  const savedPanelWidth = useAppStore((s) => s.sidebarPanelWidth);
+  const savedSectionWeights = useAppStore((s) => s.sidebarSectionWeights);
+  const [dragPanelWidth, setDragPanelWidth] = useState<number | null>(null);
+  const [dragSectionWeights, setDragSectionWeights] = useState<Record<string, number> | null>(null);
+  const panelWidth = dragPanelWidth ?? savedPanelWidth;
+  const sectionWeights = dragSectionWeights ?? savedSectionWeights;
   const isResizing = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
@@ -517,6 +512,7 @@ function Sidebar() {
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
 
+    let latest = panelWidth;
     const handleMove = (e: MouseEvent) => {
       if (!isResizing.current) return;
       // Drag toward the canvas widens the panel: leftward for a right-docked
@@ -524,8 +520,8 @@ function Sidebar() {
       const delta = onLeft
         ? e.clientX - startX.current
         : startX.current - e.clientX;
-      const newWidth = Math.max(220, Math.min(600, startWidth.current + delta));
-      setPanelWidth(newWidth);
+      latest = clampSidebarWidth(startWidth.current + delta);
+      setDragPanelWidth(latest);
     };
 
     const handleUp = () => {
@@ -534,11 +530,13 @@ function Sidebar() {
       document.body.style.userSelect = "";
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
+      if (latest !== panelWidth) set("sidebarPanelWidth", latest);
+      setDragPanelWidth(null);
     };
 
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
-  }, [panelWidth, onLeft]);
+  }, [panelWidth, onLeft, set]);
 
   // Drag the divider between two adjacent expanded sections to adjust their
   // relative heights. Captures the pair's current pixel heights + weights, then
@@ -569,28 +567,32 @@ function Sidebar() {
       document.body.style.cursor = "row-resize";
       document.body.style.userSelect = "none";
 
+      let latest = sectionWeights;
       const onMove = (ev: MouseEvent) => {
         const hAbove = Math.max(
           MIN,
           Math.min(sumH - MIN, h0Above + (ev.clientY - startY)),
         );
         const hBelow = sumH - hAbove;
-        setSectionWeights((w) => ({
-          ...w,
+        latest = {
+          ...sectionWeights,
           [aboveId]: hAbove / density,
           [belowId]: hBelow / density,
-        }));
+        };
+        setDragSectionWeights(latest);
       };
       const onUp = () => {
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        if (latest !== sectionWeights) set("sidebarSectionWeights", latest);
+        setDragSectionWeights(null);
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     },
-    [sectionWeights],
+    [sectionWeights, set],
   );
 
   // Pointer-based drag-to-reorder. Native HTML5 DnD proved unreliable here: the

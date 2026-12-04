@@ -1,7 +1,10 @@
 # View & Display
 
-Everything here lives under the **View** menu, and most of it is also in the
-**View** panel.
+Quick toggles (what is shown, zoom, text size) are in the **View** menu and the
+**View** panel. Lasting display settings — style, color, sizes, trails, the
+magnifier — are in **File ▸ Preferences…** (++cmd+comma++), on the **Display**
+and **Magnifier & trails** pages; the **View** panel links to each of them.
+Changes there show on the canvas as you make them.
 
 ## Zoom and pan
 
@@ -46,15 +49,15 @@ drag nodes in pan mode. In pan mode, ++space++-drag selects instead, ++cmd++ /
 
 Two aids for precision work:
 
-- **Crosshair When Zoomed** — draws crosshairs so you can line a point up exactly
+- **Crosshair when zoomed** (Preferences ▸ Display) — draws crosshairs so you can line a point up exactly
 - **Magnifier When Moving Nodes** — a zoomed view in the top-right corner of the
   video while you drag a node, while you place nodes, or while you hold
   ++shift++. The magnifier button on the video turns it on and off too, and the
-  **View** panel sets its size and zoom.
-- **Play Neighboring Frames in Magnifier** — while the magnifier is up from
+  **Magnifier & trails** page of Preferences sets its size and zoom.
+- **Play neighboring frames in the magnifier** (Preferences ▸ Magnifier & trails) — while the magnifier is up from
   holding ++shift++ or placing nodes (not while dragging), it loops through the
   frames around the current one, so you see the motion around the point you're
-  labeling. In the **View** panel, choose earlier and/or later frames and how
+  labeling. On the same page, choose earlier and/or later frames and how
   many on each side (1–10, default 2).
 
 ## What gets drawn
@@ -84,7 +87,8 @@ instances show "--".
 
 ## Color
 
-**View ▸ Apply Distinct Colors To** decides what the palette is spent on:
+**Color by**, in the **View** panel, decides what the palette is spent on (it
+resets when SLEAP restarts):
 
 | Mode | Distinct colors per |
 |---|---|
@@ -94,14 +98,17 @@ instances show "--".
 | **Nodes** | Body part — useful for checking a skeleton |
 | **Edges** | Connection |
 
-**View ▸ Color Palette** picks the palette: **standard**, **five+** (more distinct
+**Palette** (Preferences ▸ Display) picks the palette: **standard**, **five+** (more distinct
 hues, for many tracks), or **alphabet**.
 
-**View ▸ Color Predicted Instances** controls whether predictions get the same
+**Color predicted instances** (Preferences ▸ Display, or the quick toggle
+**View ▸ Color Predicted Instances**) controls whether predictions get the same
 color treatment as user labels, or are drawn distinctly so you can tell at a
 glance what still needs accepting.
 
 ## Sizing
+
+Style and sizes are on Preferences ▸ **Display**; trails on **Magnifier & trails**.
 
 - **Node Marker Size** — how big the node circles are
 - **Pose Opacity** — 100%, 75%, 50% or 25%, to see the animal under the pose
@@ -120,14 +127,15 @@ glance what still needs accepting.
 
 Exported clips (**File ▸ Export ▸ Clip**) use the same trail and Bold Lines
 settings.
-- **Text Size** — the whole UI's text scale (++cmd+shift+equal++ / ++cmd+minus++,
-  and **Reset to Default**)
+- **Text Size** — the whole UI's text scale (**View ▸ Text Size**:
+  ++cmd+shift+equal++ / ++cmd+minus++, and **Reset to Default**; or Preferences ▸ General)
 
 ## Layout
 
 - **Side Panel** — show or hide the panel column
-- **Sidebar on Left** — move it to the other side
-- **Allow Multiple Panels** — open several panels at once instead of one at a time
+- **Panels on the** left or right (Preferences ▸ General) — move it to the other side
+- **Allow several panels open at once** (Preferences ▸ General) — open several
+  panels at once instead of one at a time
 - **Panels ▸ Reset to Defaults…** — put the layout back
 
 The **Panels** menu opens any individual panel; see the

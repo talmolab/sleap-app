@@ -77,9 +77,13 @@ export type SettingControl =
     }
   | {
       /**
-       * Content the standard controls don't cover (a list to manage), shown
-       * full width under the description. Return an element, e.g.
-       * `createElement(MyList)`, so it can use hooks. Holds no single value.
+       * Content the standard controls don't cover, drawn full width under the
+       * row's description: a list to manage (learned video path fixes), or an
+       * editor too rich for one control (the keyboard shortcuts). Return an
+       * element, e.g. `createElement(MyList)`, so it can use hooks. With
+       * `get`/`set` it is a value setting (reset button, details, "Saved"
+       * mark; the editor changes it through `applySetting`, so it's
+       * undoable); without them it holds no single value.
        */
       kind: "custom";
       render: () => ReactNode;
@@ -147,5 +151,5 @@ export type ValueSetting<T = any> = SettingDef<T> & {
 };
 
 export function isValueSetting(def: SettingDef): def is ValueSetting {
-  return def.control.kind !== "action" && def.control.kind !== "custom" && typeof def.get === "function";
+  return def.control.kind !== "action" && typeof def.get === "function";
 }

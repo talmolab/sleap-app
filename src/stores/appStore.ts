@@ -86,6 +86,12 @@ import { buildTutorialSteps, type TutorialStep } from "@/lib/tutorial/steps";
 import { isTauri } from "@/platform/index";
 import { STEP_SIZES, isValidStepSize, type ShortcutOverrides } from "@/lib/shortcuts";
 import { sanitizeOverrides } from "@/lib/shortcutEditing";
+import {
+  SIDEBAR_WIDTH_DEFAULT,
+  sanitizePersistedUiState,
+  type NewNodeState,
+  type PlaybackFps,
+} from "@/lib/persistedUiState";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 
 // Required before immer can draft Set/Map fields (hiddenInstances /
@@ -211,6 +217,13 @@ export interface AppState {
   sidebarMultiPanel: boolean;
   panelOrder: string[];
   hiddenPanels: string[];
+  /** Width (px) of the open side panel, dragged with its edge handle. Persisted. */
+  sidebarPanelWidth: number;
+  /**
+   * Relative heights (flex-grow weights) of stacked panel sections, keyed by
+   * panel id; a missing id has weight 1. Persisted.
+   */
+  sidebarSectionWeights: Record<string, number>;
 
   // === View state ===
   showInstances: boolean;
@@ -285,7 +298,7 @@ export interface AppState {
    * Show contextual "gentle hint" toasts for common novice labeling pitfalls
    * (e.g. right-clicking to reveal missing nodes, double-clicking predictions
    * instead of drawing from scratch). Default on; toggled from
-   * Labels > Show Hints During Labeling for expert users who find them
+   * Preferences ▸ General ▸ Show hints during labeling for experts who find them
    * unnecessary. Persisted. See `lib/labelingHints.ts`.
    */
   showLabelingHints: boolean;
@@ -380,6 +393,10 @@ export interface AppState {
    * and so VideoPlayer can drive proactive decode-ahead only while playing.
    */
   isPlaying: boolean;
+  /** Playback speed multiplier (seekbar speed button). Persisted. */
+  playbackSpeed: number;
+  /** Play at the video's own frame rate, or a fixed 30 fps. Persisted. */
+  playbackFps: PlaybackFps;
   colormap: string;
   rotation: 0 | 90 | 180 | 270;
   seekbarHeaderGraph: StatisticGraphType;
@@ -478,6 +495,21 @@ export interface AppState {
 
   // === Editing state ===
   instanceInitMethod: InstancePlacementMethod;
+  /**
+   * State of a node added to the skeleton on instances that already exist
+   * (Skeleton panel ▸ New Node). `auto` follows the project's format. The
+   * dialog remembers the last choice. Persisted.
+   */
+  newNodeState: NewNodeState;
+  /**
+   * Frames panel columns the user showed (true) or hid (false); a column not
+   * listed keeps its default. Persisted.
+   */
+  framesPanelColumns: Record<string, boolean>;
+  /** Log viewer toggles (training/inference logs). Persisted. */
+  logViewerErrorsOnly: boolean;
+  logViewerWrap: boolean;
+  logViewerFollow: boolean;
   clipboardTrack: Track | null;
   clipboardInstance: Instance | null;
 
@@ -639,8 +671,6 @@ export interface AppState {
   newProjectDialogOpen: boolean;
   goToFrameDialogOpen: boolean;
   selectToFrameDialogOpen: boolean;
-  /** Go ▸ Frame Step Sizes… dialog. */
-  frameStepSizesDialogOpen: boolean;
   deletePredictionsDialogOpen: boolean;
   mergeProjectDialogOpen: boolean;
   /** Path to auto-load into the Merge dialog when it opens (seeded by an .slp drop). */
@@ -656,7 +686,6 @@ export interface AppState {
   exportPackageDialogOpen: boolean;
   /** Labels → Extract Clip options dialog: which variant is open, if any. */
   extractClipDialog: "clip" | "package" | null;
-  shortcutsDialogOpen: boolean;
   labelingTipsDialogOpen: boolean;
   helpDialogOpen: boolean;
   menuSearchDialogOpen: boolean;
@@ -836,7 +865,6 @@ export interface AppState {
   setOverlayModelsDialogOpen: (open: boolean) => void;
   setExportPackageDialogOpen: (open: boolean) => void;
   setExtractClipDialog: (variant: "clip" | "package" | null) => void;
-  setShortcutsDialogOpen: (open: boolean) => void;
   setLabelingTipsDialogOpen: (open: boolean) => void;
   setHelpDialogOpen: (open: boolean) => void;
   setDiagnosticsDialogOpen: (open: boolean) => void;
@@ -1016,8 +1044,20 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "sidebarCollapsedSections",
   "sidebarMultiPanel",
   "uiScale",
+  "sidebarPanelWidth",
+  "sidebarSectionWeights",
   "propagateTrackLabels",
   "trackColorOverrides",
+  // Settings that used to reset on every reload (see persistedUiState.ts).
+  "distinctlyColor",
+  "instanceInitMethod",
+  "playbackSpeed",
+  "playbackFps",
+  "newNodeState",
+  "framesPanelColumns",
+  "logViewerErrorsOnly",
+  "logViewerWrap",
+  "logViewerFollow",
 ];
 
 /**
@@ -1074,6 +1114,8 @@ export const useAppStore = create<AppState>()(
       sidebarMultiPanel: true,
       panelOrder: [...DEFAULT_PANEL_ORDER],
       hiddenPanels: [],
+      sidebarPanelWidth: SIDEBAR_WIDTH_DEFAULT,
+      sidebarSectionWeights: {},
 
       // View state
       showInstances: true,
@@ -1134,6 +1176,8 @@ export const useAppStore = create<AppState>()(
       frameLoading: false,
       isScrubbing: false,
       isPlaying: false,
+      playbackSpeed: 1,
+      playbackFps: "video" as PlaybackFps,
       colormap: "grayscale",
       rotation: 0 as 0 | 90 | 180 | 270,
       seekbarHeaderGraph: "instance-count" as StatisticGraphType,
@@ -1161,6 +1205,11 @@ export const useAppStore = create<AppState>()(
 
       // Editing state
       instanceInitMethod: "best" as InstancePlacementMethod,
+      newNodeState: "auto" as NewNodeState,
+      framesPanelColumns: {},
+      logViewerErrorsOnly: false,
+      logViewerWrap: true,
+      logViewerFollow: true,
       clipboardTrack: null,
       clipboardInstance: null,
 
@@ -1226,7 +1275,6 @@ export const useAppStore = create<AppState>()(
       newProjectDialogOpen: false,
       goToFrameDialogOpen: false,
       selectToFrameDialogOpen: false,
-      frameStepSizesDialogOpen: false,
       deletePredictionsDialogOpen: false,
       mergeProjectDialogOpen: false,
       mergeProjectSeedPath: null,
@@ -1239,7 +1287,6 @@ export const useAppStore = create<AppState>()(
       overlayModelsDialogOpen: false,
       exportPackageDialogOpen: false,
       extractClipDialog: null,
-      shortcutsDialogOpen: false,
       labelingTipsDialogOpen: false,
       helpDialogOpen: false,
       menuSearchDialogOpen: false,
@@ -1823,11 +1870,6 @@ export const useAppStore = create<AppState>()(
           state.extractClipDialog = variant;
         }),
 
-      setShortcutsDialogOpen: (open) =>
-        set((state) => {
-          state.shortcutsDialogOpen = open;
-        }),
-
       setLabelingTipsDialogOpen: (open) =>
         set((state) => {
           state.labelingTipsDialogOpen = open;
@@ -2202,13 +2244,15 @@ export const useAppStore = create<AppState>()(
           state.hiddenPanels = [...hidden];
         }),
 
-      // Restore the default panel order and visibility ("Reset to defaults", #135).
+      // Restore the default panel order, visibility and sizes ("Reset to defaults", #135).
       resetPanels: () =>
         set((state) => {
           state.panelOrder = [...DEFAULT_PANEL_ORDER];
           state.hiddenPanels = [];
           state.sidebarOpenPanels = [...DEFAULT_OPEN_PANELS];
           state.sidebarCollapsedSections = [];
+          state.sidebarPanelWidth = SIDEBAR_WIDTH_DEFAULT;
+          state.sidebarSectionWeights = {};
         }),
 
       // Rail click: reveal a collapsed column (opening the clicked panel too),
@@ -2405,6 +2449,9 @@ export const useAppStore = create<AppState>()(
           sidebarCollapsedSections: reconcileOpenPanels(
             p.sidebarCollapsedSections,
           ),
+          // Out-of-range or malformed values from an older build or a
+          // hand-edited file fall back to the defaults.
+          ...sanitizePersistedUiState(p, current),
         };
         delete (merged as { navigateLabeledOnly?: boolean }).navigateLabeledOnly;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;

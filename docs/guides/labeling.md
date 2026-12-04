@@ -181,5 +181,5 @@ surface — not just node drags.
 
 ## Hints
 
-**Labels ▸ Show Hints During Labeling** puts contextual tips on screen as you
+**Show hints during labeling** (Preferences ▸ General) puts contextual tips on screen as you
 work. **Help ▸ Labeling Tips…** opens the full list any time.

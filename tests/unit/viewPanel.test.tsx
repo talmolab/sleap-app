@@ -1,11 +1,13 @@
 /**
- * ViewPanel tests: verifies all visual settings (including those moved out of
- * the streamlined View menu) are exposed and wired to appStore.
+ * ViewPanel tests: the quick view controls (overlay toggles, color by) are
+ * wired to appStore, and the lasting display preferences that moved to the
+ * Preferences window are reached from links that open it at the right
+ * setting instead of being edited here too.
  */
 import { describe, it, expect, beforeEach, beforeAll, afterEach } from "../bun-test";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { Skeleton } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
+import { usePreferencesStore } from "@/stores/preferencesStore";
 import { ViewPanel } from "@/components/panels/ViewPanel";
 
 beforeAll(() => {
@@ -25,6 +27,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState());
+  usePreferencesStore.setState({ open: false, focusId: null, query: "" });
 });
 
 afterEach(() => {
@@ -32,15 +35,13 @@ afterEach(() => {
 });
 
 describe("ViewPanel controls", () => {
-  it("toggles overlay, style, and trail checkboxes moved from the View menu", () => {
+  it("toggles the overlay checkboxes", () => {
     render(<ViewPanel />);
 
     const cases = [
       ["Show track scores", "showTrackScore"],
       ["Show mean node score", "showMeanNodeScore"],
-      ["Bold lines", "boldLines"],
-      ["Crosshair when zoomed", "showCrosshair"],
-      ["Fade older trail segments", "trailFade"],
+      ["Show centroids", "showCentroids"],
     ] as const;
 
     for (const [label, key] of cases) {
@@ -53,54 +54,45 @@ describe("ViewPanel controls", () => {
     }
   });
 
-  it("exposes trail length up to 500, trail opacity, and trail width sliders", () => {
-    useAppStore.setState({ trailLength: 250, trailAlpha: 0.5, trailWidth: 6 });
+  it("changes what gets a distinct color", () => {
     render(<ViewPanel />);
-
-    expect(screen.getByText("250")).toBeInTheDocument();
-    expect(screen.getByText("50%")).toBeInTheDocument();
-    expect(screen.getByText("6 px")).toBeInTheDocument();
-
-    const sliders = screen.getAllByRole("slider");
-    const trailLengthSlider = sliders.find((s) => s.getAttribute("aria-valuemax") === "500");
-    expect(trailLengthSlider).toBeDefined();
-    expect(trailLengthSlider?.getAttribute("aria-valuenow")).toBe("250");
-
-    const trailAlphaSlider = sliders.find((s) => s.getAttribute("aria-valuemax") === "1");
-    expect(trailAlphaSlider).toBeDefined();
-    expect(trailAlphaSlider?.getAttribute("aria-valuenow")).toBe("0.5");
-
-    const trailWidthSlider = sliders.find(
-      (s) => s.getAttribute("aria-valuemin") === "1" && s.getAttribute("aria-valuemax") === "10" && s.getAttribute("aria-valuenow") === "6",
-    );
-    expect(trailWidthSlider).toBeDefined();
-  });
-
-  it("shows Off when trail length is 0", () => {
-    useAppStore.setState({ trailLength: 0 });
-    render(<ViewPanel />);
-    expect(screen.getByText("Off")).toBeInTheDocument();
-  });
-
-  it("offers Centroid plus skeleton nodes in Trail node select, falling back to Centroid for unknown nodes", () => {
-    useAppStore.setState({
-      skeleton: new Skeleton({ nodes: ["head", "thorax", "tail"] }),
-      trailNode: "abdomen",
-    });
-    render(<ViewPanel />);
-
-    const trigger = screen.getByRole("combobox", { name: "Trail node" });
-    // Unknown node from another project falls back to Centroid.
-    expect(trigger).toHaveTextContent("Centroid");
-
+    const trigger = screen.getByRole("combobox", { name: "Color by" });
     fireEvent.click(trigger);
-    expect(screen.getByRole("option", { name: "Centroid" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "head" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "thorax" })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: "tail" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Track" }));
+    expect(useAppStore.getState().distinctlyColor).toBe("track");
+  });
 
-    fireEvent.click(screen.getByRole("option", { name: "thorax" }));
-    expect(useAppStore.getState().trailNode).toBe("thorax");
-    expect(trigger).toHaveTextContent("thorax");
+  // Each setting has one place to change it: style, color, trails and the
+  // magnifier are in Preferences, not repeated here.
+  it("no longer edits style, palette, trail or neighboring-frame settings", () => {
+    render(<ViewPanel />);
+    for (const label of ["Bold lines", "Crosshair when zoomed", "Fade older trail segments", "Play frames in magnifier"]) {
+      expect(screen.queryByLabelText(label)).toBeNull();
+    }
+    expect(screen.queryByRole("combobox", { name: "Trail node" })).toBeNull();
+    expect(screen.queryAllByRole("slider")).toHaveLength(0);
+  });
+
+  it("opens Preferences at the display page and at each moved setting", () => {
+    render(<ViewPanel />);
+    const cases: [RegExp, string | null, string][] = [
+      [/^Display preferences/, null, "display"],
+      [/^Style:/, "display.edgeStyle", "display"],
+      [/^Color:/, "display.palette", "display"],
+      [/^Trails/, "magnifier.trailLength", "magnifier"],
+      [/^Magnifier/, "magnifier.show", "magnifier"],
+      [/^Visualize neighboring frames/, "magnifier.temporalLoupe", "magnifier"],
+    ];
+    for (const [name, id, page] of cases) {
+      usePreferencesStore.setState({ open: false, focusId: null });
+      fireEvent.click(screen.getByRole("button", { name }));
+      const s = usePreferencesStore.getState();
+      expect({ name: String(name), open: s.open, page: s.page as string, focusId: s.focusId }).toEqual({
+        name: String(name),
+        open: true,
+        page,
+        focusId: id,
+      });
+    }
   });
 });
