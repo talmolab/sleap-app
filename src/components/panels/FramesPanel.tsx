@@ -73,6 +73,24 @@ export const COLUMNS = [
 
 type ColumnKey = (typeof COLUMNS)[number]["key"];
 
+/**
+ * The columns to show: the user's saved choice for a column, else its
+ * default. Meta also shows by default once any frame has metadata.
+ */
+export function visibleColumnKeys(
+  choices: Record<string, boolean>,
+  hasFrameMeta: boolean,
+): Set<ColumnKey> {
+  const shown = new Set<ColumnKey>();
+  for (const c of COLUMNS) {
+    const byDefault = c.defaultVisible || (c.key === "meta" && hasFrameMeta);
+    if (choices[c.key] ?? byDefault) shown.add(c.key);
+  }
+  // A saved choice that hid every column would leave an empty table.
+  if (shown.size === 0) shown.add("frame");
+  return shown;
+}
+
 type FilterOp = "==" | "!=" | ">" | "<" | ">=" | "<=" | "contains" | "is";
 
 interface ColumnFilter {
@@ -478,10 +496,10 @@ export function FramesPanel() {
   const [searchText, setSearchText] = useState("");
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
   const [addFilterCol, setAddFilterCol] = useState<ColumnKey | null>(null);
-  const [visibleCols, setVisibleCols] = useState<Set<ColumnKey>>(
-    () => new Set(COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key))
-  );
-  const metaManuallyToggledRef = useRef(false);
+  // Columns the user showed or hid are saved (`framesPanelColumns`); the rest
+  // keep their default. Meta appears by itself once any frame has metadata,
+  // unless the user chose to show or hide it.
+  const columnChoices = useAppStore((s) => s.framesPanelColumns);
   const editSeq = useAppStore((s) => s.editSeq);
 
   // --- Fixed-height row virtualization (#160) -----------------------------
@@ -493,11 +511,6 @@ export function FramesPanel() {
   const [viewportHeight, setViewportHeight] = useState(400);
   const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
   const scrollRootRef = useRef<HTMLDivElement>(null);
-
-  const visibleColumns = useMemo(
-    () => COLUMNS.filter((c) => visibleCols.has(c.key)),
-    [visibleCols]
-  );
 
   const toggleSort = (key: ColumnKey) => {
     if (sortKey === key) {
@@ -579,11 +592,14 @@ export function FramesPanel() {
     () => rows.some((r) => r.metaCount > 0),
     [rows],
   );
-  useEffect(() => {
-    if (hasAnyFrameMeta && !metaManuallyToggledRef.current) {
-      setVisibleCols((prev) => (prev.has("meta") ? prev : new Set([...prev, "meta"])));
-    }
-  }, [hasAnyFrameMeta]);
+  const visibleCols = useMemo(
+    () => visibleColumnKeys(columnChoices, hasAnyFrameMeta),
+    [columnChoices, hasAnyFrameMeta],
+  );
+  const visibleColumns = useMemo(
+    () => COLUMNS.filter((c) => visibleCols.has(c.key)),
+    [visibleCols]
+  );
 
   const searchFiltered = useMemo(() => {
     if (!searchText) return rows;
@@ -788,15 +804,12 @@ export function FramesPanel() {
                     type="checkbox"
                     checked={visibleCols.has(col.key)}
                     onChange={() => {
-                      if (col.key === "meta") metaManuallyToggledRef.current = true;
-                      setVisibleCols((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(col.key)) {
-                          if (next.size > 1) next.delete(col.key);
-                        } else {
-                          next.add(col.key);
-                        }
-                        return next;
+                      const shown = visibleCols.has(col.key);
+                      // Keep at least one column.
+                      if (shown && visibleCols.size <= 1) return;
+                      useAppStore.getState().set("framesPanelColumns", {
+                        ...columnChoices,
+                        [col.key]: !shown,
                       });
                     }}
                     className="accent-orange-500"

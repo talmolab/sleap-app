@@ -69,6 +69,12 @@ import { buildTutorialSteps, type TutorialStep } from "@/lib/tutorial/steps";
 import { isTauri } from "@/platform/index";
 import { STEP_SIZES, isValidStepSize, type ShortcutOverrides } from "@/lib/shortcuts";
 import { sanitizeOverrides } from "@/lib/shortcutEditing";
+import {
+  SIDEBAR_WIDTH_DEFAULT,
+  sanitizePersistedUiState,
+  type NewNodeState,
+  type PlaybackFps,
+} from "@/lib/persistedUiState";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 
 // Required before immer can draft Set/Map fields (hiddenInstances /
@@ -194,6 +200,13 @@ export interface AppState {
   sidebarMultiPanel: boolean;
   panelOrder: string[];
   hiddenPanels: string[];
+  /** Width (px) of the open side panel, dragged with its edge handle. Persisted. */
+  sidebarPanelWidth: number;
+  /**
+   * Relative heights (flex-grow weights) of stacked panel sections, keyed by
+   * panel id; a missing id has weight 1. Persisted.
+   */
+  sidebarSectionWeights: Record<string, number>;
 
   // === View state ===
   showInstances: boolean;
@@ -363,6 +376,10 @@ export interface AppState {
    * and so VideoPlayer can drive proactive decode-ahead only while playing.
    */
   isPlaying: boolean;
+  /** Playback speed multiplier (seekbar speed button). Persisted. */
+  playbackSpeed: number;
+  /** Play at the video's own frame rate, or a fixed 30 fps. Persisted. */
+  playbackFps: PlaybackFps;
   colormap: string;
   rotation: 0 | 90 | 180 | 270;
   seekbarHeaderGraph: StatisticGraphType;
@@ -461,6 +478,21 @@ export interface AppState {
 
   // === Editing state ===
   instanceInitMethod: InstancePlacementMethod;
+  /**
+   * State of a node added to the skeleton on instances that already exist
+   * (Skeleton panel ▸ New Node). `auto` follows the project's format. The
+   * dialog remembers the last choice. Persisted.
+   */
+  newNodeState: NewNodeState;
+  /**
+   * Frames panel columns the user showed (true) or hid (false); a column not
+   * listed keeps its default. Persisted.
+   */
+  framesPanelColumns: Record<string, boolean>;
+  /** Log viewer toggles (training/inference logs). Persisted. */
+  logViewerErrorsOnly: boolean;
+  logViewerWrap: boolean;
+  logViewerFollow: boolean;
   clipboardTrack: Track | null;
   clipboardInstance: Instance | null;
 
@@ -962,8 +994,20 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "sidebarCollapsedSections",
   "sidebarMultiPanel",
   "uiScale",
+  "sidebarPanelWidth",
+  "sidebarSectionWeights",
   "propagateTrackLabels",
   "trackColorOverrides",
+  // Settings that used to reset on every reload (see persistedUiState.ts).
+  "distinctlyColor",
+  "instanceInitMethod",
+  "playbackSpeed",
+  "playbackFps",
+  "newNodeState",
+  "framesPanelColumns",
+  "logViewerErrorsOnly",
+  "logViewerWrap",
+  "logViewerFollow",
 ];
 
 /**
@@ -1020,6 +1064,8 @@ export const useAppStore = create<AppState>()(
       sidebarMultiPanel: true,
       panelOrder: [...DEFAULT_PANEL_ORDER],
       hiddenPanels: [],
+      sidebarPanelWidth: SIDEBAR_WIDTH_DEFAULT,
+      sidebarSectionWeights: {},
 
       // View state
       showInstances: true,
@@ -1080,6 +1126,8 @@ export const useAppStore = create<AppState>()(
       frameLoading: false,
       isScrubbing: false,
       isPlaying: false,
+      playbackSpeed: 1,
+      playbackFps: "video" as PlaybackFps,
       colormap: "grayscale",
       rotation: 0 as 0 | 90 | 180 | 270,
       seekbarHeaderGraph: "instance-count" as StatisticGraphType,
@@ -1107,6 +1155,11 @@ export const useAppStore = create<AppState>()(
 
       // Editing state
       instanceInitMethod: "best" as InstancePlacementMethod,
+      newNodeState: "auto" as NewNodeState,
+      framesPanelColumns: {},
+      logViewerErrorsOnly: false,
+      logViewerWrap: true,
+      logViewerFollow: true,
       clipboardTrack: null,
       clipboardInstance: null,
 
@@ -2118,13 +2171,15 @@ export const useAppStore = create<AppState>()(
           state.hiddenPanels = [...hidden];
         }),
 
-      // Restore the default panel order and visibility ("Reset to defaults", #135).
+      // Restore the default panel order, visibility and sizes ("Reset to defaults", #135).
       resetPanels: () =>
         set((state) => {
           state.panelOrder = [...DEFAULT_PANEL_ORDER];
           state.hiddenPanels = [];
           state.sidebarOpenPanels = [...DEFAULT_OPEN_PANELS];
           state.sidebarCollapsedSections = [];
+          state.sidebarPanelWidth = SIDEBAR_WIDTH_DEFAULT;
+          state.sidebarSectionWeights = {};
         }),
 
       // Rail click: reveal a collapsed column (opening the clicked panel too),
@@ -2306,6 +2361,9 @@ export const useAppStore = create<AppState>()(
           sidebarCollapsedSections: reconcileOpenPanels(
             p.sidebarCollapsedSections,
           ),
+          // Out-of-range or malformed values from an older build or a
+          // hand-edited file fall back to the defaults.
+          ...sanitizePersistedUiState(p, current),
         };
         delete (merged as { navigateLabeledOnly?: boolean }).navigateLabeledOnly;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;
