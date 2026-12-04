@@ -1,6 +1,6 @@
 /**
  * A failed or in-flight update check must never masquerade as a healthy
- * one, and must never lock the Channel control.
+ * one, and must never lock the Channel control (now a link to Preferences).
  *
  * Regression guard for two defects that compounded into a silent dead UI:
  *
@@ -53,7 +53,8 @@ async function renderPanel() {
 }
 
 function channelTrigger() {
-  return screen.getByRole("combobox");
+  // The channel is changed in Preferences; the panel links there.
+  return screen.getByRole("button", { name: "Change in Preferences" });
 }
 
 describe("EnvironmentPanel update-check failure states", () => {
