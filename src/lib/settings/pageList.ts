@@ -90,8 +90,8 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     id: "advanced",
     title: "Advanced",
     intro: "Where your preferences are kept, and resetting them.",
-    guide: "guides/saving#where-preferences-live",
-    guideTitle: "Saving & Recovery",
+    guide: "guides/preferences#where-preferences-are-kept",
+    guideTitle: "Preferences",
   },
 ];
 

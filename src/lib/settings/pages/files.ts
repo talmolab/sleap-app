@@ -248,6 +248,7 @@ export const FILES_SETTINGS: SettingDef[] = [
     section: "History",
     label: "Recent projects",
     description: "Projects listed under File ▸ Open Recent.",
+    docs: "guides/import-export#recent-projects-desktop",
     alsoIn: "File ▸ Open Recent ▸ Clear Recent Projects",
     aliases: ["history", "open recent"],
     platform: "desktop",

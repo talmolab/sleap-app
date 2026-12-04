@@ -91,10 +91,38 @@ The app will not let you quietly lose labels:
 
 ## Where preferences live
 
-**Preferences ▸ Advanced ▸ Preferences folder** (desktop) opens the folder
-holding settings, transcode cache, and drafts. **File ▸ Clear Video Transcode Cache…**
-clears cached transcodes from there.
+Your preferences — everything in the [Preferences window](preferences.md) — are
+kept by the app, not in a file in your project or a settings file you edit:
 
-**Preferences ▸ Advanced ▸ Reset all preferences** puts display, navigation,
-panel-layout, keyboard-shortcut and text-size settings back to how a fresh
-install starts. It lists what will change and asks first, and keeps your update channel, video path fixes and track colors.
+- **Desktop:** in the desktop app's own storage on this computer, with a backup
+  copy in `preferences.json` in the `.sleap-app` folder in your home folder. If
+  the app's storage ever starts out empty (for example after it had to switch to
+  a different local port), SLEAP restores your preferences from that copy.
+- **Browser:** in the browser's storage for the site. Clearing site data for
+  `app.sleap.ai` resets them.
+
+See [Preferences ▸ Where preferences are kept](preferences.md#where-preferences-are-kept).
+
+**Preferences ▸ Advanced ▸ Preferences folder** (desktop) opens the `.sleap-app`
+folder in your home folder. Besides that backup copy, it holds what SLEAP keeps
+outside the app's storage: your
+[SLEAP Share](import-export.md#sleap-share-account) sign-in, the key that
+identifies this computer to [paired workers](remote-compute.md), the list of
+projects you've opened that lets SLEAP reopen them, and the helper [AI apps](../installation.md#ai-apps)
+use to reach SLEAP.
+
+Crash-recovery drafts and converted videos are not in that folder. They live in
+the operating system's folders for app data and caches:
+
+| What | Where |
+|---|---|
+| [Drafts](#crash-recovery) | `sleap-drafts` in the app's data folder |
+| [Converted videos](videos.md#transcoding-desktop-only) and [scrub copies](videos.md#playback) | `transcodes` and `proxies` in the app's cache folder |
+
+**File ▸ Clear Video Transcode Cache…** clears the converted videos.
+
+**Preferences ▸ Advanced ▸ Reset all preferences** lists the preferences that differ from
+their defaults, then resets them, along with the panel layout and keyboard
+shortcuts. It asks first, and keeps your update channel, usage-data choice,
+recent projects, video path fixes and track colors. See
+[Preferences ▸ Resetting](preferences.md#resetting).

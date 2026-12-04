@@ -154,6 +154,7 @@ nav:
           - Import & Export: guides/import-export.md
           - Merging Projects: guides/merging.md
           - Saving & Recovery: guides/saving.md
+          - Preferences: guides/preferences.md
       - Analyze:
           - Instance Size Distribution: guides/instance-size.md
           - Label Quality Check: guides/label-qc.md
@@ -161,6 +162,7 @@ nav:
       - Keyboard Shortcuts: reference/shortcuts.md
       - Menus: reference/menus.md
       - Panels: reference/panels.md
+      - Preferences: reference/preferences.md
       - File Formats: reference/formats.md
       - Sample Datasets: reference/datasets.md
       - Browser vs Desktop: reference/browser-vs-desktop.md
