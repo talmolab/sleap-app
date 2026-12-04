@@ -2,6 +2,7 @@ mod analytics;
 mod app_menu;
 mod bundled_tools;
 mod connect_identity;
+mod credentials;
 mod environment;
 mod fs_grants;
 mod iroh_client;
@@ -793,6 +794,10 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             environment::check_sleap_nn_versions,
             environment::gpu_stats,
             environment::check_wandb_auth,
+            credentials::credential_status,
+            credentials::credential_verify,
+            credentials::credential_sign_in,
+            credentials::credential_sign_out,
             environment::list_uv_tools,
             environment::list_python_interpreters,
             environment::list_downloadable_pythons,

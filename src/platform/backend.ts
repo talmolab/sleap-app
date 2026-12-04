@@ -304,6 +304,43 @@ export async function checkWandbAuth(): Promise<WandbAuth> {
   return invokeCmd<WandbAuth>("check_wandb_auth", {});
 }
 
+/** An account a training or inference tool signs in to (credentials.rs). */
+export type CredentialService = "wandb" | "huggingface";
+
+/** Sign-in state of one account on this computer, read from the tool's own credential store. */
+export interface CredentialStatus {
+  service: CredentialService;
+  signedIn: boolean;
+  /** `env` (an environment variable the app can't change) or `file`. */
+  source: "env" | "file" | null;
+  /** The variable name or file path it came from. */
+  location: string | null;
+  /** Where a sign-in made here is written. */
+  storePath: string | null;
+  /** Account name, when known (after signing in or checking with the service). */
+  username: string | null;
+}
+
+/** Whether this computer is signed in, without contacting the service. Desktop only. */
+export async function credentialStatus(service: CredentialService): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_status", { service });
+}
+
+/** Ask the service whose account the stored credential is; rejects if it refuses it. */
+export async function credentialVerify(service: CredentialService): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_verify", { service });
+}
+
+/** Check `key` with the service, then save it in the tool's own credential store. */
+export async function credentialSignIn(service: CredentialService, key: string): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_sign_in", { service, key });
+}
+
+/** Remove the saved credential from the tool's store (not one set by an environment variable). */
+export async function credentialSignOut(service: CredentialService): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_sign_out", { service });
+}
+
 /** Install a uv tool (e.g., sleap-nn). */
 export async function installUvTool(
   pkg: string,
