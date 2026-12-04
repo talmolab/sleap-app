@@ -100,6 +100,14 @@ interface TrackRefsData {
   staticRois: (Track | null)[];
 }
 
+/** One frame of an `editedFrames` snapshot. */
+interface EditedFrame {
+  videoRef: Video;
+  frameIdx: number;
+  /** The frame's contents, or null if it didn't exist. */
+  data: SingleFrameData | null;
+}
+
 /** Snapshot of frame state for undo/redo. */
 interface UndoSnapshot {
   commandName: string;
@@ -130,6 +138,15 @@ interface UndoSnapshot {
    * they had right after the command. Mutually exclusive with the above.
    */
   trackRefs?: TrackRefsData | null;
+  /**
+   * The frames one bulk edit touched, each as it was before (null: the frame
+   * didn't exist). For edits that may create or delete frames anywhere in the
+   * project (AI edits): restoring patches, re-creates or removes just these,
+   * instead of an `allFrames` copy of the whole project (#590 review: one AI
+   * call per instance on a big project would keep 100 full copies).
+   * Mutually exclusive with the above.
+   */
+  editedFrames?: EditedFrame[] | null;
   /** Tracks array snapshot (by reference, order matters). */
   tracks: Track[];
   /** Track names captured by value, so a rename (SetTrackName) is undoable. */
@@ -469,6 +486,54 @@ export class CommandContext {
   }
 
   /**
+   * Snapshot just the frames at `keys` (each as it is now, or null if it
+   * doesn't exist), for a bulk edit that only touches those frames but may
+   * create or delete some. See {@link UndoSnapshot.editedFrames}.
+   */
+  takeEditedFramesSnapshot(commandName: string, keys: { video: Video; frameIdx: number }[]): UndoSnapshot {
+    const { labels, video, frameIdx, instance } = this.state;
+    const seen = new Set<string>();
+    const unique: { video: Video; frameIdx: number }[] = [];
+    const videoIds = new Map<Video, number>();
+    for (const k of keys) {
+      if (!videoIds.has(k.video)) videoIds.set(k.video, videoIds.size);
+      const id = `${videoIds.get(k.video)}:${k.frameIdx}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      unique.push(k);
+    }
+    const live = unique.map((k) => (labels ? (labels.find({ video: k.video, frameIdx: k.frameIdx })[0] ?? null) : null));
+    const captured = captureFrames(live.filter((lf): lf is LabeledFrame => lf !== null));
+    let next = 0;
+    const editedFrames: EditedFrame[] = unique.map((k, i) => ({
+      videoRef: k.video,
+      frameIdx: k.frameIdx,
+      data: live[i] ? captured[next++] : null,
+    }));
+    let selectedIdx = -1;
+    if (labels && video && instance) {
+      const current = labels.find({ video, frameIdx })[0];
+      if (current) selectedIdx = current.instances.indexOf(instance);
+    }
+    return {
+      commandName,
+      frame: null,
+      allFrames: null,
+      scopedFrames: null,
+      trackRefs: null,
+      editedFrames,
+      tracks: labels ? [...labels.tracks] : [],
+      trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      videos: labels ? [...labels.videos] : [],
+      skeletons: labels ? [...labels.skeletons] : [],
+      suggestions: labels ? [...labels.suggestions] : [],
+      selectedIdx,
+      activeVideo: video,
+      activeFrameIdx: frameIdx,
+    };
+  }
+
+  /**
    * Take a track-assignments-only snapshot of `frames` (plus the project's
    * static ROIs), for a command that changes nothing but `.track` fields and
    * the track list — never creating, deleting or reordering anything. Stores
@@ -552,7 +617,7 @@ export class CommandContext {
     // snapshot below captures that frame rather than the one being viewed
     // (#487). Plain store navigation — no undo step, redo untouched. Multi-frame
     // snapshots (e.g. Delete Predictions) leave the view where it is.
-    if (!snapshot.allFrames && !snapshot.scopedFrames && !snapshot.trackRefs) {
+    if (!snapshot.allFrames && !snapshot.scopedFrames && !snapshot.trackRefs && !snapshot.editedFrames) {
       this.goToSnapshotFrame(snapshot);
     }
 
@@ -562,7 +627,12 @@ export class CommandContext {
     // never pays for a full-project clone/scan.
     let before: UndoSnapshot;
     const trackFrames = snapshot.trackRefs ? this.framesFor(snapshot.trackRefs.frames) : [];
-    if (snapshot.trackRefs) {
+    if (snapshot.editedFrames) {
+      before = this.takeEditedFramesSnapshot(
+        snapshot.commandName,
+        snapshot.editedFrames.map((f) => ({ video: f.videoRef, frameIdx: f.frameIdx })),
+      );
+    } else if (snapshot.trackRefs) {
       before = this.takeTrackSnapshot(
         snapshot.commandName,
         trackFrames.filter((lf): lf is LabeledFrame => lf !== null),
@@ -633,6 +703,41 @@ export class CommandContext {
         } else {
           this.state.setInstance(null);
         }
+      }
+    } else if (snapshot.editedFrames) {
+      // Edited-frames restore: put each listed frame back as it was —
+      // patched in place, re-created, or removed if it didn't exist. Every
+      // other frame is left alone.
+      const targets: [LabeledFrame, SingleFrameData][] = [];
+      const drop = new Set<LabeledFrame>();
+      for (const f of snapshot.editedFrames) {
+        const lf = labels.find({ video: f.videoRef, frameIdx: f.frameIdx })[0] ?? null;
+        if (!f.data) {
+          if (lf) drop.add(lf);
+        } else if (lf) {
+          targets.push([lf, f.data]);
+        } else {
+          const made = new LabeledFrame({ video: f.videoRef, frameIdx: f.frameIdx });
+          labels.labeledFrames.push(made);
+          targets.push([made, f.data]);
+        }
+      }
+      if (drop.size > 0) {
+        const kept = labels.labeledFrames.filter((lf) => !drop.has(lf));
+        labels.labeledFrames.length = 0;
+        labels.labeledFrames.push(...kept);
+      }
+      applyFrames(targets);
+      labels.reindex();
+
+      if (snapshot.activeVideo) {
+        const currentLf = labels.find({ video: snapshot.activeVideo, frameIdx: snapshot.activeFrameIdx })[0] ?? null;
+        this.state.setLabeledFrame(currentLf);
+        this.state.setInstance(
+          currentLf && snapshot.selectedIdx >= 0 && snapshot.selectedIdx < currentLf.instances.length
+            ? currentLf.instances[snapshot.selectedIdx]
+            : null,
+        );
       }
     } else if (snapshot.scopedFrames) {
       // Scoped multi-frame restore: patch only the (video, frameIdx) frames

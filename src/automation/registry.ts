@@ -9,6 +9,7 @@
  * those into `isError` results the model can read.
  */
 import { AutomationError } from "./errors";
+import { levelOffMessage, type Level } from "./levels";
 
 /** The subset of JSON Schema the tools use (validated by {@link validateArgs}). */
 export interface JsonSchema {
@@ -54,6 +55,8 @@ export interface ToolAnnotations {
 export interface ToolContext {
   /** The AI app's name as the user sees it ("Cursor", "the AI app Desktop"); unset for in-page automation. */
   client?: string;
+  /** The levels the user turned on; unset = every tool may run (in-page automation, tests). */
+  levels?: ReadonlySet<Level>;
 }
 
 export interface Tool {
@@ -61,6 +64,8 @@ export interface Tool {
   description: string;
   inputSchema: ObjectSchema;
   annotations: ToolAnnotations;
+  /** Which permission level the tool belongs to (see levels.ts). */
+  level: Level;
   handler(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 }
 
@@ -156,13 +161,17 @@ export class ToolRegistry {
     return this.tools.has(name);
   }
 
-  list(): ToolInfo[] {
-    return [...this.tools.values()].map(({ name, description, inputSchema, annotations }) => ({
-      name,
-      description,
-      inputSchema,
-      annotations,
-    }));
+  /** The tools, or only those of `levels`. */
+  list(levels?: ReadonlySet<Level>): ToolInfo[] {
+    return [...this.tools.values()]
+      .filter((t) => !levels || levels.has(t.level))
+      .map(({ name, description, inputSchema, annotations, level }) => ({
+        name,
+        description,
+        inputSchema,
+        annotations,
+        level,
+      }));
   }
 
   /** Validate and run a tool. Throws AutomationError on unknown tool, bad input, or a handler error. */
@@ -171,9 +180,10 @@ export class ToolRegistry {
     if (!tool) {
       throw new AutomationError(
         "UNKNOWN_TOOL",
-        `No tool "${name}". Available: ${[...this.tools.keys()].join(", ")}.`,
+        `No tool "${name}". Available: ${this.list(ctx.levels).map((t) => t.name).join(", ")}.`,
       );
     }
+    if (ctx.levels && !ctx.levels.has(tool.level)) throw new AutomationError("LEVEL_OFF", levelOffMessage(name, tool.level));
     const a = args ?? {};
     const problem = validateArgs(tool.inputSchema, a);
     if (problem) throw new AutomationError("BAD_INPUT", `${name}: ${problem}.`);

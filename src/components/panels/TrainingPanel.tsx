@@ -88,6 +88,7 @@ import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility
 import { SingleSkeletonGate } from "./SingleSkeletonGate";
 import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
 import { headTypeMatches } from "@/lib/bboxModels";
+import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
@@ -1389,6 +1390,50 @@ function TrainingPanelContent() {
       useExportedForInference,
     });
   };
+
+  // What AI apps' start_training runs: this button, with its checks.
+  const startProblem: string | null =
+    status !== "idle"
+      ? "Training is already running."
+      : dryRunning
+        ? "A dry run is going."
+        : pipelineProblem
+          ? pipelineProblem
+          : !hasAllConfigs
+            ? "The Training panel is missing a model config."
+            : !hasData || !hasLabeledFrames
+              ? "There are no labeled frames to train on."
+              : !hasValidLossWeights
+                ? "A loss weight in the Training panel is invalid."
+                : !hasValidCheckpointSelection
+                  ? "A checkpoint picked in the Training panel is invalid."
+                  : reuseProblem
+                    ? String(reuseProblem)
+                    : isModelTypeIncompatible
+                      ? "The selected model type doesn't fit this project's skeleton."
+                      : !remoteEnabled && workerGpuBusy
+                        ? "This computer's GPU is busy with Share This Computer jobs."
+                        : !canStart
+                          ? "Start Training is disabled in the Training panel."
+                          : null;
+  useEffect(() => {
+    setTrainingPanelStart({
+      problem: startProblem,
+      remote: remoteEnabled,
+      start: (o) =>
+        startTraining({
+          inferenceTarget,
+          sampleCount,
+          skipUserLabeled,
+          existingPredictions,
+          postInference,
+          exportFormat,
+          useExportedForInference,
+          maxEpochs: o?.maxEpochs,
+        }),
+    });
+  });
+  useEffect(() => () => setTrainingPanelStart(null), []);
 
   if (!isTauri && connectionStatus !== "connected") {
     return (

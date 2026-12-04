@@ -183,15 +183,20 @@ Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.
 
-With it on, an AI app you allow can:
+With it on, what an AI app you allow can do comes in levels. Turn them on and
+off under **What AI apps may do** in Preferences, or in the panel's **AI apps**
+section:
 
-- look at the open project: videos, labels, predictions and
-  [Label QC](guides/label-qc.md) flags;
-- suggest changes: fixes for Label QC flags, and corrected poses for
-  predictions the model was unsure of.
+| Level | What AI apps can do | On at first |
+|---|---|---|
+| **Look** | See the open project: videos, labels, predictions and [Label QC](guides/label-qc.md) flags. Always on | Yes |
+| **Suggest** | Propose changes, such as fixes for Label QC flags or corrected poses. Nothing changes until you accept them | Yes |
+| **Navigate** | Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project | No |
+| **Edit** | Change labels directly. Each change is one Undo step named after the AI app | No |
+| **Run jobs** | Train, predict and save on this computer. SLEAP asks you before each one | No |
 
-Nothing changes until you accept a suggestion in SLEAP. AI apps can't save,
-delete files or change settings.
+Preferences asks before turning on **Edit** or **Run jobs**. AI apps can't delete
+files or change settings.
 
 To set an app up, turn the switch on, click **Connect an AI app…** and pick the
 app. Each has a one-click setup (an extension, a link, a command to paste, or an

@@ -7,12 +7,16 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { enabledLevels, LEVELS } from "@/automation/levels";
 import { toast } from "@/lib/notify";
 
 export function AiApprovalDialog() {
   const next = useAiConnectorStore((s) => s.pending[0] ?? null);
   const enabled = useAiConnectorStore((s) => s.enabled);
   const decide = useAiConnectorStore((s) => s.decide);
+  const saved = useAiConnectorStore((s) => s.levels);
+  const onSet = enabledLevels(saved);
+  const on = LEVELS.filter((l) => l.ready && onSet.has(l.id));
   const allow = (name: string, label: string) => {
     decide(name, true);
     toast.success(`${label} can now use SLEAP. Switch back to ${label}: it carries on with what you asked.`);
@@ -34,13 +38,17 @@ export function AiApprovalDialog() {
         {next && (
           <div className="space-y-3 text-sm">
             <p className="text-muted-foreground">If you allow it, {next.label} can:</p>
-            <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
-              <li>look at the project you have open (videos, labels, predictions, Label QC);</li>
-              <li>suggest changes, which you accept or reject in SLEAP.</li>
+            <ul className="list-disc space-y-1 pl-5 text-muted-foreground" data-testid="ai-approval-levels">
+              {on.map((l) => (
+                <li key={l.id}>
+                  <span className="text-foreground">{l.label}:</span> {l.description}
+                </li>
+              ))}
             </ul>
             <p className="text-xs text-muted-foreground">
-              It can&apos;t save, delete files or change settings. SLEAP remembers your answer; you can change it in
-              Environment ▸ AI apps.
+              These are the levels turned on now, and they apply to every AI app you allow. It can&apos;t delete
+              files or change settings, and SLEAP asks you before it saves or runs a job. SLEAP remembers your answer;
+              you can change it, and the levels, in Environment ▸ AI apps.
               {next.name !== next.label && <span className="block">App id: {next.name}</span>}
             </p>
             <div className="flex justify-end gap-2">
