@@ -68,6 +68,7 @@ import { CompareModelsDialog } from "../dialogs/CompareModelsDialog";
 import { ExportPackageDialog } from "../dialogs/ExportPackageDialog";
 import { ExtractClipDialog } from "../dialogs/ExtractClipDialog";
 import { ShortcutsDialog } from "../dialogs/ShortcutsDialog";
+import { PreferencesWindow } from "../preferences/PreferencesWindow";
 import { LabelingTipsDialog } from "../dialogs/LabelingTipsDialog";
 import { HelpDialog } from "../dialogs/HelpDialog";
 import { DiagnosticsDialog } from "../dialogs/DiagnosticsDialog";
@@ -405,6 +406,7 @@ export function AppShell() {
         onOpenChange={setExportPackageDialogOpen}
       />
       <ExtractClipDialog />
+      <PreferencesWindow />
       <ShortcutsDialog
         open={shortcutsDialogOpen}
         onOpenChange={setShortcutsDialogOpen}

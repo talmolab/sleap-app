@@ -20,7 +20,7 @@ import {
 
 /** The editable actions, grouped as the Shortcuts dialog lists them. */
 export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
-  File: ["new", "open", "save", "save as", "close", "export clip", "export_analysis_current"],
+  File: ["new", "open", "save", "save as", "close", "preferences", "export clip", "export_analysis_current"],
   Navigation: [
     "frame next",
     "frame prev",

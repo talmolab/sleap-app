@@ -155,9 +155,12 @@ export default function App() {
   // Re-apply the persisted UI scale to the CSS var on boot. uiScale is restored
   // into the store by zustand-persist, but the --ui-scale var is otherwise only
   // set inside the +/- handlers, so without this a reload would not re-scale.
+  // Kept in sync from then on, so every writer (View ▸ Text Size, the status
+  // bar, Preferences, Reset) only has to change the store.
   useEffect(() => {
-    const scale = useAppStore.getState().uiScale;
-    document.documentElement.style.setProperty("--ui-scale", String(scale));
+    const apply = (scale: number) => document.documentElement.style.setProperty("--ui-scale", String(scale));
+    apply(useAppStore.getState().uiScale);
+    return useAppStore.subscribe((s) => s.uiScale, apply);
   }, []);
 
   // Register the libav.js H.264 software-decoder fallback, and warn only when it

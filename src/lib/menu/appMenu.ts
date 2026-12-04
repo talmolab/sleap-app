@@ -18,7 +18,8 @@ import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { toast } from "@/lib/notify";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { confirmDialog } from "@/stores/confirmStore";
-import { confirmAndResetPreferences } from "@/lib/preferences";
+import { confirmAndResetAll } from "@/lib/settings/reset";
+import { usePreferencesStore } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
@@ -302,9 +303,11 @@ function fileMenu(s: MenuSnapshot): TopMenu {
   if (s.isTauri) {
     items.push({ kind: "item", id: "file.reveal", label: "Reveal Project in File Manager", enabled: s.hasProjectPath, run: revealProjectInFileManager });
   }
+  // Every lasting, app-wide setting in one window (⌘, / Ctrl+,).
+  items.push({ kind: "item", id: "file.preferences", label: "Preferences...", run: () => usePreferencesStore.getState().togglePreferences() });
   // PyQt SLEAP: File ▸ "Reset preferences to defaults...", just above Open
-  // Preferences Directory. Asks first (Tauri-safe in-app confirm).
-  items.push({ kind: "item", id: "file.resetPreferences", label: "Reset Preferences to Defaults...", run: () => void confirmAndResetPreferences() });
+  // Preferences Directory. Asks first, listing what will change.
+  items.push({ kind: "item", id: "file.resetPreferences", label: "Reset Preferences to Defaults...", run: () => void confirmAndResetAll() });
   if (s.isTauri) {
     items.push(
       { kind: "item", id: "file.preferencesDir", label: "Open Preferences Directory...", run: openPreferencesDirectory },

@@ -19,6 +19,7 @@ export const MENU_SHORTCUT_ACTIONS: Record<string, string> = {
   "file.save": "save",
   "file.saveAs": "save as",
   "file.quit": "close",
+  "file.preferences": "preferences",
   "file.export.clip": "export clip",
   "file.export.analysisH5.current": "export_analysis_current",
   "go.toFrame": "goto frame",

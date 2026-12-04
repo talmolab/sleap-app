@@ -75,10 +75,12 @@ export interface AnalyticsEvents {
   };
 
   /**
-   * How many times each menu item, command, or sidebar panel ran since the last
-   * `usage` event. Keys are `m:<menu id>` (e.g. `m:file.save`), `c:<command name>`
-   * (e.g. `c:AddInstance`), and `p:<panel id>` (e.g. `p:qc`) — identifiers
-   * defined in this codebase, never user data.
+   * How many times each menu item, command, or sidebar panel ran, or each
+   * preference was changed, since the last `usage` event. Keys are
+   * `m:<menu id>` (e.g. `m:file.save`), `c:<command name>` (e.g.
+   * `c:AddInstance`), `p:<panel id>` (e.g. `p:qc`) and `s:<setting id>` (e.g.
+   * `s:display.markerSize`, counted without the value it was set to) —
+   * identifiers defined in this codebase, never user data.
    */
   usage: Record<string, number>;
 

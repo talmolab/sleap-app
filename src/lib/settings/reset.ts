@@ -1,0 +1,83 @@
+/**
+ * Resetting preferences from the registry: one page, or everything. Both say
+ * exactly which settings will change before changing them, and both are one
+ * undo step in the Preferences window.
+ */
+
+import { useAppStore } from "@/stores/appStore";
+import { confirmDialog } from "@/stores/confirmStore";
+import { usePreferencesStore } from "@/stores/preferencesStore";
+import { resetPreferencesToDefaults } from "@/lib/preferences";
+import { getPage } from "./pageList";
+import { SETTINGS, isAvailable, isModified } from "./registry";
+import type { SettingsPageId, ValueSetting } from "./types";
+
+/** Settings a reset would change: available here, resettable, and not at their default. */
+export function changedResettable(page?: SettingsPageId): ValueSetting[] {
+  return SETTINGS.filter(
+    (s): s is ValueSetting =>
+      (!page || s.page === page) && isAvailable(s) && s.resettable !== false && !s.hidden?.() && isModified(s),
+  );
+}
+
+/** "Marker size, Palette and 3 more" */
+export function listNames(defs: { label: string }[], max = 6): string {
+  const names = defs.map((d) => d.label);
+  if (names.length <= max) {
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+  }
+  return `${names.slice(0, max).join(", ")} and ${names.length - max} more`;
+}
+
+/** Reset one page's changed settings to their defaults, as one undo step. */
+export async function resetPage(page: SettingsPageId): Promise<number> {
+  const defs = changedResettable(page);
+  if (defs.length === 0) return 0;
+  await usePreferencesStore
+    .getState()
+    .applyMany(
+      defs.map((d) => ({ id: d.id, value: d.default })),
+      `Reset ${defs.length} setting${defs.length === 1 ? "" : "s"} on ${getPage(page).title}`,
+    );
+  return defs.length;
+}
+
+/**
+ * File ▸ Reset Preferences / Advanced ▸ Reset all: list what will change,
+ * ask, then reset every resettable setting plus the panel layout and
+ * keyboard shortcuts. The update channel, usage-data choice, recent projects,
+ * video path fixes and track colors are kept.
+ */
+export async function confirmAndResetAll(): Promise<boolean> {
+  const defs = changedResettable();
+  const s = useAppStore.getState();
+  const customKeys = Object.keys(s.shortcutOverrides ?? {}).length;
+  const extras = [
+    customKeys > 0 ? `${customKeys} custom keyboard shortcut${customKeys === 1 ? "" : "s"}` : null,
+    "the panel layout",
+  ].filter(Boolean);
+  const message =
+    (defs.length > 0
+      ? `These ${defs.length} preference${defs.length === 1 ? "" : "s"} go back to their defaults: ${listNames(defs)}.`
+      : "None of your preferences differ from the defaults.") +
+    `\n\nAlso reset: ${extras.join(" and ")}.` +
+    "\n\nKept: your projects, recent projects, video path fixes, track colors, update channel and usage-data choice.";
+  const ok = await confirmDialog({
+    title: "Reset Preferences",
+    message,
+    confirmLabel: "Reset",
+    destructive: true,
+  });
+  if (!ok) return false;
+  if (defs.length > 0) {
+    await usePreferencesStore
+      .getState()
+      .applyMany(
+        defs.map((d) => ({ id: d.id, value: d.default })),
+        `Reset ${defs.length} preference${defs.length === 1 ? "" : "s"}`,
+      );
+  }
+  // Layout, shortcuts and the other saved app-store preferences without a row.
+  resetPreferencesToDefaults();
+  return true;
+}

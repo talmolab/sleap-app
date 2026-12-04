@@ -26,7 +26,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Crosshair, Minus, Pencil, Plus } from "lucide-react";
+import { Crosshair, Minus, Pencil, Plus, Settings } from "lucide-react";
+import { openPreferences } from "@/stores/preferencesStore";
 import { isTauri } from "../../platform/index";
 import { AiConnectedIndicator } from "./AiConnectedIndicator";
 import { computeStatusStats, formatLabeledCount, instancesToShowCount } from "@/lib/statusStats";
@@ -453,6 +454,20 @@ export function StatusBar() {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top"><p>Increase text size</p></TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5"
+                aria-label="Preferences"
+                onClick={() => openPreferences()}
+              >
+                <Settings className="h-3 w-3" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top"><p>Preferences (Ctrl/⌘+,)</p></TooltipContent>
           </Tooltip>
         </div>
       </TooltipProvider>
