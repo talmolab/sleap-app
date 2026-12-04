@@ -34,7 +34,6 @@ import { diagnosticsReady, getPriorCrashInfo } from "@/lib/diagnostics";
 import { setupLabelsAutosave } from "@/lib/labelsAutosave";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { GoToFrameDialog } from "../dialogs/GoToFrameDialog";
-import { FrameStepSizesDialog } from "../dialogs/FrameStepSizesDialog";
 import { NewProjectDialog } from "../dialogs/NewProjectDialog";
 import { TranscodeProgressDialog } from "../dialogs/TranscodeProgressDialog";
 import { TranscodeConfirmDialog } from "../dialogs/TranscodeConfirmDialog";
@@ -66,7 +65,6 @@ import { OverlayModelsDialog } from "../dialogs/OverlayModelsDialog";
 import { CompareModelsDialog } from "../dialogs/CompareModelsDialog";
 import { ExportPackageDialog } from "../dialogs/ExportPackageDialog";
 import { ExtractClipDialog } from "../dialogs/ExtractClipDialog";
-import { ShortcutsDialog } from "../dialogs/ShortcutsDialog";
 import { PreferencesWindow } from "../preferences/PreferencesWindow";
 import { LabelingTipsDialog } from "../dialogs/LabelingTipsDialog";
 import { HelpDialog } from "../dialogs/HelpDialog";
@@ -189,8 +187,6 @@ export function AppShell() {
   const setExportPackageDialogOpen = useAppStore(
     (s) => s.setExportPackageDialogOpen
   );
-  const shortcutsDialogOpen = useAppStore((s) => s.shortcutsDialogOpen);
-  const setShortcutsDialogOpen = useAppStore((s) => s.setShortcutsDialogOpen);
   const labelingTipsDialogOpen = useAppStore((s) => s.labelingTipsDialogOpen);
   const setLabelingTipsDialogOpen = useAppStore((s) => s.setLabelingTipsDialogOpen);
   const helpDialogOpen = useAppStore((s) => s.helpDialogOpen);
@@ -357,7 +353,6 @@ export function AppShell() {
       {/* Global dialogs */}
       <NewProjectDialog />
       <GoToFrameDialog />
-      <FrameStepSizesDialog />
       {isTauri && <ConnectAiAppDialog />}
       {isTauri && <AiApprovalDialog />}
       <ConfirmDialog />
@@ -405,10 +400,6 @@ export function AppShell() {
       />
       <ExtractClipDialog />
       <PreferencesWindow />
-      <ShortcutsDialog
-        open={shortcutsDialogOpen}
-        onOpenChange={setShortcutsDialogOpen}
-      />
       <LabelingTipsDialog
         open={labelingTipsDialogOpen}
         onOpenChange={setLabelingTipsDialogOpen}

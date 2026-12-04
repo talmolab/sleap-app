@@ -1,11 +1,15 @@
 /** Keyboard shortcuts, Connect & sharing, Updates & environment, Privacy & integrations, Advanced. */
 
+import { createElement } from "react";
 import { useAppStore } from "@/stores/appStore";
+import type { ShortcutOverrides } from "@/lib/shortcuts";
+import { ShortcutsEditor } from "@/components/preferences/ShortcutsEditor";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { useManagedWorkerStore, type ManagedWorkerScope } from "@/stores/managedWorkerStore";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { usageDataEnabled } from "@/lib/analytics/consent";
+import { isPythonVersionCompatible } from "@/lib/sleapNnVersion";
 import { DEVICE_NAME_MAX } from "@/lib/protocolV1/deviceName";
 import { openPreferencesDirectory } from "@/lib/menu/menuActions";
 import { appSetting, storeSetting } from "../adapters";
@@ -14,20 +18,25 @@ import type { SettingDef } from "../types";
 
 const onOff = (v: unknown) => (v ? "On" : "Off");
 
+const customKeys = (v: unknown) => Object.keys((v as ShortcutOverrides | undefined) ?? {}).length;
+
 export const SHORTCUT_SETTINGS: SettingDef[] = [
   {
-    id: "shortcuts.edit",
+    // The whole editor is one setting (the user's overrides), so each rebind
+    // is one undo step and the page's reset puts every key back.
+    id: "shortcuts.keys", // = SHORTCUTS_SETTING_ID (not imported: a module cycle would leave it undefined here)
     page: "shortcuts",
-    label: "Keyboard shortcuts",
-    description: "Rebind keys, reset them, or import and export SLEAP 1.x's shortcuts.yaml.",
+    label: "Shortcut keys",
+    description: "Click a key, then press the new one. Esc cancels.",
     docs: "reference/shortcuts#changing-shortcuts",
     alsoIn: "Help ▸ Keyboard Shortcuts…",
-    aliases: ["keys", "hotkeys", "keybindings", "shortcuts.yaml"],
-    control: {
-      kind: "action",
-      buttonLabel: "Edit shortcuts…",
-      run: () => useAppStore.getState().setShortcutsDialogOpen(true),
+    aliases: ["keys", "hotkeys", "keybindings", "rebind", "shortcuts.yaml", "keyboard shortcuts"],
+    control: { kind: "custom", render: () => createElement(ShortcutsEditor) },
+    format: (v) => {
+      const n = customKeys(v);
+      return n === 0 ? "Defaults" : `${n} changed`;
     },
+    ...appSetting("shortcutOverrides"),
   },
 ];
 
@@ -125,8 +134,7 @@ export const UPDATE_SETTINGS: SettingDef[] = [
     label: "Update channel",
     description: "Which SLEAP releases are offered as updates. Help links follow it too.",
     docs: "installation#release-channels",
-    alsoIn: "Environment panel",
-    aliases: ["stable", "latest", "dev", "pre-release", "beta"],
+    aliases: ["stable", "latest", "dev", "pre-release", "beta", "environment panel"],
     platform: "desktop",
     apply: "nextUpdateCheck",
     resettable: false,
@@ -141,7 +149,7 @@ export const UPDATE_SETTINGS: SettingDef[] = [
     label: "sleap-nn channel",
     description: "Which sleap-nn releases are offered when you install or update it.",
     docs: "installation#keeping-sleap-nn-up-to-date",
-    alsoIn: "Environment panel",
+    aliases: ["environment panel"],
     platform: "desktop",
     apply: "nextUpdateCheck",
     control: { kind: "select", options: NN_CHANNELS },
@@ -155,8 +163,7 @@ export const UPDATE_SETTINGS: SettingDef[] = [
     label: "Python interpreter",
     description: "The Python that runs training and inference on this computer.",
     docs: "installation#environment-setup",
-    alsoIn: "Environment panel ▸ Interpreters and paths",
-    aliases: ["python", "environment", "uv", "conda"],
+    aliases: ["python", "environment", "uv", "conda", "interpreters and paths"],
     platform: "desktop",
     apply: "nextRun",
     control: {
@@ -165,7 +172,12 @@ export const UPDATE_SETTINGS: SettingDef[] = [
         const { interpreters, selectedPythonPath } = useEnvironmentStore.getState();
         const opts = interpreters
           .filter((p) => p.path)
-          .map((p) => ({ value: p.path as string, label: `Python ${p.version} (${p.source})` }));
+          .map((p) => ({
+            value: p.path as string,
+            label: `Python ${p.version} (${p.source === "managed" ? "uv managed" : p.source})${
+              isPythonVersionCompatible(p.version) ? "" : " · unsupported by sleap-nn"
+            }`,
+          }));
         if (selectedPythonPath && !opts.some((o) => o.value === selectedPythonPath)) {
           opts.unshift({ value: selectedPythonPath, label: selectedPythonPath });
         }
@@ -214,8 +226,7 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
     page: "privacy",
     label: "Allow AI apps to control SLEAP",
     description: "Lets AI apps you approve read and change the open project on this computer.",
-    alsoIn: "Environment panel ▸ AI apps",
-    aliases: ["claude", "mcp", "assistant", "connector"],
+    aliases: ["claude", "mcp", "assistant", "connector", "ai apps"],
     platform: "desktop",
     control: { kind: "toggle" },
     format: onOff,
@@ -234,7 +245,7 @@ export const ADVANCED_SETTINGS: SettingDef[] = [
     label: "Preferences folder",
     description: "Opens the folder with SLEAP's caches and drafts in your file manager.",
     docs: "guides/saving#where-preferences-live",
-    alsoIn: "File ▸ Open Preferences Directory…",
+    aliases: ["open preferences directory", "caches", "drafts"],
     platform: "desktop",
     control: { kind: "action", buttonLabel: "Open folder", run: () => openPreferencesDirectory() },
   },
@@ -244,8 +255,7 @@ export const ADVANCED_SETTINGS: SettingDef[] = [
     label: "Reset all preferences",
     description: "Puts every preference back to its default. Lists what will change first.",
     docs: "guides/saving#where-preferences-live",
-    alsoIn: "File ▸ Reset Preferences to Defaults…",
-    aliases: ["restore defaults", "factory"],
+    aliases: ["restore defaults", "factory", "reset preferences to defaults"],
     control: { kind: "action", buttonLabel: "Reset…", run: () => void confirmAndResetAll() },
   },
 ];
