@@ -15,6 +15,8 @@ import {
   type ClientIdent,
 } from "@/automation/mcpServer";
 import { TOOLS } from "@/automation/tools";
+import { enabledLevels } from "@/automation/levels";
+import { PROMPTS } from "@/automation/prompts";
 import { loadFixtureWithOneInstance, anomalyAt } from "../helpers/automationFixture";
 
 async function seedQc() {
@@ -242,5 +244,35 @@ describe("AI app approval and attribution", () => {
   it("uses client-neutral wording", () => {
     expect(SERVER_INSTRUCTIONS).not.toMatch(/Claude/);
     for (const t of TOOLS) expect(t.description).not.toMatch(/Claude/);
+    for (const p of PROMPTS) expect(p.text({})).not.toMatch(/Claude/);
+  });
+
+  // Why: what an AI app sees, live or from the cache, must follow the levels the user turned on.
+  it("serves only the tools and prompts of the levels that are on", async () => {
+    let levels = enabledLevels({});
+    const server = createMcpServer(undefined, { levels: () => levels });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(b);
+    const names = async () => (await client.listTools()).tools.map((t) => t.name);
+    expect(await names()).not.toContain("go_to_frame");
+    const off = await client.callTool({ name: "go_to_frame", arguments: { frame: 1 } });
+    expect(off.isError).toBe(true);
+    expect(text(off)).toContain("LEVEL_OFF");
+    levels = enabledLevels({ navigate: true });
+    expect(await names()).toContain("go_to_frame");
+
+    expect((await client.listPrompts()).prompts.map((p) => p.name)).toEqual(["review-qc-flags", "correct-low-confidence-predictions"]);
+    const got = await client.getPrompt({ name: "review-qc-flags", arguments: { batch: "3" } });
+    expect((got.messages[0].content as { text: string }).text).toContain("up to 3 Label QC flags");
+    levels = enabledLevels({ suggest: false });
+    expect((await client.listPrompts()).prompts).toEqual([]);
+    await expect(client.getPrompt({ name: "review-qc-flags" })).rejects.toThrow(/turned off/);
+    await client.close();
+
+    const cache = toolCache(enabledLevels({}));
+    expect(cache.tools.map((t) => t.name)).not.toContain("go_to_frame");
+    expect(cache.prompts.map((p) => p.name)).toContain("review-qc-flags");
   });
 });

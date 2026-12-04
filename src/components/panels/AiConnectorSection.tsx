@@ -3,7 +3,7 @@
  * AI app" button, and the AI apps the user allowed or denied (revocable).
  * Desktop only.
  */
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Info, Loader2 } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiCo
 import { useProposalStore } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
 import { openAiSuggestions, undecidedCount } from "@/lib/proposalReview";
+import { enabledLevels, LEVELS } from "@/automation/levels";
 
 /** How often the panel re-reads the endpoint's state while shown. */
 const REFRESH_MS = 5000;
@@ -103,6 +104,7 @@ export function AiConnectorSection() {
         </div>
       )}
 
+      <LevelSwitches />
       <ReviewSuggestionsButton />
       <AiAppList />
     </section>
@@ -114,18 +116,49 @@ export const AI_ACCESS_ABOUT =
   "AI apps on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project and suggest fixes. " +
   "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, and AI apps can't save.";
 
-function AboutAiApps() {
+function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
     <TooltipProvider delayDuration={200}>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Info className="h-3 w-3 shrink-0 cursor-help text-muted-foreground" aria-label="About AI apps" />
+          <Info className="h-3 w-3 shrink-0 cursor-help text-muted-foreground" aria-label={label} />
         </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-64 text-left" data-testid="ai-access-about">
-          {AI_ACCESS_ABOUT}
+        <TooltipContent side="bottom" className="max-w-64 text-left">
+          {children}
         </TooltipContent>
       </Tooltip>
     </TooltipProvider>
+  );
+}
+
+function AboutAiApps() {
+  return <InfoTip label="About AI apps">{AI_ACCESS_ABOUT}</InfoTip>;
+}
+
+/** What AI apps may do: one checkbox per permission level. */
+function LevelSwitches() {
+  const saved = useAiConnectorStore((s) => s.levels);
+  const setLevel = useAiConnectorStore((s) => s.setLevel);
+  const on = enabledLevels(saved);
+  return (
+    <div className="mt-2 space-y-1" data-testid="ai-levels">
+      <p className="text-[10px] text-muted-foreground">AI apps may:</p>
+      {LEVELS.filter((l) => l.ready).map((l) => (
+        <label key={l.id} className="flex cursor-pointer items-center gap-2 text-[11px]">
+          <Checkbox
+            checked={on.has(l.id)}
+            disabled={l.locked}
+            onCheckedChange={(v) => setLevel(l.id, v === true)}
+            aria-label={l.label}
+          />
+          <span>{l.label}</span>
+          <InfoTip label={`About ${l.label}`}>{l.description}</InfoTip>
+        </label>
+      ))}
+      <p className="text-[10px] text-muted-foreground">
+        After changing these, start a new chat in your AI app so it sees the change.
+      </p>
+    </div>
   );
 }
 
