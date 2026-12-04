@@ -5,6 +5,7 @@ import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { useManagedWorkerStore, type ManagedWorkerScope } from "@/stores/managedWorkerStore";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { LEVELS, enabledLevels, type Level } from "@/automation/levels";
 import { usageDataEnabled } from "@/lib/analytics/consent";
 import { DEVICE_NAME_MAX } from "@/lib/protocolV1/deviceName";
 import { openPreferencesDirectory } from "@/lib/menu/menuActions";
@@ -183,6 +184,14 @@ export const UPDATE_SETTINGS: SettingDef[] = [
   } as SettingDef,
 ];
 
+/** One line each for the Preferences rows (the Environment panel's wording runs longer). */
+const AI_LEVEL_DESCRIPTIONS: Partial<Record<Level, string>> = {
+  suggest: "Propose changes. Nothing changes until you accept them.",
+  navigate: "Move your view: frames, instances, panels, Label QC and recent projects.",
+  edit: "Change labels directly. Each change is one Undo step named after the app.",
+  jobs: "Train, predict and save on this computer. SLEAP asks you before each one.",
+};
+
 export const PRIVACY_SETTINGS: SettingDef[] = [
   {
     id: "privacy.shareUsageData",
@@ -213,7 +222,7 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
     id: "privacy.aiConnector",
     page: "privacy",
     label: "Allow AI apps to control SLEAP",
-    description: "Lets AI apps you allow see the open project and suggest changes you review.",
+    description: "Lets AI apps on this computer work with the open project, as far as the levels below allow.",
     alsoIn: "Environment panel ▸ AI apps",
     aliases: ["claude", "mcp", "assistant", "connector"],
     platform: "desktop",
@@ -221,10 +230,46 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
     format: onOff,
     confirm: (next) =>
       next
-        ? "AI apps on this computer will be able to see the open project (videos, labels, predictions, QC flags) and suggest changes. Nothing changes until you accept a suggestion, and each app asks once before its first use."
+        ? "AI apps on this computer will be able to see the open project (videos, labels, predictions, QC flags) and do what the levels below allow. Each app asks once before its first use."
         : null,
     ...storeSetting(useAiConnectorStore, "enabled", (v) => useAiConnectorStore.getState().setEnabled(v), "sleap-ai-connector"),
   },
+  // What AI apps may do (automation/levels.ts). Look is always on, so it has
+  // no row. Shown once AI apps are allowed.
+  ...LEVELS.filter((l) => l.ready && !l.locked).map(
+    (l): SettingDef => ({
+      id: `privacy.aiLevel.${l.id}`,
+      page: "privacy",
+      section: "What AI apps may do",
+      label: l.label,
+      description: AI_LEVEL_DESCRIPTIONS[l.id] ?? l.description,
+      alsoIn: "Environment panel ▸ AI apps",
+      aliases: ["ai apps", "mcp", "claude", "permission", "level"],
+      platform: "desktop",
+      control: { kind: "toggle" },
+      format: onOff,
+      hidden: () => !useAiConnectorStore.getState().enabled,
+      confirm: (next) =>
+        next && (l.id === "edit" || l.id === "jobs")
+          ? l.id === "edit"
+            ? "AI apps will be able to change labels directly, without a suggestion to accept first. Each change can be undone."
+            : "AI apps will be able to start training, prediction and saving on this computer. SLEAP still asks you before each one."
+          : null,
+      default: l.defaultOn,
+      get: () => enabledLevels(useAiConnectorStore.getState().levels).has(l.id),
+      set: (v: boolean) => useAiConnectorStore.getState().setLevel(l.id, v),
+      subscribe: (cb: () => void) => {
+        let prev = useAiConnectorStore.getState().levels;
+        return useAiConnectorStore.subscribe((st) => {
+          if (st.levels !== prev) {
+            prev = st.levels;
+            cb();
+          }
+        });
+      },
+      persisted: { storageKey: "sleap-ai-connector", path: "levels", live: () => useAiConnectorStore.getState().levels },
+    }),
+  ),
 ];
 
 export const ADVANCED_SETTINGS: SettingDef[] = [
