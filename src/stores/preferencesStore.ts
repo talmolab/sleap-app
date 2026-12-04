@@ -10,7 +10,8 @@
  */
 
 import { create } from "zustand";
-import { getSetting, valuesEqual } from "@/lib/settings/registry";
+import { valuesEqual } from "@/lib/settings/values";
+import { SETTINGS_PAGES } from "@/lib/settings/pageList";
 import { isValueSetting, type SettingDef, type SettingsPageId } from "@/lib/settings/types";
 import { countPreference } from "@/lib/analytics";
 import { isTauri } from "@/lib/platform";
@@ -136,6 +137,30 @@ function describe(def: SettingDef, prev: unknown, next: unknown): string {
   return `${def.label}: ${fmt(prev)} → ${fmt(next)}`;
 }
 
+/**
+ * How this store finds a setting by id. The registry registers itself here
+ * when it loads (registry.ts), rather than this store importing it: panels
+ * import `openPreferences` from here, and must not pull every setting's
+ * page — and the stores and dialogs those pages reach — into their own
+ * imports just to show a link. The Preferences window imports the registry,
+ * so it is always registered by the time anything is applied.
+ */
+let lookupSetting: (id: string) => SettingDef | undefined = () => undefined;
+
+export function registerSettingsLookup(lookup: (id: string) => SettingDef | undefined): void {
+  lookupSetting = lookup;
+}
+
+const getSetting = (id: string) => lookupSetting(id);
+
+/** Like `getSetting`, but loads the registry first if nothing has yet. */
+async function findSetting(id: string): Promise<SettingDef | undefined> {
+  const hit = lookupSetting(id);
+  if (hit) return hit;
+  await import("@/lib/settings/registry");
+  return lookupSetting(id);
+}
+
 export const usePreferencesStore = create<PreferencesState>()((set, get) => {
   /** Write one value; returns an error message or null. Records nothing. */
   const write = async (def: SettingDef, value: unknown): Promise<string | null> => {
@@ -185,13 +210,17 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
 
     openPreferences: (target) => {
       const def = target?.id ? getSetting(target.id) : undefined;
-      const page = def?.page ?? target?.page ?? get().page;
+      // Ids are `<page>.<name>`, so the page is known even before the
+      // registry has loaded.
+      const idPage = target?.id?.split(".")[0];
+      const fromId = SETTINGS_PAGES.some((p) => p.id === idPage) ? (idPage as SettingsPageId) : undefined;
+      const page = def?.page ?? fromId ?? target?.page ?? get().page;
       saveLastPage(page);
       set({
         open: true,
         page,
         query: target?.query ?? (target ? "" : get().query),
-        focusId: def?.id ?? null,
+        focusId: def?.id ?? (fromId ? (target?.id ?? null) : null),
         changedOnly: target ? false : get().changedOnly,
       });
     },
@@ -206,7 +235,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     clearFocus: () => set({ focusId: null }),
 
     applySetting: async (id, value, opts = {}) => {
-      const def = getSetting(id);
+      const def = await findSetting(id);
       if (!def || !isValueSetting(def)) return `Unknown setting: ${id}`;
       const prev = def.get();
       if (valuesEqual(prev, value)) return null;
@@ -229,7 +258,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       const recorded: SettingChange[] = [];
       let error: string | null = null;
       for (const { id, value } of changes) {
-        const def = getSetting(id);
+        const def = await findSetting(id);
         if (!def || !isValueSetting(def)) continue;
         const prev = def.get();
         if (valuesEqual(prev, value)) continue;
@@ -254,7 +283,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       set((s) => ({ history: s.history.slice(0, -1) }));
       let error: string | null = null;
       for (const c of [...entry.changes].reverse()) {
-        const def = getSetting(c.id);
+        const def = await findSetting(c.id);
         if (def) error = (await write(def, c.prev)) ?? error;
       }
       const only = entry.changes.length === 1 ? getSetting(entry.changes[0].id) : undefined;

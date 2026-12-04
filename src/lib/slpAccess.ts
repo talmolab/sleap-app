@@ -22,7 +22,9 @@ import type {
   Labels,
 } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
-import { askSlpFormat, useSlpAccessNonce } from "@/stores/slpFormatStore";
+import { askSlpFormat, askSlpFormatRemember, useSlpAccessNonce } from "@/stores/slpFormatStore";
+import { rememberAnswer, toastUsedDefault } from "@/lib/settings/remember";
+import { REMEMBERED_ANSWER_SETTING } from "@/lib/promptDefaults";
 import { toast } from "@/lib/notify";
 import { confirmDialog } from "@/stores/confirmStore";
 import {
@@ -302,6 +304,10 @@ export function handleSlpFormatError(
  * Ask how to open a format 3.0 file. `merge` asks only whether to merge (a
  * merged file is never written back, but the project it joins is).
  *
+ * Opening can use a remembered answer (`appStore.slpFormat3OpenAs`, set by the
+ * prompt's "Always do this" or in Preferences): then it doesn't ask, and a
+ * toast says how the file was opened, with a way to change the default.
+ *
  * @returns The `format3` option to read the file with, or null if cancelled.
  */
 export async function askFormat3Access(
@@ -309,12 +315,25 @@ export async function askFormat3Access(
   fileName: string,
   purpose: "open" | "merge",
 ): Promise<Format3Access | null> {
-  const answer = await askSlpFormat({
-    kind: purpose,
-    fileName: displayFileName(fileName),
-    summary,
-  });
-  if (answer === "view" && purpose === "open") return "view";
+  const name = displayFileName(fileName);
+  if (purpose === "open") {
+    const remembered = useAppStore.getState().slpFormat3OpenAs;
+    if (remembered !== "ask") {
+      toastUsedDefault(
+        remembered === "view"
+          ? `Opened ${name} View only, your default for SLP 3.0 files.`
+          : `Opened ${name} for editing, your default for SLP 3.0 files.`,
+        REMEMBERED_ANSWER_SETTING.slpFormat3OpenAs,
+      );
+      return remembered;
+    }
+    const { answer, remember } = await askSlpFormatRemember({ kind: "open", fileName: name, summary });
+    const access: Format3Access | null =
+      answer === "view" ? "view" : answer === "keep" || answer === "edit" ? "keep" : null;
+    if (access && remember) rememberAnswer("slpFormat3OpenAs", access);
+    return access;
+  }
+  const answer = await askSlpFormat({ kind: purpose, fileName: name, summary });
   if (answer === "keep" || answer === "edit") return "keep";
   return null;
 }

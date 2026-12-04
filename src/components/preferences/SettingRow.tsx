@@ -298,6 +298,10 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
         </Button>
       </div>
 
+      {def.control.kind === "custom" && (
+        <div className={cn("col-span-2 min-w-0", !available && "pointer-events-none")}>{def.control.render()}</div>
+      )}
+
       {error && (
         <div role="alert" className="col-span-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-foreground">
           <span className="font-medium text-amber-600 dark:text-amber-400">Not saved.</span> {error}
@@ -385,8 +389,6 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
         </dl>
       )}
 
-      {/* A full-width editor (keyboard shortcuts) under the name and details. */}
-      {def.control.kind === "custom" && <div className="col-span-2 min-w-0">{def.control.render()}</div>}
     </div>
   );
 }

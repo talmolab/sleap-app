@@ -83,39 +83,46 @@ interface SlpFormatStore {
   welcomeEnvironmentRequestSeq: number;
   /** Open state for the `File ▸ Export ▸ SLP Copy…` dialog. */
   saveSlpCopyDialogOpen: boolean;
-  /** Initial target layout when `SaveSlpCopyDialog` opens. */
-  saveSlpCopyInitialVersion: SlpVersion;
+  /**
+   * Initial target layout when `SaveSlpCopyDialog` opens; `null` opens on the
+   * user's default (`appStore.exportSlpVersion`, their last choice).
+   */
+  saveSlpCopyInitialVersion: SlpVersion | null;
   ask: (prompt: SlpFormatPrompt) => Promise<SlpFormatAnswer>;
-  respond: (answer: SlpFormatAnswer) => void;
+  /** `ask`, also resolving whether "Always do this" was ticked (open prompts). */
+  askRemember: (prompt: SlpFormatPrompt) => Promise<{ answer: SlpFormatAnswer; remember: boolean }>;
+  respond: (answer: SlpFormatAnswer, remember?: boolean) => void;
   requestWelcomeEnvironment: () => void;
-  openSaveSlpCopyDialog: (initialVersion?: SlpVersion) => void;
+  /** Omit `initialVersion` to open on the user's default format. */
+  openSaveSlpCopyDialog: (initialVersion?: SlpVersion | null) => void;
   setSaveSlpCopyDialogOpen: (open: boolean) => void;
 }
 
-let resolver: ((answer: SlpFormatAnswer) => void) | null = null;
+let resolver: ((reply: { answer: SlpFormatAnswer; remember: boolean }) => void) | null = null;
 
-export const useSlpFormatStore = create<SlpFormatStore>((set) => ({
+export const useSlpFormatStore = create<SlpFormatStore>((set, get) => ({
   prompt: null,
   welcomeEnvironmentRequestSeq: 0,
   saveSlpCopyDialogOpen: false,
-  saveSlpCopyInitialVersion: "auto",
-  ask: (prompt) =>
-    new Promise<SlpFormatAnswer>((resolve) => {
-      resolver?.(null);
+  saveSlpCopyInitialVersion: null,
+  ask: (prompt) => get().askRemember(prompt).then((r) => r.answer),
+  askRemember: (prompt) =>
+    new Promise<{ answer: SlpFormatAnswer; remember: boolean }>((resolve) => {
+      resolver?.({ answer: null, remember: false });
       resolver = resolve;
       set({ prompt });
     }),
-  respond: (answer) => {
+  respond: (answer, remember = false) => {
     const r = resolver;
     resolver = null;
     set({ prompt: null });
-    r?.(answer);
+    r?.({ answer, remember });
   },
   requestWelcomeEnvironment: () =>
     set((s) => ({
       welcomeEnvironmentRequestSeq: s.welcomeEnvironmentRequestSeq + 1,
     })),
-  openSaveSlpCopyDialog: (initialVersion = "auto") =>
+  openSaveSlpCopyDialog: (initialVersion = null) =>
     set({
       saveSlpCopyDialogOpen: true,
       saveSlpCopyInitialVersion: initialVersion,
@@ -126,6 +133,13 @@ export const useSlpFormatStore = create<SlpFormatStore>((set) => ({
 /** Show an SLP format prompt; resolves the answer, or null on Cancel / dismiss. */
 export function askSlpFormat(prompt: SlpFormatPrompt): Promise<SlpFormatAnswer> {
   return useSlpFormatStore.getState().ask(prompt);
+}
+
+/** {@link askSlpFormat}, also resolving whether "Always do this" was ticked. */
+export function askSlpFormatRemember(
+  prompt: SlpFormatPrompt,
+): Promise<{ answer: SlpFormatAnswer; remember: boolean }> {
+  return useSlpFormatStore.getState().askRemember(prompt);
 }
 
 /**

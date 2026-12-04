@@ -279,7 +279,7 @@ function fileMenu(s: MenuSnapshot): TopMenu {
           ],
         },
         { kind: "item", id: "file.export.nwb", label: "NWB (ndx-pose)...", run: exec(ExportNwbCommand) },
-        { kind: "item", id: "file.export.slpCopy", label: "SLP Copy...", run: () => useSlpFormatStore.getState().openSaveSlpCopyDialog("auto") },
+        { kind: "item", id: "file.export.slpCopy", label: "SLP Copy...", run: () => useSlpFormatStore.getState().openSaveSlpCopyDialog() },
         { kind: "item", id: "file.export.pkg", label: "Labels Package (.pkg.slp)...", run: () => store().setExportPackageDialogOpen(true) },
         { kind: "item", id: "file.export.jsonPackage", label: "JSON Package...", run: exec(ExportPackageCommand) },
         { kind: "item", id: "file.export.clip", label: "Labeled Clip (Video)...", run: () => store().setExportClipDialogOpen(true) },

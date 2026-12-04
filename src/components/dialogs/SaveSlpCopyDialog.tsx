@@ -28,6 +28,8 @@ import { Button } from "@/components/ui/button";
 import {
   DEFAULT_SLP_FORMAT_CHOICE,
   SlpFormatFields,
+  rememberSlpFormatChoice,
+  savedSlpFormatChoice,
   type SlpFormatExportChoice,
 } from "./SlpFormatFields";
 
@@ -45,13 +47,19 @@ export function SaveSlpCopyDialog() {
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Opened on a format the caller asked for (e.g. "Save 2.x Copy" from the
+  // upgrade prompt) and left as is: exporting doesn't make it the default.
+  const [changed, setChanged] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setChoice({
-        slpVersion: initialVersion,
-        unlabeledAs: "absent",
-      });
+      const saved = savedSlpFormatChoice();
+      setChoice(
+        initialVersion === null
+          ? saved
+          : { slpVersion: initialVersion, unlabeledAs: saved.unlabeledAs },
+      );
+      setChanged(false);
       setError(null);
       setBusy(false);
     }
@@ -82,6 +90,7 @@ export function SaveSlpCopyDialog() {
           choice.slpVersion === "v2" ? choice.unlabeledAs : undefined,
       });
       if (saved) {
+        if (initialVersion === null || changed) rememberSlpFormatChoice(choice);
         setOpen(false);
         toastExported("SLP copy exported", saved, isTauri);
       }
@@ -115,6 +124,7 @@ export function SaveSlpCopyDialog() {
           value={choice}
           onChange={(next) => {
             setChoice(next);
+            setChanged(true);
             setError(null);
           }}
           summary={formatStatus?.summary ?? null}
