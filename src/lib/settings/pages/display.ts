@@ -13,6 +13,15 @@ const pct = (v: unknown) => `${v}%`;
 
 const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+// Same choices and wording as the View panel's "Color by".
+const COLOR_BY_OPTIONS = [
+  { value: "auto", label: "Auto (Node / Track)" },
+  { value: "instance", label: "Instance" },
+  { value: "track", label: "Track" },
+  { value: "node", label: "Node" },
+  { value: "edge", label: "Edge" },
+];
+
 export const DISPLAY_SETTINGS: SettingDef[] = [
   // --- Color
   {
@@ -26,6 +35,19 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     control: { kind: "select", options: Object.keys(PALETTES).map((name) => ({ value: name, label: titleCase(name) })) },
     format: (v) => titleCase(String(v)),
     ...appSetting("palette", draw),
+  },
+  {
+    id: "display.colorBy",
+    page: "display",
+    section: "Color",
+    label: "Color by",
+    description: "What each palette color marks: instances, tracks, nodes or edges.",
+    docs: "guides/view#color",
+    alsoIn: "View panel ▸ Color by",
+    aliases: ["apply distinct colors to", "distinctly color", "color by track", "color by node"],
+    control: { kind: "select", options: COLOR_BY_OPTIONS },
+    format: (v) => COLOR_BY_OPTIONS.find((o) => o.value === v)?.label ?? String(v),
+    ...appSetting("distinctlyColor", draw),
   },
   {
     id: "display.colorPredicted",

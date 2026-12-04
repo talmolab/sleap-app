@@ -253,7 +253,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
       </div>
 
       <div className="flex items-start gap-1">
-        {valueDef ? (
+        {def.control.kind === "custom" ? null : valueDef ? (
           <SettingControl
             def={valueDef}
             value={value}
@@ -297,6 +297,10 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
           <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
         </Button>
       </div>
+
+      {def.control.kind === "custom" && (
+        <div className={cn("col-span-2 min-w-0", !available && "pointer-events-none")}>{def.control.render()}</div>
+      )}
 
       {error && (
         <div role="alert" className="col-span-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-foreground">
@@ -384,6 +388,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
           </dd>
         </dl>
       )}
+
     </div>
   );
 }

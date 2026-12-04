@@ -24,8 +24,6 @@ const BASE: MenuSnapshot = {
   redoLabel: null,
   navigationDomain: "all",
   sidebarCollapsed: false,
-  sidebarSide: "right",
-  sidebarMultiPanel: false,
   fit: false,
   followSelection: false,
   actualSize: false,
@@ -39,10 +37,8 @@ const BASE: MenuSnapshot = {
   bboxDrawMode: false,
   showInset: true,
   colorPredicted: false,
-  scrubProxyEnabled: false,
   hiddenPanels: [],
   instanceInitMethod: "best",
-  showLabelingHints: true,
   frameIsNegative: false,
   hasFrameRange: false,
   totalLabeled: 3,
@@ -76,30 +72,44 @@ describe("buildAppMenu", () => {
     expect(buildAppMenu(BASE).every((t) => t.kind === "menu")).toBe(true);
   });
 
-  it("puts Documentation at the top of Help, with Start Tutorial and Show Hints During Labeling in Help", async () => {
+  it("puts Documentation at the top of Help, with Start Tutorial and Labeling Tips after it", () => {
     const menu = buildAppMenu(BASE);
     const helpItems = top(menu, "help").items;
     const helpIds = helpItems.flatMap((n) => ("id" in n ? [n.id] : []));
     expect(helpItems[0]).toMatchObject({ kind: "item", id: "help.docs", label: "Documentation" });
-    expect(helpIds.slice(0, 4)).toEqual([
-      "help.docs",
-      "help.tutorial",
-      "help.labelingTips",
-      "help.hints",
-    ]);
+    expect(helpIds.slice(0, 3)).toEqual(["help.docs", "help.tutorial", "help.labelingTips"]);
     expect(find(menu, "help.tutorial")).toMatchObject({ kind: "item", label: "Start Tutorial" });
-    expect(find(menu, "help.hints")).toMatchObject({
-      kind: "check",
-      label: "Show Hints During Labeling",
-      checked: true,
-    });
     expect(find(menu, "labels.hints")).toBeUndefined();
+  });
 
-    // Toggling Help ▸ Show Hints During Labeling flips store.showLabelingHints.
-    const { useAppStore } = await import("@/stores/appStore");
-    useAppStore.setState({ showLabelingHints: true });
-    await (find(menu, "help.hints") as { run: () => void }).run();
-    expect(useAppStore.getState().showLabelingHints).toBe(false);
+  // One place to change each setting: what moved to Preferences isn't also a
+  // menu toggle. The quick toggles stay.
+  it("leaves the settings that moved to Preferences out of the menus", () => {
+    for (const isTauri of [true, false]) {
+      const menu = buildAppMenu({ ...BASE, isTauri });
+      for (const id of [
+        "view.sidebarLeft",
+        "view.multiPanel",
+        "view.scrubProxies",
+        "help.hints",
+        "file.resetPreferences",
+        "file.preferencesDir",
+      ]) {
+        expect({ id, isTauri, found: !!find(menu, id) }).toEqual({ id, isTauri, found: false });
+      }
+      for (const id of [
+        "view.showEdges",
+        "view.display",
+        "view.textSize",
+        "go.navigationDomain",
+        "labels.placementMethod",
+        "tracks.propagate",
+        "tracks.seekbarHeader",
+        "help.shareUsageData",
+      ]) {
+        expect({ id, found: !!find(menu, id) }).toEqual({ id, found: true });
+      }
+    }
   });
 
   it("streamlines the View menu with an Open View Panel shortcut at the top", async () => {
@@ -111,7 +121,7 @@ describe("buildAppMenu", () => {
       label: "Open View Panel",
     });
 
-    // Heavy styling/color/trail controls now live in the View panel instead of View menu.
+    // Heavy styling/color/trail controls live in Preferences ▸ Display, not the View menu.
     for (const movedId of [
       "view.edgeStyle",
       "view.boldLines",
@@ -327,7 +337,7 @@ describe("searchableCommands", () => {
     expect(labels.filter((l) => l.startsWith("Predict: Connect"))).toHaveLength(1);
     expect(labels).toContain("Help: Documentation");
     expect(labels).toContain("Help: Start Tutorial");
-    expect(labels).toContain("Help: Show Hints During Labeling");
+    expect(labels).toContain("Help: Keyboard Shortcuts");
     expect(labels).toContain("View: Open View Panel");
     expect(labels).toContain("Tracks: Delete Track › mouse2");
   });
@@ -358,37 +368,37 @@ describe("searchableCommands", () => {
   });
 });
 
-describe("Preferences parity (PyQt File ▸ Reset preferences to defaults…, step sizes)", () => {
-  // PyQt has the reset in File, just above Open Preferences Directory; the
-  // browser has no preferences folder but still needs the reset.
-  it("offers Reset Preferences to Defaults in the browser and on desktop", () => {
+describe("menu items that open Preferences", () => {
+  // File ▸ Preferences… holds what PyQt kept in File (Reset preferences,
+  // Open Preferences Directory), in the browser and on desktop.
+  it("has File ▸ Preferences… in the browser and on desktop", () => {
     for (const isTauri of [true, false]) {
-      const items = top(buildAppMenu({ ...BASE, isTauri }), "file").items;
-      const ids = items.map((n) => ("id" in n ? n.id : n.kind));
-      const reset = ids.indexOf("file.resetPreferences");
-      expect(reset).toBeGreaterThan(-1);
-      if (isTauri) expect(ids[reset + 1]).toBe("file.preferencesDir");
+      expect(find(buildAppMenu({ ...BASE, isTauri }), "file.preferences")).toMatchObject({ kind: "item", label: "Preferences..." });
     }
   });
 
-  // The reset must ask first, never reset straight from the menu click.
-  it("asks before resetting", async () => {
-    const { useConfirmStore } = await import("@/stores/confirmStore");
-    const item = find(buildAppMenu(BASE), "file.resetPreferences");
-    if (item?.kind !== "item") throw new Error("missing");
-    void item.run();
-    expect(useConfirmStore.getState().request?.title).toBe("Reset Preferences");
-    useConfirmStore.getState().respond(false);
-  });
-
-  // Step sizes are a preference, so the item works with no project open.
-  it("opens Go ▸ Frame Step Sizes… even with no project", async () => {
-    const { useAppStore } = await import("@/stores/appStore");
+  // Step sizes are a preference, so the item works with no project open, and
+  // lands on the setting itself.
+  it("opens Go ▸ Frame Step Sizes… at the step size setting, even with no project", async () => {
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
     const item = find(buildAppMenu({ ...BASE, projectLoaded: false }), "go.frameStepSizes");
     if (item?.kind !== "item") throw new Error("missing");
     expect(item.enabled ?? true).toBe(true);
     await item.run();
-    expect(useAppStore.getState().frameStepSizesDialogOpen).toBe(true);
+    const s = usePreferencesStore.getState();
+    expect(s.open).toBe(true);
+    expect(s.page).toBe("navigation");
+    expect(s.focusId).toBe("navigation.mediumStepSize");
+  });
+
+  it("opens Help ▸ Keyboard Shortcuts… at the shortcuts page", async () => {
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, page: "display" });
+    const item = find(buildAppMenu(BASE), "help.shortcuts");
+    if (item?.kind !== "item") throw new Error("missing");
+    await item.run();
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "shortcuts" });
   });
 });
 

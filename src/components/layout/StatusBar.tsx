@@ -322,7 +322,7 @@ export function StatusBar() {
                       data-testid="status-export-slp-copy"
                       onClick={() => {
                         setFormatPopoverOpen(false);
-                        useSlpFormatStore.getState().openSaveSlpCopyDialog("auto");
+                        useSlpFormatStore.getState().openSaveSlpCopyDialog();
                       }}
                     >
                       Export SLP Copy…

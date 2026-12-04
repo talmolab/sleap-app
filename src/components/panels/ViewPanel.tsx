@@ -1,12 +1,17 @@
 /**
- * View panel: controls for overlay visibility, styling, colors, trails,
- * and intensity histogram with LUT adjustment.
+ * View panel: what changes while you look at a video — the intensity
+ * histogram with LUT adjustment and colormap, rotation, and quick overlay
+ * toggles.
+ *
+ * Lasting display preferences (line and marker style, palette, trails, the
+ * magnifier and neighboring frames) live in Preferences ▸ Display and
+ * Magnifier & trails; the links here open the window at the right setting,
+ * so each is changed in one place.
  */
 
 import { useAppStore } from "../../stores/appStore";
-import { PALETTES, rgbToCSS } from "../../lib/colorPalettes";
+import { openPreferences, type OpenTarget } from "@/stores/preferencesStore";
 import { COLORMAPS } from "../../lib/colormaps";
-import { Slider } from "@/components/ui/slider";
 import {
   Select,
   SelectContent,
@@ -16,11 +21,24 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
-import { windowLabel } from "@/lib/temporalContext";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect, useCallback } from "react";
-import type { EdgeStyle, ColorTarget } from "../../types";
+import type { ColorTarget } from "../../types";
+
+/** A link that opens Preferences at a page or setting. */
+function PrefsLink({ to, children }: { to: OpenTarget; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={() => openPreferences(to)}
+      className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left text-xs text-primary hover:bg-accent/60 hover:underline"
+    >
+      <Settings className="h-3 w-3 shrink-0" aria-hidden />
+      {children}
+    </button>
+  );
+}
 
 /** Collapsible section with chevron indicator. */
 function Section({
@@ -70,15 +88,7 @@ function Toggle({
     | "showCentroids"
     | "showPoseBboxes"
     | "poseBboxIncludePredicted"
-    | "showNonVisibleNodes"
-    | "boldLines"
-    | "showCrosshair"
-    | "colorPredicted"
-    | "showInset"
-    | "trailFade"
-    | "temporalLoupe"
-    | "neighborFramesEarlier"
-    | "neighborFramesLater";
+    | "showNonVisibleNodes";
 }) {
   const value = useAppStore((s) => s[storeKey]) as boolean;
   const toggle = useAppStore((s) => s.toggle);
@@ -188,67 +198,6 @@ function DisplayModeSelect() {
           ))}
         </SelectContent>
       </Select>
-    </div>
-  );
-}
-
-/** Slider row with label and current value. */
-function SliderRow({
-  label,
-  storeKey,
-  min,
-  max,
-  step = 1,
-  suffix = "",
-  formatValue,
-  disabled = false,
-}: {
-  label: string;
-  disabled?: boolean;
-  /** Shown after the value, e.g. "%". */
-  suffix?: string;
-  /** Custom value formatter (overrides value + suffix). */
-  formatValue?: (value: number) => string;
-  storeKey:
-    | "markerSize"
-    | "poseOpacity"
-    | "nodeLabelSize"
-    | "insetSize"
-    | "insetZoom"
-    | "trailLength"
-    | "trailAlpha"
-    | "trailWidth"
-    | "temporalWindow";
-  min: number;
-  max: number;
-  step?: number;
-}) {
-  const value = useAppStore((s) => s[storeKey]) as number;
-  const set = useAppStore((s) => s.set);
-  const bumpOverlay = useAppStore((s) => s.bumpOverlayVersion);
-  const displayValue = formatValue ? formatValue(value) : `${value}${suffix}`;
-
-  return (
-    <div className={cn("space-y-1", disabled && "opacity-50")}>
-      <div className="flex items-center justify-between">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="text-xs tabular-nums text-foreground min-w-6 text-right">
-          {displayValue}
-        </span>
-      </div>
-      <Slider
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        value={[value]}
-        onValueChange={([v]) => {
-          const next = step < 1 ? Math.round(v * 100) / 100 : v;
-          set(storeKey, next);
-          bumpOverlay();
-        }}
-      />
     </div>
   );
 }
@@ -434,25 +383,58 @@ function ColormapSwatch({ name }: { name: string }) {
 
 const ROTATIONS = [0, 90, 180, 270] as const;
 
-export function ViewPanel() {
-  const edgeStyle = useAppStore((s) => s.edgeStyle);
-  const palette = useAppStore((s) => s.palette);
+const COLOR_TARGETS: { value: ColorTarget; label: string }[] = [
+  { value: "auto", label: "Auto (Node / Track)" },
+  { value: "instance", label: "Instance" },
+  { value: "track", label: "Track" },
+  { value: "node", label: "Node" },
+  { value: "edge", label: "Edge" },
+];
+
+/**
+ * What gets a distinct color. Kept here rather than in Preferences: it isn't
+ * saved, and which works best depends on the project (tracks or not).
+ */
+function ColorBySelect() {
   const distinctlyColor = useAppStore((s) => s.distinctlyColor);
-  const skeleton = useAppStore((s) => s.skeleton);
-  const trailNode = useAppStore((s) => s.trailNode);
-  const temporalLoupe = useAppStore((s) => s.temporalLoupe);
-  const neighborFramesEarlier = useAppStore((s) => s.neighborFramesEarlier);
-  const neighborFramesLater = useAppStore((s) => s.neighborFramesLater);
+  const set = useAppStore((s) => s.set);
+  const bumpOverlay = useAppStore((s) => s.bumpOverlayVersion);
+  return (
+    <div className="space-y-1">
+      <span className="text-xs text-muted-foreground">Color by</span>
+      <Select
+        value={distinctlyColor}
+        onValueChange={(v) => {
+          set("distinctlyColor", v as ColorTarget);
+          bumpOverlay();
+        }}
+      >
+        <SelectTrigger size="sm" className="h-7 text-xs w-full" aria-label="Color by">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {COLOR_TARGETS.map((c) => (
+            <SelectItem key={c.value} value={c.value}>
+              {c.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+export function ViewPanel() {
   const currentColormap = useAppStore((s) => s.colormap);
   const rotation = useAppStore((s) => s.rotation);
   const set = useAppStore((s) => s.set);
-  const bumpOverlay = useAppStore((s) => s.bumpOverlayVersion);
-
-  const trailNodeOptions = skeleton?.nodes?.map((n) => n.name) ?? [];
-  const effectiveTrailNode = trailNodeOptions.includes(trailNode) ? trailNode : "centroid";
 
   return (
     <div className="flex flex-col">
+      <div className="border-b border-border px-2 py-1">
+        <PrefsLink to={{ page: "display" }}>Display preferences…</PrefsLink>
+      </div>
+
       {/* Intensity histogram and LUT */}
       <Section title="Intensity">
         <IntensityHistogram />
@@ -496,7 +478,7 @@ export function ViewPanel() {
         </div>
       </Section>
 
-      {/* Overlay visibility */}
+      {/* Overlay visibility: quick toggles, like View ▸ Show … */}
       <Section title="Overlay">
         <Toggle label="Show instances" storeKey="showInstances" />
         <Toggle label="Show node names" storeKey="showLabels" />
@@ -509,161 +491,17 @@ export function ViewPanel() {
         <PoseBboxControls />
         <Toggle label="Show non-visible nodes" storeKey="showNonVisibleNodes" />
         <DisplayModeSelect />
+        <ColorBySelect />
       </Section>
 
-      {/* Style settings */}
-      <Section title="Style">
-        <div className="space-y-1">
-          <span className="text-xs text-muted-foreground">Edge style</span>
-          <Select
-            value={edgeStyle}
-            onValueChange={(v) => {
-              set("edgeStyle", v as EdgeStyle);
-              bumpOverlay();
-            }}
-          >
-            <SelectTrigger size="sm" className="h-7 text-xs w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="Line">Line</SelectItem>
-              <SelectItem value="Wedge">Wedge</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <Toggle label="Bold lines" storeKey="boldLines" />
-        <SliderRow label="Marker size" storeKey="markerSize" min={1} max={20} />
-        <SliderRow label="Label size" storeKey="nodeLabelSize" min={0} max={20} />
-        <SliderRow label="Pose opacity" storeKey="poseOpacity" min={10} max={100} step={5} suffix="%" />
-        <Toggle label="Crosshair when zoomed" storeKey="showCrosshair" />
-        <Toggle label="Show magnifier" storeKey="showInset" />
-        <SliderRow label="Inset size" storeKey="insetSize" min={100} max={800} step={10} />
-        <SliderRow label="Inset zoom" storeKey="insetZoom" min={1} max={20} />
-      </Section>
-
-      {/* Color settings */}
-      <Section title="Color">
-        <div className="space-y-1">
-          <span className="text-xs text-muted-foreground">Palette</span>
-          <Select
-            value={palette}
-            onValueChange={(v) => {
-              set("palette", v);
-              bumpOverlay();
-            }}
-          >
-            <SelectTrigger size="sm" className="h-7 text-xs w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {Object.entries(PALETTES).map(([name, colors]) => (
-                <SelectItem key={name} value={name}>
-                  <div className="flex items-center gap-2">
-                    <div className="flex gap-0.5">
-                      {colors.slice(0, 5).map((c, i) => (
-                        <div
-                          key={i}
-                          className="w-2.5 h-2.5 rounded-sm"
-                          style={{ backgroundColor: rgbToCSS(c) }}
-                        />
-                      ))}
-                    </div>
-                    <span>{name}</span>
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-1">
-          <span className="text-xs text-muted-foreground">Color by</span>
-          <Select
-            value={distinctlyColor}
-            onValueChange={(v) => {
-              set("distinctlyColor", v as ColorTarget);
-              bumpOverlay();
-            }}
-          >
-            <SelectTrigger size="sm" className="h-7 text-xs w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="auto">Auto (Node / Track)</SelectItem>
-              <SelectItem value="instance">Instance</SelectItem>
-              <SelectItem value="track">Track</SelectItem>
-              <SelectItem value="node">Node</SelectItem>
-              <SelectItem value="edge">Edge</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <Toggle label="Color predicted instances" storeKey="colorPredicted" />
-      </Section>
-
-      {/* Trail settings */}
-      <Section title="Trail">
-        <SliderRow
-          label="Trail length"
-          storeKey="trailLength"
-          min={0}
-          max={500}
-          formatValue={(v) => (v === 0 ? "Off" : String(v))}
-        />
-        <div className="space-y-1">
-          <span className="text-xs text-muted-foreground">Trail node</span>
-          <Select
-            value={effectiveTrailNode}
-            onValueChange={(v) => {
-              set("trailNode", v);
-              bumpOverlay();
-            }}
-          >
-            <SelectTrigger size="sm" className="h-7 text-xs w-full" aria-label="Trail node">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="centroid">Centroid</SelectItem>
-              {trailNodeOptions.map((name) => (
-                <SelectItem key={name} value={name}>
-                  {name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Toggle label="Fade older trail segments" storeKey="trailFade" />
-        <SliderRow
-          label="Trail opacity"
-          storeKey="trailAlpha"
-          min={0.05}
-          max={1}
-          step={0.05}
-          formatValue={(v) => `${Math.round(v * 100)}%`}
-        />
-        <SliderRow
-          label="Trail width"
-          storeKey="trailWidth"
-          min={1}
-          max={10}
-          suffix=" px"
-        />
-      </Section>
-
-      {/* Neighboring frames, shown in the magnifier without leaving this one */}
-      <Section title="Visualize Neighboring Frames">
-        <Toggle label="Play frames in magnifier" storeKey="temporalLoupe" />
-        <div className="space-y-1.5 pl-5">
-          <Toggle label="Earlier frames" storeKey="neighborFramesEarlier" disabled={!temporalLoupe} />
-          <Toggle label="Later frames" storeKey="neighborFramesLater" disabled={!temporalLoupe} />
-        </div>
-        <SliderRow
-          label={windowLabel({ earlier: neighborFramesEarlier, later: neighborFramesLater })}
-          storeKey="temporalWindow"
-          min={1}
-          max={10}
-          disabled={!temporalLoupe}
-        />
+      {/* Style, color, trails and the magnifier are lasting preferences,
+          changed in one place: the Preferences window. */}
+      <Section title="More in Preferences">
+        <PrefsLink to={{ id: "display.edgeStyle" }}>Style: lines, markers, labels…</PrefsLink>
+        <PrefsLink to={{ id: "display.palette" }}>Color: palette, predictions…</PrefsLink>
+        <PrefsLink to={{ id: "magnifier.trailLength" }}>Trails…</PrefsLink>
+        <PrefsLink to={{ id: "magnifier.show" }}>Magnifier…</PrefsLink>
+        <PrefsLink to={{ id: "magnifier.temporalLoupe" }}>Visualize neighboring frames…</PrefsLink>
       </Section>
     </div>
   );

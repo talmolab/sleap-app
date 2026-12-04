@@ -37,7 +37,8 @@ import {
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
 import { describeClip, normalizeClip } from "@/lib/postTrainingTarget";
-import { sanitizeSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
+import { resolveSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
+import { initialRemoteEnabled } from "@/lib/computeDefaults";
 import { useConnectStore } from "@/stores/connectStore";
 import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { BackendPicker } from "@/components/common/BackendPicker";
@@ -772,7 +773,10 @@ function InferencePanelContent() {
   const logRef = useRef<HTMLPreElement>(null);
 
   // Remote inference state
-  const [remoteEnabled, setRemoteEnabled] = useState(!isTauri);
+  // Where it starts: Preferences ▸ Compute ▸ Run jobs on (always a worker on the web).
+  const [remoteEnabled, setRemoteEnabled] = useState(() =>
+    initialRemoteEnabled(isTauri, useAppStore.getState().runJobsOn, useConnectStore.getState().selectedWorkerId),
+  );
   const [remoteDataPath, setRemoteDataPath] = useState("");
   const [remoteModelPaths, setRemoteModelPaths] = useState<string[]>([]);
   const [fileBrowserOpen, setFileBrowserOpen] = useState(false);
@@ -1038,85 +1042,102 @@ function InferencePanelContent() {
     !trackOnly && (pipeline === "bbox" || (pipeline === "centroid" && centroidOutput === "centroid"));
 
   // ── Remembered settings (lib/inferenceSettings.ts) ─────────────
-  // Restored once on mount, then saved whenever they change. `restored` keeps
-  // the first render's defaults from overwriting what was saved: it turns true
-  // in the same update as the restored values, so the first save has them.
+  // The panel follows `inferenceSettings` in the app store: restored on mount,
+  // saved whenever they change here, and applied again whenever they change
+  // anywhere else (Preferences ▸ Compute, its inference defaults editor, Reset
+  // Preferences), so those changes show here and stick instead of being
+  // overwritten by this panel's next save. `restored` keeps the first render's
+  // defaults from overwriting what was saved: it turns true in the same update
+  // as the restored values, so the first save has them. `lastSavedRef` is what
+  // this panel last saved, to tell its own saves from changes made elsewhere.
   const [restored, setRestored] = useState(false);
+  const lastSavedRef = useRef<string | null>(null);
   useEffect(() => {
-    const saved = sanitizeSavedInferenceSettings(useAppStore.getState().inferenceSettings);
-    const apply: { [K in keyof SavedInferenceSettings]-?: (v: NonNullable<SavedInferenceSettings[K]> | null) => void } = {
-      pipeline: (v) => v && setPipeline(v),
-      sampleCount: (v) => v != null && setSampleCount(v),
-      excludeUserLabeled: (v) => v != null && setExcludeUserLabeled(v),
-      existingPredictions: (v) => v && setExistingPredictions(v),
-      batchSize: (v) => v != null && setBatchSize(v),
-      device: (v) => v && setDevice(v),
-      runtime: (v) => v && setRuntime(v),
-      maxInstances: (v) => {
-        setNoMaxInstances(v == null);
-        if (v != null) setMaxInstances(v);
-      },
-      peakThreshold: (v) => v != null && setPeakThreshold(v),
-      integralRefinement: (v) => v != null && setIntegralRefinement(normalizeIntegralRefinement(v)),
-      integralPatchSize: (v) => v != null && setIntegralPatchSize(v),
-      precision: (v) => v && setPrecision(v),
-      uploadBatches: (v) => v != null && setUploadBatches(v),
-      flipTest: (v) => v != null && setFlipTest(v),
-      rescore: (v) => v != null && setRescore(v),
-      bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
-      bboxVisBeta: (v) => setBboxVisBeta(v ?? 0),
-      probposeThreshold: (v) => setProbposeThreshold(v ?? 0),
-      chiralityView: (v) => v && setChiralityView(v),
-      poseNmsOksThreshold: (v) => setPoseNmsOksThreshold(v ?? null),
-      poseNmsBoxIou: (v) => setPoseNmsBoxIou(v ?? DEFAULT_POSE_NMS_BOX_IOU),
-      slpVersion: (v) => v && setSlpVersion(v),
-      nPoints: (v) => v != null && setNPoints(v),
-      maxEdgeLengthRatio: (v) => v != null && setMaxEdgeLengthRatio(v),
-      distPenaltyWeight: (v) => v != null && setDistPenaltyWeight(v),
-      minLineScores: (v) => v != null && setMinLineScores(v),
-      tracking: (v) => v != null && setTracking(v),
-      trackerMethod: (v) => v && setTrackerMethod(v),
-      similarityMethod: (v) => v && setSimilarityMethod(v),
-      matchingMethod: (v) => v && setMatchingMethod(v),
-      trackingWindowSize: (v) => v != null && setTrackingWindowSize(v),
-      maxTracks: (v) => {
-        setNoMaxTracks(v == null);
-        if (v != null) setMaxTracks(v);
-      },
-      connectSingleBreaks: (v) => v != null && setConnectSingleBreaks(v),
-      robust: (v) => v != null && setRobust(v),
-      minMatchPoints: (v) => v != null && setMinMatchPoints(v),
-      minNewTrackPoints: (v) => v != null && setMinNewTrackPoints(v),
-      scoringReduction: (v) => v && setScoringReduction(v),
-      trackingTargetInstanceCount: (v) => setTrackingTargetInstanceCount(v ?? null),
-      trackingPreCullToTarget: (v) => v != null && setTrackingPreCullToTarget(v),
-      trackingPreCullIouThreshold: (v) => v != null && setTrackingPreCullIouThreshold(v),
-      trackingCleanInstanceCount: (v) => setTrackingCleanInstanceCount(v ?? null),
-      trackingCleanIouThreshold: (v) => v != null && setTrackingCleanIouThreshold(v),
-      flowImgScale: (v) => v != null && setFlowImgScale(v),
-      flowWindowSize: (v) => v != null && setFlowWindowSize(v),
-      flowMaxLevels: (v) => v != null && setFlowMaxLevels(v),
-      kfTrackFeatures: (v) => v && setKfTrackFeatures(v),
-      kfInitFrameCount: (v) => v != null && setKfInitFrameCount(v),
-      kfNodeIndices: (v) => v && setKfNodeIndices(v),
-      kfResetGapSize: (v) => v != null && setKfResetGapSize(v),
-      ensureChannels: (v) => v && setEnsureChannels(v),
-      filterOverlapping: (v) => v != null && setFilterOverlapping(v),
-      filterMethod: (v) => v && setFilterMethod(v),
-      filterThreshold: (v) => v != null && setFilterThreshold(v),
-      filterMinVisibleNodes: (v) => setFilterMinVisibleNodes(v ?? null),
-      filterMinVisibleNodeFraction: (v) => setFilterMinVisibleNodeFraction(v ?? null),
-      filterMinMeanNodeScore: (v) => setFilterMinMeanNodeScore(v ?? null),
-      filterMinInstanceScore: (v) => setFilterMinInstanceScore(v ?? null),
-      filterMinCentroidDistance: (v) => setFilterMinCentroidDistance(v ?? null),
-      target: (v) => v && setFrameRange(v as FrameRange),
-      customStart: (v) => v != null && setFrameStart(v),
-      customEnd: (v) => v != null && setFrameEnd(v),
+    // Every setting, saved or default: a key missing from the store (or the
+    // whole store value, after a reset) goes back to its default here too.
+    const applySaved = (raw: unknown) => {
+      const saved = resolveSavedInferenceSettings(raw);
+      const apply: { [K in keyof SavedInferenceSettings]-?: (v: NonNullable<SavedInferenceSettings[K]> | null) => void } = {
+        pipeline: (v) => v && setPipeline(v),
+        sampleCount: (v) => v != null && setSampleCount(v),
+        excludeUserLabeled: (v) => v != null && setExcludeUserLabeled(v),
+        existingPredictions: (v) => v && setExistingPredictions(v),
+        batchSize: (v) => v != null && setBatchSize(v),
+        device: (v) => v && setDevice(v),
+        runtime: (v) => v && setRuntime(v),
+        maxInstances: (v) => {
+          setNoMaxInstances(v == null);
+          if (v != null) setMaxInstances(v);
+        },
+        peakThreshold: (v) => v != null && setPeakThreshold(v),
+        integralRefinement: (v) => v != null && setIntegralRefinement(normalizeIntegralRefinement(v)),
+        integralPatchSize: (v) => v != null && setIntegralPatchSize(v),
+        precision: (v) => v && setPrecision(v),
+        uploadBatches: (v) => v != null && setUploadBatches(v),
+        flipTest: (v) => v != null && setFlipTest(v),
+        rescore: (v) => v != null && setRescore(v),
+        bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
+        bboxVisBeta: (v) => setBboxVisBeta(v ?? 0),
+        probposeThreshold: (v) => setProbposeThreshold(v ?? 0),
+        chiralityView: (v) => v && setChiralityView(v),
+        poseNmsOksThreshold: (v) => setPoseNmsOksThreshold(v ?? null),
+        poseNmsBoxIou: (v) => setPoseNmsBoxIou(v ?? DEFAULT_POSE_NMS_BOX_IOU),
+        slpVersion: (v) => v && setSlpVersion(v),
+        nPoints: (v) => v != null && setNPoints(v),
+        maxEdgeLengthRatio: (v) => v != null && setMaxEdgeLengthRatio(v),
+        distPenaltyWeight: (v) => v != null && setDistPenaltyWeight(v),
+        minLineScores: (v) => v != null && setMinLineScores(v),
+        tracking: (v) => v != null && setTracking(v),
+        trackerMethod: (v) => v && setTrackerMethod(v),
+        similarityMethod: (v) => v && setSimilarityMethod(v),
+        matchingMethod: (v) => v && setMatchingMethod(v),
+        trackingWindowSize: (v) => v != null && setTrackingWindowSize(v),
+        maxTracks: (v) => {
+          setNoMaxTracks(v == null);
+          if (v != null) setMaxTracks(v);
+        },
+        connectSingleBreaks: (v) => v != null && setConnectSingleBreaks(v),
+        robust: (v) => v != null && setRobust(v),
+        minMatchPoints: (v) => v != null && setMinMatchPoints(v),
+        minNewTrackPoints: (v) => v != null && setMinNewTrackPoints(v),
+        scoringReduction: (v) => v && setScoringReduction(v),
+        trackingTargetInstanceCount: (v) => setTrackingTargetInstanceCount(v ?? null),
+        trackingPreCullToTarget: (v) => v != null && setTrackingPreCullToTarget(v),
+        trackingPreCullIouThreshold: (v) => v != null && setTrackingPreCullIouThreshold(v),
+        trackingCleanInstanceCount: (v) => setTrackingCleanInstanceCount(v ?? null),
+        trackingCleanIouThreshold: (v) => v != null && setTrackingCleanIouThreshold(v),
+        flowImgScale: (v) => v != null && setFlowImgScale(v),
+        flowWindowSize: (v) => v != null && setFlowWindowSize(v),
+        flowMaxLevels: (v) => v != null && setFlowMaxLevels(v),
+        kfTrackFeatures: (v) => v && setKfTrackFeatures(v),
+        kfInitFrameCount: (v) => v != null && setKfInitFrameCount(v),
+        kfNodeIndices: (v) => v && setKfNodeIndices(v),
+        kfResetGapSize: (v) => v != null && setKfResetGapSize(v),
+        ensureChannels: (v) => v && setEnsureChannels(v),
+        filterOverlapping: (v) => v != null && setFilterOverlapping(v),
+        filterMethod: (v) => v && setFilterMethod(v),
+        filterThreshold: (v) => v != null && setFilterThreshold(v),
+        filterMinVisibleNodes: (v) => setFilterMinVisibleNodes(v ?? null),
+        filterMinVisibleNodeFraction: (v) => setFilterMinVisibleNodeFraction(v ?? null),
+        filterMinMeanNodeScore: (v) => setFilterMinMeanNodeScore(v ?? null),
+        filterMinInstanceScore: (v) => setFilterMinInstanceScore(v ?? null),
+        filterMinCentroidDistance: (v) => setFilterMinCentroidDistance(v ?? null),
+        target: (v) => v && setFrameRange(v as FrameRange),
+        customStart: (v) => v != null && setFrameStart(v),
+        customEnd: (v) => v != null && setFrameEnd(v),
+      };
+      for (const [k, v] of Object.entries(saved)) {
+        (apply as Record<string, (v: unknown) => void>)[k]?.(v);
+      }
     };
-    for (const [k, v] of Object.entries(saved)) {
-      (apply as Record<string, (v: unknown) => void>)[k]?.(v);
-    }
+    applySaved(useAppStore.getState().inferenceSettings);
     setRestored(true);
+    return useAppStore.subscribe(
+      (s) => s.inferenceSettings,
+      (next) => {
+        if (JSON.stringify(next) !== lastSavedRef.current) applySaved(next);
+      },
+    );
   }, []);
 
   // Several skeletons: one settings tab per skeleton that has models.
@@ -1195,6 +1216,7 @@ function InferencePanelContent() {
   );
   useEffect(() => {
     if (!restored) return;
+    lastSavedRef.current = settingsJson;
     useAppStore.getState().set("inferenceSettings", JSON.parse(settingsJson));
   }, [settingsJson, restored]);
 

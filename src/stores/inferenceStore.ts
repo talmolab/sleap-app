@@ -1215,6 +1215,8 @@ interface SkeletonInferenceSettingsState {
   update: (key: string, patch: Partial<SkeletonInferenceSettings>) => void;
   /** Back to defaults for one skeleton. */
   resetSkeleton: (key: string) => void;
+  /** Back to defaults for every skeleton (Reset Preferences, Reset inference defaults). */
+  resetAll: () => void;
 }
 
 /**
@@ -1240,6 +1242,7 @@ export const useSkeletonInferenceSettingsStore = create<SkeletonInferenceSetting
           delete next[key];
           return { bySkeleton: next };
         }),
+      resetAll: () => set({ bySkeleton: {} }),
     }),
     {
       name: SKELETON_INFERENCE_SETTINGS_STORAGE_KEY,

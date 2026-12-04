@@ -13,6 +13,8 @@
  * never changes how or where it is saved.
  */
 
+import type { ReactNode } from "react";
+
 /** A page of the Preferences window. */
 export type SettingsPageId =
   | "general"
@@ -72,6 +74,19 @@ export type SettingControl =
       kind: "action";
       buttonLabel: string;
       run: () => void | Promise<void>;
+    }
+  | {
+      /**
+       * Content the standard controls don't cover, drawn full width under the
+       * row's description: a list to manage (learned video path fixes), or an
+       * editor too rich for one control (the keyboard shortcuts). Return an
+       * element, e.g. `createElement(MyList)`, so it can use hooks. With
+       * `get`/`set` it is a value setting (reset button, details, "Saved"
+       * mark; the editor changes it through `applySetting`, so it's
+       * undoable); without them it holds no single value.
+       */
+      kind: "custom";
+      render: () => ReactNode;
     };
 
 // Lists hold settings of many value types; `any` lets one array hold them all

@@ -44,10 +44,21 @@ import {
   DEFAULT_QC_SETTINGS,
   filterQcResults,
   loadQcSettings,
+  sanitizeQcSettings,
   saveQcSettings,
   type QcSettings,
   type QcView,
 } from "@/lib/analyze/qc/settings";
+
+/**
+ * Detector Settings for a project with none saved: the user's defaults for
+ * new projects (Preferences ▸ Labeling ▸ Label QC, or "Save as default for
+ * new projects"), else the built-in ones.
+ */
+export function qcDefaultSettings(): QcSettings {
+  const saved = useAppStore.getState().qcDefaultSettings;
+  return saved ? sanitizeQcSettings(saved) : DEFAULT_QC_SETTINGS;
+}
 
 export type QcRunState = "idle" | "running" | "done";
 
@@ -262,13 +273,15 @@ export const useQcStore = create<QcState>((set, get) => ({
     };
     set({ settings, threshold: settings.anomalyThreshold });
     const project = get().dismissedProject;
-    if (project !== null) saveQcSettings(project, settings);
+    if (project !== null) saveQcSettings(project, settings, qcDefaultSettings());
   },
 
   resetSettings: () => {
-    set({ settings: DEFAULT_QC_SETTINGS, threshold: DEFAULT_QC_SETTINGS.anomalyThreshold });
+    // Back to the defaults for new projects (the built-in ones unless the user set their own).
+    const defaults = qcDefaultSettings();
+    set({ settings: defaults, threshold: defaults.anomalyThreshold });
     const project = get().dismissedProject;
-    if (project !== null) saveQcSettings(project, DEFAULT_QC_SETTINGS);
+    if (project !== null) saveQcSettings(project, defaults, defaults);
   },
 
   setHiddenIssues: (hiddenIssues) => set({ hiddenIssues }),
@@ -325,7 +338,7 @@ export const useQcStore = create<QcState>((set, get) => ({
 
   loadDismissed: async (projectKey) => {
     // Settings are per project too (synchronous, so they apply before any run).
-    const settings = projectKey === null ? DEFAULT_QC_SETTINGS : loadQcSettings(projectKey);
+    const settings = projectKey === null ? qcDefaultSettings() : loadQcSettings(projectKey, qcDefaultSettings());
     set({
       dismissed: new Set(),
       dismissedProject: projectKey,
@@ -965,7 +978,7 @@ useAppStore.subscribe((s, prev) => {
   if (s.labels === prev.labels && key !== null && qc.dismissedProject !== null) {
     useQcStore.setState({ dismissedProject: key });
     void addQcMarks(key, [...qc.dismissed]);
-    saveQcSettings(key, qc.settings);
+    saveQcSettings(key, qc.settings, qcDefaultSettings());
   } else {
     void qc.loadDismissed(key);
   }
