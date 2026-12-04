@@ -59,6 +59,13 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     guideTitle: "Training",
   },
   {
+    id: "accounts",
+    title: "Accounts",
+    intro: "Services SLEAP and its training tools sign in to. Keys stay in each tool's own credential store; SLEAP keeps no copy.",
+    guide: "installation#accounts",
+    guideTitle: "Installation ▸ Accounts",
+  },
+  {
     id: "connect",
     title: "Connect & sharing",
     intro: "How this device appears to workers, and sharing this computer.",

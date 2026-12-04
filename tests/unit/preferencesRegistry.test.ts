@@ -73,6 +73,14 @@ describe("settings registry", () => {
     }
   });
 
+  it("lists W&B, Hugging Face and SLEAP Share on the Accounts page", () => {
+    expect(SETTINGS.filter((s) => s.page === "accounts").map((s) => s.id)).toEqual([
+      "accounts.wandb",
+      "accounts.huggingface",
+      "accounts.sleapShare",
+    ]);
+  });
+
   it("only lists pages that have settings", () => {
     for (const p of pagesWithSettings()) expect(SETTINGS.some((s) => s.page === p.id)).toBe(true);
   });

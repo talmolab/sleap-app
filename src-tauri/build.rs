@@ -59,6 +59,11 @@ fn main() {
                     "check_sleap_nn_versions",
                     "gpu_stats",
                     "check_wandb_auth",
+                    // account sign-ins: W&B, Hugging Face (credentials.rs)
+                    "credential_status",
+                    "credential_verify",
+                    "credential_sign_in",
+                    "credential_sign_out",
                     "list_uv_tools",
                     "list_python_interpreters",
                     "list_downloadable_pythons",

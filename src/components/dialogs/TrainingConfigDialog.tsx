@@ -34,6 +34,7 @@ import { getBaselineProfilesForHead, getRecommendedProfileForHead, slotToHeadTyp
 import { computeInstanceSizeStats, recommendMaxStride, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, resolveInputChannels } from "@/lib/modelStats";
 import { computeNodeVisibility, visibilityTier, type NodeVisibility } from "@/lib/anchorVisibility";
 import { isTauri } from "@/lib/platform";
+import { openPreferences } from "@/stores/preferencesStore";
 import {
   copyTrainingConfigsToClipboard,
   exportTrainingJobPackage,
@@ -2067,6 +2068,15 @@ export function TrainingConfigDialog({
                       >
                         <RefreshCw className="w-3 h-3" />
                       </button>
+                      {isTauri && mode !== "worker-file" && (
+                        <button
+                          type="button"
+                          onClick={() => openPreferences({ id: "accounts.wandb" })}
+                          className="text-xs text-primary hover:underline"
+                        >
+                          {wandbAuth?.authenticated ? "Manage in Preferences…" : "Sign in in Preferences…"}
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-4 flex-wrap">
                       <Toggle {...PIPELINE_FIELD_DEFS.wandbEnable} checked={firstHp.useWandb} onChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { useWandb: v }))} />
