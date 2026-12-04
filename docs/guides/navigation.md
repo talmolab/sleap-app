@@ -12,7 +12,8 @@
 | Select to Frame… | ++cmd+shift+j++ / ++ctrl+shift+j++ |
 
 The ± 10 and ± 100 jumps are the default **medium** and **large** step sizes.
-Change them in **Go ▸ Frame Step Sizes…**.
+Change them in **Preferences ▸ Navigation & playback** (**Go ▸ Frame Step
+Sizes…** opens it there); a change applies at once.
 
 ## Jumping to frames that matter
 

@@ -15,7 +15,7 @@ files, processes, and GPUs.
 | Remote training / inference | ✅ | ✅ |
 | Crash-recovery drafts | ✅ OPFS | ✅ app data directory |
 | Reveal file in file manager | ❌ | ✅ |
-| Open Preferences Directory / Clear Video Transcode Cache | ❌ | ✅ |
+| Open the preferences folder / Clear Video Transcode Cache | ❌ | ✅ |
 | Local scrub proxies for network videos | ❌ | ✅ |
 | NWB export | ❌ | ✅ |
 | ONNX / TensorRT model export | ❌ | ✅ |
