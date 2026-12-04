@@ -34,6 +34,7 @@ import { getBaselineProfilesForHead, getRecommendedProfileForHead, slotToHeadTyp
 import { computeInstanceSizeStats, recommendMaxStride, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, resolveInputChannels } from "@/lib/modelStats";
 import { computeNodeVisibility, visibilityTier, type NodeVisibility } from "@/lib/anchorVisibility";
 import { isTauri } from "@/lib/platform";
+import { openPreferences } from "@/stores/preferencesStore";
 import {
   copyTrainingConfigsToClipboard,
   exportTrainingJobPackage,
@@ -47,6 +48,7 @@ import { headTypeMatches } from "@/lib/bboxModels";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
+import { parseDeviceIndices } from "@/lib/computeDefaults";
 
 /** Tailwind text color per visibility tier, matching the Training panel's log coloring. */
 const VISIBILITY_COLOR: Record<ReturnType<typeof visibilityTier>, string> = {
@@ -399,13 +401,8 @@ function StrideSelect({ value, onChange }: { value: number; onChange: (v: number
   );
 }
 
-/** "0, 2" → [0, 2]; empty → null; anything else → undefined (invalid). */
-export function parseDeviceIndices(text: string): number[] | null | undefined {
-  const parts = text.split(/[\s,]+/).filter(Boolean);
-  if (parts.length === 0) return null;
-  if (!parts.every((p) => /^\d+$/.test(p))) return undefined;
-  return [...new Set(parts.map(Number))];
-}
+// Shared with Preferences ▸ Compute (lib/computeDefaults.ts).
+export { parseDeviceIndices };
 
 function DeviceIndicesInput({ value, onCommit }: { value: number[] | null; onCommit: (v: number[] | null) => void }) {
   const shown = value?.join(", ") ?? "";
@@ -2071,6 +2068,15 @@ export function TrainingConfigDialog({
                       >
                         <RefreshCw className="w-3 h-3" />
                       </button>
+                      {isTauri && mode !== "worker-file" && (
+                        <button
+                          type="button"
+                          onClick={() => openPreferences({ id: "accounts.wandb" })}
+                          className="text-xs text-primary hover:underline"
+                        >
+                          {wandbAuth?.authenticated ? "Manage in Preferences…" : "Sign in in Preferences…"}
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-4 flex-wrap">
                       <Toggle {...PIPELINE_FIELD_DEFS.wandbEnable} checked={firstHp.useWandb} onChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { useWandb: v }))} />

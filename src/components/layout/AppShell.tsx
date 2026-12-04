@@ -67,6 +67,7 @@ import { OverlayModelsDialog } from "../dialogs/OverlayModelsDialog";
 import { CompareModelsDialog } from "../dialogs/CompareModelsDialog";
 import { ExportPackageDialog } from "../dialogs/ExportPackageDialog";
 import { ExtractClipDialog } from "../dialogs/ExtractClipDialog";
+import { DefaultsEditors } from "../preferences/DefaultsEditors";
 import { PreferencesWindow } from "../preferences/PreferencesWindow";
 import { LabelingTipsDialog } from "../dialogs/LabelingTipsDialog";
 import { HelpDialog } from "../dialogs/HelpDialog";
@@ -403,6 +404,7 @@ export function AppShell() {
       />
       <ExtractClipDialog />
       <PreferencesWindow />
+      <DefaultsEditors />
       <LabelingTipsDialog
         open={labelingTipsDialogOpen}
         onOpenChange={setLabelingTipsDialogOpen}

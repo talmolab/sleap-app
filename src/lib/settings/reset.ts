@@ -4,9 +4,11 @@
  * undo step in the Preferences window.
  */
 
+import { useAppStore } from "@/stores/appStore";
 import { confirmDialog } from "@/stores/confirmStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { resetPreferencesToDefaults } from "@/lib/preferences";
+import { useSkeletonInferenceSettingsStore } from "@/stores/inferenceStore";
 import { getPage } from "./pageList";
 import { SETTINGS, isAvailable, isModified } from "./registry";
 import type { SettingsPageId, ValueSetting } from "./types";
@@ -51,11 +53,18 @@ export async function confirmAndResetAll(): Promise<boolean> {
   // Custom keyboard shortcuts are a setting of their own ("Shortcut keys"),
   // so they are listed with the rest.
   const defs = changedResettable();
+  const s = useAppStore.getState();
+  const skeletons = Object.keys(useSkeletonInferenceSettingsStore.getState().bySkeleton).length;
+  const extras = [
+    skeletons > 0 ? `inference settings saved for ${skeletons} skeleton${skeletons === 1 ? "" : "s"}` : null,
+    s.qcDefaultSettings ? "the Label QC defaults for new projects" : null,
+    "the panel layout",
+  ].filter((e): e is string => e !== null);
   const message =
     (defs.length > 0
       ? `These ${defs.length} preference${defs.length === 1 ? "" : "s"} go back to their defaults: ${listNames(defs)}.`
       : "None of your preferences differ from the defaults.") +
-    "\n\nAlso reset: the panel layout." +
+    `\n\nAlso reset: ${listNames(extras.map((label) => ({ label })))}.` +
     "\n\nKept: your projects, recent projects, video path fixes, track colors, update channel and usage-data choice.";
   const ok = await confirmDialog({
     title: "Reset Preferences",
@@ -72,7 +81,10 @@ export async function confirmAndResetAll(): Promise<boolean> {
         `Reset ${defs.length} preference${defs.length === 1 ? "" : "s"}`,
       );
   }
-  // Layout, shortcuts and the other saved app-store preferences without a row.
+  // Layout, shortcuts and the other saved app-store preferences without a row
+  // (the saved Inference panel settings and the Label QC defaults among them).
   resetPreferencesToDefaults();
+  // Kept in their own store: each skeleton's inference settings.
+  useSkeletonInferenceSettingsStore.getState().resetAll();
   return true;
 }

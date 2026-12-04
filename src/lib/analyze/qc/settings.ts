@@ -2,7 +2,9 @@
  * Label QC Detector Settings and the issue-type filter.
  *
  * Detector Settings turn each check on or off and set its thresholds, per
- * project on this computer (like Ignore marks: never in the .slp). Two kinds:
+ * project on this computer (like Ignore marks: never in the .slp). A project
+ * with none saved uses the defaults for new projects (`qcDefaultSettings` in
+ * the app's preferences), or the built-in ones. Two kinds:
  *  - live: on/off toggles and the anomaly threshold. They filter the current
  *    results right away, so no rerun is needed.
  *  - run: the other thresholds (GMM share, L/R flip fraction, duplicate IoU,
@@ -251,22 +253,31 @@ function readAll(): Record<string, unknown> {
   }
 }
 
-/** A project's settings, or the defaults when it has none. */
-export function loadQcSettings(projectKey: string): QcSettings {
+/**
+ * A project's settings, or `defaults` when it has none: the user's defaults
+ * for new projects (Preferences, or "Save as default for new projects"), or
+ * the built-in ones.
+ */
+export function loadQcSettings(projectKey: string, defaults: QcSettings = DEFAULT_QC_SETTINGS): QcSettings {
   const all = readAll();
-  return projectKey in all ? sanitizeQcSettings(all[projectKey]) : sanitizeQcSettings(null);
+  return projectKey in all ? sanitizeQcSettings(all[projectKey]) : sanitizeQcSettings(defaults);
 }
 
 /**
- * Save a project's settings. Settings equal to the defaults remove its entry,
- * so untouched projects take no space. Never throws.
+ * Save a project's settings. Settings equal to `defaults` (the same defaults
+ * `loadQcSettings` falls back to) remove its entry, so untouched projects
+ * take no space. Never throws.
  */
-export function saveQcSettings(projectKey: string, settings: QcSettings): void {
+export function saveQcSettings(
+  projectKey: string,
+  settings: QcSettings,
+  defaults: QcSettings = DEFAULT_QC_SETTINGS,
+): void {
   try {
     const { [projectKey]: _old, ...rest } = readAll();
     void _old;
     const isDefault =
-      JSON.stringify(sanitizeQcSettings(settings)) === JSON.stringify(sanitizeQcSettings(null));
+      JSON.stringify(sanitizeQcSettings(settings)) === JSON.stringify(sanitizeQcSettings(defaults));
     const next: Record<string, unknown> = isDefault ? rest : { ...rest, [projectKey]: settings };
     const keys = Object.keys(next);
     for (const k of keys.slice(0, Math.max(0, keys.length - MAX_QC_SETTINGS_PROJECTS)))

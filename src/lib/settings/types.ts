@@ -25,6 +25,7 @@ export type SettingsPageId =
   | "shortcuts"
   | "files"
   | "compute"
+  | "accounts"
   | "connect"
   | "updates"
   | "privacy"
