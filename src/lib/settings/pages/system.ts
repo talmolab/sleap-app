@@ -225,14 +225,14 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
     id: "privacy.aiConnector",
     page: "privacy",
     label: "Allow AI apps to control SLEAP",
-    description: "Lets AI apps you approve read and change the open project on this computer.",
+    description: "Lets AI apps you allow see the open project and suggest changes you review.",
     aliases: ["claude", "mcp", "assistant", "connector", "ai apps"],
     platform: "desktop",
     control: { kind: "toggle" },
     format: onOff,
     confirm: (next) =>
       next
-        ? "AI apps you approve will be able to read and change the open project and run SLEAP commands. Each app still asks once before its first use."
+        ? "AI apps on this computer will be able to see the open project (videos, labels, predictions, QC flags) and suggest changes. Nothing changes until you accept a suggestion, and each app asks once before its first use."
         : null,
     ...storeSetting(useAiConnectorStore, "enabled", (v) => useAiConnectorStore.getState().setEnabled(v), "sleap-ai-connector"),
   },
