@@ -74,6 +74,20 @@ export const PROMPTS: PromptDef[] = [
 3. Don't guess: if an animal is too blurry or occluded, skip it and say so.
 4. Finish with a short table: frame, what you proposed. Remind me the proposals are waiting in SLEAP (AI suggested changes).`,
   },
+  {
+    name: "train-and-evaluate",
+    title: "Train and evaluate",
+    description: "Train models on this computer, watch the run, then predict and check the results with the user.",
+    level: "jobs",
+    arguments: [{ name: "max_epochs", description: "Max epochs per model (default: the Training panel's)." }],
+    text: (a) =>
+      `Train a model for this SLEAP project and check how it does.
+1. get_session and list_frames (filter user) to see how many frames are labeled; if it's very few (under ~20), tell me before training.
+2. If there are unsaved changes, save_project (SLEAP will ask me).
+3. start_training${count(a.max_epochs, 0) ? ` with max_epochs ${count(a.max_epochs, 0)}` : ""} (SLEAP will ask me), then check get_jobs every minute or so and tell me how the loss is going. Don't stop it unless I say so.
+4. When it's done: list_models, then start_inference with the new models on suggestions (SLEAP will ask me).
+5. When inference is done, look at a few predictions (list_predictions_to_review, render_prediction) and tell me where the model struggles. Suggest which frames to label next.`,
+  },
 ];
 
 export function findPrompt(name: string): PromptDef | undefined {

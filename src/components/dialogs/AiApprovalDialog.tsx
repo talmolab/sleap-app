@@ -46,8 +46,9 @@ export function AiApprovalDialog() {
               ))}
             </ul>
             <p className="text-xs text-muted-foreground">
-              These are the levels turned on now, and they apply to every AI app you allow. SLEAP remembers your
-              answer; you can change it, and the levels, in Environment ▸ AI apps.
+              These are the levels turned on now, and they apply to every AI app you allow. It can&apos;t delete
+              files or change settings, and SLEAP asks you before it saves or runs a job. SLEAP remembers your answer;
+              you can change it, and the levels, in Environment ▸ AI apps.
               {next.name !== next.label && <span className="block">App id: {next.name}</span>}
             </p>
             <div className="flex justify-end gap-2">
