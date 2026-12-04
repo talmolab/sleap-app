@@ -544,7 +544,7 @@ function panelsSubmenu(s: MenuSnapshot): MenuNode {
         id: "view.panels.reset",
         label: "Reset to Defaults...",
         run: async () => {
-          if (await confirmDialog({ message: "Reset panels to their default order and visibility?" })) {
+          if (await confirmDialog({ message: "Reset panels to their default order, visibility and size?" })) {
             store().resetPanels();
           }
         },

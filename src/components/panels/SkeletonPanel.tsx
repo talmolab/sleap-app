@@ -220,6 +220,9 @@ export function SkeletonPanel() {
   const [addNodeOpen, setAddNodeOpen] = useState(false);
   const [newNodeName, setNewNodeName] = useState("");
   const [addNodeUnmapped, setAddNodeUnmapped] = useState<UnmappedNodeFill>("absent");
+  // Whether the user picked a state in this dialog: only a pick (confirmed
+  // with Add) is remembered as the preference for next time.
+  const addNodeUnmappedPicked = useRef(false);
 
   // Dialog state for delete node confirmation
   const [deleteNodeOpen, setDeleteNodeOpen] = useState(false);
@@ -310,6 +313,9 @@ export function SkeletonPanel() {
       name: newNodeName.trim(),
       unmapped: existingInstanceCount > 0 ? addNodeUnmapped : "absent",
     });
+    if (existingInstanceCount > 0 && addNodeUnmappedPicked.current) {
+      useAppStore.getState().set("newNodeState", addNodeUnmapped);
+    }
     setSelectedNodeIdx(nodes.length); // will be the new last index after add
     setNewNodeName("");
     setAddNodeOpen(false);
@@ -721,7 +727,9 @@ export function SkeletonPanel() {
               size="xs"
               onClick={() => {
                 setNewNodeName(`node_${nodes.length}`);
-                setAddNodeUnmapped(defaultUnmappedForLabels(labels));
+                const saved = useAppStore.getState().newNodeState;
+                setAddNodeUnmapped(saved === "auto" ? defaultUnmappedForLabels(labels) : saved);
+                addNodeUnmappedPicked.current = false;
                 setAddNodeOpen(true);
               }}
             >
@@ -872,7 +880,10 @@ export function SkeletonPanel() {
               </div>
               <RadioGroup
                 value={addNodeUnmapped}
-                onValueChange={(v) => setAddNodeUnmapped(v as UnmappedNodeFill)}
+                onValueChange={(v) => {
+                  setAddNodeUnmapped(v as UnmappedNodeFill);
+                  addNodeUnmappedPicked.current = true;
+                }}
                 className="space-y-1"
                 aria-label="New node state on existing instances"
               >

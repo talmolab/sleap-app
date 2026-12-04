@@ -66,7 +66,8 @@ export async function confirmAndResetPreferences(): Promise<boolean> {
     message:
       "Reset all preferences to their defaults?\n\n" +
       "This resets display settings (colors, marker and label sizes, trails), " +
-      "navigation settings (step sizes, navigation scope), keyboard shortcuts, the panel layout, the text size and the package export format.\n" +
+      "navigation and playback settings (step sizes, navigation scope, playback speed), labeling defaults " +
+      "(placement method, new node state), keyboard shortcuts, the panel layout and sizes, the text size and the package export format.\n" +
       "Your projects, recent projects, video path fixes, track colors, update channel and usage data setting are kept.",
     confirmLabel: "Reset",
     destructive: true,
