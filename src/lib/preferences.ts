@@ -1,6 +1,6 @@
 /**
- * App-wide preference helpers: File ▸ Reset Preferences to Defaults… and the
- * frame step sizes (Go ▸ Frame Step Sizes…). The reset also puts keyboard
+ * App-wide preference helpers: Preferences ▸ Advanced ▸ Reset all and the
+ * frame step sizes (Preferences ▸ Navigation). The reset also puts keyboard
  * shortcuts back (`shortcutOverrides`; PyQt keeps those in shortcuts.yaml
  * and resets them from the Shortcuts dialog).
  *

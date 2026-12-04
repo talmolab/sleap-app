@@ -183,7 +183,7 @@ export function bindActions<T>(
 
 /**
  * Frame step sizes for keyboard navigation. Medium and large are only the
- * defaults: the user sets them in Go ▸ Frame Step Sizes… (appStore
+ * defaults: the user sets them in Preferences ▸ Navigation (appStore
  * `mediumStepSize` / `largeStepSize`, PyQt's "medium/large step size" prefs).
  */
 export const STEP_SIZES = {

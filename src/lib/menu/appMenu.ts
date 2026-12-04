@@ -18,8 +18,7 @@ import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { toast } from "@/lib/notify";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { confirmDialog } from "@/stores/confirmStore";
-import { confirmAndResetAll } from "@/lib/settings/reset";
-import { usePreferencesStore } from "@/stores/preferencesStore";
+import { openPreferences, usePreferencesStore } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
@@ -91,7 +90,6 @@ import {
   cycleVideo,
   markFrame,
   openExternal,
-  openPreferencesDirectory,
   quit,
   replaceVideo,
   resetUiScale,
@@ -122,8 +120,6 @@ export interface MenuSnapshot {
   redoLabel: string | null;
   navigationDomain: NavigationDomain;
   sidebarCollapsed: boolean;
-  sidebarSide: "left" | "right";
-  sidebarMultiPanel: boolean;
   fit: boolean;
   followSelection: boolean;
   actualSize: boolean;
@@ -137,10 +133,8 @@ export interface MenuSnapshot {
   bboxDrawMode: boolean;
   showInset: boolean;
   colorPredicted: boolean;
-  scrubProxyEnabled: boolean;
   hiddenPanels: string[];
   instanceInitMethod: string;
-  showLabelingHints: boolean;
   frameIsNegative: boolean;
   hasFrameRange: boolean;
   totalLabeled: number;
@@ -303,16 +297,12 @@ function fileMenu(s: MenuSnapshot): TopMenu {
   if (s.isTauri) {
     items.push({ kind: "item", id: "file.reveal", label: "Reveal Project in File Manager", enabled: s.hasProjectPath, run: revealProjectInFileManager });
   }
-  // Every lasting, app-wide setting in one window (⌘, / Ctrl+,).
+  // Every lasting, app-wide setting in one window (⌘, / Ctrl+,), including
+  // what PyQt kept here (Reset Preferences, Open Preferences Directory). On
+  // the macOS desktop app it is SLEAP ▸ Settings… instead (see nativeMenu.ts).
   items.push({ kind: "item", id: "file.preferences", label: "Preferences...", run: () => usePreferencesStore.getState().togglePreferences() });
-  // PyQt SLEAP: File ▸ "Reset preferences to defaults...", just above Open
-  // Preferences Directory. Asks first, listing what will change.
-  items.push({ kind: "item", id: "file.resetPreferences", label: "Reset Preferences to Defaults...", run: () => void confirmAndResetAll() });
   if (s.isTauri) {
-    items.push(
-      { kind: "item", id: "file.preferencesDir", label: "Open Preferences Directory...", run: openPreferencesDirectory },
-      { kind: "item", id: "file.clearTranscodeCache", label: "Clear Video Transcode Cache...", run: clearVideoTranscodeCache },
-    );
+    items.push({ kind: "item", id: "file.clearTranscodeCache", label: "Clear Video Transcode Cache...", run: clearVideoTranscodeCache });
   }
   items.push(SEP, { kind: "item", id: "file.quit", label: "Quit", shortcut: "$mod+KeyQ", run: quit });
   return { kind: "menu", id: "file", label: "File", tutorialId: "file-menu-trigger", items };
@@ -370,8 +360,8 @@ function goMenu(s: MenuSnapshot): TopMenu {
     items: [
       go("toFrame", "Go to Frame...", () => store().setGoToFrameDialogOpen(true), "$mod+KeyJ"),
       go("selectToFrame", "Select to Frame...", () => store().setSelectToFrameDialogOpen(true), "$mod+Shift+KeyJ"),
-      // PyQt's "medium/large step size" prefs (preferences.yaml only there).
-      { kind: "item", id: "go.frameStepSizes", label: "Frame Step Sizes...", run: () => store().set("frameStepSizesDialogOpen", true) },
+      // PyQt's "medium/large step size" prefs, now on Preferences ▸ Navigation.
+      { kind: "item", id: "go.frameStepSizes", label: "Frame Step Sizes...", run: () => openPreferences({ id: "navigation.mediumStepSize" }) },
       SEP,
       go("nextLabeled", "Next Labeled Frame", exec(GoNextLabeledFrame), "Alt+ArrowRight"),
       go("prevLabeled", "Previous Labeled Frame", exec(GoPrevLabeledFrame), "Alt+ArrowLeft"),
@@ -428,7 +418,7 @@ function viewMenu(s: MenuSnapshot): TopMenu {
         kind: "item",
         id: "view.openPanel",
         label: "Open View Panel",
-        title: "Open the View panel for overlay, style, color, trail, and intensity settings",
+        title: "Open the View panel for intensity, colormap, rotation and overlay settings",
         run: () => {
           const st = store();
           if (st.hiddenPanels.includes("view")) st.togglePanelVisibility("view");
@@ -437,20 +427,6 @@ function viewMenu(s: MenuSnapshot): TopMenu {
       },
       SEP,
       { kind: "check", id: "view.sidePanel", label: "Side Panel", checked: !s.sidebarCollapsed, run: toggle("sidebarCollapsed") },
-      {
-        kind: "check",
-        id: "view.sidebarLeft",
-        label: "Sidebar on Left",
-        checked: s.sidebarSide === "left",
-        run: () => store().set("sidebarSide", store().sidebarSide === "left" ? "right" : "left"),
-      },
-      {
-        kind: "check",
-        id: "view.multiPanel",
-        label: "Allow Multiple Panels",
-        checked: s.sidebarMultiPanel,
-        run: () => store().setSidebarMultiPanel(!store().sidebarMultiPanel),
-      },
       panelsSubmenu(s),
       SEP,
       // PyQt's three zoom modes; turning one on turns the others off.
@@ -511,14 +487,6 @@ function viewMenu(s: MenuSnapshot): TopMenu {
         ),
       ),
       { kind: "check", id: "view.magnifier", label: "Magnifier When Moving Nodes", checked: s.showInset, run: toggle("showInset") },
-      SEP,
-      {
-        kind: "check",
-        id: "view.scrubProxies",
-        label: "Create Local Scrub Proxies for Network Videos (Desktop)",
-        checked: s.scrubProxyEnabled,
-        run: () => store().setScrubProxyEnabled(!store().scrubProxyEnabled),
-      },
     ],
   };
 }
@@ -988,10 +956,9 @@ function helpMenu(s: MenuSnapshot): TopMenu {
       { kind: "item", id: "help.docs", label: "Documentation", run: () => openExternal(getDocsUrl()) },
       { kind: "item", id: "help.tutorial", label: "Start Tutorial", run: () => void requestStartTutorial() },
       { kind: "item", id: "help.labelingTips", label: "Labeling Tips...", run: () => store().setLabelingTipsDialogOpen(true) },
-      { kind: "check", id: "help.hints", label: "Show Hints During Labeling", checked: s.showLabelingHints, run: () => store().toggle("showLabelingHints") },
       SEP,
       { kind: "item", id: "help.searchMenus", label: "Search Menus...", run: () => store().setMenuSearchDialogOpen(true) },
-      { kind: "item", id: "help.shortcuts", label: "Keyboard Shortcuts...", run: () => store().setShortcutsDialogOpen(true) },
+      { kind: "item", id: "help.shortcuts", label: "Keyboard Shortcuts...", run: () => openPreferences({ page: "shortcuts" }) },
       SEP,
       { kind: "item", id: "help.whatsNew", label: "New in SLEAP App", run: () => openExternal(`${getDocsUrl()}whats-new/`) },
       { kind: "item", id: "help.reportIssue", label: "Report Issue", run: () => openExternal("https://github.com/talmolab/sleap-app/issues") },

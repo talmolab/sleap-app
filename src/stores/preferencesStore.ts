@@ -69,9 +69,10 @@ interface PreferencesState {
   clearFocus: () => void;
   /**
    * Change one setting: validate, write, confirm it was saved, and record it
-   * for undo. Returns the validation or save error, or null.
+   * for undo. Returns the validation or save error, or null. `label`
+   * replaces the undo toast's "Name: old → new" (e.g. "Add Track: ⌘K").
    */
-  applySetting: (id: string, value: unknown, opts?: { record?: boolean }) => Promise<string | null>;
+  applySetting: (id: string, value: unknown, opts?: { record?: boolean; label?: string }) => Promise<string | null>;
   /** Change several at once as one undo step (page reset, Reset all). */
   applyMany: (changes: { id: string; value: unknown }[], label: string) => Promise<void>;
   undo: () => Promise<void>;
@@ -215,7 +216,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       markSaved(id, error);
       countPreference(id);
       if (opts.record !== false) {
-        const label = describe(def, prev, def.get());
+        const label = opts.label ?? describe(def, prev, def.get());
         set((s) => ({
           history: [...s.history, { label, changes: [{ id, prev, next: def.get() }] }].slice(-100),
           toast: { text: label, undo: true, at: Date.now() },
