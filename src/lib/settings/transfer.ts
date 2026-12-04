@@ -22,7 +22,6 @@
  * load checks. Fields this build doesn't know are ignored.
  */
 
-import { getPlatform } from "@/platform/index";
 import { APP_VERSION } from "@/lib/version";
 import { downloadFile } from "@/lib/exportUtils";
 import { toast } from "@/lib/notify";
@@ -293,6 +292,9 @@ export async function applyImport(plan: ImportPlan): Promise<void> {
 
 /** Save the file: native dialog on desktop, save picker or download in a browser. */
 async function saveJsonFile(text: string): Promise<string | null> {
+  // Loaded on use: the settings registry (and every panel that links to
+  // Preferences) imports this module, and most of them never need the platform layer.
+  const { getPlatform } = await import("@/platform/index");
   const platform = await getPlatform();
   if (platform.isTauri) {
     const path = await platform.showSaveDialog({
@@ -325,6 +327,7 @@ async function saveJsonFile(text: string): Promise<string | null> {
 }
 
 async function readJsonFile(): Promise<string | null> {
+  const { getPlatform } = await import("@/platform/index");
   const platform = await getPlatform();
   const picked = await platform.showOpenDialog({
     filters: [{ name: "SLEAP preferences", extensions: ["json"] }],
