@@ -137,7 +137,7 @@ What SLEAP sends, and what may control it. See [Usage Data](../usage-data.md).
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Share usage data**](../usage-data.md#turning-it-off) | Anonymous feature counts and errors. Never file names, paths or anything you typed. Reset leaves it alone. | On | Help ▸ Share Usage Data | Right away. |  |
-| [**Allow AI apps to control SLEAP**](../installation.md#ai-apps) | Lets AI apps you approve read and change the open project on this computer. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
+| [**Allow AI apps to control SLEAP**](../installation.md#ai-apps) | Lets AI apps you allow see the open project and suggest changes you review. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
 
 ## Advanced
 
