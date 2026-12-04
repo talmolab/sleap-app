@@ -91,10 +91,10 @@ The app will not let you quietly lose labels:
 
 ## Where preferences live
 
-**File ▸ Open Preferences Directory…** (desktop) opens the folder holding
-settings, transcode cache, and drafts. **File ▸ Clear Video Transcode Cache…**
+**Preferences ▸ Advanced ▸ Preferences folder** (desktop) opens the folder
+holding settings, transcode cache, and drafts. **File ▸ Clear Video Transcode Cache…**
 clears cached transcodes from there.
 
-**File ▸ Reset Preferences to Defaults…** puts display, navigation, panel-layout
-and text-size settings back to how a fresh install starts. It asks first, and
-keeps your update channel, video path fixes and track colors.
+**Preferences ▸ Advanced ▸ Reset all preferences** puts display, navigation,
+panel-layout, keyboard-shortcut and text-size settings back to how a fresh
+install starts. It lists what will change and asks first, and keeps your update channel, video path fixes and track colors.

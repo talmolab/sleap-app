@@ -268,7 +268,7 @@ export interface AppState {
    * Show contextual "gentle hint" toasts for common novice labeling pitfalls
    * (e.g. right-clicking to reveal missing nodes, double-clicking predictions
    * instead of drawing from scratch). Default on; toggled from
-   * Labels > Show Hints During Labeling for expert users who find them
+   * Preferences ▸ General ▸ Show hints during labeling for experts who find them
    * unnecessary. Persisted. See `lib/labelingHints.ts`.
    */
   showLabelingHints: boolean;
@@ -602,8 +602,6 @@ export interface AppState {
   newProjectDialogOpen: boolean;
   goToFrameDialogOpen: boolean;
   selectToFrameDialogOpen: boolean;
-  /** Go ▸ Frame Step Sizes… dialog. */
-  frameStepSizesDialogOpen: boolean;
   deletePredictionsDialogOpen: boolean;
   mergeProjectDialogOpen: boolean;
   /** Path to auto-load into the Merge dialog when it opens (seeded by an .slp drop). */
@@ -619,7 +617,6 @@ export interface AppState {
   exportPackageDialogOpen: boolean;
   /** Labels → Extract Clip options dialog: which variant is open, if any. */
   extractClipDialog: "clip" | "package" | null;
-  shortcutsDialogOpen: boolean;
   labelingTipsDialogOpen: boolean;
   helpDialogOpen: boolean;
   menuSearchDialogOpen: boolean;
@@ -795,7 +792,6 @@ export interface AppState {
   setOverlayModelsDialogOpen: (open: boolean) => void;
   setExportPackageDialogOpen: (open: boolean) => void;
   setExtractClipDialog: (variant: "clip" | "package" | null) => void;
-  setShortcutsDialogOpen: (open: boolean) => void;
   setLabelingTipsDialogOpen: (open: boolean) => void;
   setHelpDialogOpen: (open: boolean) => void;
   setDiagnosticsDialogOpen: (open: boolean) => void;
@@ -1165,7 +1161,6 @@ export const useAppStore = create<AppState>()(
       newProjectDialogOpen: false,
       goToFrameDialogOpen: false,
       selectToFrameDialogOpen: false,
-      frameStepSizesDialogOpen: false,
       deletePredictionsDialogOpen: false,
       mergeProjectDialogOpen: false,
       mergeProjectSeedPath: null,
@@ -1178,7 +1173,6 @@ export const useAppStore = create<AppState>()(
       overlayModelsDialogOpen: false,
       exportPackageDialogOpen: false,
       extractClipDialog: null,
-      shortcutsDialogOpen: false,
       labelingTipsDialogOpen: false,
       helpDialogOpen: false,
       menuSearchDialogOpen: false,
@@ -1748,11 +1742,6 @@ export const useAppStore = create<AppState>()(
       setExtractClipDialog: (variant) =>
         set((state) => {
           state.extractClipDialog = variant;
-        }),
-
-      setShortcutsDialogOpen: (open) =>
-        set((state) => {
-          state.shortcutsDialogOpen = open;
         }),
 
       setLabelingTipsDialogOpen: (open) =>

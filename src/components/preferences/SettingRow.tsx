@@ -253,7 +253,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
       </div>
 
       <div className="flex items-start gap-1">
-        {valueDef ? (
+        {def.control.kind === "custom" ? null : valueDef ? (
           <SettingControl
             def={valueDef}
             value={value}
@@ -384,6 +384,9 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
           </dd>
         </dl>
       )}
+
+      {/* A full-width editor (keyboard shortcuts) under the name and details. */}
+      {def.control.kind === "custom" && <div className="col-span-2 min-w-0">{def.control.render()}</div>}
     </div>
   );
 }

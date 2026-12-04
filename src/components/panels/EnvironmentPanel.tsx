@@ -32,13 +32,12 @@ import {
 import {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
 import { isTauri } from "../../platform/index";
+import { openPreferences, type OpenTarget } from "@/stores/preferencesStore";
 import { AiConnectorSection } from "./AiConnectorSection";
 import {
   classifyVersion,
@@ -195,6 +194,33 @@ function Section({
 function Actions({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-center justify-end gap-1 pt-1">{children}</div>
+  );
+}
+
+/**
+ * "Change in Preferences": the update channels, the interpreter and the AI
+ * apps switch are changed in one place, the Preferences window. The panel
+ * shows what they are set to and keeps the installs and status that follow.
+ */
+export function ChangeInPreferences({
+  to,
+  disabled = false,
+  title,
+}: {
+  to: OpenTarget;
+  disabled?: boolean;
+  title?: string;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      title={title ?? "Opens Preferences at this setting"}
+      onClick={() => openPreferences(to)}
+      className="shrink-0 text-[10px] text-primary underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      Change in Preferences
+    </button>
   );
 }
 
@@ -752,7 +778,6 @@ export function AppUpdateSection() {
   // that anything had gone wrong.
   const [checkError, setCheckError] = useState<string | null>(null);
   const channel = useAppStore((s) => s.updateChannel);
-  const setChannel = useAppStore((s) => s.setUpdateChannel);
 
   // Guards against a stale response from an earlier channel overwriting a
   // fresher one: check_update's requests can resolve out of order (e.g. a
@@ -963,31 +988,16 @@ export function AppUpdateSection() {
 
       <Field label="Channel">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Select
-            value={channel}
-            onValueChange={(v) => setChannel(v as UpdateChannel)}
-            // NOT disabled while `checking`: a check that never settles (a hung
-            // request, or a panic in check_update leaving the invoke promise
-            // unresolved) would grey this out forever with no way back. See
-            // tests/unit/environmentPanelCheckFailure.test.tsx.
-            disabled={updating || isLocalBuild}
-          >
-            <SelectTrigger
-              className={cn(
-                "h-5 w-auto gap-1 px-1.5 text-[10px]",
-                isLocalBuild && "opacity-60"
-              )}
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {UPDATE_CHANNELS.map((c) => (
-                <SelectItem key={c.value} value={c.value} className="text-xs">
-                  {c.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <span className="truncate" data-testid="update-channel">
+            {UPDATE_CHANNELS.find((c) => c.value === channel)?.label ?? channel}
+          </span>
+          {/* Changed in Preferences ▸ Updates & environment; this section
+              re-checks the new channel as soon as it changes. NOT disabled
+              while `checking`: a check that never settles (a hung request,
+              or a panic in check_update leaving the invoke promise
+              unresolved) would lock it forever with no way back. See
+              tests/unit/environmentPanelCheckFailure.test.tsx. */}
+          <ChangeInPreferences to={{ id: "updates.appChannel" }} disabled={updating} />
           <Hint>
             <p>
               <span className="font-semibold">Stable</span> — full releases
@@ -1153,8 +1163,6 @@ export function EnvironmentPanel({
     installLog,
     installTarget,
     refresh,
-    setSleapNnChannel,
-    selectPython,
     doInstallPython,
     doInstallTool,
     installExtras,
@@ -1209,8 +1217,6 @@ export function EnvironmentPanel({
   const detected = detectionStatus === "done" || detectionStatus === "error";
   const isInstalling = installStatus === "installing";
 
-  const managedInterps = interpreters.filter((i) => i.source === "managed");
-  const systemInterps = interpreters.filter((i) => i.source === "system");
 
   return (
     <div
@@ -1364,55 +1370,19 @@ export function EnvironmentPanel({
                 {showAdvancedPython && (
                   <div className="mt-1 flex flex-col gap-1">
                     <Field label="Interpreter" align="start">
-                      {interpreters.length > 0 ? (
-                        <Select
-                          value={selectedPythonPath ?? ""}
-                          onValueChange={(path) => selectPython(path)}
-                        >
-                          <SelectTrigger className="h-6 text-[10px]">
-                            <SelectValue placeholder="uv picks one automatically" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {managedInterps.length > 0 && (
-                              <SelectGroup>
-                                <SelectLabel className="text-[10px]">
-                                  uv Managed
-                                </SelectLabel>
-                                {managedInterps.map((i) => (
-                                  <SelectItem
-                                    key={i.path}
-                                    value={i.path!}
-                                    className="text-xs"
-                                  >
-                                    Python {i.version}
-                                    {!isPythonVersionCompatible(i.version)
-                                      ? " (unsupported by sleap-nn 0.4)"
-                                      : ""}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            )}
-                            {systemInterps.length > 0 && (
-                              <SelectGroup>
-                                <SelectLabel className="text-[10px]">
-                                  System
-                                </SelectLabel>
-                                {systemInterps.map((i) => (
-                                  <SelectItem
-                                    key={i.path}
-                                    value={i.path!}
-                                    className="text-xs"
-                                  >
-                                    Python {i.version}
-                                    {!isPythonVersionCompatible(i.version)
-                                      ? " (unsupported by sleap-nn 0.4)"
-                                      : ""}
-                                  </SelectItem>
-                                ))}
-                              </SelectGroup>
-                            )}
-                          </SelectContent>
-                        </Select>
+                      {interpreters.length > 0 || selectedPythonPath ? (
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate" data-testid="selected-interpreter">
+                            {(() => {
+                              if (!selectedPythonPath) return "uv picks one automatically";
+                              const sel = interpreters.find((i) => i.path === selectedPythonPath);
+                              return sel
+                                ? `Python ${sel.version} (${sel.source === "managed" ? "uv managed" : "system"})`
+                                : "Custom path";
+                            })()}
+                          </span>
+                          <ChangeInPreferences to={{ id: "updates.python" }} />
+                        </span>
                       ) : (
                         <Detail>No Python interpreters found.</Detail>
                       )}
@@ -1603,29 +1573,16 @@ export function EnvironmentPanel({
 
             <Field label="Channel">
               <div className="flex min-w-0 items-center gap-1.5">
-                <Select
-                  value={sleapNnChannel}
-                  onValueChange={(v) => setSleapNnChannel(v as SleapNnChannel)}
+                <span className="truncate" data-testid="sleap-nn-channel">
+                  {SLEAP_NN_CHANNELS.find((c) => c.value === sleapNnChannel)?.label ?? sleapNnChannel}
+                </span>
+                {/* Changed in Preferences; the Install / Switch / Update
+                    actions below follow the new channel. */}
+                <ChangeInPreferences
+                  to={{ id: "updates.sleapNnChannel" }}
                   disabled={isInstalling}
-                >
-                  <SelectTrigger
-                    aria-label="sleap-nn channel"
-                    className="h-5 w-auto gap-1 px-1.5 text-[10px]"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SLEAP_NN_CHANNELS.map((c) => (
-                      <SelectItem
-                        key={c.value}
-                        value={c.value}
-                        className="text-xs"
-                      >
-                        {c.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  title={isInstalling ? "Wait for the install to finish" : undefined}
+                />
                 <Hint>
                   <p>
                     <span className="font-semibold">Stable</span> — full

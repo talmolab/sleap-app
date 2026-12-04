@@ -124,15 +124,24 @@ describe("AI connector setting", () => {
     expect(screen.getByTestId("ai-connect-app")).toBeTruthy();
   });
 
-  // Why: turning it on offers "Connect an AI app" (no command with a token to paste).
-  it("the panel toggles and offers to connect an AI app", async () => {
+  // Why: the switch lives in Preferences (one place to change it); the panel
+  // shows its state, links there, and once on offers "Connect an AI app"
+  // (no command with a token to paste).
+  it("the panel shows the switch, links to Preferences, and offers to connect an AI app", async () => {
     fakeBackend("main");
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
     render(<AiConnectorSection />);
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
+    expect(screen.queryByRole("checkbox", { name: "Allow AI apps to control SLEAP" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Change in Preferences" }));
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
     expect(screen.queryByTestId("ai-connect-app")).toBeNull();
     await act(async () => {
-      fireEvent.click(screen.getByRole("checkbox", { name: "Allow AI apps to control SLEAP" }));
+      await useAiConnectorStore.getState().setEnabled(true);
       await new Promise((r) => setTimeout(r, 0));
     });
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("On");
     fireEvent.click(screen.getByTestId("ai-connect-app"));
     expect(useAiConnectorStore.getState().connectOpen).toBe(true);
   });

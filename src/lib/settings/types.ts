@@ -13,6 +13,8 @@
  * never changes how or where it is saved.
  */
 
+import type { ReactNode } from "react";
+
 /** A page of the Preferences window. */
 export type SettingsPageId =
   | "general"
@@ -72,6 +74,16 @@ export type SettingControl =
       kind: "action";
       buttonLabel: string;
       run: () => void | Promise<void>;
+    }
+  | {
+      /**
+       * An editor too rich for one control (the keyboard shortcuts list),
+       * drawn full width under the row's name. A value setting with this
+       * control keeps the row's reset button, details and "Saved" mark; the
+       * editor makes its changes through `applySetting`, so they are undoable.
+       */
+      kind: "custom";
+      render: () => ReactNode;
     };
 
 // Lists hold settings of many value types; `any` lets one array hold them all

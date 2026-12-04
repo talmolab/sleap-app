@@ -35,7 +35,9 @@ import { MENU_SHORTCUT_ACTIONS, menuItemForAction } from "@/lib/menu/menuShortcu
 import { toNativeSpec, type NativeNode } from "@/lib/menu/nativeMenu";
 import { searchableCommands } from "@/lib/menu/searchable";
 import { resetPreferencesToDefaults } from "@/lib/preferences";
-import { ShortcutsDialog } from "@/components/dialogs/ShortcutsDialog";
+import { ShortcutsEditor } from "@/components/preferences/ShortcutsEditor";
+import { PreferencesWindow } from "@/components/preferences/PreferencesWindow";
+import { usePreferencesStore } from "@/stores/preferencesStore";
 
 /** PyQt SLEAP's sleap/config/shortcuts.yaml (develop), verbatim. */
 const PYQT_DEFAULT_YAML = `add instance: Ctrl+I
@@ -290,10 +292,12 @@ describe("conflicts", () => {
   });
 });
 
-describe("the dialog", () => {
+describe("the editor (Preferences ▸ Keyboard shortcuts)", () => {
   let confirms: string[];
   let answer: boolean;
   beforeEach(() => {
+    localStorage.clear();
+    usePreferencesStore.setState({ open: false, history: [], toast: null, flash: null, saveError: null, query: "", changedOnly: false });
     confirms = [];
     answer = true;
     useConfirmStore.setState({
@@ -304,42 +308,54 @@ describe("the dialog", () => {
     } as never);
   });
 
-  function openDialog() {
-    render(<ShortcutsDialog open onOpenChange={() => {}} />);
+  function openEditor() {
+    render(<ShortcutsEditor />);
   }
   const keyButton = (action: string) =>
     document.querySelector(`[data-action="${action}"] button`) as HTMLButtonElement;
 
-  // The whole flow: click a key, press one in use, answer the question, Save.
-  it("asks before moving a key and saves the move", async () => {
-    openDialog();
+  // The whole flow: click a key, press one in use, answer the question; the
+  // move applies and saves at once, as every preference does.
+  it("asks before moving a key and applies the move at once", async () => {
+    openEditor();
     fireEvent.click(keyButton("add track"));
     press("KeyK", { mod: true });
     await waitFor(() => expect(confirms).toHaveLength(1));
     expect(confirms[0]).toContain("is used by Delete Area Predictions — move it here?");
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("moved from Delete Area Predictions"));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(useAppStore.getState().shortcutOverrides).toEqual({
-      "add track": ["$mod+KeyK"],
-      "delete area predictions": [],
-    });
+    await waitFor(() =>
+      expect(useAppStore.getState().shortcutOverrides).toEqual({
+        "add track": ["$mod+KeyK"],
+        "delete area predictions": [],
+      }),
+    );
+    expect(screen.getByRole("status").textContent).toContain("moved from Delete Area Predictions");
+  });
+
+  // A move is one undo step: Undo gives the key back to the other action too.
+  it("undoes a move in one step", async () => {
+    openEditor();
+    fireEvent.click(keyButton("add track"));
+    press("KeyK", { mod: true });
+    await waitFor(() => expect(Object.keys(useAppStore.getState().shortcutOverrides)).toHaveLength(2));
+    expect(usePreferencesStore.getState().toast?.text).toContain("Add Track");
+    await act(() => usePreferencesStore.getState().undo());
+    expect(useAppStore.getState().shortcutOverrides).toEqual({});
   });
 
   // No means nothing changes.
   it("keeps both actions as they were when the move is declined", async () => {
     answer = false;
-    openDialog();
+    openEditor();
     fireEvent.click(keyButton("add track"));
     press("KeyK", { mod: true });
     await waitFor(() => expect(confirms).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(useAppStore.getState().shortcutOverrides).toEqual({});
   });
 
-  // A captured key must not also run its action (here: N would mark the frame negative).
+  // A captured key must not also run its action (here: H would toggle Show Instances).
   it("doesn't let the key being captured reach the app", () => {
     renderHook(() => useKeyboardShortcuts());
-    openDialog();
+    openEditor();
     const before = useAppStore.getState().showInstances;
     fireEvent.click(keyButton("add track"));
     press("KeyH");
@@ -347,15 +363,41 @@ describe("the dialog", () => {
     expect(confirms[0]).toContain("is used by Show Instances");
   });
 
-  // Cancel throws the draft away (PyQt's Cancel).
-  it("changes nothing on Cancel", () => {
-    let open = true;
-    render(<ShortcutsDialog open={open} onOpenChange={(v) => (open = v)} />);
+  // Inside the Preferences window (which keeps key presses to itself and
+  // closes on Esc) a key is still captured, and Esc only stops capturing.
+  it("captures keys inside the Preferences window, where Esc cancels without closing it", async () => {
+    act(() => usePreferencesStore.getState().openPreferences({ page: "shortcuts" }));
+    render(<PreferencesWindow />);
+    fireEvent.click(keyButton("add track"));
+    expect(useAppStore.getState().shortcutCaptureActive).toBe(true);
+    // Pressed on the focused key button, inside the window: without the
+    // capture, the window's own handler would close it on Esc.
+    act(() => {
+      keyButton("add track").dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(useAppStore.getState().shortcutCaptureActive).toBe(false);
+    expect(usePreferencesStore.getState().open).toBe(true);
+    expect(useAppStore.getState().shortcutOverrides).toEqual({});
+
     fireEvent.click(keyButton("add track"));
     press("KeyG");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(open).toBe(false);
-    expect(useAppStore.getState().shortcutOverrides).toEqual({});
+    await waitFor(() => expect(useAppStore.getState().shortcutOverrides).toEqual({ "add track": ["KeyG"] }));
+    expect(usePreferencesStore.getState().open).toBe(true);
+    // The row marks the change, and the page reset puts every key back.
+    fireEvent.click(screen.getByRole("button", { name: "Restore page defaults" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Reset Shortcut keys\?/ }));
+    await waitFor(() => expect(useAppStore.getState().shortcutOverrides).toEqual({}));
+  });
+
+  it("resets every shortcut at once, undoably", async () => {
+    useAppStore.setState({ shortcutOverrides: { "add track": ["KeyG"] } });
+    openEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Reset all shortcuts" }));
+    await waitFor(() => expect(useAppStore.getState().shortcutOverrides).toEqual({}));
+    await act(() => usePreferencesStore.getState().undo());
+    expect(useAppStore.getState().shortcutOverrides).toEqual({ "add track": ["KeyG"] });
   });
 });
 
@@ -686,7 +728,7 @@ describe("capturing a ⌘ key on the macOS desktop app", () => {
   // pressed (or the dialog goes away), so the accelerators come back.
   it("is on only while the dialog waits for a key", () => {
     useConfirmStore.setState({ confirm: async () => false } as never);
-    const { unmount } = render(<ShortcutsDialog open onOpenChange={() => {}} />);
+    const { unmount } = render(<ShortcutsEditor />);
     const keyButton = document.querySelector('[data-action="add track"] button') as HTMLButtonElement;
     fireEvent.click(keyButton);
     expect(useAppStore.getState().shortcutCaptureActive).toBe(true);
