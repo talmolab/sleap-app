@@ -36,6 +36,7 @@ beforeEach(() => {
     pending: [],
     activity: {},
     connectOpen: false,
+    levels: {},
   });
 });
 afterEach(cleanup);
@@ -157,6 +158,39 @@ describe("taking AI apps over", () => {
     );
     render(<AiConnectedIndicator />);
     expect(screen.getByTestId("ai-connected").textContent).toContain("Claude Code");
+  });
+});
+
+describe("permission levels in the panel", () => {
+  // Why: the user turns levels on and off here; Look can't be turned off, and only Look and Suggest start on.
+  it("shows the ready levels and saves a change", async () => {
+    render(<AiConnectorSection />);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const look = screen.getByRole("checkbox", { name: "Look" });
+    expect(look.getAttribute("data-state")).toBe("checked");
+    expect(look.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("checkbox", { name: "Suggest" }).getAttribute("data-state")).toBe("checked");
+    const nav = screen.getByRole("checkbox", { name: "Navigate" });
+    expect(nav.getAttribute("data-state")).toBe("unchecked");
+    expect(screen.getByRole("checkbox", { name: "Run jobs" }).getAttribute("data-state")).toBe("unchecked");
+    fireEvent.click(nav);
+    expect(useAiConnectorStore.getState().levels).toEqual({ navigate: true });
+  });
+});
+
+describe("approval lists the levels", () => {
+  // Why: levels are global, so the popup must say what this app would get right now.
+  it("shows exactly the levels that are on", () => {
+    useAiConnectorStore.setState({ levels: { navigate: true } });
+    render(<AiApprovalDialog />);
+    act(() => useAiConnectorStore.getState().requestApproval("cursor-vscode", "Cursor"));
+    const text = screen.getByTestId("ai-approval-levels").textContent ?? "";
+    expect(text).toContain("Look:");
+    expect(text).toContain("Suggest:");
+    expect(text).toContain("Navigate:");
+    expect(text).not.toContain("Edit:");
   });
 });
 

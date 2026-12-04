@@ -1,0 +1,356 @@
+/**
+ * Look (read-only) tools: what the user is looking at, any frame as text or
+ * as a picture, and the project's videos, skeleton, frames and tracks. They
+ * never change anything, not even the user's view.
+ */
+import { useAppStore } from "@/stores/appStore";
+import { useQcStore } from "@/stores/qcStore";
+import type { Labels, LabeledFrame } from "@/types";
+import { AutomationError } from "./errors";
+import { describeInstance, instanceId } from "./instances";
+import { listQcFlags, requireLabels } from "./qcFlags";
+import { DEFAULT_MAX_EDGE, renderFrame, type RenderOverlay } from "./render";
+import { textResult, type JsonSchema, type Tool } from "./registry";
+import type { BBox } from "./coords";
+import { bytesToBase64 } from "./bytes";
+
+const round1 = (v: number) => Math.round(v * 10) / 10;
+
+export const VIDEO_ARG: JsonSchema = {
+  type: "integer",
+  minimum: 0,
+  description: "Video index (from list_videos). Default: the video on screen.",
+};
+export const FRAME_ARG: JsonSchema = {
+  type: "integer",
+  minimum: 0,
+  description: "Frame index (0-based). Default: the frame on screen.",
+};
+const LIMIT: JsonSchema = { type: "integer", minimum: 1, maximum: 500, description: "Most items to return (default 100)." };
+const CURSOR: JsonSchema = { type: "string", description: "next_cursor from the previous page." };
+
+/** One page of a list: `limit` items after `cursor` (an offset), and the next cursor. */
+export function page<T>(all: T[], args: Record<string, unknown>, def = 100) {
+  const limit = (args.limit as number | undefined) ?? def;
+  const offset = args.cursor === undefined ? 0 : Number(args.cursor);
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new AutomationError("BAD_INPUT", `cursor "${String(args.cursor)}" isn't one this tool returned.`);
+  }
+  const items = all.slice(offset, offset + limit);
+  const next = offset + items.length;
+  return { total: all.length, items, next_cursor: next < all.length ? String(next) : null };
+}
+
+/** The video and frame a tool means: the arguments, or what's on screen. */
+export function resolveFrame(labels: Labels, args: Record<string, unknown>) {
+  const app = useAppStore.getState();
+  const onScreen = app.video ? labels.videos.indexOf(app.video) : -1;
+  const videoIdx = (args.video as number | undefined) ?? onScreen;
+  if (videoIdx < 0) throw new AutomationError("BAD_INPUT", "No video is on screen; pass video (see list_videos).");
+  const video = labels.videos[videoIdx];
+  if (!video) throw new AutomationError("BAD_INPUT", `No video ${videoIdx}; the project has ${labels.videos.length}.`);
+  const frameIdx = (args.frame as number | undefined) ?? (videoIdx === onScreen ? app.frameIdx : 0);
+  const frames = video.shape?.[0];
+  if (typeof frames === "number" && frames > 0 && frameIdx >= frames) {
+    throw new AutomationError("BAD_INPUT", `Video ${videoIdx} has frames 0–${frames - 1}; there is no frame ${frameIdx}.`);
+  }
+  return { videoIdx, video, frameIdx };
+}
+
+const isSuggested = (labels: Labels, videoIdx: number, frameIdx: number) =>
+  (labels.suggestions ?? []).some((s) => s.frameIdx === frameIdx && labels.videos.indexOf(s.video) === videoIdx);
+
+/** Open QC flags per frame ("v:f" → count), when Label QC has run on this project. */
+function qcFlagsByFrame(labels: Labels): Map<string, number> | null {
+  const qc = useQcStore.getState();
+  if (qc.labels !== labels || qc.state !== "done") return null;
+  const m = new Map<string, number>();
+  for (const f of listQcFlags()) m.set(`${f.videoIdx}:${f.frameIdx}`, (m.get(`${f.videoIdx}:${f.frameIdx}`) ?? 0) + 1);
+  return m;
+}
+
+export const getViewTool: Tool = {
+  name: "get_view",
+  level: "look",
+  description:
+    "What the user is looking at right now: the video and frame on screen, the selected instance (id, as get_frame gives it), the part of the frame in view (frame pixels), the zoom mode, the clip selected on the seekbar, and which panels are open. Use it when the user says \"this frame\" or \"this one\".",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  annotations: { title: "Get the user's view", readOnlyHint: true, openWorldHint: false },
+  async handler() {
+    const app = useAppStore.getState();
+    const labels = requireLabels();
+    const videoIdx = app.video ? labels.videos.indexOf(app.video) : null;
+    const lf = app.video ? labels.find({ video: app.video, frameIdx: app.frameIdx })[0] : undefined;
+    const selected = lf && app.instance && lf.instances.includes(app.instance) && videoIdx !== null
+      ? instanceId(videoIdx, lf, app.instance)
+      : null;
+    const r = app.visibleSceneRect;
+    return textResult({
+      video: videoIdx,
+      frame: app.frameIdx,
+      selected_instance: selected,
+      visible_rect: r ? r.map(round1) : null,
+      zoom: app.actualSize ? "actual size" : app.followSelection ? "follow selection" : app.fit ? "fit" : "custom",
+      seekbar_selection: app.frameRange ? { start: app.frameRange[0], end: app.frameRange[1] } : null,
+      open_panels: app.sidebarCollapsed ? [] : app.sidebarOpenPanels,
+      label_qc_review_open: useQcStore.getState().reviewOpen,
+      playing: app.isPlaying,
+    });
+  },
+};
+
+export const getFrameTool: Tool = {
+  name: "get_frame",
+  level: "look",
+  description:
+    "One frame as text: every instance on it (user labels and predictions) with its id, track, score and node positions by name in FRAME PIXELS (origin top-left; null = not placed; visible false = marked not visible), plus whether the frame is a negative (no-animal) frame, on the suggestions list, and how many open Label QC flags it has. Defaults to the frame on screen. Cheaper than render_frame; use render_frame when you need to see the image.",
+  inputSchema: {
+    type: "object",
+    properties: { video: VIDEO_ARG, frame: FRAME_ARG },
+    additionalProperties: false,
+  },
+  annotations: { title: "Get a frame's labels", readOnlyHint: true, openWorldHint: false },
+  async handler(args) {
+    const labels = requireLabels();
+    const { videoIdx, video, frameIdx } = resolveFrame(labels, args);
+    const lf: LabeledFrame | undefined = labels.find({ video, frameIdx })[0];
+    const qc = qcFlagsByFrame(labels);
+    return textResult({
+      video: videoIdx,
+      frame: frameIdx,
+      negative: lf?.isNegative ?? false,
+      suggested: isSuggested(labels, videoIdx, frameIdx),
+      qc_flags: qc ? (qc.get(`${videoIdx}:${frameIdx}`) ?? 0) : "Label QC not run",
+      instances: lf ? lf.instances.map((i) => describeInstance(videoIdx, lf, i)) : [],
+    });
+  },
+};
+
+export const renderFrameTool: Tool = {
+  name: "render_frame",
+  level: "look",
+  description:
+    "A picture of any frame with its poses drawn and node names on. Whole frame by default; pass instance (an id from get_frame) to crop and enlarge around it with others dimmed, or crop [x1, y1, x2, y2] in frame pixels. overlay picks which poses to draw. Returns a render_id, the scale, and (with instance) its nodes IN THIS PICTURE'S PIXELS. The user's view doesn't move.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      video: VIDEO_ARG,
+      frame: FRAME_ARG,
+      instance: { type: "string", description: "Instance id from get_frame to focus on." },
+      crop: {
+        type: "array",
+        items: { type: "number" },
+        minItems: 4,
+        maxItems: 4,
+        description: "[x1, y1, x2, y2] in frame pixels: show this part of the frame (padded).",
+      },
+      overlay: {
+        type: "string",
+        enum: ["both", "labels", "predictions", "none"],
+        description: "Which poses to draw (default both).",
+      },
+      max_edge: {
+        type: "integer",
+        minimum: 256,
+        maximum: 1568,
+        description: `Longest side of the picture in pixels (default ${DEFAULT_MAX_EDGE}).`,
+      },
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "Render a frame", readOnlyHint: true, openWorldHint: false },
+  async handler(args) {
+    const labels = requireLabels();
+    const { videoIdx, frameIdx } = resolveFrame(labels, args);
+    const r = await renderFrame(videoIdx, frameIdx, {
+      instanceId: args.instance as string | undefined,
+      crop: (args.crop as BBox | undefined) ?? null,
+      overlay: args.overlay as RenderOverlay | undefined,
+      maxEdge: args.max_edge as number | undefined,
+    });
+    return {
+      content: [
+        { type: "image", data: bytesToBase64(r.png), mimeType: "image/png" },
+        {
+          type: "text",
+          text: JSON.stringify(
+            {
+              render_id: r.renderId,
+              video: videoIdx,
+              frame: frameIdx,
+              instance: r.instanceId,
+              width: r.width,
+              height: r.height,
+              scale: Math.round(r.transform.scale * 1000) / 1000,
+              // Frame pixels of the picture's top-left corner.
+              origin: [r.transform.originX + r.transform.offsetX, r.transform.originY + r.transform.offsetY],
+              nodes: r.instanceId ? r.nodes : undefined,
+            },
+            null,
+            2,
+          ),
+        },
+      ],
+    };
+  },
+};
+
+export const listVideosTool: Tool = {
+  name: "list_videos",
+  level: "look",
+  description: "The project's videos: index, file, size, frame count, and how many frames have labels or predictions.",
+  inputSchema: { type: "object", properties: { limit: LIMIT, cursor: CURSOR }, additionalProperties: false },
+  annotations: { title: "List videos", readOnlyHint: true, openWorldHint: false },
+  async handler(args) {
+    const labels = requireLabels();
+    const app = useAppStore.getState();
+    const counts = labels.videos.map(() => ({ labeled: 0, user: 0, predicted: 0 }));
+    for (const lf of labels.labeledFrames) {
+      const c = counts[labels.videos.indexOf(lf.video)];
+      if (!c) continue;
+      const u = lf.userInstances.length;
+      if (u > 0) c.labeled++;
+      c.user += u;
+      c.predicted += lf.predictedInstances.length;
+    }
+    const all = labels.videos.map((v, i) => ({
+      video: i,
+      file: v.filename,
+      frames: v.shape?.[0] ?? null,
+      height: v.shape?.[1] ?? null,
+      width: v.shape?.[2] ?? null,
+      labeled_frames: counts[i].labeled,
+      user_instances: counts[i].user,
+      predicted_instances: counts[i].predicted,
+      on_screen: v === app.video,
+    }));
+    const p = page(all, args);
+    return textResult({ total: p.total, videos: p.items, next_cursor: p.next_cursor });
+  },
+};
+
+export const getSkeletonTool: Tool = {
+  name: "get_skeleton",
+  level: "look",
+  description: "The skeleton(s): node names in order, edges and left/right symmetry pairs, by node name.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  annotations: { title: "Get the skeleton", readOnlyHint: true, openWorldHint: false },
+  async handler() {
+    const labels = requireLabels();
+    return textResult({
+      skeletons: labels.skeletons.map((s, i) => ({
+        skeleton: i,
+        name: s.name ?? null,
+        nodes: s.nodeNames,
+        edges: s.edgeIndices.map(([a, b]) => [s.nodeNames[a], s.nodeNames[b]]),
+        symmetries: s.symmetryNames,
+      })),
+    });
+  },
+};
+
+const FILTERS = ["labeled", "user", "predicted", "suggested", "negative", "qc"] as const;
+type FrameFilter = (typeof FILTERS)[number];
+
+export const listFramesTool: Tool = {
+  name: "list_frames",
+  level: "look",
+  description:
+    "Frames by kind, in video then frame order: labeled (any instance), user (user labels), predicted (predictions), suggested (on the suggestions list), negative (marked as having no animal), qc (with open Label QC flags). Each with its counts of user and predicted instances. Paged.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      filter: { type: "string", enum: [...FILTERS], description: "Which frames (default labeled)." },
+      video: { type: "integer", minimum: 0, description: "Only this video." },
+      limit: LIMIT,
+      cursor: CURSOR,
+    },
+    additionalProperties: false,
+  },
+  annotations: { title: "List frames", readOnlyHint: true, openWorldHint: false },
+  async handler(args) {
+    const labels = requireLabels();
+    const filter = (args.filter as FrameFilter | undefined) ?? "labeled";
+    const onlyVideo = args.video as number | undefined;
+    if (onlyVideo !== undefined && !labels.videos[onlyVideo]) {
+      throw new AutomationError("BAD_INPUT", `No video ${onlyVideo}; the project has ${labels.videos.length}.`);
+    }
+    const byKey = new Map<string, LabeledFrame>();
+    for (const lf of labels.labeledFrames) byKey.set(`${labels.videos.indexOf(lf.video)}:${lf.frameIdx}`, lf);
+    let keys: Array<[number, number]>;
+    if (filter === "suggested") {
+      keys = (labels.suggestions ?? []).map((s) => [labels.videos.indexOf(s.video), s.frameIdx]);
+    } else if (filter === "qc") {
+      const qc = qcFlagsByFrame(labels);
+      if (!qc) {
+        throw new AutomationError("NO_QC_RUN", "Label QC hasn't been run. Ask the user to run Analyze → Label Quality Check.");
+      }
+      keys = [...qc.keys()].map((k) => k.split(":").map(Number) as [number, number]);
+    } else {
+      const keep = (lf: LabeledFrame) =>
+        filter === "labeled"
+          ? lf.instances.length > 0
+          : filter === "user"
+            ? lf.userInstances.length > 0
+            : filter === "predicted"
+              ? lf.predictedInstances.length > 0
+              : lf.isNegative;
+      keys = labels.labeledFrames.filter(keep).map((lf) => [labels.videos.indexOf(lf.video), lf.frameIdx]);
+    }
+    const seen = new Set<string>();
+    const rows = keys
+      .filter(([v, f]) => v >= 0 && (onlyVideo === undefined || v === onlyVideo) && !seen.has(`${v}:${f}`) && !!seen.add(`${v}:${f}`))
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      .map(([v, f]) => {
+        const lf = byKey.get(`${v}:${f}`);
+        return { video: v, frame: f, user: lf?.userInstances.length ?? 0, predicted: lf?.predictedInstances.length ?? 0 };
+      });
+    const p = page(rows, args);
+    return textResult({ filter, total: p.total, frames: p.items, next_cursor: p.next_cursor });
+  },
+};
+
+export const listTracksTool: Tool = {
+  name: "list_tracks",
+  level: "look",
+  description: "The tracks (animal identities): name, how many user and predicted instances carry it, and the first and last frame it appears on in each video.",
+  inputSchema: { type: "object", properties: { limit: LIMIT, cursor: CURSOR }, additionalProperties: false },
+  annotations: { title: "List tracks", readOnlyHint: true, openWorldHint: false },
+  async handler(args) {
+    const labels = requireLabels();
+    const tracks = labels.tracks ?? [];
+    const stats = new Map(tracks.map((t) => [t, { user: 0, predicted: 0, spans: new Map<number, [number, number]>() }]));
+    for (const lf of labels.labeledFrames) {
+      const v = labels.videos.indexOf(lf.video);
+      for (const inst of lf.instances) {
+        const st = inst.track ? stats.get(inst.track) : undefined;
+        if (!st) continue;
+        if (lf.userInstances.includes(inst)) st.user++;
+        else st.predicted++;
+        const span = st.spans.get(v);
+        st.spans.set(v, span ? [Math.min(span[0], lf.frameIdx), Math.max(span[1], lf.frameIdx)] : [lf.frameIdx, lf.frameIdx]);
+      }
+    }
+    const all = tracks.map((t) => {
+      const st = stats.get(t)!;
+      return {
+        name: t.name,
+        user_instances: st.user,
+        predicted_instances: st.predicted,
+        spans: [...st.spans].sort((a, b) => a[0] - b[0]).map(([video, [first, last]]) => ({ video, first, last })),
+      };
+    });
+    const p = page(all, args);
+    return textResult({ total: p.total, tracks: p.items, next_cursor: p.next_cursor });
+  },
+};
+
+export const LOOK_TOOLS: Tool[] = [
+  getViewTool,
+  getFrameTool,
+  renderFrameTool,
+  listVideosTool,
+  getSkeletonTool,
+  listFramesTool,
+  listTracksTool,
+];

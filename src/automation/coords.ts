@@ -44,6 +44,9 @@ export function frameToRender(t: RenderTransform, x: number, y: number): [number
   return [(x - t.offsetX - t.originX) * t.scale, (y - t.offsetY - t.originY) * t.scale];
 }
 
+/** A box `[x1, y1, x2, y2]`. */
+export type BBox = [number, number, number, number];
+
 /** Bounding box `[x1, y1, x2, y2]` of the placed, visible points; null if none. */
 export function instanceBBox(
   points: readonly { xy: readonly [number, number] | number[]; visible: boolean }[],
