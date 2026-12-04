@@ -703,6 +703,14 @@ export interface LocalTrainingOptions {
   exportFormat?: "none" | "onnx" | "tensorrt";
   /** Run post-training inference on the exported model (falls back to the checkpoint on failure). */
   useExportedForInference?: boolean;
+  /** Max epochs for every model of THIS run only (an AI app's request); the saved configs keep theirs. */
+  maxEpochs?: number;
+}
+
+/** `config` with every model's max epochs set to `n`, for one run. */
+export function withRunMaxEpochs(config: TrainingConfig, n: number | undefined): TrainingConfig {
+  if (n === undefined) return config;
+  return { ...config, configs: config.configs.map((c) => ({ ...c, hyperparams: { ...c.hyperparams, maxEpochs: n } })) };
 }
 
 // Session guard: whether we've already confirmed sleap-nn's [export] extra
@@ -2521,7 +2529,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // really uses several different skeletons (a worker-side file is its own).
     if (remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
     const localOpts = opts && !("remote" in opts) ? opts as LocalTrainingOptions : undefined;
-    let { config } = get();
+    let config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
     // A job that uses the open project (its labels, or predictions merged back
     // into it): a View only project asks to allow editing first (Cancel stops
     // the job), and when the job reads a 2.x downgrade copy (remote worker, or
@@ -2643,7 +2651,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const pinned = applyReusePins(config.modelType, config.configs);
       if (pinned !== config.configs) {
         set((s) => ({ config: { ...s.config, configs: pinned } }));
-        config = get().config;
+        config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
       }
       // Re-check the picks now: a folder may have moved since, or the pick
       // may come from another project. Locally the folder is re-read; the
