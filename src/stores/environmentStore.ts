@@ -7,6 +7,7 @@
 
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import {
   detectUv,
   detectGpu,
@@ -1141,6 +1142,7 @@ export const useEnvironmentStore = create<EnvironmentState>()(
     }),
     {
       name: "sleap-app-environment",
+      storage: crossWindowStorage<Partial<EnvironmentState>>(),
       // v1: v0.1.x persisted `sleapNnChannel: "stable"` by default (with
       // `sleapNnChannelExplicitlySet` absent/false). On 0.2 pre-releases, reset
       // non-explicit "stable" entries to the 0.2 default ("prerelease") once so
@@ -1167,3 +1169,6 @@ export const useEnvironmentStore = create<EnvironmentState>()(
     }
   )
 );
+
+// The Python picked or the sleap-nn channel chosen in another window applies here too.
+followOtherWindows(useEnvironmentStore);

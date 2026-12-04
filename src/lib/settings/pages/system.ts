@@ -294,7 +294,7 @@ export const ADVANCED_SETTINGS: SettingDef[] = [
     id: "advanced.openFolder",
     page: "advanced",
     label: "Preferences folder",
-    description: "Opens the folder with SLEAP's caches and drafts in your file manager.",
+    description: "Opens SLEAP's .sleap-app folder: a backup of these preferences, caches and drafts.",
     docs: "guides/saving#where-preferences-live",
     aliases: ["open preferences directory", "caches", "drafts"],
     platform: "desktop",

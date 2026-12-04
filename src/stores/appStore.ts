@@ -9,6 +9,7 @@ import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { persist } from "zustand/middleware";
 import { subscribeWithSelector } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { enableMapSet, type Draft } from "immer";
 import type {
   Labels,
@@ -2415,6 +2416,8 @@ export const useAppStore = create<AppState>()(
     })),
     {
       name: PREFERENCES_STORAGE_KEY,
+      // Saves merge with what other windows saved instead of overwriting it.
+      storage: crossWindowStorage<Partial<AppState>>(),
       partialize: (state) =>
         Object.fromEntries(
           PERSISTED_KEYS.map((key) => [key, state[key]])
@@ -2496,3 +2499,18 @@ export const useAppStore = create<AppState>()(
     )
   )
 );
+
+/**
+ * Persisted fields each window keeps to itself when another window changes
+ * them: which sidebar panels are open, folded or collapsed right now. They're
+ * still saved, so the next launch starts as the last window left them.
+ */
+export const WINDOW_LOCAL_KEYS: readonly (keyof AppState)[] = [
+  "sidebarCollapsed",
+  "sidebarOpenPanels",
+  "sidebarCollapsedSections",
+];
+
+// Preferences changed in another window (shortcuts, recent projects, display
+// settings…) apply here too, and this window never saves stale ones back.
+followOtherWindows(useAppStore, { localOnly: WINDOW_LOCAL_KEYS });

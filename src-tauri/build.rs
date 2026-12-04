@@ -45,6 +45,7 @@ fn main() {
                     "reveal_in_file_manager",
                     "open_in_default_app",
                     "open_preferences_directory",
+                    "preferences_file_update",
                     "computer_name",
                     // user-initiated fs-scope grants (fs_grants.rs)
                     "pick_open_paths",

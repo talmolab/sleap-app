@@ -18,6 +18,7 @@
  */
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { enabledLevels, type Level, type LevelSwitches } from "@/automation/levels";
 
@@ -283,6 +284,10 @@ export const useAiConnectorStore = create<ConnectorState>()(
     }),
     {
       name: KEY,
+      // Merged with other windows' saves. Not in the desktop preferences file:
+      // approvals grant an app control of SLEAP, and anything that can write a
+      // plain file shouldn't be able to grant that.
+      storage: crossWindowStorage<Pick<ConnectorState, "enabled" | "clients" | "activity">>({ file: false }),
       // `activity` is shared too, so the window that takes AI apps over shows
       // who is connected right away, not only after their next request.
       partialize: (s) => ({ enabled: s.enabled, clients: s.clients, levels: s.levels, activity: s.activity }),
@@ -306,6 +311,11 @@ export function syncAiConnectorFromStorage(newValue: string | null): void {
   } catch {
     return;
   }
+  adoptSaved(saved);
+}
+
+/** Take another window's saved state (from its `storage` event, or found while saving). */
+function adoptSaved(saved: unknown): void {
   if (!saved || typeof saved !== "object" || Array.isArray(saved)) return;
   const theirs = saved as Partial<ConnectorState>;
   const clients = theirs.clients && typeof theirs.clients === "object" ? theirs.clients : get().clients;
@@ -320,11 +330,7 @@ export function syncAiConnectorFromStorage(newValue: string | null): void {
   }
 }
 
-if (typeof window !== "undefined") {
-  window.addEventListener("storage", (e) => {
-    if (e.key === KEY) syncAiConnectorFromStorage(e.newValue);
-  });
-}
+followOtherWindows(useAiConnectorStore, { adopt: adoptSaved });
 
 /**
  * Wait for the user's Allow / Deny for `name` (asking if needed). Resolves

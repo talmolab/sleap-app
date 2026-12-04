@@ -3,13 +3,12 @@
  * rebuilt when anything it shows changes.
  */
 
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { PREFERENCES_STORAGE_KEY, useAppStore, type AppState } from "@/stores/appStore";
+import { useAppStore, type AppState } from "@/stores/appStore";
 import { commandContext } from "@/commands";
 import { isTauri } from "@/lib/platform";
 import { usageDataEnabled } from "@/lib/analytics/consent";
-import { parsePersistedRecentProjects } from "@/lib/recentProjects";
 import { buildAppMenu, type MenuSnapshot } from "./appMenu";
 import { withUserShortcuts, withoutShortcuts } from "./menuShortcuts";
 import type { AppMenu } from "./types";
@@ -128,26 +127,10 @@ export function currentAppMenu(): AppMenu {
   return menuFrom(pickInputs(useAppStore.getState()));
 }
 
-/**
- * Follow recent-project updates written by another desktop window (all windows
- * share `PREFERENCES_STORAGE_KEY` in localStorage). Returns unsubscribe.
- */
-function syncRecentProjectsAcrossWindows(): () => void {
-  if (typeof window === "undefined") return () => {};
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== PREFERENCES_STORAGE_KEY || !e.newValue) return;
-    const next = parsePersistedRecentProjects(e.newValue);
-    if (!next) return;
-    if (JSON.stringify(next) !== JSON.stringify(useAppStore.getState().recentProjects)) {
-      useAppStore.getState().set("recentProjects", next);
-    }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => window.removeEventListener("storage", onStorage);
-}
+// Recent projects opened in another window reach this one's menus through the
+// app store's cross-window sync (`followOtherWindows` in appStore).
 
 export function useAppMenu(): AppMenu {
-  useEffect(() => syncRecentProjectsAcrossWindows(), []);
   const inputs = useAppStore(useShallow(pickInputs));
   return useMemo(() => menuFrom(inputs), [inputs]);
 }
@@ -156,16 +139,11 @@ export function useAppMenu(): AppMenu {
 export function subscribeAppMenu(onChange: (menu: AppMenu) => void): () => void {
   let last = pickInputs(useAppStore.getState());
   onChange(menuFrom(last));
-  const unsubSync = syncRecentProjectsAcrossWindows();
-  const unsubStore = useAppStore.subscribe((state) => {
+  return useAppStore.subscribe((state) => {
     const next = pickInputs(state);
     const keys = Object.keys(next) as (keyof MenuInputs)[];
     if (keys.every((k) => Object.is(next[k], last[k]))) return;
     last = next;
     onChange(menuFrom(next));
   });
-  return () => {
-    unsubSync();
-    unsubStore();
-  };
 }

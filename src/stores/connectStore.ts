@@ -69,6 +69,11 @@ import type {
 import type { ConnectionPathInfo } from "@/lib/protocolV1/relayGuard";
 import type { PathMapping } from "@/lib/pathMappings";
 import {
+  notePreferenceStoreChanged,
+  notePreferenceStoreRemoved,
+  registerPreferenceStore,
+} from "@/lib/settings/preferencesFile";
+import {
   irohTransportAvailable,
   parseTicketIroh,
   toIrohDialTarget,
@@ -901,10 +906,13 @@ function dropWorkerLocally(nodeId: string): void {
  * copy (`mergeShared`) instead of an overwrite, so a stale window can't undo
  * another window's pairings, forgets, path rules or tracked jobs (#453). If
  * the merge brought in another window's changes, they're applied to this
- * window's store too.
+ * window's store too. On desktop the saved copy is also kept in
+ * `~/.sleap-app/preferences.json` (pairings hold no secrets — this device's
+ * key is in `~/.sleap-app` already), so a new localhost port keeps them.
  */
 const sharedConnectStorage: PersistStorage<SharedConnectState> = {
   getItem: (name) => {
+    registerPreferenceStore(name);
     const raw = localStore()?.getItem(name) ?? null;
     if (!raw) return null;
     try {
@@ -926,12 +934,16 @@ const sharedConnectStorage: PersistStorage<SharedConnectState> = {
     sharedBase = merged;
     const raw = JSON.stringify({ state: merged, version: value.version });
     // Skipping an unchanged write also spares the other windows a storage event.
-    if (raw !== stored) storage.setItem(name, raw);
+    if (raw !== stored) {
+      storage.setItem(name, raw);
+      notePreferenceStoreChanged(name);
+    }
     if (!sameShared(merged, mine)) queueMicrotask(() => applyShared(merged));
   },
   removeItem: (name) => {
     localStore()?.removeItem(name);
     sharedBase = null;
+    notePreferenceStoreRemoved(name);
   },
 };
 

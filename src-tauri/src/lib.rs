@@ -8,6 +8,7 @@ mod fs_grants;
 mod iroh_client;
 mod managed_worker;
 mod mcp_bridge;
+mod preferences_file;
 mod sleap_share;
 mod tray;
 pub mod mcp_shim;
@@ -780,6 +781,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             reveal_in_file_manager,
             open_in_default_app,
             open_preferences_directory,
+            preferences_file::preferences_file_update,
             computer_name,
             fs_grants::pick_open_paths,
             fs_grants::pick_save_path,
@@ -1365,12 +1367,18 @@ pub fn run() {
       tauri::WebviewUrl::App("index.html".into())
     };
     app.manage(tray::MainWindowUrl(url.clone()));
-    tauri::WebviewWindowBuilder::new(app, "main", url)
+    let mut main_window = tauri::WebviewWindowBuilder::new(app, "main", url)
       .title("SLEAP")
       .inner_size(1280.0, 800.0)
       .min_inner_size(800.0, 600.0)
-      .resizable(true)
-      .build()?;
+      .resizable(true);
+    // Hand ~/.sleap-app/preferences.json to the page before its scripts run, so
+    // a fresh origin (new localhost port, cleared WebView) can restore the
+    // preferences before any store reads localStorage (restorePreferences.ts).
+    if let Some(script) = preferences_file::restore_init_script() {
+      main_window = main_window.initialization_script(&script);
+    }
+    main_window.build()?;
 
     Ok(())
   });
