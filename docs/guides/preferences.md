@@ -163,6 +163,11 @@ saved in your project, so a `.slp` you send someone doesn't carry them.
     **Clearing site data** for `app.sleap.ai` resets them, and a private window
     forgets them when it closes.
 
+Sign-ins on the **Accounts** page aren't preferences: Weights & Biases and
+Hugging Face keys stay in each tool's own credential store, and SLEAP keeps no
+copy (see [Installation ▸ Accounts](../installation.md#accounts)). Exporting your
+preferences never includes them.
+
 The **Saved** line in a setting's details says where that setting is kept. A
 few things SLEAP remembers are kept apart from preferences — on the desktop, in
 the folder **Advanced ▸ Preferences folder** opens. See

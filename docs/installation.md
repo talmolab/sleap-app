@@ -207,6 +207,28 @@ One SLEAP window answers AI apps at a time: the one where you turned the switch
 on, or the first window at the next launch. Other windows show **Connect AI apps
 to this window** to take over.
 
+### Accounts
+
+Some training and model features use accounts with outside services. Manage
+them in **Preferences ▸ Accounts** ([Preferences](guides/preferences.md), ++cmd+comma++); each shows whether this
+computer is signed in, and where the sign-in comes from.
+
+| Account | Used for | Where the sign-in is kept |
+|---|---|---|
+| **Weights & Biases** | Logging training runs to wandb.ai, when a training config turns W&B on | The `api.wandb.ai` entry in `~/.netrc` (`_netrc` on Windows), where `wandb login` keeps it. The `WANDB_API_KEY` environment variable wins if set |
+| **Hugging Face** | Downloading pretrained backbones and models that need an account | `~/.cache/huggingface/token` (or `$HF_HOME/token`), where `huggingface-cli login` keeps it. The `HF_TOKEN` environment variable wins if set |
+| **SLEAP Share** | Uploading projects to slp.sh and listing your uploads ([more](guides/import-export.md#sleap-share-account)) | The app's own storage (desktop: `~/.sleap-app`) |
+
+SLEAP doesn't keep its own copy of the Weights & Biases or Hugging Face key: it
+checks the key with the service, then saves it where that tool looks, so signing
+in here, or with the tool's own `login` command, works for both. **Sign out**
+removes it from there. A sign-in that comes from an environment variable can only
+be changed by changing the variable.
+
+These sign-ins are for training and inference on this computer, in the desktop
+app. Jobs on a [SLEAP Connect](guides/remote-compute.md) worker use the
+worker's own sign-ins.
+
 ### Checking what the app sees
 
 **Help ▸ Collect Diagnostics…** gathers the runtime, versions, detected GPU,

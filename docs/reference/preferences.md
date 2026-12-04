@@ -151,6 +151,16 @@ Where jobs run, and the defaults each new training or inference run starts from.
 | [**TensorRT precision**](../guides/inference.md#exporting-a-model) | Number precision of TensorRT exports. fp16 is fast and accurate enough for most. | fp16 | Predict ▸ Export Model… ▸ Precision | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
 | [**Export after training**](../guides/inference.md#exporting-a-model) | Whether the Training panel exports each trained model, and to which format. | Don't export | Training ▸ Full Configuration ▸ Export Model | **Next run** — For Training panels opened from now on. | Yes |
 
+## Accounts
+
+Services SLEAP and its training tools sign in to. Keys stay in each tool's own credential store; SLEAP keeps no copy. See [Installation ▸ Accounts](../installation.md#accounts).
+
+| Setting | What it does | Default | Also in | Takes effect | Desktop only |
+|---|---|---|---|---|---|
+| [**Weights & Biases**](../installation.md#accounts) | Logs training runs to wandb.ai when a training config turns W&B on. | — | Training ▸ Full Configuration ▸ Weights & Biases (the key for one run) | — |  |
+| [**Hugging Face**](../installation.md#accounts) | Downloads pretrained backbones and models that need an account. | — | — | — |  |
+| [**SLEAP Share**](../installation.md#accounts) | Uploading projects to slp.sh and listing your uploads. | — | File ▸ Upload to SLEAP Share…, File ▸ Open from SLEAP Share / URL… | — |  |
+
 ## Connect & sharing
 
 How this device appears to workers, and sharing this computer. See [Remote Compute](../guides/remote-compute.md).
