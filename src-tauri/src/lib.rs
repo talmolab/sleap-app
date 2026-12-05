@@ -9,6 +9,7 @@ mod iroh_client;
 mod managed_worker;
 mod mcp_bridge;
 mod preferences_file;
+mod sleap_home;
 mod sleap_share;
 mod tray;
 pub mod mcp_shim;
@@ -518,11 +519,10 @@ fn open_in_default_app(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Open the preferences directory (~/.sleap-app) in the OS file manager.
+/// Open the preferences directory (~/.sleap/app) in the OS file manager.
 #[tauri::command]
 fn open_preferences_directory() -> Result<(), String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    let prefs_dir = home.join(".sleap-app");
+    let prefs_dir = sleap_home::app_dir().ok_or("Could not determine home directory")?;
 
     if !prefs_dir.exists() {
         std::fs::create_dir_all(&prefs_dir).map_err(|e| e.to_string())?;
@@ -858,6 +858,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             app_quit_clean,
             mcp_bridge::mcp_open_install_link,
             mcp_bridge::mcp_install_claude_extension,
+            mcp_bridge::mcp_write_tool_cache,
             mcp_bridge::mcp_read_app_config,
             mcp_bridge::mcp_write_app_config,
         ])
@@ -877,9 +878,9 @@ fn pick_localhost_port() -> u16 {
 }
 
 /// Path of the file that remembers the localhost port between launches
-/// (`~/.sleap-app/localhost-port`).
+/// (`~/.sleap/app/localhost-port`; resolved after `sleap_home::migrate_at_startup`).
 fn localhost_port_file() -> Option<PathBuf> {
-  dirs::home_dir().map(|h| h.join(".sleap-app").join("localhost-port"))
+  sleap_home::app_dir().map(|d| d.join("localhost-port"))
 }
 
 /// Can we currently bind `127.0.0.1:<port>` (i.e. is the port free)? There's an
@@ -894,7 +895,7 @@ fn port_is_free(port: u16) -> bool {
 /// WebKitGTK, and WebView2 all key `localStorage` + `IndexedDB` by origin *including the
 /// port*, so a fresh random port every launch would silently reset persisted UI prefs,
 /// the selected Python env, connect settings, and auth tokens. We remember the chosen
-/// port in `~/.sleap-app/localhost-port` and reuse it while it's still free; only if it's
+/// port in `~/.sleap/app/localhost-port` and reuse it while it's still free; only if it's
 /// taken (a second instance, some other process) do we pick a new free port and rewrite
 /// the file. File I/O is best-effort — any failure just falls through to a fresh pick.
 fn resolve_localhost_port() -> u16 {
@@ -968,6 +969,8 @@ fn localhost_capability(port: u16) -> String {
         {{ "path": "/media/**" }}
       ],
       "deny": [
+        {{ "path": "$HOME/.sleap/app/**" }},
+        {{ "path": "$HOME/.sleap/connect/**" }},
         {{ "path": "$HOME/.sleap-app/**" }},
         {{ "path": "$HOME/.sleap-connect/**" }},
         {{ "path": "$HOME/.sleap-rtc/**" }},
@@ -1066,6 +1069,11 @@ pub fn run() {
   // install_default() returning Err just means a provider is already set
   // (impossible this early, but harmless either way) -- never a fatal state.
   let _ = rustls::crypto::ring::default_provider().install_default();
+
+  // Import the old ~/.sleap-app into ~/.sleap/app (once) before anything below
+  // reads the app's folder (the connect key, the preferences backup, trusted
+  // projects, the AI-app bridge). See sleap_home.rs.
+  sleap_home::migrate_at_startup();
 
   // Extract the first non-flag argument as either a `sleap://` deep link or a
   // local file path to open on launch.
@@ -1282,9 +1290,13 @@ pub fn run() {
 
   let builder = builder.setup(move |app| {
     use tauri::Manager; // for add_capability (dynamic-acl)
+    // Keep the WebView out of the sensitive ~/.sleap folders wherever
+    // $SLEAP_HOME / $SLEAP_CONNECT_HOME put them (the static deny list only
+    // names $HOME/.sleap/...).
+    sleap_home::forbid_sensitive_dirs(app.handle());
     // Linux: where the bundled ffmpeg/ffprobe resources live (#507).
     bundled_tools::init(app.handle());
-    // Point an existing ~/.sleap-app/bin/sleap-mcp at this app (after an update
+    // Point an existing ~/.sleap/app/bin/sleap-mcp at this app (after an update
     // or a move). Only if the user set up AI access before; off the main thread.
     std::thread::spawn(mcp_bridge::refresh_launcher_at_startup);
     if cfg!(debug_assertions) {
@@ -1372,7 +1384,7 @@ pub fn run() {
       .inner_size(1280.0, 800.0)
       .min_inner_size(800.0, 600.0)
       .resizable(true);
-    // Hand ~/.sleap-app/preferences.json to the page before its scripts run, so
+    // Hand ~/.sleap/app/preferences.json to the page before its scripts run, so
     // a fresh origin (new localhost port, cleared WebView) can restore the
     // preferences before any store reads localStorage (restorePreferences.ts).
     if let Some(script) = preferences_file::restore_init_script() {
@@ -1646,6 +1658,9 @@ mod tests {
             .iter()
             .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
             .collect();
+        assert!(deny_paths.contains(&"$HOME/.sleap/app/**"));
+        assert!(deny_paths.contains(&"$HOME/.sleap/connect/**"));
+        assert!(!deny_paths.contains(&"$HOME/.sleap/**"), "the model cache isn't secret");
         assert!(deny_paths.contains(&"$HOME/.sleap-app/**"));
         assert!(deny_paths.contains(&"$HOME/.sleap-connect/**"));
         assert!(deny_paths.contains(&"$HOME/.sleap-rtc/**"));
@@ -1677,6 +1692,9 @@ mod tests {
             .collect();
         assert!(!default_allow.contains(&"$HOME/.sleap-connect/**"));
         assert!(!default_allow.contains(&"$HOME/.sleap-rtc/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap/app/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap/connect/**"));
+        assert!(!default_allow.iter().any(|p| p.contains(".sleap")));
         assert!(default_deny.contains(&"$HOME/.sleap-connect/**"));
         assert!(default_deny.contains(&"$HOME/.sleap-rtc/**"));
     }

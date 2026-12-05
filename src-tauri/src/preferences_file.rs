@@ -1,4 +1,4 @@
-//! `~/.sleap-app/preferences.json`: a copy of the app's preference stores that
+//! `~/.sleap/app/preferences.json`: a copy of the app's preference stores that
 //! outlives the WebView's localStorage.
 //!
 //! localStorage is keyed by origin, and on desktop the origin is
@@ -25,9 +25,9 @@ const MAX_BYTES: usize = 16 * 1024 * 1024;
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
-/// `~/.sleap-app/preferences.json`.
+/// `~/.sleap/app/preferences.json` (see `sleap_home.rs`).
 pub fn preferences_file_path() -> Option<PathBuf> {
-  dirs::home_dir().map(|h| h.join(".sleap-app").join("preferences.json"))
+  crate::sleap_home::app_dir().map(|d| d.join("preferences.json"))
 }
 
 /// A store key the file may hold (the app's own localStorage keys).

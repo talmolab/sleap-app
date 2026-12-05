@@ -108,7 +108,14 @@ const SLEAP_CONNECT_EXE: &str = "sleap-connect.exe";
 const SLEAP_CONNECT_EXE: &str = "sleap-connect";
 
 /// Sensitive subdirectories inside `$HOME` that must never be shared directly.
+///
+/// Only the sensitive folders of the shared `~/.sleap` (sleap-connect's and this
+/// app's), not all of it: `~/.sleap/models` holds no secrets and jobs fill it.
+/// Wherever `$SLEAP_HOME`/`$SLEAP_CONNECT_HOME` put them is checked too
+/// (`sleap_home::Env::sensitive_dirs`).
 const BLOCKED_HOME_SUBDIRS: &[&str] = &[
+    ".sleap/connect",
+    ".sleap/app",
     ".sleap-connect",
     ".sleap-rtc",
     ".sleap-app",
@@ -377,6 +384,9 @@ pub struct WorkerEnv {
     /// This app's pid: passed as `--parent-pid` and written into the GPU lock.
     pub app_pid: u32,
     pub home: Option<PathBuf>,
+    /// Sensitive folders never to share, wherever `$SLEAP_HOME` /
+    /// `$SLEAP_CONNECT_HOME` put them (`sleap_home::Env::sensitive_dirs`).
+    pub sensitive_dirs: Vec<PathBuf>,
     /// Private (0700, ours) directory for `--ready-file` handoff files; never
     /// the shared temp dir. Checked by [`ensure_private_dir`] before use.
     pub ready_dir: PathBuf,
@@ -390,6 +400,9 @@ impl WorkerEnv {
             bin: resolve_sleap_connect_bin(),
             app_pid: std::process::id(),
             home: dirs::home_dir(),
+            sensitive_dirs: crate::sleap_home::Env::current()
+                .map(|e| e.sensitive_dirs())
+                .unwrap_or_default(),
             ready_dir: default_ready_dir(),
             startup_timeout: STARTUP_TIMEOUT,
             stop_grace: STOP_GRACE_TIMEOUT,
@@ -704,11 +717,13 @@ fn is_within(inner: &Path, outer: &Path) -> bool {
 /// canonical path — the exact literal the worker will share under `--managed`
 /// — is what gets checked and returned. Refuses filesystem roots (`/`, `C:\`,
 /// a UNC share root), the home folder, any ancestor of it (`/Users`,
-/// `C:\Users`), and sensitive home dot-dirs (`.ssh`, `.sleap-connect`, ...).
+/// `C:\Users`), sensitive home dot-dirs (`.ssh`, `.sleap/connect`, ...) and
+/// `extra_blocked` (the sensitive SLEAP folders wherever overrides put them).
 /// An empty list is allowed (`--no-auto-share-cwd` allows zero folders).
 pub fn validate_shared_folders(
     folders: &[String],
     home_dir: Option<&Path>,
+    extra_blocked: &[PathBuf],
 ) -> Result<Vec<String>, String> {
     // Compare against both the home folder as spelled and as resolved.
     let homes: Vec<PathBuf> = match home_dir {
@@ -760,6 +775,17 @@ pub fn validate_shared_folders(
                 // Inside a sensitive dir, or containing one (`~/.config`
                 // contains `~/.config/gcloud`).
                 if is_within(&canon, &blocked) || is_within(&blocked, &canon) {
+                    return Err(format!(
+                        "Refusing to share sensitive directory ({}).",
+                        canon.display()
+                    ));
+                }
+            }
+        }
+        for blocked in extra_blocked {
+            let resolved = std::fs::canonicalize(blocked).map(plain_path).ok();
+            for b in std::iter::once(blocked).chain(resolved.as_ref()) {
+                if is_within(&canon, b) || is_within(b, &canon) {
                     return Err(format!(
                         "Refusing to share sensitive directory ({}).",
                         canon.display()
@@ -1522,11 +1548,10 @@ fn spawn_log_reader<R: std::io::Read + Send + 'static>(pipe: R, logs: Arc<Mutex<
     });
 }
 
-/// `~/.sleap-app/managed-worker`: the app's own directory, not shared `/tmp`.
+/// `~/.sleap/app/managed-worker`: the app's own directory, not shared `/tmp`.
 fn default_ready_dir() -> PathBuf {
-    dirs::home_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join(".sleap-app")
+    crate::sleap_home::app_dir()
+        .unwrap_or_else(|| std::env::temp_dir().join(".sleap-app"))
         .join("managed-worker")
 }
 
@@ -1738,7 +1763,7 @@ pub fn start_blocking(
     notify: Notify,
 ) -> Result<ManagedWorkerStatus, String> {
     let scope_flag = validate_network_scope(&req.network_scope)?;
-    let folders = validate_shared_folders(&req.shared_folders, env.home.as_deref())?;
+    let folders = validate_shared_folders(&req.shared_folders, env.home.as_deref(), &env.sensitive_dirs)?;
     let bin = env.bin.clone().ok_or_else(|| NOT_INSTALLED.to_string())?;
 
     // 1. Claim `starting` atomically, before anything slow.

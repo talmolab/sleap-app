@@ -2,8 +2,9 @@
  * Path mapping utilities for translating between local and remote worker
  * filesystem paths during remote training/inference.
  *
- * Mappings are stored in ~/.sleap-connect/config.toml as [[path_mappings]]
- * entries (~/.sleap-rtc/config.toml before the rename, still read).
+ * Mappings were stored in sleap-connect's config.toml as [[path_mappings]]
+ * entries (~/.sleap/connect/config.toml; ~/.sleap-connect or ~/.sleap-rtc
+ * before, still read).
  */
 
 import { isTauri } from "@/lib/platform";
@@ -230,8 +231,9 @@ export function resolveProjectPaths(
 // ---------------------------------------------------------------------------
 
 /**
- * Load legacy saved path mappings from `~/.sleap-connect/config.toml` (or
- * `~/.sleap-rtc/config.toml`) via a narrow read-only Rust command that parses
+ * Load legacy saved path mappings from sleap-connect's `config.toml`
+ * (`~/.sleap/connect`, or the old `~/.sleap-connect` / `~/.sleap-rtc`) via a
+ * narrow read-only Rust command that parses
  * only `[[path_mappings]]` entries without exposing worker key/trust files to
  * the WebView. Returns empty array in browser mode or if none exist.
  */
@@ -258,8 +260,8 @@ export async function loadSavedMappings(): Promise<PathMapping[]> {
 
 /**
  * Save a path mapping to the currently selected worker's per-worker `pathRules`
- * in `connectStore`. Never writes to `~/.sleap-connect/config.toml` from the
- * WebView (fs:scope denies `~/.sleap-connect/**`).
+ * in `connectStore`. Never writes to sleap-connect's `config.toml` from the
+ * WebView (fs:scope denies `~/.sleap/connect/**` and the old folders).
  */
 export async function saveMapping(mapping: PathMapping): Promise<void> {
   try {

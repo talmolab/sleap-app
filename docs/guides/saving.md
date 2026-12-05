@@ -95,7 +95,7 @@ Your preferences — everything in the [Preferences window](preferences.md) — 
 kept by the app, not in a file in your project or a settings file you edit:
 
 - **Desktop:** in the desktop app's own storage on this computer, with a backup
-  copy in `preferences.json` in the `.sleap-app` folder in your home folder. If
+  copy in `preferences.json` in the `.sleap/app` folder in your home folder. If
   the app's storage ever starts out empty (for example after it had to switch to
   a different local port), SLEAP restores your preferences from that copy.
 - **Browser:** in the browser's storage for the site. Clearing site data for
@@ -103,13 +103,23 @@ kept by the app, not in a file in your project or a settings file you edit:
 
 See [Preferences ▸ Where preferences are kept](preferences.md#where-preferences-are-kept).
 
-**Preferences ▸ Advanced ▸ Preferences folder** (desktop) opens the `.sleap-app`
+**Preferences ▸ Advanced ▸ Preferences folder** (desktop) opens the `.sleap/app`
 folder in your home folder. Besides that backup copy, it holds what SLEAP keeps
 outside the app's storage: your
 [SLEAP Share](import-export.md#sleap-share-account) sign-in, the key that
 identifies this computer to [paired workers](remote-compute.md), the list of
 projects you've opened that lets SLEAP reopen them, and the helper [AI apps](../installation.md#ai-apps)
 use to reach SLEAP.
+
+`.sleap` in your home folder is shared by the SLEAP tools: `app` is this app's,
+`connect` holds a [worker's](remote-compute.md) settings, and `models` caches
+models downloaded by sleap-nn. Folders named after a version (`1.6.3`) belong to
+SLEAP 1.x, which keeps using them. Versions of SLEAP before this layout kept the
+app's folder in `.sleap-app`; it moves to `.sleap/app` the first time this
+version starts, and `.sleap-app` is left as a link to the new place, so AI apps
+set up earlier keep working. If something is holding a file in it open (on
+Windows, an AI app running the helper), the move waits for a later start.
+Set the `SLEAP_HOME` environment variable to keep `.sleap` somewhere else.
 
 Crash-recovery drafts and converted videos are not in that folder. They live in
 the operating system's folders for app data and caches:

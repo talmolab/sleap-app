@@ -3,14 +3,14 @@
 //! AI apps (Claude Desktop, Cursor, VS Code, Codex, Claude Code, …) start this
 //! as a local command and talk MCP over stdin/stdout, one JSON-RPC message per
 //! line. For each message the helper reads SLEAP's port and this launch's
-//! token from `~/.sleap-app/` (written by mcp_bridge.rs while "Allow AI apps to
+//! token from `~/.sleap/app/` (written by mcp_bridge.rs while "Allow AI apps to
 //! control SLEAP" is on) and POSTs it to the loopback endpoint. So no token is
 //! ever written into an AI app's config, and a SLEAP restart (new token) is
 //! picked up on the next message.
 //!
 //! It is the SLEAP app binary itself, run as `sleap-app --mcp-stdio` (or under
 //! the name `sleap-mcp`): see `is_shim_invocation`. `install_launcher` puts a
-//! stable `~/.sleap-app/bin/sleap-mcp` next to the user's other files so AI
+//! stable `~/.sleap/app/bin/sleap-mcp` next to the user's other files so AI
 //! app configs survive app updates, moves and AppImage remounts.
 //!
 //! When SLEAP is closed or the switch is off, the helper still answers
@@ -363,9 +363,11 @@ impl<L: Link> Shim<L> {
     }
 }
 
-/// `~/.sleap-app`, where SLEAP writes the port, token and tool cache.
+/// `~/.sleap/app` (see `sleap_home.rs`), where SLEAP writes the port, token and
+/// tool cache. The helper doesn't import an old `~/.sleap-app` itself (the app
+/// does, at launch); until then this resolves to the old folder.
 pub fn sleap_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".sleap-app"))
+    crate::sleap_home::app_dir()
 }
 
 /// Run as the helper: stdin → SLEAP → stdout until stdin closes.
@@ -389,9 +391,12 @@ pub fn run_stdio() {
     }
 }
 
-// ---- the stable launcher at ~/.sleap-app/bin/sleap-mcp ----
+// ---- the stable launcher at ~/.sleap/app/bin/sleap-mcp ----
 
-/// The path AI app configs use. Never changes between launches or versions.
+/// The path AI app configs use. Never changes between launches or versions,
+/// except once: it moved from `~/.sleap-app/bin` with the shared `~/.sleap`
+/// layout, and `~/.sleap-app` is left as a link to `~/.sleap/app` so configs
+/// written before keep working (see `sleap_home.rs`).
 pub fn launcher_path(dir: &Path) -> PathBuf {
     let name = if cfg!(windows) { format!("{SHIM_NAME}.exe") } else { SHIM_NAME.to_string() };
     dir.join("bin").join(name)

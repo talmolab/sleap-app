@@ -339,7 +339,7 @@ export function isPreferencesFileError(saveError: string | null): boolean {
   return !!saveError && saveError.startsWith(FILE_ERROR_PREFIX);
 }
 
-// Desktop: the copy in ~/.sleap-app/preferences.json is part of saving, so a
+// Desktop: the copy in ~/.sleap/app/preferences.json is part of saving, so a
 // failed write is a save error in the footer, cleared by the next good write.
 onPreferencesFileStatus((error) => {
   const current = usePreferencesStore.getState().saveError;

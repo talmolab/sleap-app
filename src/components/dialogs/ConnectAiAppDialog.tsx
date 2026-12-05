@@ -1,7 +1,7 @@
 /**
  * "Connect an AI app": pick the AI app, then see only its one-click setup
  * (see src/lib/aiAppSetup.ts). Every app runs the same local helper,
- * ~/.sleap-app/bin/sleap-mcp, so nothing here contains a token.
+ * ~/.sleap/app/bin/sleap-mcp, so nothing here contains a token.
  *
  * Editing another app's config file only happens after the user confirms,
  * with a backup, and only the "sleap" entry changes. Reads and writes go

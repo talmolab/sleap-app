@@ -15,10 +15,10 @@
 //! `Host` or `Origin` that isn't loopback is refused (DNS rebinding).
 //!
 //! Token and port: the token is new every launch and kept only in memory and
-//! in `~/.sleap-app/mcp-headers.json` (mode 600), which the `sleap-mcp` helper
+//! in `~/.sleap/app/mcp-headers.json` (mode 600), which the `sleap-mcp` helper
 //! (or Claude Code's `headersHelper`) reads on every message — so no token is
 //! ever written into an AI app's config. The port is picked once and saved in
-//! `~/.sleap-app/mcp.json`; if it's taken later, starting fails with a clear
+//! `~/.sleap/app/mcp.json`; if it's taken later, starting fails with a clear
 //! message instead of quietly moving (which would break the saved command).
 //! Picking a new port is an explicit choice in the UI.
 
@@ -197,7 +197,7 @@ pub fn check_request(
         _ => {
             return Verdict::Reject(
                 401,
-                "Unauthorized: missing or wrong token. SLEAP makes a new token each launch; connect through ~/.sleap-app/bin/sleap-mcp, which reads it for you.",
+                "Unauthorized: missing or wrong token. SLEAP makes a new token each launch; connect through ~/.sleap/app/bin/sleap-mcp, which reads it for you.",
             )
         }
     }
@@ -468,7 +468,7 @@ impl McpBridge {
     }
 }
 
-// ---- files under ~/.sleap-app ----
+// ---- files under ~/.sleap/app (see sleap_home.rs) ----
 
 fn sleap_dir() -> Option<PathBuf> {
     crate::mcp_shim::sleap_dir()
@@ -623,9 +623,39 @@ fn open_with_os(path: &std::path::Path) -> Result<(), String> {
     r.map(|_| ()).map_err(|e| format!("Couldn't open {}: {e}", path.display()))
 }
 
-/// Save the Claude Desktop extension as `~/.sleap-app/SLEAP.mcpb` and open it,
+/// Largest tool cache [`mcp_write_tool_cache`] accepts.
+const MAX_TOOL_CACHE_BYTES: usize = 4 << 20;
+
+/// Write what the `sleap-mcp` helper shows an AI app while SLEAP is closed
+/// (`mcp-tools.json`, built by the window's `writeToolCache`). Native because
+/// the WebView's fs scope denies the app's folder (it holds the connect key and
+/// the bridge token). The path is fixed; the text must be a JSON object.
+#[tauri::command]
+pub fn mcp_write_tool_cache(json: String) -> Result<(), String> {
+    let dir = sleap_dir().ok_or("Couldn't find the home folder.")?;
+    write_tool_cache(&dir, &json)
+}
+
+fn write_tool_cache(dir: &std::path::Path, json: &str) -> Result<(), String> {
+    if json.len() > MAX_TOOL_CACHE_BYTES
+        || !serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v.is_object())
+    {
+        return Err("That isn't a SLEAP tool cache.".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    // Temp file + rename: the helper may read it at any moment.
+    let tmp = dir.join(format!("mcp-tools.json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, json).map_err(|e| format!("Couldn't write {}: {e}", tmp.display()))?;
+    let path = dir.join("mcp-tools.json");
+    std::fs::rename(&tmp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("Couldn't write {}: {e}", path.display())
+    })
+}
+
+/// Save the Claude Desktop extension as `~/.sleap/app/SLEAP.mcpb` and open it,
 /// so Claude Desktop shows its Install screen. Native because the WebView's fs
-/// scope denies `~/.sleap-app`. The path is fixed; the bytes must be a zip.
+/// scope denies `~/.sleap/app`. The path is fixed; the bytes must be a zip.
 #[tauri::command]
 pub fn mcp_install_claude_extension(data: Vec<u8>) -> Result<(), String> {
     if !data.starts_with(b"PK\x03\x04") || data.len() > 1_000_000 {
@@ -742,6 +772,21 @@ mod tests {
     }
 
     // Why: the extension command writes a fixed file; it must refuse anything that isn't a zip.
+    #[test]
+    fn tool_cache_is_written_whole_and_only_as_json() {
+        let dir = std::env::temp_dir().join(format!("sleap-mcp-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_tool_cache(&dir, r#"{"tools":[]}"#).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("mcp-tools.json")).unwrap(), r#"{"tools":[]}"#);
+        assert!(write_tool_cache(&dir, "not json").is_err());
+        assert!(write_tool_cache(&dir, "[1,2]").is_err());
+        assert!(write_tool_cache(&dir, &format!("{{\"a\":\"{}\"}}", "x".repeat(MAX_TOOL_CACHE_BYTES))).is_err());
+        // Unchanged by the refused writes, and no temp files left behind.
+        assert_eq!(std::fs::read_to_string(dir.join("mcp-tools.json")).unwrap(), r#"{"tools":[]}"#);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn install_extension_refuses_non_zip() {
         assert!(mcp_install_claude_extension(b"#!/bin/sh\nrm -rf ~".to_vec()).is_err());

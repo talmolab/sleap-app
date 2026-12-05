@@ -36,6 +36,8 @@
         { "path": "/media/**" }
       ],
       "deny": [
+        { "path": "$HOME/.sleap/app/**" },
+        { "path": "$HOME/.sleap/connect/**" },
         { "path": "$HOME/.sleap-app/**" },
         { "path": "$HOME/.sleap-connect/**" },
         { "path": "$HOME/.sleap-rtc/**" },
