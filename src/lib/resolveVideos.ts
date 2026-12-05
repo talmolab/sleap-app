@@ -18,6 +18,8 @@ import {
   isWorkerDecodeAvailable,
   TiffVideoBackend,
   ImageVideoBackend,
+  isTiffLayout,
+  type TiffVideoOptions,
   type VideoBackend,
   type VideoBackendError,
   type RangeSource,
@@ -495,6 +497,30 @@ export function classifyVideoError(err: unknown): VideoBackendError {
 /** True for a single `.tif`/`.tiff` filename (a TIFF stack video). Pure. */
 export function isTiffStackFilename(filename: string | string[]): boolean {
   return typeof filename === "string" && /\.tiff?$/i.test(filename.split(/[?#]/)[0] ?? "");
+}
+
+/** What a saved TIFF stack entry tells {@link TiffVideoBackend.create}. */
+export type TiffVideoHints = Pick<TiffVideoOptions, "format" | "shape">;
+
+/**
+ * The frame layout a `.slp` saved for a TIFF stack (Python `TiffVideo.format`:
+ * `multi_page`, `HWT`, `THW`, `THWC` or `CHWT`), so a reopen or relink reads
+ * the frames the labels were made on instead of re-detecting the layout
+ * (which can give a different frame count). Only a valid layout is passed.
+ * The saved `shape` goes along only with `multi_page`: the reader trusts its
+ * frame count as the PAGE count, which only that layout makes equal. Pure.
+ */
+export function tiffHintsForVideo(video: Video): TiffVideoHints {
+  const meta = (video.backendMetadata ?? {}) as Record<string, unknown>;
+  if (!isTiffLayout(meta.format)) return {};
+  const shape = meta.shape;
+  const validShape =
+    Array.isArray(shape) &&
+    shape.length === 4 &&
+    shape.every((n) => Number.isInteger(n) && n > 0);
+  return meta.format === "multi_page" && validShape
+    ? { format: meta.format, shape: shape as [number, number, number, number] }
+    : { format: meta.format };
 }
 
 /**
@@ -1390,7 +1416,8 @@ export async function resolveAllVideosFromFolder(
 export async function createBackendForFile(
   file: File,
   grayscale?: boolean | null,
-  hdf5?: Hdf5VideoHints
+  hdf5?: Hdf5VideoHints,
+  tiff?: TiffVideoHints
 ): Promise<VideoBackend> {
   // An HDF5 container (`.pkg.slp` / `.h5`) used AS a video: its frames live in
   // an embedded-image dataset, not in a media container, so it never reaches the
@@ -1408,8 +1435,9 @@ export async function createBackendForFile(
       case "seq":
         return SeqVideoBackend.create(file);
       case "tiff":
-        // TIFF stack: pages decoded lazily by slicing the File (never read whole).
-        return TiffVideoBackend.create(file, { filename: file.name });
+        // TIFF stack: pages decoded lazily by slicing the File (never read
+        // whole), in the layout a saved project recorded (relink).
+        return TiffVideoBackend.create(file, { ...tiff, filename: file.name });
       case "image":
         // One image file → a 1-frame video, read from its own bytes.
         return ImageVideoBackend.create({ filename: [file.name], files: [file] });
@@ -1926,7 +1954,8 @@ export async function createPlainBackendForPath(path: string): Promise<VideoBack
 async function createBackendForPath(
   path: string,
   grayscale?: boolean | null,
-  hdf5?: Hdf5VideoHints
+  hdf5?: Hdf5VideoHints,
+  tiff?: TiffVideoHints
 ): Promise<VideoBackend> {
   const name = getBasename(path);
   // An HDF5 container (`.pkg.slp` / `.h5`) used AS a video. Handled before the
@@ -2036,8 +2065,10 @@ async function createBackendForPath(
     if (kind === "tiff") {
       // TIFF stack: lazy byte-range reads through the native `read_range`
       // command, so a multi-GB stack is never materialized. No scrub proxy,
-      // transcode or worker upgrade: those are media-container work.
+      // transcode or worker upgrade: those are media-container work. A saved
+      // project's layout is used rather than re-detected (tiffHintsForVideo).
       return TiffVideoBackend.create(await makeVideoRangeSource(path), {
+        ...tiff,
         filename: path,
       });
     }
@@ -2267,9 +2298,10 @@ export async function assignVideoBackend(
   const hdf5 = isHdf5VideoPath(file.name)
     ? { ...hdf5HintsForVideo(video), pickDataset: opts?.pickHdf5Dataset }
     : undefined;
+  const tiff = isTiffStackFilename(file.name) ? tiffHintsForVideo(video) : undefined;
   const ok = await probeAndAssignBackend(
     video,
-    () => createBackendForFile(file, grayscale, hdf5),
+    () => createBackendForFile(file, grayscale, hdf5, tiff),
     file.name,
     { ...opts, grayscale }
   );
@@ -2315,9 +2347,10 @@ export async function assignVideoBackendFromPath(
   const hdf5 = isHdf5VideoPath(path)
     ? { ...hdf5HintsForVideo(video), pickDataset: opts?.pickHdf5Dataset }
     : undefined;
+  const tiff = isTiffStackFilename(path) ? tiffHintsForVideo(video) : undefined;
   const ok = await probeAndAssignBackend(
     video,
-    () => createBackendForPath(path, grayscale, hdf5),
+    () => createBackendForPath(path, grayscale, hdf5, tiff),
     getBasename(path),
     { ...opts, grayscale }
   );
