@@ -19,6 +19,7 @@ import {
   TiffVideoBackend,
   ImageVideoBackend,
   isTiffLayout,
+  hasFileByteSourceFactory,
   type TiffVideoOptions,
   type VideoBackend,
   type VideoBackendError,
@@ -524,17 +525,28 @@ export function tiffHintsForVideo(video: Video): TiffVideoHints {
 }
 
 /**
- * Clear the loader's "decode" error on a TIFF stack it could not open BY PATH
- * (no path byte source in the browser bundle / WebView), so the video reads
- * as missing (locate it) instead of "unsupported codec". A TIFF that was found
- * and failed to decode keeps its error (e.g. an `UnsupportedTiffError`, which
- * the loader records as "unsupported-format"). Returns true if it changed.
+ * Clear the loader's "decode" error on a TIFF stack it could not open BY PATH,
+ * so the video reads as missing (locate it) instead of "unsupported codec".
+ *
+ * The signal is structural: the app's browser bundle (the WebView too)
+ * registers no path byte source (`canOpenPaths` false), so the loader can't
+ * open ANY local TIFF by path and its "decode" error can only mean "not
+ * opened". Only where a path byte source exists (Node) does the library's
+ * message decide, as a fallback. A TIFF that was found and failed to decode
+ * keeps its error (e.g. an `UnsupportedTiffError`, which the loader records as
+ * "unsupported-format"), and so does a URL. Returns true if it changed.
  */
-export function markUnopenedTiffAsMissing(video: Video): boolean {
+export function markUnopenedTiffAsMissing(
+  video: Video,
+  canOpenPaths: boolean = hasFileByteSourceFactory()
+): boolean {
   if (video.backend || !isTiffStackFilename(video.filename)) return false;
+  if (isFetchableUrl(video.filename)) return false;
   const err = video.backendError;
   if (err?.kind !== "decode") return false;
-  if (!/from a path requires|registered byte source/i.test(err.message ?? "")) return false;
+  if (canOpenPaths && !/from a path requires|registered byte source/i.test(err.message ?? "")) {
+    return false;
+  }
   video.backendError = null;
   return true;
 }
