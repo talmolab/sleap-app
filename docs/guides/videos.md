@@ -1,10 +1,89 @@
 # Videos
 
+## Opening a video on its own
+
+You don't need a project to look at a video. Any of these opens it straight
+into the viewer — frame stepping, zoom and pan, the seekbar and the **View**
+panel all work — inside a new, untitled project:
+
+- **File ▸ Open Video…** (++cmd+shift+o++), or **Open Video…** on the Welcome
+  screen. Pick several files to open them together as one project. The picker
+  also takes TIFF stacks and still images (see below).
+- **File ▸ Open Image Folder…** — every image directly inside a folder, as one
+  video.
+- Drag a video, a TIFF stack, images, or a folder of images onto the Welcome
+  screen.
+- Desktop: **Open With ▸ SLEAP** on a video in your file manager, or pass the
+  video's path when launching the app — the same ways a `.slp` opens.
+
+The window title shows the video's name, as **Untitled (clip.mp4)**. Nothing is
+written anywhere while you only look: closing or opening something else
+doesn't ask to save, and no draft is kept for recovery. Once you start
+labeling — add a node or an instance — it becomes unsaved work like any other
+project, and **File ▸ Save As…** writes a `.slp` that includes the video.
+
+To give a new project a skeleton template first, use **New Project** instead.
+
+Dropping a video onto a window that already has a project asks whether to add
+it to that project or, on desktop, open it on its own in a new window.
+
+A raw HDF5 movie (`.h5`/`.hdf5`) opens directly when it holds one movie whose
+channel order is clear from its shape. If it holds several, or the order can't
+be told, the **New Project** dialog opens with it listed so you can pick the
+dataset and **channels first** / **channels last**.
+
+### TIFF stacks
+
+A `.tif`/`.tiff` file opens as a video with one frame per page — a multi-page
+stack from a microscope or camera, or a single image as a 1-frame video. Stacks
+are read lazily, a page at a time, so a multi-gigabyte file opens without being
+loaded into memory. Uncompressed, LZW, Deflate/zlib and PackBits TIFFs with
+8/16/32-bit integer or 32/64-bit float samples (grayscale, RGB or palette)
+open; anything else (for example JPEG-compressed TIFF) shows a message that
+names the problem and how to re-save the file (e.g. in Fiji, **File ▸ Save As ▸
+Tiff…**).
+
+16-bit and float stacks keep their real values: the **Intensity** section of
+the **View** panel shows the histogram and the min/max window in those units
+(see [View & Display](view.md#intensity)). Exported clips and embedded frames
+use the stack's automatic display range, not the window you set.
+
+ImageJ and OME-TIFF hyperstacks with several Z slices or channels open
+flattened: every plane is one frame (for ImageJ, channel varies fastest, then
+slice, then time). The **Videos** panel's details show the pixel type and a
+note with the T × Z × C layout. There are no separate Z or channel sliders.
+
+A `.slp` saved with a TIFF stack records it the way Python sleap-io does
+(`TiffVideo`), so it reopens in either. On desktop the stack is found again by
+path; in the browser, locate it from the **Videos** panel like any other video.
+
+### Image sequences
+
+Several still images opened together — PNG, JPEG, BMP, or single-page TIFFs —
+become **one** video, one image per frame, in natural order (`frame_2` comes
+before `frame_10`). This works with **Open Video…**, a drop on the Welcome
+screen or the window, **Add Videos**, and the **New Project** dialog:
+
+| You open | You get |
+|---|---|
+| One `.tif`/`.tiff` | A TIFF stack (every page a frame) |
+| One PNG/JPEG/BMP | A 1-frame video |
+| Several still images (single-page TIFFs of one size) | One image-sequence video |
+| Several multi-page TIFFs | One video per file |
+| Videos and images together | Each video on its own, plus one sequence of the images |
+
+A folder works too: **File ▸ Open Image Folder…**, or drop the folder (the
+browser needs a Chromium-based browser to read a dropped or picked folder).
+Only the images directly inside it are used, not subfolders.
+
+On desktop a saved project points at each frame's file, so it reopens with the
+frames where they are. In the browser the project records the file names only.
+
 ## Adding videos
 
 | How | Where |
 |---|---|
-| Drag and drop onto the window | Anywhere |
+| Drag and drop onto the window | Open projects (on the Welcome screen this opens the video on its own — see above) |
 | The video dropzone in **New Project** | New projects |
 | The dropzone in the **Videos** panel — drag files onto it, or click it to browse | Open projects |
 | **File ▸ Add Video from URL…** | Videos served over `https://` |
@@ -18,10 +97,16 @@ panel this list appears in an **Import Videos** dialog. Choose before you click
 
 | Extension | Opened with |
 |---|---|
-| `.mp4` | `mp4box.js` |
+| `.mp4`, `.m4v` | `mp4box.js` |
 | `.webm`, `.mkv`, `.mov`, `.ogg`, `.ogv`, `.ts` | MediaBunny |
 | `.avi`, `.wmv`, `.mpeg`, `.mpg` | web-demuxer |
 | `.seq` | the app's SEQ reader |
+| `.h5`, `.hdf5` (raw movie: one rank-4 pixel array) | the app's HDF5 reader |
+| `.tif`, `.tiff` | sleap-io.js's TIFF reader (stacks; see [TIFF stacks](#tiff-stacks)) |
+| `.png`, `.jpg`, `.jpeg`, `.bmp` | the browser's image decoder (see [Image sequences](#image-sequences)) |
+
+A raw HDF5 movie with 16-bit or float pixels keeps its values, like a TIFF
+stack, and is shown with one automatic display range for the whole movie.
 
 The container only gets the file open; the codec inside it still has to be one
 the app can decode — see [Codecs](#codecs).
@@ -35,7 +120,10 @@ Video decoding uses [WebCodecs](https://developer.mozilla.org/en-US/docs/Web/API
 The file is demuxed by `mp4box.js` (MP4), MediaBunny (WebM, MKV, MOV, Ogg,
 MPEG-TS), or web-demuxer (AVI, WMV, MPEG), which gives frame-accurate seeking
 rather than the approximate seeking you get from an HTML `<video>` element.
-Playback speed runs from 0.25× to 8×.
+Playback runs at the video's own frame rate, up to 60 fps (30 fps when the
+file doesn't say, or when **Preferences ▸ Navigation & playback ▸ Frame rate**
+is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
+(say 200 fps) therefore plays at 60 fps at 1×.
 
 ## Codecs
 

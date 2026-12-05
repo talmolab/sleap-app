@@ -25,7 +25,7 @@ notice has been shown.
 | GPU and SLEAP-NN setup (desktop) | `cuda`, `NVIDIA RTX 4090`, `sleap-nn 0.3.2` | Training and inference problems are usually environment problems |
 | Which menu items, commands, and sidebar panels you use, as counts | `File ▸ Save: 12`, `Label QC: 3` | To see which features matter and which nobody finds |
 | Which preferences you change, as counts — which setting, never the value you chose | `Marker size: 2` | To see which defaults people disagree with |
-| That a project was opened, with its rough size and video reader type | `6–20 videos`, `101–500 labeled frames`, `media` | To know what scale of project and video formats to design for. Ranges only, never exact counts |
+| That a project was opened, with its rough size and video reader type (`media`, `avi`, `hdf5`, `image`, `seq`, `tiff`, `mixed`) | `6–20 videos`, `101–500 labeled frames`, `media` | To know what scale of project and video formats to design for. Ranges only, never exact counts |
 | Training and inference runs: model type, local or remote (Connect), outcome, coarse failure category, and duration | `training finished, top_down, 14 min, 2 models` | Failed runs are the most common reason people need help |
 | Remote worker (Connect) connection outcomes and transport | `iroh`, `connected` | To measure remote-compute reliability |
 | Errors: the scrubbed message, where in the app's code it happened, and the last command used | `Cannot read properties of undefined`, after `Add Instance` | To fix crashes, including ones nobody reports (kept private for the SLEAP team; never published on `stats.sleap.ai`) |

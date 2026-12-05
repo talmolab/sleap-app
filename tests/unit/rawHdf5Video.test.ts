@@ -8,6 +8,7 @@ import {
   findRank4Datasets,
   frameShapeFor,
   rawFrameToRgba,
+  sliceToRawFrame,
 } from "@/lib/rawHdf5Video";
 import {
   prepareVideoImportEntries,
@@ -175,6 +176,31 @@ describe("rawMovieShape (real h5wasm)", () => {
     const h5 = await openWithRealH5wasm(pkg);
     try {
       expect(await rawMovieShape(h5, "video0/video")).toBeNull();
+    } finally {
+      await h5.close();
+    }
+  });
+});
+
+describe("native frames (getRawFrame) match the 8-bit layout", () => {
+  // The backend now reads each slice into an interleaved native frame first
+  // (sliceToRawFrame) and maps that to RGBA; for 8-bit data the pixels must be
+  // exactly what the direct stored-layout conversion gave.
+  it("channels_first and channels_last give the same RGBA as before", async () => {
+    const h5 = await openWithRealH5wasm(MOVIE);
+    try {
+      for (const [dataset, fmt] of [
+        ["/box", "channels_last"],
+        ["/g/first", "channels_first"],
+      ] as const) {
+        const meta = await h5.getDatasetMeta(dataset.slice(1));
+        const [, h, w, c] = frameShapeFor(meta.shape, fmt);
+        const { value } = await h5.getDatasetValue(dataset.slice(1), [[1, 2], [], [], []]);
+        const direct = rawFrameToRgba(value as ArrayLike<number>, h, w, c, fmt);
+        const native = sliceToRawFrame(value as ArrayLike<number>, h, w, c, fmt);
+        expect(native.dtype).toBe("uint8");
+        expect([...rawFrameToRgba(native.data, h, w, c, "channels_last")]).toEqual([...direct]);
+      }
     } finally {
       await h5.close();
     }

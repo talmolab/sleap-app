@@ -11,6 +11,8 @@ Every menu and what its items do, in the order they appear in the menu bar.
 |---|---|
 | New Project… | ++cmd+n++ — opens a new tab (browser) or window (desktop) at the Welcome screen, where you create the project; the current project stays open |
 | Open Project… | ++cmd+o++ — `.slp` or `.pkg.slp` |
+| Open Video… | ++cmd+shift+o++ — one or more videos, TIFF stacks or images, with no project: they open as a new untitled project; several images become one video ([Videos](../guides/videos.md#opening-a-video-on-its-own)) |
+| Open Image Folder… | The images directly inside a folder, as one video in a new untitled project ([Image sequences](../guides/videos.md#image-sequences)) |
 | **Import ▸** Analysis HDF5… / NWB dataset… / COCO dataset… / DeepLabCut dataset… / Multiple DeepLabCut datasets from folder… | [Import & Export](../guides/import-export.md) |
 | Merge into Project… | [Merging Projects](../guides/merging.md) |
 | **Replace Videos… ▸** *(one entry per video)* | Re-point a video at a new file |

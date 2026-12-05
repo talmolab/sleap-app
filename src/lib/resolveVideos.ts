@@ -16,6 +16,11 @@ import {
   createVideoBackend,
   WorkerMp4BoxBackend,
   isWorkerDecodeAvailable,
+  TiffVideoBackend,
+  ImageVideoBackend,
+  isTiffLayout,
+  hasFileByteSourceFactory,
+  type TiffVideoOptions,
   type VideoBackend,
   type VideoBackendError,
   type RangeSource,
@@ -26,6 +31,7 @@ import { getPlatform } from "../platform/index";
 import { tailGraftCandidates } from "./pathCandidates";
 import { applyPrefixSwap } from "./videoPrefixSwaps";
 import { fileSize, readRange } from "./nativeRange";
+import { nativeImageBytesReader } from "./nativeImageReader";
 import { useAppStore } from "@/stores/appStore";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
@@ -483,10 +489,66 @@ export function videoIssue(video: Video): VideoIssue {
 export function classifyVideoError(err: unknown): VideoBackendError {
   const message = err instanceof Error ? err.message : String(err);
   const name = err instanceof Error ? err.name : "";
-  if (name === "UnsupportedVideoFormatError") {
+  if (name === "UnsupportedVideoFormatError" || name === "UnsupportedTiffError") {
     return { kind: "unsupported-format", message };
   }
   return { kind: "decode", message };
+}
+
+/** True for a single `.tif`/`.tiff` filename (a TIFF stack video). Pure. */
+export function isTiffStackFilename(filename: string | string[]): boolean {
+  return typeof filename === "string" && /\.tiff?$/i.test(filename.split(/[?#]/)[0] ?? "");
+}
+
+/** What a saved TIFF stack entry tells {@link TiffVideoBackend.create}. */
+export type TiffVideoHints = Pick<TiffVideoOptions, "format" | "shape">;
+
+/**
+ * The frame layout a `.slp` saved for a TIFF stack (Python `TiffVideo.format`:
+ * `multi_page`, `HWT`, `THW`, `THWC` or `CHWT`), so a reopen or relink reads
+ * the frames the labels were made on instead of re-detecting the layout
+ * (which can give a different frame count). Only a valid layout is passed,
+ * with the saved `shape` when it is a valid `[frames, H, W, C]` (the reader
+ * decides which layouts let it trust that frame count as a page count). Pure.
+ */
+export function tiffHintsForVideo(video: Video): TiffVideoHints {
+  const meta = (video.backendMetadata ?? {}) as Record<string, unknown>;
+  if (!isTiffLayout(meta.format)) return {};
+  const shape = meta.shape;
+  const validShape =
+    Array.isArray(shape) &&
+    shape.length === 4 &&
+    shape.every((n) => Number.isInteger(n) && n > 0);
+  return validShape
+    ? { format: meta.format, shape: shape as [number, number, number, number] }
+    : { format: meta.format };
+}
+
+/**
+ * Clear the loader's "decode" error on a TIFF stack it could not open BY PATH,
+ * so the video reads as missing (locate it) instead of "unsupported codec".
+ *
+ * The signal is structural: the app's browser bundle (the WebView too)
+ * registers no path byte source (`canOpenPaths` false), so the loader can't
+ * open ANY local TIFF by path and its "decode" error can only mean "not
+ * opened". Only where a path byte source exists (Node) does the library's
+ * message decide, as a fallback. A TIFF that was found and failed to decode
+ * keeps its error (e.g. an `UnsupportedTiffError`, which the loader records as
+ * "unsupported-format"), and so does a URL. Returns true if it changed.
+ */
+export function markUnopenedTiffAsMissing(
+  video: Video,
+  canOpenPaths: boolean = hasFileByteSourceFactory()
+): boolean {
+  if (video.backend || !isTiffStackFilename(video.filename)) return false;
+  if (isFetchableUrl(video.filename)) return false;
+  const err = video.backendError;
+  if (err?.kind !== "decode") return false;
+  if (canOpenPaths && !/from a path requires|registered byte source/i.test(err.message ?? "")) {
+    return false;
+  }
+  video.backendError = null;
+  return true;
 }
 
 /**
@@ -499,10 +561,10 @@ export function classifyVideoError(err: unknown): VideoBackendError {
 export function isImageSequenceVideo(video: Video): boolean {
   if (video.backendError?.kind === "image-sequence") return true;
   if (Array.isArray(video.filename)) return true;
-  const first = Array.isArray(video.filename)
-    ? video.filename[0] ?? ""
-    : video.filename;
-  return /\.(png|jpe?g|tiff?|bmp)$/i.test(first);
+  // A single `.tif`/`.tiff` is a TIFF STACK (every page a frame — Python
+  // sleap-io's `TiffVideo`), opened as one file by path/range like any other
+  // video, never as a 1-image sequence. Only PNG/JPEG/BMP singles are images.
+  return /\.(png|jpe?g|bmp)$/i.test(video.filename);
 }
 
 /**
@@ -687,6 +749,11 @@ export async function resolveExternalVideos(
   // before the early return below, so switching to a project with no missing
   // videos still frees the old readers.
   await releaseHdf5Containers();
+
+  // A TIFF stack referenced by path can't be opened by the loader itself here
+  // (the browser bundle has no path byte source), which it records as a
+  // "decode" failure. That is a file to locate, not an unsupported codec.
+  for (const video of labels.videos) markUnopenedTiffAsMissing(video);
 
   // Validate existing backends: loadSlp may have created URL-fetch backends
   // (e.g. Mp4BoxVideoBackend) with local filesystem paths (which cannot be
@@ -1361,7 +1428,8 @@ export async function resolveAllVideosFromFolder(
 export async function createBackendForFile(
   file: File,
   grayscale?: boolean | null,
-  hdf5?: Hdf5VideoHints
+  hdf5?: Hdf5VideoHints,
+  tiff?: TiffVideoHints
 ): Promise<VideoBackend> {
   // An HDF5 container (`.pkg.slp` / `.h5`) used AS a video: its frames live in
   // an embedded-image dataset, not in a media container, so it never reaches the
@@ -1378,6 +1446,13 @@ export async function createBackendForFile(
         return AviVideoBackend.fromBlob(file, file.name);
       case "seq":
         return SeqVideoBackend.create(file);
+      case "tiff":
+        // TIFF stack: pages decoded lazily by slicing the File (never read
+        // whole), in the layout a saved project recorded (relink).
+        return TiffVideoBackend.create(file, { ...tiff, filename: file.name });
+      case "image":
+        // One image file → a 1-frame video, read from its own bytes.
+        return ImageVideoBackend.create({ filename: [file.name], files: [file] });
       case "mp4box":
       default:
         return new Mp4BoxVideoBackend(file);
@@ -1389,12 +1464,30 @@ export async function createBackendForFile(
 }
 
 /**
+ * An image-sequence backend over native image PATHS (desktop): frames are read
+ * through the native `read_image_file` command with a reader owned by THIS
+ * backend, so two open sequences never share (or clobber) a global reader.
+ * Outside Tauri it falls back to the globally injected reader.
+ */
+export async function createImagePathBackend(
+  paths: string[],
+  shape?: [number, number, number, number]
+): Promise<VideoBackend> {
+  const reader = await nativeImageBytesReader();
+  return ImageVideoBackend.create({
+    filename: paths,
+    ...(reader ? { reader } : {}),
+    ...(shape ? { shape } : {}),
+  });
+}
+
+/**
  * A lazy on-disk byte source for a native video path (desktop/Tauri): reads
  * byte ranges via the native `read_range` command instead of materializing the
  * whole file. The video counterpart of the HDF5 range source the `.slp`
  * streaming reader uses.
  */
-function makeVideoRangeSource(path: string): Promise<RangeSource> {
+export function makeVideoRangeSource(path: string): Promise<RangeSource> {
   return fileSize(path).then((size) => ({
     size,
     readRange: (offset: number, length: number) =>
@@ -1847,6 +1940,10 @@ export async function createPlainBackendForPath(path: string): Promise<VideoBack
       const platform = await getPlatform();
       return SeqVideoBackend.create(new File([await platform.readFile(path)], name));
     }
+    case "tiff":
+      return TiffVideoBackend.create(await makeVideoRangeSource(path), { filename: path });
+    case "image":
+      return createImagePathBackend([path]);
     default:
       return new Mp4BoxVideoBackend(await makeVideoRangeSource(path), { filename: name });
   }
@@ -1869,7 +1966,8 @@ export async function createPlainBackendForPath(path: string): Promise<VideoBack
 async function createBackendForPath(
   path: string,
   grayscale?: boolean | null,
-  hdf5?: Hdf5VideoHints
+  hdf5?: Hdf5VideoHints,
+  tiff?: TiffVideoHints
 ): Promise<VideoBackend> {
   const name = getBasename(path);
   // An HDF5 container (`.pkg.slp` / `.h5`) used AS a video. Handled before the
@@ -1975,6 +2073,20 @@ async function createBackendForPath(
       return SeqVideoBackend.create(
         new File([await platform.readFile(path)], name)
       );
+    }
+    if (kind === "tiff") {
+      // TIFF stack: lazy byte-range reads through the native `read_range`
+      // command, so a multi-GB stack is never materialized. No scrub proxy,
+      // transcode or worker upgrade: those are media-container work. A saved
+      // project's layout is used rather than re-detected (tiffHintsForVideo).
+      return TiffVideoBackend.create(await makeVideoRangeSource(path), {
+        ...tiff,
+        filename: path,
+      });
+    }
+    if (kind === "image") {
+      // A single image file: a 1-frame image-sequence video.
+      return createImagePathBackend([path]);
     }
     // mp4box + unknown/extension-less names (historical mp4box default).
     if (kind === "mp4box") {
@@ -2103,6 +2215,19 @@ async function firstProbeIndex(backend: VideoBackend): Promise<number> {
 }
 
 /**
+ * Title of the toast for a video that failed to open. A TIFF the reader can't
+ * decode (JPEG-compressed, an exotic bit depth, ...) says so plainly; the
+ * library's message, shown as the description, names the feature and how to
+ * re-save the file. Everything else keeps the generic title. Pure.
+ */
+export function probeFailureTitle(err: unknown, name: string): string {
+  const errName = err instanceof Error ? err.name : "";
+  if (errName === "UnsupportedTiffError") return `Can't open ${name}: unsupported TIFF`;
+  if (errName === "TiffFormatError") return `Can't open ${name}: not a readable TIFF`;
+  return `Failed to load video: ${name}`;
+}
+
+/**
  * Attach a freshly-built backend to a Video, probing a frame to validate decode
  * and capture shape/fps (see {@link firstProbeIndex} for which frame). Shared by
  * the File and native-path entry points.
@@ -2156,7 +2281,7 @@ async function probeAndAssignBackend(
     // Backing out of the "which video in this package?" prompt is a choice, not
     // a failure — leave the video as it was and say nothing.
     if (!opts?.silent && !(err instanceof Hdf5DatasetPickCanceled)) {
-      toast.error(`Failed to load video: ${name}`, {
+      toast.error(probeFailureTitle(err, name), {
         description: err instanceof Error ? err.message : String(err),
       });
     }
@@ -2185,9 +2310,10 @@ export async function assignVideoBackend(
   const hdf5 = isHdf5VideoPath(file.name)
     ? { ...hdf5HintsForVideo(video), pickDataset: opts?.pickHdf5Dataset }
     : undefined;
+  const tiff = isTiffStackFilename(file.name) ? tiffHintsForVideo(video) : undefined;
   const ok = await probeAndAssignBackend(
     video,
-    () => createBackendForFile(file, grayscale, hdf5),
+    () => createBackendForFile(file, grayscale, hdf5, tiff),
     file.name,
     { ...opts, grayscale }
   );
@@ -2233,9 +2359,10 @@ export async function assignVideoBackendFromPath(
   const hdf5 = isHdf5VideoPath(path)
     ? { ...hdf5HintsForVideo(video), pickDataset: opts?.pickHdf5Dataset }
     : undefined;
+  const tiff = isTiffStackFilename(path) ? tiffHintsForVideo(video) : undefined;
   const ok = await probeAndAssignBackend(
     video,
-    () => createBackendForPath(path, grayscale, hdf5),
+    () => createBackendForPath(path, grayscale, hdf5, tiff),
     getBasename(path),
     { ...opts, grayscale }
   );
@@ -2303,6 +2430,8 @@ export async function assignVideoBackendFromUrl(
  */
 const BACKEND_BY_EXT = {
   mp4: "mp4box",
+  // `.m4v` is the same ISO-BMFF container as `.mp4` (Apple's name for it).
+  m4v: "mp4box",
   webm: "mediabunny",
   mkv: "mediabunny",
   mov: "mediabunny",
@@ -2318,7 +2447,19 @@ const BACKEND_BY_EXT = {
   mpeg: "avi",
   mpg: "avi",
   seq: "seq",
-} as const satisfies Record<string, "mp4box" | "mediabunny" | "avi" | "seq">;
+  // TIFF stacks: every page a frame; ImageJ/OME hyperstacks open flattened.
+  tif: "tiff",
+  tiff: "tiff",
+  // A single still image opens as a 1-frame video; several images picked or
+  // dropped together become ONE image-sequence video (see imageSequence.ts).
+  png: "image",
+  jpg: "image",
+  jpeg: "image",
+  bmp: "image",
+} as const satisfies Record<
+  string,
+  "mp4box" | "mediabunny" | "avi" | "seq" | "tiff" | "image"
+>;
 
 type StandaloneBackendKind = (typeof BACKEND_BY_EXT)[keyof typeof BACKEND_BY_EXT];
 
@@ -2356,7 +2497,9 @@ export function backendKindForFilename(
 export function isSupportedVideoUrl(url: string): boolean {
   if (!isFetchableUrl(url)) return false;
   const path = url.split(/[?#]/)[0];
-  return backendKindForFilename(path) !== null;
+  const kind = backendKindForFilename(path);
+  // Still images are not streamable videos (no URL image reader is wired up).
+  return kind !== null && kind !== "image";
 }
 
 /**
@@ -2391,8 +2534,9 @@ export async function buildStandaloneVideo(
     const ext = fileExt(file.name);
     toast.error(`${ext ? `.${ext} files are` : "This file is"} not supported`, {
       description:
-        "Supported video formats: MP4, WebM, MKV, MOV, Ogg, MPEG-TS, AVI, WMV, " +
-        "MPEG, Norpix .seq, and SLEAP packages (.pkg.slp) / HDF5 (.h5).",
+        "Supported video formats: MP4/M4V, WebM, MKV, MOV, Ogg, MPEG-TS, AVI, WMV, " +
+        "MPEG, Norpix .seq, TIFF stacks (.tif/.tiff), images (PNG/JPEG/BMP), " +
+        "and SLEAP packages (.pkg.slp) / HDF5 (.h5).",
     });
     return null;
   }
@@ -2414,6 +2558,43 @@ export async function buildStandaloneVideo(
   }
   // The assign helpers set shape only on a successful frame probe (and toast on
   // failure); a missing shape means the backend never initialized.
+  if (!video.shape) return null;
+  return video;
+}
+
+/**
+ * Build ONE standalone Video from several still images (an image sequence,
+ * Python sleap-io's `ImageVideo`), frame i = `items[i]`. Callers pass the
+ * images already in frame order (see `imageSequence.ts`, which sorts them
+ * naturally). Desktop opens them BY PATH with a reader owned by this backend
+ * (the canonical filename is the list of absolute paths, so a saved project
+ * finds the frames again); the browser reads the picked Files directly (no
+ * global image reader), with the bare names as the filename. Frame 0 is
+ * probed like any other video; returns null on failure (already toasted).
+ */
+export async function buildImageSequenceVideo(
+  items: readonly PickedVideoFile[],
+  grayscale?: boolean | null
+): Promise<Video | null> {
+  if (items.length === 0) return null;
+  const paths = items.map((p) => p.absPath);
+  const byPath = paths.every((p): p is string => !!p);
+  const names = items.map((p) => p.absPath ?? p.file.name);
+  const video = new Video({ filename: names, openBackend: false });
+  const first = getBasename(names[0] ?? "");
+  const label = items.length > 1 ? `${first} + ${items.length - 1} ${items.length > 2 ? "images" : "image"}` : first;
+  const create = async (): Promise<VideoBackend> => {
+    const backend = byPath
+      ? await createImagePathBackend(paths as string[])
+      : await ImageVideoBackend.create({
+          filename: names,
+          files: items.map((p) => p.file),
+        });
+    return grayscale === undefined
+      ? backend
+      : GrayscaleVideoBackend.wrap({ inner: backend, grayscale });
+  };
+  await probeAndAssignBackend(video, create, label, { grayscale });
   if (!video.shape) return null;
   return video;
 }
@@ -2476,7 +2657,7 @@ export async function pickVideoFiles(
       ? locateVideoFilters(opts.relinking)
       : [
           {
-            name: "Video files",
+            name: "Videos, TIFF stacks & images",
             extensions: [...SUPPORTED_VIDEO_EXTS, ...HDF5_MOVIE_IMPORT_EXTS],
           },
         ],
@@ -2503,25 +2684,49 @@ export async function pickVideoFiles(
 }
 
 /**
- * Filter dropped browser `File`s down to supported videos, as PickedVideoFiles
- * (browser path: no absPath). Used by the drag-and-drop dropzone; `.slp` and
+ * True for a raw HDF5 movie name (`.h5`/`.hdf5`, {@link HDF5_MOVIE_IMPORT_EXTS}).
+ * A SLEAP Analysis export (`*.analysis.h5`) is excluded: it holds tracks, not
+ * pixels, and has its own importer (File ▸ Import ▸ Analysis HDF5). Pure.
+ */
+export function isHdf5MovieName(name: string): boolean {
+  const base = getBasename(name).toLowerCase();
+  if (base.endsWith(".analysis.h5")) return false;
+  return HDF5_MOVIE_IMPORT_EXTS.includes(fileExt(base));
+}
+
+/**
+ * True when `name` is a media file the app can open or import as a video: any
+ * {@link SUPPORTED_VIDEO_EXTS} format, or a raw HDF5 movie
+ * ({@link isHdf5MovieName}). The one predicate behind the drop filters
+ * ({@link pickedFromFiles} / {@link pickedFromPaths}) and the open-media
+ * routing (`openMedia.ts`), so they agree with the Add Videos picker. `.slp` is
+ * never media here — it keeps meaning "open this project". Pure.
+ */
+export function isImportableMediaName(name: string): boolean {
+  return backendKindForFilename(getBasename(name)) !== null || isHdf5MovieName(name);
+}
+
+/**
+ * Filter dropped browser `File`s down to importable media
+ * ({@link isImportableMediaName}), as PickedVideoFiles (browser path: no
+ * absPath). Used by the drag-and-drop dropzones and window drop; `.slp` and
  * other non-video files are dropped. Pure — the extension table is unit-tested.
  */
 export function pickedFromFiles(files: File[]): PickedVideoFile[] {
   return files
-    .filter((f) => backendKindForFilename(f.name))
+    .filter((f) => isImportableMediaName(f.name))
     .map((f) => ({ file: f, absPath: null }));
 }
 
 /**
- * Filter dropped desktop file PATHS down to supported videos, as by-path
+ * Filter dropped desktop file PATHS down to importable media, as by-path
  * PickedVideoFiles (Tauri opens by path — no bytes read here). Non-video paths
  * (e.g. a dropped `.slp`, handled separately by the welcome-screen opener) are
  * dropped. Pure.
  */
 export function pickedFromPaths(paths: string[]): PickedVideoFile[] {
   return paths
-    .filter((p) => backendKindForFilename(p))
+    .filter((p) => isImportableMediaName(p))
     .map((p) => ({
       file: new File([], getBasename(p), { type: "video/mp4" }),
       absPath: p,
@@ -2569,7 +2774,7 @@ export async function buildStandaloneVideoFromUrl(
   if (!isSupportedVideoUrl(url)) {
     toast.error("Unsupported or invalid video URL", {
       description:
-        "Enter an http(s) URL ending in a supported video file (MP4, WebM, MKV, MOV, Ogg, MPEG-TS, AVI, WMV, MPEG). A presigned URL with a ?query is fine.",
+        "Enter an http(s) URL ending in a supported video file (MP4/M4V, WebM, MKV, MOV, Ogg, MPEG-TS, AVI, WMV, MPEG). A presigned URL with a ?query is fine.",
     });
     return null;
   }
