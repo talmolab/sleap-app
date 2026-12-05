@@ -195,6 +195,8 @@ export function validateClientSharedFolder(
       return "Cannot share your entire home folder. Choose a specific project or data folder instead.";
     }
     const blocked = [
+      ".sleap/connect",
+      ".sleap/app",
       ".sleap-connect",
       ".sleap-rtc",
       ".sleap-app",

@@ -1,5 +1,5 @@
 /**
- * Desktop: bring preferences back from `~/.sleap-app/preferences.json` when
+ * Desktop: bring preferences back from `~/.sleap/app/preferences.json` when
  * this origin's localStorage is new (the localhost port changed, or the
  * WebView's data was cleared). See `preferencesFile.ts` for the rules.
  *
@@ -16,7 +16,7 @@ if (fileText !== null || (typeof window !== "undefined" && "__TAURI_INTERNALS__"
   try {
     const restored = restorePreferencesFromFile(fileText, localStorage);
     if (restored.length > 0) {
-      console.info(`[preferences] restored from ~/.sleap-app/preferences.json: ${restored.join(", ")}`);
+      console.info(`[preferences] restored from ~/.sleap/app/preferences.json: ${restored.join(", ")}`);
     }
   } catch {
     // Storage blocked: the stores start from their defaults.

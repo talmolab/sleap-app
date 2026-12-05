@@ -25,7 +25,7 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | **Export ▸** JSON Package… | The labels as JSON plus a list of the project's videos; no images |
 | **Export ▸** Labeled Clip (Video)… | An MP4 with the poses drawn on |
 | Reveal Project in File Manager | Desktop only |
-| Preferences… | Opens the Preferences window (++cmd+comma++, or the gear at the right of the status bar): every lasting, app-wide setting, with search. Each change applies and saves at once. Resetting every preference, and opening the `.sleap-app` folder (desktop), are on its **Advanced** page. On the macOS desktop app this item is **SLEAP ▸ Settings…** instead |
+| Preferences… | Opens the Preferences window (++cmd+comma++, or the gear at the right of the status bar): every lasting, app-wide setting, with search. Each change applies and saves at once. Resetting every preference, and opening the `.sleap/app` folder (desktop), are on its **Advanced** page. On the macOS desktop app this item is **SLEAP ▸ Settings…** instead |
 | Clear Video Transcode Cache… | Desktop only |
 | Quit | ++cmd+q++ |
 

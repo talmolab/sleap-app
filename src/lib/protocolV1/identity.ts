@@ -1,7 +1,7 @@
 /**
  * Persistent Ed25519 client identity for sleap-connect protocol v2.
  *
- * - **Desktop (Tauri):** Private key lives in `~/.sleap-app/connect_identity.key`
+ * - **Desktop (Tauri):** Private key lives in `~/.sleap/app/connect_identity.key`
  *   (mode `0600`, managed by `src-tauri/src/connect_identity.rs`). The raw
  *   private key never enters JavaScript — JS can only read the public key
  *   (`connect_identity_pubkey`) and request domain-separated v2 signatures

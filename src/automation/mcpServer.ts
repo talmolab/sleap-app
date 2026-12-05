@@ -150,7 +150,7 @@ function listPrompts(levels?: ReadonlySet<Level>): McpPrompt[] {
 
 /**
  * What the `sleap-mcp` helper shows an AI app while SLEAP is closed
- * (~/.sleap-app/mcp-tools.json): the server's name, instructions, and the
+ * (~/.sleap/app/mcp-tools.json): the server's name, instructions, and the
  * tools and prompts of the levels that are on.
  */
 export function toolCache(levels?: ReadonlySet<Level>, registry: ToolRegistry = defaultRegistry) {
@@ -162,15 +162,14 @@ export function toolCache(levels?: ReadonlySet<Level>, registry: ToolRegistry = 
   };
 }
 
-/** Write the tool cache next to the endpoint's port and token files. */
+/**
+ * Write the tool cache next to the endpoint's port and token files. Through a
+ * native command: the WebView's fs scope denies the app's folder (it holds the
+ * connect key and the bridge token), so the page never gets a path into it.
+ */
 export async function writeToolCache(levels?: ReadonlySet<Level>, registry: ToolRegistry = defaultRegistry): Promise<void> {
-  const [{ homeDir, join }, { writeTextFile, mkdir }] = await Promise.all([
-    import("@tauri-apps/api/path"),
-    import("@tauri-apps/plugin-fs"),
-  ]);
-  const dir = await join(await homeDir(), ".sleap-app");
-  await mkdir(dir, { recursive: true }).catch(() => {});
-  await writeTextFile(await join(dir, "mcp-tools.json"), JSON.stringify(toolCache(levels, registry), null, 1));
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("mcp_write_tool_cache", { json: JSON.stringify(toolCache(levels, registry), null, 1) });
 }
 
 /** One request from the desktop bridge: its id, the HTTP body, and the client's session. */

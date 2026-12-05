@@ -162,7 +162,7 @@ export interface EnvironmentState {
   /**
    * Replace a `sleap-rtc` uv tool (the SLEAP Connect worker's PyPI name up
    * to 0.0.7) with `sleap-connect`. Uninstalls first: both provide the same
-   * executables. The worker's settings (~/.sleap-connect) aren't touched.
+   * executables. The worker's settings (~/.sleap/connect) aren't touched.
    */
   switchToSleapConnect: () => Promise<void>;
   /**

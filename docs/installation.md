@@ -202,7 +202,7 @@ To set an app up, turn the switch on, click **Connect an AI app…** and pick th
 app. Each has a one-click setup (an extension, a link, a command to paste, or an
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in
-`~/.sleap-app/bin`, so the setup holds no password or token.
+`~/.sleap/app/bin`, so the setup holds no password or token.
 
 The first time an app uses SLEAP, SLEAP asks whether to allow it. Your answer is
 remembered per app; the **AI apps** section lists the apps you've answered, with
@@ -222,7 +222,7 @@ computer is signed in, and where the sign-in comes from.
 |---|---|---|
 | **Weights & Biases** | Logging training runs to wandb.ai, when a training config turns W&B on | The `api.wandb.ai` entry in `~/.netrc` (`_netrc` on Windows), where `wandb login` keeps it. The `WANDB_API_KEY` environment variable wins if set |
 | **Hugging Face** | Downloading pretrained backbones and models that need an account | `~/.cache/huggingface/token` (or `$HF_HOME/token`), where `huggingface-cli login` keeps it. The `HF_TOKEN` environment variable wins if set |
-| **SLEAP Share** | Uploading projects to slp.sh and listing your uploads ([more](guides/import-export.md#sleap-share-account)) | The app's own storage (desktop: `~/.sleap-app`) |
+| **SLEAP Share** | Uploading projects to slp.sh and listing your uploads ([more](guides/import-export.md#sleap-share-account)) | The app's own storage (desktop: `~/.sleap/app`) |
 
 SLEAP doesn't keep its own copy of the Weights & Biases or Hugging Face key: it
 checks the key with the service, then saves it where that tool looks, so signing

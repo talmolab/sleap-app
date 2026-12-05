@@ -1,9 +1,9 @@
 /**
- * Desktop: a copy of every preference store in `~/.sleap-app/preferences.json`.
+ * Desktop: a copy of every preference store in `~/.sleap/app/preferences.json`.
  *
  * Preferences live in the WebView's localStorage, which the WebView keys by
  * origin — `http://localhost:<port>` on desktop. The port is pinned in
- * `~/.sleap-app/localhost-port`, but when it's taken at launch a new one is
+ * `~/.sleap/app/localhost-port`, but when it's taken at launch a new one is
  * picked and the new origin starts with empty storage: every preference
  * would be gone. This file is what brings them back.
  *
@@ -34,7 +34,7 @@
  *     `migrate` already fill in and upgrade whatever they hydrate from.
  *
  * Credentials and caches are not stores here: sign-ins live in the system
- * keychain, the Connect identity in `~/.sleap-app` already, and AI-app
+ * keychain, the Connect identity in `~/.sleap/app` already, and AI-app
  * approvals (`sleap-ai-connector`) are deliberately left out — anything that
  * can write a plain file shouldn't be able to grant an app control of SLEAP.
  *
@@ -56,7 +56,7 @@ export const PREFERENCES_FILE_GLOBAL = "__SLEAP_PREFERENCES_FILE__";
 export const RESTORE_MARKER_KEY = "sleap-app-preferences-file-checked";
 
 /** Shown in the footer and docs. */
-export const PREFERENCES_FILE_PATH = "~/.sleap-app/preferences.json";
+export const PREFERENCES_FILE_PATH = "~/.sleap/app/preferences.json";
 
 /** One store's entry: exactly what persist keeps in localStorage, parsed. */
 export interface StoredBlob {

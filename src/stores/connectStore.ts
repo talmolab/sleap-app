@@ -907,8 +907,8 @@ function dropWorkerLocally(nodeId: string): void {
  * another window's pairings, forgets, path rules or tracked jobs (#453). If
  * the merge brought in another window's changes, they're applied to this
  * window's store too. On desktop the saved copy is also kept in
- * `~/.sleap-app/preferences.json` (pairings hold no secrets — this device's
- * key is in `~/.sleap-app` already), so a new localhost port keeps them.
+ * `~/.sleap/app/preferences.json` (pairings hold no secrets — this device's
+ * key is in `~/.sleap/app` already), so a new localhost port keeps them.
  */
 const sharedConnectStorage: PersistStorage<SharedConnectState> = {
   getItem: (name) => {

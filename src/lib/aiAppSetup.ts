@@ -1,6 +1,6 @@
 /**
  * "Connect an AI app": the setup each AI app needs to reach SLEAP. Every one
- * runs the same local command, `~/.sleap-app/bin/sleap-mcp` (a stdio MCP
+ * runs the same local command, `~/.sleap/app/bin/sleap-mcp` (a stdio MCP
  * helper; see src-tauri/src/mcp_shim.rs), so no token or port is ever written
  * into an AI app's config.
  *

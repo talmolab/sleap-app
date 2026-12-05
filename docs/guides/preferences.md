@@ -151,7 +151,7 @@ saved in your project, so a `.slp` you send someone doesn't carry them.
 === "Desktop"
 
     Saved by the desktop app on this computer, for your user account, with a
-    backup copy in `~/.sleap-app/preferences.json`. All SLEAP windows use the
+    backup copy in `~/.sleap/app/preferences.json`. All SLEAP windows use the
     same preferences: a change in one window shows in the others.
 
 === "Browser"
