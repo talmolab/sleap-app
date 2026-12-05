@@ -507,9 +507,9 @@ export type TiffVideoHints = Pick<TiffVideoOptions, "format" | "shape">;
  * The frame layout a `.slp` saved for a TIFF stack (Python `TiffVideo.format`:
  * `multi_page`, `HWT`, `THW`, `THWC` or `CHWT`), so a reopen or relink reads
  * the frames the labels were made on instead of re-detecting the layout
- * (which can give a different frame count). Only a valid layout is passed.
- * The saved `shape` goes along only with `multi_page`: the reader trusts its
- * frame count as the PAGE count, which only that layout makes equal. Pure.
+ * (which can give a different frame count). Only a valid layout is passed,
+ * with the saved `shape` when it is a valid `[frames, H, W, C]` (the reader
+ * decides which layouts let it trust that frame count as a page count). Pure.
  */
 export function tiffHintsForVideo(video: Video): TiffVideoHints {
   const meta = (video.backendMetadata ?? {}) as Record<string, unknown>;
@@ -519,7 +519,7 @@ export function tiffHintsForVideo(video: Video): TiffVideoHints {
     Array.isArray(shape) &&
     shape.length === 4 &&
     shape.every((n) => Number.isInteger(n) && n > 0);
-  return meta.format === "multi_page" && validShape
+  return validShape
     ? { format: meta.format, shape: shape as [number, number, number, number] }
     : { format: meta.format };
 }

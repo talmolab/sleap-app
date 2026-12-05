@@ -77,7 +77,15 @@ describe("saved TIFF layout", () => {
     expect(video.shape![0]).toBe(48);
   });
 
-  it("passes the saved shape only with multi_page, and only when it is valid", () => {
+  it("an HWT entry with its saved shape reopens as saved", async () => {
+    const p = fixture(STACK);
+    const video = savedVideo(p, { format: "HWT", shape: [48, 5, 32, 1] });
+    expect(await rv.assignVideoBackendFromPath(video, p)).toBe(true);
+    expect((video.backend as TiffVideoBackend).format).toBe("HWT");
+    expect(video.shape).toEqual([48, 5, 32, 1]);
+  });
+
+  it("passes the saved shape along with the layout, only when it is valid", () => {
     const v = (backend: Record<string, unknown>) => rv.tiffHintsForVideo(savedVideo("/a.tif", backend));
     expect(v({ format: "multi_page", shape: [8, 128, 128, 1] })).toEqual({
       format: "multi_page",
@@ -85,8 +93,7 @@ describe("saved TIFF layout", () => {
     });
     expect(v({ format: "multi_page", shape: [8, 128, 128] })).toEqual({ format: "multi_page" });
     expect(v({ format: "multi_page", shape: [0, 128, 128, 1] })).toEqual({ format: "multi_page" });
-    // HWT/CHWT/THW frames aren't pages: the reader would take the count as pages.
-    expect(v({ format: "THW", shape: [8, 128, 128, 1] })).toEqual({ format: "THW" });
+    expect(v({ format: "HWT", shape: [48, 5, 32, 1] })).toEqual({ format: "HWT", shape: [48, 5, 32, 1] });
     expect(v({ format: "jpg" })).toEqual({});
     expect(v({})).toEqual({});
   });
