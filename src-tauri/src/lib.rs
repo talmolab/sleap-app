@@ -111,12 +111,58 @@ fn read_handles() -> &'static Mutex<HashMap<String, Arc<std::fs::File>>> {
 }
 
 /// Whether a path is safe to keep an open read handle for: video files only
-/// (never rewritten mid-session — see `READ_HANDLES`).
+/// (never rewritten mid-session — see `READ_HANDLES`). TIFF stacks count: the
+/// TIFF reader issues many small range reads (IFD walks, strips/tiles), which
+/// is exactly the open-per-read cost the cache removes on network mounts.
 fn is_cacheable_read_path(path: &str) -> bool {
     matches!(
         path.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref(),
-        Some("mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mpeg" | "mpg" | "ts" | "wmv")
+        Some(
+            "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mpeg" | "mpg" | "ts" | "wmv"
+                | "tif" | "tiff"
+        )
     )
+}
+
+/// Still-image extensions a folder opens as an image sequence (keep in sync with
+/// `IMAGE_FRAME_EXTS` in `src/lib/mediaNames.ts`).
+fn is_image_frame_name(name: &str) -> bool {
+    matches!(
+        name.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref(),
+        Some("png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff")
+    ) && name.contains('.')
+}
+
+/// The image files directly inside `path` (non-recursive) as absolute paths,
+/// or `None` when `path` is not a directory. Natively, off the UI thread, and
+/// without the fs plugin's scope check — the same trust model as
+/// `read_image_file` (the user dropped or picked this folder). Order is left to
+/// the frontend (natural sort).
+#[tauri::command]
+async fn list_image_files(path: String) -> Result<Option<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_image_files_impl(&path))
+        .await
+        .map_err(|e| format!("list_image_files: {e}"))?
+}
+
+fn list_image_files_impl(path: &str) -> Result<Option<Vec<String>>, String> {
+    let dir = std::path::Path::new(path);
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("list_image_files({path}): {e}"))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_image_frame_name(&name) {
+            out.push(p.to_string_lossy().into_owned());
+        }
+    }
+    Ok(Some(out))
 }
 
 /// Fill `buf` from `file` starting at `offset` using POSITIONED reads, which
@@ -777,6 +823,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             resolve_open,
             window_set_file,
             read_image_file,
+            list_image_files,
             path_exists,
             reveal_in_file_manager,
             open_in_default_app,
@@ -1466,6 +1513,36 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiff_stacks_get_cached_read_handles() {
+        assert!(is_cacheable_read_path("/data/stack.tif"));
+        assert!(is_cacheable_read_path("C:\\data\\Stack.TIFF"));
+        assert!(is_cacheable_read_path("/data/clip.mp4"));
+        assert!(!is_cacheable_read_path("/data/labels.slp"));
+    }
+
+    #[test]
+    fn list_image_files_lists_only_images_of_a_directory() {
+        let dir = std::env::temp_dir().join(format!("sleap-list-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for name in ["frame_10.png", "frame_2.PNG", "a.tif", "notes.txt", "noext"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("sub").join("deep.png"), b"x").unwrap();
+        let mut got: Vec<String> = list_image_files_impl(dir.to_str().unwrap())
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|p| std::path::Path::new(&p).file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        got.sort();
+        assert_eq!(got, vec!["a.tif", "frame_10.png", "frame_2.PNG"]);
+        // A file (not a directory) is not a folder target.
+        assert_eq!(list_image_files_impl(dir.join("a.tif").to_str().unwrap()).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn map(entries: &[(&str, Option<&str>)]) -> HashMap<String, Option<String>> {
         entries

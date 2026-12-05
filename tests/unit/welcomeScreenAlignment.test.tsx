@@ -7,8 +7,9 @@
  *   removed; guided tutorial CTA starts the walkthrough cleanly.
  * - Bottom-right Environment button hidden on web (`!isTauri`).
  * - Drag-over overlay tracks nested drag depth + `windowDragActive` and smart
- *   browser drops route `.slp` → openFromDrop, video → NewProjectDialog, and
- *   unsupported files → clear toast.
+ *   browser drops route `.slp` → openFromDrop, video → opened immediately as an
+ *   untitled project (`openMediaAsProject`), and unsupported files → clear toast.
+ * - "Open Video…" sits in the New/Open card and opens the media picker.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
@@ -39,6 +40,13 @@ vi.mock("@/lib/recoverableDrafts", () => ({
   loadRecoverableDrafts: async () => [],
 }));
 
+const mockOpenMedia = vi.fn(async () => ({ outcome: "opened" }));
+const mockPickAndOpenMedia = vi.fn(async () => null);
+vi.mock("@/lib/openMedia", () => ({
+  openMediaAsProject: mockOpenMedia,
+  pickAndOpenMedia: mockPickAndOpenMedia,
+}));
+
 vi.mock("@/lib/notify", () => ({
   toast: Object.assign(mockToast, {
     success: vi.fn(),
@@ -54,6 +62,8 @@ function resetStore() {
   mockOpenProject.mockReset();
   mockOpenFromDrop.mockReset();
   mockToast.mockReset();
+  mockOpenMedia.mockClear();
+  mockPickAndOpenMedia.mockClear();
 }
 
 describe("WelcomeScreen layout, onboarding, and browser drag-and-drop", () => {
@@ -194,7 +204,23 @@ describe("WelcomeScreen layout, onboarding, and browser drag-and-drop", () => {
     expect(screen.queryByTestId("welcome-drop-overlay")).not.toBeInTheDocument();
   });
 
-  it("routes browser drops: .slp opens project, video seeds NewProjectDialog, unsupported shows toast", async () => {
+  it("offers Open Video… beside New / Open Project, which opens the media picker", async () => {
+    const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
+    await act(async () => {
+      render(<WelcomeScreen />);
+    });
+    const btn = screen.getByTestId("welcome-open-video");
+    expect(btn.textContent).toMatch(/open video/i);
+    // Inside the same New/Open card, not floating elsewhere.
+    expect(screen.getByTestId("welcome-main-card").contains(btn)).toBe(true);
+    await act(async () => {
+      fireEvent.click(btn);
+    });
+    expect(mockPickAndOpenMedia).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().newProjectDialogOpen).toBe(false);
+  });
+
+  it("routes browser drops: .slp opens project, video opens immediately, unsupported shows toast", async () => {
     const { WelcomeScreen } = await import("@/components/layout/WelcomeScreen");
     await act(async () => {
       render(<WelcomeScreen />);
@@ -210,18 +236,21 @@ describe("WelcomeScreen layout, onboarding, and browser drag-and-drop", () => {
     expect(mockOpenFromDrop).toHaveBeenCalledWith(slpFile);
     expect(screen.queryByTestId("welcome-drop-overlay")).not.toBeInTheDocument();
 
-    // 2. Dropping a video file seeds newProjectSeedStore and opens NewProjectDialog.
+    // 2. Dropping a video file opens it straight away — no New Project dialog.
     const mp4File = new File(["vid"], "mice.mp4", { type: "video/mp4" });
     fireEvent.drop(root, { dataTransfer: { files: [mp4File], types: ["Files"] } });
-    expect(useAppStore.getState().newProjectDialogOpen).toBe(true);
-    expect(useNewProjectSeedStore.getState().pendingVideos).toHaveLength(1);
-    expect(useNewProjectSeedStore.getState().pendingVideos[0]?.file.name).toBe("mice.mp4");
+    expect(mockOpenMedia).toHaveBeenCalledWith([mp4File]);
+    expect(useAppStore.getState().newProjectDialogOpen).toBe(false);
+    expect(useNewProjectSeedStore.getState().pendingVideos).toHaveLength(0);
+
+    // 2b. A mixed drop that includes a .slp keeps opening the project.
+    fireEvent.drop(root, {
+      dataTransfer: { files: [mp4File, slpFile], types: ["Files"] },
+    });
+    expect(mockOpenFromDrop).toHaveBeenCalledTimes(2);
+    expect(mockOpenMedia).toHaveBeenCalledTimes(1);
 
     // 3. Dropping an unsupported file shows a clear toast.
-    act(() => {
-      useAppStore.getState().setNewProjectDialogOpen(false);
-    });
-    useNewProjectSeedStore.setState({ pendingVideos: [] });
     const txtFile = new File(["hello"], "notes.txt", { type: "text/plain" });
     fireEvent.drop(root, { dataTransfer: { files: [txtFile], types: ["Files"] } });
     expect(useAppStore.getState().newProjectDialogOpen).toBe(false);

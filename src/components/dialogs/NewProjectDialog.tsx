@@ -15,7 +15,7 @@ import { useNewProjectSeedStore } from "@/stores/newProjectSeedStore";
 import { commandContext } from "../../commands/CommandContext";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { LoadSkeletonTemplateCommand } from "../../commands/skeletonCommands";
-import { addVideoFileToLabels } from "../../lib/resolveVideos";
+import { addMediaGroupToLabels, groupPickedMedia } from "../../lib/imageSequence";
 import {
   VideoImportList,
   toVideoImportEntries,
@@ -116,12 +116,15 @@ export function NewProjectDialog() {
       const labels = new Labels({ skeletons: [skeleton] });
 
       let addedAny = false;
-      for (const pv of videos) {
-        const v = await addVideoFileToLabels(
+      // Several still images become ONE image-sequence video (the first
+      // image's grayscale choice applies to it); everything else adds as is.
+      for (const group of await groupPickedMedia(videos)) {
+        const entry = group.kind === "single" ? group.picked : group.items[0]!;
+        const v = await addMediaGroupToLabels(
           labels,
-          pv,
-          importGrayscale(pv),
-          hdf5ImportOptions(pv)
+          group,
+          importGrayscale(entry as VideoImportEntry),
+          group.kind === "single" ? hdf5ImportOptions(entry as VideoImportEntry) : undefined
         );
         if (v) addedAny = true;
       }

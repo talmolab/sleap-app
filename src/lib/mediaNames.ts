@@ -1,0 +1,101 @@
+/**
+ * File-name rules for media opened together: which names are still images
+ * (sequence frames), natural ("human") sort order, and the folder-target
+ * convention. Pure and dependency-free, so drop handlers can import it
+ * without pulling in the video stack.
+ */
+
+/** Last path segment (handles both `/` and `\`). */
+function basename(p: string): string {
+  const parts = p.split(/[\\/]/);
+  return parts[parts.length - 1] ?? p;
+}
+
+/** Still-image extensions that can be frames of an image sequence. */
+export const IMAGE_FRAME_EXTS: readonly string[] = ["png", "jpg", "jpeg", "bmp", "tif", "tiff"];
+
+function extOf(name: string): string {
+  const base = basename(name);
+  const i = base.lastIndexOf(".");
+  return i >= 0 ? base.slice(i + 1).toLowerCase() : "";
+}
+
+/** True for a still image that can be a sequence frame (incl. TIFF). Pure. */
+export function isImageFrameName(name: string): boolean {
+  return IMAGE_FRAME_EXTS.includes(extOf(name));
+}
+
+/** True for a `.tif`/`.tiff` name. Pure. */
+export function isTiffName(name: string): boolean {
+  const e = extOf(name);
+  return e === "tif" || e === "tiff";
+}
+
+// ---------------------------------------------------------------------------
+// Natural sort (pure)
+
+const CHUNK = /(\d+)|(\D+)/g;
+
+/**
+ * Compare two names the way a person reads numbered frames: digit runs compare
+ * by value (`frame_2` < `frame_10`), text case-insensitively; ties fall back to
+ * the plain string so the order is total. Compares basenames, so folders don't
+ * interfere. Pure.
+ */
+export function naturalCompare(a: string, b: string): number {
+  const x = basename(a).toLowerCase().match(CHUNK) ?? [];
+  const y = basename(b).toLowerCase().match(CHUNK) ?? [];
+  const n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    const p = x[i]!;
+    const q = y[i]!;
+    if (p === q) continue;
+    const pn = /^\d/.test(p);
+    const qn = /^\d/.test(q);
+    if (pn && qn) {
+      const d = Number(p) - Number(q);
+      if (d !== 0) return d < 0 ? -1 : 1;
+      // Same value, different zero padding: shorter first ("1" < "01").
+      if (p.length !== q.length) return p.length - q.length;
+      continue;
+    }
+    return p < q ? -1 : 1;
+  }
+  if (x.length !== y.length) return x.length - y.length;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** A copy of `names` in natural order ({@link naturalCompare}). Pure. */
+export function naturalSort<T>(items: readonly T[], key: (t: T) => string): T[] {
+  return [...items].sort((a, b) => naturalCompare(key(a), key(b)));
+}
+
+
+// Folders
+
+/**
+ * A folder marker for open routing: a path ending in a separator names a
+ * folder whose images open as one sequence (`openMediaAsProject` expands it).
+ * Desktop drops normalize detected directories to this form. Pure.
+ */
+export function isFolderTarget(path: string): boolean {
+  return /[\\/]$/.test(path) && path.replace(/[\\/]+$/, "") !== "";
+}
+
+/** `path` with exactly one trailing separator (its own style). Pure. */
+export function asFolderTarget(path: string): string {
+  const sep = path.includes("\\") ? "\\" : "/";
+  return path.replace(/[\\/]+$/, "") + sep;
+}
+
+/**
+ * The image files directly inside a folder, naturally sorted — the frames a
+ * dropped/picked folder opens as. `entries` are the folder's file names (or
+ * full paths); non-images are dropped. Pure.
+ */
+export function folderImageNames(entries: readonly string[]): string[] {
+  return naturalSort(
+    entries.filter((e) => isImageFrameName(e)),
+    (e) => e
+  );
+}

@@ -68,7 +68,17 @@ import {
   resolveColorTarget,
 } from "../../lib/colorPalettes";
 import { getActiveTrackOverrides } from "../../lib/trackColorOverrides";
-import { COLORMAPS } from "../../lib/colormaps";
+import {
+  AdjustedFrameCache,
+  WINDOW_8BIT,
+  computeHistogram,
+  defaultIntensityWindow,
+  histogramFromRgba,
+  histogramRange,
+  isIdentityAdjust,
+  windowOnVideoSwitch,
+} from "../../lib/intensity";
+import type { RawPixelFrame } from "@talmolab/sleap-io.js";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
@@ -278,6 +288,10 @@ export function VideoPlayer() {
   const boldLines = useAppStore((s) => s.boldLines);
   const lutMin = useAppStore((s) => s.lutMin);
   const lutMax = useAppStore((s) => s.lutMax);
+  const lutGamma = useAppStore((s) => s.lutGamma);
+  const lutInvert = useAppStore((s) => s.lutInvert);
+  const intensityDtype = useAppStore((s) => s.intensityDtype);
+  const intensityDefault = useAppStore((s) => s.intensityDefault);
   const colormap = useAppStore((s) => s.colormap);
   const rotation = useAppStore((s) => s.rotation);
   const overlayModelOutputs = useAppStore((s) => s.overlayModelOutputs);
@@ -590,6 +604,20 @@ export function VideoPlayer() {
   const frameBitmapRef = useRef<OffscreenCanvas | null>(null);
   // Frame index frameBitmapRef holds (it lags frameIdx while a read is in flight).
   const frameBitmapIdxRef = useRef<number | null>(null);
+  // Intensity display (lib/intensity.ts). The shown frame's native pixels (deep
+  // videos only), the backend's ImageData when it gave one (8-bit pixels with
+  // no canvas readback), and a version that changes with every new frame: the
+  // adjusted-frame cache's key, so pan/zoom redraws never recompute.
+  const frameRawRef = useRef<RawPixelFrame | null>(null);
+  const frameImageDataRef = useRef<ImageData | null>(null);
+  const frameVersionRef = useRef(0);
+  const frameRgbaRef = useRef<{ version: number; data: Uint8ClampedArray | null } | null>(null);
+  const adjustCacheRef = useRef<AdjustedFrameCache<OffscreenCanvas> | null>(null);
+  // What the main canvas last drew (the adjusted frame when adjustments are on),
+  // so the magnifier shows the same look.
+  const displayFrameRef = useRef<CanvasImageSource | null>(null);
+  // The video whose intensity defaults are in the store.
+  const intensityVideoRef = useRef<unknown>(null);
 
   // Previous requested frame index, so the load effect can measure the jump
   // distance and disable read-ahead prefetch on large discrete jumps (which
@@ -1146,6 +1174,8 @@ export function VideoPlayer() {
         // which dominated every seek). A drawImage into our own canvas is ~1-5 ms
         // and leaves the backend's cache untouched.
         let bmp: OffscreenCanvas;
+        // 8-bit pixels already in hand (no canvas readback needed to adjust them).
+        let frameImageData: ImageData | null = null;
 
         if (frame instanceof ImageBitmap) {
           bmp = new OffscreenCanvas(frame.width, frame.height);
@@ -1153,6 +1183,7 @@ export function VideoPlayer() {
         } else if (frame instanceof ImageData) {
           bmp = new OffscreenCanvas(frame.width, frame.height);
           bmp.getContext("2d")?.putImageData(frame, 0, 0);
+          frameImageData = frame;
         } else if (frame instanceof ArrayBuffer || frame instanceof Uint8Array) {
           // Raw decoder output may be grayscale (1ch), RGB (3ch), or RGBA
           // (4ch) — infer the real channel count (parity with the export
@@ -1168,6 +1199,7 @@ export function VideoPlayer() {
           const imageData = new ImageData(rgba, w, h);
           bmp = new OffscreenCanvas(w, h);
           bmp.getContext("2d")?.putImageData(imageData, 0, 0);
+          frameImageData = imageData;
         } else if (
           frame &&
           typeof frame === "object" &&
@@ -1199,6 +1231,7 @@ export function VideoPlayer() {
           const imageData = new ImageData(rgba, raw.width, raw.height);
           bmp = new OffscreenCanvas(raw.width, raw.height);
           bmp.getContext("2d")?.putImageData(imageData, 0, 0);
+          frameImageData = imageData;
         } else {
           return;
         }
@@ -1207,6 +1240,54 @@ export function VideoPlayer() {
           if (debugFlags.logSeeking) console.debug(`[seek] frame ${frameIdx} cancelled after decode`);
           return;
         }
+
+        // A deep (>8-bit) video's native pixels: the intensity window, its
+        // histogram and Auto work in native units (lib/intensity.ts). The 8-bit
+        // frame above stays what everything else (export, embedding, ...) reads.
+        // TIFF backends cache the raw frame getFrame just decoded, so this is
+        // normally a cache hit.
+        const dtype = video.dtype ?? "uint8";
+        let rawFrame: RawPixelFrame | null = null;
+        if (dtype !== "uint8") {
+          try {
+            rawFrame = await video.getRawFrame(frameIdx, {
+              signal: abortController.signal,
+              prefetch: false,
+            });
+          } catch (err) {
+            console.warn("[intensity] native frame read failed:", err);
+          }
+          if (cancelled) return;
+        }
+        // New video: settle its dtype + default window, resetting the window
+        // when the native domain changed (windowOnVideoSwitch).
+        if (intensityVideoRef.current !== video) {
+          const defaultWindow =
+            dtype === "uint8"
+              ? WINDOW_8BIT
+              : await defaultIntensityWindow(video.backend, rawFrame);
+          if (cancelled) return;
+          const st = useAppStore.getState();
+          const prev =
+            intensityVideoRef.current === null
+              ? null
+              : { dtype: st.intensityDtype, defaultWindow: st.intensityDefault };
+          const next = {
+            dtype,
+            defaultWindow: [defaultWindow[0], defaultWindow[1]] as [number, number],
+          };
+          const [lo, hi] = windowOnVideoSwitch(prev, next, [st.lutMin, st.lutMax]);
+          intensityVideoRef.current = video;
+          useAppStore.setState({
+            intensityDtype: dtype,
+            intensityDefault: next.defaultWindow,
+            lutMin: lo,
+            lutMax: hi,
+          });
+        }
+        frameRawRef.current = rawFrame;
+        frameImageDataRef.current = frameImageData;
+        frameVersionRef.current += 1;
 
         // Histogram is computed OFF this path — see the debounced effect below.
         // It needs a full-frame getImageData (a GPU->CPU readback that costs
@@ -1272,22 +1353,47 @@ export function VideoPlayer() {
     };
   }, [video, frameIdx, readNonce, backendSwapNonce]);
 
+  /**
+   * The shown frame's 8-bit RGBA pixels: the backend's ImageData when it gave
+   * one, else ONE canvas readback per frame (shared by the histogram and the
+   * adjusted-frame cache). Reads refs only.
+   */
+  function frameRgba(): Uint8ClampedArray | null {
+    const version = frameVersionRef.current;
+    const cached = frameRgbaRef.current;
+    if (cached && cached.version === version) return cached.data;
+    const bmp = frameBitmapRef.current;
+    let data: Uint8ClampedArray | null = frameImageDataRef.current?.data ?? null;
+    if (!data && bmp) {
+      data = bmp.getContext("2d")?.getImageData(0, 0, bmp.width, bmp.height).data ?? null;
+    }
+    frameRgbaRef.current = { version, data };
+    return data;
+  }
+
   // Frame histogram, computed OFF the seek path. A full-frame getImageData is a
   // GPU->CPU readback (~200-340ms in WKWebView) — doing it inline blocked every
   // jump. Keyed on bitmapVersion and debounced, so rapid arrow/scrub navigation
   // pays it once (when nav settles), never per intermediate frame. Skipped while
   // scrubbing. `bmp` is now an OffscreenCanvas we own, so we read straight from
   // its context (no extra canvas/drawImage).
+  //
+  // A deep video's histogram comes from its native pixels over their own range
+  // (lib/intensity.ts); an 8-bit frame's from its pixels: the backend's
+  // ImageData when it gave one, else one shared readback per frame.
   useEffect(() => {
     if (useAppStore.getState().isScrubbing) return;
     const id = setTimeout(() => {
-      const bmp = frameBitmapRef.current;
-      const offCtx = bmp?.getContext("2d");
-      if (!bmp || !offCtx) return;
-      const d = offCtx.getImageData(0, 0, bmp.width, bmp.height).data;
-      const hist = new Uint32Array(256);
-      for (let i = 0; i < d.length; i += 4) hist[d[i + 1]]++;
-      useAppStore.getState().set("frameHistogram", hist);
+      const st = useAppStore.getState();
+      const raw = frameRawRef.current;
+      if (st.intensityDtype !== "uint8" && raw) {
+        const [lo, hi] = histogramRange(raw, st.intensityDefault);
+        st.set("frameHistogram", computeHistogram(raw, lo, hi));
+        return;
+      }
+      const d = frameRgba();
+      if (!d) return;
+      st.set("frameHistogram", histogramFromRgba(d));
     }, 150);
     return () => clearTimeout(id);
   }, [bitmapVersion]);
@@ -1518,40 +1624,41 @@ export function VideoPlayer() {
     }
     ctx.imageSmoothingEnabled = baseScale * zoom <= 2;
     try {
-      const needsLUT = lutMin > 0 || lutMax < 255;
-      const cmapLUT = COLORMAPS[colormap] ?? null;
-      if (needsLUT || cmapLUT) {
-        const offscreen = new OffscreenCanvas(bmp.width, bmp.height);
-        const offCtx = offscreen.getContext("2d")!;
-        offCtx.drawImage(bmp, 0, 0);
-        const imgData = offCtx.getImageData(0, 0, bmp.width, bmp.height);
-        const d = imgData.data;
-        const range = lutMax - lutMin || 1;
-        for (let i = 0; i < d.length; i += 4) {
-          let r = d[i], g = d[i + 1], b = d[i + 2];
-          if (needsLUT) {
-            r = Math.max(0, Math.min(255, ((r - lutMin) / range) * 255));
-            g = Math.max(0, Math.min(255, ((g - lutMin) / range) * 255));
-            b = Math.max(0, Math.min(255, ((b - lutMin) / range) * 255));
-          }
-          if (cmapLUT) {
-            // Use luminance of the (possibly LUT-adjusted) pixel to index colormap
-            const lum = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
-            const c = cmapLUT[Math.max(0, Math.min(255, lum))];
-            r = c[0]; g = c[1]; b = c[2];
-          }
-          d[i] = r; d[i + 1] = g; d[i + 2] = b;
-        }
-        offCtx.putImageData(imgData, 0, 0);
-        ctx.drawImage(offscreen, 0, 0);
-      } else {
-        ctx.drawImage(bmp, 0, 0);
+      // Intensity window / gamma / invert / colormap: one composed lookup, one
+      // pass, cached per (frame version, adjustment), so a pan/zoom/resize
+      // redraw only blits the cached frame (lib/intensity.ts). Untouched
+      // settings draw the frame as decoded (zero cost). A deep frame whose
+      // native pixels couldn't be read is drawn as decoded rather than adjusted
+      // in the wrong units.
+      const adj = { lo: lutMin, hi: lutMax, gamma: lutGamma, invert: lutInvert, colormap };
+      const deep = intensityDtype !== "uint8";
+      const raw = deep ? frameRawRef.current : null;
+      let src: CanvasImageSource = bmp;
+      if (!isIdentityAdjust(adj, intensityDefault) && (!deep || raw)) {
+        adjustCacheRef.current ??= new AdjustedFrameCache<OffscreenCanvas>((rgba, w, h, prev) => {
+          const out = prev && prev.width === w && prev.height === h ? prev : new OffscreenCanvas(w, h);
+          out.getContext("2d")?.putImageData(new ImageData(rgba, w, h), 0, 0);
+          return out;
+        });
+        const adjusted = adjustCacheRef.current.get(
+          {
+            version: frameVersionRef.current,
+            width: bmp.width,
+            height: bmp.height,
+            raw,
+            rgba: frameRgba,
+          },
+          adj
+        );
+        if (adjusted) src = adjusted;
       }
+      displayFrameRef.current = src;
+      ctx.drawImage(src, 0, 0);
     } catch {
       // Bitmap was closed (detached) by a racing frame load — skip, next frame will redraw
     }
     ctx.restore();
-  }, [frameDims, containerSize, zoom, panX, panY, baseScale, offsetX, offsetY, bitmapVersion, lutMin, lutMax, colormap, rotation]);
+  }, [frameDims, containerSize, zoom, panX, panY, baseScale, offsetX, offsetY, bitmapVersion, lutMin, lutMax, lutGamma, lutInvert, intensityDtype, intensityDefault, colormap, rotation]);
 
   // Find the current labeled frame and update store
   useEffect(() => {
@@ -2392,7 +2499,10 @@ export function VideoPlayer() {
             frameBitmapIdxRef.current + loupeOffset
           ) ?? null
         : null;
-    const bmp = loupeFrame ?? frameBitmapRef.current;
+    // The current frame as the main canvas shows it (adjusted look included).
+    const bmp =
+      loupeFrame ??
+      (frameBitmapRef.current ? displayFrameRef.current ?? frameBitmapRef.current : null);
     if (!bmp) {
       hideInset();
       return;

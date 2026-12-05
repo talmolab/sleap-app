@@ -44,9 +44,9 @@ import {
   resolveVideoPath,
   pickVideoFiles,
   buildStandaloneVideo,
-  addVideoFileToLabels,
   videoIssue,
 } from "../../lib/resolveVideos";
+import { addMediaGroupToLabels, groupPickedMedia } from "@/lib/imageSequence";
 import {
   VideoImportList,
   prepareVideoImportEntries,
@@ -55,6 +55,7 @@ import {
   type VideoImportEntry,
 } from "@/components/dialogs/VideoImportList";
 import { displayFrameCount } from "@/lib/videoFrameCount";
+import { displayedDtype, hyperstackNote } from "@/lib/videoPixelInfo";
 import { getPlatform, isTauri } from "../../platform/index";
 import {
   labeledFramesBeyond,
@@ -218,6 +219,10 @@ function VideoDetailPanel({ video }: { video: Video }) {
   const width = shape?.[2] ?? null;
   const channels = shape?.[3] ?? null;
   const duration = frames != null && fps ? frames / fps : null;
+  // Deeper-than-8-bit sample type (e.g. a 16-bit TIFF stack), and a note when
+  // a TIFF hyperstack's Z/C planes are shown as consecutive frames.
+  const pixelType = displayedDtype(video);
+  const hyperstack = hyperstackNote(video);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(resolvedPath);
@@ -294,6 +299,17 @@ function VideoDetailPanel({ video }: { video: Video }) {
               {formatDuration(duration)}
             </div>
           )}
+          {pixelType && (
+            <div>
+              <span className="font-medium text-foreground">Pixel type: </span>
+              {pixelType}
+            </div>
+          )}
+        </div>
+      )}
+      {hyperstack && (
+        <div className="text-muted-foreground" data-testid="video-hyperstack-note">
+          {hyperstack}
         </div>
       )}
 
@@ -490,12 +506,15 @@ export function VideosPanel() {
     setImporting(true);
     try {
       const added: Video[] = [];
-      for (const pv of pendingImport) {
-        const video = await addVideoFileToLabels(
+      // Several still images become ONE image-sequence video (the first
+      // image's grayscale choice applies to it); everything else adds as is.
+      for (const group of await groupPickedMedia(pendingImport)) {
+        const entry = group.kind === "single" ? group.picked : group.items[0]!;
+        const video = await addMediaGroupToLabels(
           labels,
-          pv,
-          importGrayscale(pv),
-          hdf5ImportOptions(pv)
+          group,
+          importGrayscale(entry as VideoImportEntry),
+          group.kind === "single" ? hdf5ImportOptions(entry as VideoImportEntry) : undefined
         );
         if (video) added.push(video);
       }

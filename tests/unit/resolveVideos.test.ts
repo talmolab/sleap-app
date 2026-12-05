@@ -302,8 +302,15 @@ describe("import-time grayscale (real .seq decode, no WebCodecs needed)", () => 
 describe("SUPPORTED_VIDEO_EXTS", () => {
   it("lists every decodable format, including .avi/.wmv", () => {
     expect([...SUPPORTED_VIDEO_EXTS].sort()).toEqual([
-      "avi", "mkv", "mov", "mp4", "mpeg", "mpg", "ogg", "ogv", "seq", "ts", "webm", "wmv",
+      "avi", "bmp", "jpeg", "jpg", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogg", "ogv",
+      "png", "seq", "tif", "tiff", "ts", "webm", "wmv",
     ]);
+    // A single .tif/.tiff is a TIFF stack; PNG/JPEG/BMP are still images.
+    expect(backendKindForFilename("stack.TIF")).toBe("tiff");
+    expect(backendKindForFilename("stack.tiff")).toBe("tiff");
+    expect(backendKindForFilename("frame.png")).toBe("image");
+    // `.m4v` is the mp4 container under Apple's name → the mp4 backend.
+    expect(backendKindForFilename("clip.M4V")).toBe("mp4box");
     // AVI/WMV/MPEG are now selectable + routed via the web-demuxer AviVideoBackend
     // (desktop transcodes undecodable payloads; browser shows the convert message).
     expect(SUPPORTED_VIDEO_EXTS).toContain("avi");
@@ -1224,6 +1231,24 @@ describe("drag-and-drop video filtering (dropzone, #138)", () => {
   it("returns [] when nothing dropped is a supported video", () => {
     expect(pickedFromFiles([new File([], "x.slp")])).toEqual([]);
     expect(pickedFromPaths(["/a/y.json"])).toEqual([]);
+  });
+
+  it("accepts raw HDF5 movies and .m4v on drop, like the Add Videos picker", () => {
+    expect(
+      pickedFromFiles([
+        new File([], "movie.h5"),
+        new File([], "movie2.HDF5"),
+        new File([], "clip.m4v"),
+      ]).map((p) => p.file.name),
+    ).toEqual(["movie.h5", "movie2.HDF5", "clip.m4v"]);
+    expect(pickedFromPaths(["C:\\data\\raw.h5"]).map((p) => p.absPath)).toEqual([
+      "C:\\data\\raw.h5",
+    ]);
+  });
+
+  it("leaves Analysis HDF5 exports (tracks, not pixels) out of the video drop", () => {
+    expect(pickedFromFiles([new File([], "preds.analysis.h5")])).toEqual([]);
+    expect(pickedFromPaths(["/d/preds.analysis.h5"])).toEqual([]);
   });
 });
 

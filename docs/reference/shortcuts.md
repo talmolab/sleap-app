@@ -45,6 +45,7 @@ undoing a move gives the key back to the action it came from.
 |---|---|
 | New project | ++cmd+n++ |
 | Open project | ++cmd+o++ |
+| Open video (no project) | ++cmd+shift+o++ |
 | Save | ++cmd+s++ |
 | Save As | ++cmd+shift+s++ |
 | Preferences (opens or closes the window) | ++cmd+comma++ |

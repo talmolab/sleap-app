@@ -15,7 +15,7 @@
  * and the web menu-bar wordmark so all three can never disagree.
  */
 import { useEffect } from "react";
-import { useAppStore } from "@/stores/appStore";
+import { useAppStore, type QuickOpenMedia } from "@/stores/appStore";
 import { isTauri } from "@/lib/platform";
 import { APP_VERSION } from "@/lib/version";
 
@@ -41,14 +41,32 @@ export function formatWindowTitle(
   return `${filename}${hasChanges ? " *" : ""} - ${suffix}`;
 }
 
+/**
+ * The title name of an untitled project opened from media (`openMedia.ts`):
+ * "Untitled (clip.mp4)", or "Untitled (clip.mp4 + 2 more)" for several
+ * videos — says what is open without suggesting a saved project. Pure.
+ */
+export function untitledMediaTitle(media: Pick<QuickOpenMedia, "name" | "count">): string {
+  const more = media.count > 1 ? ` + ${media.count - 1} more` : "";
+  return `Untitled (${media.name}${more})`;
+}
+
 /** Effect hook: sync document.title and (in Tauri) the native window title. */
 export function useWindowTitle(): void {
   const filename = useAppStore((s) => s.filename);
   const projectPath = useAppStore((s) => s.projectPath);
   const hasChanges = useAppStore((s) => s.hasChanges);
+  // An untitled project opened from a video: "Untitled (clip.mp4)" — says
+  // what is open without suggesting a saved file (Save As's path then wins).
+  const quickOpenMedia = useAppStore((s) => s.quickOpenMedia);
+  const untitled = quickOpenMedia ? untitledMediaTitle(quickOpenMedia) : null;
 
   useEffect(() => {
-    const title = formatWindowTitle(projectPath ?? filename, hasChanges, APP_VERSION);
+    const title = formatWindowTitle(
+      projectPath ?? filename ?? untitled,
+      hasChanges,
+      APP_VERSION,
+    );
     document.title = title;
     if (isTauri) {
       loadTauriWindowApi()
@@ -57,5 +75,5 @@ export function useWindowTitle(): void {
           console.warn("[title] setTitle failed:", err);
         });
     }
-  }, [filename, projectPath, hasChanges]);
+  }, [filename, projectPath, hasChanges, untitled]);
 }

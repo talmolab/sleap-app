@@ -37,6 +37,8 @@ import {
 import type { QcMode } from "@/lib/instanceVisibility";
 import type { UsageDataPreference } from "@/lib/analytics/consent";
 import type { CropRect } from "@/lib/imageFeaturesCore";
+import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
+import type { PixelDtype } from "@talmolab/sleap-io.js";
 import {
   mergeVideoPrefixSwap,
   type VideoPrefixSwap,
@@ -126,6 +128,16 @@ function clearTransientVisibility(state: Draft<AppState>) {
  * newest of {release, pre-release}, or continuous builds off `main`. */
 export type UpdateChannel = "stable" | "latest" | "dev";
 
+/** What an untitled media project was opened from (see `AppState.quickOpenMedia`). */
+export interface QuickOpenMedia {
+  /** File name of the first video (no folder). */
+  name: string;
+  /** How many videos the project was opened with. */
+  count: number;
+  /** Desktop: the first video's absolute path. Browser: null. */
+  path: string | null;
+}
+
 export interface AppState {
   // === Project state ===
   labels: Labels | null;
@@ -179,6 +191,16 @@ export interface AppState {
    */
   pendingExport: boolean;
   projectLoaded: boolean;
+  /**
+   * Set when the current project is an untitled one made by opening bare media
+   * (`openMedia.ts` — a video opened with no `.slp`): what was opened, for the
+   * window title ("Untitled (clip.mp4)") and, on desktop, the window registry
+   * key (`path`, the first video's absolute path; null in the browser). Null
+   * for every other project. Reset by `setLabels` (any project load) and left
+   * alone by a later Save As (whose `projectPath` then takes over). NOT
+   * persisted.
+   */
+  quickOpenMedia: QuickOpenMedia | null;
 
   // === Selection state ===
   video: Video | null;
@@ -392,9 +414,24 @@ export interface AppState {
   neighborFramesLater: boolean;
   /** Frames on each side of the current one the magnifier plays. Persisted. */
   temporalWindow: number;
+  /**
+   * Intensity window min/max, in the current video's NATIVE units (0-255 for
+   * an 8-bit video, uint16 counts, float values; see `lib/intensity.ts`).
+   * Transient. Reset to the video's default when the active video changes to
+   * one with a different dtype / native domain.
+   */
   lutMin: number;
   lutMax: number;
-  frameHistogram: Uint32Array | null;
+  /** Display gamma applied after the window (1 = linear; < 1 brightens). Transient. */
+  lutGamma: number;
+  /** Invert the displayed intensities (after window + gamma). Transient. */
+  lutInvert: boolean;
+  /** Native sample type of the current video ("uint8" for codec videos). Transient. */
+  intensityDtype: PixelDtype;
+  /** The current video's untouched window: [0, 255], or a deep video's auto range. Transient. */
+  intensityDefault: IntensityWindow;
+  /** The shown frame's histogram, over its native range. Transient. */
+  frameHistogram: FrameHistogram | null;
   /**
    * True while VideoPlayer has a frame read in flight. Transient (never
    * persisted); read via getState() — do NOT subscribe with a selector or it
@@ -1121,6 +1158,7 @@ export const useAppStore = create<AppState>()(
       labelsDraftPath: null,
       pendingExport: false,
       projectLoaded: false,
+      quickOpenMedia: null,
 
       // Selection state
       video: null,
@@ -1204,6 +1242,10 @@ export const useAppStore = create<AppState>()(
       temporalWindow: 2,
       lutMin: 0,
       lutMax: 255,
+      lutGamma: 1,
+      lutInvert: false,
+      intensityDtype: "uint8" as PixelDtype,
+      intensityDefault: [0, 255] as IntensityWindow,
       frameHistogram: null,
       frameLoading: false,
       isScrubbing: false,
@@ -1366,6 +1408,8 @@ export const useAppStore = create<AppState>()(
           state.projectFileHandle = projectFileHandle ?? null;
           state.projectLoaded = true;
           state.hasChanges = false;
+          // Only openMedia.ts marks a project as opened-from-media, after this.
+          state.quickOpenMedia = null;
           // A newly-loaded project has no labels draft yet (and no stale one
           // from a previous project) — the first large-pkg ⌘S writes one.
           state.labelsDraftPath = null;

@@ -6,7 +6,8 @@
  * on short or split-screen windows without colliding with the card.
  *
  * The whole screen is a drag-drop target: `.slp` projects open directly,
- * supported videos pre-populate the New Project dialog, and unsupported files
+ * supported videos open straight into the viewer as an untitled project
+ * (`openMedia.ts`; also the card's "Open Video…"), and unsupported files
  * surface a clear toast. When recoverable labels drafts exist, an "Unsaved
  * work" dropdown sits cleanly above the New/Open card (a single in-app
  * recovery surface for both browser OPFS and desktop crash drafts).
@@ -17,10 +18,11 @@ import { useFileIO } from "../../hooks/useFileIO";
 import { useAppStore } from "../../stores/appStore";
 import { useSlpFormatStore } from "../../stores/slpFormatStore";
 import { useSleapShareStore } from "../../stores/sleapShareStore";
-import { seedNewProjectWithVideos } from "@/stores/newProjectSeedStore";
 import { isTauri } from "@/lib/platform";
 import { pickedFromFiles } from "@/lib/resolveVideos";
 import { rejectUnsupportedWelcomeDrop } from "@/lib/windowDrop";
+import { takeDroppedFolders } from "@/lib/droppedFolders";
+import { openMediaAsProject, pickAndOpenMedia } from "@/lib/openMedia";
 import { Button } from "@/components/ui/button";
 import {
   Plus,
@@ -31,6 +33,7 @@ import {
   Cloud,
   Compass,
   Upload,
+  Film,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -209,26 +212,40 @@ export function WelcomeScreen() {
       e.preventDefault();
       dragDepthRef.current = 0;
       setIsDraggingOver(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length === 0) return;
+      // A dropped folder stands for the images inside it; its entries must be
+      // taken now, before the DataTransfer is emptied after this handler.
+      const folders = takeDroppedFolders(e.dataTransfer);
+      const dropped = Array.from(e.dataTransfer?.files ?? []);
+      if (dropped.length === 0) return;
 
-      const slp = files.find((f) => f.name.toLowerCase().endsWith(".slp"));
+      const slp = dropped.find((f) => f.name.toLowerCase().endsWith(".slp"));
       if (slp) {
         openFromDrop(slp);
         return;
       }
 
-      const videos = pickedFromFiles(files);
-      if (videos.length > 0) {
-        seedNewProjectWithVideos(videos);
-        useAppStore.getState().setNewProjectDialogOpen(true);
-        return;
-      }
-
-      rejectUnsupportedWelcomeDrop(files.map((f) => f.name));
+      const route = (files: File[]) => {
+        // A video (or images, or a folder of them) opens straight away as an
+        // untitled project (no dialog). The New Project button keeps the
+        // guided flow for choosing a skeleton.
+        const videos = pickedFromFiles(files);
+        if (videos.length > 0) {
+          void openMediaAsProject(files);
+          return;
+        }
+        rejectUnsupportedWelcomeDrop(dropped.map((f) => f.name));
+      };
+      if (folders) void folders.catch(() => dropped).then(route);
+      else route(dropped);
     },
     [openFromDrop],
   );
+
+  const openVideo = useCallback(() => {
+    void pickAndOpenMedia().catch((err) =>
+      console.error("Failed to open video:", err),
+    );
+  }, []);
 
   const onDiscard = useCallback(async (entry: RecoverableDraft) => {
     await entry.discard();
@@ -301,8 +318,8 @@ export function WelcomeScreen() {
               Drop a .slp project or video to get started
             </span>
             <span className="text-xs text-muted-foreground">
-              Opens .slp projects directly, or starts a new project with your
-              video
+              Opens .slp projects directly, or your video in a new untitled
+              project
             </span>
           </div>
         </div>
@@ -394,6 +411,20 @@ export function WelcomeScreen() {
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          {/* Quick look: open a video (or several) with no project — lands in
+              the viewer as an untitled project, no dialog. Spans both columns
+              so New Project / Open Project keep their centering. */}
+          <Button
+            onClick={openVideo}
+            disabled={loading}
+            variant="ghost"
+            size="sm"
+            className="col-span-2 text-muted-foreground hover:text-foreground"
+            data-testid="welcome-open-video"
+          >
+            <Film className="h-4 w-4" />
+            Open Video…
+          </Button>
         </div>
 
         <p className="text-xs text-muted-foreground/80">
