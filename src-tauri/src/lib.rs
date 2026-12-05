@@ -158,7 +158,9 @@ fn list_image_files_impl(path: &str) -> Result<Option<Vec<String>>, String> {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if is_image_frame_name(&name) {
+        // Hidden files are never frames: a macOS AppleDouble stub
+        // (`._frame_001.png`) holds no image and would sort first (frame 0).
+        if !name.starts_with('.') && is_image_frame_name(&name) {
             out.push(p.to_string_lossy().into_owned());
         }
     }
@@ -1523,11 +1525,20 @@ mod tests {
     }
 
     #[test]
-    fn list_image_files_lists_only_images_of_a_directory() {
+    fn list_image_files_lists_only_visible_images_of_a_directory() {
         let dir = std::env::temp_dir().join(format!("sleap-list-images-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
-        for name in ["frame_10.png", "frame_2.PNG", "a.tif", "notes.txt", "noext"] {
+        for name in [
+            "frame_10.png",
+            "frame_2.PNG",
+            "a.tif",
+            "notes.txt",
+            "noext",
+            "._frame_2.PNG",
+            ".hidden.tif",
+            ".DS_Store",
+        ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         std::fs::write(dir.join("sub").join("deep.png"), b"x").unwrap();

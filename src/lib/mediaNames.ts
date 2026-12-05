@@ -107,13 +107,34 @@ export function asFolderTarget(path: string): string {
 }
 
 /**
+ * True for a hidden file: a name starting with `.`, e.g. a macOS AppleDouble
+ * stub (`._frame_001.png`, which holds no image) or `.DS_Store`. Never a
+ * frame: such a stub sorts first and would become frame 0. Pure.
+ */
+export function isHiddenName(name: string): boolean {
+  return basename(name).startsWith(".");
+}
+
+/**
  * The image files directly inside a folder, naturally sorted — the frames a
  * dropped/picked folder opens as. `entries` are the folder's file names (or
- * full paths); non-images are dropped. Pure.
+ * full paths); non-images and hidden files ({@link isHiddenName}) are
+ * dropped. Pure.
  */
 export function folderImageNames(entries: readonly string[]): string[] {
   return naturalSort(
-    entries.filter((e) => isImageFrameName(e)),
+    entries.filter((e) => isImageFrameName(e) && !isHiddenName(e)),
     (e) => e
   );
+}
+
+/**
+ * The folder part of a path (`/` and `\` both separate; normalized to `/`),
+ * or "" for a bare name. Images from different folders never form one
+ * sequence. Pure.
+ */
+export function parentDirOf(path: string): string {
+  const norm = path.replace(/\\/g, "/");
+  const i = norm.lastIndexOf("/");
+  return i >= 0 ? norm.slice(0, i) : "";
 }

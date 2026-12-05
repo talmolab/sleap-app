@@ -10,7 +10,10 @@
  *  - two or more still images (PNG/JPEG/BMP and SINGLE-page TIFFs whose size
  *    matches the first one's) form one sequence, naturally sorted
  *    (`frame_2` before `frame_10`);
- *  - a single-page TIFF whose size differs from the sequence's opens alone.
+ *  - a single-page TIFF whose size differs from the sequence's opens alone;
+ *  - images from different folders never share a sequence: each folder (and
+ *    each parent folder of loose files) is grouped on its own
+ *    ({@link mediaSourceKey}).
  *
  * A folder is listed (non-recursively) into its images, which then follow the
  * same rules — see {@link listFolderImages} and the browser drop helpers.
@@ -39,7 +42,9 @@ import {
   isImageFrameName,
   isTiffName,
   naturalSort,
+  parentDirOf,
 } from "@/lib/mediaNames";
+import { droppedFolderOf } from "@/lib/droppedFolders";
 
 export {
   IMAGE_FRAME_EXTS,
@@ -180,16 +185,59 @@ export interface GroupMediaDeps {
 }
 
 /**
- * Group picked files ({@link planMediaGroups}). When several TIFFs are among
- * them, their headers decide stack vs. frame: all of them up to 16, a spread
- * of 16 beyond that (a folder of thousands of frames isn't read 1000 times).
- * A lone TIFF is never inspected (it is a stack either way).
+ * The folder a picked file came from, as a grouping key: images with
+ * different keys never form one sequence. Desktop: the file's parent folder.
+ * Browser: the dropped/picked folder it was listed from (`droppedFolderOf`),
+ * else its `webkitRelativePath` folder; loose browser files share one key.
+ */
+export function mediaSourceKey(p: PickedVideoFile): string {
+  if (p.absPath) return `path:${parentDirOf(p.absPath)}`;
+  const folder = droppedFolderOf(p.file);
+  if (folder !== undefined) return `folder:${folder}`;
+  const rel = p.file.webkitRelativePath;
+  if (rel) return `rel:${parentDirOf(rel)}`;
+  return "loose";
+}
+
+/**
+ * Group picked files ({@link planMediaGroups}), each source folder on its own
+ * ({@link mediaSourceKey}), so two folders opened or dropped together become
+ * two sequences rather than one with their frames interleaved. Groups come out
+ * in input order. When several TIFFs of one folder are grouped, their headers
+ * decide stack vs. frame: all of them up to 16, a spread of 16 beyond that (a
+ * folder of thousands of frames isn't read 1000 times). A lone TIFF is never
+ * inspected (it is a stack either way).
  */
 export async function groupPickedMedia(
   picked: readonly PickedVideoFile[],
   deps: Partial<GroupMediaDeps> = {}
 ): Promise<MediaGroup[]> {
   const inspect = deps.inspectTiff ?? inspectTiff;
+  const parts = new Map<string, number[]>();
+  picked.forEach((p, i) => {
+    const key = mediaSourceKey(p);
+    const part = parts.get(key);
+    if (part) part.push(i);
+    else parts.set(key, [i]);
+  });
+  const placed: { at: number; group: MediaGroup }[] = [];
+  for (const indices of parts.values()) {
+    for (const { members, group } of await groupOneSource(indices.map((i) => picked[i]!), inspect)) {
+      // A group sits where its first file appeared in the input (a loop, not
+      // Math.min(...): a folder can hold more frames than a call has arguments).
+      let at = Infinity;
+      for (const m of members) at = Math.min(at, indices[m]!);
+      placed.push({ at, group });
+    }
+  }
+  return placed.sort((a, b) => a.at - b.at).map((p) => p.group);
+}
+
+/** {@link groupPickedMedia} for the files of one source folder. */
+async function groupOneSource(
+  picked: readonly PickedVideoFile[],
+  inspect: typeof inspectTiff
+): Promise<{ members: number[]; group: MediaGroup }[]> {
   const name = (p: PickedVideoFile) => p.absPath ?? p.file.name;
   const tiffIdx = picked.map((p, i) => (isTiffName(name(p)) ? i : -1)).filter((i) => i >= 0);
   const imageCount = picked.filter((p) => isImageFrameName(name(p))).length;
@@ -205,8 +253,11 @@ export async function groupPickedMedia(
   );
   return plans.map((plan) =>
     plan.kind === "single"
-      ? { kind: "single", picked: picked[plan.index]! }
-      : { kind: "sequence", items: plan.indices.map((i) => picked[i]!) }
+      ? { members: [plan.index], group: { kind: "single", picked: picked[plan.index]! } }
+      : {
+          members: plan.indices,
+          group: { kind: "sequence", items: plan.indices.map((i) => picked[i]!) },
+        }
   );
 }
 
