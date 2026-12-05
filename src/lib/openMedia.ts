@@ -24,7 +24,7 @@ import { useAppStore } from "@/stores/appStore";
 import { seedNewProjectWithVideos } from "@/stores/newProjectSeedStore";
 import { toast } from "@/lib/notify";
 import { ellipsizeMiddle } from "@/lib/ellipsize";
-import { confirmDiscardUnsavedWork } from "@/lib/unsavedGuard";
+import { askDiscardUnsavedWork, type RemoveDiscardedDraft } from "@/lib/unsavedGuard";
 import {
   addMediaGroupToLabels,
   groupPickedMedia,
@@ -197,7 +197,12 @@ export interface OpenMediaResult {
 export interface OpenMediaDeps {
   addVideo: typeof addVideoFileToLabels;
   inspectHdf5: typeof inspectRawMovieDatasets;
-  confirmDiscard: typeof confirmDiscardUnsavedWork;
+  /**
+   * The unsaved-work prompt: falsy to keep the current project; otherwise
+   * true, or a function that removes the discarded project's draft, called
+   * only once the new project has replaced it ({@link askDiscardUnsavedWork}).
+   */
+  confirmDiscard: (verb: string) => Promise<boolean | RemoveDiscardedDraft | null>;
   /** List a folder target's images (desktop); null when it isn't a folder. */
   listFolder: (dir: string) => Promise<string[] | null>;
   /** Group the picked media (images → one sequence). */
@@ -209,7 +214,7 @@ export interface OpenMediaDeps {
 const defaultDeps: OpenMediaDeps = {
   addVideo: addVideoFileToLabels,
   inspectHdf5: inspectRawMovieDatasets,
-  confirmDiscard: confirmDiscardUnsavedWork,
+  confirmDiscard: askDiscardUnsavedWork,
   listFolder: listFolderImages,
   groupMedia: (picked) => groupPickedMedia(picked),
   buildSequence: buildImageSequenceVideo,
@@ -232,7 +237,9 @@ function listNames(names: string[], max = 3): string {
  *   Project dialog's chooser instead (`"chooser"`), so they still end up in
  *   one project.
  * - The current project's unsaved work is protected by the usual discard
- *   prompt (`"cancelled"` if the user keeps it).
+ *   prompt (`"cancelled"` if the user keeps it). Its labels draft is removed
+ *   only once the new project has replaced it: when every file fails, the
+ *   old project stays open with its draft (crash recovery, autosave) intact.
  * - Each file goes through the standalone-video path, which toasts its own
  *   failure (unsupported codec, decode error) or the desktop transcode prompt.
  *   Partial failure opens what worked and names what didn't; total failure
@@ -304,7 +311,8 @@ export async function openMediaAsProject(
     hdf5Options.set(p, plan.options);
   }
 
-  if (!(await confirmDiscard("Opening a video"))) return result("cancelled");
+  const discard = await confirmDiscard("Opening a video");
+  if (!discard) return result("cancelled");
 
   const store = useAppStore.getState();
   // Several still images become ONE image-sequence video; videos, HDF5 movies
@@ -349,6 +357,8 @@ export async function openMediaAsProject(
 
   labels.reindex();
   store.setLabels(labels, undefined);
+  // The old project is gone now: its draft can go too.
+  if (typeof discard === "function") discard();
   const firstPicked =
     first.group.kind === "single" ? first.group.picked : first.group.items[0]!;
   useAppStore.setState({
