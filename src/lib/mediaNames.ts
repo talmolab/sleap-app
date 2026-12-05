@@ -31,6 +31,24 @@ export function isTiffName(name: string): boolean {
   return e === "tif" || e === "tiff";
 }
 
+/**
+ * Extensions of real container videos: the `mp4box`, `mediabunny` and `avi`
+ * kinds of `backendKindForFilename` (a unit test keeps the two in step).
+ */
+export const CONTAINER_VIDEO_EXTS: readonly string[] = [
+  "mp4", "m4v", "webm", "mkv", "mov", "ogg", "ogv", "ts", "avi", "wmv", "mpeg", "mpg",
+];
+
+/**
+ * True for a real container video (MP4, MOV, AVI, ...): something ffmpeg reads
+ * frame by frame. False for TIFF stacks (ffmpeg decodes only their first page),
+ * still images, Norpix `.seq`, HDF5 movies and names without an extension, so
+ * anything that hands a file to the ffmpeg/ffprobe sidecars can ask first. Pure.
+ */
+export function isContainerVideoName(name: string): boolean {
+  return CONTAINER_VIDEO_EXTS.includes(extOf(name.split(/[?#]/)[0] ?? name));
+}
+
 // ---------------------------------------------------------------------------
 // Natural sort (pure)
 
