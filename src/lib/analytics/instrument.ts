@@ -105,6 +105,7 @@ export interface KnownVideoBackendClasses {
   hdf5?: readonly ClassLike[];
   image?: readonly ClassLike[];
   seq?: readonly ClassLike[];
+  tiff?: readonly ClassLike[];
   media?: readonly ClassLike[];
 }
 
@@ -118,6 +119,8 @@ function classifyBackendName(raw: unknown): VideoBackendKind | null {
   if (typeof raw !== "string") return null;
   const name = raw.toLowerCase();
   if (!name || name === "object") return null;
+  // Before "image": a TIFF stack is its own family, not a still image.
+  if (name.includes("tiff")) return "tiff";
   if (name.includes("avi")) return "avi";
   if (name.includes("hdf5") || name.includes("h5")) return "hdf5";
   if (name.includes("image")) return "image";
@@ -144,7 +147,9 @@ function classifyFilenameExtension(filename: unknown): VideoBackendKind | null {
   if (ext === "avi") return "avi";
   if (ext === "h5" || ext === "hdf5" || ext === "slp") return "hdf5";
   if (ext === "seq") return "seq";
-  if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "tif" || ext === "tiff" || ext === "bmp" || ext === "webp") {
+  // One .tif/.tiff file is a TIFF stack; a list of them (above) is an image sequence.
+  if (ext === "tif" || ext === "tiff") return "tiff";
+  if (ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "bmp" || ext === "webp") {
     return "image";
   }
   if (ext === "mp4" || ext === "m4v" || ext === "mov" || ext === "mkv" || ext === "webm") {
@@ -204,6 +209,7 @@ export function classifyVideoBackend(
       else if (matchesAny(backend, knownClasses.hdf5)) kind = "hdf5";
       else if (matchesAny(backend, knownClasses.image)) kind = "image";
       else if (matchesAny(backend, knownClasses.seq)) kind = "seq";
+      else if (matchesAny(backend, knownClasses.tiff)) kind = "tiff";
       else if (matchesAny(backend, knownClasses.media)) kind = "media";
     }
     if (!kind) kind = classifyBackendName(video?.backendMetadata?.type);
@@ -274,6 +280,7 @@ async function measureProject(labels: Labels): Promise<AnalyticsEvents["project_
     hdf5: [io.StreamingHdf5VideoBackend, rawHdf5.RawHdf5VideoBackend],
     image: [io.ImageVideoBackend],
     seq: [io.SeqVideoBackend],
+    tiff: [io.TiffVideoBackend],
     media: [io.Mp4BoxVideoBackend, io.WorkerMp4BoxBackend, io.MediaBunnyVideoBackend],
   };
   return projectOpenedProps(

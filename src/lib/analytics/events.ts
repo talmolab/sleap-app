@@ -47,6 +47,7 @@ export type VideoBackendKind =
   | "hdf5"
   | "image"
   | "seq"
+  | "tiff"
   | "mixed"
   | "none"
   | "other";
