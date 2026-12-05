@@ -70,7 +70,9 @@ describe("ViewPanel controls", () => {
       expect(screen.queryByLabelText(label)).toBeNull();
     }
     expect(screen.queryByRole("combobox", { name: "Trail node" })).toBeNull();
-    expect(screen.queryAllByRole("slider")).toHaveLength(0);
+    // The one slider left is the intensity window's Gamma (per video, not a preference).
+    expect(screen.queryAllByRole("slider")).toHaveLength(1);
+    expect(screen.getByLabelText("Gamma").contains(screen.getByRole("slider"))).toBe(true);
   });
 
   it("opens Preferences at the display page and at each moved setting", () => {
