@@ -10,6 +10,7 @@ by [sleap-io.js](https://iojs.sleap.ai).
 | `.slp` | **File ▸ Open Project…**, or drag onto the window |
 | `.pkg.slp` | Same — frames come out of the file, no video files needed |
 | A SLEAP Share link | **File ▸ Open from SLEAP Share / URL…** — see [SLEAP Share](#sleap-share) |
+| A video | **File ▸ Open Video…**, or drag onto the Welcome screen — opens as a new untitled project ([Videos](videos.md#opening-a-video-on-its-own)) |
 
 ### Recent projects (desktop)
 

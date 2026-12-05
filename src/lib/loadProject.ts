@@ -37,7 +37,7 @@ import {
 import { consumeLastBrowserFileHandle, isTauri } from "../platform/index";
 import { isRecordableRecentPath } from "./recentProjects";
 import { toast } from "@/lib/notify";
-import { confirmDiscardUnsavedWork } from "./unsavedGuard";
+import { askDiscardUnsavedWork, confirmDiscardUnsavedWork } from "./unsavedGuard";
 import { resolveExternalVideos } from "./resolveVideos";
 import { expectEditListCheck, runEditListCheck } from "./editListCheck";
 import { installTauriFsResolver } from "./fsResolver";
@@ -194,7 +194,10 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
 
   // Confirm discarding unsaved work (in-memory edits OR a not-yet-exported OPFS
   // working copy) before replacing the current project.
-  if (!(await confirmDiscardUnsavedWork("Opening a new project"))) return false;
+  // Its draft is removed only once the new project is in: a failed load
+  // leaves the old project open, with its draft.
+  const removeDiscardedDraft = await askDiscardUnsavedWork("Opening a new project");
+  if (!removeDiscardedDraft) return false;
 
   store.setLoading(true, `Reading ${file.name}...`);
 
@@ -216,6 +219,7 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
     const handle = picked && picked.name === file.name ? picked : null;
     expectEditListCheck(labels); // #274: ask before stamping the frame-index marker
     store.setLabels(labels, file.name, undefined, file, handle);
+    removeDiscardedDraft();
     await openFirstLabeledFrame(labels);
     // Labels made before frames were numbered like ffmpeg? Ask (never silent).
     void runEditListCheck(labels);
@@ -529,7 +533,10 @@ export async function loadProjectFromPath(
 
   // Confirm discarding unsaved work (in-memory edits OR a not-yet-exported OPFS
   // working copy) before replacing the current project.
-  if (!(await confirmDiscardUnsavedWork("Opening a new project"))) return false;
+  // Its draft is removed only once the new project is in: a failed load
+  // leaves the old project open, with its draft.
+  const removeDiscardedDraft = await askDiscardUnsavedWork("Opening a new project");
+  if (!removeDiscardedDraft) return false;
 
   const filename = path.split(/[\\/]/).pop() ?? path;
   store.setLoading(true, `Reading ${filename}...`);
@@ -620,6 +627,7 @@ export async function loadProjectFromPath(
 
     expectEditListCheck(labels); // #274: ask before stamping the frame-index marker
     store.setLabels(labels, filename, path);
+    removeDiscardedDraft();
     await openFirstLabeledFrame(labels);
     if (isTauri && isRecordableRecentPath(path)) {
       useAppStore.getState().addRecentProject(path);

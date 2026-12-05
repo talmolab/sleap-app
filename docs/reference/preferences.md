@@ -84,7 +84,7 @@ How far the arrow keys jump, which frames they visit, and the seekbar. See [Navi
 | [**Seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic drawn above the seekbar. | Instance Count | Tracks ▸ Seekbar Header · the seekbar's graph picker | Right away. |  |
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |
 | [**Playback speed**](../guides/navigation.md#the-seekbar) | How fast Play runs, relative to the frame rate below. | 1× | The seekbar's speed button | Right away. |  |
-| [**Frame rate**](../guides/navigation.md#the-seekbar) | Play at the video's own frame rate, or always at 30 fps. | Video's own frame rate | — | Right away. |  |
+| [**Frame rate**](../guides/navigation.md#the-seekbar) | Play at the video's own frame rate (up to 60 fps), or always at 30 fps. | Video's own frame rate | — | Right away. |  |
 
 ## Labeling
 

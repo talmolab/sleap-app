@@ -3,6 +3,8 @@ import {
   planOpen,
   planSlpDrop,
   readOpenFileParam,
+  readOpenFileParams,
+  planLoadHere,
   type Resolution,
 } from "@/lib/windowRouting";
 import { buildInstanceUrl } from "@/lib/newInstance";
@@ -147,5 +149,58 @@ describe("readOpenFileParam", () => {
     expect(readOpenFileParam("?openFile=%2Fx%2Ftrain%20copy.slp")).toBe(
       "/x/train copy.slp"
     );
+  });
+});
+
+describe("readOpenFileParams (several videos → one window)", () => {
+  test("returns every openFile param, in order", () => {
+    const url = buildInstanceUrl("http://x/", ["C:\\v\\a.mp4", "/v/b c.avi"]);
+    expect(url).toBe("http://x/?openFile=C%3A%5Cv%5Ca.mp4&openFile=%2Fv%2Fb%20c.avi");
+    expect(readOpenFileParams(new URL(url).search)).toEqual(["C:\\v\\a.mp4", "/v/b c.avi"]);
+  });
+
+  test("one .slp → one path; none → empty", () => {
+    expect(readOpenFileParams("?openFile=%2Fa.slp")).toEqual(["/a.slp"]);
+    expect(readOpenFileParams("?forceLibavH264")).toEqual([]);
+    expect(readOpenFileParams("?openFile=")).toEqual([]);
+  });
+});
+
+describe("planLoadHere (CLI arg / Open With / ?openFile= / load-file)", () => {
+  const isMedia = (p: string) => /\.(mp4|avi|h5)$/i.test(p);
+
+  test("a video opens as media, never through the .slp reader", () => {
+    expect(planLoadHere(["C:\\v\\clip.mp4"], isMedia)).toEqual({
+      kind: "media",
+      paths: ["C:\\v\\clip.mp4"],
+    });
+  });
+
+  test("several videos stay together as one media project", () => {
+    expect(planLoadHere(["/a.mp4", "/b.avi"], isMedia)).toEqual({
+      kind: "media",
+      paths: ["/a.mp4", "/b.avi"],
+    });
+  });
+
+  test("a .slp (or anything else) goes to the project loader, as before", () => {
+    expect(planLoadHere(["/p/labels.slp"], isMedia)).toEqual({
+      kind: "project",
+      path: "/p/labels.slp",
+    });
+    expect(planLoadHere(["/p/notes.txt"], isMedia)).toEqual({
+      kind: "project",
+      path: "/p/notes.txt",
+    });
+    // Mixed: the project wins.
+    expect(planLoadHere(["/a.mp4", "/p/labels.slp"], isMedia)).toEqual({
+      kind: "project",
+      path: "/p/labels.slp",
+    });
+  });
+
+  test("nothing to load", () => {
+    expect(planLoadHere([], isMedia)).toEqual({ kind: "none" });
+    expect(planLoadHere([""], isMedia)).toEqual({ kind: "none" });
   });
 });

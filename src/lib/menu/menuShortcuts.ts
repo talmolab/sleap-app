@@ -16,6 +16,7 @@ import type { AppMenu, MenuNode } from "./types";
 export const MENU_SHORTCUT_ACTIONS: Record<string, string> = {
   "file.new": "new",
   "file.open": "open",
+  "file.openVideo": "open video",
   "file.save": "save",
   "file.saveAs": "save as",
   "file.quit": "close",

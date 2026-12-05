@@ -13,7 +13,7 @@ import {
   useManagedWorkerStore,
 } from "./stores/managedWorkerStore";
 import { applyHashState, initUrlStateSync } from "./lib/urlState";
-import { loadProjectFromPath, loadProjectFromUrl } from "./lib/loadProject";
+import { loadProjectFromUrl } from "./lib/loadProject";
 import {
   parseSleapDeepLink,
   readOpenRequest,
@@ -21,7 +21,8 @@ import {
   type OpenUrlRequest,
 } from "./lib/urlOpen";
 import { getSleapShareBaseUrl } from "./lib/sleapShare/config";
-import { readOpenFileParam } from "./lib/windowRouting";
+import { readOpenFileParams } from "./lib/windowRouting";
+import { takeDroppedFolders } from "./lib/droppedFolders";
 import { isTauri } from "./platform";
 import { quitApp, setupCloseHandler } from "./lib/quit";
 import { requestStopServing } from "./lib/managedWorkerStop";
@@ -68,14 +69,13 @@ async function openUrlRequestHere(req: OpenUrlRequest): Promise<void> {
   });
 }
 
-// Load `path` into THIS window directly (bypassing routing). Used for cold-start
-// opens and for a window spawned specifically to hold a file.
-async function loadPathHere(path: string): Promise<void> {
-  const { readFile } = await import("@tauri-apps/plugin-fs");
-  // Native existence probe for video path resolution: plugin-fs `exists` throws
-  // for paths outside the fs scope (videos stored outside the project folder).
-  const { nativePathExists } = await import("./lib/fsGrants");
-  await loadProjectFromPath(path, readFile, nativePathExists);
+// Load `paths` into THIS window directly (bypassing routing). Used for
+// cold-start opens and for a window spawned specifically to hold a file. Routed
+// by extension before any read: a `.slp` goes through the project loader, a
+// bare video opens as an untitled project (see windowRouting.loadPathsHere).
+async function loadPathHere(...paths: string[]): Promise<void> {
+  const { loadPathsHere } = await import("./lib/windowRouting");
+  await loadPathsHere(paths);
 }
 
 // Guards the one-time "software decoding" toast against React StrictMode, which
@@ -230,14 +230,16 @@ export default function App() {
   useEffect(() => {
     if (!isTauri) return;
     (async () => {
-      const spawned = readOpenFileParam(window.location.search);
-      if (spawned) {
+      // One path for a `.slp` window; one per video when several videos were
+      // opened together (they become one untitled project).
+      const spawned = readOpenFileParams(window.location.search);
+      if (spawned.length > 0) {
         // Strip the param so a later reload of this window doesn't reopen the
         // original file (this window may hold a different project by then).
         const url = new URL(window.location.href);
         url.searchParams.delete("openFile");
         window.history.replaceState(null, "", url.toString());
-        await loadPathHere(spawned).catch((err) =>
+        await loadPathHere(...spawned).catch((err) =>
           console.warn("[app] Failed to open spawned-window file:", err)
         );
         return;
@@ -332,10 +334,12 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     (async () => {
       const { listen } = await import("@tauri-apps/api/event");
-      const fn = await listen<{ path: string }>("load-file", async (event) => {
+      // `paths` is set when several videos were opened together (one project).
+      const fn = await listen<{ path: string; paths?: string[] }>("load-file", async (event) => {
         const path = event.payload?.path;
-        if (!path) return;
-        await loadPathHere(path).catch((err) =>
+        const paths = event.payload?.paths?.length ? event.payload.paths : path ? [path] : [];
+        if (paths.length === 0) return;
+        await loadPathHere(...paths).catch((err) =>
           console.warn("[app] Failed to load routed file:", err)
         );
       });
@@ -394,10 +398,11 @@ export default function App() {
   // file, Save-As's to disk, or closes back to Welcome.
   useEffect(() => {
     return useAppStore.subscribe(
-      (s) => `${s.projectLoaded}:${s.projectPath ?? ""}`,
+      (s) => `${s.projectLoaded}:${s.projectPath ?? ""}:${s.quickOpenMedia?.name ?? ""}`,
       () => {
-        const { projectPath, projectLoaded } = useAppStore.getState();
-        if (projectPath || !projectLoaded) {
+        const { projectPath, projectLoaded, quickOpenMedia } = useAppStore.getState();
+        // A video opened as an untitled project is local too, not a share.
+        if (projectPath || !projectLoaded || quickOpenMedia) {
           const share = useSleapShareStore.getState();
           if (share.activeShareSource) share.setActiveShareSource(null);
           if (share.activeRemoteUrl) share.setActiveRemoteUrl(null);
@@ -419,14 +424,20 @@ export default function App() {
       const label = getCurrentWindow().label;
       const { windowSetFile } = await import("./lib/windowRouting");
       const sync = () => {
-        const { projectPath, projectLoaded } = useAppStore.getState();
+        const { projectPath, projectLoaded, quickOpenMedia } = useAppStore.getState();
         const remoteUrl = useSleapShareStore.getState().activeRemoteUrl;
-        const key = projectPath ?? (projectLoaded ? remoteUrl : null);
+        // An untitled project opened from a video registers that video's path:
+        // reopening the same video focuses this window, and routing doesn't
+        // treat the window as empty and load something else over it. Save As
+        // sets projectPath, which then wins.
+        const key =
+          projectPath ?? quickOpenMedia?.path ?? (projectLoaded ? remoteUrl : null);
         windowSetFile(label, key ?? null).catch(() => {});
       };
       sync();
       unsubApp = useAppStore.subscribe(
-        (s) => `${s.projectLoaded}:${s.projectPath ?? ""}`,
+        (s) =>
+          `${s.projectLoaded}:${s.projectPath ?? ""}:${s.quickOpenMedia?.path ?? ""}`,
         sync
       );
       unsubShare = useSleapShareStore.subscribe((state, prev) => {
@@ -465,6 +476,9 @@ export default function App() {
       e.stopPropagation();
       setDrag(false);
       if (claimed) return;
+      // A dropped folder stands for the images inside it; its entries must be
+      // taken now, before the DataTransfer is emptied after this handler.
+      const folders = takeDroppedFolders(e.dataTransfer);
       const files = Array.from(e.dataTransfer?.files ?? []);
       if (files.length === 0) return;
       if (files.some((f) => f.name.toLowerCase().endsWith(".slp"))) {
@@ -473,7 +487,12 @@ export default function App() {
         }
         return;
       }
-      void import("./lib/windowDrop").then((m) => m.routeDroppedFiles(files));
+      void (folders ?? Promise.resolve(files))
+        .catch(() => files)
+        .then(async (list) => {
+          const m = await import("./lib/windowDrop");
+          await m.routeDroppedFiles(list);
+        });
     };
 
     window.addEventListener("dragover", onOver);

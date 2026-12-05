@@ -201,6 +201,12 @@ describe("buildAppMenu", () => {
     expect(find(menu, "file.save")).toMatchObject({ enabled: false });
     expect(find(menu, "go.nextLabeled")).toMatchObject({ enabled: false });
     expect(find(menu, "file.open")).not.toMatchObject({ enabled: false });
+    // Opening a bare video needs no project either.
+    expect(find(menu, "file.openVideo")).toMatchObject({
+      label: "Open Video...",
+      shortcut: "$mod+Shift+KeyO",
+    });
+    expect(find(menu, "file.openVideo")).not.toMatchObject({ enabled: false });
   });
 
   it("names undo after the command, and disables redo with nothing to redo", () => {

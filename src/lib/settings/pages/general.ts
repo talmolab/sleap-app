@@ -229,7 +229,7 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     page: "navigation",
     section: "Playback",
     label: "Frame rate",
-    description: "Play at the video's own frame rate, or always at 30 fps.",
+    description: "Play at the video's own frame rate (up to 60 fps), or always at 30 fps.",
     docs: "guides/navigation#the-seekbar",
     aliases: ["fps", "frames per second"],
     control: { kind: "select", options: PLAYBACK_FPS_OPTIONS },

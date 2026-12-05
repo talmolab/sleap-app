@@ -41,6 +41,7 @@ fn main() {
                     "resolve_open",
                     "window_set_file",
                     "read_image_file",
+                    "list_image_files",
                     "path_exists",
                     "reveal_in_file_manager",
                     "open_in_default_app",

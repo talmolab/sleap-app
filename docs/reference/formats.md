@@ -11,6 +11,11 @@ byte-compatible with the rest of the SLEAP ecosystem.
 | `.slp` | ✅ | ✅ | The native format. HDF5 under the hood, via [h5wasm](https://github.com/usnistgov/h5wasm) |
 | `.pkg.slp` | ✅ | ✅ | A `.slp` with image data embedded — opens with no video files present |
 
+A video file opens on its own too — **File ▸ Open Video…**, **Open Video…** or
+a drop on the Welcome screen, or (desktop) Open With / a path at launch — as a
+new, untitled project you can save as a `.slp` once you start labeling. See
+[Opening a video on its own](../guides/videos.md#opening-a-video-on-its-own).
+
 ## Import
 
 | Format | Menu |
@@ -54,6 +59,19 @@ For the `.pkg.slp` export:
 | From a `.slp` project | ✅ | |
 
 ## Video formats
+
+Containers: `.mp4`, `.m4v`, `.webm`, `.mkv`, `.mov`, `.ogg`, `.ogv`, `.ts`,
+`.avi`, `.wmv`, `.mpeg`, `.mpg`, Norpix `.seq`, raw HDF5 movies (`.h5`,
+`.hdf5`), TIFF stacks (`.tif`, `.tiff`), and still images (`.png`, `.jpg`,
+`.jpeg`, `.bmp`; several open as one image sequence). Each of these can be
+added to a project or opened on its own. See
+[Supported formats](../guides/videos.md#supported-formats).
+
+TIFF: uncompressed, LZW, Deflate/zlib or PackBits; 8/16/32-bit integer or
+32/64-bit float samples; grayscale, RGB or palette; multi-page, ImageJ and
+OME-TIFF hyperstacks (shown flattened, one plane per frame), BigTIFF. A `.slp`
+stores a TIFF stack as Python sleap-io's `TiffVideo` (with its frame layout) and
+an image sequence as `ImageVideo` (the list of frame files).
 
 Decoded directly via WebCodecs (8-bit): **H.264**, **HEVC/H.265**, **VP8**,
 **VP9**, **AV1**. **MJPEG** decodes as per-frame JPEGs.

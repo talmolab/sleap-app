@@ -23,12 +23,15 @@ import type { OpenUrlRequest } from "./urlOpen";
  */
 export function buildInstanceUrl(
   base: string,
-  file?: string,
+  file?: string | readonly string[],
   tutorial = false,
   openRequest?: OpenUrlRequest,
 ): string {
   const params: string[] = [];
-  if (file) params.push(`openFile=${encodeURIComponent(file)}`);
+  // Several files (videos opened together → one untitled project) repeat the
+  // param; the new window reads them back with readOpenFileParams.
+  const files = typeof file === "string" ? [file] : (file ?? []);
+  for (const f of files) if (f) params.push(`openFile=${encodeURIComponent(f)}`);
   if (tutorial) params.push("tutorial=1");
   if (openRequest) {
     params.push(`open=${encodeURIComponent(openRequest.url)}`);
@@ -50,7 +53,13 @@ export function buildInstanceUrl(
 }
 
 export async function openNewInstance(
-  opts?: { file?: string; tutorial?: boolean; openRequest?: OpenUrlRequest }
+  opts?: {
+    file?: string;
+    /** Several files for the new window to open together (videos → one project). */
+    files?: readonly string[];
+    tutorial?: boolean;
+    openRequest?: OpenUrlRequest;
+  }
 ): Promise<void> {
   const platform = await getPlatform();
 
@@ -60,7 +69,12 @@ export async function openNewInstance(
   // new window would lose isolation. In the browser it's the site origin +
   // Vite base (e.g. app.sleap.ai/dev/).
   const base = `${location.origin}${import.meta.env.BASE_URL}`;
-  const url = buildInstanceUrl(base, opts?.file, opts?.tutorial, opts?.openRequest);
+  const url = buildInstanceUrl(
+    base,
+    opts?.files && opts.files.length > 0 ? opts.files : opts?.file,
+    opts?.tutorial,
+    opts?.openRequest,
+  );
 
   if (platform.isTauri) {
     // Desktop: spawn a second native window. Each WebviewWindow is its own
