@@ -120,8 +120,9 @@ Video decoding uses [WebCodecs](https://developer.mozilla.org/en-US/docs/Web/API
 The file is demuxed by `mp4box.js` (MP4), MediaBunny (WebM, MKV, MOV, Ogg,
 MPEG-TS), or web-demuxer (AVI, WMV, MPEG), which gives frame-accurate seeking
 rather than the approximate seeking you get from an HTML `<video>` element.
-Playback runs at the video's own frame rate (30 fps when the file doesn't say),
-times a playback speed from 0.25× to 8×.
+Playback runs at the video's own frame rate, up to 60 fps (30 fps when the
+file doesn't say), times a playback speed from 0.25× to 8×. A high-speed
+video (say 200 fps) therefore plays at 60 fps at 1×.
 
 ## Codecs
 
