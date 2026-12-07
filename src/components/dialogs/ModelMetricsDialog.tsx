@@ -46,6 +46,9 @@ import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { toast } from "@/lib/notify";
 
 /** Used where run folders can't be read (the browser): the frame still opens, without predictions. */
+/** The "Back to evaluation" toast shown after opening a frame from the evaluation window. */
+const BACK_TO_EVALUATION_TOAST = "eval-back-to-evaluation";
+
 const NO_FILES: RunFileDeps = {
   exists: async () => false,
   loadPath: async () => {
@@ -118,6 +121,10 @@ export function ModelMetricsDialog({
     }, 0);
     return () => clearTimeout(t);
   }, [open, reopenEval]);
+  // Back in the evaluation window, by the toast or the menu: the toast is done.
+  useEffect(() => {
+    if (evalOpen) toast.dismiss(BACK_TO_EVALUATION_TOAST);
+  }, [evalOpen]);
 
   // Reset the working dir set whenever the seed changes.
   useEffect(() => {
@@ -218,8 +225,12 @@ export function ModelMetricsDialog({
     const added = shown.models.find((m) => m.source === pr && m.video === useAppStore.getState().video);
     if (added && !added.visible) shown.setVisible(added.id, true);
     if (added && shown.hideModels) shown.toggleHideModels();
+    // Stays until used or dismissed: looking at the frame can take longer than
+    // any timeout, and the toast is the only way back short of the menu. One id,
+    // so opening another frame replaces it rather than stacking a second.
     (result.ok ? toast.info : toast.error)(result.message, {
-      duration: 8000,
+      id: BACK_TO_EVALUATION_TOAST,
+      duration: Infinity,
       action: {
         label: "Back to evaluation",
         onClick: () => {

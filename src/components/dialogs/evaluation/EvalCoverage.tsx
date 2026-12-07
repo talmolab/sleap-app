@@ -3,7 +3,7 @@
  * model missed or added. Distance, PCK and OKS only score matched instances, so
  * a model that skips an animal entirely can look fine by those.
  */
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Loader2 } from "lucide-react";
 import {
   defaultRunFileDeps,
@@ -14,7 +14,9 @@ import {
 import { videoName, type EvalModel } from "@/lib/metrics/evaluation";
 import type { ShowInstance } from "./EvalInstances";
 
-type Result = { ok: true; coverage: FrameCoverage } | { ok: false; reason: string };
+/** One run's coverage, or why it couldn't be read. */
+export type CoverageResult = { ok: true; coverage: FrameCoverage } | { ok: false; reason: string };
+type Result = CoverageResult;
 
 const LIST_MAX = 30;
 
@@ -22,13 +24,21 @@ export function EvalCoverage({
   models,
   onShow,
   deps,
+  results,
+  onResult,
 }: {
   models: EvalModel[];
   onShow?: ShowInstance;
   /** File access for the run folders (defaults to the desktop filesystem). */
   deps?: RunFileDeps;
+  /**
+   * Results so far, by run dir. Held by the evaluation window rather than this
+   * tab, which unmounts whenever another tab is chosen: the run's .slp files are
+   * read once, not on every visit.
+   */
+  results: Record<string, Result>;
+  onResult: (runDir: string, result: Result) => void;
 }) {
-  const [results, setResults] = useState<Record<string, Result>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -38,7 +48,7 @@ export function EvalCoverage({
         d = deps ?? (await defaultRunFileDeps());
       } catch (e) {
         const reason = `Run folders can't be read here: ${e instanceof Error ? e.message : String(e)}`;
-        if (!cancelled) setResults(Object.fromEntries(models.map((m) => [m.key, { ok: false, reason }])));
+        if (!cancelled) for (const m of models) onResult(m.key, { ok: false, reason });
         return;
       }
       for (const m of models) {
@@ -47,13 +57,13 @@ export function EvalCoverage({
           (e): Result => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }),
         );
         if (cancelled) return;
-        setResults((prev) => ({ ...prev, [m.key]: r }));
+        onResult(m.key, r);
       }
     })();
     return () => {
       cancelled = true;
     };
-    // Load each model once; `results` only grows.
+    // Load each model once: `results` only grows while the models stay the same.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [models, deps]);
 

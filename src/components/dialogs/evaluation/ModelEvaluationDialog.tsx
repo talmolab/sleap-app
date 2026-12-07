@@ -7,7 +7,7 @@
  * each video's error, PCK and OKS. Instances: matched instances ranked by a
  * metric, with filters, a per-frame timeline and a node × frame heatmap.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,7 +17,7 @@ import type { ModelMetricsRow } from "@/lib/metrics/types";
 import { EvalOverview } from "./EvalOverview";
 import { EvalPerVideo } from "./EvalPerVideo";
 import { DEFAULT_INSTANCES_VIEW, EvalInstances, type InstancesView, type ShowInstance } from "./EvalInstances";
-import { EvalCoverage } from "./EvalCoverage";
+import { EvalCoverage, type CoverageResult } from "./EvalCoverage";
 import type { RunFileDeps } from "@/lib/metrics/evalOnVideo";
 
 export interface ModelEvaluationDialogProps {
@@ -46,6 +46,22 @@ export function ModelEvaluationDialog({ open, onOpenChange, rows, onShow, runFil
     setTab("overview");
     setInstancesView(DEFAULT_INSTANCES_VIEW);
   }, [modelKeys]);
+  // Coverage read from the run folders, kept here too so switching tabs or
+  // coming back from a frame doesn't read the .slp files again. Tagged with the
+  // models it belongs to: a different set of models starts empty.
+  const [coverage, setCoverage] = useState<{ keys: string; results: Record<string, CoverageResult> }>({
+    keys: modelKeys,
+    results: {},
+  });
+  const coverageResults = coverage.keys === modelKeys ? coverage.results : {};
+  const onCoverageResult = useCallback(
+    (runDir: string, result: CoverageResult) =>
+      setCoverage((prev) => ({
+        keys: modelKeys,
+        results: { ...(prev.keys === modelKeys ? prev.results : {}), [runDir]: result },
+      })),
+    [modelKeys],
+  );
   const splits = Array.from(new Set(models.map((m) => m.metrics.split)));
 
   return (
@@ -116,7 +132,13 @@ export function ModelEvaluationDialog({ open, onOpenChange, rows, onShow, runFil
                 />
               </TabsContent>
               <TabsContent value="coverage">
-                <EvalCoverage models={models} onShow={onShow} deps={runFileDeps} />
+                <EvalCoverage
+                  models={models}
+                  onShow={onShow}
+                  deps={runFileDeps}
+                  results={coverageResults}
+                  onResult={onCoverageResult}
+                />
               </TabsContent>
             </ScrollArea>
           </Tabs>
