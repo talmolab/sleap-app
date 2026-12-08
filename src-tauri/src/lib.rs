@@ -523,10 +523,7 @@ fn open_in_default_app(path: String) -> Result<(), String> {
 #[tauri::command]
 fn open_preferences_directory() -> Result<(), String> {
     let prefs_dir = sleap_home::app_dir().ok_or("Could not determine home directory")?;
-
-    if !prefs_dir.exists() {
-        std::fs::create_dir_all(&prefs_dir).map_err(|e| e.to_string())?;
-    }
+    sleap_home::make_private_dir(&prefs_dir)?;
 
     let dir_str = prefs_dir.to_string_lossy().to_string();
 
@@ -915,12 +912,37 @@ fn resolve_localhost_port() -> u16 {
   let port = pick_localhost_port();
   if let Some(path) = port_file {
     if let Some(parent) = path.parent() {
-      let _ = std::fs::create_dir_all(parent);
+      let _ = sleap_home::make_private_dir(parent);
     }
     let _ = std::fs::write(&path, port.to_string());
   }
   port
 }
+
+/// The `http://localhost` origin's port (0 when the app isn't served over it),
+/// chosen once at startup by `build_then`'s `prepare` in `run`.
+struct LocalhostPort(u16);
+
+/// Build the app, then run `prepare`: the startup steps that change state shared
+/// between launches (the settings folder, the saved port).
+///
+/// A second launch never gets to them. The single-instance plugin, registered
+/// first, hands off to the running app and exits while plugins are being set up,
+/// which happens inside `build`. The builder's own `setup` hook (the windows) runs
+/// later still, in `App::run`, so it can rely on what `prepare` did.
+fn build_then<R: tauri::Runtime>(
+  builder: tauri::Builder<R>,
+  context: tauri::Context<R>,
+  prepare: impl FnOnce(&tauri::App<R>) -> tauri::Result<()>,
+) -> tauri::Result<tauri::App<R>> {
+  let app = builder.build(context)?;
+  prepare(&app)?;
+  Ok(app)
+}
+
+/// Something about the settings folder the user has to know, if anything (see
+/// `sleap_home::migrate_at_startup`). Shown once the main window exists.
+struct StartupNotice(Option<String>);
 
 /// Runtime replacement for the old static `capabilities/localhost.json`: grants the
 /// main window's permission set to the `http://localhost:<port>` REMOTE origin for the
@@ -1070,11 +1092,6 @@ pub fn run() {
   // (impossible this early, but harmless either way) -- never a fatal state.
   let _ = rustls::crypto::ring::default_provider().install_default();
 
-  // Import the old ~/.sleap-app into ~/.sleap/app (once) before anything below
-  // reads the app's folder (the connect key, the preferences backup, trusted
-  // projects, the AI-app bridge). See sleap_home.rs.
-  sleap_home::migrate_at_startup();
-
   // Extract the first non-flag argument as either a `sleap://` deep link or a
   // local file path to open on launch.
   let first_arg = std::env::args().skip(1).find(|a| !a.starts_with('-'));
@@ -1114,18 +1131,14 @@ pub fn run() {
   // in our env before the first WebView spawns its WebKitWebProcess, which inherits it.
   #[cfg(target_os = "linux")]
   std::env::set_var("JSC_useSharedArrayBuffer", "1");
-  // Resolved once here (persisted port reused when free, else a fresh free pick), then
-  // reused for the localhost server, the window URL, and the runtime capability so all
-  // three always agree. A STABLE port keeps the origin stable across launches, which is
-  // what preserves origin-scoped localStorage/IndexedDB (prefs, Python env, auth). 0
-  // when unused (tauri:// / dev).
-  let localhost_port = if use_localhost { resolve_localhost_port() } else { 0 };
 
   let mut builder = tauri::Builder::default();
 
   // Windows & Linux deliver `sleap://` deep links and file opens by launching a
   // second process with the URL/path in argv. Forward them to the running
   // instance via single-instance so an existing session handles routing cleanly.
+  // Keep it the FIRST plugin: the second process exits in its setup, before any
+  // other plugin starts and before `build_then` touches anything shared.
   #[cfg(any(target_os = "windows", target_os = "linux"))]
   {
     use tauri::{Emitter, Manager};
@@ -1160,7 +1173,6 @@ pub fn run() {
   builder = builder
     .manage(InitialFile(Mutex::new(file_arg)))
     .manage(InitialUrl(Mutex::new(url_arg)))
-    .manage(fs_grants::TrustedProjects::default())
     .manage(sleap_share::SleapShareUploads::default())
     .manage(RunningProcess(Mutex::new(None)))
     .manage(ZmqRelay(Mutex::new(None)))
@@ -1168,7 +1180,6 @@ pub fn run() {
     .manage(OverlayServe(Mutex::new(Vec::new())))
     .manage(WriteHandle(Mutex::new(None)))
     .manage(WindowFiles(Mutex::new(HashMap::new())))
-    .manage(connect_identity::ConnectIdentity::default())
     .manage(iroh_client::IrohClients::default())
     .manage(iroh_client::IrohPairInvites::default())
     .manage(managed_worker::ManagedWorker::default())
@@ -1273,21 +1284,6 @@ pub fn run() {
     // `plugin:sleap|read_range` / `plugin:sleap|file_size` (see nativeRange.ts).
     .plugin(sleap_plugin());
 
-  // Register the localhost HTTP server only when we actually serve over it
-  // (bundled build + flag on). Inject COOP/COEP on every response — the plugin does
-  // NOT set them itself, and without them the http origin wouldn't be isolated either.
-  if use_localhost {
-    builder = builder.plugin(
-      tauri_plugin_localhost::Builder::new(localhost_port)
-        .host("localhost")
-        .on_request(|_req, resp| {
-          resp.add_header("Cross-Origin-Opener-Policy", "same-origin");
-          resp.add_header("Cross-Origin-Embedder-Policy", "require-corp");
-        })
-        .build(),
-    );
-  }
-
   let builder = builder.setup(move |app| {
     use tauri::Manager; // for add_capability (dynamic-acl)
     // Keep the WebView out of the sensitive ~/.sleap folders wherever
@@ -1365,6 +1361,7 @@ pub fn run() {
     // build-time (local) capabilities don't apply — grant the same permission set to
     // the auto-picked origin at runtime (replaces the old static localhost.json, which
     // could only pin a fixed port). Must be added before the window's webview loads.
+    let localhost_port = app.state::<LocalhostPort>().0;
     if use_localhost {
       app.add_capability(localhost_capability(localhost_port))?;
     }
@@ -1390,7 +1387,18 @@ pub fn run() {
     if let Some(script) = preferences_file::restore_init_script() {
       main_window = main_window.initialization_script(&script);
     }
-    main_window.build()?;
+    let main_window = main_window.build()?;
+
+    if let Some(text) = &app.state::<StartupNotice>().0 {
+      use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+      app
+        .dialog()
+        .message(text)
+        .title("SLEAP settings folder")
+        .kind(MessageDialogKind::Warning)
+        .parent(&main_window)
+        .show(|_| {});
+    }
 
     Ok(())
   });
@@ -1406,9 +1414,40 @@ pub fn run() {
   #[cfg(debug_assertions)]
   let builder = builder.plugin(tauri_plugin_pilot::init());
 
-  let app = builder
-    .build(tauri::generate_context!())
-    .expect("error while building tauri application");
+  let app = build_then(builder, tauri::generate_context!(), |app| {
+    use tauri::Manager;
+    // Import the old ~/.sleap-app into ~/.sleap/app (once) before anything below
+    // reads the app's folder (the connect key, the preferences backup, trusted
+    // projects, the AI-app bridge). See sleap_home.rs.
+    app.manage(StartupNotice(sleap_home::migrate_at_startup()));
+    // These two find the app's folder when they're made.
+    app.manage(fs_grants::TrustedProjects::default());
+    app.manage(connect_identity::ConnectIdentity::default());
+
+    // Resolved once here (persisted port reused when free, else a fresh free pick), then
+    // reused for the localhost server, the window URL, and the runtime capability so all
+    // three always agree. A STABLE port keeps the origin stable across launches, which is
+    // what preserves origin-scoped localStorage/IndexedDB (prefs, Python env, auth). 0
+    // when unused (tauri:// / dev).
+    let localhost_port = if use_localhost { resolve_localhost_port() } else { 0 };
+    app.manage(LocalhostPort(localhost_port));
+    // Register the localhost HTTP server only when we actually serve over it
+    // (bundled build + flag on). Inject COOP/COEP on every response — the plugin does
+    // NOT set them itself, and without them the http origin wouldn't be isolated either.
+    if use_localhost {
+      app.handle().plugin(
+        tauri_plugin_localhost::Builder::new(localhost_port)
+          .host("localhost")
+          .on_request(|_req, resp| {
+            resp.add_header("Cross-Origin-Opener-Policy", "same-origin");
+            resp.add_header("Cross-Origin-Embedder-Policy", "require-corp");
+          })
+          .build(),
+      )?;
+    }
+    Ok(())
+  })
+  .expect("error while building tauri application");
 
   app.run(|app_handle, event| {
     // Tear down ManagedWorker + all sidecars (OverlayServe, ZmqRelay, ProgressRelay,
@@ -1484,6 +1523,56 @@ mod tests {
             .iter()
             .map(|(l, p)| (l.to_string(), p.map(|s| s.to_string())))
             .collect()
+    }
+
+    /// A second launch leaves while plugins are set up (the single-instance
+    /// plugin exits the process; here, the plugin fails). It must not have
+    /// touched the settings folder or the saved port by then.
+    #[test]
+    fn shared_state_is_untouched_until_every_plugin_is_set_up() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tauri::Manager;
+        let start = |second_launch: bool| {
+            let prepared = AtomicBool::new(false);
+            let plugin = tauri::plugin::Builder::<tauri::test::MockRuntime>::new("first")
+                .setup(move |app, _| {
+                    // Not there yet: `prepare` comes after the plugins.
+                    assert!(app.try_state::<LocalhostPort>().is_none());
+                    if second_launch { Err("handed off".into()) } else { Ok(()) }
+                })
+                .build();
+            let app = build_then(
+                tauri::test::mock_builder().plugin(plugin),
+                tauri::test::mock_context(tauri::test::noop_assets()),
+                |app| {
+                    prepared.store(true, Ordering::SeqCst);
+                    app.manage(LocalhostPort(1430));
+                    Ok(())
+                },
+            );
+            assert_eq!(app.is_ok(), !second_launch);
+            if let Ok(app) = app {
+                assert_eq!(app.state::<LocalhostPort>().0, 1430);
+            }
+            prepared.load(Ordering::SeqCst)
+        };
+        assert!(start(false));
+        assert!(!start(true));
+    }
+
+    /// `run` must do both shared steps in `build_then`'s `prepare`, nowhere else,
+    /// and register the single-instance plugin first.
+    #[test]
+    fn run_changes_shared_state_only_after_the_single_instance_check() {
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
+        let run = &src[src.find("\npub fn run() {").unwrap()..src.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        let prepare = run.find("build_then(").expect("run uses build_then");
+        for step in ["sleap_home::migrate_at_startup()", "resolve_localhost_port()"] {
+            assert_eq!(run.matches(step).count(), 1, "{step}");
+            assert!(run.find(step).unwrap() > prepare, "{step} must run inside build_then");
+        }
+        let first_plugin = run.find(".plugin(").unwrap();
+        assert!(run[first_plugin..].starts_with(".plugin(tauri_plugin_single_instance::init("));
     }
 
     #[test]
@@ -1588,7 +1677,9 @@ mod tests {
         // A non-existent path can't be canonicalized, so the logical-normalize
         // fallback collapses `..` (and keeps it absolute).
         let k = canonical_key("/tmp/sub/../does-not-exist-xyz.slp");
-        assert_eq!(k, "/tmp/does-not-exist-xyz.slp");
+        // (On Windows "/tmp" is on the current drive: C:	mp...)
+        let drive = if cfg!(windows) { &k[..2] } else { "" };
+        assert_eq!(PathBuf::from(&k), PathBuf::from(format!("{drive}/tmp/does-not-exist-xyz.slp")));
     }
 
     #[test]
