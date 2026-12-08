@@ -144,6 +144,11 @@ describe("managedWorkerStore pure helpers", () => {
     expect(validateClientSharedFolder("/Users/alice/", home)).toMatch(/home folder/i);
     expect(validateClientSharedFolder("/Users/alice/.ssh", home)).toMatch(/sensitive/i);
     expect(validateClientSharedFolder("/Users/alice/.sleap-connect", home)).toMatch(/sensitive/i);
+    expect(validateClientSharedFolder("/Users/alice/.sleap/connect", home)).toMatch(/sensitive/i);
+    expect(validateClientSharedFolder("/Users/alice/.sleap/app/bin", home)).toMatch(/sensitive/i);
+    expect(validateClientSharedFolder("C:\\Users\\alice\\.sleap\\app", "C:\\Users\\alice")).toMatch(/sensitive/i);
+    // The model cache in ~/.sleap isn't secret.
+    expect(validateClientSharedFolder("/Users/alice/.sleap/models", home)).toBeNull();
     expect(validateClientSharedFolder("/Users/alice/.config/gcloud/sub", home)).toMatch(/sensitive/i);
     expect(validateClientSharedFolder("   ", home)).toMatch(/empty/i);
 

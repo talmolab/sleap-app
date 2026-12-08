@@ -3,14 +3,20 @@
 //! AI apps (Claude Desktop, Cursor, VS Code, Codex, Claude Code, …) start this
 //! as a local command and talk MCP over stdin/stdout, one JSON-RPC message per
 //! line. For each message the helper reads SLEAP's port and this launch's
-//! token from `~/.sleap-app/` (written by mcp_bridge.rs while "Allow AI apps to
+//! token from `~/.sleap/app/` (written by mcp_bridge.rs while "Allow AI apps to
 //! control SLEAP" is on) and POSTs it to the loopback endpoint. So no token is
 //! ever written into an AI app's config, and a SLEAP restart (new token) is
 //! picked up on the next message.
 //!
+//! While SLEAP is closed, any program on this computer can listen on its port.
+//! So on every connection the helper first makes the other end prove it knows
+//! the token, without sending it: the helper sends a random nonce and expects
+//! back an HMAC of it keyed with the token ([`server_proof`]). Only then do
+//! the token and the message go out, on that same connection.
+//!
 //! It is the SLEAP app binary itself, run as `sleap-app --mcp-stdio` (or under
 //! the name `sleap-mcp`): see `is_shim_invocation`. `install_launcher` puts a
-//! stable `~/.sleap-app/bin/sleap-mcp` next to the user's other files so AI
+//! stable `~/.sleap/app/bin/sleap-mcp` next to the user's other files so AI
 //! app configs survive app updates, moves and AppImage remounts.
 //!
 //! When SLEAP is closed or the switch is off, the helper still answers
@@ -21,12 +27,15 @@
 use std::io::{BufRead, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use ring::hmac;
 use serde_json::{json, Value};
 
 /// What every tool call says while SLEAP can't be reached.
-pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Environment panel ▸ AI apps), then try again.";
+pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Preferences ▸ Privacy & integrations), then try again.";
+/// What every tool call says when something on SLEAP's port answers but isn't the SLEAP this helper expects.
+pub const MISMATCH_MESSAGE: &str = "A different version of SLEAP, or another program, is answering where SLEAP should be, so nothing was sent to it. Ask the user to quit every open SLEAP, open SLEAP again, and turn \"Allow AI apps to control SLEAP\" off and on (Preferences ▸ Privacy & integrations), then try again.";
 /// The flag that runs the app binary as the helper.
 pub const SHIM_FLAG: &str = "--mcp-stdio";
 /// The helper's name (the stable launcher, and the binary name that selects shim mode).
@@ -36,6 +45,14 @@ const FALLBACK_PROTOCOL: &str = "2025-06-18";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// A little over the bridge's 60 s, so the bridge's own timeout message wins.
 const READ_TIMEOUT: Duration = Duration::from_secs(75);
+/// Where the endpoint proves it is SLEAP (GET, with a [`NONCE_HEADER`]).
+pub const PROOF_PATH: &str = "/mcp/proof";
+/// The helper's random challenge: 64 hex digits.
+pub const NONCE_HEADER: &str = "Sleap-Mcp-Nonce";
+/// How long the other end has to prove it's SLEAP (it doesn't ask the window).
+const PROOF_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most bytes read before the other end has proved it's SLEAP.
+const MAX_PROOF_REPLY: usize = 4096;
 
 /// True when this process should run as the helper instead of the app:
 /// `--mcp-stdio` as the first argument, or the binary is named `sleap-mcp`.
@@ -58,6 +75,27 @@ pub struct HttpReply {
     pub body: String,
 }
 
+/// Why a message didn't reach SLEAP.
+#[derive(Debug, PartialEq)]
+pub enum PostError {
+    /// Nothing (usable) answers.
+    Unreachable(String),
+    /// Something answers, but couldn't prove it is the SLEAP that wrote the token file.
+    NotSleap,
+}
+
+impl From<String> for PostError {
+    fn from(e: String) -> Self {
+        Self::Unreachable(e)
+    }
+}
+
+impl From<&str> for PostError {
+    fn from(e: &str) -> Self {
+        Self::Unreachable(e.into())
+    }
+}
+
 /// Where SLEAP is, as its files say right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Endpoint {
@@ -74,10 +112,91 @@ pub fn read_endpoint(dir: &Path) -> Option<Endpoint> {
     Some(Endpoint { port, auth })
 }
 
-/// POST one JSON-RPC message to `127.0.0.1:port/mcp`. Err = SLEAP not reachable.
-pub fn post(ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, String> {
+/// 32 random bytes as hex.
+pub fn random_hex() -> Result<String, String> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf).map_err(|e| e.to_string())?;
+    Ok(hex(&buf))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.is_ascii() || s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
+/// Whether `s` is a nonce the helper could have sent.
+pub fn is_nonce(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// What is signed. The port is in it so that a program on another port can't
+/// pass SLEAP's answer on as its own.
+fn proof_message(port: u16, nonce: &str) -> String {
+    format!("sleap-mcp server proof v1\n{port}\n{nonce}")
+}
+
+/// SLEAP's answer to a helper's nonce: proof that it holds this launch's token.
+pub fn server_proof(token: &str, port: u16, nonce: &str) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
+    hex(hmac::sign(&key, proof_message(port, nonce).as_bytes()).as_ref())
+}
+
+fn proof_ok(token: &str, port: u16, nonce: &str, proof: &str) -> bool {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
+    unhex(proof).is_some_and(|p| hmac::verify(&key, proof_message(port, nonce).as_bytes(), &p).is_ok())
+}
+
+/// Make the program at the other end of `s` prove it is the SLEAP that wrote
+/// the token file. Sends nothing secret. An older SLEAP, which has no
+/// [`PROOF_PATH`], is refused like any other program.
+fn require_sleap(s: &mut TcpStream, ep: &Endpoint) -> Result<(), PostError> {
+    let token = ep.auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty()).ok_or("No token")?;
+    let nonce = random_hex()?;
+    let req = format!("GET {PROOF_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{NONCE_HEADER}: {nonce}\r\n\r\n", ep.port);
+    s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + PROOF_TIMEOUT;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 1024];
+    let reply = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || raw.len() > MAX_PROOF_REPLY {
+            return Err("no proof".into());
+        }
+        s.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        match s.read(&mut buf) {
+            Ok(0) => return Err("no proof".into()),
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) => return Err(e.to_string().into()),
+        }
+        if let Ok(r) = parse_http(&raw) {
+            break r;
+        }
+    };
+    let proof = serde_json::from_str::<Value>(&reply.body).ok();
+    let proof = proof.as_ref().and_then(|v| v.get("proof")).and_then(Value::as_str).unwrap_or("");
+    if reply.status == 200 && proof_ok(token, ep.port, &nonce, proof) {
+        Ok(())
+    } else {
+        Err(PostError::NotSleap)
+    }
+}
+
+/// POST one JSON-RPC message to `127.0.0.1:port/mcp`, once the program there
+/// has proved it is SLEAP.
+pub fn post(ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, PostError> {
     let addr = SocketAddr::from(([127, 0, 0, 1], ep.port));
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+    require_sleap(&mut s, ep).map_err(|e| {
+        // AI apps keep the helper's stderr in their logs.
+        eprintln!("sleap-mcp: the program on port {} didn't prove it is SLEAP ({e:?}); sent it nothing.", ep.port);
+        e
+    })?;
     s.set_read_timeout(Some(READ_TIMEOUT)).ok();
     let session = session.map(|v| format!("Mcp-Session-Id: {v}\r\n")).unwrap_or_default();
     let req = format!(
@@ -89,7 +208,7 @@ pub fn post(ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpRepl
     s.write_all(req.as_bytes()).and_then(|_| s.write_all(body.as_bytes())).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
     s.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-    parse_http(&raw)
+    Ok(parse_http(&raw)?)
 }
 
 /// Parse a whole HTTP/1.1 response (Content-Length, chunked, or to-EOF body).
@@ -143,7 +262,7 @@ pub fn parse_http(raw: &[u8]) -> Result<HttpReply, String> {
 /// Transport seam (tests swap in a fake SLEAP).
 pub trait Link {
     fn endpoint(&self) -> Option<Endpoint>;
-    fn post(&self, ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, String>;
+    fn post(&self, ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, PostError>;
     /// The cached server description (mcp-tools.json), if SLEAP ever wrote one.
     fn cache(&self) -> Option<Value>;
 }
@@ -157,7 +276,7 @@ impl Link for FileLink {
     fn endpoint(&self) -> Option<Endpoint> {
         read_endpoint(&self.dir)
     }
-    fn post(&self, ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, String> {
+    fn post(&self, ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, PostError> {
         post(ep, session, body)
     }
     fn cache(&self) -> Option<Value> {
@@ -197,8 +316,8 @@ fn fallback_tools() -> Value {
 enum Outcome {
     /// SLEAP answered (body may be empty: a notification).
     Answered(HttpReply),
-    /// SLEAP can't be reached (closed, switch off, stale token, window closed).
-    Offline,
+    /// SLEAP can't be reached (closed, switch off, stale token, window closed, not SLEAP): what to tell the AI app.
+    Offline(&'static str),
     /// SLEAP is there but failed this request (timeout, …): pass the message on.
     Failed(String),
 }
@@ -208,12 +327,13 @@ impl<L: Link> Shim<L> {
         Self { link, init_params: None, session: None }
     }
 
-    fn classify(reply: Result<HttpReply, String>) -> Outcome {
+    fn classify(reply: Result<HttpReply, PostError>) -> Outcome {
         match reply {
-            Err(_) => Outcome::Offline,
+            Err(PostError::NotSleap) => Outcome::Offline(MISMATCH_MESSAGE),
+            Err(PostError::Unreachable(_)) => Outcome::Offline(CLOSED_MESSAGE),
             Ok(r) if matches!(r.status, 200 | 202 | 404) => Outcome::Answered(r),
             // 401: the token file is from another launch; 503: the window closed or the switch went off.
-            Ok(r) if matches!(r.status, 401 | 403 | 503) => Outcome::Offline,
+            Ok(r) if matches!(r.status, 401 | 403 | 503) => Outcome::Offline(CLOSED_MESSAGE),
             Ok(r) => {
                 let msg = serde_json::from_str::<Value>(&r.body)
                     .ok()
@@ -244,7 +364,7 @@ impl<L: Link> Shim<L> {
                 self.session = Some((s.clone(), ep.auth.clone()));
                 Ok(s)
             }
-            Outcome::Answered(_) => Err(Outcome::Offline),
+            Outcome::Answered(_) => Err(Outcome::Offline(CLOSED_MESSAGE)),
             other => Err(other),
         }
     }
@@ -253,7 +373,7 @@ impl<L: Link> Shim<L> {
     /// SLEAP no longer knows our session.
     fn forward(&mut self, body: &str) -> Outcome {
         for _ in 0..2 {
-            let Some(ep) = self.link.endpoint() else { return Outcome::Offline };
+            let Some(ep) = self.link.endpoint() else { return Outcome::Offline(CLOSED_MESSAGE) };
             let session = match self.ensure_session(&ep) {
                 Ok(s) => s,
                 Err(o) => return o,
@@ -265,11 +385,11 @@ impl<L: Link> Shim<L> {
                 other => return other,
             }
         }
-        Outcome::Offline
+        Outcome::Offline(CLOSED_MESSAGE)
     }
 
-    /// The answer to `initialize` when SLEAP is closed: what the cache says.
-    fn offline_initialize(&self, id: &Value, params: &Value) -> Value {
+    /// The answer to `initialize` when SLEAP can't be reached (`why`): what the cache says.
+    fn offline_initialize(&self, id: &Value, params: &Value, why: &str) -> Value {
         let cache = self.link.cache();
         let protocol = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(FALLBACK_PROTOCOL);
         let server_info = cache
@@ -284,15 +404,15 @@ impl<L: Link> Shim<L> {
             .as_ref()
             .and_then(|c| c.get("instructions").and_then(Value::as_str).map(str::to_string))
             .unwrap_or_default();
-        let instructions = format!("{instructions}\n\nRight now SLEAP can't be reached: {CLOSED_MESSAGE}").trim().to_string();
+        let instructions = format!("{instructions}\n\nRight now SLEAP can't be reached: {why}").trim().to_string();
         rpc_result(
             id,
             json!({ "protocolVersion": protocol, "capabilities": capabilities, "serverInfo": server_info, "instructions": instructions }),
         )
     }
 
-    /// The answer to a request while SLEAP is closed.
-    fn offline_answer(&self, id: &Value, method: &str) -> Value {
+    /// The answer to a request while SLEAP can't be reached (`why`).
+    fn offline_answer(&self, id: &Value, method: &str, why: &str) -> Value {
         let cache = self.link.cache();
         match method {
             "ping" => rpc_result(id, json!({})),
@@ -306,8 +426,8 @@ impl<L: Link> Shim<L> {
             }
             "resources/list" => rpc_result(id, json!({ "resources": [] })),
             "resources/templates/list" => rpc_result(id, json!({ "resourceTemplates": [] })),
-            "tools/call" => rpc_result(id, json!({ "content": [{ "type": "text", "text": CLOSED_MESSAGE }], "isError": true })),
-            _ => rpc_error(id, -32000, CLOSED_MESSAGE),
+            "tools/call" => rpc_result(id, json!({ "content": [{ "type": "text", "text": why }], "isError": true })),
+            _ => rpc_error(id, -32000, why),
         }
     }
 
@@ -338,23 +458,26 @@ impl<L: Link> Shim<L> {
             let params = msg.get("params").cloned().unwrap_or_else(|| json!({}));
             self.init_params = Some(params.clone());
             self.session = None;
+            let mut why = CLOSED_MESSAGE;
             if let Some(ep) = self.link.endpoint() {
-                if let Outcome::Answered(r) = Self::classify(self.link.post(&ep, None, line)) {
-                    if r.status == 200 && !r.body.is_empty() {
+                match Self::classify(self.link.post(&ep, None, line)) {
+                    Outcome::Answered(r) if r.status == 200 && !r.body.is_empty() => {
                         if let Some(s) = r.session {
                             self.session = Some((s, ep.auth.clone()));
                         }
                         return Some(r.body);
                     }
+                    Outcome::Offline(message) => why = message,
+                    _ => {}
                 }
             }
-            return Some(self.offline_initialize(&id, &params).to_string());
+            return Some(self.offline_initialize(&id, &params, why).to_string());
         }
 
         match self.forward(line) {
             Outcome::Answered(r) if !r.body.is_empty() => Some(r.body),
             Outcome::Answered(_) => Some(rpc_error(&id, -32603, "SLEAP sent no answer").to_string()),
-            Outcome::Offline => Some(self.offline_answer(&id, &method).to_string()),
+            Outcome::Offline(why) => Some(self.offline_answer(&id, &method, why).to_string()),
             Outcome::Failed(msg) if method == "tools/call" => Some(
                 rpc_result(&id, json!({ "content": [{ "type": "text", "text": msg }], "isError": true })).to_string(),
             ),
@@ -363,9 +486,11 @@ impl<L: Link> Shim<L> {
     }
 }
 
-/// `~/.sleap-app`, where SLEAP writes the port, token and tool cache.
+/// `~/.sleap/app` (see `sleap_home.rs`), where SLEAP writes the port, token and
+/// tool cache. The helper doesn't import an old `~/.sleap-app` itself (the app
+/// does, at launch); until then this resolves to the old folder.
 pub fn sleap_dir() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".sleap-app"))
+    crate::sleap_home::app_dir()
 }
 
 /// Run as the helper: stdin → SLEAP → stdout until stdin closes.
@@ -389,9 +514,12 @@ pub fn run_stdio() {
     }
 }
 
-// ---- the stable launcher at ~/.sleap-app/bin/sleap-mcp ----
+// ---- the stable launcher at ~/.sleap/app/bin/sleap-mcp ----
 
-/// The path AI app configs use. Never changes between launches or versions.
+/// The path AI app configs use. Never changes between launches or versions,
+/// except once: it moved from `~/.sleap-app/bin` with the shared `~/.sleap`
+/// layout, and `~/.sleap-app` is left as a link to `~/.sleap/app` so configs
+/// written before keep working (see `sleap_home.rs`).
 pub fn launcher_path(dir: &Path) -> PathBuf {
     let name = if cfg!(windows) { format!("{SHIM_NAME}.exe") } else { SHIM_NAME.to_string() };
     dir.join("bin").join(name)
@@ -541,6 +669,70 @@ mod tests {
         assert!(parse_http(b"garbage").is_err());
     }
 
+    /// A program squatting on SLEAP's port: answers everything with `reply`, and
+    /// returns all it was sent.
+    fn squatter(reply: impl Fn(u16, &str) -> String + Send + 'static) -> (u16, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            let (mut got, mut buf) = (String::new(), [0u8; 4096]);
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                got.push_str(&text);
+                let body = reply(port, &text);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+            got
+        });
+        (port, h)
+    }
+
+    fn sent_nonce(req: &str) -> String {
+        req.lines().find_map(|l| l.strip_prefix(&format!("{NONCE_HEADER}: "))).unwrap_or("").trim().to_string()
+    }
+
+    // Why: with SLEAP closed any local program can take its port. It must get neither the token nor the AI app's
+    // message, and its answer must never reach the AI app.
+    #[test]
+    fn sends_nothing_to_a_program_that_isnt_sleap() {
+        type Answer = fn(u16, &str) -> String;
+        let answers: [Answer; 4] = [
+            // A plausible MCP answer, no proof at all.
+            |_, _| r#"{"jsonrpc":"2.0","id":2,"result":{}}"#.into(),
+            // A proof made with the wrong token.
+            |port, req| json!({ "proof": server_proof("guess", port, &sent_nonce(req)) }).to_string(),
+            // A real proof for another port (passed on from SLEAP), or for another nonce (replayed).
+            |port, req| json!({ "proof": server_proof("s3cret-token", port ^ 1, &sent_nonce(req)) }).to_string(),
+            |port, _| json!({ "proof": server_proof("s3cret-token", port, &"a".repeat(64)) }).to_string(),
+        ];
+        for answer in answers {
+            let (port, h) = squatter(answer);
+            let ep = Endpoint { port, auth: "Bearer s3cret-token".into() };
+            assert_eq!(post(&ep, Some("sess"), r#"{"private":"message"}"#).unwrap_err(), PostError::NotSleap);
+            let got = h.join().unwrap();
+            assert!(!got.contains("s3cret-token") && !got.contains("private") && !got.contains("sess"), "{got}");
+        }
+    }
+
+    // Why: the proof is what stands between the token and a squatter, so it must need the exact token, port and nonce.
+    #[test]
+    fn a_proof_only_fits_its_token_port_and_nonce() {
+        let (n, other) = ("a".repeat(64), "b".repeat(64));
+        let p = server_proof("t", 5, &n);
+        assert!(proof_ok("t", 5, &n, &p));
+        assert!(!proof_ok("u", 5, &n, &p) && !proof_ok("t", 6, &n, &p) && !proof_ok("t", 5, &other, &p));
+        for bad in ["", "zz", "abc", "é", &p[..62]] {
+            assert!(!proof_ok("t", 5, &n, bad));
+        }
+        assert!(is_nonce(&random_hex().unwrap()));
+        assert!(!is_nonce("") && !is_nonce(&"g".repeat(64)) && !is_nonce(&"a".repeat(63)));
+    }
+
     // Why: the launcher must run this binary in shim mode, even from a path with spaces/quotes.
     #[test]
     fn launcher_script_quotes_the_program() {
@@ -587,6 +779,8 @@ mod tests {
     /// A fake SLEAP: `up` decides whether it answers; records what it got.
     struct Fake {
         up: RefCell<bool>,
+        /// Something else (or another version) answers on SLEAP's port.
+        not_sleap: bool,
         auth: RefCell<String>,
         /// Sessions SLEAP knows.
         sessions: RefCell<Vec<String>>,
@@ -598,6 +792,7 @@ mod tests {
         fn new(up: bool) -> Self {
             Self {
                 up: RefCell::new(up),
+                not_sleap: false,
                 auth: RefCell::new("Bearer t1".into()),
                 sessions: RefCell::default(),
                 made: RefCell::new(0),
@@ -610,7 +805,10 @@ mod tests {
         fn endpoint(&self) -> Option<Endpoint> {
             Some(Endpoint { port: 1, auth: self.auth.borrow().clone() })
         }
-        fn post(&self, ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, String> {
+        fn post(&self, ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, PostError> {
+            if self.not_sleap {
+                return Err(PostError::NotSleap);
+            }
             if !*self.up.borrow() {
                 return Err("refused".into());
             }
@@ -685,10 +883,43 @@ mod tests {
         let r = parse(shim.handle_line(CALL));
         assert_eq!(r["result"]["isError"], true);
         assert_eq!(r["result"]["content"][0]["text"], CLOSED_MESSAGE);
+        assert!(CLOSED_MESSAGE.contains("Preferences ▸ Privacy & integrations"), "where the switch is");
         let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#));
         assert!(r["result"].is_object());
         let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"x"}}"#));
         assert_eq!(r["error"]["message"], CLOSED_MESSAGE);
+    }
+
+    // Why: "SLEAP isn't open" is wrong, and no help, when an older SLEAP (or another program) is answering.
+    #[test]
+    fn says_when_what_answers_isnt_the_expected_sleap() {
+        let mut fake = Fake::new(true);
+        fake.not_sleap = true;
+        let mut shim = Shim::new(&fake);
+        let r = parse(shim.handle_line(INIT));
+        let instructions = r["result"]["instructions"].as_str().unwrap();
+        assert!(instructions.contains(MISMATCH_MESSAGE) && !instructions.contains(CLOSED_MESSAGE));
+        let r = parse(shim.handle_line(CALL));
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["content"][0]["text"], MISMATCH_MESSAGE);
+        let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#));
+        assert_eq!(r["result"]["tools"][0]["name"], "get_session", "still lists tools");
+    }
+
+    // Why: an older SLEAP has no proof to give (404); refuse it, and tell it from nothing answering at all.
+    #[test]
+    fn tells_an_older_sleap_from_a_closed_one() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            let _ = s.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}");
+        });
+        let ep = Endpoint { port, auth: "Bearer t".into() };
+        assert_eq!(post(&ep, None, "{}").unwrap_err(), PostError::NotSleap);
+        h.join().unwrap();
+        assert!(matches!(post(&ep, None, "{}").unwrap_err(), PostError::Unreachable(_)));
     }
 
     // Why: with no cache yet, the AI app still gets a tool that explains how to connect.

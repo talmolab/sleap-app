@@ -66,6 +66,10 @@ const { DISMISSED_FAILED_RUNS_KEY } = await import("@/components/connect/Sidebar
 const transfer = await import("@/lib/settings/transfer");
 const { useManagedWorkerStore } = await import("@/stores/managedWorkerStore");
 const { useEnvironmentStore } = await import("@/stores/environmentStore");
+const { useRemoteBrowserStore } = await import("@/stores/remoteBrowserStore");
+const { useSkeletonInferenceSettingsStore, SKELETON_INFERENCE_SETTINGS_STORAGE_KEY: SKELETONS } = await import(
+  "@/stores/inferenceStore"
+);
 
 const SUMMARY: Format3Summary = {
   formatId: 3,
@@ -123,6 +127,11 @@ describe("legacy-codec video prompt", () => {
     expect(useTranscodePromptStore.getState().pending).toBeNull();
     useAppStore.setState({ legacyVideoConvert: "never" });
     expect(await useTranscodePromptStore.getState().confirm("/v/c.avi", "c.avi", "wmv3")).toBe(false);
+    // Not converting leaves a video that won't play: it says why, and where to change that.
+    expect(toastFn.mock.calls).toHaveLength(1);
+    expect(String(toastFn.mock.calls[0][0])).toMatch(/c\.avi wasn't converted.*Preferences ▸ Files & export/);
+    (toastFn.mock.calls[0][1] as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(usePreferencesStore.getState().focusId).toBe("files.legacyVideoConvert"));
   });
 
   it("answering without the box ticked remembers nothing", async () => {
@@ -141,7 +150,7 @@ describe("SLP 3.0 open prompt", () => {
     act(() => {
       void askFormat3Access(SUMMARY, "x.slp", "open").then((a) => (access = a));
     });
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Always do this" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Always open View only" }));
     fireEvent.click(screen.getByRole("button", { name: "View only" }));
     await waitFor(() => expect(access).toBe("view"));
     expect(useAppStore.getState().slpFormat3OpenAs).toBe("view");
@@ -150,9 +159,62 @@ describe("SLP 3.0 open prompt", () => {
 
   it("opens with the remembered answer without asking, and says so", async () => {
     useAppStore.setState({ slpFormat3OpenAs: "keep" });
-    expect(await askFormat3Access(SUMMARY, "x.slp", "open")).toBe("keep");
+    expect(await askFormat3Access({ ...SUMMARY, unreadTables: [] }, "x.slp", "open")).toBe("keep");
     expect(useSlpFormatStore.getState().prompt).toBeNull();
     expect(String(toastFn.mock.calls[0]?.[0])).toMatch(/for editing, your default/);
+    useAppStore.setState({ slpFormat3OpenAs: "view" });
+    expect(await askFormat3Access(SUMMARY, "x.slp", "open")).toBe("view");
+    expect(useSlpFormatStore.getState().prompt).toBeNull();
+  });
+
+  // Saving such a file drops its unread tables: each file must be asked about.
+  it("a remembered Edit still asks for a file with unread tables, naming what would be dropped", async () => {
+    useAppStore.setState({ slpFormat3OpenAs: "keep" });
+    render(<SlpFormatDialog />);
+    let access: unknown;
+    act(() => {
+      void askFormat3Access({ ...SUMMARY, unreadTables: ["events", "event_types"] }, "x.slp", "open").then(
+        (a) => (access = a),
+      );
+    });
+    const drops = await screen.findByTestId("slp-format-drops");
+    expect(drops.textContent).toContain("events, event_types");
+    expect(access).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Edit (drop unread tables)" }));
+    await waitFor(() => expect(access).toBe("keep"));
+  });
+
+  // E.g. a summary from a mismatched sleap-io.js: not knowing isn't the same as nothing to lose.
+  it("treats a summary without a usable list of unread tables as losing data", async () => {
+    for (const unreadTables of [undefined, null, "events", [1]]) {
+      const summary = { ...SUMMARY, unreadTables } as unknown as Format3Summary;
+      useAppStore.setState({ slpFormat3OpenAs: "keep" });
+      render(<SlpFormatDialog />);
+      let access: unknown;
+      act(() => void askFormat3Access(summary, "x.slp", "open").then((a) => (access = a)));
+      expect((await screen.findByTestId("slp-format-drops")).textContent).toContain("couldn't tell which");
+      expect(access).toBeUndefined();
+      // Only View only can be remembered.
+      fireEvent.click(screen.getByRole("checkbox", { name: "Always open View only" }));
+      const edit = screen.getByRole("button", { name: "Edit (drop unread tables)" }) as HTMLButtonElement;
+      expect(edit.disabled).toBe(true);
+      useAppStore.setState({ slpFormat3OpenAs: "ask" });
+      await act(async () => useSlpFormatStore.getState().respond("keep", true));
+      expect(useAppStore.getState().slpFormat3OpenAs).toBe("ask");
+      cleanup();
+    }
+  });
+
+  it("Edit is never remembered from a file with unread tables", async () => {
+    render(<SlpFormatDialog />);
+    act(() => void askFormat3Access(SUMMARY, "x.slp", "open"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Always open View only" }));
+    const edit = screen.getByRole("button", { name: "Edit (drop unread tables)" });
+    expect((edit as HTMLButtonElement).disabled).toBe(true);
+    // Nor when something answers the prompt directly.
+    await act(async () => useSlpFormatStore.getState().respond("keep", true));
+    expect(useAppStore.getState().slpFormat3OpenAs).toBe("ask");
+    expect(savedDefaultToast()).toBeUndefined();
   });
 
   it("still asks before merging, whatever the open default", async () => {
@@ -201,7 +263,7 @@ describe("remembered answers in Preferences", () => {
     const st = usePreferencesStore.getState();
     for (const [id, value, shown] of [
       ["files.legacyVideoConvert", "always", "Always convert"],
-      ["files.slpFormat3OpenAs", "keep", "Editable"],
+      ["files.slpFormat3OpenAs", "keep", "Editable (asks if data would be lost)"],
       ["files.slpDropOnProject", "newWindow", "Open in a new window"],
     ] as const) {
       const def = getSetting(id)!;
@@ -363,11 +425,8 @@ describe("export and import preferences", () => {
       "sleap-app-preferences",
       "sleap-app-environment",
       "sleap-app-inference-skeleton-settings",
-      "sleap-managed-worker",
-      "sleap-ai-connector",
       "sleap-app-remote-browser",
     ]);
-    expect(Object.keys(file.stores["sleap-ai-connector"])).toEqual(["enabled"]);
 
     // Somewhere else: defaults.
     useAppStore.setState(useAppStore.getInitialState());
@@ -397,14 +456,14 @@ describe("export and import preferences", () => {
     expect(useAppStore.getState().shortcutOverrides).toEqual({});
   });
 
-  it("says what a change that widens access would allow, and skips values this build can't use", () => {
+  it("skips values this build can't use", () => {
     const file = transfer.buildPreferencesFile();
-    file.stores["sleap-managed-worker"].networkScope = "remote";
+    file.stores["sleap-app-preferences"].poseOpacity = 4000;
     file.stores["sleap-app-preferences"].exportPackageLevel = "everything";
     file.stores["sleap-app-preferences"].markerSize = "big";
     const plan = transfer.planImport(JSON.stringify(file));
     const text = transfer.describePlan(plan);
-    expect(text).toMatch(/Who can reach this computer: Any device you pair with/);
+    expect(text).toMatch(/Pose opacity: more than 100/i);
     expect(text).toMatch(/Not imported: .*Frames to include: not one of its choices/);
     expect(text).toMatch(/Marker size: not a value this setting takes/);
   });
@@ -418,6 +477,121 @@ describe("export and import preferences", () => {
     const same = JSON.stringify(transfer.buildPreferencesFile());
     expect(await transfer.importPreferences(async () => same)).toBe(false);
     expect(confirmMessages).toEqual([]);
+  });
+
+  it("imports settings kept as an object: checked, and merged into what's here", async () => {
+    const skeletons = useSkeletonInferenceSettingsStore;
+    const file = transfer.buildPreferencesFile();
+    const app = file.stores["sleap-app-preferences"];
+    app.inferenceSettings = { batchSize: 16, peakThreshold: "high", device: "cuda" };
+    app.trainingDefaults = { wandbProject: "poses", accelerator: "cuda", deviceIndices: [3] };
+    app.modelExportDefaults = { precision: "fp32", format: "bogus" };
+    app.qcDefaultSettings = { duplicateIou: 0.7, enabled: { gmm: false } };
+    file.stores[SKELETONS] = { bySkeleton: { "a|x,y": { peakThreshold: 0.6 }, "b|z": 5 } };
+    // What's here.
+    useAppStore.setState({
+      inferenceSettings: { device: "cpu", tracking: true },
+      trainingDefaults: { ...useAppStore.getInitialState().trainingDefaults, wandbEntity: "team", accelerator: "cpu" },
+      modelExportDefaults: { format: "onnx", precision: "fp16", afterTraining: "onnx" },
+    });
+    skeletons.setState({ bySkeleton: { "mine|n": { peakThreshold: 0.3 } } });
+
+    const plan = transfer.planImport(JSON.stringify(file));
+    const text = transfer.describePlan(plan);
+    expect(text).toMatch(/Also changed: inference settings, training defaults, model export defaults/);
+    for (const bad of ["peakThreshold", "format", "(b)"]) expect(plan.skipped.join(" ")).toContain(bad);
+    await transfer.applyImport(plan);
+
+    const s = useAppStore.getState();
+    // This computer's hardware choices and whatever the file leaves out stay.
+    expect(s.inferenceSettings).toEqual({ device: "cpu", tracking: true, batchSize: 16 });
+    expect(s.trainingDefaults).toMatchObject({ wandbEntity: "team", wandbProject: "poses", accelerator: "cpu", deviceIndices: null });
+    expect(s.modelExportDefaults).toEqual({ format: "onnx", precision: "fp32", afterTraining: "onnx" });
+    expect(s.qcDefaultSettings).toMatchObject({ duplicateIou: 0.7, gmmPercent: 5, enabled: { gmm: false, anomaly: true } });
+    const { bySkeleton } = skeletons.getState();
+    expect(Object.keys(bySkeleton).sort()).toEqual(["a|x,y", "mine|n"]);
+    expect(bySkeleton["a|x,y"].peakThreshold).toBe(0.6);
+    skeletons.setState({ bySkeleton: {} });
+  });
+
+  it("skips inference settings out of their field's range, and a __proto__ key", async () => {
+    const skeletons = useSkeletonInferenceSettingsStore;
+    skeletons.setState({ bySkeleton: { "a|x": { peakThreshold: 0.3, maxTracks: 4 } } });
+    const file = transfer.buildPreferencesFile();
+    file.stores["sleap-app-preferences"].inferenceSettings = { batchSize: -3, peakThreshold: 0.4, filterMethod: "magic" };
+    file.stores[SKELETONS] = {
+      bySkeleton: {
+        "a|x": { peakThreshold: 50, batchSize: -3, trackingWindowSize: 7 },
+        "b|y": { maxInstances: 1.5, trackerMethod: "psychic", robust: 0.5 },
+        PROTO: { peakThreshold: 0.9 },
+      },
+    };
+    const plan = transfer.planImport(JSON.stringify(file).replace('"PROTO"', '"__proto__"'));
+    for (const bad of ["batchSize", "filterMethod", "a: peakThreshold", "b: maxInstances", "b: trackerMethod"]) {
+      expect(plan.skipped.join(" ")).toContain(`(${bad})`);
+    }
+    await transfer.applyImport(plan);
+    expect(useAppStore.getState().inferenceSettings).toEqual({ peakThreshold: 0.4 });
+    const { bySkeleton } = skeletons.getState();
+    expect(Object.keys(bySkeleton)).toEqual(["a|x", "b|y"]);
+    expect(Object.getPrototypeOf(bySkeleton)).toBe(Object.prototype);
+    expect(bySkeleton["a|x"]).toMatchObject({ peakThreshold: 0.3, maxTracks: 4, trackingWindowSize: 7 });
+    expect("batchSize" in bySkeleton["a|x"]).toBe(false);
+    expect(bySkeleton["b|y"]).toMatchObject({ maxInstances: null, trackerMethod: "simple", robust: 0.5 });
+    skeletons.setState({ bySkeleton: {} });
+  });
+
+  it("accepts every inference setting at its default", () => {
+    useAppStore.setState({ inferenceSettings: { batchSize: 8 } });
+    const text = JSON.stringify(transfer.buildPreferencesFile());
+    useAppStore.setState({ inferenceSettings: { batchSize: 2 } });
+    expect(transfer.planImport(text).skipped).toEqual([]);
+  });
+
+  it("doesn't let a value of the wrong type replace an object", () => {
+    useAppStore.setState({ shortcutOverrides: { undo: ["F9"] } as never });
+    const file = transfer.buildPreferencesFile();
+    const app = file.stores["sleap-app-preferences"];
+    for (const field of ["inferenceSettings", "trainingDefaults", "modelExportDefaults", "qcDefaultSettings"]) {
+      app[field] = "text";
+    }
+    app.shortcutOverrides = { "not.an.action": ["F8"] };
+    file.stores["sleap-app-remote-browser"] = { view: "spiral", sort: { key: "toString", dir: "up" } };
+    const plan = transfer.planImport(JSON.stringify(file));
+    expect([...plan.registry, ...plan.other]).toEqual([]);
+    expect(plan.skipped).toHaveLength(7);
+  });
+
+  it("leaves what belongs to this computer out of the file, and out of an import", () => {
+    useAppStore.setState({
+      inferenceSettings: { device: "cuda", runtime: "tensorrt", batchSize: 8 },
+      trainingDefaults: {
+        ...useAppStore.getInitialState().trainingDefaults,
+        accelerator: "cuda",
+        deviceIndices: [2],
+        dataloaderWorkers: 7,
+        wandbEntity: "team",
+      },
+    });
+    useManagedWorkerStore.setState({ networkScope: "remote", sharedFolders: ["/data/shared"] });
+    useRemoteBrowserStore.setState({ favorites: { w1: ["/worker/folder"] }, size: { width: 900, height: 700 } });
+    const file = transfer.buildPreferencesFile();
+    const app = file.stores["sleap-app-preferences"];
+    expect(app.trainingDefaults).toEqual({ wandbEntity: "team", wandbProject: "" });
+    expect(app.inferenceSettings).toMatchObject({ batchSize: 8 });
+    const text = JSON.stringify(file);
+    for (const banned of ["\"device\"", "runtime", "tensorrt", "deviceIndices", "networkScope", "/data/shared", "/worker/folder", "favorites", "900"]) {
+      expect(text.includes(banned)).toBe(false);
+    }
+    // Exporting and importing on the same computer changes nothing.
+    const same = transfer.planImport(text);
+    expect([...same.registry, ...same.other, ...same.skipped]).toEqual([]);
+    // A file that has them anyway can't open this computer up.
+    file.stores["sleap-managed-worker"] = { networkScope: "lan" };
+    file.stores["sleap-ai-connector"] = { enabled: true };
+    const plan = transfer.planImport(JSON.stringify(file));
+    expect([...plan.registry, ...plan.other]).toEqual([]);
+    useRemoteBrowserStore.setState({ favorites: {}, size: null });
   });
 
   it("changes nothing when the import is cancelled", async () => {

@@ -1,4 +1,4 @@
-//! SLEAP Share desktop backend: credential persistence (`~/.sleap-app/sleap-share.json`,
+//! SLEAP Share desktop backend: credential persistence (`~/.sleap/app/sleap-share.json`,
 //! `0600` on Unix) and streaming presigned-PUT uploads to Cloudflare R2.
 //!
 //! WHY STREAM FROM RUST?
@@ -82,8 +82,8 @@ struct UploadProgressEvent {
 }
 
 fn credentials_path() -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    Ok(home.join(".sleap-app").join("sleap-share.json"))
+    let dir = crate::sleap_home::app_dir().ok_or("Could not determine home directory")?;
+    Ok(dir.join("sleap-share.json"))
 }
 
 fn load_credentials_from(path: &Path) -> Result<Option<String>, String> {
@@ -331,7 +331,11 @@ pub(crate) fn validate_upload_file_path_with_home(
         let canonical_home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
         if let Ok(rel) = canonical.strip_prefix(&canonical_home) {
             const BLOCKED_HOME_DIRS: &[&str] = &[
+                ".sleap/app",
+                ".sleap/connect",
                 ".sleap-app",
+                ".sleap-connect",
+                ".sleap-rtc",
                 ".ssh",
                 ".aws",
                 ".gnupg",

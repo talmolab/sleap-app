@@ -9,12 +9,14 @@ import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { useManagedWorkerStore, type ManagedWorkerScope } from "@/stores/managedWorkerStore";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { usePreferencesStore } from "@/stores/preferencesStore";
 import { LEVELS, enabledLevels, type Level } from "@/automation/levels";
 import { usageDataEnabled } from "@/lib/analytics/consent";
 import { isPythonVersionCompatible } from "@/lib/sleapNnVersion";
 import { DEVICE_NAME_MAX } from "@/lib/protocolV1/deviceName";
 import { openPreferencesDirectory } from "@/lib/menu/menuActions";
 import { appSetting, storeSetting } from "../adapters";
+import { PREFERENCES_FOLDER } from "../preferencesFile";
 import { confirmAndResetAll } from "../reset";
 import { exportPreferences, importPreferences } from "../transfer";
 import type { SettingDef } from "../types";
@@ -133,6 +135,21 @@ const NN_CHANNELS = [
   { value: "prerelease", label: "Pre-release" },
 ];
 
+/** What's known about the Python interpreters on this computer, when there's something to say. */
+function pythonNote(): string | null {
+  const { uv, interpreters, selectedPythonPath, pythonCheck, detectionStatus, detectionError } = useEnvironmentStore.getState();
+  if (detectionStatus === "idle") return null;
+  if (detectionStatus === "checking") return interpreters.length === 0 ? "Looking for Python…" : null;
+  if (detectionStatus === "error") return `Couldn't look for Python: ${detectionError ?? "unknown error"}`;
+  if (uv && !uv.available) return "uv isn't installed, so SLEAP can't look for Python. Install uv in the Environment panel.";
+  if (interpreters.length === 0) return "No Python found. Install one in the Environment panel.";
+  // A check of another path is left over from before the last change.
+  if (selectedPythonPath && pythonCheck?.path === selectedPythonPath && !pythonCheck.version) {
+    return "This Python didn't run. Choose another one.";
+  }
+  return null;
+}
+
 export const UPDATE_SETTINGS: SettingDef[] = [
   {
     id: "updates.appChannel",
@@ -145,6 +162,8 @@ export const UPDATE_SETTINGS: SettingDef[] = [
     platform: "desktop",
     apply: "nextUpdateCheck",
     resettable: false,
+    locked: () =>
+      usePreferencesStore.getState().appUpdateInstalling ? "SLEAP is installing an update. Wait for it to finish." : null,
     control: { kind: "select", options: APP_CHANNELS },
     format: (v) => APP_CHANNELS.find((c) => c.value === v)?.label ?? String(v),
     ...appSetting("updateChannel", { write: (v) => useAppStore.getState().setUpdateChannel(v) }),
@@ -159,6 +178,8 @@ export const UPDATE_SETTINGS: SettingDef[] = [
     aliases: ["environment panel"],
     platform: "desktop",
     apply: "nextUpdateCheck",
+    locked: () =>
+      useEnvironmentStore.getState().installStatus === "installing" ? "An install is running. Wait for it to finish." : null,
     control: { kind: "select", options: NN_CHANNELS },
     format: (v) => NN_CHANNELS.find((c) => c.value === v)?.label ?? String(v),
     ...storeSetting(useEnvironmentStore, "sleapNnChannel", (v) => useEnvironmentStore.getState().setSleapNnChannel(v), "sleap-app-environment"),
@@ -191,11 +212,21 @@ export const UPDATE_SETTINGS: SettingDef[] = [
         return opts;
       },
     },
-    hidden: () => useEnvironmentStore.getState().interpreters.length === 0 && !useEnvironmentStore.getState().selectedPythonPath,
+    // Nothing has looked for Python yet unless the Environment panel was
+    // opened, so the row looks when it's shown.
+    onShow: () => {
+      const { detectionStatus, refresh } = useEnvironmentStore.getState();
+      if (detectionStatus === "idle" || detectionStatus === "error") void refresh();
+    },
+    note: pythonNote,
     resettable: false,
     ...(() => {
       const b = storeSetting(useEnvironmentStore, "selectedPythonPath", (v) => {
-        if (v) return useEnvironmentStore.getState().selectPython(v);
+        const env = useEnvironmentStore.getState();
+        // Not awaited: the choice is saved at once, and running the
+        // interpreter to check it can take seconds (see pythonNote).
+        if (v) void env.selectPython(v);
+        else env.clearSelection();
       }, "sleap-app-environment");
       return { ...b, get: () => b.get() ?? "", default: "" };
     })(),
@@ -296,7 +327,7 @@ export const ADVANCED_SETTINGS: SettingDef[] = [
     id: "advanced.openFolder",
     page: "advanced",
     label: "Preferences folder",
-    description: "Opens the .sleap-app folder, which keeps a backup copy of these preferences.",
+    description: `Opens ${PREFERENCES_FOLDER}, which keeps a backup copy of these preferences.`,
     docs: "guides/saving#where-preferences-live",
     aliases: ["open preferences directory", "caches", "drafts"],
     platform: "desktop",

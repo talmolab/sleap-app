@@ -61,7 +61,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "accounts",
     title: "Accounts",
-    intro: "Services SLEAP and its training tools sign in to. Keys stay in each tool's own credential store; SLEAP keeps no copy.",
+    intro: "Services SLEAP and its training tools sign in to. SLEAP keeps no copy of your Weights & Biases or Hugging Face key.",
     guide: "installation#accounts",
     guideTitle: "Installation ▸ Accounts",
   },
@@ -95,8 +95,11 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
 ];
 
+export function isSettingsPageId(id: unknown): id is SettingsPageId {
+  return SETTINGS_PAGES.some((p) => p.id === id);
+}
+
+/** A page by id; the first page for an id this version doesn't have. */
 export function getPage(id: SettingsPageId): SettingsPage {
-  const page = SETTINGS_PAGES.find((p) => p.id === id);
-  if (!page) throw new Error(`Unknown settings page: ${id}`);
-  return page;
+  return SETTINGS_PAGES.find((p) => p.id === id) ?? SETTINGS_PAGES[0];
 }

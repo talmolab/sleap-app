@@ -1,15 +1,16 @@
 //! Desktop Ed25519 client identity for sleap-connect protocol v2.
 //!
-//! Stores the 32-byte Ed25519 signing seed in `~/.sleap-app/connect_identity.key`
+//! Stores the 32-byte Ed25519 signing seed in `~/.sleap/app/connect_identity.key`
+//! (`~/.sleap-app` before the shared `~/.sleap` layout; see `sleap_home.rs`)
 //! (mode `0600` on Unix, created atomically with `O_CREAT | O_EXCL` inside a
 //! `0700` directory). The private key never crosses the Tauri IPC boundary into
 //! JavaScript: the frontend can only read the public key (`node_id`) or ask
 //! Rust to sign payloads under the explicit protocol v2 client domain allowlist.
 //!
 //! Also provides a narrow read-only `read_legacy_path_mappings` command that
-//! extracts only `[[path_mappings]]` entries from `~/.sleap-connect/config.toml`
-//! (or `~/.sleap-rtc/config.toml`) so the WebView `fs:scope` never needs access
-//! to `~/.sleap-connect/**` or `~/.sleap-rtc/**`.
+//! extracts only `[[path_mappings]]` entries from sleap-connect's `config.toml`
+//! (`~/.sleap/connect`, or the old `~/.sleap-connect` / `~/.sleap-rtc`) so the
+//! WebView `fs:scope` never needs access to any of those folders.
 
 use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -42,9 +43,8 @@ pub struct ConnectIdentity {
 
 impl Default for ConnectIdentity {
     fn default() -> Self {
-        let key_path = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".sleap-app")
+        let key_path = crate::sleap_home::app_dir()
+            .unwrap_or_else(|| PathBuf::from(".sleap-app"))
             .join("connect_identity.key");
         Self::new(key_path)
     }
@@ -209,24 +209,8 @@ fn ensure_parent_dir_0700(path: &Path) -> Result<(), String> {
     if parent.as_os_str().is_empty() {
         return Ok(());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        if !parent.exists() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)
-                .map_err(|e| format!("Failed to create identity directory: {e}"))?;
-        }
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create identity directory: {e}"))?;
-    }
-    Ok(())
+    crate::sleap_home::make_private_dir(parent)
+        .map_err(|e| format!("Failed to create identity directory: {e}"))
 }
 
 fn write_new_key_file(path: &Path, seed: &[u8; 32]) -> Result<(), WriteKeyError> {
@@ -408,9 +392,9 @@ fn parse_path_mappings_from_toml(content: &str) -> Vec<LegacyPathMapping> {
     mappings
 }
 
-fn read_legacy_path_mappings_from_home(home: &Path) -> Vec<LegacyPathMapping> {
-    for dir_name in [".sleap-connect", ".sleap-rtc"] {
-        let candidate = home.join(dir_name).join("config.toml");
+fn read_legacy_path_mappings_in(env: &crate::sleap_home::Env) -> Vec<LegacyPathMapping> {
+    for dir in env.connect_dir_candidates() {
+        let candidate = dir.join("config.toml");
         if let Ok(meta) = fs::metadata(&candidate) {
             if meta.is_file() && meta.len() <= MAX_LEGACY_CONFIG_BYTES as u64 {
                 if let Ok(content) = fs::read_to_string(&candidate) {
@@ -424,10 +408,10 @@ fn read_legacy_path_mappings_from_home(home: &Path) -> Vec<LegacyPathMapping> {
 
 #[tauri::command]
 pub fn read_legacy_path_mappings() -> Vec<LegacyPathMapping> {
-    let Some(home) = dirs::home_dir() else {
+    let Some(env) = crate::sleap_home::Env::current() else {
         return Vec::new();
     };
-    read_legacy_path_mappings_from_home(&home)
+    read_legacy_path_mappings_in(&env)
 }
 
 #[cfg(test)]
@@ -589,6 +573,32 @@ mod tests {
     }
 
     #[test]
+    fn blocked_folder_is_named_in_the_error() {
+        let dir = unique_temp_dir("identity_blocked");
+        fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("app");
+        fs::write(&app, "not a folder").unwrap();
+        let identity = ConnectIdentity::new(app.join("connect_identity.key"));
+        let err = identity.pubkey_b64().unwrap_err();
+        assert!(err.contains(&format!("{} is not a folder", app.display())), "{err}");
+        assert_eq!(fs::read_to_string(&app).unwrap(), "not a folder");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sleap_home_hides_the_old_connect_folder() {
+        let dir = unique_temp_dir("override_mappings");
+        let old = dir.join(".sleap-connect");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("config.toml"), "[[path_mappings]]\nlocal = \"/a\"\nworker = \"/old\"\n").unwrap();
+        let mut env = crate::sleap_home::Env::with_home(&dir);
+        assert_eq!(read_legacy_path_mappings_in(&env).len(), 1);
+        env.root_override = Some(dir.join("root").into_os_string());
+        assert!(read_legacy_path_mappings_in(&env).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn reads_only_path_mappings_from_legacy_config_toml() {
         let dir = unique_temp_dir("legacy_mappings");
         let cfg_dir = dir.join(".sleap-connect");
@@ -610,7 +620,7 @@ worker = "/mnt/gpu/proj"
         )
         .unwrap();
 
-        let parsed = read_legacy_path_mappings_from_home(&dir);
+        let parsed = read_legacy_path_mappings_in(&crate::sleap_home::Env::with_home(&dir));
         assert_eq!(
             parsed,
             vec![
@@ -624,6 +634,30 @@ worker = "/mnt/gpu/proj"
                 },
             ]
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prefers_the_shared_sleap_folder_for_path_mappings() {
+        let dir = unique_temp_dir("shared_mappings");
+        let write = |sub: &Path, worker: &str| {
+            fs::create_dir_all(sub).unwrap();
+            fs::write(
+                sub.join("config.toml"),
+                format!("[[path_mappings]]\nlocal = \"/a\"\nworker = \"{worker}\"\n"),
+            )
+            .unwrap();
+        };
+        write(&dir.join(".sleap-connect"), "/old");
+        write(&dir.join(".sleap").join("connect"), "/new");
+        let env = crate::sleap_home::Env::with_home(&dir);
+        assert_eq!(read_legacy_path_mappings_in(&env)[0].worker, "/new");
+
+        let mut env = env;
+        env.connect_overrides = vec![dir.join("override").into_os_string()];
+        write(&dir.join("override"), "/override");
+        assert_eq!(read_legacy_path_mappings_in(&env)[0].worker, "/override");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -11,7 +11,8 @@
 
 import { create } from "zustand";
 import { valuesEqual } from "@/lib/settings/values";
-import { SETTINGS_PAGES } from "@/lib/settings/pageList";
+import { holdSaved } from "@/lib/settings/crossWindowStorage";
+import { isSettingsPageId } from "@/lib/settings/pageList";
 import { isValueSetting, type SettingDef, type SettingsPageId } from "@/lib/settings/types";
 import { countPreference } from "@/lib/analytics";
 import { isTauri } from "@/lib/platform";
@@ -52,6 +53,8 @@ interface PreferencesState {
   page: SettingsPageId;
   query: string;
   changedOnly: boolean;
+  /** Counts the times the window was asked for, so an open one takes focus again. */
+  openRequest: number;
   /** Setting to scroll to and highlight once (deep links). */
   focusId: string | null;
   /** When the last change was confirmed saved (ms), if any this session. */
@@ -65,10 +68,11 @@ interface PreferencesState {
   pendingRestart: string[];
   restartBannerHidden: boolean;
   toast: PreferencesToast | null;
+  /** An app update is being installed (the Environment panel's Update button). */
+  appUpdateInstalling: boolean;
 
   openPreferences: (target?: OpenTarget) => void;
   closePreferences: () => void;
-  togglePreferences: () => void;
   setPage: (page: SettingsPageId) => void;
   setQuery: (query: string) => void;
   setChangedOnly: (on: boolean) => void;
@@ -79,6 +83,14 @@ interface PreferencesState {
    * replaces the undo toast's "Name: old → new" (e.g. "Add Track: ⌘K").
    */
   applySetting: (id: string, value: unknown, opts?: { record?: boolean; label?: string }) => Promise<string | null>;
+  /**
+   * Show a value in this window without saving it (a slider being dragged).
+   * The next `applySetting` of the same setting saves and records one change
+   * from the value before the first preview; `cancelPreview` puts that value
+   * back.
+   */
+  previewSetting: (id: string, value: unknown) => void;
+  cancelPreview: (id: string) => void;
   /** Change several at once as one undo step (page reset, Reset all). */
   applyMany: (changes: { id: string; value: unknown }[], label: string) => Promise<void>;
   undo: () => Promise<void>;
@@ -93,7 +105,8 @@ const LAST_PAGE_KEY = "sleap-app-preferences-window";
 function loadLastPage(): SettingsPageId {
   try {
     const v = localStorage.getItem(LAST_PAGE_KEY);
-    if (v) return v as SettingsPageId;
+    // Another version of SLEAP may have saved a page this one doesn't have.
+    if (isSettingsPageId(v)) return v;
   } catch {
     /* storage blocked: start on Display */
   }
@@ -134,6 +147,31 @@ export function verifySaved(def: SettingDef, storage: Storage = localStorage): s
   }
 }
 
+/**
+ * The settings being previewed: the value each had before, and how to let its
+ * live value be saved again.
+ */
+const previews = new Map<string, { value: unknown; release: () => void }>();
+
+/** Stop previewing a setting, leaving its live value as it is. */
+function endPreview(id: string) {
+  const preview = previews.get(id);
+  previews.delete(id);
+  preview?.release();
+  return preview;
+}
+
+/** Whether a setting is being previewed (its slider is being dragged). */
+export function isPreviewing(id: string): boolean {
+  return previews.has(id);
+}
+
+/** A setting's value as last saved: `current`, unless that is a preview. */
+export function savedValue(id: string, current: unknown): unknown {
+  const preview = previews.get(id);
+  return preview ? preview.value : current;
+}
+
 /** Value captured the first time a restart-only setting changes, so going back to it clears the banner. */
 const valueAtLaunch = new Map<string, unknown>();
 
@@ -172,6 +210,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     if (!isValueSetting(def)) return null;
     const invalid = def.validate?.(value);
     if (invalid) return invalid;
+    endPreview(def.id);
     const prev = def.get();
     if (def.apply === "restart" && !valueAtLaunch.has(def.id)) valueAtLaunch.set(def.id, prev);
     try {
@@ -204,6 +243,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     page: loadLastPage(),
     query: "",
     changedOnly: false,
+    openRequest: 0,
     focusId: null,
     lastSavedAt: null,
     saveError: null,
@@ -212,17 +252,19 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     pendingRestart: [],
     restartBannerHidden: false,
     toast: null,
+    appUpdateInstalling: false,
 
     openPreferences: (target) => {
       const def = target?.id ? getSetting(target.id) : undefined;
       // Ids are `<page>.<name>`, so the page is known even before the
       // registry has loaded.
       const idPage = target?.id?.split(".")[0];
-      const fromId = SETTINGS_PAGES.some((p) => p.id === idPage) ? (idPage as SettingsPageId) : undefined;
+      const fromId = isSettingsPageId(idPage) ? idPage : undefined;
       const page = def?.page ?? fromId ?? target?.page ?? get().page;
       saveLastPage(page);
       set({
         open: true,
+        openRequest: get().openRequest + 1,
         page,
         query: target?.query ?? (target ? "" : get().query),
         focusId: def?.id ?? (fromId ? (target?.id ?? null) : null),
@@ -230,7 +272,6 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       });
     },
     closePreferences: () => set({ open: false, toast: null }),
-    togglePreferences: () => (get().open ? get().closePreferences() : get().openPreferences()),
     setPage: (page) => {
       saveLastPage(page);
       set({ page, query: "", focusId: null });
@@ -240,12 +281,17 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     clearFocus: () => set({ focusId: null }),
 
     applySetting: async (id, value, opts = {}) => {
+      // Before anything is awaited: the end of a drag would cancel its preview.
+      const preview = endPreview(id);
       const def = await findSetting(id);
       if (!def || !isValueSetting(def)) return `Unknown setting: ${id}`;
-      const prev = def.get();
-      if (valuesEqual(prev, value)) return null;
-      const invalid = def.validate?.(value);
-      if (invalid) return invalid;
+      const prev = preview ? preview.value : def.get();
+      const invalid = def.locked?.() ?? def.validate?.(value);
+      if (valuesEqual(prev, value) || invalid) {
+        // No change after all: take back what the preview showed.
+        if (preview) await def.set(prev);
+        return valuesEqual(prev, value) ? null : (invalid ?? null);
+      }
       const error = await write(def, value);
       markSaved(id, error);
       countPreference(id);
@@ -259,12 +305,33 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       return error;
     },
 
+    previewSetting: (id, value) => {
+      const def = getSetting(id);
+      if (!def || !isValueSetting(def) || !def.persisted || def.validate?.(value)) return;
+      if (!previews.has(id)) {
+        const { storageKey, path, live } = def.persisted;
+        previews.set(id, { value: def.get(), release: holdSaved(storageKey, path, live()) });
+      }
+      void def.set(value);
+      // Dragged back to where it started: the slider reports no change.
+      if (valuesEqual(previews.get(id)?.value, value)) endPreview(id);
+    },
+    cancelPreview: (id) => {
+      const preview = previews.get(id);
+      if (!preview) return;
+      previews.delete(id);
+      const def = getSetting(id);
+      if (def && isValueSetting(def)) void def.set(preview.value);
+      preview.release();
+    },
+
     applyMany: async (changes, label) => {
       const recorded: SettingChange[] = [];
       let error: string | null = null;
       for (const { id, value } of changes) {
         const def = await findSetting(id);
-        if (!def || !isValueSetting(def)) continue;
+        if (!def || !isValueSetting(def) || def.locked?.()) continue;
+        get().cancelPreview(id);
         const prev = def.get();
         if (valuesEqual(prev, value)) continue;
         error = (await write(def, value)) ?? error;
@@ -284,6 +351,13 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       if (!entry) {
         set({ toast: { text: "Nothing to undo.", undo: false, at: Date.now() } });
         return;
+      }
+      for (const c of entry.changes) {
+        const reason = getSetting(c.id)?.locked?.();
+        if (reason) {
+          set({ toast: { text: reason, undo: false, at: Date.now() } });
+          return;
+        }
       }
       set((s) => ({ history: s.history.slice(0, -1) }));
       let error: string | null = null;
@@ -339,7 +413,7 @@ export function isPreferencesFileError(saveError: string | null): boolean {
   return !!saveError && saveError.startsWith(FILE_ERROR_PREFIX);
 }
 
-// Desktop: the copy in ~/.sleap-app/preferences.json is part of saving, so a
+// Desktop: the copy in ~/.sleap/app/preferences.json is part of saving, so a
 // failed write is a save error in the footer, cleared by the next good write.
 onPreferencesFileStatus((error) => {
   const current = usePreferencesStore.getState().saveError;

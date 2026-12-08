@@ -67,19 +67,31 @@ fn validate_shared_folders_allows_empty_and_returns_canonical_dedup() {
     let home = base.join("fake_home");
     std::fs::create_dir_all(&home).unwrap();
 
-    assert_eq!(validate_shared_folders(&[], Some(&home)).unwrap(), Vec::<String>::new());
+    assert_eq!(validate_shared_folders(&[], Some(&home), &[]).unwrap(), Vec::<String>::new());
 
     let s1 = sub.to_string_lossy().into_owned();
     let s2 = sub.join(".").to_string_lossy().into_owned();
     let s3 = base.join("fake_home").join("..").join("project_data").to_string_lossy().into_owned();
-    let res = validate_shared_folders(&[s1, s2, s3], Some(&home)).unwrap();
+    let res = validate_shared_folders(&[s1, s2, s3], Some(&home), &[]).unwrap();
     // The canonical path is exactly what the worker will share (literal under --managed).
-    assert_eq!(res, vec![std::fs::canonicalize(&sub).unwrap().to_string_lossy().into_owned()]);
+    let canonical = plain_path(std::fs::canonicalize(&sub).unwrap());
+    assert_eq!(res, vec![canonical.to_string_lossy().into_owned()]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Windows has no such names.
+#[cfg(unix)]
+#[test]
+fn validate_shared_folders_keeps_a_colon_in_a_name() {
+    let base = scratch("colon");
+    let home = base.join("fake_home");
+    std::fs::create_dir_all(&home).unwrap();
 
     // A folder whose name contains ':' stays one literal path.
     let colon = base.join("mice:2026");
     std::fs::create_dir_all(&colon).unwrap();
-    let res = validate_shared_folders(&[colon.to_string_lossy().into_owned()], Some(&home)).unwrap();
+    let res = validate_shared_folders(&[colon.to_string_lossy().into_owned()], Some(&home), &[]).unwrap();
     assert_eq!(res, vec![colon.to_string_lossy().into_owned()]);
 
     let _ = std::fs::remove_dir_all(&base);
@@ -103,33 +115,49 @@ fn validate_shared_folders_rejects_root_home_ancestors_sensitive_and_missing() {
     let s = |p: &Path| p.to_string_lossy().into_owned();
 
     #[cfg(unix)]
-    assert!(validate_shared_folders(&["/".to_string()], Some(&home)).is_err());
+    assert!(validate_shared_folders(&["/".to_string()], Some(&home), &[]).is_err());
     // Home itself, and every ancestor of it.
-    assert!(validate_shared_folders(&[s(&home)], Some(&home)).is_err());
-    assert!(validate_shared_folders(&[s(&users)], Some(&home))
+    assert!(validate_shared_folders(&[s(&home)], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&users)], Some(&home), &[])
         .unwrap_err()
         .contains("contains your home folder"));
-    assert!(validate_shared_folders(&[s(&base)], Some(&home)).is_err());
+    assert!(validate_shared_folders(&[s(&base)], Some(&home), &[]).is_err());
     // A symlink that resolves to an ancestor of home is refused too.
     #[cfg(unix)]
     {
         let link = base.join("link_to_users");
         std::os::unix::fs::symlink(&users, &link).unwrap();
-        assert!(validate_shared_folders(&[s(&link)], Some(&home)).is_err());
+        assert!(validate_shared_folders(&[s(&link)], Some(&home), &[]).is_err());
     }
     // Sensitive dot-dirs and anything inside them.
-    assert!(validate_shared_folders(&[s(&ssh)], Some(&home)).is_err());
-    assert!(validate_shared_folders(&[s(&ssh_sub)], Some(&home)).is_err());
-    assert!(validate_shared_folders(&[s(&connect_dir)], Some(&home)).is_err());
+    assert!(validate_shared_folders(&[s(&ssh)], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&ssh_sub)], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&connect_dir)], Some(&home), &[]).is_err());
     // ...and anything that CONTAINS one: ~/.config exposes ~/.config/gcloud.
-    assert!(validate_shared_folders(&[s(&home.join(".config"))], Some(&home)).is_err());
-    assert!(validate_shared_folders(&[s(&gcloud)], Some(&home)).is_err());
+    assert!(validate_shared_folders(&[s(&home.join(".config"))], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&gcloud)], Some(&home), &[]).is_err());
+    // The sensitive folders of the shared ~/.sleap, but not its model cache.
+    let (sleap_connect, sleap_app, models) =
+        (home.join(".sleap").join("connect"), home.join(".sleap").join("app"), home.join(".sleap").join("models"));
+    for d in [&sleap_connect, &sleap_app, &models] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    assert!(validate_shared_folders(&[s(&sleap_connect)], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&sleap_app)], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&models)], Some(&home), &[]).is_ok());
+    // Wherever $SLEAP_HOME / $SLEAP_CONNECT_HOME put them (passed in).
+    let moved = base.join("elsewhere").join("connect");
+    std::fs::create_dir_all(moved.join("protocol_v1")).unwrap();
+    assert!(validate_shared_folders(&[s(&moved)], Some(&home), &[]).is_ok());
+    assert!(validate_shared_folders(&[s(&moved)], Some(&home), &[moved.clone()]).is_err());
+    assert!(validate_shared_folders(&[s(&moved.join("protocol_v1"))], Some(&home), &[moved.clone()]).is_err());
+    assert!(validate_shared_folders(&[s(&base.join("elsewhere"))], Some(&home), &[moved.clone()]).is_err());
     // Non-directory, non-existent, empty.
-    assert!(validate_shared_folders(&[s(&file)], Some(&home)).is_err());
-    assert!(validate_shared_folders(&[s(&base.join("nope"))], Some(&home)).is_err());
-    assert!(validate_shared_folders(&["   ".to_string()], Some(&home)).is_err());
+    assert!(validate_shared_folders(&[s(&file)], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&[s(&base.join("nope"))], Some(&home), &[]).is_err());
+    assert!(validate_shared_folders(&["   ".to_string()], Some(&home), &[]).is_err());
     // A normal folder inside home is fine.
-    assert!(validate_shared_folders(&[s(&ok)], Some(&home)).is_ok());
+    assert!(validate_shared_folders(&[s(&ok)], Some(&home), &[]).is_ok());
 
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -564,6 +592,7 @@ esac
                 bin: Some(self.bin.clone()),
                 app_pid: std::process::id(),
                 home: Some(self.dir.join("home")),
+                sensitive_dirs: Vec::new(),
                 ready_dir: self.dir.clone(),
                 startup_timeout: Duration::from_secs(10),
                 stop_grace: Duration::from_secs(3),
@@ -1141,6 +1170,7 @@ mod real_worker {
                 bin: Some(wrapper),
                 app_pid: std::process::id(),
                 home: Some(home.clone()),
+                sensitive_dirs: Vec::new(),
                 ready_dir: dir,
                 startup_timeout: Duration::from_secs(60),
                 stop_grace: Duration::from_secs(10),

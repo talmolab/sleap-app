@@ -43,6 +43,7 @@ import { addQcMarks, loadQcMarks, qcBoxMarkKey, qcMarkKey, removeQcMark } from "
 import {
   DEFAULT_QC_SETTINGS,
   filterQcResults,
+  hasQcSettings,
   loadQcSettings,
   sanitizeQcSettings,
   saveQcSettings,
@@ -58,6 +59,29 @@ import {
 export function qcDefaultSettings(): QcSettings {
   const saved = useAppStore.getState().qcDefaultSettings;
   return saved ? sanitizeQcSettings(saved) : DEFAULT_QC_SETTINGS;
+}
+
+/** The key every project that was never saved shares: its settings aren't kept. */
+const UNSAVED_PROJECT = resolveProjectKey(null, null);
+
+/** A project's settings: its own, or the defaults for new projects. */
+function settingsFor(project: string | null): QcSettings {
+  const defaults = qcDefaultSettings();
+  return project === null || project === UNSAVED_PROJECT ? defaults : loadQcSettings(project, defaults);
+}
+
+/** Save `settings` as the project's own. */
+function keepSettings(project: string | null, settings: QcSettings): void {
+  if (project !== null && project !== UNSAVED_PROJECT) saveQcSettings(project, settings);
+}
+
+/**
+ * Save what a project has been using as its own, so a change to the defaults
+ * leaves it alone. One that has its own already keeps them, as the most
+ * recently used.
+ */
+function keepSettingsInUse(project: string | null, settings: QcSettings): void {
+  if (project !== null) keepSettings(project, hasQcSettings(project) ? loadQcSettings(project) : settings);
 }
 
 export type QcRunState = "idle" | "running" | "done";
@@ -210,6 +234,7 @@ export const useQcStore = create<QcState>((set, get) => ({
     const ac = new AbortController();
     abort = ac;
     const settings = get().settings;
+    keepSettingsInUse(get().dismissedProject, settings);
     set({
       runSettings: settings,
       labels,
@@ -272,16 +297,14 @@ export const useQcStore = create<QcState>((set, get) => ({
       enabled: { ...cur.enabled, ...patch.enabled },
     };
     set({ settings, threshold: settings.anomalyThreshold });
-    const project = get().dismissedProject;
-    if (project !== null) saveQcSettings(project, settings, qcDefaultSettings());
+    keepSettings(get().dismissedProject, settings);
   },
 
   resetSettings: () => {
     // Back to the defaults for new projects (the built-in ones unless the user set their own).
     const defaults = qcDefaultSettings();
     set({ settings: defaults, threshold: defaults.anomalyThreshold });
-    const project = get().dismissedProject;
-    if (project !== null) saveQcSettings(project, defaults, defaults);
+    keepSettings(get().dismissedProject, defaults);
   },
 
   setHiddenIssues: (hiddenIssues) => set({ hiddenIssues }),
@@ -338,7 +361,7 @@ export const useQcStore = create<QcState>((set, get) => ({
 
   loadDismissed: async (projectKey) => {
     // Settings are per project too (synchronous, so they apply before any run).
-    const settings = projectKey === null ? qcDefaultSettings() : loadQcSettings(projectKey, qcDefaultSettings());
+    const settings = settingsFor(projectKey);
     set({
       dismissed: new Set(),
       dismissedProject: projectKey,
@@ -978,11 +1001,21 @@ useAppStore.subscribe((s, prev) => {
   if (s.labels === prev.labels && key !== null && qc.dismissedProject !== null) {
     useQcStore.setState({ dismissedProject: key });
     void addQcMarks(key, [...qc.dismissed]);
-    saveQcSettings(key, qc.settings, qcDefaultSettings());
+    keepSettings(key, qc.settings);
   } else {
     void qc.loadDismissed(key);
   }
 });
+
+// The defaults for new projects changed (here or in another window): the open
+// project isn't new, so it keeps the settings it has.
+useAppStore.subscribe(
+  (s) => s.qcDefaultSettings,
+  () => {
+    const qc = useQcStore.getState();
+    keepSettingsInUse(qc.dismissedProject, qc.settings);
+  },
+);
 
 // In Review, an edit re-scores the frame's flagged instances (drag, place, V,
 // undo/redo all bump editSeq), and selecting another instance (a click on it,

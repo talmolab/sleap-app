@@ -1,6 +1,6 @@
 /**
  * "Connect an AI app": the setup each AI app needs to reach SLEAP. Every one
- * runs the same local command, `~/.sleap-app/bin/sleap-mcp` (a stdio MCP
+ * runs the same local command, `~/.sleap/app/bin/sleap-mcp` (a stdio MCP
  * helper; see src-tauri/src/mcp_shim.rs), so no token or port is ever written
  * into an AI app's config.
  *
@@ -108,29 +108,54 @@ export function codexTable(shimPath: string): string {
   return `[mcp_servers.${SERVER_NAME}]\ncommand = ${tomlString(shimPath)}\nargs = []\n`;
 }
 
-/** Whether a TOML line opens our table (or one of its sub-tables). */
-const isOurHeader = (line: string) => /^\s*\[\s*mcp_servers\s*\.\s*"?sleap"?\s*(\.[^\]]*)?\]\s*(#.*)?$/.test(line);
-const isHeader = (line: string) => /^\s*\[/.test(line);
+/** A TOML key, bare or quoted. */
+const key = (name: string) => `(?:${name}|"${name}"|'${name}')`;
+const SERVERS = key("mcp_servers");
+const OURS = key(SERVER_NAME);
+/** Our table's header (or one of its sub-tables'). */
+const OUR_HEADER = new RegExp(`^\\s*\\[\\s*${SERVERS}\\s*\\.\\s*${OURS}\\s*(\\.[^\\]]*)?\\]\\s*(#.*)?$`);
+const SERVERS_HEADER = new RegExp(`^\\s*\\[\\s*${SERVERS}\\s*\\]\\s*(#.*)?$`);
+/** A table header (its quoted keys may hold anything, like a path): not an array that happens to start a line. */
+const HEADER = /^\s*\[\[?(?:[^[\]"',=]|"(?:[^"\\]|\\.)*"|'[^']*')+\]\]?\s*(#.*)?$/;
+/** Servers written as keys, not tables: ours under [mcp_servers], or any at the top (which can't also be a table). */
+const OURS_UNDER_SERVERS = new RegExp(`^\\s*${OURS}\\s*[.=]`);
+const SERVERS_AT_TOP = new RegExp(`^\\s*${SERVERS}\\s*[.=]`);
 
 /**
  * Replace (or add) the `[mcp_servers.sleap]` table in Codex's config.toml,
- * leaving every other line exactly as it was.
+ * leaving every other line exactly as it was: its line endings, and the comments
+ * above the table after ours. Throws if the entry is there in a form we'd
+ * have to rewrite (as a key): a second definition would make the file invalid.
  */
 export function mergeCodexToml(before: string, shimPath: string): ConfigEdit {
-  const lines = before.split(/\r?\n/);
+  const eol = before.includes("\r\n") ? "\r\n" : "\n";
   const kept: string[] = [];
-  let inOurs = false;
+  /** Comments and blank lines in our table so far: they belong to the next header, if one follows. */
+  let loose: string[] = [];
+  const keepLoose = () => {
+    const blank = (l: string | undefined) => l !== undefined && l.trim() === "";
+    if (kept.length === 0 || blank(kept[kept.length - 1])) while (blank(loose[0])) loose.shift();
+    kept.push(...loose);
+    loose = [];
+  };
+  let at: "top" | "servers" | "ours" | "other" = "top";
   let replaced = false;
-  for (const line of lines) {
-    if (isHeader(line)) {
-      inOurs = isOurHeader(line);
-      if (inOurs) replaced = true;
+  for (const line of before.split(/\r?\n/)) {
+    if (HEADER.test(line)) {
+      at = OUR_HEADER.test(line) ? "ours" : SERVERS_HEADER.test(line) ? "servers" : "other";
+      if (at === "ours") replaced = true;
+      keepLoose();
+    } else if ((at === "top" && SERVERS_AT_TOP.test(line)) || (at === "servers" && OURS_UNDER_SERVERS.test(line))) {
+      throw new Error("It sets mcp_servers in a form SLEAP doesn't edit.");
     }
-    if (!inOurs) kept.push(line);
+    if (at !== "ours") kept.push(line);
+    else if (/^\s*(#|$)/.test(line)) loose.push(line);
+    else loose = [];
   }
+  keepLoose();
   while (kept.length > 0 && kept[kept.length - 1].trim() === "") kept.pop();
-  const table = codexTable(shimPath);
-  const after = (kept.length > 0 ? `${kept.join("\n")}\n\n` : "") + table;
+  const table = codexTable(shimPath).replace(/\n/g, eol);
+  const after = (kept.length > 0 ? `${kept.join(eol)}${eol}${eol}` : "") + table;
   const unchanged = after.trim() === before.trim();
   return { after: unchanged ? before : after, replaced, unchanged };
 }

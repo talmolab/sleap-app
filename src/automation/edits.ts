@@ -45,6 +45,59 @@ export const NODES_SCHEMA = {
 } as const;
 export const INSTANCE_ID = { type: "string", description: "Instance id from get_frame." } as const;
 
+/** Longest track name a tool may make. */
+export const MAX_TRACK_NAME = 100;
+
+const ID_VIDEO = /^v(\d+):/;
+
+/** `op` with each video number it uses (its own, or in its instance ids) put through `at`. */
+function mapVideos(op: EditOp, at: (videoIdx: number) => number): EditOp {
+  const id = (s: string) => s.replace(ID_VIDEO, (_, n: string) => `v${at(Number(n))}:`);
+  switch (op.op) {
+    case "set_nodes":
+    case "set_track":
+      return { ...op, instance: id(op.instance) };
+    case "delete_instances":
+    case "accept_predictions":
+      return { ...op, instances: op.instances.map(id) };
+    case "swap_tracks":
+      return { ...op, a: id(op.a), b: id(op.b) };
+    case "add_instance":
+    case "mark_negative":
+    case "add_suggestions":
+      return { ...op, video: at(op.video) };
+  }
+}
+
+/** The videos `ops` name by number, as the project numbers them now. */
+export function editVideos(labels: Labels, ops: EditOp[]): Map<number, Video> {
+  const out = new Map<number, Video>();
+  for (const op of ops) {
+    mapVideos(op, (i) => {
+      const v = labels.videos[i];
+      if (v) out.set(i, v);
+      return i;
+    });
+  }
+  return out;
+}
+
+/**
+ * Edits made when the project numbered its videos as `videos`, with today's
+ * numbers: adding, removing or reordering videos must not move an edit to
+ * another video. Throws OUTDATED if one of them is gone.
+ */
+export function renumberEdits(labels: Labels, ops: EditOp[], videos: ReadonlyMap<number, Video>): EditOp[] {
+  return ops.map((op) =>
+    mapVideos(op, (i) => {
+      const v = videos.get(i);
+      const now = v ? labels.videos.indexOf(v) : -1;
+      if (now < 0) throw new AutomationError("OUTDATED", `Video ${i} is no longer in the project.`);
+      return now;
+    }),
+  );
+}
+
 interface Where {
   videoIdx: number;
   frameIdx: number;
@@ -128,9 +181,10 @@ function trackNamed(labels: Labels, name: string): Track {
 }
 
 /**
- * Check `ops` against the project now and return what they'll do. Throws
- * (BAD_INPUT / UNKNOWN_INSTANCE) without changing anything if any edit can't
- * be applied, so a list is all or nothing.
+ * Check `ops` and return what they'll do. Throws (BAD_INPUT /
+ * UNKNOWN_INSTANCE) without changing anything if any edit can't be applied, so
+ * a list is all or nothing. Instance ids are the project's now; whether a frame
+ * has instances or is negative is judged as the edits before it leave it.
  */
 export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
   if (ops.length === 0) throw new AutomationError("BAD_INPUT", "No edits given.");
@@ -145,6 +199,19 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
     }
     touched.add(t.instance);
     frames.push({ videoIdx: t.videoIdx, frameIdx: t.frameIdx });
+  };
+
+  // What the edits so far leave on each frame they change.
+  const after = new Map<Video, Map<number, { instances: number; negative: boolean }>>();
+  const frameAfter = (video: Video, frameIdx: number) => {
+    let byFrame = after.get(video);
+    if (!byFrame) after.set(video, (byFrame = new Map()));
+    let f = byFrame.get(frameIdx);
+    if (!f) {
+      const lf = labels.find({ video, frameIdx })[0];
+      byFrame.set(frameIdx, (f = { instances: lf?.instances.length ?? 0, negative: lf?.isNegative ?? false }));
+    }
+    return f;
   };
 
   ops.forEach((op, n) => {
@@ -165,10 +232,11 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
         if (!skeleton) throw new AutomationError("BAD_INPUT", "The project has no skeleton.");
         const edits = nodeIndices(skeleton.nodeNames, op.nodes, what);
         if (!edits.some(([, v]) => v !== null)) throw new AutomationError("BAD_INPUT", `${what}: place at least one node.`);
-        const existing = labels.find({ video, frameIdx: op.frame })[0];
-        if (existing?.isNegative) {
+        const there = frameAfter(video, op.frame);
+        if (there.negative) {
           throw new AutomationError("BAD_INPUT", `${what}: frame ${op.frame} is marked negative (no animals). Unmark it first.`);
         }
+        there.instances++;
         frames.push({ videoIdx: op.video, frameIdx: op.frame });
         const trackName = op.track ?? null;
         steps.push((l) => {
@@ -187,7 +255,10 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
       case "delete_instances": {
         const targets = op.instances.map((id) => findInstance(labels, id));
         if (targets.length === 0) throw new AutomationError("BAD_INPUT", `${what}: no instances given.`);
-        for (const t of targets) touch(t, what);
+        for (const t of targets) {
+          touch(t, what);
+          frameAfter(t.video, t.frameIdx).instances--;
+        }
         steps.push((l) => {
           for (const t of targets) {
             const i = t.lf.instances.indexOf(t.instance);
@@ -255,13 +326,14 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
       }
       case "mark_negative": {
         const video = videoAt(labels, op.video, op.frame);
-        const lf = labels.find({ video, frameIdx: op.frame })[0];
-        if (op.negative && lf && lf.instances.length > 0) {
+        const there = frameAfter(video, op.frame);
+        if (op.negative && there.instances > 0) {
           throw new AutomationError(
             "BAD_INPUT",
-            `${what}: frame ${op.frame} has ${lf.instances.length} instance(s). Delete them first (a negative frame has no animals).`,
+            `${what}: frame ${op.frame} has ${there.instances} instance(s). Delete them first (a negative frame has no animals).`,
           );
         }
+        there.negative = op.negative;
         frames.push({ videoIdx: op.video, frameIdx: op.frame });
         steps.push((l) => {
           const f = op.negative ? frameFor(l, video, op.frame) : l.find({ video, frameIdx: op.frame })[0];
@@ -333,18 +405,22 @@ export const ApplyAiEdits: Command = {
   },
 };
 
-/** Check and apply `ops` as one undo step "<client>: <reason>". Returns what was done. */
+/**
+ * Check and apply `ops` (or what `ops()` gives, asked right before applying) as
+ * one undo step "<client>: <reason>". Returns what was done.
+ */
 export async function applyAiEdits(
-  ops: EditOp[],
+  ops: EditOp[] | (() => EditOp[]),
   opts: { reason: string; client?: string; ctx?: CommandContext },
 ): Promise<EditPlan> {
   const labels = requireLabels();
   // Fail fast (before the import) on edits that can't apply.
-  planEdits(labels, ops);
+  const now = typeof ops === "function" ? ops : () => ops;
+  planEdits(labels, now());
   const cc = opts.ctx ?? (await import("@/commands/CommandContext")).commandContext;
   // Check again after the await: an edit may have landed meanwhile.
   if (useAppStore.getState().labels !== labels) throw new AutomationError("NO_PROJECT", "The project changed. Look again.");
-  const fresh = planEdits(labels, ops);
+  const fresh = planEdits(labels, now());
   await cc.execute(ApplyAiEdits, { plan: fresh, label: undoLabel(opts.reason, opts.client) });
   return fresh;
 }

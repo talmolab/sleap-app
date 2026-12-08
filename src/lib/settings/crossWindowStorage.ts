@@ -22,6 +22,10 @@
  * and adopting only sets the fields that differ — so the save it triggers
  * writes nothing new and fires no event back.
  *
+ * A field can be held while its value is only being tried out (a slider being
+ * dragged): `holdSaved` keeps the old value in the saved copy, so nothing is
+ * written and no other window follows along until it's released.
+ *
  * Each storage also registers its key with the desktop preferences file
  * (`preferencesFile.ts`) and marks it dirty after every save that changed it.
  *
@@ -59,6 +63,26 @@ interface Controller {
 }
 
 const controllers = new WeakMap<object, Controller>();
+
+/** Held fields by storage key: the value to save instead of the live one. */
+const held = new Map<string, Fields>();
+
+/**
+ * Keep saving `value` for one field, whatever the store's live value, until
+ * the returned function is called.
+ */
+export function holdSaved(name: string, field: string, value: unknown): () => void {
+  held.set(name, { ...held.get(name), [field]: value });
+  return () => {
+    const rest = { ...held.get(name) };
+    delete rest[field];
+    held.set(name, rest);
+  };
+}
+
+function withHeld(name: string, state: Fields): Fields {
+  return { ...state, ...held.get(name) };
+}
 
 function localStore(): Storage | null {
   try {
@@ -134,7 +158,7 @@ export function crossWindowStorage<S>(options: CrossWindowStorageOptions = {}): 
       register(name);
       const ls = localStore();
       if (!ls) return;
-      const mine = value.state as unknown as Fields;
+      const mine = withHeld(name, value.state as unknown as Fields);
       const stored = ls.getItem(name);
       const fresh = stored !== c.lastRaw;
       let theirs: Fields | null;
@@ -211,7 +235,7 @@ export function followOtherWindows<T>(store: PersistedStore<T>, options: FollowO
   const name = opts.name;
   if (!c || !name) throw new Error("followOtherWindows: the store's persist storage must be crossWindowStorage()");
   const version = opts.version ?? 0;
-  const partialize = (s: T): Fields => (opts.partialize ? opts.partialize(s) : s) as unknown as Fields;
+  const partialize = (s: T): Fields => withHeld(name, (opts.partialize ? opts.partialize(s) : s) as unknown as Fields);
   const localOnly = new Set(options.localOnly ?? []);
   c.mine = partialize(store.getState());
 

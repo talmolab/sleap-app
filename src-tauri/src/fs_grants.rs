@@ -17,7 +17,7 @@
 //!   - Recent Projects / autosave recovery ([`regrant_trusted_project`]): the
 //!     only grant that takes a JS-supplied path, and it grants ONLY a project
 //!     this module itself recorded (in [`TrustedProjects`]) at one of the opens
-//!     above. The record lives in `~/.sleap-app/`, which the fs scope denies.
+//!     above. The record lives in `~/.sleap/app/`, which the fs scope denies.
 //!
 //! Scope of the guarantee: this restores the functionality the narrowed fs
 //! scope broke without handing WebView script a "grant any path" command. It is
@@ -59,7 +59,7 @@ use tauri_plugin_fs::FsExt;
 /// the extra headroom covers autosave drafts of projects that fell off it.
 const MAX_TRUSTED_PROJECTS: usize = 64;
 
-/// Filename of the trusted-project record inside `~/.sleap-app/`.
+/// Filename of the trusted-project record inside `~/.sleap/app/`.
 const TRUSTED_FILE_NAME: &str = "trusted-projects.json";
 
 // ---------------------------------------------------------------------------
@@ -293,11 +293,11 @@ pub(crate) fn parse_trusted(raw: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// `~/.sleap-app/trusted-projects.json`. `~/.sleap-app/**` is in the fs scope's
-/// `deny` list and under no `allow` entry, so the fs plugin can't read or write
-/// it (unlike `$APPDATA/**`, which the scope allows).
+/// `~/.sleap/app/trusted-projects.json` (see `sleap_home.rs`). `~/.sleap/app/**`
+/// is in the fs scope's `deny` list and under no `allow` entry, so the fs plugin
+/// can't read or write it (unlike `$APPDATA/**`, which the scope allows).
 fn trusted_store_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".sleap-app").join(TRUSTED_FILE_NAME))
+    crate::sleap_home::app_dir().map(|d| d.join(TRUSTED_FILE_NAME))
 }
 
 /// Canonical paths of `.slp` projects the user opened or saved through a
@@ -1085,6 +1085,8 @@ mod tests {
             (h.join(".aws"), h.join(".aws").join("credentials")),
             (h.join(".config"), h.join(".config").join("gh").join("hosts.yml")),
             (h.join(".sleap-app"), h.join(".sleap-app").join(TRUSTED_FILE_NAME)),
+            (h.join(".sleap"), h.join(".sleap").join("app").join("connect_identity.key")),
+            (h.join(".sleap"), h.join(".sleap").join("connect").join("protocol_v1").join("identity.json")),
         ] {
             let _ = rt.allow_directory(&dir, true);
             assert!(rt.is_allowed(&secret), "runtime grant covers {}", secret.display());
@@ -1097,9 +1099,14 @@ mod tests {
         let app = mock_app();
         let rt = runtime_scope(&app);
         let cap = capability_scope(&app);
-        let store = trusted_store_path().unwrap();
-        assert!(!plugin_allows(&rt, &cap, &store));
-        assert!(cap.is_forbidden(&store));
+        // Where the record is kept with no override, whatever this machine's
+        // environment and home folder hold. (Only paths: nothing is read.)
+        let env = crate::sleap_home::Env::with_home(home());
+        let dirs = [env.default_app_dir(), home().join(".sleap-app")];
+        for store in dirs.map(|d| d.join(TRUSTED_FILE_NAME)) {
+            assert!(!plugin_allows(&rt, &cap, &store), "{}", store.display());
+            assert!(cap.is_forbidden(&store), "{}", store.display());
+        }
     }
 
     // --- trusted record ------------------------------------------------------

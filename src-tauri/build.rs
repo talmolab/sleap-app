@@ -135,6 +135,7 @@ fn main() {
                     "app_quit_clean",
                     "mcp_open_install_link",
                     "mcp_install_claude_extension",
+                    "mcp_write_tool_cache",
                     "mcp_read_app_config",
                     "mcp_write_app_config",
                 ])

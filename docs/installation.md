@@ -176,15 +176,14 @@ and `sleap-connect` can be updated from the same panel.
 
 ### AI apps
 
-**Allow AI apps to control SLEAP**, in the Environment panel's **AI apps**
-section (and under **Privacy & integrations** in the
-[Preferences window](guides/preferences.md)), lets AI apps on this computer —
+**Allow AI apps to control SLEAP**, in **Preferences ▸ Privacy & integrations**
+([Preferences](guides/preferences.md)), lets AI apps on this computer —
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.
 
 With it on, what an AI app you allow can do comes in levels. Turn them on and
-off under **What AI apps may do** in Preferences, or in the panel's **AI apps**
+off under **What AI apps may do** there, or in the Environment panel's **AI apps**
 section:
 
 | Level | What AI apps can do | On at first |
@@ -198,15 +197,17 @@ section:
 Preferences asks before turning on **Edit** or **Run jobs**. AI apps can't delete
 files or change settings.
 
-To set an app up, turn the switch on, click **Connect an AI app…** and pick the
-app. Each has a one-click setup (an extension, a link, a command to paste, or an
+To set an app up, turn the switch on, click **Connect an AI app…** in the
+Environment panel's **AI apps** section and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in
-`~/.sleap-app/bin`, so the setup holds no password or token.
+`~/.sleap/app/bin`, so the setup holds no password or token.
 
-The first time an app uses SLEAP, SLEAP asks whether to allow it. Your answer is
-remembered per app; the **AI apps** section lists the apps you've answered, with
-**Revoke** (or **Forget**) to make an app ask again.
+The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the app gives itself, which SLEAP can't check, so allow it only if you
+just asked that app to use SLEAP. Your answer is remembered per app; the **AI
+apps** section lists the apps you've answered, with **Revoke** (or **Forget**) to
+make an app ask again.
 
 One SLEAP window answers AI apps at a time: the one where you turned the switch
 on, or the first window at the next launch. Other windows show **Connect AI apps
@@ -222,7 +223,7 @@ computer is signed in, and where the sign-in comes from.
 |---|---|---|
 | **Weights & Biases** | Logging training runs to wandb.ai, when a training config turns W&B on | The `api.wandb.ai` entry in `~/.netrc` (`_netrc` on Windows), where `wandb login` keeps it. The `WANDB_API_KEY` environment variable wins if set |
 | **Hugging Face** | Downloading pretrained backbones and models that need an account | `~/.cache/huggingface/token` (or `$HF_HOME/token`), where `huggingface-cli login` keeps it. The `HF_TOKEN` environment variable wins if set |
-| **SLEAP Share** | Uploading projects to slp.sh and listing your uploads ([more](guides/import-export.md#sleap-share-account)) | The app's own storage (desktop: `~/.sleap-app`) |
+| **SLEAP Share** | Uploading projects to slp.sh and listing your uploads ([more](guides/import-export.md#sleap-share-account)) | The app's own storage (desktop: `~/.sleap/app`) |
 
 SLEAP doesn't keep its own copy of the Weights & Biases or Hugging Face key: it
 checks the key with the service, then saves it where that tool looks, so signing

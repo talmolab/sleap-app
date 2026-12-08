@@ -162,7 +162,7 @@ export interface EnvironmentState {
   /**
    * Replace a `sleap-rtc` uv tool (the SLEAP Connect worker's PyPI name up
    * to 0.0.7) with `sleap-connect`. Uninstalls first: both provide the same
-   * executables. The worker's settings (~/.sleap-connect) aren't touched.
+   * executables. The worker's settings (~/.sleap/connect) aren't touched.
    */
   switchToSleapConnect: () => Promise<void>;
   /**
@@ -414,6 +414,10 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           set({ pythonCheck: check });
         } catch (err) {
           console.error("[env] Failed to check Python:", err);
+          // Checked, and nothing came back (unless another was chosen since).
+          if (get().selectedPythonPath === path) {
+            set({ pythonCheck: { path, version: null, sleapNnVersion: null } });
+          }
         }
       },
 

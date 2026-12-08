@@ -112,7 +112,7 @@ uploads to open with a click. **Sign out** is on the same card.
 
 The sign-in is saved so you stay signed in between sessions:
 
-- **Desktop:** in `sleap-share.json` in your `~/.sleap-app` folder
+- **Desktop:** in `sleap-share.json` in your `~/.sleap/app` folder
   (**Preferences ▸ Advanced ▸ Preferences folder** opens it).
 - **Browser:** in this browser's storage for the site. Clearing site data signs
   you out.
