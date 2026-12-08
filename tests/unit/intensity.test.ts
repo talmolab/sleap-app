@@ -350,6 +350,16 @@ describe("raw HDF5 movies keep their bit depth", () => {
     expect([r!.min, r!.max]).toEqual([0, 4000]);
   });
 
+  it("hands out copies of the frame it keeps", async () => {
+    const b = movie();
+    for (let i = 0; i < 2; i++) {
+      const r = (await b.getRawFrame(0))!;
+      expect([...r.data]).toEqual([0, 1000, 2000, 4000]);
+      r.data.fill(7);
+    }
+    expect(((await b.getFrame(0)) as ImageData).data[12]).toBe(255);
+  });
+
   it("maps 8-bit frames with one stable auto range instead of clamping at 255", async () => {
     const b = movie();
     expect(await b.getDisplayRange()).toEqual([0, 4000]);

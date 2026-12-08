@@ -238,10 +238,20 @@ export class RawHdf5VideoBackend implements VideoBackend {
   }
 
   /**
-   * One frame in native units (HWC), with min/max. The last frame read is
-   * kept, so `getFrame` followed by `getRawFrame` reads the slice once.
+   * One frame in native units (HWC), with min/max. The caller's own copy. The
+   * last frame read is kept, so `getFrame` followed by `getRawFrame` reads the
+   * slice once.
    */
   async getRawFrame(
+    frameIndex: number,
+    opts?: GetRawFrameOptions
+  ): Promise<RawPixelFrame | null> {
+    const frame = await this.readRaw(frameIndex, opts);
+    return frame && { ...frame, data: frame.data.slice() };
+  }
+
+  /** {@link getRawFrame} without the copy: the kept frame itself, not to be changed. */
+  private async readRaw(
     frameIndex: number,
     opts?: GetRawFrameOptions
   ): Promise<RawPixelFrame | null> {
@@ -299,7 +309,7 @@ export class RawHdf5VideoBackend implements VideoBackend {
         let lo = Infinity;
         let hi = -Infinity;
         for (const i of picks) {
-          const raw = await this.getRawFrame(i);
+          const raw = await this.readRaw(i);
           if (!raw || Number.isNaN(raw.min)) continue;
           lo = Math.min(lo, raw.min);
           hi = Math.max(hi, raw.max);
@@ -320,7 +330,7 @@ export class RawHdf5VideoBackend implements VideoBackend {
   }
 
   async getFrame(frameIndex: number): Promise<VideoFrame | null> {
-    const raw = await this.getRawFrame(frameIndex);
+    const raw = await this.readRaw(frameIndex);
     if (!raw) return null;
     const { width, height, channels } = raw;
     let rgba: Uint8ClampedArray;
