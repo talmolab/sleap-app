@@ -37,7 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { isTauri } from "../../platform/index";
-import { openPreferences, type OpenTarget } from "@/stores/preferencesStore";
+import { openPreferences, usePreferencesStore, type OpenTarget } from "@/stores/preferencesStore";
 import { AiConnectorSection } from "./AiConnectorSection";
 import {
   classifyVersion,
@@ -882,6 +882,8 @@ export function AppUpdateSection() {
     const { stopServingBeforeAppRestart } = await import("@/lib/managedWorkerStop");
     if (!(await stopServingBeforeAppRestart())) return;
     setUpdating(true);
+    // Preferences locks its Update channel row too.
+    usePreferencesStore.setState({ appUpdateInstalling: true });
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       // Pinned to the exact version shown/clicked: install_update refuses
@@ -902,6 +904,7 @@ export function AppUpdateSection() {
         description: err instanceof Error ? err.message : String(err),
       });
       setUpdating(false);
+      usePreferencesStore.setState({ appUpdateInstalling: false });
       // Forced: install_update's own rejection (e.g. a newer version landed
       // on this channel since we last checked) means the cached result is
       // now known-stale -- reusing it here would just reproduce the same

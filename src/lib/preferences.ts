@@ -1,19 +1,16 @@
 /**
- * App-wide preference helpers: Preferences ▸ Advanced ▸ Reset all and the
- * frame step sizes (Preferences ▸ Navigation). The reset also puts keyboard
- * shortcuts back (`shortcutOverrides`; PyQt keeps those in shortcuts.yaml
- * and resets them from the Shortcuts dialog).
+ * The app store's part of Preferences ▸ Advanced ▸ Reset all (the rest is in
+ * lib/settings/reset.ts). The reset also puts keyboard shortcuts back
+ * (`shortcutOverrides`; PyQt keeps those in shortcuts.yaml and resets them
+ * from the Shortcuts dialog).
  *
- * PyQt SLEAP keeps these in `preferences.yaml` (`sleap/prefs.py`): "Reset
- * preferences to defaults..." rewrites that file with its defaults, and the
- * "medium step size" / "large step size" entries set how far Ctrl+arrow and
- * Ctrl+Shift+arrow jump. sleap-app keeps the same preferences in the persisted
- * app store (`PERSISTED_KEYS`).
+ * PyQt SLEAP keeps its preferences in `preferences.yaml` (`sleap/prefs.py`),
+ * which "Reset preferences to defaults..." rewrites with its defaults.
+ * sleap-app keeps the same preferences in the persisted app store
+ * (`PERSISTED_KEYS`).
  */
 
 import { useAppStore, PERSISTED_KEYS, type AppState } from "@/stores/appStore";
-import { confirmDialog } from "@/stores/confirmStore";
-import { isValidStepSize } from "@/lib/shortcuts";
 
 /**
  * Persisted keys a preferences reset leaves alone. They are saved alongside the
@@ -59,30 +56,3 @@ export function resetPreferencesToDefaults(): void {
   }
 }
 
-/** Ask first, then reset. Resolves whether the preferences were reset. */
-export async function confirmAndResetPreferences(): Promise<boolean> {
-  const ok = await confirmDialog({
-    title: "Reset Preferences",
-    message:
-      "Reset all preferences to their defaults?\n\n" +
-      "This resets display settings (colors, marker and label sizes, trails), " +
-      "navigation and playback settings (step sizes, navigation scope, playback speed), labeling defaults " +
-      "(placement method, new node state), keyboard shortcuts, the panel layout and sizes, the text size and the package export format.\n" +
-      "Your projects, recent projects, video path fixes, track colors, update channel and usage data setting are kept.",
-    confirmLabel: "Reset",
-    destructive: true,
-  });
-  if (ok) resetPreferencesToDefaults();
-  return ok;
-}
-
-/**
- * Parse a frame step size typed by the user: a whole number of frames, at
- * least 1. Returns null for anything else.
- */
-export function parseStepSize(text: string): number | null {
-  const trimmed = text.trim();
-  if (!/^\d+$/.test(trimmed)) return null;
-  const n = Number(trimmed);
-  return isValidStepSize(n) ? n : null;
-}

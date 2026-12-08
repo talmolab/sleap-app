@@ -389,6 +389,13 @@ export const MAGNIFIER_SETTINGS: SettingDef[] = [
         { value: "centroid", label: "Centroid" },
         ...(useAppStore.getState().skeleton?.nodes ?? []).map((n) => ({ value: n.name, label: n.name })),
       ],
+      // The saved node is kept for the projects that have it.
+      fallback: "centroid",
+    },
+    note: () => {
+      const { trailNode, skeleton } = useAppStore.getState();
+      if (trailNode === "centroid" || !skeleton || skeleton.nodes.some((n) => n.name === trailNode)) return null;
+      return `This skeleton has no “${trailNode}” node, so trails follow the centroid.`;
     },
     format: (v) => (v === "centroid" ? "Centroid" : String(v)),
     ...appSetting("trailNode", draw),

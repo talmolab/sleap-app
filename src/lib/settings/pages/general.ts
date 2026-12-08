@@ -2,7 +2,8 @@
 
 import { useAppStore } from "@/stores/appStore";
 import { GRAPH_SPECS, getGraphSpec, reconcileReduction, type StatisticGraphType } from "@/lib/statisticSeries";
-import { isValidStepSize, MAX_STEP_SIZE } from "@/lib/shortcuts";
+import { isValidStepSize, mainShortcut, MAX_STEP_SIZE } from "@/lib/shortcuts";
+import { formatShortcut } from "@/lib/formatShortcut";
 import { PLAYBACK_SPEEDS } from "@/lib/persistedUiState";
 import { appSetting } from "../adapters";
 import { confirmAndShowDismissedAgain } from "../dismissed";
@@ -94,6 +95,16 @@ export const GENERAL_SETTINGS: SettingDef[] = [
 const stepValidate = (v: unknown) =>
   isValidStepSize(v) ? null : `Enter a whole number of frames from 1 to ${MAX_STEP_SIZE.toLocaleString()}.`;
 
+/** The keys that jump by a step size, as this user has them, named as on this computer. */
+const stepKeys = (size: "medium" | "large") => () => {
+  const overrides = useAppStore.getState().shortcutOverrides;
+  const keys = [`frame prev ${size} step`, `frame next ${size} step`]
+    .map((action) => mainShortcut(action, overrides))
+    .filter((key): key is string => !!key)
+    .map((key) => formatShortcut(key));
+  return keys.length > 0 ? `Frames jumped by ${keys.join(" and ")}.` : "Frames per jump. No shortcut keys are set for it.";
+};
+
 const PLAYBACK_FPS_OPTIONS = [
   { value: "video", label: "Video's own frame rate" },
   { value: "30", label: "30 fps" },
@@ -129,6 +140,7 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     section: "Arrow keys",
     label: "Medium step",
     description: "Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS).",
+    liveDescription: stepKeys("medium"),
     docs: "guides/navigation#moving-between-frames",
     aliases: ["frame step sizes", "medium step size", "jump"],
     control: { kind: "number", min: 1, max: MAX_STEP_SIZE, unit: "frames" },
@@ -142,6 +154,7 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     section: "Arrow keys",
     label: "Large step",
     description: "Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right.",
+    liveDescription: stepKeys("large"),
     docs: "guides/navigation#moving-between-frames",
     aliases: ["frame step sizes", "large step size", "jump"],
     control: { kind: "number", min: 1, max: MAX_STEP_SIZE, unit: "frames" },

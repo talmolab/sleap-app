@@ -13,8 +13,8 @@
  * access, and a banner listing anything that needs a restart.
  *
  * Key presses inside the window stay inside it (the app's shortcuts don't
- * fire while you type here); Esc closes it and Ctrl/⌘+Z undoes the last
- * preference change.
+ * fire while you type here), and so do their releases; Esc closes it (or the
+ * dropdown open in it) and Ctrl/⌘+Z undoes the last preference change.
  */
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -22,6 +22,7 @@ import { ExternalLink, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { OverlayErrorBoundary } from "@/components/layout/OverlayErrorBoundary";
 import { cn } from "@/lib/utils";
 import { isMac, isTauri } from "@/lib/platform";
 import { openExternal } from "@/lib/openExternal";
@@ -33,11 +34,13 @@ import { matchesQuery } from "@/lib/settings/search";
 import type { SettingDef } from "@/lib/settings/types";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
-import { isPreferencesFileError, usePreferencesStore } from "@/stores/preferencesStore";
+import { isPreferencesFileError, isPreviewing, usePreferencesStore } from "@/stores/preferencesStore";
 import { SettingRow } from "./SettingRow";
 
 const W = 760;
 const H = 620;
+
+const MODIFIER_KEYS = new Set(["Control", "Meta", "Shift", "Alt"]);
 
 /** Re-render when any setting (or what their options depend on) changes. */
 function useRegistryVersion(): number {
@@ -103,10 +106,55 @@ function RowList({ defs, focusId }: { defs: SettingDef[]; focusId: string | null
   );
 }
 
+/** How long a menu or dialog that opened the window may take to hand focus back. */
+const FOCUS_HANDBACK_MS = 500;
+
+/**
+ * Focus the window, unless something in it already has focus. A menu or
+ * Search Menus returns focus to where it was as it closes, after the window
+ * has taken it, so for a moment focus that moves away without a click or a
+ * key is taken back (twice at most: a modal dialog that is open keeps it).
+ */
+function focusWindow(root: HTMLElement | null): (() => void) | undefined {
+  if (!root || root.contains(document.activeElement)) return;
+  root.focus({ preventScroll: true });
+  let tries = 2;
+  const onFocusIn = (e: FocusEvent) => {
+    if (root.contains(e.target as Node)) return;
+    if (tries-- > 0) root.focus({ preventScroll: true });
+    else stop();
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    document.removeEventListener("focusin", onFocusIn);
+    window.removeEventListener("pointerdown", stop, true);
+    window.removeEventListener("keydown", stop, true);
+  };
+  const timer = setTimeout(stop, FOCUS_HANDBACK_MS);
+  document.addEventListener("focusin", onFocusIn);
+  window.addEventListener("pointerdown", stop, true);
+  window.addEventListener("keydown", stop, true);
+  return stop;
+}
+
 export function PreferencesWindow() {
   const open = usePreferencesStore((s) => s.open);
   if (!open) return null;
-  return <PreferencesWindowBody />;
+  return (
+    <OverlayErrorBoundary name="Preferences" open={open} onError={closeAfterError}>
+      <PreferencesWindowBody />
+    </OverlayErrorBoundary>
+  );
+}
+
+/**
+ * After an error, reopen on General with no search, in case the page or the
+ * search it was on is what failed.
+ */
+function closeAfterError() {
+  const st = usePreferencesStore.getState();
+  st.setPage("general");
+  st.closePreferences();
 }
 
 function PreferencesWindowBody() {
@@ -120,6 +168,8 @@ function PreferencesWindowBody() {
   const [now, setNow] = useState(() => Date.now());
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** Keys pressed in this window and not yet released. */
+  const keysDown = useRef(new Set<string>());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -128,10 +178,9 @@ function PreferencesWindowBody() {
   useEffect(() => setNow(Date.now()), [st.lastSavedAt]);
   useEffect(() => setConfirmReset(false), [st.page, version]);
 
-  // Focus the window when it opens, so Esc and Ctrl/⌘+Z work right away.
-  useEffect(() => {
-    rootRef.current?.focus();
-  }, []);
+  // Focus the window each time it's asked for, so Esc and Ctrl/⌘+Z work right
+  // away.
+  useEffect(() => focusWindow(rootRef.current), [st.openRequest]);
 
   // A deep-link highlight fades after a moment.
   useEffect(() => {
@@ -149,12 +198,14 @@ function PreferencesWindowBody() {
 
   const pages = pagesWithSettings();
   const page = getPage(st.page);
+  const pageId = page.id;
 
-  const visible = (d: SettingDef) => !d.hidden?.() && (!st.changedOnly || isModified(d));
+  // A slider dragged past its default stays put under "Show changed only".
+  const visible = (d: SettingDef) => !d.hidden?.() && (!st.changedOnly || isModified(d) || isPreviewing(d.id));
   const pageDefs = useMemo(
-    () => SETTINGS.filter((d) => d.page === st.page && visible(d)),
+    () => SETTINGS.filter((d) => d.page === pageId && visible(d)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [st.page, st.changedOnly, version],
+    [pageId, st.changedOnly, version],
   );
   const results = useMemo(
     () =>
@@ -166,7 +217,7 @@ function PreferencesWindowBody() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [st.query, st.changedOnly, version],
   );
-  const changedOnPage = changedResettable(st.page);
+  const changedOnPage = changedResettable(pageId);
 
   const onDragStart = (e: ReactPointerEvent) => {
     if ((e.target as HTMLElement).closest("input,button")) return;
@@ -188,10 +239,15 @@ function PreferencesWindowBody() {
     // Keep key presses here: the app's shortcuts (arrows, letters, ⌘Z…) must
     // not act on the project while the user works in this window.
     e.stopPropagation();
+    if (!MODIFIER_KEYS.has(e.key)) keysDown.current.add(e.code);
     const mod = isMac ? e.metaKey : e.ctrlKey;
     const target = e.target as HTMLElement;
     const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
     if (e.key === "Escape") {
+      // An open dropdown takes its own Esc (Radix closes it and prevents the
+      // default), and React passes the key on here even though the dropdown
+      // is drawn outside the window.
+      if (e.defaultPrevented || !rootRef.current?.contains(target)) return;
       if (st.query && target === searchRef.current) st.setQuery("");
       else st.closePreferences();
     } else if (mod && e.key.toLowerCase() === "z" && !e.shiftKey && !typing) {
@@ -200,10 +256,23 @@ function PreferencesWindowBody() {
     } else if (mod && e.key === ",") {
       e.preventDefault();
       st.closePreferences();
+    } else if (mod && e.key.toLowerCase() === "s") {
+      // Preferences are already saved, and the project is saved from the
+      // workspace: only keep the browser from offering to save the page.
+      e.preventDefault();
     } else if (mod && e.key.toLowerCase() === "f") {
       e.preventDefault();
       searchRef.current?.focus();
     }
+  };
+
+  // Some of the app's shortcuts act on release (Space: next suggestion), so a
+  // key pressed here must be released here too. Other releases go through: the
+  // viewer saw those presses (the Ctrl of Ctrl+, that opened this window) and
+  // would think the key was still held. So do modifiers, which do nothing on
+  // release but end such a hold.
+  const onKeyUp = (e: React.KeyboardEvent) => {
+    if (keysDown.current.delete(e.code)) e.stopPropagation();
   };
 
   const where = isTauri ? "on this computer" : "in this browser";
@@ -218,6 +287,7 @@ function PreferencesWindowBody() {
       tabIndex={-1}
       data-preferences-window
       onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
       className="fixed z-40 flex flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-2xl outline-none"
       style={{
         left: pos.x,
@@ -253,7 +323,7 @@ function PreferencesWindowBody() {
         <nav aria-label="Preference pages" className="w-48 shrink-0 overflow-y-auto border-r border-border p-2">
           {pages.map((p) => {
             const changed = SETTINGS.filter((d) => d.page === p.id && isAvailable(d) && isModified(d)).length;
-            const current = !st.query && p.id === st.page;
+            const current = !st.query && p.id === pageId;
             return (
               <button
                 key={p.id}
@@ -400,7 +470,7 @@ function PreferencesWindowBody() {
                 return;
               }
               setConfirmReset(false);
-              await resetPage(st.page);
+              await resetPage(pageId);
             }}
           >
             {confirmReset ? `Reset ${listNames(changedOnPage, 3)}?` : "Restore page defaults"}
