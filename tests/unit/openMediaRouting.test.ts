@@ -19,7 +19,10 @@ type Resolution = { action: string; label: string | null };
 let resolution: Resolution = { action: "reuse", label: "main" };
 /** Where Rust says particular paths are (else `resolution`). */
 let resolutionOf: Record<string, Resolution> = {};
-const mockInvoke = vi.fn(async (_cmd: string, args: { path: string }) => {
+/** Folders on disk, and the images in them. */
+let folders: Record<string, string[]> = {};
+const mockInvoke = vi.fn(async (cmd: string, args: { path: string }) => {
+  if (cmd.endsWith("list_image_files")) return folders[args.path] ?? null;
   return resolutionOf[args.path] ?? resolution;
 });
 const focused: string[] = [];
@@ -60,6 +63,7 @@ beforeEach(() => {
   }
   resolution = { action: "reuse", label: "main" };
   resolutionOf = {};
+  folders = {};
   focused.length = 0;
 });
 
@@ -97,11 +101,37 @@ describe("loadPathsHere (cold start / ?openFile= / load-file)", () => {
   });
 });
 
+describe("a folder from the command line or the Dock", () => {
+  it("opens as its images, with or without a trailing separator", async () => {
+    folders = { "/d/frames": ["/d/frames/a.png"], "C:\\d\\run.v2": [] };
+    await loadPathsHere(["/d/frames"]);
+    expect(mockOpenMedia).toHaveBeenLastCalledWith(["/d/frames/"]);
+    await loadPathsHere(["C:\\d\\run.v2"]);
+    expect(mockOpenMedia).toHaveBeenLastCalledWith(["C:\\d\\run.v2\\"]);
+    expect(mockLoadProjectFromPath).not.toHaveBeenCalled();
+  });
+
+  it("goes through the window gate too", async () => {
+    folders = { "/d/frames": ["/d/frames/a.png"] };
+    await openOrFocusPath("/d/frames");
+    expect(mockOpenMedia).toHaveBeenCalledWith(["/d/frames/"]);
+  });
+
+  it("leaves other files to the project loader, and doesn't probe projects or videos", async () => {
+    await loadPathsHere(["/d/notes.txt"]);
+    expect(mockLoadProjectFromPath).toHaveBeenCalledTimes(1);
+    mockInvoke.mockClear();
+    await loadPathsHere(["/p/labels.slp"]);
+    await loadPathsHere(["/v/clip.mp4"]);
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+});
+
 describe("openOrFocusPath / openOrFocusMediaPaths (window gate)", () => {
   it("an empty window loads the video in place, as media", async () => {
     await openOrFocusPath("/v/clip.mkv");
     expect(mockInvoke).toHaveBeenCalledTimes(1);
-    expect(mockInvoke.mock.calls[0]![1].path).toBe("/v/clip.mkv"); // keyed by the video's own path
+    expect(((mockInvoke.mock.calls[0] as unknown[])[1] as { path: string }).path).toBe("/v/clip.mkv"); // keyed by the video's own path
     expect(mockOpenMedia).toHaveBeenCalledWith(["/v/clip.mkv"]);
     expect(mockLoadProjectFromPath).not.toHaveBeenCalled();
   });

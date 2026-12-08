@@ -195,11 +195,14 @@ export async function focusWindow(label: string): Promise<void> {
  * With / `?openFile=` window, a routed `load-file`, or this window being the
  * empty target). Routed by extension BEFORE anything is read
  * ({@link planLoadHere}): videos open as an untitled project, anything else
- * goes through the `.slp` loader.
+ * goes through the `.slp` loader. A folder, which the command line and the
+ * Dock name without a trailing separator, opens as its images.
  */
 export async function loadPathsHere(paths: readonly string[]): Promise<void> {
   const { isMediaOpenTarget } = await import("./openMedia");
-  const plan = planLoadHere(paths, isMediaOpenTarget);
+  const { markFolderPaths } = await import("./imageSequence");
+  const marked = await markFolderPaths(paths.filter((p) => p !== ""));
+  const plan = planLoadHere(marked, isMediaOpenTarget);
   if (plan.kind === "none") return;
   if (plan.kind === "media") {
     const { openMediaAsProject } = await import("./openMedia");
