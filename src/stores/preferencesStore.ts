@@ -11,6 +11,7 @@
 
 import { create } from "zustand";
 import { valuesEqual } from "@/lib/settings/values";
+import { holdSaved } from "@/lib/settings/crossWindowStorage";
 import { isSettingsPageId } from "@/lib/settings/pageList";
 import { isValueSetting, type SettingDef, type SettingsPageId } from "@/lib/settings/types";
 import { countPreference } from "@/lib/analytics";
@@ -83,9 +84,10 @@ interface PreferencesState {
    */
   applySetting: (id: string, value: unknown, opts?: { record?: boolean; label?: string }) => Promise<string | null>;
   /**
-   * Show a value without saving it as a change (a slider being dragged). The
-   * next `applySetting` of the same setting records one change from the value
-   * before the first preview; `cancelPreview` puts that value back.
+   * Show a value in this window without saving it (a slider being dragged).
+   * The next `applySetting` of the same setting saves and records one change
+   * from the value before the first preview; `cancelPreview` puts that value
+   * back.
    */
   previewSetting: (id: string, value: unknown) => void;
   cancelPreview: (id: string) => void;
@@ -145,17 +147,29 @@ export function verifySaved(def: SettingDef, storage: Storage = localStorage): s
   }
 }
 
-/** The value each setting being previewed had before its first preview. */
-const beforePreview = new Map<string, unknown>();
+/**
+ * The settings being previewed: the value each had before, and how to let its
+ * live value be saved again.
+ */
+const previews = new Map<string, { value: unknown; release: () => void }>();
+
+/** Stop previewing a setting, leaving its live value as it is. */
+function endPreview(id: string) {
+  const preview = previews.get(id);
+  previews.delete(id);
+  preview?.release();
+  return preview;
+}
 
 /** Whether a setting is being previewed (its slider is being dragged). */
 export function isPreviewing(id: string): boolean {
-  return beforePreview.has(id);
+  return previews.has(id);
 }
 
 /** A setting's value as last saved: `current`, unless that is a preview. */
 export function savedValue(id: string, current: unknown): unknown {
-  return beforePreview.has(id) ? beforePreview.get(id) : current;
+  const preview = previews.get(id);
+  return preview ? preview.value : current;
 }
 
 /** Value captured the first time a restart-only setting changes, so going back to it clears the banner. */
@@ -196,6 +210,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     if (!isValueSetting(def)) return null;
     const invalid = def.validate?.(value);
     if (invalid) return invalid;
+    endPreview(def.id);
     const prev = def.get();
     if (def.apply === "restart" && !valueAtLaunch.has(def.id)) valueAtLaunch.set(def.id, prev);
     try {
@@ -266,17 +281,17 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     clearFocus: () => set({ focusId: null }),
 
     applySetting: async (id, value, opts = {}) => {
+      // Before anything is awaited: the end of a drag would cancel its preview.
+      const preview = endPreview(id);
       const def = await findSetting(id);
       if (!def || !isValueSetting(def)) return `Unknown setting: ${id}`;
-      const prev = beforePreview.has(id) ? beforePreview.get(id) : def.get();
-      beforePreview.delete(id);
-      if (valuesEqual(prev, value)) {
-        // Back where a preview started: nothing to record, but show it.
-        if (!valuesEqual(def.get(), value)) await def.set(value);
-        return null;
-      }
+      const prev = preview ? preview.value : def.get();
       const invalid = def.locked?.() ?? def.validate?.(value);
-      if (invalid) return invalid;
+      if (valuesEqual(prev, value) || invalid) {
+        // No change after all: take back what the preview showed.
+        if (preview) await def.set(prev);
+        return valuesEqual(prev, value) ? null : (invalid ?? null);
+      }
       const error = await write(def, value);
       markSaved(id, error);
       countPreference(id);
@@ -292,18 +307,22 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
 
     previewSetting: (id, value) => {
       const def = getSetting(id);
-      if (!def || !isValueSetting(def) || def.validate?.(value)) return;
-      if (!beforePreview.has(id)) beforePreview.set(id, def.get());
-      // Dragged back to where it started: the slider reports no change.
-      if (valuesEqual(beforePreview.get(id), value)) beforePreview.delete(id);
+      if (!def || !isValueSetting(def) || !def.persisted || def.validate?.(value)) return;
+      if (!previews.has(id)) {
+        const { storageKey, path, live } = def.persisted;
+        previews.set(id, { value: def.get(), release: holdSaved(storageKey, path, live()) });
+      }
       void def.set(value);
+      // Dragged back to where it started: the slider reports no change.
+      if (valuesEqual(previews.get(id)?.value, value)) endPreview(id);
     },
     cancelPreview: (id) => {
-      if (!beforePreview.has(id)) return;
-      const before = beforePreview.get(id);
-      beforePreview.delete(id);
+      const preview = previews.get(id);
+      if (!preview) return;
+      previews.delete(id);
       const def = getSetting(id);
-      if (def && isValueSetting(def)) void def.set(before);
+      if (def && isValueSetting(def)) void def.set(preview.value);
+      preview.release();
     },
 
     applyMany: async (changes, label) => {
@@ -312,6 +331,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       for (const { id, value } of changes) {
         const def = await findSetting(id);
         if (!def || !isValueSetting(def) || def.locked?.()) continue;
+        get().cancelPreview(id);
         const prev = def.get();
         if (valuesEqual(prev, value)) continue;
         error = (await write(def, value)) ?? error;

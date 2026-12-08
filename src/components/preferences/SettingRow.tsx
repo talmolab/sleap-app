@@ -12,7 +12,7 @@
  * saved, as one change, when it's let go.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, ExternalLink, RotateCcw } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
@@ -56,6 +56,67 @@ function savedWhere(def: SettingDef): string {
   return isTauri ? "On this computer." : "In this browser. Clearing site data resets it.";
 }
 
+/**
+ * A slider: shows its value while dragged, and saves it once, when let go. A
+ * drag that ends any other way (the window loses focus, the system takes the
+ * pointer, the row goes away) puts the old value back.
+ */
+function SettingSlider({
+  def,
+  control: c,
+  value,
+  disabled,
+  onChange,
+}: {
+  def: ValueSetting;
+  control: Extract<ValueSetting["control"], { kind: "slider" }>;
+  value: number;
+  disabled: boolean;
+  onChange: (v: unknown) => void;
+}) {
+  const previewSetting = usePreferencesStore((s) => s.previewSetting);
+  const cancelPreview = usePreferencesStore((s) => s.cancelPreview);
+  const dragging = useRef(false);
+  const round = (v: number) => ((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v);
+
+  // After a release there is no preview left to cancel: `onChange` took it.
+  const endDrag = useCallback(() => {
+    dragging.current = false;
+    cancelPreview(def.id);
+  }, [cancelPreview, def.id]);
+  useEffect(() => {
+    window.addEventListener("blur", endDrag);
+    return () => {
+      window.removeEventListener("blur", endDrag);
+      endDrag();
+    };
+  }, [endDrag]);
+
+  return (
+    <div className="flex w-56 items-center gap-3">
+      <Slider
+        aria-label={def.label}
+        min={c.min}
+        max={c.max}
+        step={c.step ?? 1}
+        disabled={disabled}
+        value={[value]}
+        onPointerDown={() => {
+          dragging.current = true;
+        }}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
+        // Arrow keys go straight to onValueCommit.
+        onValueChange={([v]) => {
+          if (dragging.current) previewSetting(def.id, round(v));
+        }}
+        onValueCommit={([v]) => onChange(round(v))}
+      />
+      <span className="w-16 shrink-0 text-right text-xs tabular-nums">{formatValue(def, value)}</span>
+    </div>
+  );
+}
+
 function SettingControl({
   def,
   value,
@@ -72,12 +133,8 @@ function SettingControl({
   setError: (e: string | null) => void;
 }) {
   const c = def.control;
-  const previewSetting = usePreferencesStore((s) => s.previewSetting);
-  const cancelPreview = usePreferencesStore((s) => s.cancelPreview);
   const [draft, setDraft] = useState<string>(String(value ?? ""));
   useEffect(() => setDraft(String(value ?? "")), [value]);
-  // Gone mid-drag (Esc closed the window): put back what the drag changed.
-  useEffect(() => () => cancelPreview(def.id), [cancelPreview, def.id]);
 
   if (c.kind === "toggle") {
     return (
@@ -108,22 +165,7 @@ function SettingControl({
     );
   }
   if (c.kind === "slider") {
-    const round = (v: number) => ((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v);
-    return (
-      <div className="flex w-56 items-center gap-3">
-        <Slider
-          aria-label={def.label}
-          min={c.min}
-          max={c.max}
-          step={c.step ?? 1}
-          disabled={disabled}
-          value={[value as number]}
-          onValueChange={([v]) => previewSetting(def.id, round(v))}
-          onValueCommit={([v]) => onChange(round(v))}
-        />
-        <span className="w-16 shrink-0 text-right text-xs tabular-nums">{formatValue(def, value)}</span>
-      </div>
-    );
+    return <SettingSlider def={def} control={c} value={value as number} disabled={disabled} onChange={onChange} />;
   }
   // number / text: a draft saved on Enter or blur.
   const commit = () => {
