@@ -8,6 +8,12 @@
 //! ever written into an AI app's config, and a SLEAP restart (new token) is
 //! picked up on the next message.
 //!
+//! While SLEAP is closed, any program on this computer can listen on its port.
+//! So on every connection the helper first makes the other end prove it knows
+//! the token, without sending it: the helper sends a random nonce and expects
+//! back an HMAC of it keyed with the token ([`server_proof`]). Only then do
+//! the token and the message go out, on that same connection.
+//!
 //! It is the SLEAP app binary itself, run as `sleap-app --mcp-stdio` (or under
 //! the name `sleap-mcp`): see `is_shim_invocation`. `install_launcher` puts a
 //! stable `~/.sleap/app/bin/sleap-mcp` next to the user's other files so AI
@@ -21,12 +27,13 @@
 use std::io::{BufRead, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use ring::hmac;
 use serde_json::{json, Value};
 
 /// What every tool call says while SLEAP can't be reached.
-pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Environment panel ▸ AI apps), then try again.";
+pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Preferences ▸ Privacy & integrations), then try again.";
 /// The flag that runs the app binary as the helper.
 pub const SHIM_FLAG: &str = "--mcp-stdio";
 /// The helper's name (the stable launcher, and the binary name that selects shim mode).
@@ -36,6 +43,14 @@ const FALLBACK_PROTOCOL: &str = "2025-06-18";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// A little over the bridge's 60 s, so the bridge's own timeout message wins.
 const READ_TIMEOUT: Duration = Duration::from_secs(75);
+/// Where the endpoint proves it is SLEAP (GET, with a [`NONCE_HEADER`]).
+pub const PROOF_PATH: &str = "/mcp/proof";
+/// The helper's random challenge: 64 hex digits.
+pub const NONCE_HEADER: &str = "Sleap-Mcp-Nonce";
+/// How long the other end has to prove it's SLEAP (it doesn't ask the window).
+const PROOF_TIMEOUT: Duration = Duration::from_secs(5);
+/// Most bytes read before the other end has proved it's SLEAP.
+const MAX_PROOF_REPLY: usize = 4096;
 
 /// True when this process should run as the helper instead of the app:
 /// `--mcp-stdio` as the first argument, or the binary is named `sleap-mcp`.
@@ -74,10 +89,90 @@ pub fn read_endpoint(dir: &Path) -> Option<Endpoint> {
     Some(Endpoint { port, auth })
 }
 
-/// POST one JSON-RPC message to `127.0.0.1:port/mcp`. Err = SLEAP not reachable.
+/// 32 random bytes as hex.
+pub fn random_hex() -> Result<String, String> {
+    let mut buf = [0u8; 32];
+    getrandom::getrandom(&mut buf).map_err(|e| e.to_string())?;
+    Ok(hex(&buf))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.is_ascii() || s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
+/// Whether `s` is a nonce the helper could have sent.
+pub fn is_nonce(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// What is signed. The port is in it so that a program on another port can't
+/// pass SLEAP's answer on as its own.
+fn proof_message(port: u16, nonce: &str) -> String {
+    format!("sleap-mcp server proof v1\n{port}\n{nonce}")
+}
+
+/// SLEAP's answer to a helper's nonce: proof that it holds this launch's token.
+pub fn server_proof(token: &str, port: u16, nonce: &str) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
+    hex(hmac::sign(&key, proof_message(port, nonce).as_bytes()).as_ref())
+}
+
+fn proof_ok(token: &str, port: u16, nonce: &str, proof: &str) -> bool {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, token.as_bytes());
+    unhex(proof).is_some_and(|p| hmac::verify(&key, proof_message(port, nonce).as_bytes(), &p).is_ok())
+}
+
+/// Make the program at the other end of `s` prove it is the SLEAP that wrote
+/// the token file. Sends nothing secret.
+fn require_sleap(s: &mut TcpStream, ep: &Endpoint) -> Result<(), String> {
+    let token = ep.auth.strip_prefix("Bearer ").map(str::trim).filter(|t| !t.is_empty()).ok_or("No token")?;
+    let nonce = random_hex()?;
+    let req = format!("GET {PROOF_PATH} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{NONCE_HEADER}: {nonce}\r\n\r\n", ep.port);
+    s.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + PROOF_TIMEOUT;
+    let mut raw = Vec::new();
+    let mut buf = [0u8; 1024];
+    let reply = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || raw.len() > MAX_PROOF_REPLY {
+            return Err("no proof".into());
+        }
+        s.set_read_timeout(Some(left)).map_err(|e| e.to_string())?;
+        match s.read(&mut buf) {
+            Ok(0) => return Err("no proof".into()),
+            Ok(n) => raw.extend_from_slice(&buf[..n]),
+            Err(e) => return Err(e.to_string()),
+        }
+        if let Ok(r) = parse_http(&raw) {
+            break r;
+        }
+    };
+    let proof = serde_json::from_str::<Value>(&reply.body).ok();
+    let proof = proof.as_ref().and_then(|v| v.get("proof")).and_then(Value::as_str).unwrap_or("");
+    if reply.status == 200 && proof_ok(token, ep.port, &nonce, proof) {
+        Ok(())
+    } else {
+        Err("wrong proof".into())
+    }
+}
+
+/// POST one JSON-RPC message to `127.0.0.1:port/mcp`, once the program there
+/// has proved it is SLEAP. Err = SLEAP not reachable (or that isn't SLEAP).
 pub fn post(ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpReply, String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], ep.port));
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+    require_sleap(&mut s, ep).map_err(|e| {
+        // AI apps keep the helper's stderr in their logs.
+        eprintln!("sleap-mcp: the program on port {} didn't prove it is SLEAP ({e}); sent it nothing.", ep.port);
+        e
+    })?;
     s.set_read_timeout(Some(READ_TIMEOUT)).ok();
     let session = session.map(|v| format!("Mcp-Session-Id: {v}\r\n")).unwrap_or_default();
     let req = format!(
@@ -546,6 +641,70 @@ mod tests {
         assert!(parse_http(b"garbage").is_err());
     }
 
+    /// A program squatting on SLEAP's port: answers everything with `reply`, and
+    /// returns all it was sent.
+    fn squatter(reply: impl Fn(u16, &str) -> String + Send + 'static) -> (u16, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+            let (mut got, mut buf) = (String::new(), [0u8; 4096]);
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                got.push_str(&text);
+                let body = reply(port, &text);
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+            got
+        });
+        (port, h)
+    }
+
+    fn sent_nonce(req: &str) -> String {
+        req.lines().find_map(|l| l.strip_prefix(&format!("{NONCE_HEADER}: "))).unwrap_or("").trim().to_string()
+    }
+
+    // Why: with SLEAP closed any local program can take its port. It must get neither the token nor the AI app's
+    // message, and its answer must never reach the AI app.
+    #[test]
+    fn sends_nothing_to_a_program_that_isnt_sleap() {
+        type Answer = fn(u16, &str) -> String;
+        let answers: [Answer; 4] = [
+            // A plausible MCP answer, no proof at all.
+            |_, _| r#"{"jsonrpc":"2.0","id":2,"result":{}}"#.into(),
+            // A proof made with the wrong token.
+            |port, req| json!({ "proof": server_proof("guess", port, &sent_nonce(req)) }).to_string(),
+            // A real proof for another port (passed on from SLEAP), or for another nonce (replayed).
+            |port, req| json!({ "proof": server_proof("s3cret-token", port ^ 1, &sent_nonce(req)) }).to_string(),
+            |port, _| json!({ "proof": server_proof("s3cret-token", port, &"a".repeat(64)) }).to_string(),
+        ];
+        for answer in answers {
+            let (port, h) = squatter(answer);
+            let ep = Endpoint { port, auth: "Bearer s3cret-token".into() };
+            assert!(post(&ep, Some("sess"), r#"{"private":"message"}"#).is_err());
+            let got = h.join().unwrap();
+            assert!(!got.contains("s3cret-token") && !got.contains("private") && !got.contains("sess"), "{got}");
+        }
+    }
+
+    // Why: the proof is what stands between the token and a squatter, so it must need the exact token, port and nonce.
+    #[test]
+    fn a_proof_only_fits_its_token_port_and_nonce() {
+        let (n, other) = ("a".repeat(64), "b".repeat(64));
+        let p = server_proof("t", 5, &n);
+        assert!(proof_ok("t", 5, &n, &p));
+        assert!(!proof_ok("u", 5, &n, &p) && !proof_ok("t", 6, &n, &p) && !proof_ok("t", 5, &other, &p));
+        for bad in ["", "zz", "abc", "é", &p[..62]] {
+            assert!(!proof_ok("t", 5, &n, bad));
+        }
+        assert!(is_nonce(&random_hex().unwrap()));
+        assert!(!is_nonce("") && !is_nonce(&"g".repeat(64)) && !is_nonce(&"a".repeat(63)));
+    }
+
     // Why: the launcher must run this binary in shim mode, even from a path with spaces/quotes.
     #[test]
     fn launcher_script_quotes_the_program() {
@@ -690,6 +849,7 @@ mod tests {
         let r = parse(shim.handle_line(CALL));
         assert_eq!(r["result"]["isError"], true);
         assert_eq!(r["result"]["content"][0]["text"], CLOSED_MESSAGE);
+        assert!(CLOSED_MESSAGE.contains("Preferences ▸ Privacy & integrations"), "where the switch is");
         let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#));
         assert!(r["result"].is_object());
         let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"x"}}"#));
