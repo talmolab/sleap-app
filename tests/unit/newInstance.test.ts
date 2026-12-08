@@ -30,7 +30,25 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
   },
 }));
 
+// The file lists Rust keeps for new windows.
+const kept = new Map<string, string[]>();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (cmd: string, args: { paths?: string[]; key?: string }) => {
+    if (cmd.endsWith("stash_open_paths")) {
+      kept.set(`k${kept.size}`, args.paths!);
+      return `k${kept.size - 1}`;
+    }
+    if (cmd.endsWith("take_open_paths")) {
+      const paths = kept.get(args.key!) ?? [];
+      kept.delete(args.key!);
+      return paths;
+    }
+    throw new Error(`unexpected command ${cmd}`);
+  },
+}));
+
 import { openNewInstance } from "@/lib/newInstance";
+import { stripSpawnedPaths, takeSpawnedPaths, wasSpawnedWithPaths } from "@/lib/windowRouting";
 
 // Recorded window.open calls (captured with the types we want to assert on —
 // the bun-test mock's own `.mock.calls` args are typed too loosely to index).
@@ -97,5 +115,34 @@ describe("openNewInstance", () => {
     await openNewInstance({ tutorial: true });
 
     expect(String(createdWindows[0].opts.url)).toContain("tutorial=1");
+  });
+
+  it("puts a few files in the new window's URL", async () => {
+    platformIsTauri = true;
+    createdWindows.length = 0;
+    const files = ["C:\\v\\a.mp4", "/v/b c.mp4"];
+
+    await openNewInstance({ files });
+
+    const { search } = new URL(String(createdWindows[0].opts.url), "http://localhost");
+    expect(kept.size).toBe(0);
+    expect(wasSpawnedWithPaths(search)).toBe(true);
+    expect(await takeSpawnedPaths(search)).toEqual(files);
+  });
+
+  it("hands thousands of files over by a short key, once", async () => {
+    platformIsTauri = true;
+    createdWindows.length = 0;
+    const files = Array.from({ length: 5000 }, (_, i) => `/data/long run/frame_${i}.png`);
+
+    await openNewInstance({ files });
+
+    const url = String(createdWindows[0].opts.url);
+    expect(url.length).toBeLessThan(200);
+    const { search } = new URL(url, "http://localhost");
+    expect(wasSpawnedWithPaths(search)).toBe(true);
+    expect(await takeSpawnedPaths(search)).toEqual(files);
+    expect(await takeSpawnedPaths(search)).toEqual([]);
+    expect(wasSpawnedWithPaths(new URL(stripSpawnedPaths(`http://localhost/${search}`)).search)).toBe(false);
   });
 });

@@ -21,7 +21,13 @@ import {
   type OpenUrlRequest,
 } from "./lib/urlOpen";
 import { getSleapShareBaseUrl } from "./lib/sleapShare/config";
-import { readOpenFileParams } from "./lib/windowRouting";
+import {
+  loadFilePaths,
+  stripSpawnedPaths,
+  takeSpawnedPaths,
+  wasSpawnedWithPaths,
+  type LoadFileEvent,
+} from "./lib/windowRouting";
 import { takeDroppedFolders } from "./lib/droppedFolders";
 import { isTauri } from "./platform";
 import { quitApp, setupCloseHandler } from "./lib/quit";
@@ -73,7 +79,7 @@ async function openUrlRequestHere(req: OpenUrlRequest): Promise<void> {
 // cold-start opens and for a window spawned specifically to hold a file. Routed
 // by extension before any read: a `.slp` goes through the project loader, a
 // bare video opens as an untitled project (see windowRouting.loadPathsHere).
-async function loadPathHere(...paths: string[]): Promise<void> {
+async function loadPathHere(paths: string[]): Promise<void> {
   const { loadPathsHere } = await import("./lib/windowRouting");
   await loadPathsHere(paths);
 }
@@ -232,16 +238,14 @@ export default function App() {
     (async () => {
       // One path for a `.slp` window; one per video when several videos were
       // opened together (they become one untitled project).
-      const spawned = readOpenFileParams(window.location.search);
-      if (spawned.length > 0) {
+      const search = window.location.search;
+      if (wasSpawnedWithPaths(search)) {
         // Strip the param so a later reload of this window doesn't reopen the
         // original file (this window may hold a different project by then).
-        const url = new URL(window.location.href);
-        url.searchParams.delete("openFile");
-        window.history.replaceState(null, "", url.toString());
-        await loadPathHere(...spawned).catch((err) =>
-          console.warn("[app] Failed to open spawned-window file:", err)
-        );
+        window.history.replaceState(null, "", stripSpawnedPaths(window.location.href));
+        await takeSpawnedPaths(search)
+          .then(loadPathHere)
+          .catch((err) => console.warn("[app] Failed to open spawned-window file:", err));
         return;
       }
       const spawnedUrl = readOpenRequest(window.location.search, window.location.hash);
@@ -255,7 +259,7 @@ export default function App() {
       const path = await takeInitialFile();
       if (path) {
         console.log("[app] Loading initial file:", path);
-        await loadPathHere(path).catch((err) =>
+        await loadPathHere([path]).catch((err) =>
           console.warn("[app] Failed to load initial file:", err)
         );
         return;
@@ -334,12 +338,8 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     (async () => {
       const { listen } = await import("@tauri-apps/api/event");
-      // `paths` is set when several videos were opened together (one project).
-      const fn = await listen<{ path: string; paths?: string[] }>("load-file", async (event) => {
-        const path = event.payload?.path;
-        const paths = event.payload?.paths?.length ? event.payload.paths : path ? [path] : [];
-        if (paths.length === 0) return;
-        await loadPathHere(...paths).catch((err) =>
+      const fn = await listen<LoadFileEvent>("load-file", async (event) => {
+        await loadPathHere(loadFilePaths(event.payload)).catch((err) =>
           console.warn("[app] Failed to load routed file:", err)
         );
       });

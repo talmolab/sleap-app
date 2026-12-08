@@ -99,6 +99,46 @@ export function readOpenFileParams(search: string): string[] {
   return new URLSearchParams(search).getAll("openFile").filter((p) => p !== "");
 }
 
+/** The URL params that name files for a spawned window to load. */
+const SPAWN_PARAMS = ["openFile", "openList"];
+
+/**
+ * The files a window was spawned to load: those in its URL, or the list kept in
+ * Rust because it was too long for one (`?openList=<key>`, see newInstance.ts).
+ * A kept list can be read once.
+ */
+export async function takeSpawnedPaths(search: string): Promise<string[]> {
+  const key = new URLSearchParams(search).get("openList");
+  if (!key) return readOpenFileParams(search);
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string[]>(sleapCmd("take_open_paths"), { key });
+}
+
+/** True when a window was spawned to load files ({@link takeSpawnedPaths}). Pure. */
+export function wasSpawnedWithPaths(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return SPAWN_PARAMS.some((name) => !!params.get(name));
+}
+
+/** `href` without the files to load, so that a reload doesn't open them again. Pure. */
+export function stripSpawnedPaths(href: string): string {
+  const url = new URL(href);
+  for (const name of SPAWN_PARAMS) url.searchParams.delete(name);
+  return url.toString();
+}
+
+/** The `load-file` event: `paths` when several videos were opened together. */
+export interface LoadFileEvent {
+  path: string;
+  paths?: string[];
+}
+
+/** The files a `load-file` event asks this window to load. Pure. */
+export function loadFilePaths(payload: LoadFileEvent | null | undefined): string[] {
+  if (payload?.paths?.length) return payload.paths;
+  return payload?.path ? [payload.path] : [];
+}
+
 /**
  * What loading `paths` into THIS window means, routed by extension BEFORE any
  * read: all media → one untitled project holding every video
@@ -220,7 +260,8 @@ async function openOrFocusPaths(paths: readonly string[]): Promise<void> {
       return;
     case "loadElsewhere": {
       const { emitTo } = await import("@tauri-apps/api/event");
-      await emitTo(plan.label, "load-file", { path: key, paths: list });
+      const payload: LoadFileEvent = { path: key, paths: list };
+      await emitTo(plan.label, "load-file", payload);
       await focusWindow(plan.label);
       return;
     }

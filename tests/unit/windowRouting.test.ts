@@ -4,6 +4,9 @@ import {
   planSlpDrop,
   readOpenFileParam,
   readOpenFileParams,
+  loadFilePaths,
+  stripSpawnedPaths,
+  wasSpawnedWithPaths,
   planLoadHere,
   type Resolution,
 } from "@/lib/windowRouting";
@@ -163,6 +166,25 @@ describe("readOpenFileParams (several videos → one window)", () => {
     expect(readOpenFileParams("?openFile=%2Fa.slp")).toEqual(["/a.slp"]);
     expect(readOpenFileParams("?forceLibavH264")).toEqual([]);
     expect(readOpenFileParams("?openFile=")).toEqual([]);
+  });
+});
+
+describe("what a window is asked to load", () => {
+  test("a spawned window has files in its URL, which are then stripped", () => {
+    expect(wasSpawnedWithPaths("?openFile=%2Fa.mp4&openFile=%2Fb.mp4")).toBe(true);
+    expect(wasSpawnedWithPaths("?openList=3")).toBe(true);
+    expect(wasSpawnedWithPaths("?tutorial=1")).toBe(false);
+    expect(wasSpawnedWithPaths("")).toBe(false);
+    expect(stripSpawnedPaths("http://localhost:1/?openFile=%2Fa.mp4&openFile=%2Fb&tutorial=1#v=2")).toBe(
+      "http://localhost:1/?tutorial=1#v=2"
+    );
+  });
+
+  test("a load-file event asks for all its files, or the one", () => {
+    expect(loadFilePaths({ path: "/a.mp4", paths: ["/a.mp4", "/b.mp4"] })).toEqual(["/a.mp4", "/b.mp4"]);
+    expect(loadFilePaths({ path: "/a.slp" })).toEqual(["/a.slp"]);
+    expect(loadFilePaths({ path: "/a.slp", paths: [] })).toEqual(["/a.slp"]);
+    expect(loadFilePaths(null)).toEqual([]);
   });
 });
 

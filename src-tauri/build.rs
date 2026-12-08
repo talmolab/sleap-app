@@ -40,6 +40,8 @@ fn main() {
                     "get_initial_url",
                     "resolve_open",
                     "window_set_file",
+                    "stash_open_paths",
+                    "take_open_paths",
                     "read_image_file",
                     "list_image_files",
                     "path_exists",

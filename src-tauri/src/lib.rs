@@ -46,6 +46,40 @@ fn get_initial_file(state: tauri::State<InitialFile>) -> Option<String> {
     state.0.lock().unwrap().take()
 }
 
+/// File lists handed to a new window that are too long for its URL, by key.
+#[derive(Default)]
+struct OpenLists {
+    next: u64,
+    lists: HashMap<String, Vec<String>>,
+}
+
+impl OpenLists {
+    fn stash(&mut self, paths: Vec<String>) -> String {
+        self.next += 1;
+        let key = self.next.to_string();
+        self.lists.insert(key.clone(), paths);
+        key
+    }
+
+    fn take(&mut self, key: &str) -> Vec<String> {
+        self.lists.remove(key).unwrap_or_default()
+    }
+}
+
+struct PendingOpenLists(Mutex<OpenLists>);
+
+/// Keeps `paths` for a window about to open (`?openList=<key>`), and returns the key.
+#[tauri::command]
+fn stash_open_paths(state: tauri::State<PendingOpenLists>, paths: Vec<String>) -> String {
+    state.0.lock().unwrap().stash(paths)
+}
+
+/// Returns (and forgets) the paths kept under `key`; none if it was taken already.
+#[tauri::command]
+fn take_open_paths(state: tauri::State<PendingOpenLists>, key: String) -> Vec<String> {
+    state.0.lock().unwrap().take(&key)
+}
+
 /// Holds a `sleap://` deep-link URL passed on launch or while running, consumed once.
 struct InitialUrl(Mutex<Option<String>>);
 
@@ -821,6 +855,8 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             get_initial_url,
             resolve_open,
             window_set_file,
+            stash_open_paths,
+            take_open_paths,
             read_image_file,
             list_image_files,
             path_exists,
@@ -1229,6 +1265,7 @@ pub fn run() {
     .manage(OverlayServe(Mutex::new(Vec::new())))
     .manage(WriteHandle(Mutex::new(None)))
     .manage(WindowFiles(Mutex::new(HashMap::new())))
+    .manage(PendingOpenLists(Mutex::default()))
     .manage(iroh_client::IrohClients::default())
     .manage(iroh_client::IrohPairInvites::default())
     .manage(managed_worker::ManagedWorker::default())
@@ -1566,6 +1603,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_lists_are_kept_apart_and_taken_once() {
+        let mut lists = OpenLists::default();
+        let a = lists.stash(vec!["/a.png".into(), "/b.png".into()]);
+        let b = lists.stash(vec!["/c.png".into()]);
+        assert_eq!(lists.take(&a), vec!["/a.png", "/b.png"]);
+        assert!(lists.take(&a).is_empty());
+        assert_eq!(lists.take(&b), vec!["/c.png"]);
+    }
 
     #[test]
     fn tiff_stacks_get_cached_read_handles() {
