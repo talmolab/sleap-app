@@ -108,7 +108,8 @@ export function takeDroppedFolders(dt: DataTransfer | null): Promise<File[]> | n
     const out: File[] = [];
     for (const t of taken) {
       if (t.entry?.isDirectory) {
-        out.push(...(await filesFromDirEntry(t.entry as unknown as DirEntryLike)));
+        const files = await filesFromDirEntry(t.entry as unknown as DirEntryLike);
+        for (const f of files) out.push(f);
       } else if (t.file) {
         out.push(t.file);
       }

@@ -147,6 +147,16 @@ export type MediaGroup =
   | { kind: "single"; picked: PickedVideoFile }
   | { kind: "sequence"; items: PickedVideoFile[] };
 
+/**
+ * True when a TIFF's description says ImageJ stored several images in it.
+ * ImageJ writes a large stack with a single page directory (page 0) followed by
+ * the other images' pixels, so the directory count alone says "one page". Pure.
+ */
+export function isImageJStack(description: string | undefined): boolean {
+  if (!description || !/^ImageJ=/m.test(description)) return false;
+  return Number(/^images=(\d+)/m.exec(description)?.[1] ?? 1) > 1;
+}
+
 /** Read whether a TIFF has more than one page, and its size (header only). */
 export async function inspectTiff(picked: PickedVideoFile): Promise<TiffInfo | null> {
   let source: ByteSource | null = null;
@@ -155,9 +165,9 @@ export async function inspectTiff(picked: PickedVideoFile): Promise<TiffInfo | n
       ? new RangeByteSource(await makeVideoRangeSource(picked.absPath))
       : new BlobByteSource(picked.file);
     const tf = await TiffFile.open(source, { name: getBasename(picked.absPath ?? picked.file.name) });
-    const page0 = await tf.page(0);
+    const page0 = await tf.page(0, true);
     if (!page0) return null;
-    const multiPage = await tf.hasPage(1);
+    const multiPage = (await tf.hasPage(1)) || isImageJStack(page0.description);
     return { multiPage, width: page0.width, height: page0.height };
   } catch {
     return null; // unreadable: let the open itself report why

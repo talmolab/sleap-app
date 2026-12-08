@@ -174,7 +174,8 @@ export async function routeDroppedPaths(paths: string[]): Promise<void> {
   }
   const videos: PickedVideoFile[] = [];
   for (const p of media) {
-    videos.push(...pickedFromPaths(isFolderTarget(p) ? (await listFolderImages(p)) ?? [] : [p]));
+    const files = isFolderTarget(p) ? (await listFolderImages(p)) ?? [] : [p];
+    for (const picked of pickedFromPaths(files)) videos.push(picked);
   }
   if (videos.length) return promptAddVideos(videos, media);
   rejectUnsupported(paths);

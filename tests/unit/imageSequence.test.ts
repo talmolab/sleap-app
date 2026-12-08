@@ -8,6 +8,7 @@
 import { describe, it, expect, vi } from "../bun-test";
 import path from "node:path";
 import fs from "node:fs";
+import { tinyTiff } from "./helpers/tinyTiff";
 import { ImageVideoBackend, Labels, Skeleton, loadSlp, saveSlpToBytes } from "@talmolab/sleap-io.js";
 import type { PickedVideoFile } from "@/lib/resolveVideos";
 
@@ -142,6 +143,26 @@ describe("groupPickedMedia (reads TIFF headers)", () => {
     expect(groups).toHaveLength(1);
     expect(seq.tiffSampleIndices(200)).toContain(0);
     expect(seq.tiffSampleIndices(200)).toContain(199);
+  });
+
+  it("keeps two ImageJ stacks apart when each has one page directory", async () => {
+    // How ImageJ writes a large stack: page 0, then the other images' pixels.
+    const stack = (name: string) =>
+      picked(
+        new File(
+          [
+            tinyTiff({
+              width: 8,
+              height: 6,
+              data: new Uint16Array(8 * 6 * 3).fill(7),
+              description: "ImageJ=1.53t\nimages=3\nslices=3\nloop=false\n",
+            }),
+          ],
+          name
+        )
+      );
+    const groups = await seq.groupPickedMedia([stack("a.tif"), stack("b.tif")]);
+    expect(groups.map((g) => g.kind)).toEqual(["single", "single"]);
   });
 
   it("inspectTiff reads only the header: single page vs stack, and size", async () => {

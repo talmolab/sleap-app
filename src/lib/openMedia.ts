@@ -268,15 +268,17 @@ export async function openMediaAsProject(
       const images = (await listFolder(item)) ?? [];
       if (images.length === 0) emptyFolders.push(getBasename(item.replace(/[\\/]+$/, "")));
       if (images[0]) folderOf.set(images[0], item.replace(/[\\/]+$/, ""));
-      expanded.push(...images);
+      // A loop: a folder can hold more frames than a call has arguments.
+      for (const image of images) expanded.push(image);
     } else {
       expanded.push(item);
     }
   }
   const all = toPickedMedia(expanded);
-  const media = all.filter((p) => isImportableMediaName(pickedName(p)));
+  const isMedia = (p: PickedVideoFile) => isImportableMediaName(pickedName(p));
+  const media = all.filter(isMedia);
   const skipped = [
-    ...all.filter((p) => !media.includes(p)).map(pickedName),
+    ...all.filter((p) => !isMedia(p)).map(pickedName),
     ...emptyFolders.map((f) => `${f} (no images)`),
   ];
   const result = (outcome: OpenMediaOutcome, opened: string[] = [], failed: string[] = []) =>
