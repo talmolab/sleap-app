@@ -66,6 +66,10 @@ const { DISMISSED_FAILED_RUNS_KEY } = await import("@/components/connect/Sidebar
 const transfer = await import("@/lib/settings/transfer");
 const { useManagedWorkerStore } = await import("@/stores/managedWorkerStore");
 const { useEnvironmentStore } = await import("@/stores/environmentStore");
+const { useRemoteBrowserStore } = await import("@/stores/remoteBrowserStore");
+const { useSkeletonInferenceSettingsStore, SKELETON_INFERENCE_SETTINGS_STORAGE_KEY: SKELETONS } = await import(
+  "@/stores/inferenceStore"
+);
 
 const SUMMARY: Format3Summary = {
   formatId: 3,
@@ -395,11 +399,8 @@ describe("export and import preferences", () => {
       "sleap-app-preferences",
       "sleap-app-environment",
       "sleap-app-inference-skeleton-settings",
-      "sleap-managed-worker",
-      "sleap-ai-connector",
       "sleap-app-remote-browser",
     ]);
-    expect(Object.keys(file.stores["sleap-ai-connector"])).toEqual(["enabled"]);
 
     // Somewhere else: defaults.
     useAppStore.setState(useAppStore.getInitialState());
@@ -429,14 +430,14 @@ describe("export and import preferences", () => {
     expect(useAppStore.getState().shortcutOverrides).toEqual({});
   });
 
-  it("says what a change that widens access would allow, and skips values this build can't use", () => {
+  it("skips values this build can't use", () => {
     const file = transfer.buildPreferencesFile();
-    file.stores["sleap-managed-worker"].networkScope = "remote";
+    file.stores["sleap-app-preferences"].poseOpacity = 4000;
     file.stores["sleap-app-preferences"].exportPackageLevel = "everything";
     file.stores["sleap-app-preferences"].markerSize = "big";
     const plan = transfer.planImport(JSON.stringify(file));
     const text = transfer.describePlan(plan);
-    expect(text).toMatch(/Who can reach this computer: Any device you pair with/);
+    expect(text).toMatch(/Pose opacity: more than 100/i);
     expect(text).toMatch(/Not imported: .*Frames to include: not one of its choices/);
     expect(text).toMatch(/Marker size: not a value this setting takes/);
   });
@@ -450,6 +451,87 @@ describe("export and import preferences", () => {
     const same = JSON.stringify(transfer.buildPreferencesFile());
     expect(await transfer.importPreferences(async () => same)).toBe(false);
     expect(confirmMessages).toEqual([]);
+  });
+
+  it("imports settings kept as an object: checked, and merged into what's here", async () => {
+    const skeletons = useSkeletonInferenceSettingsStore;
+    const file = transfer.buildPreferencesFile();
+    const app = file.stores["sleap-app-preferences"];
+    app.inferenceSettings = { batchSize: 16, peakThreshold: "high", device: "cuda" };
+    app.trainingDefaults = { wandbProject: "poses", accelerator: "cuda", deviceIndices: [3] };
+    app.modelExportDefaults = { precision: "fp32", format: "bogus" };
+    app.qcDefaultSettings = { duplicateIou: 0.7, enabled: { gmm: false } };
+    file.stores[SKELETONS] = { bySkeleton: { "a|x,y": { peakThreshold: 0.6 }, "b|z": 5 } };
+    // What's here.
+    useAppStore.setState({
+      inferenceSettings: { device: "cpu", tracking: true },
+      trainingDefaults: { ...useAppStore.getInitialState().trainingDefaults, wandbEntity: "team", accelerator: "cpu" },
+      modelExportDefaults: { format: "onnx", precision: "fp16", afterTraining: "onnx" },
+    });
+    skeletons.setState({ bySkeleton: { "mine|n": { peakThreshold: 0.3 } } });
+
+    const plan = transfer.planImport(JSON.stringify(file));
+    const text = transfer.describePlan(plan);
+    expect(text).toMatch(/Also changed: inference settings, training defaults, model export defaults/);
+    for (const bad of ["peakThreshold", "format", "(b)"]) expect(plan.skipped.join(" ")).toContain(bad);
+    await transfer.applyImport(plan);
+
+    const s = useAppStore.getState();
+    // This computer's hardware choices and whatever the file leaves out stay.
+    expect(s.inferenceSettings).toEqual({ device: "cpu", tracking: true, batchSize: 16 });
+    expect(s.trainingDefaults).toMatchObject({ wandbEntity: "team", wandbProject: "poses", accelerator: "cpu", deviceIndices: null });
+    expect(s.modelExportDefaults).toEqual({ format: "onnx", precision: "fp32", afterTraining: "onnx" });
+    expect(s.qcDefaultSettings).toMatchObject({ duplicateIou: 0.7, gmmPercent: 5, enabled: { gmm: false, anomaly: true } });
+    const { bySkeleton } = skeletons.getState();
+    expect(Object.keys(bySkeleton).sort()).toEqual(["a|x,y", "mine|n"]);
+    expect(bySkeleton["a|x,y"].peakThreshold).toBe(0.6);
+    skeletons.setState({ bySkeleton: {} });
+  });
+
+  it("doesn't let a value of the wrong type replace an object", () => {
+    useAppStore.setState({ shortcutOverrides: { undo: ["F9"] } as never });
+    const file = transfer.buildPreferencesFile();
+    const app = file.stores["sleap-app-preferences"];
+    for (const field of ["inferenceSettings", "trainingDefaults", "modelExportDefaults", "qcDefaultSettings"]) {
+      app[field] = "text";
+    }
+    app.shortcutOverrides = { "not.an.action": ["F8"] };
+    file.stores["sleap-app-remote-browser"] = { view: "spiral", sort: { key: "toString", dir: "up" } };
+    const plan = transfer.planImport(JSON.stringify(file));
+    expect([...plan.registry, ...plan.other]).toEqual([]);
+    expect(plan.skipped).toHaveLength(7);
+  });
+
+  it("leaves what belongs to this computer out of the file, and out of an import", () => {
+    useAppStore.setState({
+      inferenceSettings: { device: "cuda", runtime: "tensorrt", batchSize: 8 },
+      trainingDefaults: {
+        ...useAppStore.getInitialState().trainingDefaults,
+        accelerator: "cuda",
+        deviceIndices: [2],
+        dataloaderWorkers: 7,
+        wandbEntity: "team",
+      },
+    });
+    useManagedWorkerStore.setState({ networkScope: "remote", sharedFolders: ["/data/shared"] });
+    useRemoteBrowserStore.setState({ favorites: { w1: ["/worker/folder"] }, size: { width: 900, height: 700 } });
+    const file = transfer.buildPreferencesFile();
+    const app = file.stores["sleap-app-preferences"];
+    expect(app.trainingDefaults).toEqual({ wandbEntity: "team", wandbProject: "" });
+    expect(app.inferenceSettings).toMatchObject({ batchSize: 8 });
+    const text = JSON.stringify(file);
+    for (const banned of ["\"device\"", "runtime", "tensorrt", "deviceIndices", "networkScope", "/data/shared", "/worker/folder", "favorites", "900"]) {
+      expect(text.includes(banned)).toBe(false);
+    }
+    // Exporting and importing on the same computer changes nothing.
+    const same = transfer.planImport(text);
+    expect([...same.registry, ...same.other, ...same.skipped]).toEqual([]);
+    // A file that has them anyway can't open this computer up.
+    file.stores["sleap-managed-worker"] = { networkScope: "lan" };
+    file.stores["sleap-ai-connector"] = { enabled: true };
+    const plan = transfer.planImport(JSON.stringify(file));
+    expect([...plan.registry, ...plan.other]).toEqual([]);
+    useRemoteBrowserStore.setState({ favorites: {}, size: null });
   });
 
   it("changes nothing when the import is cancelled", async () => {

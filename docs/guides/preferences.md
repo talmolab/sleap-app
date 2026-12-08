@@ -168,6 +168,22 @@ Hugging Face keys stay in each tool's own credential store, and SLEAP keeps no
 copy (see [Installation ▸ Accounts](../installation.md#accounts)). Exporting your
 preferences never includes them.
 
+### Moving preferences to another computer
+
+**Export preferences**, on the **Advanced** page, saves your preferences to a
+file. **Import preferences** loads one: it lists what will change, and what it
+can't use, and asks first. Settings the file doesn't mention stay as they are.
+
+The file leaves out what belongs to one computer, so it's safe to share:
+
+- sign-ins, recent files and anything about your projects
+- folders and file locations, such as the Python interpreter, shared folders,
+  video path fixes and folders pinned in the remote folder browser
+- hardware choices: the device and runtime for inference, and the accelerator,
+  GPUs and data loading for training
+- who can reach the computer, whether AI apps may control SLEAP, and whether to
+  share usage data
+
 The **Saved** line in a setting's details says where that setting is kept. A
 few things SLEAP remembers are kept apart from preferences — on the desktop, in
 the folder **Advanced ▸ Preferences folder** opens. See
