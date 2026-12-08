@@ -70,6 +70,7 @@ import { COLORMAPS } from "../../lib/colormaps";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
+import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys";
 import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
@@ -583,6 +584,19 @@ export function VideoPlayer() {
 
   // Track spacebar hold for pan mode + double-tap zoom cycle
   useEffect(() => {
+    // What this effect last set, so a change is applied once (and Shift's
+    // magnifier redraws only when it really changes).
+    let held: HeldKeys = NOTHING_HELD;
+    const setHeld = (next: HeldKeys) => {
+      if (next.space !== held.space) setIsSpaceHeld(next.space);
+      if (next.cmd !== held.cmd) setIsCmdHeld(next.cmd);
+      const shiftChanged = next.shift !== held.shift;
+      held = next;
+      if (shiftChanged) {
+        setIsShiftHeld(next.shift);
+        useAppStore.getState().bumpOverlayVersion();
+      }
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space" && !e.repeat) {
         // Don't hijack space when typing in an input/textarea
@@ -669,33 +683,47 @@ export function VideoPlayer() {
         // the pending Space-release suggestion-jump (useKeyboardShortcuts.ts)
         // starts this hold with a clean slate.
         spacePanState.draggedWhileHeld = false;
-        setIsSpaceHeld(true);
+        setHeld({ ...held, space: true });
       }
       if (e.key === "Meta" || e.key === "Control") {
-        setIsCmdHeld(true);
+        setHeld({ ...held, cmd: true });
       }
       if (e.key === "Shift" && !e.repeat) {
-        setIsShiftHeld(true);
-        useAppStore.getState().bumpOverlayVersion();
+        setHeld({ ...held, shift: true });
       }
     };
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") {
-        setIsSpaceHeld(false);
+        setHeld({ ...held, space: false });
       }
       if (e.key === "Meta" || e.key === "Control") {
-        setIsCmdHeld(false);
+        setHeld({ ...held, cmd: false });
       }
       if (e.key === "Shift") {
-        setIsShiftHeld(false);
-        useAppStore.getState().bumpOverlayVersion();
+        setHeld({ ...held, shift: false });
       }
+    };
+    // A keyup the page never gets (⌘⇧4's screenshot tool, switching windows)
+    // would leave a key held, e.g. the Shift magnifier stuck on: a mouse event
+    // says which modifiers are really down, and losing focus releases all.
+    const handleMouse = (e: MouseEvent) => setHeld(reconcileWithMouse(held, e));
+    const handleBlur = () => setHeld(NOTHING_HELD);
+    const handleVisibility = () => {
+      if (document.hidden) setHeld(NOTHING_HELD);
     };
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("mousemove", handleMouse, true);
+    window.addEventListener("mousedown", handleMouse, true);
+    window.addEventListener("blur", handleBlur);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("mousemove", handleMouse, true);
+      window.removeEventListener("mousedown", handleMouse, true);
+      window.removeEventListener("blur", handleBlur);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
