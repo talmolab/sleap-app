@@ -1,6 +1,6 @@
 /**
- * What AI apps may do in SLEAP, in levels the user turns on in Environment ▸
- * AI apps. Every tool belongs to one level; AI apps see (tools/list) and can
+ * What AI apps may do in SLEAP, in levels the user turns on in Preferences ▸
+ * Privacy & integrations (or the Environment panel). Every tool belongs to one level; AI apps see (tools/list) and can
  * call only the tools of levels that are on.
  */
 
@@ -76,5 +76,5 @@ export function enabledLevels(saved: Partial<LevelSwitches> | null | undefined):
 /** What a call to a tool of a level that's off gets back. */
 export function levelOffMessage(tool: string, level: Level): string {
   const label = levelInfo(level).label;
-  return `"${tool}" needs "${label}" turned on in SLEAP (Environment panel ▸ AI apps ▸ ${label}). Ask the user to turn it on if they want you to do this, then start a new chat so you see its tools.`;
+  return `"${tool}" needs "${label}" turned on in SLEAP (Preferences ▸ Privacy & integrations ▸ ${label}). Ask the user to turn it on if they want you to do this, then start a new chat so you see its tools.`;
 }

@@ -53,7 +53,7 @@ export interface ToolAnnotations {
 
 /** Who is calling a tool. */
 export interface ToolContext {
-  /** The AI app's name as the user sees it ("Cursor", "the AI app Desktop"); unset for in-page automation. */
+  /** The AI app's name as the user sees it ("Cursor", "Claude Desktop"), as the app itself says; unset for in-page automation. */
   client?: string;
   /** The levels the user turned on; unset = every tool may run (in-page automation, tests). */
   levels?: ReadonlySet<Level>;
