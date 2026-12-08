@@ -18,7 +18,7 @@ import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { toast } from "@/lib/notify";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { confirmDialog } from "@/stores/confirmStore";
-import { openPreferences, usePreferencesStore } from "@/stores/preferencesStore";
+import { openPreferences } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
@@ -300,7 +300,9 @@ function fileMenu(s: MenuSnapshot): TopMenu {
   // Every lasting, app-wide setting in one window (⌘, / Ctrl+,), including
   // what PyQt kept here (Reset Preferences, Open Preferences Directory). On
   // the macOS desktop app it is SLEAP ▸ Settings… instead (see nativeMenu.ts).
-  items.push({ kind: "item", id: "file.preferences", label: "Preferences...", run: () => usePreferencesStore.getState().togglePreferences() });
+  // Opens the window, or focuses it if it's open; only a key pressed in the
+  // window itself closes it.
+  items.push({ kind: "item", id: "file.preferences", label: "Preferences...", run: () => openPreferences() });
   if (s.isTauri) {
     items.push({ kind: "item", id: "file.clearTranscodeCache", label: "Clear Video Transcode Cache...", run: clearVideoTranscodeCache });
   }

@@ -67,6 +67,8 @@ export type SettingControl =
       kind: "select";
       /** Static options, or a function for options that depend on state (skeleton nodes, interpreters). */
       options: SelectOption[] | (() => SelectOption[]);
+      /** The option shown while the saved value isn't one of `options` (a node this skeleton lacks). */
+      fallback?: string;
     }
   | { kind: "slider"; min: number; max: number; step?: number; unit?: string }
   | { kind: "number"; min?: number; max?: number; unit?: string }
@@ -102,6 +104,8 @@ export interface SettingDef<T = any> {
   label: string;
   /** One line, under 15 words: what it changes. */
   description: string;
+  /** Replaces `description` on the row when it depends on the user's setup (their shortcut keys). */
+  liveDescription?: () => string;
   /** Docs path + anchor, e.g. `guides/view#color`. Missing = not documented yet. */
   docs?: string;
   /** Other places to change it: menu path and key, e.g. `View ▸ Show Edges · T`. */
@@ -124,6 +128,12 @@ export interface SettingDef<T = any> {
   confirm?: (value: T, previous: T) => string | null;
   /** Error message for an invalid value, or null. Invalid values are not saved. */
   validate?: (value: T) => string | null;
+  /** A line under the description about the current state, or null for none. */
+  note?: () => string | null;
+  /** Why it can't be changed right now (an install is using it), or null. */
+  locked?: () => string | null;
+  /** Called when its row appears, e.g. to look up its options. */
+  onShow?: () => void;
   /** Hide the row (e.g. a reduction picker when the graph has none). */
   hidden?: () => boolean;
   /** Reset leaves it alone (update channel, usage data). Default true. */

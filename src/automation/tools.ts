@@ -15,6 +15,7 @@ import {
   poseFingerprint,
   proposalInstance,
   proposalState,
+  proposalVideoIdx,
   useProposalStore,
   type NodeEdits,
   type Proposal,
@@ -82,6 +83,9 @@ function instanceFlag(flagId: string): QcFlag & { instIdx: number } {
   return flag as QcFlag & { instIdx: number };
 }
 
+/** A video number, or null for one no longer in the project. */
+const inProject = (videoIdx: number) => (videoIdx < 0 ? null : videoIdx);
+
 function describeProposal(p: Proposal) {
   const names = proposalNodeNames(p);
   const byName = (edits: NodeEdits) =>
@@ -99,7 +103,7 @@ function describeProposal(p: Proposal) {
     prediction_id: correct ? p.flagId : undefined,
     kind: p.kind,
     status: proposalState(p),
-    video: p.videoIdx,
+    video: inProject(proposalVideoIdx(p)),
     frame: p.frameIdx,
     // A correction's prediction index is as it was when proposed.
     instance: correct ? undefined : p.instIdx,
@@ -120,7 +124,7 @@ function proposalNodeNames(p: Proposal): string[] {
 function latestCorrections(): Map<string, Proposal> {
   const m = new Map<string, Proposal>();
   for (const p of useProposalStore.getState().proposals) {
-    if (p.kind === "correct") m.set(`${p.videoIdx}:${p.frameIdx}:${p.fingerprint}`, p);
+    if (p.kind === "correct") m.set(`${proposalVideoIdx(p)}:${p.frameIdx}:${p.fingerprint}`, p);
   }
   return m;
 }

@@ -9,6 +9,7 @@ import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/appStore";
+import { selfNamed } from "@/automation/clients";
 import { proposalState, proposer, useProposalStore } from "@/stores/proposalStore";
 import { acceptProposal, currentProposal, proposalChangeText, rejectProposal } from "@/lib/proposalReview";
 import { formatShortcut } from "@/lib/formatShortcut";
@@ -43,7 +44,7 @@ export function ClaudeSuggestionRow() {
     <div className="border-t border-border/60 bg-orange-500/5 px-3 py-1.5" data-testid="claude-suggestion">
       <div className="flex min-h-6 items-center gap-2">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-orange-400" aria-hidden />
-        <span className="shrink-0 whitespace-nowrap font-medium text-orange-400">{proposer(p)} suggests</span>
+        <span className="shrink-0 whitespace-nowrap font-medium text-orange-400">{selfNamed(p.client)} suggests</span>
         <span className="min-w-0 truncate text-muted-foreground" data-testid="claude-suggestion-summary">
           {proposalChangeText(p)}
         </span>

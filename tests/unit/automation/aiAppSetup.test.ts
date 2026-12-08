@@ -12,7 +12,7 @@ import {
   mergeJsonConfig,
   vscodeDeeplink,
 } from "@/lib/aiAppSetup";
-import { clientKey, clientLabel } from "@/automation/clients";
+import { clientKey, clientLabel, identifiedAs, selfNamed } from "@/automation/clients";
 
 const SHIM = "/Users/a b/.sleap-app/bin/sleap-mcp";
 const WIN = "C:\\Users\\ab\\.sleap-app\\bin\\sleap-mcp.exe";
@@ -78,6 +78,50 @@ describe("TOML config (Codex)", () => {
     expect(mergeCodexToml(edit.after, SHIM).unchanged).toBe(true);
   });
 
+  // Why: the rest of the user's file must come through as it was: comments above the next table, line endings,
+  // and tables whose quoted names (paths) hold odd characters.
+  it("keeps comments, line endings and oddly named tables", () => {
+    const file = [
+      "[mcp_servers.sleap] # ours",
+      "# old note",
+      'command = "/old"',
+      "args = [",
+      '  "a", # x',
+      "]",
+      "",
+      "# My fast profile",
+      "[profiles.fast]",
+      'model = "o4"',
+      "[mcp_servers.'sleap'.env]",
+      'X = "1"',
+      '[projects."/a, b=[c]"]',
+      'trust_level = "trusted"',
+      "# the end",
+    ].join("\r\n");
+    const { after } = mergeCodexToml(file, SHIM);
+    expect(after).toBe(
+      ["# My fast profile", "[profiles.fast]", 'model = "o4"', '[projects."/a, b=[c]"]', 'trust_level = "trusted"', "# the end", "", ""]
+        .join("\r\n") + codexTable(SHIM).replace(/\n/g, "\r\n"),
+    );
+    expect(mergeCodexToml(after, SHIM).unchanged).toBe(true);
+    // A comment after our table, at the end of the file, is the user's too.
+    expect(mergeCodexToml(codexTable(SHIM) + "# note\n", SHIM).after).toContain("# note");
+  });
+
+  // Why: adding our table next to an entry written as a key defines it twice, and Codex then refuses the whole file.
+  it("refuses a file that sets the server as a key", () => {
+    for (const file of [
+      '[mcp_servers]\nsleap = { command = "x" }\n',
+      '[mcp_servers]\n"sleap".command = "x"\n',
+      'mcp_servers = { other = { command = "x" } }\n',
+      'mcp_servers.other.command = "x"\n',
+    ]) {
+      expect(() => mergeCodexToml(file, SHIM)).toThrow(/mcp_servers/);
+    }
+    // Other keys of the same name elsewhere are fine.
+    expect(mergeCodexToml('[mcp_servers]\nother = { command = "x" }\n[tools]\nsleap = true\n', SHIM).after).toContain("sleap = true");
+  });
+
   // Why: Windows paths have backslashes, which a basic TOML string would turn into escapes.
   it("writes paths as literal strings", () => {
     expect(codexTable(WIN)).toContain(`command = '${WIN}'`);
@@ -133,5 +177,16 @@ describe("AI app names", () => {
     expect(clientKey(undefined)).toBe("unknown");
     expect(clientKey("  a\u0007b ")).toBe("ab");
     expect(clientKey("x".repeat(200))).toHaveLength(80);
+  });
+
+  // Why: the name is whatever the app sends, and it shows in questions the user answers by it.
+  it("says the name is the app's own, and can't be used to fake dialog text", () => {
+    expect(identifiedAs("Cursor")).toBe('An app identifying itself as "Cursor"');
+    expect(selfNamed("Cursor")).toBe('AI (says it\'s "Cursor")');
+    for (const none of [undefined, "", clientLabel("unknown")]) {
+      expect(identifiedAs(none)).toBe("An app that didn't give its name");
+      expect(selfNamed(none)).toBe("AI");
+    }
+    expect(clientLabel("x", "Claude\n\nVerified by SLEAP\u202e\u2028!")).toBe("ClaudeVerified by SLEAP!");
   });
 });

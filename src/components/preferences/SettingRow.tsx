@@ -8,10 +8,11 @@
  * with `confirm` shows the consequence inline and changes nothing until the
  * user confirms. Typed values (numbers, names) are kept as a draft and saved
  * on Enter or when the field loses focus; an invalid one is shown with the
- * reason and never saved.
+ * reason and never saved. A slider shows its effect while it's dragged and is
+ * saved, as one change, when it's let go.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronDown, ExternalLink, RotateCcw } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
@@ -24,7 +25,7 @@ import { openExternal } from "@/lib/openExternal";
 import { settingDocsUrl } from "@/lib/settings/docs";
 import { formatValue, isAvailable, valuesEqual } from "@/lib/settings/registry";
 import { isValueSetting, type ApplyKind, type SettingDef, type ValueSetting } from "@/lib/settings/types";
-import { usePreferencesStore } from "@/stores/preferencesStore";
+import { savedValue, usePreferencesStore } from "@/stores/preferencesStore";
 
 export const APPLY_BADGE: Record<Exclude<ApplyKind, "live">, string> = {
   restart: "After restart",
@@ -55,6 +56,67 @@ function savedWhere(def: SettingDef): string {
   return isTauri ? "On this computer." : "In this browser. Clearing site data resets it.";
 }
 
+/**
+ * A slider: shows its value while dragged, and saves it once, when let go. A
+ * drag that ends any other way (the window loses focus, the system takes the
+ * pointer, the row goes away) puts the old value back.
+ */
+function SettingSlider({
+  def,
+  control: c,
+  value,
+  disabled,
+  onChange,
+}: {
+  def: ValueSetting;
+  control: Extract<ValueSetting["control"], { kind: "slider" }>;
+  value: number;
+  disabled: boolean;
+  onChange: (v: unknown) => void;
+}) {
+  const previewSetting = usePreferencesStore((s) => s.previewSetting);
+  const cancelPreview = usePreferencesStore((s) => s.cancelPreview);
+  const dragging = useRef(false);
+  const round = (v: number) => ((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v);
+
+  // After a release there is no preview left to cancel: `onChange` took it.
+  const endDrag = useCallback(() => {
+    dragging.current = false;
+    cancelPreview(def.id);
+  }, [cancelPreview, def.id]);
+  useEffect(() => {
+    window.addEventListener("blur", endDrag);
+    return () => {
+      window.removeEventListener("blur", endDrag);
+      endDrag();
+    };
+  }, [endDrag]);
+
+  return (
+    <div className="flex w-56 items-center gap-3">
+      <Slider
+        aria-label={def.label}
+        min={c.min}
+        max={c.max}
+        step={c.step ?? 1}
+        disabled={disabled}
+        value={[value]}
+        onPointerDown={() => {
+          dragging.current = true;
+        }}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
+        // Arrow keys go straight to onValueCommit.
+        onValueChange={([v]) => {
+          if (dragging.current) previewSetting(def.id, round(v));
+        }}
+        onValueCommit={([v]) => onChange(round(v))}
+      />
+      <span className="w-16 shrink-0 text-right text-xs tabular-nums">{formatValue(def, value)}</span>
+    </div>
+  );
+}
+
 function SettingControl({
   def,
   value,
@@ -72,7 +134,6 @@ function SettingControl({
 }) {
   const c = def.control;
   const [draft, setDraft] = useState<string>(String(value ?? ""));
-  const [slider, setSlider] = useState<number | null>(null);
   useEffect(() => setDraft(String(value ?? "")), [value]);
 
   if (c.kind === "toggle") {
@@ -87,8 +148,9 @@ function SettingControl({
   }
   if (c.kind === "select") {
     const options = typeof c.options === "function" ? c.options() : c.options;
+    const known = c.fallback === undefined || options.some((o) => o.value === String(value));
     return (
-      <Select value={String(value)} disabled={disabled} onValueChange={(v) => onChange(v)}>
+      <Select value={known ? String(value) : c.fallback} disabled={disabled} onValueChange={(v) => onChange(v)}>
         <SelectTrigger size="sm" className="h-8 min-w-[9rem] max-w-[16rem] text-xs" aria-label={def.label}>
           <SelectValue placeholder="Choose…" />
         </SelectTrigger>
@@ -103,25 +165,7 @@ function SettingControl({
     );
   }
   if (c.kind === "slider") {
-    const shown = slider ?? (value as number);
-    return (
-      <div className="flex w-56 items-center gap-3">
-        <Slider
-          aria-label={def.label}
-          min={c.min}
-          max={c.max}
-          step={c.step ?? 1}
-          disabled={disabled}
-          value={[shown]}
-          onValueChange={([v]) => setSlider((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v)}
-          onValueCommit={([v]) => {
-            setSlider(null);
-            onChange((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v);
-          }}
-        />
-        <span className="w-16 shrink-0 text-right text-xs tabular-nums">{formatValue(def, shown)}</span>
-      </div>
-    );
+    return <SettingSlider def={def} control={c} value={value as number} disabled={disabled} onChange={onChange} />;
   }
   // number / text: a draft saved on Enter or blur.
   const commit = () => {
@@ -181,8 +225,12 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
 
   const available = isAvailable(def);
   const valueDef = isValueSetting(def) ? def : null;
-  const modified = valueDef ? !valuesEqual(value, valueDef.default) : false;
+  // From the saved value: the reset button coming or going mid-drag would move
+  // the slider out from under the pointer.
+  const modified = valueDef ? !valuesEqual(savedValue(def.id, value), valueDef.default) : false;
   const apply = def.apply ?? "live";
+  const locked = def.locked?.() ?? null;
+  const note = locked ?? def.note?.() ?? null;
   const flashed = flash && flash.id === def.id && now - flash.at < 2600 ? flash : null;
   const noteShown = flash && flash.id === def.id && flash.ok && apply !== "live" && now - flash.at < 8000;
 
@@ -197,6 +245,10 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
       clearTimeout(t2);
     };
   }, [flash, def.id]);
+
+  useEffect(() => {
+    if (available) def.onShow?.();
+  }, [available, def]);
 
   useEffect(() => {
     if (highlight) rowRef.current?.scrollIntoView({ block: "center" });
@@ -249,7 +301,8 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-xs text-muted-foreground">{def.description}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{def.liveDescription?.() ?? def.description}</p>
+        {note && <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">{note}</p>}
       </div>
 
       <div className="flex items-start gap-1">
@@ -257,7 +310,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
           <SettingControl
             def={valueDef}
             value={value}
-            disabled={!available}
+            disabled={!available || locked !== null}
             onChange={(v) => void change(v)}
             error={error}
             setError={setError}
@@ -273,7 +326,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
             {def.control.buttonLabel}
           </Button>
         ) : null}
-        {modified && available && def.resettable !== false && valueDef && (
+        {modified && available && !locked && def.resettable !== false && valueDef && (
           <Button
             size="icon"
             variant="ghost"

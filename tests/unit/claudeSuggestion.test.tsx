@@ -126,7 +126,7 @@ describe("Claude suggests row", () => {
     });
     expect(screen.getByTestId("claude-suggestion").textContent).toContain("Undone");
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
-    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video, 0)).toHaveLength(1);
+    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video)).toHaveLength(1);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Accept" }));
       await new Promise((r) => setTimeout(r, 0));
@@ -235,22 +235,22 @@ describe("ghost pose", () => {
   // Why: the ghost must sit on the right instance and show moved and hidden nodes.
   it("maps a pending fix to the drawn instance with moved / hidden / same nodes", () => {
     useProposalStore.getState().addFix(target, { 0: [5, 6], 2: null });
-    const ghosts = proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video, 0);
+    const ghosts = proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video);
     expect(ghosts).toEqual([
       { instanceIdx: 1, nodes: [{ kind: "move", x: 5, y: 6 }, { kind: "same" }, { kind: "hide" }] },
     ]);
     // Not drawn on other frames, or once decided.
     const other = project.labels.find({ video: project.video, frameIdx: 10 })[0];
-    expect(proposalGhosts(useProposalStore.getState().proposals, other, project.video, 0)).toEqual([]);
+    expect(proposalGhosts(useProposalStore.getState().proposals, other, project.video)).toEqual([]);
     useProposalStore.getState().reject(useProposalStore.getState().proposals[0].id);
-    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video, 0)).toEqual([]);
+    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video)).toEqual([]);
   });
 
   // Why: on a cropped video the canvas draws crop-local pixels, not stored (source) ones.
   it("draws cropped videos in crop-local pixels", () => {
     const cropped = { cropRect: [100, 50, 400, 300] } as unknown as typeof project.video;
     useProposalStore.getState().addFix(target, { 0: [150, 80] });
-    const [g] = proposalGhosts(useProposalStore.getState().proposals, lf20(), cropped, 0);
+    const [g] = proposalGhosts(useProposalStore.getState().proposals, lf20(), cropped);
     expect(g.nodes[0]).toEqual({ kind: "move", x: 50, y: 30 });
   });
 

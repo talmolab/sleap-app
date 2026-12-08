@@ -5,7 +5,9 @@
  * Up/Down move the highlight and Enter runs the highlighted command (clicking
  * runs it too). The list comes from the same menu definition the menu bar
  * renders (`buildAppMenu`), so it can't drift from the menus, and each entry
- * runs exactly what the menu item does.
+ * runs exactly what the menu item does. Typing also finds settings by name,
+ * old menu names included (several moved from the menus to Preferences);
+ * choosing one opens Preferences there.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,15 +16,51 @@ import { useAppStore } from "../../stores/appStore";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentAppMenu } from "@/lib/menu/useAppMenu";
 import { searchableCommands, type SearchableCommand as MenuAction } from "@/lib/menu/searchable";
+import { SETTINGS, isAvailable } from "@/lib/settings/registry";
+import type { SettingDef } from "@/lib/settings/types";
+import { openPreferences } from "@/stores/preferencesStore";
 import {
   Dialog,
   DialogContent,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { OverlayErrorBoundary } from "@/components/layout/OverlayErrorBoundary";
 import { cn } from "@/lib/utils";
 
+/** Whether a setting has a row in Preferences now. One that can't tell doesn't. */
+function isShown(d: SettingDef): boolean {
+  try {
+    return isAvailable(d) && !d.hidden?.();
+  } catch (e) {
+    console.error(`[menu search] couldn't check the setting ${d.id}:`, e);
+    return false;
+  }
+}
+
+/** Settings whose name, or a name they used to have, contains `q` (lowercase). */
+function settingsMatching(q: string): MenuAction[] {
+  return SETTINGS.filter(
+    (d) => [d.label, ...(d.aliases ?? [])].some((name) => name.toLowerCase().includes(q)) && isShown(d),
+  ).map((d) => ({
+    id: `setting:${d.id}`,
+    group: "Settings",
+    label: d.label,
+    run: () => openPreferences({ id: d.id }),
+  }));
+}
+
 export function MenuSearchDialog() {
+  const open = useAppStore((s) => s.menuSearchDialogOpen);
+  const setOpen = useAppStore((s) => s.setMenuSearchDialogOpen);
+  return (
+    <OverlayErrorBoundary name="Search Menus" open={open} onError={() => setOpen(false)}>
+      <MenuSearch />
+    </OverlayErrorBoundary>
+  );
+}
+
+function MenuSearch() {
   const open = useAppStore((s) => s.menuSearchDialogOpen);
   const setOpen = useAppStore((s) => s.setMenuSearchDialogOpen);
 
@@ -39,11 +77,14 @@ export function MenuSearchDialog() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q === "") return actions;
-    return actions.filter(
-      (a) =>
-        a.label.toLowerCase().includes(q) ||
-        a.group.toLowerCase().includes(q),
-    );
+    return [
+      ...actions.filter(
+        (a) =>
+          a.label.toLowerCase().includes(q) ||
+          a.group.toLowerCase().includes(q),
+      ),
+      ...settingsMatching(q),
+    ];
   }, [actions, query]);
 
   // Reset the query/highlight each time the palette opens.

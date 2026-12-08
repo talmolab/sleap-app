@@ -9,8 +9,6 @@ import { describe, it, expect, beforeEach, afterEach, beforeAll } from "../bun-t
 import { renderHook, cleanup, act } from "@testing-library/react";
 import { useAppStore, PERSISTED_KEYS, type AppState } from "@/stores/appStore";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
-import { parseStepSize } from "@/lib/preferences";
-import { MAX_STEP_SIZE } from "@/lib/shortcuts";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 
 beforeAll(() => {
@@ -54,21 +52,6 @@ describe("step size defaults and persistence", () => {
   });
 });
 
-describe("parseStepSize", () => {
-  // Only whole, positive frame counts make sense as a jump.
-  it("accepts whole numbers from 1 up to the limit", () => {
-    expect(parseStepSize("1")).toBe(1);
-    expect(parseStepSize(" 25 ")).toBe(25);
-    expect(parseStepSize(String(MAX_STEP_SIZE))).toBe(MAX_STEP_SIZE);
-  });
-
-  // Anything else is refused so the dialog can say so.
-  it("rejects zero, negatives, decimals, empty and huge values", () => {
-    for (const bad of ["0", "-5", "2.5", "", "ten", "1e3", String(MAX_STEP_SIZE + 1)]) {
-      expect(parseStepSize(bad)).toBeNull();
-    }
-  });
-});
 
 describe("Ctrl+arrow uses the step size preferences", () => {
   const isMac = /Mac|iPod|iPhone|iPad/.test(navigator.platform);

@@ -16,12 +16,11 @@ export function proposalGhosts(
   proposals: readonly Proposal[],
   lf: LabeledFrame | null,
   video: Video | null,
-  videoIdx: number,
 ): ProposalGhost[] {
   if (!lf) return [];
   const out: ProposalGhost[] = [];
   for (const p of proposals) {
-    if (p.kind !== "fix" || p.videoIdx !== videoIdx || p.frameIdx !== lf.frameIdx) continue;
+    if (p.kind !== "fix" || p.video !== lf.video || p.frameIdx !== lf.frameIdx) continue;
     if (!canAccept(p)) continue; // decided, or outdated
     const inst = lf.userInstances[p.instIdx];
     const instanceIdx = inst ? lf.instances.indexOf(inst) : -1;
@@ -48,7 +47,7 @@ export function useProposalGhosts(): ProposalGhost[] {
   const editSeq = useAppStore((s) => s.editSeq);
   return useMemo(() => {
     if (!reviewOpen || proposals.length === 0 || !labels || !video) return [];
-    return proposalGhosts(proposals, lf, video, labels.videos.indexOf(video));
+    return proposalGhosts(proposals, lf, video);
     // editSeq isn't read, but an edit changes what isOutdated sees.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reviewOpen, proposals, labels, video, lf, editSeq]);

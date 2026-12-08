@@ -97,7 +97,6 @@ export function CompareReviewWindow() {
 export function ReviewWindow({ onClose }: { onClose: () => void }) {
   const { shown, progress, items: groups, truncated, totalFrames, threshold } = useReviewQueue();
   const video = useAppStore((s) => s.video);
-  const labels = useAppStore((s) => s.labels);
   const skeleton = useAppStore((s) => s.skeleton);
   const decisions = useCompareReviewStore((s) => s.decisions);
   const skip = useCompareReviewStore((s) => s.skip);
@@ -112,10 +111,9 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
   const nodeNames = useMemo(() => skeleton?.nodes.map((n) => n.name) ?? [], [skeleton]);
   // The models' disagreements plus the AI app's corrections on this video, worst first.
   const items = useMemo<ReviewEntry[]>(() => {
-    const videoIdx = labels && video ? labels.videos.indexOf(video) : -1;
-    const corrections = proposals.filter((p) => p.kind === "correct" && p.videoIdx === videoIdx);
+    const corrections = proposals.filter((p) => p.kind === "correct" && p.video === video);
     return buildEntries(groups, corrections, nodeNames);
-  }, [groups, proposals, labels, video, nodeNames]);
+  }, [groups, proposals, video, nodeNames]);
   const done = (e: ReviewEntry) => entryDone(isReviewed(decisions[e.key]), e.claude);
 
   // Start at the worst item not decided yet, then stay put until the user moves
