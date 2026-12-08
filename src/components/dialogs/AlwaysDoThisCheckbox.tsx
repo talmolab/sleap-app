@@ -11,16 +11,19 @@ export function AlwaysDoThisCheckbox({
   id,
   checked,
   onCheckedChange,
+  label = "Always do this",
 }: {
   /** Unique per dialog. */
   id: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
+  /** Replaces "Always do this" where only one of the answers can be remembered. */
+  label?: string;
 }) {
   return (
     <label htmlFor={id} className="mr-auto flex items-center gap-2 text-xs text-muted-foreground">
       <Checkbox id={id} checked={checked} onCheckedChange={(v) => onCheckedChange(v === true)} />
-      Always do this
+      {label}
     </label>
   );
 }

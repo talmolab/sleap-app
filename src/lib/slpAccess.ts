@@ -305,8 +305,10 @@ export function handleSlpFormatError(
  * merged file is never written back, but the project it joins is).
  *
  * Opening can use a remembered answer (`appStore.slpFormat3OpenAs`, set by the
- * prompt's "Always do this" or in Preferences): then it doesn't ask, and a
- * toast says how the file was opened, with a way to change the default.
+ * prompt's checkbox or in Preferences): then it doesn't ask, and a toast says
+ * how the file was opened, with a way to change the default. A remembered Edit
+ * never skips the prompt for a file that saving would drop parts of: what is
+ * lost differs per file, so each one is shown first.
  *
  * @returns The `format3` option to read the file with, or null if cancelled.
  */
@@ -318,7 +320,8 @@ export async function askFormat3Access(
   const name = displayFileName(fileName);
   if (purpose === "open") {
     const remembered = useAppStore.getState().slpFormat3OpenAs;
-    if (remembered !== "ask") {
+    const editDrops = describeFormat3KeepDrops(summary).length > 0;
+    if (remembered === "view" || (remembered === "keep" && !editDrops)) {
       toastUsedDefault(
         remembered === "view"
           ? `Opened ${name} View only, your default for SLP 3.0 files.`
@@ -330,7 +333,8 @@ export async function askFormat3Access(
     const { answer, remember } = await askSlpFormatRemember({ kind: "open", fileName: name, summary });
     const access: Format3Access | null =
       answer === "view" ? "view" : answer === "keep" || answer === "edit" ? "keep" : null;
-    if (access && remember) rememberAnswer("slpFormat3OpenAs", access);
+    // An Edit that drops parts of this file is an answer for this file only.
+    if (access && remember && !(access === "keep" && editDrops)) rememberAnswer("slpFormat3OpenAs", access);
     return access;
   }
   const answer = await askSlpFormat({ kind: purpose, fileName: name, summary });

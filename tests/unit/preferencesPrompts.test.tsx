@@ -141,7 +141,7 @@ describe("SLP 3.0 open prompt", () => {
     act(() => {
       void askFormat3Access(SUMMARY, "x.slp", "open").then((a) => (access = a));
     });
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Always do this" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Always open View only" }));
     fireEvent.click(screen.getByRole("button", { name: "View only" }));
     await waitFor(() => expect(access).toBe("view"));
     expect(useAppStore.getState().slpFormat3OpenAs).toBe("view");
@@ -150,9 +150,41 @@ describe("SLP 3.0 open prompt", () => {
 
   it("opens with the remembered answer without asking, and says so", async () => {
     useAppStore.setState({ slpFormat3OpenAs: "keep" });
-    expect(await askFormat3Access(SUMMARY, "x.slp", "open")).toBe("keep");
+    expect(await askFormat3Access({ ...SUMMARY, unreadTables: [] }, "x.slp", "open")).toBe("keep");
     expect(useSlpFormatStore.getState().prompt).toBeNull();
     expect(String(toastFn.mock.calls[0]?.[0])).toMatch(/for editing, your default/);
+    useAppStore.setState({ slpFormat3OpenAs: "view" });
+    expect(await askFormat3Access(SUMMARY, "x.slp", "open")).toBe("view");
+    expect(useSlpFormatStore.getState().prompt).toBeNull();
+  });
+
+  // Saving such a file drops its unread tables: each file must be asked about.
+  it("a remembered Edit still asks for a file with unread tables, naming what would be dropped", async () => {
+    useAppStore.setState({ slpFormat3OpenAs: "keep" });
+    render(<SlpFormatDialog />);
+    let access: unknown;
+    act(() => {
+      void askFormat3Access({ ...SUMMARY, unreadTables: ["events", "event_types"] }, "x.slp", "open").then(
+        (a) => (access = a),
+      );
+    });
+    const drops = await screen.findByTestId("slp-format-drops");
+    expect(drops.textContent).toContain("events, event_types");
+    expect(access).toBeUndefined();
+    fireEvent.click(screen.getByRole("button", { name: "Edit (drop unread tables)" }));
+    await waitFor(() => expect(access).toBe("keep"));
+  });
+
+  it("Edit is never remembered from a file with unread tables", async () => {
+    render(<SlpFormatDialog />);
+    act(() => void askFormat3Access(SUMMARY, "x.slp", "open"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Always open View only" }));
+    const edit = screen.getByRole("button", { name: "Edit (drop unread tables)" });
+    expect((edit as HTMLButtonElement).disabled).toBe(true);
+    // Nor when something answers the prompt directly.
+    await act(async () => useSlpFormatStore.getState().respond("keep", true));
+    expect(useAppStore.getState().slpFormat3OpenAs).toBe("ask");
+    expect(savedDefaultToast()).toBeUndefined();
   });
 
   it("still asks before merging, whatever the open default", async () => {
@@ -201,7 +233,7 @@ describe("remembered answers in Preferences", () => {
     const st = usePreferencesStore.getState();
     for (const [id, value, shown] of [
       ["files.legacyVideoConvert", "always", "Always convert"],
-      ["files.slpFormat3OpenAs", "keep", "Editable"],
+      ["files.slpFormat3OpenAs", "keep", "Editable (asks if data would be lost)"],
       ["files.slpDropOnProject", "newWindow", "Open in a new window"],
     ] as const) {
       const def = getSetting(id)!;

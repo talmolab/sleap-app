@@ -75,7 +75,7 @@ function DropList({ summary }: { summary: Format3Summary }) {
     <div className="space-y-1">
       <p className="text-sm text-muted-foreground">
         Saving writes SLP format {formatLabel(summary.formatId)} (preserving
-        unlabeled/occluded nodes and metadata), but drops:
+        unlabeled/occluded nodes and metadata), but permanently drops:
       </p>
       <ul className="list-disc space-y-0.5 pl-5 text-sm" data-testid="slp-format-drops">
         {drops.map((d) => (
@@ -182,9 +182,11 @@ export function SlpFormatDialog() {
   const prompt = useSlpFormatStore((s) => s.prompt);
   const respond = useSlpFormatStore((s) => s.respond);
   // "Always do this" on the open choice: saved as the default for SLP 3.0
-  // files (Preferences ▸ Files & export). Each prompt starts unticked.
+  // files (Preferences ▸ Files & export). Each prompt starts unticked. When
+  // saving would drop parts of the file, only View only can be remembered.
   const [always, setAlways] = useState(false);
   useEffect(() => setAlways(false), [prompt]);
+  const editDrops = prompt?.kind === "open" && describeFormat3KeepDrops(prompt.summary).length > 0;
 
   return (
     <Dialog
@@ -279,17 +281,25 @@ export function SlpFormatDialog() {
               ) : (
                 <>
                   {prompt.kind === "open" && (
-                    <AlwaysDoThisCheckbox id="slp-format-always" checked={always} onCheckedChange={setAlways} />
+                    <AlwaysDoThisCheckbox
+                      id="slp-format-always"
+                      checked={always}
+                      onCheckedChange={setAlways}
+                      label={editDrops ? "Always open View only" : undefined}
+                    />
                   )}
                   <Button variant="outline" size="sm" onClick={() => respond(null)}>
                     Cancel
                   </Button>
                   {prompt.kind === "open" && (
                     <>
-                      <Button variant="secondary" size="sm" onClick={() => respond("keep", always)}>
-                        {(prompt.summary.unreadTables?.length ?? 0) > 0
-                          ? "Edit (drop unread tables)"
-                          : "Edit"}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={editDrops && always}
+                        onClick={() => respond("keep", always)}
+                      >
+                        {editDrops ? "Edit (drop unread tables)" : "Edit"}
                       </Button>
                       <Button size="sm" onClick={() => respond("view", always)}>
                         View only

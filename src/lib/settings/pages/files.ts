@@ -19,7 +19,7 @@ const labelOf = (opts: SelectOption[]) => (v: unknown) => opts.find((o) => o.val
 
 const SLP3_OPEN: SelectOption[] = [
   { value: "ask", label: "Ask each time" },
-  { value: "keep", label: "Editable" },
+  { value: "keep", label: "Editable (asks if data would be lost)" },
   { value: "view", label: "View only" },
 ];
 const DROP: SelectOption[] = [
@@ -59,9 +59,9 @@ export const FILES_SETTINGS: SettingDef[] = [
     page: "files",
     section: "Opening projects",
     label: "Open SLP 3.0 files",
-    description: "For SLP 3.0 files with parts this version doesn't read.",
+    description: "For files with parts SLEAP can't read. Editable still asks before losing any.",
     docs: "guides/import-export#opening-projects",
-    alsoIn: "The Open SLP format 3.0 file prompt ▸ Always do this",
+    alsoIn: "The Open SLP format 3.0 file prompt ▸ Always open View only",
     aliases: ["view only", "edit", "format 3", "remembered answer", "always do this"],
     control: { kind: "select", options: SLP3_OPEN },
     format: labelOf(SLP3_OPEN),

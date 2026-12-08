@@ -111,7 +111,7 @@ Export defaults, and what SLEAP keeps about your files. See [Import & Export](..
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Open SLP 3.0 files**](../guides/import-export.md#opening-projects) | For SLP 3.0 files with parts this version doesn't read. | Ask each time | The Open SLP format 3.0 file prompt ▸ Always do this | Right away. |  |
+| [**Open SLP 3.0 files**](../guides/import-export.md#opening-projects) | For files with parts SLEAP can't read. Editable still asks before losing any. | Ask each time | The Open SLP format 3.0 file prompt ▸ Always open View only | Right away. |  |
 | [**Dropping a project onto an open one**](../guides/import-export.md#opening-projects) | What happens when you drag a different .slp onto a window in use. | Ask each time | The Add this project? prompt ▸ Always do this | Right away. | Yes |
 | [**Frames to include**](../guides/import-export.md#labels-packages) | Which frames a labels package holds unless you pick others. | Labeled + suggested frames | Export Labels Package, Upload to SLEAP Share | Right away. |  |
 | [**Frame image format**](../guides/import-export.md#labels-packages) | How frames are stored inside .pkg.slp packages. JPEG files are smaller. | PNG | Export Labels Package, Extract Clip, Upload to SLEAP Share | Right away. |  |
