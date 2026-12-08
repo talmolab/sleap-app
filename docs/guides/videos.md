@@ -53,8 +53,13 @@ flattened: every plane is one frame (for ImageJ, channel varies fastest, then
 slice, then time). The **Videos** panel's details show the pixel type and a
 note with the T × Z × C layout. There are no separate Z or channel sliders.
 
+If a stack saved from Python opens with the wrong frames, the file doesn't say
+which axis is time. Save it again with time first and its axes named, for example
+`tifffile.imwrite("stack.tif", stack, metadata={"axes": "TYX"})`.
+
 A `.slp` saved with a TIFF stack records it the way Python sleap-io does
-(`TiffVideo`), so it reopens in either. On desktop the stack is found again by
+(`TiffVideo`), so it reopens in either. It also records how the file is split
+into frames, so your labels stay on the frames you made them on. On desktop the stack is found again by
 path; in the browser, locate it from the **Videos** panel like any other video.
 
 ### Image sequences
