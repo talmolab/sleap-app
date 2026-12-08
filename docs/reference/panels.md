@@ -23,6 +23,26 @@ Defaults…** restores the layout.
 | **Notifications** | History of toasts and messages |
 | **Debug** | Internal state, for bug reports |
 
+## Videos panel
+
+The project's videos: switch between them, add or remove them, and locate or
+replace one whose file moved. Click a row for its details: path, resolution,
+frame rate, frame count, the pixel type of a 16-bit or float video, and, for a
+flattened TIFF hyperstack, a note with its T × Z × C layout.
+
+## View panel
+
+What changes while you look at a video — see
+[View & Display](../guides/view.md#intensity):
+
+- **Intensity** — the frame's histogram with min/max handles (in the video's
+  own units for 16-bit and float video), **Auto**, **Reset**, **Gamma**,
+  **Invert**, and **Colormap**. Per video, never saved.
+- **Rotation** — show the frame rotated by 0°, 90°, 180° or 270°.
+- **Overlay** — the quick toggles of the **View** menu and **Color by**.
+- **More in Preferences** — links to style, color, trails and the magnifier in
+  the Preferences window.
+
 ## Frames panel
 
 A compact, searchable table of every labeled frame — video, frame index, instance

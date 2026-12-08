@@ -14,6 +14,8 @@ export type { ChangeRecord } from "./CommandContext";
 export {
   NewProjectCommand,
   OpenProjectCommand,
+  OpenVideoCommand,
+  OpenImageFolderCommand,
   ImportAnalysisH5Command,
   ImportNwbCommand,
   ImportCocoCommand,

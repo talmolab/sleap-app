@@ -21,10 +21,17 @@ export type PlaybackFps = "video" | "30";
 /** Frame rate used when the video's own is unknown, or when the user picks it. */
 export const FALLBACK_PLAYBACK_FPS = 30;
 
-/** Frames per second playback should run at. */
+/**
+ * Highest frame rate playback runs at. The play loop advances one frame per
+ * tick, so a 100-200 fps behavior video at its own rate would ask for decodes
+ * far faster than a display shows them, and stutter.
+ */
+export const MAX_PLAYBACK_FPS = 60;
+
+/** Frames per second playback should run at (the video's own capped at {@link MAX_PLAYBACK_FPS}). */
 export function playbackFrameRate(choice: PlaybackFps, videoFps: number | null | undefined): number {
   if (choice === "video" && typeof videoFps === "number" && Number.isFinite(videoFps) && videoFps > 0) {
-    return videoFps;
+    return Math.min(videoFps, MAX_PLAYBACK_FPS);
   }
   return FALLBACK_PLAYBACK_FPS;
 }

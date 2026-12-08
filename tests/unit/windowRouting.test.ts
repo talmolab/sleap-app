@@ -3,6 +3,11 @@ import {
   planOpen,
   planSlpDrop,
   readOpenFileParam,
+  readOpenFileParams,
+  loadFilePaths,
+  stripSpawnedPaths,
+  wasSpawnedWithPaths,
+  planLoadHere,
   type Resolution,
 } from "@/lib/windowRouting";
 import { buildInstanceUrl } from "@/lib/newInstance";
@@ -147,5 +152,77 @@ describe("readOpenFileParam", () => {
     expect(readOpenFileParam("?openFile=%2Fx%2Ftrain%20copy.slp")).toBe(
       "/x/train copy.slp"
     );
+  });
+});
+
+describe("readOpenFileParams (several videos → one window)", () => {
+  test("returns every openFile param, in order", () => {
+    const url = buildInstanceUrl("http://x/", ["C:\\v\\a.mp4", "/v/b c.avi"]);
+    expect(url).toBe("http://x/?openFile=C%3A%5Cv%5Ca.mp4&openFile=%2Fv%2Fb%20c.avi");
+    expect(readOpenFileParams(new URL(url).search)).toEqual(["C:\\v\\a.mp4", "/v/b c.avi"]);
+  });
+
+  test("one .slp → one path; none → empty", () => {
+    expect(readOpenFileParams("?openFile=%2Fa.slp")).toEqual(["/a.slp"]);
+    expect(readOpenFileParams("?forceLibavH264")).toEqual([]);
+    expect(readOpenFileParams("?openFile=")).toEqual([]);
+  });
+});
+
+describe("what a window is asked to load", () => {
+  test("a spawned window has files in its URL, which are then stripped", () => {
+    expect(wasSpawnedWithPaths("?openFile=%2Fa.mp4&openFile=%2Fb.mp4")).toBe(true);
+    expect(wasSpawnedWithPaths("?openList=3")).toBe(true);
+    expect(wasSpawnedWithPaths("?tutorial=1")).toBe(false);
+    expect(wasSpawnedWithPaths("")).toBe(false);
+    expect(stripSpawnedPaths("http://localhost:1/?openFile=%2Fa.mp4&openFile=%2Fb&tutorial=1#v=2")).toBe(
+      "http://localhost:1/?tutorial=1#v=2"
+    );
+  });
+
+  test("a load-file event asks for all its files, or the one", () => {
+    expect(loadFilePaths({ path: "/a.mp4", paths: ["/a.mp4", "/b.mp4"] })).toEqual(["/a.mp4", "/b.mp4"]);
+    expect(loadFilePaths({ path: "/a.slp" })).toEqual(["/a.slp"]);
+    expect(loadFilePaths({ path: "/a.slp", paths: [] })).toEqual(["/a.slp"]);
+    expect(loadFilePaths(null)).toEqual([]);
+  });
+});
+
+describe("planLoadHere (CLI arg / Open With / ?openFile= / load-file)", () => {
+  const isMedia = (p: string) => /\.(mp4|avi|h5)$/i.test(p);
+
+  test("a video opens as media, never through the .slp reader", () => {
+    expect(planLoadHere(["C:\\v\\clip.mp4"], isMedia)).toEqual({
+      kind: "media",
+      paths: ["C:\\v\\clip.mp4"],
+    });
+  });
+
+  test("several videos stay together as one media project", () => {
+    expect(planLoadHere(["/a.mp4", "/b.avi"], isMedia)).toEqual({
+      kind: "media",
+      paths: ["/a.mp4", "/b.avi"],
+    });
+  });
+
+  test("a .slp (or anything else) goes to the project loader, as before", () => {
+    expect(planLoadHere(["/p/labels.slp"], isMedia)).toEqual({
+      kind: "project",
+      path: "/p/labels.slp",
+    });
+    expect(planLoadHere(["/p/notes.txt"], isMedia)).toEqual({
+      kind: "project",
+      path: "/p/notes.txt",
+    });
+    // Mixed: the project wins.
+    expect(planLoadHere(["/a.mp4", "/p/labels.slp"], isMedia)).toEqual({
+      kind: "project",
+      path: "/p/labels.slp",
+    });
+  });
+
+  test("nothing to load", () => {
+    expect(planLoadHere([], isMedia)).toEqual({ kind: "none" });
+    expect(planLoadHere([""], isMedia)).toEqual({ kind: "none" });
   });
 });

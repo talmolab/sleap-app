@@ -12,6 +12,7 @@ Use this to track which PyQt features have been ported to sleap-app.
 
 - [x] New Project (Ctrl+N)
 - [x] Open Project... (Ctrl+O)
+- [x] Open Video... (Ctrl+Shift+O) — sleap-app only: a bare video as an untitled project
 - [ ] Import > COCO dataset...
 - [ ] Import > DeepLabCut dataset...
 - [ ] Import > Multiple DLC from folder...
@@ -223,7 +224,7 @@ Use this to track which PyQt features have been ported to sleap-app.
 - [x] Shift+click mark all nodes complete
 - [x] Merge Instance (Labels menu, context menu, Instances panel 2-row pick)
 - [x] Ctrl+K area delete (draw rectangle)
-- [ ] Drag-and-drop video files (SLP only currently)
+- [x] Drag-and-drop video files (Welcome: opens the video as an untitled project; loaded project: Add to project / open in new window)
 
 ---
 

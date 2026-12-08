@@ -85,6 +85,41 @@ instances show "--".
 | **All instances, visible points only** | Every instance, visible points only |
 | **All visible + selected hidden points** | Everything, plus the selected instance's hidden points |
 
+## Intensity
+
+The **Intensity** section of the **View** panel changes how the video's pixels
+are shown. It never changes the video, exported clips, or embedded frames.
+
+- **Histogram with min/max handles** — drag the red (min) and teal (max) lines,
+  or type **Min**/**Max**. Pixels at or below min are black, at or above max
+  white, and the range between is stretched to fill it.
+- **Auto** — sets min and max from the current frame, leaving 0.35% of its
+  pixels saturated at each end (like ImageJ's Auto).
+- **Reset** — back to the video's own window, gamma 1, not inverted.
+- **Gamma** — bends the curve between min and max: below 1 brightens the dark
+  range, above 1 darkens it. The curve is drawn over the histogram.
+- **Invert** — dark becomes bright.
+- **Colormap** — grayscale, viridis, magma, inferno, plasma or turbo, applied
+  after everything above. On a color video the colormap colors each pixel's
+  brightness.
+
+For an ordinary 8-bit video the range is 0-255 and nothing is applied until you
+change something. For a 16-bit or float video (a TIFF stack or raw HDF5 movie)
+the histogram, the handles and the Min/Max boxes use the video's real values
+(for example 0-65535 counts), with decimal steps for float data, and the
+section names the pixel type. Such a video opens with an automatic window
+taken from a few of its frames, so the first frame already looks right.
+
+The window is shared while you switch between videos of the same kind. Switching
+to a video with a different pixel type or value range resets it to that
+video's own window.
+
+## Rotation
+
+The **Rotation** section of the **View** panel turns the displayed frame by 0°,
+90°, 180° or 270°. Labels are placed and stored in the video's own coordinates
+whatever the rotation.
+
 ## Color
 
 **Color by**, in the **View** panel, decides what the palette is spent on (it

@@ -1,12 +1,13 @@
 /**
  * View panel: what changes while you look at a video — the intensity
- * histogram with LUT adjustment and colormap, rotation, and quick overlay
- * toggles.
+ * window in the video's native units (histogram, Auto, gamma, invert) with
+ * its colormap, rotation, and quick overlay toggles.
  *
  * Lasting display preferences (line and marker style, palette, trails, the
  * magnifier and neighboring frames) live in Preferences ▸ Display and
  * Magnifier & trails; the links here open the window at the right setting,
- * so each is changed in one place.
+ * so each is changed in one place. The intensity window is per video and
+ * never saved (a native range means nothing for the next video).
  */
 
 import { useAppStore } from "../../stores/appStore";
@@ -20,11 +21,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Slider } from "@/components/ui/slider";
 import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { ChevronRight, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect, useCallback } from "react";
 import type { ColorTarget } from "../../types";
+import type { PixelDtype } from "@talmolab/sleap-io.js";
+import {
+  autoContrastWindow,
+  binStart,
+  intensityAxis,
+  intensityStep,
+  isFloatDtype,
+  roundToStep,
+} from "@/lib/intensity";
 
 /** A link that opens Preferences at a page or setting. */
 function PrefsLink({ to, children }: { to: OpenTarget; children: React.ReactNode }) {
@@ -205,56 +216,149 @@ function DisplayModeSelect() {
 const HIST_WIDTH = 200;
 const HIST_HEIGHT = 60;
 
-/** Intensity histogram with draggable LUT min/max handles. */
+/** Bit-depth label for a deep video, e.g. "16-bit (uint16)". */
+function dtypeLabel(dtype: PixelDtype): string {
+  const bits: Record<PixelDtype, string> = {
+    uint8: "8-bit",
+    int8: "8-bit signed",
+    uint16: "16-bit",
+    int16: "16-bit signed",
+    uint32: "32-bit",
+    int32: "32-bit signed",
+    float32: "32-bit float",
+    float64: "64-bit float",
+  };
+  return `${bits[dtype]} (${dtype})`;
+}
+
+/** A number input that commits on blur / Enter (so "0." can be typed). */
+function IntensityInput({
+  label,
+  value,
+  step,
+  onCommit,
+}: {
+  label: string;
+  value: number;
+  step: number;
+  onCommit: (v: number) => void;
+}) {
+  const shown = String(roundToStep(value, step));
+  const [draft, setDraft] = useState(shown);
+  useEffect(() => setDraft(shown), [shown]);
+  const commit = () => {
+    const n = Number(draft);
+    if (draft.trim() !== "" && Number.isFinite(n)) onCommit(n);
+    else setDraft(shown);
+  };
+  return (
+    <div className="flex items-center gap-1 min-w-0">
+      <span className="text-[10px] text-muted-foreground">{label}</span>
+      <input
+        type="number"
+        step={step}
+        value={draft}
+        aria-label={`Intensity ${label.toLowerCase()}`}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+        className="w-16 h-6 text-xs tabular-nums bg-background border border-border rounded px-1 text-foreground"
+      />
+    </div>
+  );
+}
+
+/**
+ * Intensity window over the frame's histogram, in the video's native units
+ * (0-255 for 8-bit video; counts for 16-bit; values for float), plus Auto
+ * (percentile), Reset, gamma and invert. See lib/intensity.ts.
+ */
 function IntensityHistogram() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const histogram = useAppStore((s) => s.frameHistogram);
   const lutMin = useAppStore((s) => s.lutMin);
   const lutMax = useAppStore((s) => s.lutMax);
+  const gamma = useAppStore((s) => s.lutGamma);
+  const invert = useAppStore((s) => s.lutInvert);
+  const dtype = useAppStore((s) => s.intensityDtype);
+  const defaultWindow = useAppStore((s) => s.intensityDefault);
   const set = useAppStore((s) => s.set);
 
   const [dragging, setDragging] = useState<"min" | "max" | null>(null);
+  // The axis is frozen while dragging so the bars don't rescale under the cursor.
+  const dragAxisRef = useRef<[number, number] | null>(null);
+  const liveAxis = intensityAxis(histogram, defaultWindow, [lutMin, lutMax]);
+  const axis = dragging && dragAxisRef.current ? dragAxisRef.current : liveAxis;
+  const span = axis[1] - axis[0];
+  const step = intensityStep(dtype, span);
+  const isFloat = isFloatDtype(dtype);
+  // Smallest allowed gap between min and max.
+  const gap = isFloat ? step : 1;
 
-  // Draw histogram with LUT range overlay
+  const setWindow = useCallback(
+    (lo: number, hi: number) => {
+      set("lutMin", roundToStep(lo, step));
+      set("lutMax", roundToStep(hi, step));
+    },
+    [set, step]
+  );
+
+  // Draw the histogram, the window, and the transfer curve (gamma / invert).
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-
     ctx.clearRect(0, 0, HIST_WIDTH, HIST_HEIGHT);
+    const toX = (v: number) => ((v - axis[0]) / span) * HIST_WIDTH;
+    const minX = toX(lutMin);
+    const maxX = toX(lutMax);
 
     if (!histogram) {
       ctx.fillStyle = "rgba(128, 128, 128, 0.3)";
       ctx.fillRect(0, 0, HIST_WIDTH, HIST_HEIGHT);
-      return;
+    } else {
+      const bins = histogram.counts.length;
+      // Normalize without the end bins, which often hold clipped outliers.
+      let maxCount = 0;
+      for (let i = 1; i < bins - 1; i++) maxCount = Math.max(maxCount, histogram.counts[i]!);
+      if (maxCount === 0) maxCount = 1;
+
+      ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+      ctx.fillRect(0, 0, Math.max(0, minX), HIST_HEIGHT);
+      ctx.fillRect(maxX, 0, HIST_WIDTH - maxX, HIST_HEIGHT);
+
+      for (let i = 0; i < bins; i++) {
+        const v0 = binStart(histogram, i);
+        const v1 = binStart(histogram, i + 1);
+        const x0 = toX(v0);
+        const w = Math.max(toX(v1) - x0, 0.5);
+        const h = Math.min((histogram.counts[i]! / maxCount) * HIST_HEIGHT, HIST_HEIGHT);
+        const mid = (v0 + v1) / 2;
+        ctx.fillStyle =
+          mid >= lutMin && mid <= lutMax ? "rgba(180, 180, 255, 0.7)" : "rgba(100, 100, 100, 0.5)";
+        ctx.fillRect(x0, HIST_HEIGHT - h, w + 0.5, h);
+      }
     }
 
-    // Find max count for normalization (skip 0 and 255 which are often outliers)
-    let maxCount = 0;
-    for (let i = 1; i < 255; i++) {
-      if (histogram[i] > maxCount) maxCount = histogram[i];
-    }
-    if (maxCount === 0) maxCount = 1;
-
-    // Draw outside-range shading
-    const minX = (lutMin / 255) * HIST_WIDTH;
-    const maxX = (lutMax / 255) * HIST_WIDTH;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
-    ctx.fillRect(0, 0, minX, HIST_HEIGHT);
-    ctx.fillRect(maxX, 0, HIST_WIDTH - maxX, HIST_HEIGHT);
-
-    // Draw histogram bars
-    const barWidth = HIST_WIDTH / 256;
-    for (let i = 0; i < 256; i++) {
-      const h = Math.min((histogram[i] / maxCount) * HIST_HEIGHT, HIST_HEIGHT);
-      const x = (i / 255) * HIST_WIDTH;
-      const inRange = i >= lutMin && i <= lutMax;
-      ctx.fillStyle = inRange ? "rgba(180, 180, 255, 0.7)" : "rgba(100, 100, 100, 0.5)";
-      ctx.fillRect(x, HIST_HEIGHT - h, barWidth + 0.5, h);
+    // Transfer curve from min to max (shows gamma and invert).
+    if (gamma !== 1 || invert) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      const steps = 32;
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        let y = t ** gamma;
+        if (invert) y = 1 - y;
+        const x = minX + (maxX - minX) * t;
+        const py = HIST_HEIGHT - y * HIST_HEIGHT;
+        if (k === 0) ctx.moveTo(x, py);
+        else ctx.lineTo(x, py);
+      }
+      ctx.stroke();
     }
 
-    // Draw LUT min/max lines
     ctx.strokeStyle = "#ff6b6b";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -267,47 +371,58 @@ function IntensityHistogram() {
     ctx.moveTo(maxX, 0);
     ctx.lineTo(maxX, HIST_HEIGHT);
     ctx.stroke();
-  }, [histogram, lutMin, lutMax]);
+  }, [histogram, lutMin, lutMax, gamma, invert, axis, span]);
 
-  const getIntensityFromX = useCallback((clientX: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return 0;
-    const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    return Math.round(Math.max(0, Math.min(255, (x / rect.width) * 255)));
-  }, []);
+  const valueFromX = useCallback(
+    (clientX: number, ax: [number, number]) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return ax[0];
+      const rect = canvas.getBoundingClientRect();
+      const f = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return roundToStep(ax[0] + f * (ax[1] - ax[0]), step);
+    },
+    [step]
+  );
 
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    const intensity = getIntensityFromX(e.clientX);
-    const distToMin = Math.abs(intensity - lutMin);
-    const distToMax = Math.abs(intensity - lutMax);
-    setDragging(distToMin <= distToMax ? "min" : "max");
-  }, [lutMin, lutMax, getIntensityFromX]);
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      dragAxisRef.current = liveAxis;
+      const v = valueFromX(e.clientX, liveAxis);
+      setDragging(Math.abs(v - lutMin) <= Math.abs(v - lutMax) ? "min" : "max");
+    },
+    [lutMin, lutMax, liveAxis, valueFromX]
+  );
 
   useEffect(() => {
     if (!dragging) return;
-
+    const ax = dragAxisRef.current ?? liveAxis;
     const handleMove = (e: MouseEvent) => {
-      const intensity = getIntensityFromX(e.clientX);
-      if (dragging === "min") {
-        set("lutMin", Math.min(intensity, lutMax - 1));
-      } else {
-        set("lutMax", Math.max(intensity, lutMin + 1));
-      }
+      const v = valueFromX(e.clientX, ax);
+      const st = useAppStore.getState();
+      if (dragging === "min") set("lutMin", Math.min(v, roundToStep(st.lutMax - gap, step)));
+      else set("lutMax", Math.max(v, roundToStep(st.lutMin + gap, step)));
     };
-
-    const handleUp = () => setDragging(null);
-
+    const handleUp = () => {
+      setDragging(null);
+      dragAxisRef.current = null;
+    };
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, [dragging, lutMin, lutMax, set, getIntensityFromX]);
+    // liveAxis is captured at mousedown (dragAxisRef); not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragging, set, valueFromX, gap, step]);
 
   return (
     <div className="space-y-2">
+      {dtype !== "uint8" && (
+        <div className="text-[10px] text-muted-foreground" data-testid="intensity-dtype">
+          {dtypeLabel(dtype)}
+        </div>
+      )}
       <canvas
         ref={canvasRef}
         width={HIST_WIDTH}
@@ -315,41 +430,81 @@ function IntensityHistogram() {
         className="w-full rounded border border-border cursor-ew-resize"
         style={{ height: HIST_HEIGHT }}
         onMouseDown={handleMouseDown}
+        data-testid="intensity-histogram"
       />
-      <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1">
-          <span className="text-[10px] text-muted-foreground">Min</span>
-          <input
-            type="number"
-            min={0}
-            max={254}
-            value={lutMin}
-            onChange={(e) => set("lutMin", Math.min(Number(e.target.value) || 0, lutMax - 1))}
-            className="w-12 h-6 text-xs tabular-nums bg-background border border-border rounded px-1 text-foreground"
-          />
-        </div>
-        <div className="flex items-center gap-1">
-          <span className="text-[10px] text-muted-foreground">Max</span>
-          <input
-            type="number"
-            min={1}
-            max={255}
-            value={lutMax}
-            onChange={(e) => set("lutMax", Math.max(Number(e.target.value) || 255, lutMin + 1))}
-            className="w-12 h-6 text-xs tabular-nums bg-background border border-border rounded px-1 text-foreground"
-          />
-        </div>
+      <div className="flex justify-between text-[10px] tabular-nums text-muted-foreground -mt-1">
+        <span>{roundToStep(axis[0], step)}</span>
+        <span>{roundToStep(axis[1], step)}</span>
+      </div>
+      <div className="flex items-center gap-2 flex-wrap">
+        <IntensityInput
+          label="Min"
+          value={lutMin}
+          step={step}
+          onCommit={(v) => set("lutMin", roundToStep(Math.min(v, lutMax - gap), step))}
+        />
+        <IntensityInput
+          label="Max"
+          value={lutMax}
+          step={step}
+          onCommit={(v) => set("lutMax", roundToStep(Math.max(v, lutMin + gap), step))}
+        />
+      </div>
+      <div className="flex items-center gap-1">
         <Button
           variant="subtle"
           size="xs"
-          className="ml-auto text-[10px] h-6"
+          className="text-[10px] h-6"
+          disabled={!histogram}
+          title="Saturate 0.35% of the frame's pixels at each end"
           onClick={() => {
-            set("lutMin", 0);
-            set("lutMax", 255);
+            if (!histogram) return;
+            const [lo, hi] = autoContrastWindow(histogram);
+            setWindow(lo, hi);
+          }}
+        >
+          Auto
+        </Button>
+        <Button
+          variant="subtle"
+          size="xs"
+          className="text-[10px] h-6"
+          title="Back to the video's default window, gamma 1, not inverted"
+          onClick={() => {
+            // Exact, not rounded to the input step: the untouched window draws
+            // the frame as decoded.
+            set("lutMin", defaultWindow[0]);
+            set("lutMax", defaultWindow[1]);
+            set("lutGamma", 1);
+            set("lutInvert", false);
           }}
         >
           Reset
         </Button>
+        <label className="ml-auto flex items-center gap-1 text-[10px] text-foreground cursor-pointer">
+          <input
+            type="checkbox"
+            checked={invert}
+            onChange={(e) => set("lutInvert", e.target.checked)}
+            className="accent-primary h-3 w-3"
+            aria-label="Invert intensities"
+          />
+          Invert
+        </label>
+      </div>
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <span className="text-xs text-muted-foreground">Gamma</span>
+          <span className="text-xs tabular-nums text-foreground">{gamma.toFixed(2)}</span>
+        </div>
+        <Slider
+          aria-label="Gamma"
+          min={0.1}
+          max={4}
+          step={0.05}
+          value={[gamma]}
+          onValueChange={([v]) => set("lutGamma", Math.round(v * 100) / 100)}
+        />
       </div>
     </div>
   );

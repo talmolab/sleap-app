@@ -46,6 +46,40 @@ fn get_initial_file(state: tauri::State<InitialFile>) -> Option<String> {
     state.0.lock().unwrap().take()
 }
 
+/// File lists handed to a new window that are too long for its URL, by key.
+#[derive(Default)]
+struct OpenLists {
+    next: u64,
+    lists: HashMap<String, Vec<String>>,
+}
+
+impl OpenLists {
+    fn stash(&mut self, paths: Vec<String>) -> String {
+        self.next += 1;
+        let key = self.next.to_string();
+        self.lists.insert(key.clone(), paths);
+        key
+    }
+
+    fn take(&mut self, key: &str) -> Vec<String> {
+        self.lists.remove(key).unwrap_or_default()
+    }
+}
+
+struct PendingOpenLists(Mutex<OpenLists>);
+
+/// Keeps `paths` for a window about to open (`?openList=<key>`), and returns the key.
+#[tauri::command]
+fn stash_open_paths(state: tauri::State<PendingOpenLists>, paths: Vec<String>) -> String {
+    state.0.lock().unwrap().stash(paths)
+}
+
+/// Returns (and forgets) the paths kept under `key`; none if it was taken already.
+#[tauri::command]
+fn take_open_paths(state: tauri::State<PendingOpenLists>, key: String) -> Vec<String> {
+    state.0.lock().unwrap().take(&key)
+}
+
 /// Holds a `sleap://` deep-link URL passed on launch or while running, consumed once.
 struct InitialUrl(Mutex<Option<String>>);
 
@@ -112,12 +146,60 @@ fn read_handles() -> &'static Mutex<HashMap<String, Arc<std::fs::File>>> {
 }
 
 /// Whether a path is safe to keep an open read handle for: video files only
-/// (never rewritten mid-session — see `READ_HANDLES`).
+/// (never rewritten mid-session — see `READ_HANDLES`). TIFF stacks count: the
+/// TIFF reader issues many small range reads (IFD walks, strips/tiles), which
+/// is exactly the open-per-read cost the cache removes on network mounts.
 fn is_cacheable_read_path(path: &str) -> bool {
     matches!(
         path.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref(),
-        Some("mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mpeg" | "mpg" | "ts" | "wmv")
+        Some(
+            "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mpeg" | "mpg" | "ts" | "wmv"
+                | "tif" | "tiff"
+        )
     )
+}
+
+/// Still-image extensions a folder opens as an image sequence (keep in sync with
+/// `IMAGE_FRAME_EXTS` in `src/lib/mediaNames.ts`).
+fn is_image_frame_name(name: &str) -> bool {
+    matches!(
+        name.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref(),
+        Some("png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff")
+    ) && name.contains('.')
+}
+
+/// The image files directly inside `path` (non-recursive) as absolute paths,
+/// or `None` when `path` is not a directory. Natively, off the UI thread, and
+/// without the fs plugin's scope check — the same trust model as
+/// `read_image_file` (the user dropped or picked this folder). Order is left to
+/// the frontend (natural sort).
+#[tauri::command]
+async fn list_image_files(path: String) -> Result<Option<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_image_files_impl(&path))
+        .await
+        .map_err(|e| format!("list_image_files: {e}"))?
+}
+
+fn list_image_files_impl(path: &str) -> Result<Option<Vec<String>>, String> {
+    let dir = std::path::Path::new(path);
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("list_image_files({path}): {e}"))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Hidden files are never frames: a macOS AppleDouble stub
+        // (`._frame_001.png`) holds no image and would sort first (frame 0).
+        if !name.starts_with('.') && is_image_frame_name(&name) {
+            out.push(p.to_string_lossy().into_owned());
+        }
+    }
+    Ok(Some(out))
 }
 
 /// Fill `buf` from `file` starting at `offset` using POSITIONED reads, which
@@ -773,7 +855,10 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             get_initial_url,
             resolve_open,
             window_set_file,
+            stash_open_paths,
+            take_open_paths,
             read_image_file,
+            list_image_files,
             path_exists,
             reveal_in_file_manager,
             open_in_default_app,
@@ -1180,6 +1265,7 @@ pub fn run() {
     .manage(OverlayServe(Mutex::new(Vec::new())))
     .manage(WriteHandle(Mutex::new(None)))
     .manage(WindowFiles(Mutex::new(HashMap::new())))
+    .manage(PendingOpenLists(Mutex::default()))
     .manage(iroh_client::IrohClients::default())
     .manage(iroh_client::IrohPairInvites::default())
     .manage(managed_worker::ManagedWorker::default())
@@ -1517,6 +1603,55 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_lists_are_kept_apart_and_taken_once() {
+        let mut lists = OpenLists::default();
+        let a = lists.stash(vec!["/a.png".into(), "/b.png".into()]);
+        let b = lists.stash(vec!["/c.png".into()]);
+        assert_eq!(lists.take(&a), vec!["/a.png", "/b.png"]);
+        assert!(lists.take(&a).is_empty());
+        assert_eq!(lists.take(&b), vec!["/c.png"]);
+    }
+
+    #[test]
+    fn tiff_stacks_get_cached_read_handles() {
+        assert!(is_cacheable_read_path("/data/stack.tif"));
+        assert!(is_cacheable_read_path("C:\\data\\Stack.TIFF"));
+        assert!(is_cacheable_read_path("/data/clip.mp4"));
+        assert!(!is_cacheable_read_path("/data/labels.slp"));
+    }
+
+    #[test]
+    fn list_image_files_lists_only_visible_images_of_a_directory() {
+        let dir = std::env::temp_dir().join(format!("sleap-list-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for name in [
+            "frame_10.png",
+            "frame_2.PNG",
+            "a.tif",
+            "notes.txt",
+            "noext",
+            "._frame_2.PNG",
+            ".hidden.tif",
+            ".DS_Store",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("sub").join("deep.png"), b"x").unwrap();
+        let mut got: Vec<String> = list_image_files_impl(dir.to_str().unwrap())
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|p| std::path::Path::new(&p).file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        got.sort();
+        assert_eq!(got, vec!["a.tif", "frame_10.png", "frame_2.PNG"]);
+        // A file (not a directory) is not a folder target.
+        assert_eq!(list_image_files_impl(dir.join("a.tif").to_str().unwrap()).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn map(entries: &[(&str, Option<&str>)]) -> HashMap<String, Option<String>> {
         entries

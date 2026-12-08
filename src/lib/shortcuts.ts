@@ -6,6 +6,8 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   // File
   new: "$mod+KeyN",
   open: "$mod+KeyO",
+  // Not in SLEAP's shortcuts.yaml: File ▸ Open Video… (a video, no project).
+  "open video": "$mod+Shift+KeyO",
   save: "$mod+KeyS",
   "save as": "$mod+Shift+KeyS",
   close: "$mod+KeyQ",

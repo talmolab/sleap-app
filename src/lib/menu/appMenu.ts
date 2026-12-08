@@ -40,6 +40,8 @@ import {
 import {
   commandContext,
   OpenProjectCommand,
+  OpenVideoCommand,
+  OpenImageFolderCommand,
   ImportAnalysisH5Command,
   ImportNwbCommand,
   ImportCocoCommand,
@@ -216,6 +218,11 @@ function fileMenu(s: MenuSnapshot): TopMenu {
     { kind: "item", id: "file.new", label: "New Project...", shortcut: "$mod+KeyN", run: () => void openNewInstance() },
     { kind: "item", id: "file.open", label: "Open Project...", shortcut: "$mod+KeyO", run: exec(OpenProjectCommand) },
     ...(s.isTauri ? [openRecentSubmenu(s)] : []),
+    // A bare video (or several, a TIFF stack, or images) → an untitled
+    // project, straight into the viewer.
+    { kind: "item", id: "file.openVideo", label: "Open Video...", shortcut: "$mod+Shift+KeyO", run: exec(OpenVideoCommand) },
+    // A folder of images → one image-sequence video in an untitled project.
+    { kind: "item", id: "file.openImageFolder", label: "Open Image Folder...", run: exec(OpenImageFolderCommand) },
     {
       kind: "item",
       id: "file.openFromShare",

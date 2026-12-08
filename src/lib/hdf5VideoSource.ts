@@ -417,6 +417,58 @@ export async function listRawMovieDatasets(
   }
 }
 
+/** A rank-4 dataset of a raw HDF5 movie, with its stored (on-disk) shape. */
+export interface RawMovieDataset {
+  dataset: string;
+  /** Stored shape: `[frames, H, W, C]` (channels_last) or `[frames, C, W, H]`. */
+  shape: number[];
+}
+
+/**
+ * Every rank-4 dataset in an open container with its stored shape — the
+ * dataset menu {@link listRawMovieDatasets} builds, plus what the quick-open
+ * path needs to tell whether the channel layout is unambiguous
+ * (`openMedia.ts` `planHdf5QuickOpen`).
+ */
+export async function findRawMovieDatasets(
+  h5: Hdf5Structure
+): Promise<RawMovieDataset[]> {
+  const out: RawMovieDataset[] = [];
+  for (const dataset of await findRank4Datasets(h5)) {
+    try {
+      const meta = await h5.getDatasetMeta(dataset.replace(/^\/+/, ""));
+      if (meta?.shape?.length === 4) out.push({ dataset, shape: [...meta.shape] });
+    } catch {
+      /* unreadable: leave it out, as the menu does */
+    }
+  }
+  return out;
+}
+
+/**
+ * {@link listRawMovieDatasets} with each dataset's stored shape. Same opening
+ * rules (desktop: the shared container by path; browser: the File, closed
+ * again). Never throws: an unreadable file lists nothing.
+ */
+export async function inspectRawMovieDatasets(
+  file: File,
+  absPath: string | null
+): Promise<RawMovieDataset[]> {
+  try {
+    if (absPath) return await findRawMovieDatasets(await openHdf5ContainerForPath(absPath));
+    requireWorkerSupport();
+    const h5 = new StreamingH5File();
+    await h5.openLocal(file, { h5wasmUrl: H5WASM_URL, filenameHint: file.name });
+    try {
+      return await findRawMovieDatasets(h5);
+    } finally {
+      await h5.close().catch(() => {});
+    }
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Wrap an already-open container as a video backend.
  *

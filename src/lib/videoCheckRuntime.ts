@@ -23,7 +23,9 @@ import {
   createPlainBackendForPath,
   getBasename,
   isFetchableUrl,
+  isHdf5MovieName,
   isImageSequenceVideo,
+  isTiffStackFilename,
   videoIssue,
 } from "@/lib/resolveVideos";
 import {
@@ -77,11 +79,18 @@ export async function quickCheckVideo(video: Video): Promise<QuickCheckResult | 
 
 /**
  * Why this video has nothing to check or re-encode, or null. Embedded and
- * image-sequence frames are separate images (nothing to seek); a URL would mean
- * streaming the whole video, and there is no local file to re-encode.
+ * image-sequence frames are separate images (nothing to seek), and so are a
+ * TIFF stack's pages and a raw HDF5 movie's frames (which ffmpeg can't read:
+ * it decodes only a TIFF's first page); a URL would mean streaming the whole
+ * video, and there is no local file to re-encode.
  */
 function notAVideoFile(video: Video): string | null {
-  if (video.hasEmbeddedImages || isImageSequenceVideo(video)) {
+  if (
+    video.hasEmbeddedImages ||
+    isImageSequenceVideo(video) ||
+    isTiffStackFilename(video.filename) ||
+    isHdf5MovieName(videoPath(video))
+  ) {
     return "Frames are stored as separate images, so there is nothing to check.";
   }
   if (isFetchableUrl(video.filename)) {

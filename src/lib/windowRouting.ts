@@ -11,6 +11,11 @@
  *   - spawns a fresh window for it.
  * So a loaded project is never clobbered, and the same file never opens twice.
  *
+ * A bare video routes the same way (keyed by its path, which an untitled
+ * media window registers in place of a project path) and, wherever it lands,
+ * opens as an untitled project via `openMedia.ts` instead of the `.slp` reader
+ * — see {@link loadPathsHere}.
+ *
  * The pure helpers (`planOpen`, `readOpenFileParam`) hold the branch logic and
  * are unit-tested without Tauri. (`buildInstanceUrl` lives in newInstance.ts,
  * next to the window it parameterizes.)
@@ -85,6 +90,78 @@ export function readOpenFileParam(search: string): string | null {
   return new URLSearchParams(search).get("openFile");
 }
 
+/**
+ * Every `?openFile=` path a window was spawned to load (decoded, in order). A
+ * `.slp` window carries one; a window spawned for several videos dropped or
+ * picked together carries one per video (see `buildInstanceUrl`).
+ */
+export function readOpenFileParams(search: string): string[] {
+  return new URLSearchParams(search).getAll("openFile").filter((p) => p !== "");
+}
+
+/** The URL params that name files for a spawned window to load. */
+const SPAWN_PARAMS = ["openFile", "openList"];
+
+/**
+ * The files a window was spawned to load: those in its URL, or the list kept in
+ * Rust because it was too long for one (`?openList=<key>`, see newInstance.ts).
+ * A kept list can be read once.
+ */
+export async function takeSpawnedPaths(search: string): Promise<string[]> {
+  const key = new URLSearchParams(search).get("openList");
+  if (!key) return readOpenFileParams(search);
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<string[]>(sleapCmd("take_open_paths"), { key });
+}
+
+/** True when a window was spawned to load files ({@link takeSpawnedPaths}). Pure. */
+export function wasSpawnedWithPaths(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return SPAWN_PARAMS.some((name) => !!params.get(name));
+}
+
+/** `href` without the files to load, so that a reload doesn't open them again. Pure. */
+export function stripSpawnedPaths(href: string): string {
+  const url = new URL(href);
+  for (const name of SPAWN_PARAMS) url.searchParams.delete(name);
+  return url.toString();
+}
+
+/** The `load-file` event: `paths` when several videos were opened together. */
+export interface LoadFileEvent {
+  path: string;
+  paths?: string[];
+}
+
+/** The files a `load-file` event asks this window to load. Pure. */
+export function loadFilePaths(payload: LoadFileEvent | null | undefined): string[] {
+  if (payload?.paths?.length) return payload.paths;
+  return payload?.path ? [payload.path] : [];
+}
+
+/**
+ * What loading `paths` into THIS window means, routed by extension BEFORE any
+ * read: all media → one untitled project holding every video
+ * (`openMediaAsProject`); otherwise the first path through the `.slp` loader
+ * (an unsupported file gets that loader's own error, as before). Pure.
+ */
+export type LoadHerePlan =
+  | { kind: "media"; paths: string[] }
+  | { kind: "project"; path: string }
+  | { kind: "none" };
+
+export function planLoadHere(
+  paths: readonly string[],
+  isMedia: (path: string) => boolean
+): LoadHerePlan {
+  const list = paths.filter((p) => p !== "");
+  if (list.length === 0) return { kind: "none" };
+  const media = list.filter(isMedia);
+  if (media.length > 0 && media.length === list.length) return { kind: "media", paths: media };
+  const project = list.find((p) => !isMedia(p)) ?? list[0]!;
+  return { kind: "project", path: project };
+}
+
 /** Ask Rust where an open request for `path` should go. */
 export async function resolveOpen(
   path: string,
@@ -113,42 +190,87 @@ export async function focusWindow(label: string): Promise<void> {
   await w.setFocus().catch(() => {});
 }
 
-/** Load a .slp into THIS window (used when this window is the empty target). */
-async function loadHere(path: string): Promise<void> {
+/**
+ * Load `paths` into THIS window (desktop: a cold-start CLI argument / Open
+ * With / `?openFile=` window, a routed `load-file`, or this window being the
+ * empty target). Routed by extension BEFORE anything is read
+ * ({@link planLoadHere}): videos open as an untitled project, anything else
+ * goes through the `.slp` loader. A folder, which the command line and the
+ * Dock name without a trailing separator, opens as its images.
+ */
+export async function loadPathsHere(paths: readonly string[]): Promise<void> {
+  const { isMediaOpenTarget } = await import("./openMedia");
+  const { markFolderPaths } = await import("./imageSequence");
+  const marked = await markFolderPaths(paths.filter((p) => p !== ""));
+  const plan = planLoadHere(marked, isMediaOpenTarget);
+  if (plan.kind === "none") return;
+  if (plan.kind === "media") {
+    const { openMediaAsProject } = await import("./openMedia");
+    await openMediaAsProject(plan.paths);
+    return;
+  }
   const { loadProjectFromPath } = await import("./loadProject");
   const { readFile } = await import("@tauri-apps/plugin-fs");
   // Native existence probe for video path resolution: plugin-fs `exists` throws
   // for paths outside the fs scope (videos stored outside the project folder).
   const { nativePathExists } = await import("./fsGrants");
-  await loadProjectFromPath(path, readFile, nativePathExists);
+  await loadProjectFromPath(plan.path, readFile, nativePathExists);
 }
 
 /**
  * Route an open request for `path` (desktop only). Focuses an existing window
  * that has the file, reuses an empty window, or spawns a new one — see module
  * docs. Safe to call from any window; the decision is centralized in Rust.
+ * A video path routes the same way and opens as an untitled project
+ * ({@link openOrFocusMediaPaths}).
  */
 export async function openOrFocusPath(path: string): Promise<void> {
+  await openOrFocusPaths([path]);
+}
+
+/**
+ * {@link openOrFocusPath} for several videos opened together (multi-select
+ * Open Video…, a multi-file drop): they stay one project. A window registers
+ * the FIRST path it opened (App.tsx). Files that are all showing already are
+ * focused; when any is not, all of them open together, also the ones showing
+ * elsewhere (a sequence can't lose one of its images).
+ */
+export async function openOrFocusMediaPaths(paths: readonly string[]): Promise<void> {
+  await openOrFocusPaths(paths);
+}
+
+async function openOrFocusPaths(paths: readonly string[]): Promise<void> {
+  const list = paths.filter((p) => p !== "");
+  const key = list[0];
+  if (!key) return;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const myLabel = getCurrentWindow().label;
-  const plan = planOpen(await resolveOpen(path, myLabel), myLabel);
+  let plan = planOpen(await resolveOpen(key, myLabel), myLabel);
+  const showing = new Set<string>();
+  for (let i = 1; plan.kind === "focus"; i++) {
+    showing.add(plan.label);
+    if (i >= list.length) break;
+    plan = planOpen(await resolveOpen(list[i]!, myLabel), myLabel);
+  }
 
   switch (plan.kind) {
     case "focus":
-      await focusWindow(plan.label);
+      // The first file's window ends up in front.
+      for (const label of [...showing].reverse()) await focusWindow(label);
       return;
     case "loadHere":
-      await loadHere(path);
+      await loadPathsHere(list);
       return;
     case "loadElsewhere": {
       const { emitTo } = await import("@tauri-apps/api/event");
-      await emitTo(plan.label, "load-file", { path });
+      const payload: LoadFileEvent = { path: key, paths: list };
+      await emitTo(plan.label, "load-file", payload);
       await focusWindow(plan.label);
       return;
     }
     case "newWindow": {
       const { openNewInstance } = await import("./newInstance");
-      await openNewInstance({ file: path });
+      await openNewInstance(list.length > 1 ? { files: list } : { file: key });
       return;
     }
   }

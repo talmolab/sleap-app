@@ -239,6 +239,16 @@ describe("Extract Clip and Labels", () => {
     expect(opened).toEqual([]);
   });
 
+  it("records an RGB clip of a video with more channels", async () => {
+    const { labels, video } = project();
+    video.shape = [100, 32, 48, 4];
+    await ExtractClipAndLabelsCommand.execute(ctx(labels, video, [10, 40]));
+    const sub = await loadSlp(written.get("/out/sub.slp")!.buffer as ArrayBuffer, {
+      openVideos: false,
+    });
+    expect(sub.videos[0].shape?.[3]).toBe(3);
+  });
+
   it("needs a selected range, as PyQt", async () => {
     const { labels, video } = project();
     await ExtractClipAndLabelsCommand.execute(ctx(labels, video, null));

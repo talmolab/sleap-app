@@ -63,9 +63,18 @@ goes further:
   that won't decode or seek to the wrong place, and re-encode the video.
 - **[Scrub proxies](reference/browser-vs-desktop.md)** (desktop) — smooth
   scrubbing through videos stored on a network drive.
+- **[Open a video on its own](guides/videos.md#opening-a-video-on-its-own)** —
+  **File ▸ Open Video…** or a drop on the Welcome screen goes straight to the
+  viewer, no project needed.
+- **[TIFF stacks and image sequences](guides/videos.md#tiff-stacks)** — open
+  multi-page, 16-bit and float TIFFs (ImageJ/OME hyperstacks too), or a set or
+  folder of images as one video.
+- **[Intensity in real units](guides/view.md#intensity)** — the View panel's
+  histogram and min/max work on a 16-bit or float video's own values, with
+  **Auto**, **Gamma** and **Invert**, and stay smooth while you pan and zoom.
 - **[Playback at the video's own frame rate](reference/preferences.md#navigation-playback)** — Play
-  runs at the rate the video was recorded at. Earlier versions of SLEAP App
-  always played at 30 fps; **Preferences ▸ Navigation & playback ▸ Frame rate**
+  runs at the rate the video was recorded at, up to 60 fps. Earlier versions of
+  SLEAP App always played at 30 fps; **Preferences ▸ Navigation & playback ▸ Frame rate**
   brings that back.
 - **[One settings folder](guides/saving.md#where-preferences-live)** (desktop) — the app
   now keeps its files in `.sleap/app` in your home folder, next to the other

@@ -24,6 +24,7 @@
  * The folder is removed when the video is done, fails or is cancelled.
  */
 import { CropVideoBackend, type ExternalFrameReader, type Video } from "@talmolab/sleap-io.js";
+import { isContainerVideoName } from "../mediaNames";
 import { createTauriTranscodeDeps } from "./transcodeDepsTauri";
 import type { TranscodeDeps } from "./transcodeVideo";
 
@@ -110,13 +111,17 @@ export function buildExtractFramesArgs(options: {
 
 /**
  * The local file a video is read from, or null (image sequence, URL, embedded,
- * or cropped: ffmpeg would extract the whole frame).
+ * or cropped: ffmpeg would extract the whole frame). Only real container videos
+ * qualify ({@link isContainerVideoName}): ffmpeg reads just the first page of a
+ * multi-page TIFF, and can't read still images, `.seq` or HDF5 movies, so those
+ * are decoded in the app instead.
  */
 export function extractableVideoPath(video: Video): string | null {
   if (video.hasEmbeddedImages || typeof video.filename !== "string") return null;
   if (video.backend instanceof CropVideoBackend) return null;
   const path = video.filename;
   if (!path || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return null;
+  if (!isContainerVideoName(path)) return null;
   return path;
 }
 
