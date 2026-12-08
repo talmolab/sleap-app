@@ -613,6 +613,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ai-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI apps
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#accounts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accounts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#checking-what-the-app-sees" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1725,6 +1747,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1971,6 +2020,33 @@
     
   
   Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -2398,6 +2474,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#ai-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI apps
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#accounts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accounts
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#checking-what-the-app-sees" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2689,6 +2787,104 @@ real. Or pair the app with a <strong>remote worker</strong> that has a GPU and s
 training and inference jobs to it — this works from the browser too. See
 <a href="../guides/remote-compute/">Remote Compute</a>.</p>
 </div>
+<h3 id="ai-apps">AI apps<a class="headerlink" href="#ai-apps" title="Permanent link">&para;</a></h3>
+<p><strong>Allow AI apps to control SLEAP</strong>, in <strong>Preferences ▸ Privacy &amp; integrations</strong>
+(<a href="../guides/preferences/">Preferences</a>), lets AI apps on this computer —
+Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
+other app that speaks MCP — work with the project you have open. It is off until
+you turn it on, and exists only in the desktop app.</p>
+<p>With it on, what an AI app you allow can do comes in levels. Turn them on and
+off under <strong>What AI apps may do</strong> there, or in the Environment panel's <strong>AI apps</strong>
+section:</p>
+<table>
+<thead>
+<tr>
+<th>Level</th>
+<th>What AI apps can do</th>
+<th>On at first</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Look</strong></td>
+<td>See the open project: videos, labels, predictions and <a href="../guides/label-qc/">Label QC</a> flags. Always on</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>Suggest</strong></td>
+<td>Propose changes, such as fixes for Label QC flags or corrected poses. Nothing changes until you accept them</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>Navigate</strong></td>
+<td>Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project</td>
+<td>No</td>
+</tr>
+<tr>
+<td><strong>Edit</strong></td>
+<td>Change labels directly. Each change is one Undo step named after the AI app</td>
+<td>No</td>
+</tr>
+<tr>
+<td><strong>Run jobs</strong></td>
+<td>Train, predict and save on this computer. SLEAP asks you before each one</td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<p>Preferences asks before turning on <strong>Edit</strong> or <strong>Run jobs</strong>. AI apps can't delete
+files or change settings.</p>
+<p>To set an app up, turn the switch on, click <strong>Connect an AI app…</strong> in the
+Environment panel's <strong>AI apps</strong> section and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the app's config file after showing you the change and
+backing the file up). Every app runs the same small helper SLEAP installs in
+<code>~/.sleap/app/bin</code>, so the setup holds no password or token.</p>
+<p>The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the app gives itself, which SLEAP can't check, so allow it only if you
+just asked that app to use SLEAP. Your answer is remembered per app; the <strong>AI
+apps</strong> section lists the apps you've answered, with <strong>Revoke</strong> (or <strong>Forget</strong>) to
+make an app ask again.</p>
+<p>One SLEAP window answers AI apps at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show <strong>Connect AI apps
+to this window</strong> to take over.</p>
+<h3 id="accounts">Accounts<a class="headerlink" href="#accounts" title="Permanent link">&para;</a></h3>
+<p>Some training and model features use accounts with outside services. Manage
+them in <strong>Preferences ▸ Accounts</strong> (<a href="../guides/preferences/">Preferences</a>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span>); each shows whether this
+computer is signed in, and where the sign-in comes from.</p>
+<table>
+<thead>
+<tr>
+<th>Account</th>
+<th>Used for</th>
+<th>Where the sign-in is kept</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Weights &amp; Biases</strong></td>
+<td>Logging training runs to wandb.ai, when a training config turns W&amp;B on</td>
+<td>The <code>api.wandb.ai</code> entry in <code>~/.netrc</code> (<code>_netrc</code> on Windows), where <code>wandb login</code> keeps it. The <code>WANDB_API_KEY</code> environment variable wins if set</td>
+</tr>
+<tr>
+<td><strong>Hugging Face</strong></td>
+<td>Downloading pretrained backbones and models that need an account</td>
+<td><code>~/.cache/huggingface/token</code> (or <code>$HF_HOME/token</code>), where <code>huggingface-cli login</code> keeps it. The <code>HF_TOKEN</code> environment variable wins if set</td>
+</tr>
+<tr>
+<td><strong>SLEAP Share</strong></td>
+<td>Uploading projects to slp.sh and listing your uploads (<a href="../guides/import-export/#sleap-share-account">more</a>)</td>
+<td>The app's own storage (desktop: <code>~/.sleap/app</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>SLEAP doesn't keep its own copy of the Weights &amp; Biases or Hugging Face key: it
+checks the key with the service, then saves it where that tool looks, so signing
+in here, or with the tool's own <code>login</code> command, works for both. <strong>Sign out</strong>
+removes it from there. A sign-in that comes from an environment variable can only
+be changed by changing the variable.</p>
+<p>These sign-ins are for training and inference on this computer, in the desktop
+app. Jobs on a <a href="../guides/remote-compute/">SLEAP Connect</a> worker use the
+worker's own sign-ins.</p>
 <h3 id="checking-what-the-app-sees">Checking what the app sees<a class="headerlink" href="#checking-what-the-app-sees" title="Permanent link">&para;</a></h3>
 <p><strong>Help ▸ Collect Diagnostics…</strong> gathers the runtime, versions, detected GPU,
 environment state, and recent session log into a single file you can attach to a

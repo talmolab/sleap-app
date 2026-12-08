@@ -1755,6 +1755,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2004,6 +2031,33 @@
     
   
   Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -2576,7 +2630,7 @@ a one-line code, and after that the app connects to it directly.</p>
 <p>The command pins <code>sleap-connect[nn]&gt;=0.1.0a0</code> (protocol v2, bundling <code>sleap-nn 0.4</code> with backbones and <code>sleap-io 0.10</code> for SLP 3.0) and ends in <code>--remote</code> (desktop app: reachable from anywhere over iroh) or <code>--local-only</code> (this computer or an SSH tunnel; always used in the browser). That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:</p>
 <ul>
 <li><strong>1-click pairing approval (<code>--pair sleap2...</code>):</strong> The worker starts (or reuses an already-running worker on that machine) and dials back to SLEAP. An <strong>Approve pairing request?</strong> card appears in the Connect panel showing the worker's name, GPU summary, transport (<code>iroh (remote)</code> or <code>local / SSH</code>), and short key fingerprint — click <strong>Approve</strong> (or <strong>Decline</strong>) to finish pairing; nothing is auto-accepted without your click. Invite codes stay valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and cancel as soon as claimed or when the setup card closes.</li>
-<li><strong>Automatic folder sharing:</strong> The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read <code>~/.sleap-connect</code>.</li>
+<li><strong>Automatic folder sharing:</strong> The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read the worker's settings folder (<code>~/.sleap/connect</code>, formerly <code>~/.sleap-connect</code>).</li>
 <li><strong>Foreground by default:</strong> <code>serve</code> runs attached to the terminal until you press Ctrl-C, so closing the terminal stops the worker. That is also what you want inside <strong>SLURM, PBS, LSF, SGE, Run:ai, or Kubernetes</strong> jobs. To keep a worker running after you close the terminal, add <code>--background</code> (or <code>-d</code>). A background worker stops on its own once its jobs are done (<code>--until-jobs-done</code>) unless you pick another policy (<code>--idle-timeout 4h</code> or <code>--persistent</code>); <code>--max-lifetime 24h</code> adds a hard limit on top of either.</li>
 <li>
 <p><strong>Checking on or stopping a background worker:</strong> Use the same <code>uvx</code> prefix you started it with, so the command runs the same sleap-connect release as the worker:</p>
@@ -2584,7 +2638,7 @@ a one-line code, and after that the app connects to it directly.</p>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>uvx<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.11<span class="w"> </span>--from<span class="w"> </span><span class="s2">"sleap-connect[nn]&gt;=0.1.0a0"</span><span class="w"> </span>--torch-backend<span class="w"> </span>auto<span class="w"> </span>sleap-connect<span class="w"> </span>stop
 </span></code></pre></div>
 <p>A bare <code>uvx sleap-connect ...</code> runs the newest <em>stable</em> sleap-connect on PyPI instead, which is an older 0.0.x (protocol v1) release that cannot connect to SLEAP 0.2. <code>serve --stop</code> is the same as <code>stop</code>; <code>stop --cancel-jobs</code> cancels running and queued jobs first, and <code>stop --all</code> stops every worker on the machine.
-- <strong>Parallel multi-node SLURM jobs:</strong> Pass <code>--ephemeral</code> (and optionally <code>--worker-name "GPU Node 1"</code>) to give each job an isolated runtime directory under <code>$SLURM_TMPDIR</code> while inheriting paired devices and shared folders from <code>~/.sleap-connect/protocol_v1</code>. You can also pass the invite via <code>SLEAP_CONNECT_PAIR=sleap2...</code> instead of <code>--pair</code> on shared multi-user clusters. Ephemeral workers show an <strong>Ephemeral</strong> badge in SLEAP and auto-prune once offline with no unmerged results.
+- <strong>Parallel multi-node SLURM jobs:</strong> Pass <code>--ephemeral</code> (and optionally <code>--worker-name "GPU Node 1"</code>) to give each job an isolated runtime directory under <code>$SLURM_TMPDIR</code> while inheriting paired devices and shared folders from <code>~/.sleap/connect/protocol_v1</code>. You can also pass the invite via <code>SLEAP_CONNECT_PAIR=sleap2...</code> instead of <code>--pair</code> on shared multi-user clusters. Ephemeral workers show an <strong>Ephemeral</strong> badge in SLEAP and auto-prune once offline with no unmerged results.
 - <strong>Optional persistent install:</strong> If you prefer a permanent <code>sleap-connect</code> binary on <code>PATH</code>, run <code>uv tool install --python 3.11 "sleap-connect[nn]&gt;=0.1.0a0" --torch-backend auto</code>. For an opt-in new-terminal reminder while a worker runs, run <code>sleap-connect shell-hook install</code>.</p>
 </li>
 </ul>

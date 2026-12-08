@@ -1,0 +1,3599 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Documentation for the SLEAP app -- a browser and desktop interface for labeling, training, and tracking animal pose.">
+      
+      
+      
+        <link rel="canonical" href="https://app.sleap.ai/docs/stable/reference/preferences/">
+      
+      
+        <link rel="prev" href="../panels/">
+      
+      
+        <link rel="next" href="../formats/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.ico">
+      <meta name="generator" content="zensical-0.0.62">
+    
+    
+      
+        <title>Preferences - SLEAP App documentation</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.ce62732f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.812a03bb.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="deep-orange" data-md-color-accent="deep-orange">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-label="Navigation"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#preferences-reference" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="SLEAP App documentation" class="md-header__button md-logo" aria-label="SLEAP App documentation" data-md-component="logo">
+      
+  <img src="../../assets/sleap-logo.png" alt="SLEAP App documentation">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer" aria-label="Navigation">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            SLEAP App documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Preferences
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="none" data-md-color-scheme="slate" data-md-color-primary="deep-orange" data-md-color-accent="deep-orange"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="none" data-md-color-scheme="default" data-md-color-primary="deep-orange" data-md-color-accent="deep-orange"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search" aria-label="Search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/talmolab/sleap-app" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../whats-new/" class="md-tabs__link">
+        
+  
+  New in SLEAP App
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../installation/" class="md-tabs__link">
+        
+  
+  Installation
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../tutorial/" class="md-tabs__link">
+          
+  
+  Tutorial
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../guides/overview/" class="md-tabs__link">
+          
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../shortcuts/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../help/faq/" class="md-tabs__link">
+          
+  
+  Help
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="https://github.com/talmolab/sleap-app/releases" class="md-tabs__link">
+        
+  
+  Releases
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="SLEAP App documentation" class="md-nav__button md-logo" aria-label="SLEAP App documentation" data-md-component="logo">
+      
+  <img src="../../assets/sleap-logo.png" alt="SLEAP App documentation">
+
+    </a>
+    SLEAP App documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/talmolab/sleap-app" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../whats-new/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  New in SLEAP App
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Installation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tutorial
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Tutorial
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  1. Setup
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/new-project/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  2. Create a project
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/initial-labeling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  3. Initial labeling
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  4. Training a model
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/correcting-predictions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  5. Correcting predictions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/tracking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  6. Tracking a new video
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/proofreading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  7. Proofreading
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/exporting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  8. Exporting the results
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/next-steps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  9. What's next
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Guides
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/how-sleap-works/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How SLEAP Works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_3" id="__nav_5_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Labeling
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Labeling
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/labeling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Labeling Instances
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/skeletons/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Skeletons
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/navigation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Navigation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/suggestions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Suggestions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/tracks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tracks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Videos & Display
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Videos & Display
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/videos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Videos
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/view/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  View & Display
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_5" id="__nav_5_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Models
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Models
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Training
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/inference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Inference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/remote-compute/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Remote Compute
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_6" id="__nav_5_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Data
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Data
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/import-export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Import & Export
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/merging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Merging Projects
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/saving/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Saving & Recovery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_7" id="__nav_5_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Analyze
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Analyze
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/instance-size/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Instance Size Distribution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/label-qc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Label Quality Check
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Reference
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../shortcuts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Keyboard Shortcuts
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../menus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Menus
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../panels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#general" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        General
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#display" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Display
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#magnifier-trails" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Magnifier &amp; trails
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigation-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Navigation &amp; playback
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#labeling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Labeling
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keyboard-shortcuts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keyboard shortcuts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Files &amp; export
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Compute
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accounts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accounts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-sharing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Connect &amp; sharing
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#updates-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Updates &amp; environment
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#privacy-integrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Privacy &amp; integrations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#advanced" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Advanced
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../formats/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  File Formats
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../datasets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Sample Datasets
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../browser-vs-desktop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Contributing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Help
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+  Help
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../help/faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  FAQ
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../help/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://github.com/talmolab/sleap-app/releases" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Releases
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#general" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        General
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#display" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Display
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#magnifier-trails" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Magnifier &amp; trails
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigation-playback" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Navigation &amp; playback
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#labeling" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Labeling
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keyboard-shortcuts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keyboard shortcuts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-export" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Files &amp; export
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compute" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Compute
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accounts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accounts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-sharing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Connect &amp; sharing
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#updates-environment" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Updates &amp; environment
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#privacy-integrations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Privacy &amp; integrations
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#advanced" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Advanced
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+  
+  
+
+
+<!-- Generated from src/lib/settings by scripts/gen-preferences-docs.ts. Don't edit by hand: change the registry, then run `bun scripts/gen-preferences-docs.ts`. -->
+
+<h1 id="preferences-reference">Preferences Reference<a class="headerlink" href="#preferences-reference" title="Permanent link">&para;</a></h1>
+<p>Every setting in the Preferences window (<strong>File ▸ Preferences…</strong>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span> /
+<span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-comma">,</kbd></span>), page by page, in the order the window lists them. How the
+window works — saving, undo, resetting, badges — is in the
+<a href="../../guides/preferences/">Preferences guide</a>.</p>
+<ul>
+<li><strong>Default</strong> is the value a fresh install starts with.</li>
+<li><strong>Also in</strong> is anywhere else in the app you can change the same setting;
+  a change in either place shows in both.</li>
+<li><strong>Takes effect</strong> is <em>Right away</em> unless the setting has a badge in the window.</li>
+<li><strong>Desktop only</strong> settings appear greyed out in the browser.</li>
+</ul>
+<h2 id="general">General<a class="headerlink" href="#general" title="Permanent link">&para;</a></h2>
+<p>Window layout, text size and hints. See <a href="../../guides/view/#layout">View &amp; Display</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/view/#layout"><strong>Text size</strong></a></td>
+<td>Scales all text and controls in the window.</td>
+<td>100%</td>
+<td>View ▸ Text Size · status bar</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#layout"><strong>Panels on the</strong></a></td>
+<td>Which edge of the window the side panels sit on.</td>
+<td>Right</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#layout"><strong>Allow several panels open at once</strong></a></td>
+<td>When off, opening a panel closes the one that was open.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/labeling/#hints"><strong>Show hints during labeling</strong></a></td>
+<td>Short tips the first time you use a labeling action.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/saving/#where-preferences-live"><strong>Show dismissed tips and prompts again</strong></a></td>
+<td>Brings back reminders you closed and questions you answered with Always do this. Button: <strong>Show again…</strong></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="display">Display<a class="headerlink" href="#display" title="Permanent link">&para;</a></h2>
+<p>How poses, boxes and labels are drawn on every frame. Changes show on the canvas as you make them. See <a href="../../guides/view/">View &amp; Display</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/view/#color"><strong>Palette</strong></a></td>
+<td>Colors given to instances, tracks or nodes.</td>
+<td>Standard</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#color"><strong>Color by</strong></a></td>
+<td>What each palette color marks: instances, tracks, nodes or edges.</td>
+<td>Auto (Node / Track)</td>
+<td>View panel ▸ Color by</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#color"><strong>Color predicted instances</strong></a></td>
+<td>When off, predictions are grey so they stand apart from your labels.</td>
+<td>Off</td>
+<td>View ▸ Color Predicted Instances</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Edge style</strong></a></td>
+<td>Wedges taper from the parent node to the child.</td>
+<td>Line</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Bold lines</strong></a></td>
+<td>Draws edges twice as thick.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Marker size</strong></a></td>
+<td>Radius of each node marker, in screen pixels.</td>
+<td>4 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Node label size</strong></a></td>
+<td>Font size of node names on the frame.</td>
+<td>12 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Pose opacity</strong></a></td>
+<td>Lower values let the animal show through the pose.</td>
+<td>100%</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Crosshair when zoomed</strong></a></td>
+<td>A thin crosshair at the cursor while zoomed in, for precise placement.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Show node names</strong></a></td>
+<td>Node names next to each marker.</td>
+<td>On</td>
+<td>View ▸ Show Node Names · T</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Show edges</strong></a></td>
+<td>Lines between connected nodes.</td>
+<td>On</td>
+<td>View ▸ Show Edges</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/labeling/#visibility"><strong>Show non-visible nodes</strong></a></td>
+<td>Draws nodes marked not visible as hollow markers.</td>
+<td>On</td>
+<td>View ▸ Show Non-Visible Nodes · Shift+V</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Show bounding boxes</strong></a></td>
+<td>Boxes you drew or a model predicted.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Show centroids</strong></a></td>
+<td>Drawn or predicted centroid points.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#seeing-tracks"><strong>Show track scores</strong></a></td>
+<td>Adds the tracking score after each track name.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Mean node score column</strong></a></td>
+<td>Adds a mean node score column to the Instances panel.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Boxes around poses</strong></a></td>
+<td>Outlines each pose's points. Display only; nothing is added to the project.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Pose box padding</strong></a></td>
+<td>Space around each pose box. Also where Boxes from Poses starts.</td>
+<td>0 px</td>
+<td>Labels ▸ Bounding Boxes ▸ Boxes from Poses…</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#what-gets-drawn"><strong>Include predictions in pose boxes</strong></a></td>
+<td>Outline predicted instances too.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/label-qc/#the-label-qc-panel"><strong>Label QC display mode</strong></a></td>
+<td>Which instances and points stay visible while you review.</td>
+<td>Manual</td>
+<td>View ▸ Display</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Start in pan mode</strong></a></td>
+<td>Dragging the frame pans instead of selecting. P switches for the moment.</td>
+<td>Off</td>
+<td>View ▸ Default to Pan Mode · P</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="magnifier-trails">Magnifier &amp; trails<a class="headerlink" href="#magnifier-trails" title="Permanent link">&para;</a></h2>
+<p>The inset that follows a dragged node, and the trails drawn behind each track. See <a href="../../guides/tracks/#trails">Tracks ▸ Trails</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Magnifier when moving nodes</strong></a></td>
+<td>A zoomed inset follows the node you drag.</td>
+<td>On</td>
+<td>View ▸ Magnifier When Moving Nodes</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Magnifier size</strong></a></td>
+<td>Width of the inset, in screen pixels.</td>
+<td>400 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Magnifier zoom</strong></a></td>
+<td>How much the inset enlarges.</td>
+<td>2×</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Play neighboring frames in the magnifier</strong></a></td>
+<td>Loops nearby frames in the inset so you can judge motion.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Include earlier frames</strong></a></td>
+<td>Loop frames before the current one.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Include later frames</strong></a></td>
+<td>Loop frames after the current one.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Frames on each side</strong></a></td>
+<td>How many neighboring frames to loop on each side.</td>
+<td>2</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#trails"><strong>Trail length</strong></a></td>
+<td>How many past frames each track's trail covers. 0 turns trails off.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#trails"><strong>Trail follows</strong></a></td>
+<td>The point each trail traces. Uses the centroid when a skeleton lacks the node.</td>
+<td>Centroid</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#trails"><strong>Fade older trail segments</strong></a></td>
+<td>Older parts of each trail become more transparent.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#trails"><strong>Trail opacity</strong></a></td>
+<td>Opacity of the newest trail segment.</td>
+<td>100%</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#trails"><strong>Trail width</strong></a></td>
+<td>Line width of trails.</td>
+<td>4 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="navigation-playback">Navigation &amp; playback<a class="headerlink" href="#navigation-playback" title="Permanent link">&para;</a></h2>
+<p>How far the arrow keys jump, which frames they visit, and the seekbar. See <a href="../../guides/navigation/">Navigation</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/navigation/#moving-between-frames"><strong>Medium step</strong></a></td>
+<td>Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS).</td>
+<td>10 frames</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#moving-between-frames"><strong>Large step</strong></a></td>
+<td>Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right.</td>
+<td>100 frames</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#navigation-scope"><strong>Frames to step through</strong></a></td>
+<td>Which frames the arrow keys visit.</td>
+<td>All frames</td>
+<td>Go ▸ Navigate … · the seekbar's scope button</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#statistic-graphs"><strong>Seekbar graph</strong></a></td>
+<td>The statistic drawn above the seekbar.</td>
+<td>Instance Count</td>
+<td>Tracks ▸ Seekbar Header · the seekbar's graph picker</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#statistic-graphs"><strong>Combine values per frame by</strong></a></td>
+<td>How each instance's value becomes one value per frame.</td>
+<td>sum</td>
+<td>The seekbar's graph picker</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#the-seekbar"><strong>Playback speed</strong></a></td>
+<td>How fast Play runs, relative to the frame rate below.</td>
+<td>1×</td>
+<td>The seekbar's speed button</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#the-seekbar"><strong>Frame rate</strong></a></td>
+<td>Play at the video's own frame rate (up to 60 fps), or always at 30 fps.</td>
+<td>Video's own frame rate</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="labeling">Labeling<a class="headerlink" href="#labeling" title="Permanent link">&para;</a></h2>
+<p>Defaults used while you add and edit instances. See <a href="../../guides/labeling/">Labeling Instances</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/tracks/#propagating"><strong>Propagate track changes forward</strong></a></td>
+<td>Changing an instance's track also changes it on later frames.</td>
+<td>Off</td>
+<td>Tracks ▸ Propagate Track Labels · Shift+P</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/labeling/#placement-methods"><strong>Placement method</strong></a></td>
+<td>The starting pose of an instance added with Add Instance.</td>
+<td>Best</td>
+<td>Labels ▸ Instance Placement Method</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/skeletons/#editing-in-the-panel"><strong>New nodes on existing instances</strong></a></td>
+<td>State given to a node added to a skeleton that already has instances.</td>
+<td>Match the project's format</td>
+<td>Skeleton panel ▸ New Node (remembers your last choice)</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/label-qc/#detector-settings"><strong>Detector Settings for new projects</strong></a></td>
+<td>Which Label QC checks run, and their thresholds, in projects without their own. Button: <strong>Edit defaults…</strong></td>
+<td>—</td>
+<td>Label QC ▸ Detector Settings ▸ Save as default for new projects</td>
+<td>—</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="keyboard-shortcuts">Keyboard shortcuts<a class="headerlink" href="#keyboard-shortcuts" title="Permanent link">&para;</a></h2>
+<p>Change, reset, import and export keyboard shortcuts. See <a href="../../reference/shortcuts/#changing-shortcuts">Keyboard Shortcuts</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../reference/shortcuts/#changing-shortcuts"><strong>Shortcut keys</strong></a></td>
+<td>Click a key, then press the new one. Esc cancels.</td>
+<td>Defaults</td>
+<td>Help ▸ Keyboard Shortcuts…</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="files-export">Files &amp; export<a class="headerlink" href="#files-export" title="Permanent link">&para;</a></h2>
+<p>Export defaults, and what SLEAP keeps about your files. See <a href="../../guides/import-export/">Import &amp; Export</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/import-export/#opening-projects"><strong>Open SLP 3.0 files</strong></a></td>
+<td>For files with parts SLEAP can't read. Editable still asks before losing any.</td>
+<td>Ask each time</td>
+<td>The Open SLP format 3.0 file prompt ▸ Always open View only</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#opening-projects"><strong>Dropping a project onto an open one</strong></a></td>
+<td>What happens when you drag a different .slp onto a window in use.</td>
+<td>Ask each time</td>
+<td>The Add this project? prompt ▸ Always do this</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#labels-packages"><strong>Frames to include</strong></a></td>
+<td>Which frames a labels package holds unless you pick others.</td>
+<td>Labeled + suggested frames</td>
+<td>Export Labels Package, Upload to SLEAP Share</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#labels-packages"><strong>Frame image format</strong></a></td>
+<td>How frames are stored inside .pkg.slp packages. JPEG files are smaller.</td>
+<td>PNG</td>
+<td>Export Labels Package, Extract Clip, Upload to SLEAP Share</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#labels-packages"><strong>JPEG quality</strong></a></td>
+<td>Higher keeps more detail and makes larger files.</td>
+<td>95</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#exporting"><strong>SLP format for copies and packages</strong></a></td>
+<td>Auto writes SLP 2.x unless the project needs SLP 3.0.</td>
+<td>Auto (recommended)</td>
+<td>File ▸ Export ▸ SLP Copy…, Export Labels Package, Upload to SLEAP Share</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#exporting"><strong>Unlabeled points in SLP 2.x</strong></a></td>
+<td>SLP 2.x can't store unlabeled points: save them hidden, or refuse.</td>
+<td>Save as absent</td>
+<td>File ▸ Export ▸ SLP Copy…</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#exporting-a-labeled-clip"><strong>Clip quality</strong></a></td>
+<td>Bitrate of exported clips. Higher looks better and makes larger files.</td>
+<td>High</td>
+<td>File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#exporting-a-labeled-clip"><strong>Open exported clips when done</strong></a></td>
+<td>Plays the clip, or shows the folder when you export several.</td>
+<td>On</td>
+<td>File ▸ Export ▸ Labeled Clip (Video)… ▸ Open when done</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#labeled-clips"><strong>Open extracted projects when done</strong></a></td>
+<td>Opens the new project made by Extract Clip.</td>
+<td>On</td>
+<td>Labels ▸ Extract Clip and Labels… ▸ Open the new project when done</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#transcoding-desktop-only"><strong>Legacy-codec videos</strong></a></td>
+<td>Whether to make a playable copy of Xvid, WMV or MPEG-2 videos.</td>
+<td>Ask each time</td>
+<td>The Convert legacy video prompt ▸ Always do this</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#playback"><strong>Local scrub copies for network videos</strong></a></td>
+<td>A small local copy keeps scrubbing smooth over network drives.</td>
+<td>Off</td>
+<td>—</td>
+<td><strong>From now on</strong> — For videos opened from now on.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#transcoding-desktop-only"><strong>Converted video cache</strong></a></td>
+<td>Copies made when legacy-codec videos are converted to play. Button: <strong>Clear…</strong></td>
+<td>—</td>
+<td>File ▸ Clear Video Transcode Cache…</td>
+<td>—</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#when-videos-move"><strong>Video path fixes</strong></a></td>
+<td>Folder moves SLEAP learned when you located a video, used to find others.</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/import-export/#recent-projects-desktop"><strong>Recent projects</strong></a></td>
+<td>Projects listed under File ▸ Open Recent. Button: <strong>Clear list…</strong></td>
+<td>—</td>
+<td>File ▸ Open Recent ▸ Clear Recent Projects</td>
+<td>—</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="compute">Compute<a class="headerlink" href="#compute" title="Permanent link">&para;</a></h2>
+<p>Where jobs run, and the defaults each new training or inference run starts from. Jobs already running keep their settings. See <a href="../../guides/training/">Training</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/remote-compute/#running-a-job"><strong>Run jobs on</strong></a></td>
+<td>Where the Training and Inference panels start: here, or the worker you used last.</td>
+<td>This computer</td>
+<td>Training and Inference panels ▸ Backend</td>
+<td><strong>Next run</strong> — For Training and Inference panels opened from now on.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#inference-settings"><strong>Device</strong></a></td>
+<td>The hardware inference runs on.</td>
+<td>Auto</td>
+<td>Inference panel ▸ Inference</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#inference-settings"><strong>Runtime</strong></a></td>
+<td>The engine for exported models. Auto lets sleap-nn choose.</td>
+<td>Auto</td>
+<td>Inference panel ▸ Inference</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#inference-settings"><strong>Batch size</strong></a></td>
+<td>Frames predicted at once. Larger is faster but needs more memory.</td>
+<td>4</td>
+<td>Inference panel ▸ Inference</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#advanced-full-configuration"><strong>Other inference settings</strong></a></td>
+<td>Peak threshold, tracking, filters and about 50 more, as in Full Configuration. Button: <strong>Edit defaults…</strong></td>
+<td>—</td>
+<td>Inference panel ▸ Full Configuration…</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#inference-settings"><strong>Reset inference settings</strong></a></td>
+<td>Every inference setting back to its default, including each skeleton's. Button: <strong>Reset…</strong></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Accelerator</strong></a></td>
+<td>The hardware new training configs train on.</td>
+<td>Auto</td>
+<td>Training ▸ Full Configuration ▸ Accelerator</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Number of devices</strong></a></td>
+<td>How many GPUs to train on.</td>
+<td>Auto</td>
+<td>Training ▸ Full Configuration ▸ Number of Devices</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>GPU indices</strong></a></td>
+<td>Which GPUs to train on, e.g. “1” or “0, 2”. Empty starts from GPU 0.</td>
+<td>—</td>
+<td>Training ▸ Full Configuration ▸ GPU Indices</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Multi-GPU strategy</strong></a></td>
+<td>How training is split across GPUs. Only used with more than one.</td>
+<td>Auto</td>
+<td>Training ▸ Full Configuration ▸ Multi-GPU Strategy</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Dataloader workers</strong></a></td>
+<td>Processes loading training data. Only used with a caching data pipeline.</td>
+<td>2</td>
+<td>Training ▸ Full Configuration ▸ Dataloader Workers</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Data pipeline</strong></a></td>
+<td>How training frames are loaded. Caching in memory is fastest but uses RAM.</td>
+<td>Cache in memory</td>
+<td>Training ▸ Full Configuration ▸ Data Pipeline</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Entity</strong></a></td>
+<td>The W&amp;B team or user new training configs log to.</td>
+<td>—</td>
+<td>Training ▸ Full Configuration ▸ W&amp;B ▸ Entity Name</td>
+<td><strong>Next run</strong> — For training configs set up from now on, unless a config names its own.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/training/#full-configuration"><strong>Project</strong></a></td>
+<td>The W&amp;B project new training configs log to.</td>
+<td>—</td>
+<td>Training ▸ Full Configuration ▸ W&amp;B ▸ Project Name</td>
+<td><strong>Next run</strong> — For training configs set up from now on, unless a config names its own.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#exporting-a-model"><strong>Export format</strong></a></td>
+<td>The format Export Model starts with.</td>
+<td>ONNX</td>
+<td>Predict ▸ Export Model…</td>
+<td><strong>Next run</strong> — The next time Export Model opens. Without an NVIDIA GPU it starts on ONNX.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#exporting-a-model"><strong>TensorRT precision</strong></a></td>
+<td>Number precision of TensorRT exports. fp16 is fast and accurate enough for most.</td>
+<td>fp16</td>
+<td>Predict ▸ Export Model… ▸ Precision</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/inference/#exporting-a-model"><strong>Export after training</strong></a></td>
+<td>Whether the Training panel exports each trained model, and to which format.</td>
+<td>Don't export</td>
+<td>Training ▸ Full Configuration ▸ Export Model</td>
+<td><strong>Next run</strong> — For Training panels opened from now on. Without an NVIDIA GPU, TensorRT starts on ONNX.</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="accounts">Accounts<a class="headerlink" href="#accounts" title="Permanent link">&para;</a></h2>
+<p>Services SLEAP and its training tools sign in to. SLEAP keeps no copy of your Weights &amp; Biases or Hugging Face key. See <a href="../../installation/#accounts">Installation ▸ Accounts</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../installation/#accounts"><strong>Weights &amp; Biases</strong></a></td>
+<td>Logs training runs to wandb.ai when a training config turns W&amp;B on.</td>
+<td>—</td>
+<td>Training ▸ Full Configuration ▸ Weights &amp; Biases (the key for one run)</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../installation/#accounts"><strong>Hugging Face</strong></a></td>
+<td>Downloads pretrained backbones and models that need an account.</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../installation/#accounts"><strong>SLEAP Share</strong></a></td>
+<td>Uploading projects to slp.sh and listing your uploads.</td>
+<td>—</td>
+<td>File ▸ Upload to SLEAP Share…, File ▸ Open from SLEAP Share / URL…</td>
+<td>—</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h2 id="connect-sharing">Connect &amp; sharing<a class="headerlink" href="#connect-sharing" title="Permanent link">&para;</a></h2>
+<p>How this device appears to workers, and sharing this computer. See <a href="../../guides/remote-compute/">Remote Compute</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/remote-compute/#the-connect-window"><strong>Device name</strong></a></td>
+<td>How this device appears in a worker's list of devices. Reset leaves it alone.</td>
+<td>—</td>
+<td>Connect ▸ Devices with access</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/remote-compute/#sharing-this-computer-desktop-app"><strong>Who can reach this computer</strong></a></td>
+<td>Network access for this computer's worker when you share it. Asks first.</td>
+<td>This computer only (or SSH)</td>
+<td>Predict ▸ Connect… ▸ This Computer</td>
+<td><strong>Next run</strong> — The next time this computer starts sharing.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/remote-compute/#sharing-this-computer-desktop-app"><strong>Keep sharing after the window closes</strong></a></td>
+<td>The worker keeps running from the menu bar or system tray.</td>
+<td>Off</td>
+<td>Predict ▸ Connect… ▸ This Computer</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="updates-environment">Updates &amp; environment<a class="headerlink" href="#updates-environment" title="Permanent link">&para;</a></h2>
+<p>Release channels and the Python environment used for training and inference. See <a href="../../installation/#release-channels">Installation</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../installation/#release-channels"><strong>Update channel</strong></a></td>
+<td>Which SLEAP releases are offered as updates. Help links follow it too. Reset leaves it alone.</td>
+<td>Stable</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#keeping-sleap-nn-up-to-date"><strong>sleap-nn channel</strong></a></td>
+<td>Which sleap-nn releases are offered when you install or update it.</td>
+<td>Pre-release</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#environment-setup"><strong>Python interpreter</strong></a></td>
+<td>The Python that runs training and inference on this computer. Reset leaves it alone.</td>
+<td>—</td>
+<td>—</td>
+<td><strong>Next run</strong> — From the next run. Jobs already running keep their settings.</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="privacy-integrations">Privacy &amp; integrations<a class="headerlink" href="#privacy-integrations" title="Permanent link">&para;</a></h2>
+<p>What SLEAP sends, and what may control it. See <a href="../../usage-data/">Usage Data</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../usage-data/#turning-it-off"><strong>Share usage data</strong></a></td>
+<td>Anonymous feature counts and errors. Never file names, paths or anything you typed. Reset leaves it alone.</td>
+<td>On</td>
+<td>Help ▸ Share Usage Data</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../installation/#ai-apps"><strong>Allow AI apps to control SLEAP</strong></a></td>
+<td>Lets AI apps on this computer work with the open project, as far as the levels below allow. Asks first.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#ai-apps"><strong>Suggest</strong></a></td>
+<td>Propose changes. Nothing changes until you accept them. Asks first.</td>
+<td>On</td>
+<td>Environment panel ▸ AI apps</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#ai-apps"><strong>Navigate</strong></a></td>
+<td>Move your view: frames, instances, panels, Label QC and recent projects. Asks first.</td>
+<td>Off</td>
+<td>Environment panel ▸ AI apps</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#ai-apps"><strong>Edit</strong></a></td>
+<td>Change labels directly. Each change is one Undo step named after the app. Asks first.</td>
+<td>Off</td>
+<td>Environment panel ▸ AI apps</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#ai-apps"><strong>Run jobs</strong></a></td>
+<td>Train, predict and save on this computer. SLEAP asks you before each one. Asks first.</td>
+<td>Off</td>
+<td>Environment panel ▸ AI apps</td>
+<td>Right away.</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h2 id="advanced">Advanced<a class="headerlink" href="#advanced" title="Permanent link">&para;</a></h2>
+<p>Where your preferences are kept, and resetting them. See <a href="../../guides/preferences/#where-preferences-are-kept">Preferences</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>What it does</th>
+<th>Default</th>
+<th>Also in</th>
+<th>Takes effect</th>
+<th>Desktop only</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../guides/saving/#where-preferences-live"><strong>Preferences folder</strong></a></td>
+<td>Opens ~/.sleap/app, which keeps a backup copy of these preferences. Button: <strong>Open folder</strong></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../guides/saving/#where-preferences-live"><strong>Export preferences</strong></a></td>
+<td>Saves your preferences to a file. Never sign-ins, recent files or projects. Button: <strong>Export…</strong></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/saving/#where-preferences-live"><strong>Import preferences</strong></a></td>
+<td>Loads preferences from an exported file. Lists what will change first. Button: <strong>Import…</strong></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/preferences/#resetting"><strong>Reset all preferences</strong></a></td>
+<td>Puts every preference back to its default. Lists what will change first. Button: <strong>Reset…</strong></td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/talmolab" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://twitter.com/talmop" target="_blank" rel="noopener" title="twitter.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M357.2 48h70.6L273.6 224.2 455 464H313L201.7 318.6 74.5 464H3.8l164.9-188.5L-5.2 48h145.6l100.5 132.9zm-24.8 373.8h39.1L119.1 88h-42z"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.tabs.sticky","navigation.tracking","toc.follow","navigation.sections","navigation.top","search.suggest","search.highlight","content.code.copy","content.code.annotate","content.tooltips","content.code.select","content.footnote.tooltips"],"redirect":null,"search":"../../assets/javascripts/workers/search.7d14d953.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"default":"stable","provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.8dcc8e9c.min.js"></script>
+      
+    
+  </body>
+</html>

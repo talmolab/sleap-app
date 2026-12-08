@@ -1231,6 +1231,45 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#opening-a-video-on-its-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Opening a video on its own
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Opening a video on its own">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tiff-stacks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TIFF stacks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#image-sequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Image sequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-videos" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1678,6 +1717,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1927,6 +1993,33 @@
     
   
   Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -2259,6 +2352,45 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#opening-a-video-on-its-own" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Opening a video on its own
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Opening a video on its own">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tiff-stacks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        TIFF stacks
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#image-sequences" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Image sequences
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-videos" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2405,6 +2537,97 @@
 
 
 <h1 id="videos">Videos<a class="headerlink" href="#videos" title="Permanent link">&para;</a></h1>
+<h2 id="opening-a-video-on-its-own">Opening a video on its own<a class="headerlink" href="#opening-a-video-on-its-own" title="Permanent link">&para;</a></h2>
+<p>You don't need a project to look at a video. Any of these opens it straight
+into the viewer — frame stepping, zoom and pan, the seekbar and the <strong>View</strong>
+panel all work — inside a new, untitled project:</p>
+<ul>
+<li><strong>File ▸ Open Video…</strong> (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-o">O</kbd></span>), or <strong>Open Video…</strong> on the Welcome
+  screen. Pick several files to open them together as one project. The picker
+  also takes TIFF stacks and still images (see below).</li>
+<li><strong>File ▸ Open Image Folder…</strong> — every image directly inside a folder, as one
+  video.</li>
+<li>Drag a video, a TIFF stack, images, or a folder of images onto the Welcome
+  screen.</li>
+<li>Desktop: <strong>Open With ▸ SLEAP</strong> on a video in your file manager, or pass the
+  video's path when launching the app — the same ways a <code>.slp</code> opens.</li>
+</ul>
+<p>The window title shows the video's name, as <strong>Untitled (clip.mp4)</strong>. Nothing is
+written anywhere while you only look: closing or opening something else
+doesn't ask to save, and no draft is kept for recovery. Once you start
+labeling — add a node or an instance — it becomes unsaved work like any other
+project, and <strong>File ▸ Save As…</strong> writes a <code>.slp</code> that includes the video.</p>
+<p>To give a new project a skeleton template first, use <strong>New Project</strong> instead.</p>
+<p>Dropping a video onto a window that already has a project asks whether to add
+it to that project or, on desktop, open it on its own in a new window.</p>
+<p>A raw HDF5 movie (<code>.h5</code>/<code>.hdf5</code>) opens directly when it holds one movie whose
+channel order is clear from its shape. If it holds several, or the order can't
+be told, the <strong>New Project</strong> dialog opens with it listed so you can pick the
+dataset and <strong>channels first</strong> / <strong>channels last</strong>.</p>
+<h3 id="tiff-stacks">TIFF stacks<a class="headerlink" href="#tiff-stacks" title="Permanent link">&para;</a></h3>
+<p>A <code>.tif</code>/<code>.tiff</code> file opens as a video with one frame per page — a multi-page
+stack from a microscope or camera, or a single image as a 1-frame video. Stacks
+are read lazily, a page at a time, so a multi-gigabyte file opens without being
+loaded into memory. Uncompressed, LZW, Deflate/zlib and PackBits TIFFs with
+8/16/32-bit integer or 32/64-bit float samples (grayscale, RGB or palette)
+open; anything else (for example JPEG-compressed TIFF) shows a message that
+names the problem and how to re-save the file (e.g. in Fiji, <strong>File ▸ Save As ▸
+Tiff…</strong>).</p>
+<p>16-bit and float stacks keep their real values: the <strong>Intensity</strong> section of
+the <strong>View</strong> panel shows the histogram and the min/max window in those units
+(see <a href="../view/#intensity">View &amp; Display</a>). Exported clips and embedded frames
+use the stack's automatic display range, not the window you set.</p>
+<p>ImageJ and OME-TIFF hyperstacks with several Z slices or channels open
+flattened: every plane is one frame (for ImageJ, channel varies fastest, then
+slice, then time). The <strong>Videos</strong> panel's details show the pixel type and a
+note with the T × Z × C layout. There are no separate Z or channel sliders.</p>
+<p>If a stack saved from Python opens with the wrong frames, the file doesn't say
+which axis is time. Save it again with time first and its axes named, for example
+<code>tifffile.imwrite("stack.tif", stack, metadata={"axes": "TYX"})</code>.</p>
+<p>A <code>.slp</code> saved with a TIFF stack records it the way Python sleap-io does
+(<code>TiffVideo</code>), so it reopens in either. It also records how the file is split
+into frames, so your labels stay on the frames you made them on. On desktop the stack is found again by
+path; in the browser, locate it from the <strong>Videos</strong> panel like any other video.</p>
+<h3 id="image-sequences">Image sequences<a class="headerlink" href="#image-sequences" title="Permanent link">&para;</a></h3>
+<p>Several still images opened together — PNG, JPEG, BMP, or single-page TIFFs —
+become <strong>one</strong> video, one image per frame, in natural order (<code>frame_2</code> comes
+before <code>frame_10</code>). This works with <strong>Open Video…</strong>, a drop on the Welcome
+screen or the window, <strong>Add Videos</strong>, and the <strong>New Project</strong> dialog:</p>
+<table>
+<thead>
+<tr>
+<th>You open</th>
+<th>You get</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One <code>.tif</code>/<code>.tiff</code></td>
+<td>A TIFF stack (every page a frame)</td>
+</tr>
+<tr>
+<td>One PNG/JPEG/BMP</td>
+<td>A 1-frame video</td>
+</tr>
+<tr>
+<td>Several still images (single-page TIFFs of one size)</td>
+<td>One image-sequence video</td>
+</tr>
+<tr>
+<td>Several multi-page TIFFs</td>
+<td>One video per file</td>
+</tr>
+<tr>
+<td>Videos and images together</td>
+<td>Each video on its own, plus one sequence of the images</td>
+</tr>
+</tbody>
+</table>
+<p>A folder works too: <strong>File ▸ Open Image Folder…</strong>, or drop the folder (the
+browser needs a Chromium-based browser to read a dropped or picked folder).
+Only the images directly inside it are used, not subfolders.</p>
+<p>On desktop a saved project points at each frame's file, so it reopens with the
+frames where they are. In the browser the project records the file names only.</p>
 <h2 id="adding-videos">Adding videos<a class="headerlink" href="#adding-videos" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2416,7 +2639,7 @@
 <tbody>
 <tr>
 <td>Drag and drop onto the window</td>
-<td>Anywhere</td>
+<td>Open projects (on the Welcome screen this opens the video on its own — see above)</td>
 </tr>
 <tr>
 <td>The video dropzone in <strong>New Project</strong></td>
@@ -2446,7 +2669,7 @@ panel this list appears in an <strong>Import Videos</strong> dialog. Choose befo
 </thead>
 <tbody>
 <tr>
-<td><code>.mp4</code></td>
+<td><code>.mp4</code>, <code>.m4v</code></td>
 <td><code>mp4box.js</code></td>
 </tr>
 <tr>
@@ -2461,8 +2684,22 @@ panel this list appears in an <strong>Import Videos</strong> dialog. Choose befo
 <td><code>.seq</code></td>
 <td>the app's SEQ reader</td>
 </tr>
+<tr>
+<td><code>.h5</code>, <code>.hdf5</code> (raw movie: one rank-4 pixel array)</td>
+<td>the app's HDF5 reader</td>
+</tr>
+<tr>
+<td><code>.tif</code>, <code>.tiff</code></td>
+<td>sleap-io.js's TIFF reader (stacks; see <a href="#tiff-stacks">TIFF stacks</a>)</td>
+</tr>
+<tr>
+<td><code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.bmp</code></td>
+<td>the browser's image decoder (see <a href="#image-sequences">Image sequences</a>)</td>
+</tr>
 </tbody>
 </table>
+<p>A raw HDF5 movie with 16-bit or float pixels keeps its values, like a TIFF
+stack, and is shown with one automatic display range for the whole movie.</p>
 <p>The container only gets the file open; the codec inside it still has to be one
 the app can decode — see <a href="#codecs">Codecs</a>.</p>
 <p><code>.pkg.slp</code> projects carry their frames inside the file, so they open with no
@@ -2472,7 +2709,10 @@ video files needed at all.</p>
 The file is demuxed by <code>mp4box.js</code> (MP4), MediaBunny (WebM, MKV, MOV, Ogg,
 MPEG-TS), or web-demuxer (AVI, WMV, MPEG), which gives frame-accurate seeking
 rather than the approximate seeking you get from an HTML <code>&lt;video&gt;</code> element.
-Playback speed runs from 0.25× to 8×.</p>
+Playback runs at the video's own frame rate, up to 60 fps (30 fps when the
+file doesn't say, or when <strong>Preferences ▸ Navigation &amp; playback ▸ Frame rate</strong>
+is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
+(say 200 fps) therefore plays at 60 fps at 1×.</p>
 <h2 id="codecs">Codecs<a class="headerlink" href="#codecs" title="Permanent link">&para;</a></h2>
 <p>WebCodecs decodes, at 8-bit:</p>
 <ul>

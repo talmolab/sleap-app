@@ -16,7 +16,7 @@
         <link rel="prev" href="../menus/">
       
       
-        <link rel="next" href="../formats/">
+        <link rel="next" href="../preferences/">
       
       
         
@@ -1484,6 +1484,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1786,6 +1813,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#videos-panel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Videos panel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#view-panel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        View panel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#frames-panel" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1833,6 +1882,33 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2158,6 +2234,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#videos-panel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Videos panel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#view-panel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        View panel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#frames-panel" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2223,8 +2321,9 @@
 <p>Panels live in a column beside the video. Click a panel's icon in the sidebar
 strip to open it. The <strong>Panels</strong> menu chooses which panels' icons appear in the
 strip — tick or untick each one.</p>
-<p><strong>View ▸ Allow Multiple Panels</strong> lets several be open at once; <strong>View ▸ Sidebar on
-Left</strong> moves the column; <strong>Panels ▸ Reset to Defaults…</strong> restores the layout.</p>
+<p>Whether several panels can be open at once, and which side of the window the
+column sits on, are set in <strong>Preferences ▸ General</strong>; <strong>View ▸ Panels ▸ Reset to
+Defaults…</strong> restores the layout.</p>
 <table>
 <thead>
 <tr>
@@ -2247,7 +2346,7 @@ Left</strong> moves the column; <strong>Panels ▸ Reset to Defaults…</strong>
 </tr>
 <tr>
 <td><strong>View</strong></td>
-<td>Display settings, same as the View menu — <a href="../../guides/view/">guide</a></td>
+<td>Intensity, colormap, rotation and the overlay toggles, with links to the display settings in Preferences — <a href="../../guides/view/">guide</a></td>
 </tr>
 <tr>
 <td><strong>Suggestions</strong></td>
@@ -2267,7 +2366,7 @@ Left</strong> moves the column; <strong>Panels ▸ Reset to Defaults…</strong>
 </tr>
 <tr>
 <td><strong>Environment</strong></td>
-<td>Python toolchain setup via <code>uv</code> (desktop only) — <a href="../../installation/#environment-setup">guide</a></td>
+<td>Python toolchain setup via <code>uv</code>: installs, updates and status (desktop only). It shows the update channels, the interpreter and whether AI apps may control SLEAP; change those in <strong>Preferences ▸ Updates &amp; environment</strong> and <strong>Privacy &amp; integrations</strong> — <a href="../../installation/#environment-setup">guide</a></td>
 </tr>
 <tr>
 <td><strong>Connect</strong></td>
@@ -2283,6 +2382,23 @@ Left</strong> moves the column; <strong>Panels ▸ Reset to Defaults…</strong>
 </tr>
 </tbody>
 </table>
+<h2 id="videos-panel">Videos panel<a class="headerlink" href="#videos-panel" title="Permanent link">&para;</a></h2>
+<p>The project's videos: switch between them, add or remove them, and locate or
+replace one whose file moved. Click a row for its details: path, resolution,
+frame rate, frame count, the pixel type of a 16-bit or float video, and, for a
+flattened TIFF hyperstack, a note with its T × Z × C layout.</p>
+<h2 id="view-panel">View panel<a class="headerlink" href="#view-panel" title="Permanent link">&para;</a></h2>
+<p>What changes while you look at a video — see
+<a href="../../guides/view/#intensity">View &amp; Display</a>:</p>
+<ul>
+<li><strong>Intensity</strong> — the frame's histogram with min/max handles (in the video's
+  own units for 16-bit and float video), <strong>Auto</strong>, <strong>Reset</strong>, <strong>Gamma</strong>,
+  <strong>Invert</strong>, and <strong>Colormap</strong>. Per video, never saved.</li>
+<li><strong>Rotation</strong> — show the frame rotated by 0°, 90°, 180° or 270°.</li>
+<li><strong>Overlay</strong> — the quick toggles of the <strong>View</strong> menu and <strong>Color by</strong>.</li>
+<li><strong>More in Preferences</strong> — links to style, color, trails and the magnifier in
+  the Preferences window.</li>
+</ul>
 <h2 id="frames-panel">Frames panel<a class="headerlink" href="#frames-panel" title="Permanent link">&para;</a></h2>
 <p>A compact, searchable table of every labeled frame — video, frame index, instance
 counts, and prediction scores. It virtualizes its rows, so it stays responsive on

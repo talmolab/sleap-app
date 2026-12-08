@@ -1484,6 +1484,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1914,6 +1941,33 @@
     
   
   Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -2399,21 +2453,24 @@
 <p>These match <a href="https://docs.sleap.ai">SLEAP</a>'s defaults, so muscle memory carries
 over from the legacy GUI.</p>
 <p><span class="keys"><kbd class="key-command">Cmd</kbd></span> is shown for macOS; on Windows and Linux it is <span class="keys"><kbd class="key-control">Ctrl</kbd></span>.</p>
-<p><strong>Help ▸ Keyboard Shortcuts…</strong> shows these inside the app, and lets you
-change them; this page lists the defaults.</p>
+<p><strong>Help ▸ Keyboard Shortcuts…</strong> opens the <strong>Keyboard shortcuts</strong> page of the
+Preferences window, which shows these inside the app and lets you change
+them; this page lists the defaults.</p>
 <h2 id="changing-shortcuts">Changing shortcuts<a class="headerlink" href="#changing-shortcuts" title="Permanent link">&para;</a></h2>
-<p>In <strong>Help ▸ Keyboard Shortcuts…</strong>, click an action's key, then press the new
-key (<span class="keys"><kbd class="key-escape">Esc</kbd></span> cancels). If another action already uses that key, the app asks
+<p>In <strong>Preferences ▸ Keyboard shortcuts</strong> (<strong>Help ▸ Keyboard Shortcuts…</strong> opens
+it), click an action's key, then press the new key (<span class="keys"><kbd class="key-escape">Esc</kbd></span> cancels). If another action already uses that key, the app asks
 whether to move it; if you say yes, the other action is left without a key.
 The ✕ next to a key removes it, and ↺ puts an action back on its default.
-Changes apply when you click <strong>Save</strong>, everywhere: on the canvas, in the
-menus (including the macOS menu bar), and in <strong>Help ▸ Search Menus</strong>.</p>
+Like every preference, a change applies and is saved at once, everywhere: on
+the canvas, in the menus (including the macOS menu bar), and in <strong>Help ▸
+Search Menus</strong>. <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-z">Z</kbd></span> in the Preferences window undoes the last change;
+undoing a move gives the key back to the action it came from.</p>
 <ul>
 <li>Your shortcuts are saved on this computer with your other preferences.
-  <strong>File ▸ Reset Preferences to Defaults…</strong> (or <strong>Reset to Defaults</strong> in the
-  dialog) puts them all back.</li>
+  <strong>Reset all shortcuts</strong> on that page puts them all back, as does
+  <strong>Preferences ▸ Advanced ▸ Reset all preferences</strong>.</li>
 <li><strong>Export…</strong> saves them as a <code>shortcuts.yaml</code> file, and <strong>Import…</strong> loads
-  one, for example to use the same keys on another computer. The file uses
+  one (it applies at once, and can be undone), for example to use the same keys on another computer. The file uses
   the same format as SLEAP's own <code>shortcuts.yaml</code>, so you can import your
   shortcuts from the legacy SLEAP GUI too (there, <code>Ctrl</code> means <span class="keys"><kbd class="key-command">Cmd</kbd></span> on
   macOS). Entries you never changed in SLEAP keep this app's keys (for
@@ -2446,12 +2503,20 @@ menus (including the macOS menu bar), and in <strong>Help ▸ Search Menus</stro
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-o">O</kbd></span></td>
 </tr>
 <tr>
+<td>Open video (no project)</td>
+<td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-o">O</kbd></span></td>
+</tr>
+<tr>
 <td>Save</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-s">S</kbd></span></td>
 </tr>
 <tr>
 <td>Save As</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-s">S</kbd></span></td>
+</tr>
+<tr>
+<td>Preferences (opens or closes the window)</td>
+<td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span></td>
 </tr>
 <tr>
 <td>Quit</td>

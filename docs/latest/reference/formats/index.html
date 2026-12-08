@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://app.sleap.ai/docs/stable/reference/formats/">
       
       
-        <link rel="prev" href="../panels/">
+        <link rel="prev" href="../preferences/">
       
       
         <link rel="next" href="../datasets/">
@@ -1484,6 +1484,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1735,6 +1762,33 @@
     
   
   Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -2304,6 +2358,10 @@ byte-compatible with the rest of the SLEAP ecosystem.</p>
 </tr>
 </tbody>
 </table>
+<p>A video file opens on its own too — <strong>File ▸ Open Video…</strong>, <strong>Open Video…</strong> or
+a drop on the Welcome screen, or (desktop) Open With / a path at launch — as a
+new, untitled project you can save as a <code>.slp</code> once you start labeling. See
+<a href="../../guides/videos/#opening-a-video-on-its-own">Opening a video on its own</a>.</p>
 <h2 id="import">Import<a class="headerlink" href="#import" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2443,6 +2501,17 @@ byte-compatible with the rest of the SLEAP ecosystem.</p>
 </tbody>
 </table>
 <h2 id="video-formats">Video formats<a class="headerlink" href="#video-formats" title="Permanent link">&para;</a></h2>
+<p>Containers: <code>.mp4</code>, <code>.m4v</code>, <code>.webm</code>, <code>.mkv</code>, <code>.mov</code>, <code>.ogg</code>, <code>.ogv</code>, <code>.ts</code>,
+<code>.avi</code>, <code>.wmv</code>, <code>.mpeg</code>, <code>.mpg</code>, Norpix <code>.seq</code>, raw HDF5 movies (<code>.h5</code>,
+<code>.hdf5</code>), TIFF stacks (<code>.tif</code>, <code>.tiff</code>), and still images (<code>.png</code>, <code>.jpg</code>,
+<code>.jpeg</code>, <code>.bmp</code>; several open as one image sequence). Each of these can be
+added to a project or opened on its own. See
+<a href="../../guides/videos/#supported-formats">Supported formats</a>.</p>
+<p>TIFF: uncompressed, LZW, Deflate/zlib or PackBits; 8/16/32-bit integer or
+32/64-bit float samples; grayscale, RGB or palette; multi-page, ImageJ and
+OME-TIFF hyperstacks (shown flattened, one plane per frame), BigTIFF. A <code>.slp</code>
+stores a TIFF stack as Python sleap-io's <code>TiffVideo</code> (with its frame layout) and
+an image sequence as <code>ImageVideo</code> (the list of frame files).</p>
 <p>Decoded directly via WebCodecs (8-bit): <strong>H.264</strong>, <strong>HEVC/H.265</strong>, <strong>VP8</strong>,
 <strong>VP9</strong>, <strong>AV1</strong>. <strong>MJPEG</strong> decodes as per-frame JPEGs.</p>
 <p>Needs transcoding first: MPEG-&frac12;, MPEG-4 ASP (Xvid/DivX), MS-MPEG4, WMV 1–3,

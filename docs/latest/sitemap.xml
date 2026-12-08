@@ -85,6 +85,9 @@
         <loc>https://app.sleap.ai/docs/stable/guides/saving/</loc>
       </url>
       <url>
+        <loc>https://app.sleap.ai/docs/stable/guides/preferences/</loc>
+      </url>
+      <url>
         <loc>https://app.sleap.ai/docs/stable/guides/instance-size/</loc>
       </url>
       <url>
@@ -98,6 +101,9 @@
       </url>
       <url>
         <loc>https://app.sleap.ai/docs/stable/reference/panels/</loc>
+      </url>
+      <url>
+        <loc>https://app.sleap.ai/docs/stable/reference/preferences/</loc>
       </url>
       <url>
         <loc>https://app.sleap.ai/docs/stable/reference/formats/</loc>

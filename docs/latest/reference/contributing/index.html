@@ -1484,6 +1484,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1735,6 +1762,33 @@
     
   
   Panels
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -2654,9 +2708,20 @@ navigation is in <code>mkdocs.yml</code>:</p>
   The leading dot is what keeps it off: Zensical ignores mkdocs' <code>exclude_docs</code>,
   and leaving a page out of <code>nav</code> still builds it into <code>site/</code>, <code>sitemap.xml</code>
   and <code>search.json</code>. Keep the dot.</li>
-<li><code>deploy.yml</code> publishes the site to <code>app.sleap.ai/docs/&lt;version&gt;/</code> and pins
+<li>
+<p><code>docs/reference/preferences.md</code> is generated from the settings registry in
+  <code>src/lib/settings/</code>. After adding or changing a setting, regenerate it and
+  commit the result:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>bun<span class="w"> </span>scripts/gen-preferences-docs.ts
+</span></code></pre></div>
+<p><code>tests/unit/preferencesReference.test.ts</code> fails while the committed page is
+out of date. Give a new setting a <code>docs</code> anchor where these docs cover it;
+<code>tests/unit/preferencesRegistry.test.ts</code> checks that every anchor points at a
+real heading.
+- <code>deploy.yml</code> publishes the site to <code>app.sleap.ai/docs/&lt;version&gt;/</code> and pins
   the Zensical version it installs. If a build behaves differently in CI than
-  locally, compare against that pin first.</li>
+  locally, compare against that pin first.</p>
+</li>
 </ul>
 
 
