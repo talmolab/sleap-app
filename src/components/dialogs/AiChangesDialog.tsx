@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { changeState, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
+import { changeNow, changeState, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
 import { useAppStore } from "@/stores/appStore";
 import { toast } from "@/lib/notify";
 
@@ -20,8 +20,8 @@ const KIND_LABEL: Record<AiChange["kind"], string> = {
 /** Show the change's first frame. */
 function goTo(c: AiChange): void {
   const app = useAppStore.getState();
-  const video = app.labels?.videos[c.videoIdx];
-  if (!video) return;
+  const video = c.video;
+  if (!video || !app.labels?.videos.includes(video)) return;
   if (app.video !== video) app.setVideo(video);
   useAppStore.getState().setFrameIdx(c.frameIdx);
 }
@@ -57,12 +57,13 @@ export function AiChangesDialog() {
         <div className="max-h-[60vh] space-y-2 overflow-y-auto">
           {list.map((c) => {
             const st = changeState(c);
+            const now = changeNow(c);
             return (
               <div key={c.id} className="rounded border border-border p-2 text-xs" data-testid="ai-change">
                 <div className="flex items-center gap-2">
                   <span className="font-medium">{KIND_LABEL[c.kind]}</span>
                   <span className="text-muted-foreground">
-                    by {c.client || "an AI app"} · video {c.videoIdx} frame {c.frameIdx}
+                    by {c.client || "an AI app"} · {now.videoIdx === null ? "removed video" : `video ${now.videoIdx}`} frame {c.frameIdx}
                   </span>
                   <span className={`ml-auto ${st === "pending" ? "text-sky-400" : st === "outdated" ? "text-amber-500" : "text-muted-foreground"}`}>
                     {st}
@@ -70,7 +71,7 @@ export function AiChangesDialog() {
                 </div>
                 <p className="mt-1">{c.reason}</p>
                 <ul className="mt-1 list-disc pl-4 text-[11px] text-muted-foreground">
-                  {c.summary.map((line, i) => (
+                  {now.summary.map((line, i) => (
                     <li key={i}>{line}</li>
                   ))}
                 </ul>

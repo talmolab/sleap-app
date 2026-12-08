@@ -15,7 +15,7 @@
 import { useAppStore } from "@/stores/appStore";
 import { useQcStore } from "@/stores/qcStore";
 import { useCompareReviewStore } from "@/stores/compareReviewStore";
-import { canAccept, correctionResult, proposalInstance, proposalState, proposer, useProposalStore, type Proposal } from "@/stores/proposalStore";
+import { canAccept, correctionResult, proposalInstance, proposalState, proposalVideoIdx, proposer, useProposalStore, type Proposal } from "@/stores/proposalStore";
 import { AutomationError } from "@/automation/errors";
 import { toast } from "@/lib/notify";
 
@@ -25,9 +25,8 @@ export function currentProposal(): Proposal | null {
   const labels = app.labels;
   const proposals = useProposalStore.getState().proposals;
   if (!labels || !app.video || proposals.length === 0) return null;
-  const videoIdx = labels.videos.indexOf(app.video);
   // Corrections are reviewed in Compare Models' Review disagreements window.
-  const here = proposals.filter((p) => p.kind !== "correct" && p.videoIdx === videoIdx && p.frameIdx === app.frameIdx);
+  const here = proposals.filter((p) => p.kind !== "correct" && p.video === app.video && p.frameIdx === app.frameIdx);
   if (here.length === 0) return null;
   const lf = app.labeledFrame;
   const instIdx = app.instance && lf ? lf.userInstances.indexOf(app.instance) : -1;
@@ -102,7 +101,7 @@ export const undecidedCount = (proposals: readonly Proposal[]) =>
   }).length;
 
 /** In frame order. */
-const byFrame = (a: Proposal, b: Proposal) => a.videoIdx - b.videoIdx || a.frameIdx - b.frameIdx;
+const byFrame = (a: Proposal, b: Proposal) => proposalVideoIdx(a) - proposalVideoIdx(b) || a.frameIdx - b.frameIdx;
 
 /** the AI app's corrections of predictions, in frame order. */
 const corrections = () =>
@@ -124,8 +123,7 @@ export function openAiSuggestions(): boolean {
     return false;
   }
   const first = list.find((p) => canAccept(p)) ?? list[0];
-  const video = app.labels.videos[first.videoIdx];
-  if (video && app.video !== video) app.setVideo(video);
+  if (app.video !== first.video && proposalVideoIdx(first) >= 0) app.setVideo(first.video);
   const review = useCompareReviewStore.getState();
   review.setFocusProposal(first.id);
   review.setOpen(true);
