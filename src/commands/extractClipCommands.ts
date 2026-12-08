@@ -260,7 +260,8 @@ export const ExtractClipAndLabelsCommand: Command = {
       const clip = await encodeRawClip(video, range, fps, controller.signal, (done, total) =>
         setLoading(true, `Writing the clip (${done}/${total})`, Math.round((done / total) * 100))
       );
-      const channels = video.shape?.[3] ?? 3;
+      // The clip is gray or RGB, whatever the source has (e.g. an RGBA TIFF stack).
+      const channels = video.shape?.[3] === 1 ? 1 : 3;
       const clipVideo = new Video({
         filename: platform.isTauri ? clipPath : (clipPath.split(/[\\/]/).pop() ?? clipPath),
         backendMetadata: {
