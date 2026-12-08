@@ -13,8 +13,8 @@
  * access, and a banner listing anything that needs a restart.
  *
  * Key presses inside the window stay inside it (the app's shortcuts don't
- * fire while you type here); Esc closes it and Ctrl/⌘+Z undoes the last
- * preference change.
+ * fire while you type here), and so do their releases; Esc closes it (or the
+ * dropdown open in it) and Ctrl/⌘+Z undoes the last preference change.
  */
 
 import { Component, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
@@ -40,6 +40,8 @@ import { SettingRow } from "./SettingRow";
 
 const W = 760;
 const H = 620;
+
+const MODIFIER_KEYS = new Set(["Control", "Meta", "Shift", "Alt"]);
 
 /** Re-render when any setting (or what their options depend on) changes. */
 function useRegistryVersion(): number {
@@ -153,6 +155,8 @@ function PreferencesWindowBody() {
   const [now, setNow] = useState(() => Date.now());
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  /** Keys pressed in this window and not yet released. */
+  const keysDown = useRef(new Set<string>());
 
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
@@ -222,10 +226,15 @@ function PreferencesWindowBody() {
     // Keep key presses here: the app's shortcuts (arrows, letters, ⌘Z…) must
     // not act on the project while the user works in this window.
     e.stopPropagation();
+    if (!MODIFIER_KEYS.has(e.key)) keysDown.current.add(e.code);
     const mod = isMac ? e.metaKey : e.ctrlKey;
     const target = e.target as HTMLElement;
     const typing = target.tagName === "INPUT" || target.tagName === "TEXTAREA";
     if (e.key === "Escape") {
+      // An open dropdown takes its own Esc (Radix closes it and prevents the
+      // default), and React passes the key on here even though the dropdown
+      // is drawn outside the window.
+      if (e.defaultPrevented || !rootRef.current?.contains(target)) return;
       if (st.query && target === searchRef.current) st.setQuery("");
       else st.closePreferences();
     } else if (mod && e.key.toLowerCase() === "z" && !e.shiftKey && !typing) {
@@ -240,6 +249,15 @@ function PreferencesWindowBody() {
     }
   };
 
+  // Some of the app's shortcuts act on release (Space: next suggestion), so a
+  // key pressed here must be released here too. Other releases go through: the
+  // viewer saw those presses (the Ctrl of Ctrl+, that opened this window) and
+  // would think the key was still held. So do modifiers, which do nothing on
+  // release but end such a hold.
+  const onKeyUp = (e: React.KeyboardEvent) => {
+    if (keysDown.current.delete(e.code)) e.stopPropagation();
+  };
+
   const where = isTauri ? "on this computer" : "in this browser";
   const restartIds = st.pendingRestart;
 
@@ -252,6 +270,7 @@ function PreferencesWindowBody() {
       tabIndex={-1}
       data-preferences-window
       onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
       className="fixed z-40 flex flex-col overflow-hidden rounded-lg border border-border bg-background text-foreground shadow-2xl outline-none"
       style={{
         left: pos.x,
