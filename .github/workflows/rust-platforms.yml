@@ -74,7 +74,7 @@ jobs:
           set -euo pipefail
           exe="$(cargo test --lib --no-run --message-format=json |
             jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable) | .executable' |
-            tr -d '')"
+            tr -d '\r')"
           echo "Test program: $exe"
           test -f "$exe"
           cp windows/unit-tests.manifest "$exe.manifest"
