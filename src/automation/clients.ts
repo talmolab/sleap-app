@@ -3,7 +3,8 @@
  * (`clientInfo.name`, e.g. "claude-ai", "cursor-vscode"); approvals are kept
  * per that raw name, and the user sees the friendly one. Nothing checks it: any
  * program that can reach SLEAP can call itself "Cursor". So where the user
- * decides on the strength of the name, say {@link identifiedAs}.
+ * decides on the strength of the name, say {@link identifiedAs} (or, where space
+ * is short, {@link selfNamed}).
  */
 
 /** Known `clientInfo.name` values → what the user calls the app. */
@@ -47,6 +48,11 @@ export function clientLabel(name: string, title?: string): string {
   const own = plainText(title ?? "") || plainText(name);
   if (!own || own === "unknown") return UNNAMED;
   return own.length > MAX_LABEL ? `${own.slice(0, MAX_LABEL - 1)}…` : own;
+}
+
+/** Who did something, for a short label: `AI (says it's "Cursor")`, or "AI". */
+export function selfNamed(label: string | undefined): string {
+  return !label || label === UNNAMED ? "AI" : `AI (says it's "${label}")`;
 }
 
 /** Who is asking, for a question the user answers: the name is only what the app calls itself. */

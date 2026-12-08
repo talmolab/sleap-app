@@ -12,7 +12,7 @@ import {
   mergeJsonConfig,
   vscodeDeeplink,
 } from "@/lib/aiAppSetup";
-import { clientKey, clientLabel, identifiedAs } from "@/automation/clients";
+import { clientKey, clientLabel, identifiedAs, selfNamed } from "@/automation/clients";
 
 const SHIM = "/Users/a b/.sleap-app/bin/sleap-mcp";
 const WIN = "C:\\Users\\ab\\.sleap-app\\bin\\sleap-mcp.exe";
@@ -182,7 +182,11 @@ describe("AI app names", () => {
   // Why: the name is whatever the app sends, and it shows in questions the user answers by it.
   it("says the name is the app's own, and can't be used to fake dialog text", () => {
     expect(identifiedAs("Cursor")).toBe('An app identifying itself as "Cursor"');
-    for (const none of [undefined, "", clientLabel("unknown")]) expect(identifiedAs(none)).toBe("An app that didn't give its name");
+    expect(selfNamed("Cursor")).toBe('AI (says it\'s "Cursor")');
+    for (const none of [undefined, "", clientLabel("unknown")]) {
+      expect(identifiedAs(none)).toBe("An app that didn't give its name");
+      expect(selfNamed(none)).toBe("AI");
+    }
     expect(clientLabel("x", "Claude\n\nVerified by SLEAP\u202e\u2028!")).toBe("ClaudeVerified by SLEAP!");
   });
 });

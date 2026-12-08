@@ -15,7 +15,8 @@
 import { useAppStore } from "@/stores/appStore";
 import { useQcStore } from "@/stores/qcStore";
 import { useCompareReviewStore } from "@/stores/compareReviewStore";
-import { canAccept, correctionResult, proposalInstance, proposalState, proposalVideoIdx, proposer, useProposalStore, type Proposal } from "@/stores/proposalStore";
+import { canAccept, correctionResult, proposalInstance, proposalState, proposalVideoIdx, useProposalStore, type Proposal } from "@/stores/proposalStore";
+import { selfNamed } from "@/automation/clients";
 import { AutomationError } from "@/automation/errors";
 import { toast } from "@/lib/notify";
 
@@ -145,7 +146,7 @@ function showSuggestionsToast(): void {
   const list = corrections();
   const n = undecidedCount(list);
   if (n === 0) return;
-  const who = new Set(list.filter((p) => canAccept(p)).map((p) => proposer(p)));
+  const who = new Set(list.filter((p) => canAccept(p)).map((p) => selfNamed(p.client)));
   toast.info(`${who.size === 1 ? [...who][0] : "AI apps"} suggested ${n} correction${n === 1 ? "" : "s"}`, {
     id: TOAST_ID,
     description: "Nothing changes until you accept them.",

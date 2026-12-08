@@ -54,7 +54,7 @@ describe("Edit tools", () => {
     const inst = frame(10).instances[0];
     expect(inst.points[0].xy).toEqual([50, 60]);
     expect(inst.points[2].visible).toBe(false);
-    expect(commandContext.undoLabel).toBe("Cursor: nose was on the ear");
+    expect(commandContext.undoLabel).toBe('AI (says it\'s "Cursor"): nose was on the ear');
     commandContext.undo();
     expect(frame(10).instances[0].points[0].xy).toEqual([100, 100]);
     expect(frame(10).instances[0].points[2].visible).toBe(true);
@@ -206,7 +206,7 @@ describe("Edit tools", () => {
 describe("change proposals", () => {
   it("propose_instance waits for the user; Accept applies it as one named undo step", async () => {
     const out = json(
-      await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10] }, reason: "unlabeled mouse" }, { client: "Codex" }),
+      await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10] }, reason: "unlabeled animal" }, { client: "Codex" }),
     );
     expect(out).toMatchObject({ status: "pending" });
     expect(frame(50)).toBeUndefined();
@@ -214,7 +214,7 @@ describe("change proposals", () => {
     expect(listed[0]).toMatchObject({ proposal_id: out.proposal_id, kind: "instance", status: "pending", suggested_by: "Codex" });
     await useAiChangeStore.getState().accept(out.proposal_id);
     expect(frame(50).instances).toHaveLength(1);
-    expect(commandContext.undoLabel).toBe("Codex: unlabeled mouse");
+    expect(commandContext.undoLabel).toBe('AI (says it\'s "Codex"): unlabeled animal');
     expect(await code(() => useAiChangeStore.getState().accept(out.proposal_id))).toBe("NOT_PENDING");
   });
 
@@ -283,7 +283,7 @@ describe("change proposals", () => {
     act(() => useAiChangeStore.getState().setOpen(true));
     render(<AiChangesDialog />);
     expect(screen.getByText("unlabeled mouse")).toBeTruthy();
-    expect(screen.getByText(/by Codex/)).toBeTruthy();
+    expect(screen.getByText(/by AI \(says it's "Codex"\)/)).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Accept" }));
       await new Promise((r) => setTimeout(r, 0));

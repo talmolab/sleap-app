@@ -3,7 +3,7 @@
  * instance (QC review), or a corrected pose for one predicted instance
  * (prediction review). The AI app only proposes; nothing changes until the user
  * accepts in the Review window. Accepting a fix runs `SetNodes` — one undo
- * step labeled "<AI app>: <reason>" — accepting an ignore marks the instance OK
+ * step labeled with the AI app and its reason — accepting an ignore marks the instance OK
  * (#470), as key 3 would, and accepting a correction runs
  * `AcceptCorrectedPrediction`, which turns the prediction into a user instance
  * with the suggested changes (one undo step, like double-clicking it).
@@ -21,6 +21,7 @@ import { useQcStore } from "@/stores/qcStore";
 import { SetNodes } from "@/commands/editCommands";
 import { AcceptCorrectedPrediction, RevertCorrectedPrediction } from "@/commands/proposalCommands";
 import type { CommandContext } from "@/commands/CommandContext";
+import { selfNamed } from "@/automation/clients";
 import { AutomationError } from "@/automation/errors";
 import { qcMarkKey } from "@/lib/qcReviewed";
 import { handledPredictions } from "@/lib/handledPredictions";
@@ -233,10 +234,10 @@ function requireInstance(t: ReturnType<typeof placed>): Instance {
   return inst;
 }
 
-/** "<AI app>: <reason>" for Edit ▸ Undo. */
+/** `AI (says it's "<AI app>"): <reason>` for Edit ▸ Undo. */
 export function undoLabel(reason: string, client?: string): string {
   const r = reason.trim().replace(/\s+/g, " ");
-  return `${client || "AI"}: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;
+  return `${selfNamed(client)}: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;
 }
 
 export const useProposalStore = create<ProposalState>((set, get) => {

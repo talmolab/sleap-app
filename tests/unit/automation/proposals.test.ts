@@ -83,7 +83,7 @@ describe("proposal store", () => {
     const p = useProposalStore.getState().addFix({ ...target, client: "Cursor" }, { 0: [5, 6] });
     expect(p.client).toBe("Cursor");
     await useProposalStore.getState().accept(p.id, ctx);
-    expect(ctx.undoCommandName).toBe("Cursor: nose was on the ear");
+    expect(ctx.undoCommandName).toBe('AI (says it\'s "Cursor"): nose was on the ear');
   });
 
   // Why: Accept must edit the proposal's instance, never whichever instance happens to be selected.

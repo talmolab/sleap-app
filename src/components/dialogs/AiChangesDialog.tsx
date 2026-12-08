@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { selfNamed } from "@/automation/clients";
 import { changeNow, changeState, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
 import { useAppStore } from "@/stores/appStore";
 import { toast } from "@/lib/notify";
@@ -63,7 +64,7 @@ export function AiChangesDialog() {
                 <div className="flex items-center gap-2">
                   <span className="font-medium">{KIND_LABEL[c.kind]}</span>
                   <span className="text-muted-foreground">
-                    by {c.client || "an AI app"} · {now.videoIdx === null ? "removed video" : `video ${now.videoIdx}`} frame {c.frameIdx}
+                    by {selfNamed(c.client)} · {now.videoIdx === null ? "removed video" : `video ${now.videoIdx}`} frame {c.frameIdx}
                   </span>
                   <span className={`ml-auto ${st === "pending" ? "text-sky-400" : st === "outdated" ? "text-amber-500" : "text-muted-foreground"}`}>
                     {st}
@@ -118,7 +119,7 @@ useAiChangeStore.subscribe((s, prev) => {
     if (st.open) return;
     const pending = st.changes.filter((c) => changeState(c) === "pending");
     if (pending.length === 0) return;
-    const who = new Set(pending.map((c) => c.client || "An AI app"));
+    const who = new Set(pending.map((c) => selfNamed(c.client)));
     toast.info(`${who.size === 1 ? [...who][0] : "AI apps"} suggested ${pending.length} change${pending.length === 1 ? "" : "s"}`, {
       id: "ai-changes",
       description: "Nothing changes until you accept them.",
