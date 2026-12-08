@@ -32,6 +32,7 @@ import { tailGraftCandidates } from "./pathCandidates";
 import { applyPrefixSwap } from "./videoPrefixSwaps";
 import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
+import { isTiffName, withoutUrlQuery } from "./mediaNames";
 import { useAppStore } from "@/stores/appStore";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
@@ -497,7 +498,7 @@ export function classifyVideoError(err: unknown): VideoBackendError {
 
 /** True for a single `.tif`/`.tiff` filename (a TIFF stack video). Pure. */
 export function isTiffStackFilename(filename: string | string[]): boolean {
-  return typeof filename === "string" && /\.tiff?$/i.test(filename.split(/[?#]/)[0] ?? "");
+  return typeof filename === "string" && isTiffName(withoutUrlQuery(filename));
 }
 
 /** What a saved TIFF stack entry tells {@link TiffVideoBackend.create}. */
@@ -2228,6 +2229,22 @@ export function probeFailureTitle(err: unknown, name: string): string {
 }
 
 /**
+ * What the viewer says about a frame of an open video that can't be read. A
+ * TIFF page that is truncated or corrupt gives the reader's own reason (there
+ * is no image file to look for); anything else reads as a missing image. Pure.
+ */
+export function frameReadFailure(err: unknown): { title: string; detail: string } {
+  const name = err instanceof Error ? err.name : "";
+  if (name === "TiffFormatError" || name === "UnsupportedTiffError") {
+    return { title: "This frame can't be read", detail: (err as Error).message };
+  }
+  return {
+    title: "Frame image not found",
+    detail: "This frame's image file couldn't be read. Other frames are unaffected.",
+  };
+}
+
+/**
  * Attach a freshly-built backend to a Video, probing a frame to validate decode
  * and capture shape/fps (see {@link firstProbeIndex} for which frame). Shared by
  * the File and native-path entry points.
@@ -2406,9 +2423,17 @@ export async function assignVideoBackendFromUrl(
       ? opts.grayscale
       : (video.backendMetadata.grayscale as boolean | null | undefined);
   const headers = opts?.headers;
+  // A TIFF stack opens in the layout the project saved, as by path and by File.
+  const tiff = isTiffStackFilename(url) ? tiffHintsForVideo(video) : {};
   const ok = await probeAndAssignBackend(
     video,
-    () => createVideoBackend(url, { grayscale, ...(headers ? { headers } : {}) }),
+    () =>
+      createVideoBackend(url, {
+        grayscale,
+        ...(headers ? { headers } : {}),
+        ...(tiff.format ? { tiffFormat: tiff.format } : {}),
+        ...(tiff.shape ? { shape: tiff.shape } : {}),
+      }),
     getBasename(url),
     { ...opts, grayscale }
   );
@@ -2774,7 +2799,7 @@ export async function buildStandaloneVideoFromUrl(
   if (!isSupportedVideoUrl(url)) {
     toast.error("Unsupported or invalid video URL", {
       description:
-        "Enter an http(s) URL ending in a supported video file (MP4/M4V, WebM, MKV, MOV, Ogg, MPEG-TS, AVI, WMV, MPEG). A presigned URL with a ?query is fine.",
+        "Enter an http(s) URL ending in a supported video file (MP4/M4V, WebM, MKV, MOV, Ogg, MPEG-TS, AVI, WMV, MPEG, TIFF). A presigned URL with a ?query is fine.",
     });
     return null;
   }

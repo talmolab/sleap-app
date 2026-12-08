@@ -53,6 +53,27 @@ describe("saved TIFF layout", () => {
     expect(video.shape).toEqual([5, 32, 48, 1]);
   });
 
+  it("a stack opened from a URL uses the saved layout too", async () => {
+    const bytes = fs.readFileSync(fixture(STACK));
+    const realFetch = globalThis.fetch;
+    // A server without range support: the whole file, once.
+    globalThis.fetch = (async () => new Response(bytes)) as unknown as typeof fetch;
+    try {
+      const url = `https://example.org/${STACK}?sig=1`;
+      const video = savedVideo(url, { format: "THW", shape: [5, 32, 48, 1] });
+      expect(await rv.assignVideoBackendFromUrl(video, url)).toBe(true);
+      expect((video.backend as TiffVideoBackend).format).toBe("THW");
+      expect(video.shape).toEqual([5, 32, 48, 1]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("in a folder with # in its name too", () => {
+    expect(rv.isTiffStackFilename("/data/run #2/stack.tif")).toBe(true);
+    expect(rv.isTiffStackFilename("https://example.org/stack.tif?sig=1#x")).toBe(true);
+  });
+
   it("with a saved multi_page layout and shape too", async () => {
     const p = fixture(STACK);
     const video = savedVideo(p, { format: "multi_page", shape: [5, 32, 48, 1] });

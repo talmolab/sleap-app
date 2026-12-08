@@ -11,6 +11,15 @@ function basename(p: string): string {
   return parts[parts.length - 1] ?? p;
 }
 
+/**
+ * `name` without its `?query` / `#fragment` when it is a URL. A local path is
+ * returned whole: `#` and `?` are ordinary characters there (`run #2/clip.mp4`).
+ * Pure.
+ */
+export function withoutUrlQuery(name: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(name) ? (name.split(/[?#]/)[0] ?? name) : name;
+}
+
 /** Still-image extensions that can be frames of an image sequence. */
 export const IMAGE_FRAME_EXTS: readonly string[] = ["png", "jpg", "jpeg", "bmp", "tif", "tiff"];
 
@@ -46,7 +55,7 @@ export const CONTAINER_VIDEO_EXTS: readonly string[] = [
  * anything that hands a file to the ffmpeg/ffprobe sidecars can ask first. Pure.
  */
 export function isContainerVideoName(name: string): boolean {
-  return CONTAINER_VIDEO_EXTS.includes(extOf(name.split(/[?#]/)[0] ?? name));
+  return CONTAINER_VIDEO_EXTS.includes(extOf(withoutUrlQuery(name)));
 }
 
 // ---------------------------------------------------------------------------

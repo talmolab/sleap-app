@@ -87,6 +87,29 @@ describe("tiff kind routing", () => {
   });
 });
 
+describe("a frame that can't be read", () => {
+  it("gives the TIFF reader's reason when the file is cut short", async () => {
+    // Page 0 is whole, the last page's pixels are missing.
+    const whole = fs.readFileSync(fixture("multipage.tif"));
+    const backend = await rv.createBackendForFile(
+      new File([whole.subarray(0, whole.length - 64)], "cut.tif")
+    ).catch((err: unknown) => err as Error);
+    // Whether opening or reading reports it, the user sees why.
+    const err =
+      backend instanceof Error
+        ? backend
+        : await backend.getFrame(7).then(() => null, (e: unknown) => e as Error);
+    expect(err).toBeInstanceOf(Error);
+    const { title, detail } = rv.frameReadFailure(err);
+    expect(title).toBe("This frame can't be read");
+    expect(detail).toBe(err!.message);
+  });
+
+  it("still reads as a missing image for an image sequence", () => {
+    expect(rv.frameReadFailure(new Error("ENOENT")).title).toBe("Frame image not found");
+  });
+});
+
 describe("browser File route", () => {
   it("opens a multi-page TIFF File as an 8-frame TiffVideoBackend", async () => {
     const backend = await rv.createBackendForFile(fileOf("multipage.tif"));

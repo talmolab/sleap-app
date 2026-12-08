@@ -471,7 +471,10 @@ function IntensityHistogram() {
           className="text-[10px] h-6"
           title="Back to the video's default window, gamma 1, not inverted"
           onClick={() => {
-            setWindow(defaultWindow[0], defaultWindow[1]);
+            // Exact, not rounded to the input step: the untouched window draws
+            // the frame as decoded.
+            set("lutMin", defaultWindow[0]);
+            set("lutMax", defaultWindow[1]);
             set("lutGamma", 1);
             set("lutInvert", false);
           }}

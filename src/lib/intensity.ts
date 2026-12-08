@@ -423,6 +423,22 @@ export async function defaultIntensityWindow(
 }
 
 /**
+ * True when a backend shows its native values inverted: a TIFF stack stored
+ * white-is-zero (MinIsWhite), found through any crop/grayscale wrappers. The
+ * native pixels are not inverted, so the display has to be, or adjusting the
+ * window would flip black and white.
+ */
+export function isShownInverted(backend: unknown): boolean {
+  type Wrapped = { inner?: unknown; invert?: unknown };
+  let cur = backend as Wrapped | null | undefined;
+  for (let depth = 0; cur && depth < 4; depth++) {
+    if (cur.invert === true) return true;
+    cur = cur.inner as Wrapped | null | undefined;
+  }
+  return false;
+}
+
+/**
  * The window to use after switching videos. 8-bit → 8-bit keeps the current
  * window (the viewer's long-standing global behavior); any change of dtype, or
  * of a deep video's native domain (its default window), resets to the new

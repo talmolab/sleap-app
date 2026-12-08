@@ -57,6 +57,12 @@ describe("extractableVideoPath (package export / upload frame extraction)", () =
     expect(extractableVideoPath(openVideo("/data/fly.mp4"))).toBe("/data/fly.mp4");
     expect(extractableVideoPath(openVideo("C:\\data\\fly.avi"))).toBe("C:\\data\\fly.avi");
   });
+
+  it("reads # and ? in a local path as part of the path, not as a URL's", () => {
+    const path = "/data/run #2/fly.mp4";
+    expect(extractableVideoPath(openVideo(path))).toBe(path);
+    expect(reencodeUnavailable(openVideo("/data/run #2/stack.tif"))).toMatch(/separate images/);
+  });
 });
 
 describe("Video Check on the desktop", () => {

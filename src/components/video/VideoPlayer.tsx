@@ -76,6 +76,7 @@ import {
   histogramFromRgba,
   histogramRange,
   isIdentityAdjust,
+  isShownInverted,
   windowOnVideoSwitch,
 } from "../../lib/intensity";
 import type { RawPixelFrame } from "@talmolab/sleap-io.js";
@@ -152,6 +153,7 @@ import {
   videoIssue,
   ensureVideoBackend,
   relocateMissingImageFrames,
+  frameReadFailure,
 } from "../../lib/resolveVideos";
 import { useVideoCheckStore } from "@/stores/videoCheckStore";
 import { toast } from "@/lib/notify";
@@ -566,6 +568,7 @@ export function VideoPlayer() {
   // frame's file is missing/unreadable). Drives a non-blocking per-frame
   // placeholder; distinct from a wholly-missing video (see isVideoMissing).
   const [frameImageMissing, setFrameImageMissing] = useState(false);
+  const [frameFailure, setFrameFailure] = useState(() => frameReadFailure(null));
   // Frame indices whose image failed to read for the CURRENT video, accumulated
   // as the user navigates. "Locate Image…" relocates exactly these against a
   // picked folder — never re-probing the frames that already resolved. Reset
@@ -609,6 +612,8 @@ export function VideoPlayer() {
   // no canvas readback), and a version that changes with every new frame: the
   // adjusted-frame cache's key, so pan/zoom redraws never recompute.
   const frameRawRef = useRef<RawPixelFrame | null>(null);
+  // Whether the decoded frame shows those native pixels inverted (MinIsWhite).
+  const frameInvertRef = useRef(false);
   const frameImageDataRef = useRef<ImageData | null>(null);
   const frameVersionRef = useRef(0);
   const frameRgbaRef = useRef<{ version: number; data: Uint8ClampedArray | null } | null>(null);
@@ -1286,6 +1291,7 @@ export function VideoPlayer() {
           });
         }
         frameRawRef.current = rawFrame;
+        frameInvertRef.current = rawFrame !== null && isShownInverted(video.backend);
         frameImageDataRef.current = frameImageData;
         frameVersionRef.current += 1;
 
@@ -1331,6 +1337,7 @@ export function VideoPlayer() {
           frameBitmapIdxRef.current = null;
           setFrameDims((prev) => (prev[0] === 0 && prev[1] === 0 ? prev : [0, 0]));
           setBitmapVersion((v) => v + 1);
+          setFrameFailure(frameReadFailure(err));
           setFrameImageMissing(true);
           // Remember this frame so a later "Locate Image…" can relocate it (and
           // any other frames found missing) without re-probing the whole list.
@@ -1648,7 +1655,7 @@ export function VideoPlayer() {
             raw,
             rgba: frameRgba,
           },
-          adj
+          raw && frameInvertRef.current ? { ...adj, invert: !adj.invert } : adj
         );
         if (adjusted) src = adjusted;
       }
@@ -4850,11 +4857,10 @@ export function VideoPlayer() {
             <div className="flex flex-col items-center gap-2 max-w-md px-4 text-center pointer-events-auto">
               <ImageOff className="h-10 w-10 text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">
-                Frame image not found
+                {frameFailure.title}
               </p>
               <p className="text-xs text-muted-foreground/70">
-                This frame&apos;s image file couldn&apos;t be read. Other frames
-                are unaffected.
+                {frameFailure.detail}
               </p>
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button
