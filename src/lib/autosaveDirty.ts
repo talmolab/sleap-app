@@ -101,6 +101,13 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   // BboxesFromPoses on the current frame takes a single-frame snapshot; on
   // the whole project its all-frames snapshot is classified structural.
   "BboxesFromPoses",
+  // ROI edits on the current frame (roiCommands.ts). A step that touches a
+  // static ROI is snapshotted as "EditStaticRoi" instead, so it is structural.
+  "AddRoi",
+  "SetRoiGeometry",
+  "DeleteRoi",
+  "SetRoiProps",
+  "AcceptRoi",
 ]);
 
 /**

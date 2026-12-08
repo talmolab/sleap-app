@@ -128,8 +128,10 @@ export interface MenuSnapshot {
   showEdges: boolean;
   showBboxes: boolean;
   showCentroids: boolean;
+  showRois: boolean;
   showPoseBboxes: boolean;
   bboxDrawMode: boolean;
+  roiTool: "polygon" | "point" | null;
   showCrosshair: boolean;
   showInset: boolean;
   temporalLoupe: boolean;
@@ -461,6 +463,7 @@ function viewMenu(s: MenuSnapshot): TopMenu {
       { kind: "check", id: "view.showMeanNodeScore", label: "Show Mean Node Score", checked: s.showMeanNodeScore, run: toggle("showMeanNodeScore") },
       { kind: "check", id: "view.showBboxes", label: "Show Bounding Boxes", checked: s.showBboxes, run: toggle("showBboxes") },
       { kind: "check", id: "view.showCentroids", label: "Show Centroids", checked: s.showCentroids, run: toggle("showCentroids") },
+      { kind: "check", id: "view.showRois", label: "Show Regions of Interest", checked: s.showRois, run: toggle("showRois") },
       { kind: "check", id: "view.showPoseBboxes", label: "Show Boxes Around Poses", checked: s.showPoseBboxes, run: toggle("showPoseBboxes") },
       { kind: "check", id: "view.crosshair", label: "Crosshair When Zoomed", checked: s.showCrosshair, run: toggle("showCrosshair") },
       { kind: "check", id: "view.magnifier", label: "Magnifier When Moving Nodes", checked: s.showInset, run: toggle("showInset") },
@@ -791,6 +794,16 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
               commandContext.execute(DeletePredictedBboxes, { maxScore });
             },
           },
+        ],
+      },
+      // Regions of interest: static (every frame of a video) or one frame's.
+      {
+        kind: "submenu",
+        id: "labels.rois",
+        label: "Regions of Interest",
+        items: [
+          { kind: "check", id: "labels.rois.tool", label: "Polygon ROI Tool", shortcut: "KeyO", checked: s.roiTool === "polygon", enabled: loaded, run: () => store().set("roiTool", s.roiTool === "polygon" ? null : "polygon") },
+          { kind: "check", id: "labels.rois.pointTool", label: "Point ROI Tool", checked: s.roiTool === "point", enabled: loaded, run: () => store().set("roiTool", s.roiTool === "point" ? null : "point") },
         ],
       },
       // Centroids: a Centroid Only run on a multi-node skeleton predicts these.

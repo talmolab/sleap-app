@@ -6,7 +6,7 @@
  * to update. Includes frame-level undo/redo via instance snapshots.
  */
 
-import { LabeledFrame, type Instance } from "@talmolab/sleap-io.js";
+import { LabeledFrame, type Instance, type ROI } from "@talmolab/sleap-io.js";
 import { useAppStore, type AppState } from "../stores/appStore";
 import { UpdateTopic } from "../types";
 import type { Skeleton, SuggestionFrame, Track, Video } from "../types";
@@ -134,6 +134,12 @@ interface UndoSnapshot {
   videos: Video[];
   skeletons: Skeleton[];
   suggestions: SuggestionFrame[];
+  /**
+   * The project's static (whole-video) ROIs, cloned, for a command that edits
+   * them (see {@link CommandContext.takeStaticRoiSnapshot}). Absent on every
+   * other snapshot, whose undo leaves static ROIs alone.
+   */
+  staticRois?: ROI[] | null;
   /** Index of selected instance in the current frame's instances array. */
   selectedIdx: number;
   /** The video that was active when the snapshot was taken. */
@@ -267,6 +273,11 @@ function applyFrames(targets: [LabeledFrame, SingleFrameData][]): void {
   });
 }
 
+/** Clone a static-ROI list (geometry shared: edits always replace it). */
+function cloneStaticRois(rois: readonly ROI[]): ROI[] {
+  return rois.map((r) => cloneObject(r, false));
+}
+
 /** Callbacks that can be registered to react to update topics. */
 type UpdateListener = (topics: UpdateTopic[]) => void;
 
@@ -346,6 +357,18 @@ export class CommandContext {
       activeVideo: video,
       activeFrameIdx: frameIdx,
     };
+  }
+
+  /**
+   * {@link takeSnapshot} plus a copy of the project's static ROIs, for a
+   * command that adds, edits or removes one (they live on `labels`, outside
+   * every frame). Undo puts the whole list back.
+   */
+  takeStaticRoiSnapshot(commandName: string): UndoSnapshot {
+    const snapshot = this.takeSnapshot(commandName);
+    const { labels } = this.state;
+    snapshot.staticRois = labels ? cloneStaticRois(labels._staticRois) : [];
+    return snapshot;
   }
 
   /** Take a snapshot of ALL labeled frames (for bulk operations). */
@@ -555,6 +578,13 @@ export class CommandContext {
         : this.takeSnapshot(snapshot.commandName);
     } else {
       before = this.takeSnapshot(snapshot.commandName);
+    }
+
+    // Static ROIs, when this step edited them: swap the whole list back (a
+    // fresh clone, so the snapshot stays reusable for redo).
+    if (snapshot.staticRois) {
+      before.staticRois = cloneStaticRois(labels._staticRois);
+      labels._staticRois.splice(0, labels._staticRois.length, ...cloneStaticRois(snapshot.staticRois));
     }
 
     // Restore tracks + the project-level collections a merge can grow (videos,
