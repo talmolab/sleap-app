@@ -25,7 +25,7 @@ import { openExternal } from "@/lib/openExternal";
 import { settingDocsUrl } from "@/lib/settings/docs";
 import { formatValue, isAvailable, valuesEqual } from "@/lib/settings/registry";
 import { isValueSetting, type ApplyKind, type SettingDef, type ValueSetting } from "@/lib/settings/types";
-import { usePreferencesStore } from "@/stores/preferencesStore";
+import { savedValue, usePreferencesStore } from "@/stores/preferencesStore";
 
 export const APPLY_BADGE: Record<Exclude<ApplyKind, "live">, string> = {
   restart: "After restart",
@@ -183,7 +183,9 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
 
   const available = isAvailable(def);
   const valueDef = isValueSetting(def) ? def : null;
-  const modified = valueDef ? !valuesEqual(value, valueDef.default) : false;
+  // From the saved value: the reset button coming or going mid-drag would move
+  // the slider out from under the pointer.
+  const modified = valueDef ? !valuesEqual(savedValue(def.id, value), valueDef.default) : false;
   const apply = def.apply ?? "live";
   const locked = def.locked?.() ?? null;
   const note = locked ?? def.note?.() ?? null;

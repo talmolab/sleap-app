@@ -153,6 +153,11 @@ export function isPreviewing(id: string): boolean {
   return beforePreview.has(id);
 }
 
+/** A setting's value as last saved: `current`, unless that is a preview. */
+export function savedValue(id: string, current: unknown): unknown {
+  return beforePreview.has(id) ? beforePreview.get(id) : current;
+}
+
 /** Value captured the first time a restart-only setting changes, so going back to it clears the banner. */
 const valueAtLaunch = new Map<string, unknown>();
 

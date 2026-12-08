@@ -61,6 +61,17 @@ describe("dragging a slider", () => {
     expect(size()).toBe(before);
   });
 
+  it("shows the reset button once let go, not while it would move the slider", async () => {
+    const reset = () => screen.queryByRole("button", { name: "Reset Marker size to its default" });
+    openAt("display");
+    drag("display.markerSize", [100, 200], false);
+    expect(size()).toBe(20);
+    expect(reset()).toBeNull();
+    drag("display.markerSize", [200, 190]);
+    await act(async () => {});
+    expect(reset()).not.toBeNull();
+  });
+
   it("puts the old value back if the window closes mid-drag", () => {
     const before = size();
     openAt("display");
