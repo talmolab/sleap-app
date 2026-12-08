@@ -1,7 +1,8 @@
 /**
  * Run-jobs tools (off until the user turns on "Run jobs"): train and predict
  * on THIS computer, stop a job, save the project. SLEAP asks the user in the
- * app before every one, showing what will run; nothing runs without their OK.
+ * app before every one, showing what will run; nothing runs without their OK,
+ * and only one such question is up at a time.
  * Desktop only (local sleap-nn). Plus two Look tools: list_models, get_jobs.
  *
  * One training and one inference run at a time, so their job ids are simply
@@ -9,14 +10,16 @@
  */
 import { trainingPanelStart } from "@/stores/trainingPanelStart";
 import { useAppStore } from "@/stores/appStore";
-import { confirmDialog, type ConfirmRequest } from "@/stores/confirmStore";
+import { confirmDialog, useConfirmStore, type ConfirmRequest } from "@/stores/confirmStore";
 import { useInferenceStore, type InferenceConfig, type PipelineType } from "@/stores/inferenceStore";
 import { getConfigSlots, getSlotLabel, useTrainingStore, type ModelType } from "@/stores/trainingStore";
 import { INFERENCE_DEFAULTS } from "@/lib/inferenceDefaults";
 import { sanitizeSavedInferenceSettings } from "@/lib/inferenceSettings";
 import { findTrainedModels, PIPELINE_HEADS, pickModelsForPipeline, pipelineModelsProblem, type DiscoveredModel } from "@/lib/modelDiscovery";
 import { headTypeMatches } from "@/lib/bboxModels";
+import { toast } from "@/lib/notify";
 import { isTauri } from "@/lib/platform";
+import { identifiedAs } from "./clients";
 import { AutomationError } from "./errors";
 import { requireIdleView } from "./navigateTools";
 import { requireLabels } from "./qcFlags";
@@ -49,38 +52,116 @@ function projectDir(): string {
 const runName = (m: DiscoveredModel) => m.path.split(/[/\\]/).pop() ?? m.path;
 
 /**
+ * The job question being prepared, on screen, or starting its job. One at a
+ * time: a second could change what the first one asked about (start_training
+ * switches the Training panel), or start its job alongside it.
+ */
+let asking: symbol | null = null;
+
+/** Take the one question; returns how to give it back. Throws BUSY if it's taken. */
+function takeQuestion(): () => void {
+  if (asking) {
+    throw new AutomationError("BUSY", "SLEAP is already asking the user about a job, or starting it. Wait for their answer (get_jobs), then try again.");
+  }
+  const mine = (asking = Symbol("job question"));
+  return () => {
+    if (asking === mine) asking = null;
+  };
+}
+
+type Job = "training" | "inference";
+const jobRunning = (job: Job) => (job === "training" ? useTrainingStore : useInferenceStore).getState().status === "running";
+
+/** Jobs the user said yes to that aren't running yet (SLEAP may be asking to save first). */
+const starting = new Set<Job>();
+
+/** Remember that `job` is starting, until it runs or `run` ends without running. */
+function trackStart(job: Job, run: Promise<unknown> | undefined): void {
+  if (jobRunning(job)) return;
+  starting.add(job);
+  const done = () => {
+    unsub();
+    starting.delete(job);
+  };
+  const unsub = (job === "training" ? useTrainingStore : useInferenceStore).subscribe(() => {
+    if (jobRunning(job)) done();
+  });
+  void Promise.resolve(run).finally(done);
+}
+
+/** Why `job` can't start now (it's running or about to), or null. */
+function startBlocked(job: Job): string | null {
+  const name = job === "training" ? "Training" : "Inference";
+  if (jobRunning(job)) return `${name} is already running. Use get_jobs, or stop_job first.`;
+  if (starting.has(job)) return `${name} is already starting. Use get_jobs.`;
+  return null;
+}
+
+function requireStartable(job: Job): void {
+  const why = startBlocked(job);
+  if (why) throw new AutomationError("BUSY", why);
+}
+
+interface AskOptions {
+  onDecline?: () => void;
+  running?: () => boolean;
+  /** Why the job can't run any more; checked before asking and again after the user's yes. */
+  blocked?: () => string | null;
+  /** Gives back the question the caller took ({@link takeQuestion}); taken here if unset. */
+  release?: () => void;
+}
+
+/**
  * Ask the user in SLEAP, then run `action` if they agree. Answers within
  * {@link JOB_CONFIRM_WAIT_MS}; if the user hasn't answered by then the
- * question stays up and the job still starts on their OK.
+ * question stays up and the job still starts on their OK. Refuses (BUSY) while
+ * another AI app's question is unanswered or its job is starting.
  */
 export async function askThenRun(
   ctx: ToolContext,
   req: ConfirmRequest,
   action: () => Promise<unknown> | unknown,
   waitMs = JOB_CONFIRM_WAIT_MS,
-  opts: { onDecline?: () => void; running?: () => boolean } = {},
+  opts: AskOptions = {},
 ): Promise<"started" | "requested" | "declined" | "waiting"> {
-  const who = ctx.client || "An AI app";
+  const release = opts.release ?? takeQuestion();
   // Checked again right before asking: SLEAP shows one confirm at a time, so
   // asking now would cancel a dialog the user opened meanwhile (and their
   // click could land on ours).
   try {
     requireIdleView();
+    if (useConfirmStore.getState().request) throw new AutomationError("BUSY", "The user is answering another question in SLEAP. Try again in a moment.");
+    const why = opts.blocked?.();
+    if (why) throw new AutomationError("BUSY", why);
   } catch (e) {
     opts.onDecline?.();
+    release();
     throw e;
   }
-  const answer = confirmDialog({ ...req, title: `${who}: ${req.title ?? "Run a job?"}` }).then(async (ok) => {
+  const ask = async () => {
+    const ok = await confirmDialog({
+      ...req,
+      title: req.title ?? "Run a job?",
+      message: `${identifiedAs(ctx.client)} asked for this.\n\n${req.message}`,
+    });
     if (!ok) {
       opts.onDecline?.();
       return "declined" as const;
+    }
+    // Things can change while the question is up.
+    const why = opts.blocked?.();
+    if (why) {
+      opts.onDecline?.();
+      toast.error(why);
+      throw new AutomationError("BUSY", why);
     }
     await action();
     // The job can still back out after the user's yes (SLEAP asks to save
     // first, a check fails): say "started" only once it really is running.
     if (opts.running && !(await becomes(opts.running, jobEnv.startWaitMs))) return "requested" as const;
     return "started" as const;
-  });
+  };
+  const answer = ask().finally(release);
   const timeout = new Promise<"waiting">((r) => setTimeout(() => r("waiting"), waitMs));
   return Promise.race([answer, timeout]);
 }
@@ -197,63 +278,74 @@ export const startTrainingTool: Tool = {
     requireDesktop();
     projectDir();
     requireIdleView();
-    const training = useTrainingStore.getState();
-    if (training.status === "running") throw new AutomationError("BUSY", "Training is already running. Use get_jobs, or stop_job first.");
-    const app = useAppStore.getState();
-    app.openPanel("training");
-    // The confirm lists the other model type's settings, so the panel switches
-    // to it now; a no (or an error before asking) puts the user's choice back.
-    const userType = training.config.modelType;
-    const restoreType = () => {
-      if (useTrainingStore.getState().config.modelType !== userType) useTrainingStore.getState().setConfig("modelType", userType);
-    };
-    if (args.model_type && args.model_type !== userType) {
-      training.setConfig("modelType", args.model_type as ModelType);
+    requireStartable("training");
+    const release = takeQuestion();
+    try {
+      return await askToTrain(args, ctx, release);
+    } catch (e) {
+      release();
+      throw e;
     }
-    if (!(await trainingConfigsReady()) || !(await panelReady())) {
-      restoreType();
-      throw new AutomationError("BUSY", "The Training panel hasn't loaded its settings yet. Try again in a few seconds.");
-    }
-    const panel = trainingPanelStart()!;
-    if (panel.remote) {
-      restoreType();
-      throw new AutomationError(
-        "BAD_INPUT",
-        "The Training panel is set to train on a remote worker; AI apps can only start training on this computer. Ask the user to switch it to this computer.",
-      );
-    }
-    if (panel.problem) {
-      restoreType();
-      throw new AutomationError("BAD_INPUT", `Start Training is disabled: ${panel.problem}`);
-    }
-    const { config } = useTrainingStore.getState();
-    const epochs = args.max_epochs as number | undefined;
-    const lines = getConfigSlots(config.modelType).map((slot) => {
-      const c = config.configs.find((x) => x.slot === slot)!;
-      const label = getSlotLabel(slot, config.modelType).replace(" Config", "");
-      if (c.reuse?.model) return `• ${label}: use the trained model ${c.reuse.model.path}`;
-      return `• ${label}: ${c.hyperparams.backbone || "default backbone"}, ${epochs ?? c.hyperparams.maxEpochs} epochs`;
-    });
-    const r = await askThenRun(
-      ctx,
-      {
-        title: "Start training?",
-        message:
-          `Train ${config.modelType.replace(/_/g, "-")} on this computer, as Start Training in the Training panel would:\n${lines.join("\n")}` +
-          (epochs !== undefined ? `\n\n${epochs} epochs is for this run only; your saved settings don't change.` : "") +
-          "\n\nYou can stop it any time from the Training panel.",
-        confirmLabel: "Start training",
-      },
-      () => {
-        // Runs until training ends; don't hold the AI app's request open.
-        void trainingPanelStart()?.start({ maxEpochs: epochs });
-      },
-      JOB_CONFIRM_WAIT_MS,
-      { onDecline: restoreType, running: () => useTrainingStore.getState().status === "running" },
-    );
-    return outcome(r, "training", { model_type: config.modelType, ...(epochs !== undefined ? { max_epochs_this_run: epochs } : {}) });
   },
 };
+
+/** start_training once it holds the question (`release`): nothing else may touch the Training panel's choice meanwhile. */
+async function askToTrain(args: Record<string, unknown>, ctx: ToolContext, release: () => void) {
+  const training = useTrainingStore.getState();
+  const app = useAppStore.getState();
+  app.openPanel("training");
+  // The confirm lists the other model type's settings, so the panel switches
+  // to it now; a no (or an error before asking) puts the user's choice back.
+  const userType = training.config.modelType;
+  const restoreType = () => {
+    if (useTrainingStore.getState().config.modelType !== userType) useTrainingStore.getState().setConfig("modelType", userType);
+  };
+  if (args.model_type && args.model_type !== userType) {
+    training.setConfig("modelType", args.model_type as ModelType);
+  }
+  if (!(await trainingConfigsReady()) || !(await panelReady())) {
+    restoreType();
+    throw new AutomationError("BUSY", "The Training panel hasn't loaded its settings yet. Try again in a few seconds.");
+  }
+  const panel = trainingPanelStart()!;
+  if (panel.remote) {
+    restoreType();
+    throw new AutomationError(
+      "BAD_INPUT",
+      "The Training panel is set to train on a remote worker; AI apps can only start training on this computer. Ask the user to switch it to this computer.",
+    );
+  }
+  if (panel.problem) {
+    restoreType();
+    throw new AutomationError("BAD_INPUT", `Start Training is disabled: ${panel.problem}`);
+  }
+  const { config } = useTrainingStore.getState();
+  const epochs = args.max_epochs as number | undefined;
+  const lines = getConfigSlots(config.modelType).map((slot) => {
+    const c = config.configs.find((x) => x.slot === slot)!;
+    const label = getSlotLabel(slot, config.modelType).replace(" Config", "");
+    if (c.reuse?.model) return `• ${label}: use the trained model ${c.reuse.model.path}`;
+    return `• ${label}: ${c.hyperparams.backbone || "default backbone"}, ${epochs ?? c.hyperparams.maxEpochs} epochs`;
+  });
+  const r = await askThenRun(
+    ctx,
+    {
+      title: "Start training?",
+      message:
+        `Train ${config.modelType.replace(/_/g, "-")} on this computer, as Start Training in the Training panel would:\n${lines.join("\n")}` +
+        (epochs !== undefined ? `\n\n${epochs} epochs is for this run only; your saved settings don't change.` : "") +
+        "\n\nYou can stop it any time from the Training panel.",
+      confirmLabel: "Start training",
+    },
+    () => {
+      // Runs until training ends; don't hold the AI app's request open.
+      trackStart("training", trainingPanelStart()?.start({ maxEpochs: epochs }));
+    },
+    JOB_CONFIRM_WAIT_MS,
+    { onDecline: restoreType, running: () => jobRunning("training"), blocked: () => startBlocked("training"), release },
+  );
+  return outcome(r, "training", { model_type: config.modelType, ...(epochs !== undefined ? { max_epochs_this_run: epochs } : {}) });
+}
 
 /** Wait for the Training panel to publish its Start Training (it just opened). */
 async function panelReady(ms = 5000): Promise<boolean> {
@@ -293,9 +385,7 @@ export const startInferenceTool: Tool = {
     const labels = requireLabels();
     requireDesktop();
     requireIdleView();
-    if (useInferenceStore.getState().status === "running") {
-      throw new AutomationError("BUSY", "Inference is already running. Use get_jobs, or stop_job first.");
-    }
+    requireStartable("inference");
     const all = await jobEnv.findModels(projectDir());
     if (all.length === 0) throw new AutomationError("BAD_INPUT", "This project has no trained models (list_models is empty). Train first.");
     const saved = sanitizeSavedInferenceSettings(useAppStore.getState().inferenceSettings);
@@ -325,6 +415,12 @@ export const startInferenceTool: Tool = {
     if ((target === "video" || target === "range") && !labels.videos[videoIdx]) {
       throw new AutomationError("BAD_INPUT", `No video ${videoIdx}.`);
     }
+    const video = labels.videos[videoIdx];
+    // The config names the video by number: a yes to it must still mean that video.
+    const videosMoved = () =>
+      useAppStore.getState().labels !== labels || ((target === "video" || target === "range") && labels.videos[videoIdx] !== video)
+        ? "The project's videos changed after the AI app asked, so inference wasn't started. Ask it again."
+        : null;
     let frameRange: InferenceConfig["frameRange"];
     if (target === "range") {
       const start = args.start as number | undefined;
@@ -357,10 +453,10 @@ export const startInferenceTool: Tool = {
       },
       () => {
         useAppStore.getState().openPanel("inference");
-        void useInferenceStore.getState().startInference(config);
+        trackStart("inference", useInferenceStore.getState().startInference(config));
       },
       JOB_CONFIRM_WAIT_MS,
-      { running: () => useInferenceStore.getState().status === "running" },
+      { running: () => jobRunning("inference"), blocked: () => startBlocked("inference") ?? videosMoved() },
     );
     return outcome(r, "inference", { pipeline, models: chosen.map(runName), target });
   },
@@ -384,8 +480,7 @@ export const stopJobTool: Tool = {
     requireDesktop();
     const job = args.job_id as "training" | "inference";
     const cancel = job === "inference" || args.mode === "cancel";
-    const running = job === "training" ? useTrainingStore.getState().status === "running" : useInferenceStore.getState().status === "running";
-    if (!running) throw new AutomationError("BAD_INPUT", `No ${job} is running.`);
+    if (!jobRunning(job)) throw new AutomationError("BAD_INPUT", `No ${job} is running.`);
     const r = await askThenRun(
       ctx,
       {
