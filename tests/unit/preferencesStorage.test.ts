@@ -4,15 +4,16 @@
  *   - saves merge with what other windows saved (no stale overwrites)
  *   - a window adopts another window's saves (`storage` events)
  *   - nothing writes in a loop
- *   - ~/.sleap-app/preferences.json is restored into an empty origin, once,
- *     and a failed write shows as a save error in the Preferences footer
+ *   - the preferences file is restored into an empty origin, once, and a
+ *     failed write is retried and shows as a save error in the Preferences
+ *     footer
  *
  * Two windows are simulated with two stores persisted under the same key:
  * each has its own in-memory state, they share localStorage, and a
  * `storage` event is what the browser would deliver to the other window.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "../bun-test";
+import { describe, it, expect, beforeEach, afterEach, vi } from "../bun-test";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { crossWindowStorage, followOtherWindows, mergeSaved, sameValue } from "@/lib/settings/crossWindowStorage";
@@ -20,6 +21,8 @@ import {
   configurePreferencesFile,
   flushPreferencesFile,
   parsePreferencesFile,
+  preferencesFilePath,
+  PREFERENCES_PATH_GLOBAL,
   registerPreferenceStore,
   restorePreferencesFromFile,
   RESTORE_MARKER_KEY,
@@ -27,6 +30,16 @@ import {
 } from "@/lib/settings/preferencesFile";
 import { useAppStore, PREFERENCES_STORAGE_KEY } from "@/stores/appStore";
 import { isPreferencesFileError, usePreferencesStore } from "@/stores/preferencesStore";
+
+const warnings: string[] = [];
+vi.mock("@/lib/notify", () => ({
+  toast: Object.assign(() => {}, {
+    warning: (title: string, opts?: { description?: string }) => warnings.push(`${title}\n${opts?.description}`),
+    success: () => {},
+    error: () => {},
+    info: () => {},
+  }),
+}));
 
 const KEY = "sleap-test-prefs";
 
@@ -78,6 +91,11 @@ function countWrites(key = KEY) {
     original(k, v);
   });
   return counter;
+}
+
+async function waitFor(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 5));
+  expect(done()).toBe(true);
 }
 
 const flushMicrotasks = () => new Promise<void>((r) => setTimeout(r, 0));
@@ -245,6 +263,15 @@ describe("desktop preferences file: restoring", () => {
     ).toEqual({ "sleap-ok": { state: {} } });
   });
 
+  it("looks again next launch when there's a file it can't use", () => {
+    for (const unusable of ["", "{ not json", "[]"]) {
+      expect(restorePreferencesFromFile(unusable, localStorage)).toEqual([]);
+      expect(localStorage.getItem(RESTORE_MARKER_KEY)).toBeNull();
+    }
+    const text = file({ "sleap-app-preferences": { state: { markerSize: 9 }, version: 0 } });
+    expect(restorePreferencesFromFile(text, localStorage)).toEqual(["sleap-app-preferences"]);
+  });
+
   it("a restored origin hydrates the stores from the file", () => {
     restorePreferencesFromFile(file({ [KEY]: { state: { size: 11, color: "teal", panel: "q" } } }), localStorage);
     const w = openWindow();
@@ -293,6 +320,55 @@ describe("desktop preferences file: writing", () => {
     registerPreferenceStore("sleap-never-saved");
     expect(await flushPreferencesFile()).toBeNull();
     expect(calls).toEqual([]);
+  });
+
+  it("tries a failed write again by itself, a few times", async () => {
+    const tries: number[] = [];
+    let fail = true;
+    configurePreferencesFile({
+      debounceMs: 1,
+      retryMs: [5, 5, 5],
+      writer: async () => {
+        tries.push(1);
+        if (fail) throw new Error("in use");
+      },
+    });
+    const a = openWindow();
+    registerPreferenceStore(KEY);
+    a.getState().set({ size: 5 });
+    await waitFor(() => tries.length === 4);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(tries).toHaveLength(4);
+    // A new change starts over, and a try that works is the last one.
+    a.getState().set({ size: 6 });
+    await waitFor(() => tries.length === 5);
+    fail = false;
+    await waitFor(() => tries.length === 6);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(tries).toHaveLength(6);
+    expect(usePreferencesStore.getState().saveError).toBeNull();
+  });
+
+  it("says where a damaged file was kept", async () => {
+    warnings.length = 0;
+    configurePreferencesFile({ debounceMs: 1, writer: async () => "/home/me/preferences-unreadable-1.json" });
+    const a = openWindow();
+    registerPreferenceStore(KEY);
+    a.getState().set({ size: 5 });
+    await waitFor(() => warnings.length > 0);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("/home/me/preferences-unreadable-1.json");
+  });
+
+  it("is shown at its real path", () => {
+    const w = window as unknown as Record<string, unknown>;
+    expect(preferencesFilePath()).toBe("~/.sleap/app/preferences.json");
+    w[PREFERENCES_PATH_GLOBAL] = "D:\\sleap\\app\\preferences.json";
+    try {
+      expect(preferencesFilePath()).toBe("D:\\sleap\\app\\preferences.json");
+    } finally {
+      delete w[PREFERENCES_PATH_GLOBAL];
+    }
   });
 
   it("isn't written at all in the browser", async () => {
