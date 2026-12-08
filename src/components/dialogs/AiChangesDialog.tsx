@@ -20,8 +20,8 @@ const KIND_LABEL: Record<AiChange["kind"], string> = {
 /** Show the change's first frame. */
 function goTo(c: AiChange): void {
   const app = useAppStore.getState();
-  const video = c.video;
-  if (!video || !app.labels?.videos.includes(video)) return;
+  const { video } = c;
+  if (!app.labels?.videos.includes(video)) return;
   if (app.video !== video) app.setVideo(video);
   useAppStore.getState().setFrameIdx(c.frameIdx);
 }

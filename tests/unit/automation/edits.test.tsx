@@ -270,6 +270,10 @@ describe("change proposals", () => {
     expect(out.will).toEqual(["Add 2 frame(s) of video 0 to the suggestions list"]);
     await useAiChangeStore.getState().accept(out.proposal_id);
     expect(project.labels.suggestions.map((s) => s.frameIdx)).toEqual([5, 7]);
+    // Nothing left to add: it still says which video it's about.
+    const again = json(await registry.call("propose_frames_to_label", { video: 0, frames: [5], reason: "x" }, {}));
+    const listed = json(await registry.call("list_proposals", {})).proposals;
+    expect(listed.find((p: { proposal_id: string }) => p.proposal_id === again.proposal_id).video).toBe(0);
     commandContext.undo();
     expect(useAppStore.getState().labels!.suggestions).toHaveLength(0);
   });

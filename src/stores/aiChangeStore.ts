@@ -28,8 +28,8 @@ export interface AiChange {
   reason: string;
   /** What it does, one line per edit (as proposed; {@link changeNow} for now). */
   summary: string[];
-  /** Where to show it (its first frame). Null: it touches no frame. */
-  video: Video | null;
+  /** Where to show it (its first frame). */
+  video: Video;
   frameIdx: number;
   client?: string;
   status: "pending" | "accepted" | "rejected";
@@ -60,7 +60,7 @@ const currentOps = (labels: Labels, c: AiChange): EditOp[] => renumberEdits(labe
  */
 export function changeNow(c: AiChange): { videoIdx: number | null; summary: string[] } {
   const labels = useAppStore.getState().labels;
-  const at = labels && c.video ? labels.videos.indexOf(c.video) : -1;
+  const at = labels?.videos.indexOf(c.video) ?? -1;
   let summary = c.summary;
   if (labels && c.status === "pending") {
     try {
@@ -103,15 +103,17 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       const labels = useAppStore.getState().labels;
       if (!labels) throw new AutomationError("NO_PROJECT", "No project is open in SLEAP. Open one first.");
       const plan = planEdits(labels, ops);
+      const videos = editVideos(labels, ops);
       const first = plan.frames[0];
       const change: AiChange = {
         id: `c${++seq}`,
         kind,
         ops,
-        videos: editVideos(labels, ops),
+        videos,
         reason,
         summary: plan.summary,
-        video: first ? (labels.videos[first.videoIdx] ?? null) : null,
+        // No frame when there's nothing to do (frames already suggested); every edit names a video.
+        video: first ? labels.videos[first.videoIdx] : [...videos.values()][0],
         frameIdx: first?.frameIdx ?? 0,
         client,
         status: "pending",
