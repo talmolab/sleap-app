@@ -53,8 +53,9 @@ check() {
 # --- .deb ---------------------------------------------------------------
 DEB="$(one deb '*.deb')"
 echo "== $(basename "$DEB")"
-# dpkg-deb -c: "-rwxr-xr-x root/root 123 2024-01-01 00:00 ./usr/lib/SLEAP/ffmpeg"
-DEB_LIST="$(dpkg-deb -c "$DEB" | awk '{p=$6; sub(/^\./, "", p); print $1, p}')"
+# dpkg-deb -c prints "./usr/..." for GNU tar data archives and "usr/..." for
+# tauri-bundler's tar writer (or "/usr/..."); normalize all three to "/usr/...".
+DEB_LIST="$(dpkg-deb -c "$DEB" | awk '{p=$6; sub(/^\.?\/?/, "/", p); print $1, p}')"
 check deb "$DEB_LIST"
 
 # --- .rpm ---------------------------------------------------------------
