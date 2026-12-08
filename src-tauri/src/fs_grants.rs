@@ -1099,9 +1099,14 @@ mod tests {
         let app = mock_app();
         let rt = runtime_scope(&app);
         let cap = capability_scope(&app);
-        let store = trusted_store_path().unwrap();
-        assert!(!plugin_allows(&rt, &cap, &store));
-        assert!(cap.is_forbidden(&store));
+        // Where the record is kept with no override, whatever this machine's
+        // environment and home folder hold. (Only paths: nothing is read.)
+        let env = crate::sleap_home::Env::with_home(home());
+        let dirs = [env.default_app_dir(), home().join(".sleap-app")];
+        for store in dirs.map(|d| d.join(TRUSTED_FILE_NAME)) {
+            assert!(!plugin_allows(&rt, &cap, &store), "{}", store.display());
+            assert!(cap.is_forbidden(&store), "{}", store.display());
+        }
     }
 
     // --- trusted record ------------------------------------------------------

@@ -118,8 +118,42 @@ SLEAP 1.x, which keeps using them. Versions of SLEAP before this layout kept the
 app's folder in `.sleap-app`; it moves to `.sleap/app` the first time this
 version starts, and `.sleap-app` is left as a link to the new place, so AI apps
 set up earlier keep working. If something is holding a file in it open (on
-Windows, an AI app running the helper), the move waits for a later start.
-Set the `SLEAP_HOME` environment variable to keep `.sleap` somewhere else.
+Windows, an AI app running the helper), SLEAP says so and the move waits for a
+later start.
+
+A `.sleap-app` that is itself a link, for example to another disk, isn't moved.
+SLEAP says so and starts with a new `.sleap/app`, so workers you paired don't
+recognize this computer and you're signed out of SLEAP Share. To keep using the
+old settings:
+
+1. Quit SLEAP.
+2. Rename the new `.sleap/app` folder, for example to `app-new`.
+3. Make `.sleap/app` a link to the place `.sleap-app` points to:
+
+    === "Windows"
+
+        In Command Prompt, with your own path in place of `D:\sleap-app`:
+
+        ```bat
+        mklink /J "%USERPROFILE%\.sleap\app" "D:\sleap-app"
+        ```
+
+    === "macOS and Linux"
+
+        In a terminal, with your own path in place of `/data/sleap-app`:
+
+        ```bash
+        ln -s "/data/sleap-app" ~/.sleap/app
+        ```
+
+4. Start SLEAP again.
+
+Set the `SLEAP_HOME` environment variable to a folder to use it in place of
+`.sleap`: the app's folder is then `app` inside it. While `SLEAP_HOME` is set,
+SLEAP doesn't move or use `.sleap-app`, and doesn't copy anything from `.sleap`,
+so the app starts with an empty folder unless you move the old one's contents
+yourself. If something that isn't a folder is in the way, SLEAP says what it is
+when it starts.
 
 Crash-recovery drafts and converted videos are not in that folder. They live in
 the operating system's folders for app data and caches:

@@ -209,24 +209,8 @@ fn ensure_parent_dir_0700(path: &Path) -> Result<(), String> {
     if parent.as_os_str().is_empty() {
         return Ok(());
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        if !parent.exists() {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)
-                .map_err(|e| format!("Failed to create identity directory: {e}"))?;
-        }
-        let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
-    }
-    #[cfg(not(unix))]
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create identity directory: {e}"))?;
-    }
-    Ok(())
+    crate::sleap_home::make_private_dir(parent)
+        .map_err(|e| format!("Failed to create identity directory: {e}"))
 }
 
 fn write_new_key_file(path: &Path, seed: &[u8; 32]) -> Result<(), WriteKeyError> {
@@ -585,6 +569,32 @@ mod tests {
         assert!(id.pubkey_b64().is_err());
         assert_eq!(fs::read(&key_path).unwrap(), b"not-32-bytes");
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocked_folder_is_named_in_the_error() {
+        let dir = unique_temp_dir("identity_blocked");
+        fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("app");
+        fs::write(&app, "not a folder").unwrap();
+        let identity = ConnectIdentity::new(app.join("connect_identity.key"));
+        let err = identity.pubkey_b64().unwrap_err();
+        assert!(err.contains(&format!("{} is not a folder", app.display())), "{err}");
+        assert_eq!(fs::read_to_string(&app).unwrap(), "not a folder");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sleap_home_hides_the_old_connect_folder() {
+        let dir = unique_temp_dir("override_mappings");
+        let old = dir.join(".sleap-connect");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("config.toml"), "[[path_mappings]]\nlocal = \"/a\"\nworker = \"/old\"\n").unwrap();
+        let mut env = crate::sleap_home::Env::with_home(&dir);
+        assert_eq!(read_legacy_path_mappings_in(&env).len(), 1);
+        env.root_override = Some(dir.join("root").into_os_string());
+        assert!(read_legacy_path_mappings_in(&env).is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

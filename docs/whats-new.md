@@ -63,6 +63,21 @@ goes further:
   that won't decode or seek to the wrong place, and re-encode the video.
 - **[Scrub proxies](reference/browser-vs-desktop.md)** (desktop) — smooth
   scrubbing through videos stored on a network drive.
+- **[Playback at the video's own frame rate](reference/preferences.md#navigation-playback)** — Play
+  runs at the rate the video was recorded at. Earlier versions of SLEAP App
+  always played at 30 fps; **Preferences ▸ Navigation & playback ▸ Frame rate**
+  brings that back.
+- **[One settings folder](guides/saving.md#where-preferences-live)** (desktop) — the app
+  now keeps its files in `.sleap/app` in your home folder, next to the other
+  SLEAP tools' folders. What earlier versions kept in `.sleap-app` moves there by
+  itself the first time you start this version.
+
+## Working with AI apps
+
+- **[Connect an AI app](installation.md#ai-apps)** (desktop) — let Claude, Cursor,
+  VS Code, Codex or any other app that speaks MCP look at the project you have
+  open and suggest fixes for you to accept. Off until you turn it on; you choose
+  how much it may do, and SLEAP asks the first time each app connects.
 
 ## Getting started
 

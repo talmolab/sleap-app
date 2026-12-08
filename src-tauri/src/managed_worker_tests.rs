@@ -74,7 +74,19 @@ fn validate_shared_folders_allows_empty_and_returns_canonical_dedup() {
     let s3 = base.join("fake_home").join("..").join("project_data").to_string_lossy().into_owned();
     let res = validate_shared_folders(&[s1, s2, s3], Some(&home), &[]).unwrap();
     // The canonical path is exactly what the worker will share (literal under --managed).
-    assert_eq!(res, vec![std::fs::canonicalize(&sub).unwrap().to_string_lossy().into_owned()]);
+    let canonical = plain_path(std::fs::canonicalize(&sub).unwrap());
+    assert_eq!(res, vec![canonical.to_string_lossy().into_owned()]);
+
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Windows has no such names.
+#[cfg(unix)]
+#[test]
+fn validate_shared_folders_keeps_a_colon_in_a_name() {
+    let base = scratch("colon");
+    let home = base.join("fake_home");
+    std::fs::create_dir_all(&home).unwrap();
 
     // A folder whose name contains ':' stays one literal path.
     let colon = base.join("mice:2026");
