@@ -35,6 +35,7 @@ import {
 import { formatShortcut } from "@/lib/formatShortcut";
 import { CANVAS_GESTURES } from "@/lib/canvasGestures";
 import { QC_REVIEW_KEYS } from "@/lib/qcReview";
+import { OTHER_KEYS } from "@/lib/frameRangeExtend";
 import { downloadFile } from "@/lib/exportUtils";
 import { toast } from "@/lib/notify";
 import { getPlatform } from "@/platform/index";
@@ -317,6 +318,22 @@ export function ShortcutsDialog({ open, onOpenChange }: ShortcutsDialogProps) {
               </table>
             </div>
           ))}
+
+          <div>
+            <h3 className="text-sm font-semibold mb-1 text-muted-foreground">Other keys</h3>
+            <table className="w-full text-sm">
+              <tbody>
+                {OTHER_KEYS.map((k) => (
+                  <tr key={k.action} className="border-b border-border/50 last:border-0">
+                    <td className="py-1">{k.action}</td>
+                    <td className="py-1 text-right">
+                      <kbd className="px-1.5 py-0.5 text-xs bg-muted rounded font-mono">{k.keys}</kbd>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           <div>
             <h3 className="text-sm font-semibold mb-1 text-muted-foreground">Label QC Review window</h3>
