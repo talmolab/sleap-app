@@ -8,6 +8,15 @@ import { render, screen, cleanup, act } from "@testing-library/react";
 
 (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = { invoke: async () => null };
 
+const realBackend = { ...(await import("@/platform/backend")) };
+// A Python that can't be run at all: the check itself fails.
+vi.mock("@/platform/backend", () => ({
+  ...realBackend,
+  checkPython: async () => {
+    throw new Error("could not start");
+  },
+}));
+
 const { useEnvironmentStore } = await import("@/stores/environmentStore");
 const { useAppStore } = await import("@/stores/appStore");
 const { usePreferencesStore } = await import("@/stores/preferencesStore");
@@ -75,6 +84,17 @@ describe("Python interpreter", () => {
     expect(text()).not.toContain("didn't run");
   });
 
+  it("says so when the chosen Python can't be checked", async () => {
+    useEnvironmentStore.setState({
+      detectionStatus: "done",
+      interpreters: [python("/a/python")],
+      selectPython: useEnvironmentStore.getInitialState().selectPython,
+    });
+    openUpdates();
+    await act(() => prefs().applySetting("updates.python", "/a/python").then(() => {}));
+    expect(row("updates.python").textContent).toContain("didn't run");
+  });
+
   it("goes back to uv's choice when the first pick is undone", async () => {
     useEnvironmentStore.setState({ detectionStatus: "done", interpreters: [python("/a/python")] });
     await prefs().applySetting("updates.python", "/a/python");
@@ -127,5 +147,12 @@ describe("step sizes", () => {
     const text = row("navigation.mediumStepSize").textContent!;
     expect(text).toMatch(/I.* and .*U/);
     expect(text).not.toContain("Left");
+  });
+
+  it("says when there are none", () => {
+    useAppStore.setState({ shortcutOverrides: { "frame next medium step": [], "frame prev medium step": [] } });
+    act(() => prefs().openPreferences({ page: "navigation" }));
+    render(<PreferencesWindow />);
+    expect(row("navigation.mediumStepSize").textContent).toContain("Frames per jump. No shortcut keys are set for it.");
   });
 });

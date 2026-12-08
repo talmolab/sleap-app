@@ -414,6 +414,10 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           set({ pythonCheck: check });
         } catch (err) {
           console.error("[env] Failed to check Python:", err);
+          // Checked, and nothing came back (unless another was chosen since).
+          if (get().selectedPythonPath === path) {
+            set({ pythonCheck: { path, version: null, sleapNnVersion: null } });
+          }
         }
       },
 

@@ -102,7 +102,7 @@ const stepKeys = (size: "medium" | "large") => () => {
     .map((action) => mainShortcut(action, overrides))
     .filter((key): key is string => !!key)
     .map((key) => formatShortcut(key));
-  return keys.length > 0 ? `Frames jumped by ${keys.join(" and ")}.` : "Frames jumped at once. No shortcut keys are set for it.";
+  return keys.length > 0 ? `Frames jumped by ${keys.join(" and ")}.` : "Frames per jump. No shortcut keys are set for it.";
 };
 
 const PLAYBACK_FPS_OPTIONS = [
