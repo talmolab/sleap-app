@@ -17,15 +17,14 @@
  * dropdown open in it) and Ctrl/⌘+Z undoes the last preference change.
  */
 
-import { Component, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ExternalLink, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { OverlayErrorBoundary } from "@/components/layout/OverlayErrorBoundary";
 import { cn } from "@/lib/utils";
 import { isMac, isTauri } from "@/lib/platform";
-import { reportError } from "@/lib/analytics";
-import { toast } from "@/lib/notify";
 import { openExternal } from "@/lib/openExternal";
 import { settingDocsUrl } from "@/lib/settings/docs";
 import { getPage } from "@/lib/settings/pageList";
@@ -142,37 +141,20 @@ export function PreferencesWindow() {
   const open = usePreferencesStore((s) => s.open);
   if (!open) return null;
   return (
-    <PreferencesErrorBoundary>
+    <OverlayErrorBoundary name="Preferences" open={open} onError={closeAfterError}>
       <PreferencesWindowBody />
-    </PreferencesErrorBoundary>
+    </OverlayErrorBoundary>
   );
 }
 
 /**
- * Keeps an error in the window from blanking the whole app: the window closes
- * and says so, and reopens on General with no search, in case the page or the
- * search it was on is what failed. Closing unmounts this, so reopening starts
- * clean.
+ * After an error, reopen on General with no search, in case the page or the
+ * search it was on is what failed.
  */
-class PreferencesErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error) {
-    console.error("[preferences] The window failed:", error);
-    reportError("render", error?.message, error?.stack);
-    const st = usePreferencesStore.getState();
-    st.setPage("general");
-    st.closePreferences();
-    toast.error("Preferences ran into a problem and closed", { description: error?.message });
-  }
-
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
+function closeAfterError() {
+  const st = usePreferencesStore.getState();
+  st.setPage("general");
+  st.closePreferences();
 }
 
 function PreferencesWindowBody() {

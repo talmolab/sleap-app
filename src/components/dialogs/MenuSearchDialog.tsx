@@ -17,6 +17,7 @@ import { formatShortcut } from "@/lib/formatShortcut";
 import { currentAppMenu } from "@/lib/menu/useAppMenu";
 import { searchableCommands, type SearchableCommand as MenuAction } from "@/lib/menu/searchable";
 import { SETTINGS, isAvailable } from "@/lib/settings/registry";
+import type { SettingDef } from "@/lib/settings/types";
 import { openPreferences } from "@/stores/preferencesStore";
 import {
   Dialog,
@@ -24,12 +25,23 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { OverlayErrorBoundary } from "@/components/layout/OverlayErrorBoundary";
 import { cn } from "@/lib/utils";
+
+/** Whether a setting has a row in Preferences now. One that can't tell doesn't. */
+function isShown(d: SettingDef): boolean {
+  try {
+    return isAvailable(d) && !d.hidden?.();
+  } catch (e) {
+    console.error(`[menu search] couldn't check the setting ${d.id}:`, e);
+    return false;
+  }
+}
 
 /** Settings whose name, or a name they used to have, contains `q` (lowercase). */
 function settingsMatching(q: string): MenuAction[] {
   return SETTINGS.filter(
-    (d) => isAvailable(d) && !d.hidden?.() && [d.label, ...(d.aliases ?? [])].some((name) => name.toLowerCase().includes(q)),
+    (d) => [d.label, ...(d.aliases ?? [])].some((name) => name.toLowerCase().includes(q)) && isShown(d),
   ).map((d) => ({
     id: `setting:${d.id}`,
     group: "Settings",
@@ -39,6 +51,16 @@ function settingsMatching(q: string): MenuAction[] {
 }
 
 export function MenuSearchDialog() {
+  const open = useAppStore((s) => s.menuSearchDialogOpen);
+  const setOpen = useAppStore((s) => s.setMenuSearchDialogOpen);
+  return (
+    <OverlayErrorBoundary name="Search Menus" open={open} onError={() => setOpen(false)}>
+      <MenuSearch />
+    </OverlayErrorBoundary>
+  );
+}
+
+function MenuSearch() {
   const open = useAppStore((s) => s.menuSearchDialogOpen);
   const setOpen = useAppStore((s) => s.setMenuSearchDialogOpen);
 
