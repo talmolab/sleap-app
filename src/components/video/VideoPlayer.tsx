@@ -80,7 +80,7 @@ import {
 } from "../../lib/intensity";
 import type { RawPixelFrame } from "@talmolab/sleap-io.js";
 import { NativeFrameReader } from "../../lib/nativeFrames";
-import { syncTiffFrameCount } from "../../lib/videoPixelInfo";
+import { followTiffFrameCount } from "../../lib/tiffFrameCount";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
@@ -1160,7 +1160,7 @@ export function VideoPlayer() {
           scrub?: boolean;
         } = { prefetch, signal: abortController.signal, scrub: abortOnSupersede };
         const frame = await video.getFrame(frameIdx, getFrameOpts);
-        if (!frame) syncTiffFrameCount(video);
+        followTiffFrameCount(video, framesBefore);
         // The frame count can become known here two ways: a deferred embedded
         // backend corrects video.shape[0] on this first getFrame, or a lazy/
         // transcoded backend set it during ensureVideoBackend above. Either way,
