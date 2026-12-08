@@ -444,7 +444,7 @@ export const COMPUTE_SETTINGS: SettingDef[] = [
     aliases: ["onnx", "tensorrt", "post-training export"],
     platform: "desktop",
     apply: nextRun,
-    applyNote: "For Training panels opened from now on.",
+    applyNote: "For Training panels opened from now on. Without an NVIDIA GPU, TensorRT starts on ONNX.",
     control: { kind: "select", options: AFTER_TRAINING },
     format: label(AFTER_TRAINING),
     ...exportField("afterTraining"),

@@ -12,6 +12,7 @@ import {
   sanitizeRunJobsOn,
   sanitizeTrainingDefaults,
   startingExportFormat,
+  startingPostTrainingExport,
   withTrainingDefaults,
 } from "@/lib/computeDefaults";
 import { defaultHyperparams, useTrainingStore } from "@/stores/trainingStore";
@@ -183,6 +184,16 @@ describe("Compute rows", () => {
     resetInferenceDefaults();
     expect(resolveSavedInferenceSettings(useAppStore.getState().inferenceSettings).peakThreshold).toBe(0.2);
     expect(useSkeletonInferenceSettingsStore.getState().bySkeleton).toEqual({});
+  });
+});
+
+describe("Export after training", () => {
+  it("starts on TensorRT only with an NVIDIA GPU", () => {
+    const trt = { format: "onnx", precision: "fp16", afterTraining: "tensorrt" } as const;
+    expect(startingPostTrainingExport(trt, "cuda")).toBe("tensorrt");
+    // Apple silicon, no GPU, or not checked yet.
+    for (const gpu of ["mps", "cpu", null]) expect(startingPostTrainingExport(trt, gpu)).toBe("onnx");
+    expect(startingPostTrainingExport({ ...trt, afterTraining: "none" }, "cpu")).toBe("none");
   });
 });
 

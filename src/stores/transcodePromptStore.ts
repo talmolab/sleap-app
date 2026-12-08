@@ -14,12 +14,14 @@
  * The answer can be remembered: with "Always do this" ticked, `respond` saves it
  * as `appStore.legacyVideoConvert` (Preferences ▸ Files & export ▸ Legacy-codec
  * videos), and from then on `confirm` answers at once without showing the
- * dialog, until the user sets it back to Ask.
+ * dialog, until the user sets it back to Ask. When that answer is Never, the
+ * video won't play, so a toast says why and where to change it.
  */
 
 import { create } from "zustand";
 import { useAppStore } from "@/stores/appStore";
-import { rememberAnswer } from "@/lib/settings/remember";
+import { REMEMBERED_ANSWER_SETTING } from "@/lib/promptDefaults";
+import { rememberAnswer, toastUsedDefault } from "@/lib/settings/remember";
 
 export interface TranscodePromptView {
   /** Stable key (the source path) — dedups concurrent prompts for one video. */
@@ -55,7 +57,14 @@ export const useTranscodePromptStore = create<TranscodePromptStore>((set) => ({
   confirm: (key, name, codec) => {
     const remembered = useAppStore.getState().legacyVideoConvert;
     if (remembered === "always") return Promise.resolve(true);
-    if (remembered === "never") return Promise.resolve(false);
+    if (remembered === "never") {
+      toastUsedDefault(
+        `${name} wasn't converted, so it may not play. Change this in Preferences ▸ Files & export ▸ Legacy-codec videos.`,
+        REMEMBERED_ANSWER_SETTING.legacyVideoConvert,
+        "legacy-video-never",
+      );
+      return Promise.resolve(false);
+    }
     const existing = inFlight.get(key);
     if (existing) return existing; // same video already being asked about
     const promise = new Promise<boolean>((resolve) => {

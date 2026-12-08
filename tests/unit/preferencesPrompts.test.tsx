@@ -127,6 +127,11 @@ describe("legacy-codec video prompt", () => {
     expect(useTranscodePromptStore.getState().pending).toBeNull();
     useAppStore.setState({ legacyVideoConvert: "never" });
     expect(await useTranscodePromptStore.getState().confirm("/v/c.avi", "c.avi", "wmv3")).toBe(false);
+    // Not converting leaves a video that won't play: it says why, and where to change that.
+    expect(toastFn.mock.calls).toHaveLength(1);
+    expect(String(toastFn.mock.calls[0][0])).toMatch(/c\.avi wasn't converted.*Preferences ▸ Files & export/);
+    (toastFn.mock.calls[0][1] as { action: { onClick: () => void } }).action.onClick();
+    await waitFor(() => expect(usePreferencesStore.getState().focusId).toBe("files.legacyVideoConvert"));
   });
 
   it("answering without the box ticked remembers nothing", async () => {

@@ -149,7 +149,7 @@ Where jobs run, and the defaults each new training or inference run starts from.
 | [**Project**](../guides/training.md#full-configuration) | The W&B project new training configs log to. | — | Training ▸ Full Configuration ▸ W&B ▸ Project Name | **Next run** — For training configs set up from now on, unless a config names its own. |  |
 | [**Export format**](../guides/inference.md#exporting-a-model) | The format Export Model starts with. | ONNX | Predict ▸ Export Model… | **Next run** — The next time Export Model opens. Without an NVIDIA GPU it starts on ONNX. | Yes |
 | [**TensorRT precision**](../guides/inference.md#exporting-a-model) | Number precision of TensorRT exports. fp16 is fast and accurate enough for most. | fp16 | Predict ▸ Export Model… ▸ Precision | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
-| [**Export after training**](../guides/inference.md#exporting-a-model) | Whether the Training panel exports each trained model, and to which format. | Don't export | Training ▸ Full Configuration ▸ Export Model | **Next run** — For Training panels opened from now on. | Yes |
+| [**Export after training**](../guides/inference.md#exporting-a-model) | Whether the Training panel exports each trained model, and to which format. | Don't export | Training ▸ Full Configuration ▸ Export Model | **Next run** — For Training panels opened from now on. Without an NVIDIA GPU, TensorRT starts on ONNX. | Yes |
 
 ## Accounts
 

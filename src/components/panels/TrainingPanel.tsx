@@ -12,7 +12,8 @@ import { createPortal } from "react-dom";
 import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
-import { initialRemoteEnabled } from "@/lib/computeDefaults";
+import { initialRemoteEnabled, startingPostTrainingExport, type PostTrainingExport } from "@/lib/computeDefaults";
+import { detectGpu } from "@/platform/backend";
 import { reusePinNote, reuseStartProblem } from "@/lib/reuseTrainedModel";
 import { useExportStore } from "@/stores/exportStore";
 import type { ModelType, ConfigFile, ConfigHyperparams } from "@/stores/trainingStore";
@@ -1026,10 +1027,29 @@ function TrainingPanelContent() {
   const [autoOpenWandb, setAutoOpenWandb] = useState(false);
   // Client-side only — post-training model export ("none" = don't export) + whether to
   // run the post-training inference on the exported model (see trainingStore.ts).
-  // Starts from Preferences ▸ Compute ▸ Export after training.
-  const [exportFormat, setExportFormat] = useState<"none" | "onnx" | "tensorrt">(
-    () => useAppStore.getState().modelExportDefaults.afterTraining,
+  // Starts from Preferences ▸ Compute ▸ Export after training: ONNX in place
+  // of TensorRT until an NVIDIA GPU is found (unless the user picks first).
+  const [exportFormat, setExportFormatState] = useState<PostTrainingExport>(() =>
+    startingPostTrainingExport(useAppStore.getState().modelExportDefaults, null),
   );
+  const exportFormatPicked = useRef(false);
+  const setExportFormat = (format: PostTrainingExport) => {
+    exportFormatPicked.current = true;
+    setExportFormatState(format);
+  };
+  useEffect(() => {
+    const defaults = useAppStore.getState().modelExportDefaults;
+    if (!isTauri || defaults.afterTraining !== "tensorrt") return;
+    let current = true;
+    detectGpu()
+      .then((gpu) => {
+        if (current && !exportFormatPicked.current) setExportFormatState(startingPostTrainingExport(defaults, gpu));
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, []);
   const [useExportedForInference, setUseExportedForInference] = useState(false);
   // Auto-open the W&B run page once its URL becomes available, if requested.
   const safeWandbUrl = sanitizeWandbUrl(wandbUrl);
