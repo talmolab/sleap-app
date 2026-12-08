@@ -67,6 +67,8 @@ export type SettingControl =
       kind: "select";
       /** Static options, or a function for options that depend on state (skeleton nodes, interpreters). */
       options: SelectOption[] | (() => SelectOption[]);
+      /** The option shown while the saved value isn't one of `options` (a node this skeleton lacks). */
+      fallback?: string;
     }
   | { kind: "slider"; min: number; max: number; step?: number; unit?: string }
   | { kind: "number"; min?: number; max?: number; unit?: string }
@@ -124,6 +126,8 @@ export interface SettingDef<T = any> {
   confirm?: (value: T, previous: T) => string | null;
   /** Error message for an invalid value, or null. Invalid values are not saved. */
   validate?: (value: T) => string | null;
+  /** A line under the description about the current state, or null for none. */
+  note?: () => string | null;
   /** Hide the row (e.g. a reduction picker when the graph has none). */
   hidden?: () => boolean;
   /** Reset leaves it alone (update channel, usage data). Default true. */

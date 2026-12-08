@@ -35,7 +35,7 @@ import { matchesQuery } from "@/lib/settings/search";
 import type { SettingDef } from "@/lib/settings/types";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
-import { isPreferencesFileError, usePreferencesStore } from "@/stores/preferencesStore";
+import { isPreferencesFileError, isPreviewing, usePreferencesStore } from "@/stores/preferencesStore";
 import { SettingRow } from "./SettingRow";
 
 const W = 760;
@@ -188,7 +188,8 @@ function PreferencesWindowBody() {
   const page = getPage(st.page);
   const pageId = page.id;
 
-  const visible = (d: SettingDef) => !d.hidden?.() && (!st.changedOnly || isModified(d));
+  // A slider dragged past its default stays put under "Show changed only".
+  const visible = (d: SettingDef) => !d.hidden?.() && (!st.changedOnly || isModified(d) || isPreviewing(d.id));
   const pageDefs = useMemo(
     () => SETTINGS.filter((d) => d.page === pageId && visible(d)),
     // eslint-disable-next-line react-hooks/exhaustive-deps

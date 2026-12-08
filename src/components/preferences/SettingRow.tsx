@@ -8,7 +8,8 @@
  * with `confirm` shows the consequence inline and changes nothing until the
  * user confirms. Typed values (numbers, names) are kept as a draft and saved
  * on Enter or when the field loses focus; an invalid one is shown with the
- * reason and never saved.
+ * reason and never saved. A slider shows its effect while it's dragged and is
+ * saved, as one change, when it's let go.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -71,9 +72,12 @@ function SettingControl({
   setError: (e: string | null) => void;
 }) {
   const c = def.control;
+  const previewSetting = usePreferencesStore((s) => s.previewSetting);
+  const cancelPreview = usePreferencesStore((s) => s.cancelPreview);
   const [draft, setDraft] = useState<string>(String(value ?? ""));
-  const [slider, setSlider] = useState<number | null>(null);
   useEffect(() => setDraft(String(value ?? "")), [value]);
+  // Gone mid-drag (Esc closed the window): put back what the drag changed.
+  useEffect(() => () => cancelPreview(def.id), [cancelPreview, def.id]);
 
   if (c.kind === "toggle") {
     return (
@@ -87,8 +91,9 @@ function SettingControl({
   }
   if (c.kind === "select") {
     const options = typeof c.options === "function" ? c.options() : c.options;
+    const known = c.fallback === undefined || options.some((o) => o.value === String(value));
     return (
-      <Select value={String(value)} disabled={disabled} onValueChange={(v) => onChange(v)}>
+      <Select value={known ? String(value) : c.fallback} disabled={disabled} onValueChange={(v) => onChange(v)}>
         <SelectTrigger size="sm" className="h-8 min-w-[9rem] max-w-[16rem] text-xs" aria-label={def.label}>
           <SelectValue placeholder="Choose…" />
         </SelectTrigger>
@@ -103,7 +108,7 @@ function SettingControl({
     );
   }
   if (c.kind === "slider") {
-    const shown = slider ?? (value as number);
+    const round = (v: number) => ((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v);
     return (
       <div className="flex w-56 items-center gap-3">
         <Slider
@@ -112,14 +117,11 @@ function SettingControl({
           max={c.max}
           step={c.step ?? 1}
           disabled={disabled}
-          value={[shown]}
-          onValueChange={([v]) => setSlider((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v)}
-          onValueCommit={([v]) => {
-            setSlider(null);
-            onChange((c.step ?? 1) < 1 ? Math.round(v * 100) / 100 : v);
-          }}
+          value={[value as number]}
+          onValueChange={([v]) => previewSetting(def.id, round(v))}
+          onValueCommit={([v]) => onChange(round(v))}
         />
-        <span className="w-16 shrink-0 text-right text-xs tabular-nums">{formatValue(def, shown)}</span>
+        <span className="w-16 shrink-0 text-right text-xs tabular-nums">{formatValue(def, value)}</span>
       </div>
     );
   }
@@ -183,6 +185,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
   const valueDef = isValueSetting(def) ? def : null;
   const modified = valueDef ? !valuesEqual(value, valueDef.default) : false;
   const apply = def.apply ?? "live";
+  const note = def.note?.() ?? null;
   const flashed = flash && flash.id === def.id && now - flash.at < 2600 ? flash : null;
   const noteShown = flash && flash.id === def.id && flash.ok && apply !== "live" && now - flash.at < 8000;
 
@@ -250,6 +253,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
           )}
         </div>
         <p className="mt-0.5 text-xs text-muted-foreground">{def.description}</p>
+        {note && <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">{note}</p>}
       </div>
 
       <div className="flex items-start gap-1">

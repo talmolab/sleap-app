@@ -79,6 +79,13 @@ interface PreferencesState {
    * replaces the undo toast's "Name: old → new" (e.g. "Add Track: ⌘K").
    */
   applySetting: (id: string, value: unknown, opts?: { record?: boolean; label?: string }) => Promise<string | null>;
+  /**
+   * Show a value without saving it as a change (a slider being dragged). The
+   * next `applySetting` of the same setting records one change from the value
+   * before the first preview; `cancelPreview` puts that value back.
+   */
+  previewSetting: (id: string, value: unknown) => void;
+  cancelPreview: (id: string) => void;
   /** Change several at once as one undo step (page reset, Reset all). */
   applyMany: (changes: { id: string; value: unknown }[], label: string) => Promise<void>;
   undo: () => Promise<void>;
@@ -133,6 +140,14 @@ export function verifySaved(def: SettingDef, storage: Storage = localStorage): s
   } catch {
     return "The saved copy couldn't be read back.";
   }
+}
+
+/** The value each setting being previewed had before its first preview. */
+const beforePreview = new Map<string, unknown>();
+
+/** Whether a setting is being previewed (its slider is being dragged). */
+export function isPreviewing(id: string): boolean {
+  return beforePreview.has(id);
 }
 
 /** Value captured the first time a restart-only setting changes, so going back to it clears the banner. */
@@ -243,8 +258,13 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     applySetting: async (id, value, opts = {}) => {
       const def = await findSetting(id);
       if (!def || !isValueSetting(def)) return `Unknown setting: ${id}`;
-      const prev = def.get();
-      if (valuesEqual(prev, value)) return null;
+      const prev = beforePreview.has(id) ? beforePreview.get(id) : def.get();
+      beforePreview.delete(id);
+      if (valuesEqual(prev, value)) {
+        // Back where a preview started: nothing to record, but show it.
+        if (!valuesEqual(def.get(), value)) await def.set(value);
+        return null;
+      }
       const invalid = def.validate?.(value);
       if (invalid) return invalid;
       const error = await write(def, value);
@@ -258,6 +278,22 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
         }));
       }
       return error;
+    },
+
+    previewSetting: (id, value) => {
+      const def = getSetting(id);
+      if (!def || !isValueSetting(def) || def.validate?.(value)) return;
+      if (!beforePreview.has(id)) beforePreview.set(id, def.get());
+      // Dragged back to where it started: the slider reports no change.
+      if (valuesEqual(beforePreview.get(id), value)) beforePreview.delete(id);
+      void def.set(value);
+    },
+    cancelPreview: (id) => {
+      if (!beforePreview.has(id)) return;
+      const before = beforePreview.get(id);
+      beforePreview.delete(id);
+      const def = getSetting(id);
+      if (def && isValueSetting(def)) void def.set(before);
     },
 
     applyMany: async (changes, label) => {
