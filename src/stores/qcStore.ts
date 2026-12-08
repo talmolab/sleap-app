@@ -75,9 +75,13 @@ function keepSettings(project: string | null, settings: QcSettings): void {
   if (project !== null && project !== UNSAVED_PROJECT) saveQcSettings(project, settings);
 }
 
-/** Save what a project has been using as its own, so a change to the defaults leaves it alone. */
+/**
+ * Save what a project has been using as its own, so a change to the defaults
+ * leaves it alone. One that has its own already keeps them, as the most
+ * recently used.
+ */
 function keepSettingsInUse(project: string | null, settings: QcSettings): void {
-  if (project !== null && !hasQcSettings(project)) keepSettings(project, settings);
+  if (project !== null) keepSettings(project, hasQcSettings(project) ? loadQcSettings(project) : settings);
 }
 
 export type QcRunState = "idle" | "running" | "done";

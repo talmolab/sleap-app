@@ -242,7 +242,7 @@ export function qcIssueTypes(
 // ── Persistence (per project, on this computer) ──
 
 const STORAGE_KEY = "sleap-app.qcSettings";
-/** Projects whose settings are kept (most recently changed first out). */
+/** Projects whose settings are kept (the one changed or run longest ago goes first). */
 export const MAX_QC_SETTINGS_PROJECTS = 200;
 
 function readAll(): Record<string, unknown> {

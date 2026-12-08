@@ -23,7 +23,14 @@ import { resetInferenceDefaults } from "@/lib/settings/pages/compute";
 import { resolveSavedInferenceSettings } from "@/lib/inferenceSettings";
 import { useSkeletonInferenceSettingsStore } from "@/stores/inferenceStore";
 import { qcDefaultSettings, useQcStore } from "@/stores/qcStore";
-import { DEFAULT_QC_SETTINGS, loadQcSettings, saveQcSettings, type QcSettings } from "@/lib/analyze/qc/settings";
+import {
+  DEFAULT_QC_SETTINGS,
+  hasQcSettings,
+  loadQcSettings,
+  MAX_QC_SETTINGS_PROJECTS,
+  saveQcSettings,
+  type QcSettings,
+} from "@/lib/analyze/qc/settings";
 
 beforeEach(() => {
   localStorage.clear();
@@ -111,10 +118,10 @@ ${wandb}`;
   });
 
   it("fill in the W&B entity and project only where the config names none", () => {
-    useAppStore.getState().set("trainingDefaults", { ...DEFAULT_TRAINING_DEFAULTS, wandbEntity: "lab", wandbProject: "mice" });
+    useAppStore.getState().set("trainingDefaults", { ...DEFAULT_TRAINING_DEFAULTS, wandbEntity: "lab", wandbProject: "poses" });
     const parse = (w: string) => useTrainingStore.getState().parseYamlConfig(yamlText(w), "c.yaml", "centroid")!.hyperparams;
-    expect(parse("")).toMatchObject({ wandbEntity: "lab", wandbProject: "mice" });
-    expect(parse("  wandb:\n    entity: theirs\n")).toMatchObject({ wandbEntity: "theirs", wandbProject: "mice" });
+    expect(parse("")).toMatchObject({ wandbEntity: "lab", wandbProject: "poses" });
+    expect(parse("  wandb:\n    entity: theirs\n")).toMatchObject({ wandbEntity: "theirs", wandbProject: "poses" });
   });
 
   it("never carry an API key over from the defaults", () => {
@@ -180,7 +187,7 @@ describe("Compute rows", () => {
 
   it("reset every inference setting, the per-skeleton ones too", () => {
     useAppStore.getState().set("inferenceSettings", { peakThreshold: 0.4 });
-    useSkeletonInferenceSettingsStore.getState().update("mouse|a,b", { peakThreshold: 0.6 });
+    useSkeletonInferenceSettingsStore.getState().update("animal|a,b", { peakThreshold: 0.6 });
     resetInferenceDefaults();
     expect(resolveSavedInferenceSettings(useAppStore.getState().inferenceSettings).peakThreshold).toBe(0.2);
     expect(useSkeletonInferenceSettingsStore.getState().bySkeleton).toEqual({});
@@ -247,6 +254,18 @@ describe("Label QC defaults for new projects", () => {
     }
     // One that never had any gets the new ones.
     expect(await reopened("/projects/new.slp")).toEqual(mine);
+  });
+
+  it("stay with the projects used last, not only those changed last", async () => {
+    const qc = useQcStore.getState();
+    // The oldest entry, then as many others as fit.
+    saveQcSettings("/projects/used.slp", { ...DEFAULT_QC_SETTINGS, duplicateIou: 0.3 });
+    for (let i = 1; i < MAX_QC_SETTINGS_PROJECTS; i++) saveQcSettings(`/projects/${i}.slp`, DEFAULT_QC_SETTINGS);
+    await qc.loadDismissed("/projects/used.slp");
+    await qc.run({ labeledFrames: [], videos: [], skeletons: [], tracks: [] } as never);
+    saveQcSettings("/projects/one-more.slp", DEFAULT_QC_SETTINGS);
+    expect(loadQcSettings("/projects/used.slp").duplicateIou).toBe(0.3);
+    expect(hasQcSettings("/projects/1.slp")).toBe(false);
   });
 
   it("are what every never-saved project starts from", async () => {
