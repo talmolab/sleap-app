@@ -15,13 +15,18 @@ const mockReadFile = vi.fn(async () => new Uint8Array());
 const mockNativeExists = vi.fn(async () => true);
 const mockOpenNewInstance = vi.fn(async () => {});
 const mockEmitTo = vi.fn(async () => {});
-let resolution: { action: string; label: string | null } = { action: "reuse", label: "main" };
-const mockInvoke = vi.fn(async () => resolution);
+type Resolution = { action: string; label: string | null };
+let resolution: Resolution = { action: "reuse", label: "main" };
+/** Where Rust says particular paths are (else `resolution`). */
+let resolutionOf: Record<string, Resolution> = {};
+const mockInvoke = vi.fn(async (_cmd: string, args: { path: string }) => {
+  return resolutionOf[args.path] ?? resolution;
+});
+const focused: string[] = [];
 
-vi.mock("@/lib/openMedia", () => ({
-  isMediaOpenTarget: (p: string) => /\.(mp4|m4v|avi|mkv|h5|hdf5|seq)$/i.test(p),
-  openMediaAsProject: mockOpenMedia,
-}));
+// The real routing by name (isMediaOpenTarget), without opening anything.
+const realOpenMedia = { ...(await import("@/lib/openMedia")) };
+vi.mock("@/lib/openMedia", () => ({ ...realOpenMedia, openMediaAsProject: mockOpenMedia }));
 vi.mock("@/lib/loadProject", () => ({ loadProjectFromPath: mockLoadProjectFromPath }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ readFile: mockReadFile }));
 vi.mock("@/lib/fsGrants", () => ({ nativePathExists: mockNativeExists }));
@@ -30,7 +35,13 @@ vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ label: "ma
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 vi.mock("@tauri-apps/api/event", () => ({ emitTo: mockEmitTo }));
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
-  WebviewWindow: { getByLabel: async () => null },
+  WebviewWindow: {
+    getByLabel: async (label: string) => ({
+      unminimize: async () => {},
+      show: async () => {},
+      setFocus: async () => void focused.push(label),
+    }),
+  },
 }));
 
 const { loadPathsHere, openOrFocusPath, openOrFocusMediaPaths } = await import(
@@ -48,6 +59,8 @@ beforeEach(() => {
     m.mockClear();
   }
   resolution = { action: "reuse", label: "main" };
+  resolutionOf = {};
+  focused.length = 0;
 });
 
 describe("loadPathsHere (cold start / ?openFile= / load-file)", () => {
@@ -60,6 +73,17 @@ describe("loadPathsHere (cold start / ?openFile= / load-file)", () => {
   it("keeps several spawned-window videos in one project", async () => {
     await loadPathsHere(["/v/a.mp4", "/v/b.avi"]);
     expect(mockOpenMedia).toHaveBeenCalledWith(["/v/a.mp4", "/v/b.avi"]);
+  });
+
+  it("goes by the extension in any case, and takes folders and images", async () => {
+    for (const path of ["C:\\d\\STACK.TIF", "/d/Clip.MP4", "/d/a.png", "/d/raw.H5", "/d/frames/"]) {
+      mockOpenMedia.mockClear();
+      await loadPathsHere([path]);
+      expect(mockOpenMedia).toHaveBeenCalledWith([path]);
+    }
+    expect(mockLoadProjectFromPath).not.toHaveBeenCalled();
+    await loadPathsHere(["/p/Labels.SLP"]);
+    expect(mockLoadProjectFromPath).toHaveBeenCalledTimes(1);
   });
 
   it("still loads a .slp through the project loader", async () => {
@@ -77,8 +101,7 @@ describe("openOrFocusPath / openOrFocusMediaPaths (window gate)", () => {
   it("an empty window loads the video in place, as media", async () => {
     await openOrFocusPath("/v/clip.mkv");
     expect(mockInvoke).toHaveBeenCalledTimes(1);
-    const args = (mockInvoke.mock.calls[0] as unknown[])[1] as { path: string };
-    expect(args.path).toBe("/v/clip.mkv"); // keyed by the video's own path
+    expect(mockInvoke.mock.calls[0]![1].path).toBe("/v/clip.mkv"); // keyed by the video's own path
     expect(mockOpenMedia).toHaveBeenCalledWith(["/v/clip.mkv"]);
     expect(mockLoadProjectFromPath).not.toHaveBeenCalled();
   });
@@ -86,6 +109,27 @@ describe("openOrFocusPath / openOrFocusMediaPaths (window gate)", () => {
   it("a video already showing in another window is focused, not reopened", async () => {
     resolution = { action: "focus", label: "main-2" };
     await openOrFocusPath("/v/clip.mp4");
+    expect(mockOpenMedia).not.toHaveBeenCalled();
+    expect(mockOpenNewInstance).not.toHaveBeenCalled();
+    expect(focused).toEqual(["main-2"]);
+  });
+
+  it("opens all the videos when only some are already showing", async () => {
+    resolutionOf["/v/a.mp4"] = { action: "focus", label: "main-2" };
+    await openOrFocusMediaPaths(["/v/a.mp4", "/v/b.mp4"]);
+    expect(mockOpenMedia).toHaveBeenCalledWith(["/v/a.mp4", "/v/b.mp4"]);
+    expect(focused).toEqual([]);
+
+    resolution = { action: "new", label: null };
+    await openOrFocusMediaPaths(["/v/a.mp4", "/v/b.mp4"]);
+    expect(mockOpenNewInstance).toHaveBeenCalledWith({ files: ["/v/a.mp4", "/v/b.mp4"] });
+  });
+
+  it("raises every window when all the videos are already showing", async () => {
+    resolutionOf["/v/a.mp4"] = { action: "focus", label: "main-2" };
+    resolutionOf["/v/b.mp4"] = { action: "focus", label: "main-3" };
+    await openOrFocusMediaPaths(["/v/a.mp4", "/v/b.mp4"]);
+    expect(focused).toEqual(["main-3", "main-2"]); // the first file's in front
     expect(mockOpenMedia).not.toHaveBeenCalled();
     expect(mockOpenNewInstance).not.toHaveBeenCalled();
   });

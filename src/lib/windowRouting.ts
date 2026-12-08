@@ -187,9 +187,10 @@ export async function openOrFocusPath(path: string): Promise<void> {
 
 /**
  * {@link openOrFocusPath} for several videos opened together (multi-select
- * Open Video…, a multi-file drop): they stay one project. Routing keys on the
- * FIRST path — the one an untitled media window registers (App.tsx) — so
- * reopening a video that is already showing focuses its window.
+ * Open Video…, a multi-file drop): they stay one project. A window registers
+ * the FIRST path it opened (App.tsx). Files that are all showing already are
+ * focused; when any is not, all of them open together, also the ones showing
+ * elsewhere (a sequence can't lose one of its images).
  */
 export async function openOrFocusMediaPaths(paths: readonly string[]): Promise<void> {
   await openOrFocusPaths(paths);
@@ -201,11 +202,18 @@ async function openOrFocusPaths(paths: readonly string[]): Promise<void> {
   if (!key) return;
   const { getCurrentWindow } = await import("@tauri-apps/api/window");
   const myLabel = getCurrentWindow().label;
-  const plan = planOpen(await resolveOpen(key, myLabel), myLabel);
+  let plan = planOpen(await resolveOpen(key, myLabel), myLabel);
+  const showing = new Set<string>();
+  for (let i = 1; plan.kind === "focus"; i++) {
+    showing.add(plan.label);
+    if (i >= list.length) break;
+    plan = planOpen(await resolveOpen(list[i]!, myLabel), myLabel);
+  }
 
   switch (plan.kind) {
     case "focus":
-      await focusWindow(plan.label);
+      // The first file's window ends up in front.
+      for (const label of [...showing].reverse()) await focusWindow(label);
       return;
     case "loadHere":
       await loadPathsHere(list);
