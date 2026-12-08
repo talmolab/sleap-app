@@ -16,6 +16,7 @@
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import { INFERENCE_DEFAULTS as D } from "@/lib/inferenceDefaults";
+import { isBoxPipeline } from "@/platform/inferenceArgs";
 
 /** `worker.info.features` entry for a worker that applies every inference field the app sends. */
 export const WORKER_ALL_TRACK_OPTIONS_FEATURE = "track_options_v2";
@@ -30,6 +31,7 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   const out: string[] = [];
   const c = config;
   if (c.maxInstances != null) out.push("Max instances");
+  if (isBoxPipeline(c.pipeline) && c.bboxNmsIou != null) out.push("Box overlap (NMS IoU)");
   if (c.integralRefinement !== D.integralRefinement || (c.integralRefinement && c.integralPatchSize !== D.integralPatchSize)) {
     out.push("Integral refinement");
   }

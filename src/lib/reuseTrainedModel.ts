@@ -13,7 +13,7 @@
 import yaml from "js-yaml";
 import { findTrainedModels, type DiscoveredModel, type ModelFsAccess } from "./modelDiscovery";
 import { parseTrainingConfig } from "./metrics/loadModelMetrics";
-import { headTypeMatches, cropModeOf, type CropMode } from "./bboxModels";
+import { headTypeMatches, cropModeOf, centroidMethodOf, type CropMode } from "./bboxModels";
 import { slotToHeadType } from "./trainingProfiles";
 import type { BboxSource, ConfigFile, ConfigHyperparams, ModelType } from "@/stores/trainingStore";
 
@@ -29,6 +29,8 @@ export interface ReusedModel {
   anchorPart?: string | null;
   /** Centered-instance crop mode (box vs fixed), when known — tells the two centered-instance heads apart. */
   cropMode?: CropMode | null;
+  /** A crop model's `confmaps.centroid_method` (`bbox_center`: trained to follow a box detector). */
+  centroidMethod?: string | null;
   /** A box detector's `data_config.bbox_source` / `bbox_padding`, when recorded. */
   bboxSource?: BboxSource;
   bboxPadding?: number;
@@ -108,6 +110,7 @@ export function reuseCandidatesForSlot(
         headKey: m.headKey,
         nodeNames: m.nodeNames,
         cropMode: m.cropMode ?? null,
+        centroidMethod: m.centroidMethod ?? null,
         ...(m.anchorPart !== undefined ? { anchorPart: m.anchorPart } : {}),
         ...(m.bboxSource !== undefined ? { bboxSource: m.bboxSource } : {}),
         ...(m.bboxPadding !== undefined ? { bboxPadding: m.bboxPadding } : {}),
@@ -123,7 +126,7 @@ export function reuseCandidatesForSlot(
  * the head).
  */
 export function reuseModelProblem(
-  model: { headKey: string | null; nodeNames: string[] | null; cropMode?: CropMode | null },
+  model: { headKey: string | null; nodeNames: string[] | null; cropMode?: CropMode | null; centroidMethod?: string | null },
   modelType: ModelType,
   slot: string,
   projectNodes: string[] | null | undefined,
@@ -186,7 +189,7 @@ export function reusePinnedHyperparams(
     if ((modelType === "top_down" || modelType === "top_down_id") && m.anchorPart !== undefined) {
       return { stage: cf.slot, values: { anchorPart: m.anchorPart } };
     }
-    if (modelType === "top_down_bbox") {
+    if (modelType === "top_down_bbox" || modelType === "top_down_bbox_id") {
       const values: Partial<ConfigHyperparams> = {};
       if (m.bboxSource !== undefined) values.bboxSource = m.bboxSource;
       if (m.bboxPadding !== undefined) values.bboxPadding = m.bboxPadding;
@@ -227,7 +230,7 @@ export function applyReusePins(modelType: ModelType, configs: ConfigFile[]): Con
 }
 
 /** What a model folder holds now, re-read at Start (`null`: no readable config). */
-export type ReadModelFolder = (path: string) => Promise<{ headKey: string; nodeNames: string[] | null; cropMode?: CropMode | null; hasCheckpoint: boolean } | null>;
+export type ReadModelFolder = (path: string) => Promise<{ headKey: string; nodeNames: string[] | null; cropMode?: CropMode | null; centroidMethod?: string | null; hasCheckpoint: boolean } | null>;
 
 /**
  * Re-check every reused model when training starts — the pick may be old
@@ -246,7 +249,7 @@ export async function reusedModelsStartProblem(
   for (const slot of slots) {
     const stored = configs.find((c) => c.slot === slot)?.reuse?.model;
     if (!stored) continue;
-    let current: { headKey: string; nodeNames: string[] | null; cropMode?: CropMode | null } = stored;
+    let current: { headKey: string; nodeNames: string[] | null; cropMode?: CropMode | null; centroidMethod?: string | null } = stored;
     if (opts.readFolder) {
       const info = await opts.readFolder(stored.path).catch(() => null);
       if (!info) {
@@ -314,8 +317,11 @@ export function anchorPartOf(yamlText: string): string | null | undefined {
 export function describeModelConfig(path: string, yamlText: string): Omit<ScannedModel, "mtimeMs" | "checkpointFile"> {
   const info = parseTrainingConfig(yamlText);
   let cropMode: CropMode | null = null;
+  let centroidMethod: string | null = null;
   try {
-    cropMode = cropModeOf(yaml.load(yamlText));
+    const doc = yaml.load(yamlText);
+    cropMode = cropModeOf(doc);
+    centroidMethod = centroidMethodOf(doc);
   } catch {
     // Unknown crop mode is fine.
   }
@@ -325,6 +331,7 @@ export function describeModelConfig(path: string, yamlText: string): Omit<Scanne
     path,
     headKey: info.headKey ?? "",
     cropMode,
+    centroidMethod,
     runName: info.runName,
     nodeNames: info.nodeNames,
     ...(anchorPart !== undefined ? { anchorPart } : {}),

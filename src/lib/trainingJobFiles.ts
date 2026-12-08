@@ -27,7 +27,7 @@ import {
 } from "@/stores/trainingStore";
 import { slotToHeadType } from "@/lib/trainingProfiles";
 import { detectVideoChannels, resolveInputChannels } from "@/lib/modelStats";
-import { buildInferenceArgs } from "@/platform/inferenceArgs";
+import { buildInferenceArgs, isBoxPipeline } from "@/platform/inferenceArgs";
 import { formatRunTimestamp } from "@/lib/timestamp";
 import { projectHeadContext } from "@/lib/trainingConfigProject";
 
@@ -271,7 +271,10 @@ export function buildTrainingJobFiles(inputs: TrainingJobInputs): TrainingJobFil
           dataPath,
           outputPath,
           suppressVideoIndex: own != null,
-          subcommand: "track",
+          // `track` refuses box detectors (alone or as a top-down first
+          // stage); `predict` (sleap-nn 0.3.5+, which box models need anyway)
+          // runs them.
+          subcommand: isBoxPipeline(cfg.pipeline) ? "predict" : "track",
           ...extra,
         }).filter((a) => a !== "--gui");
         lines.push({ args, dataPath, outputPath, type: own ? "video" : "labels" });
