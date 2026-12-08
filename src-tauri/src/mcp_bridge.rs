@@ -513,12 +513,17 @@ fn sleap_dir() -> Option<PathBuf> {
     crate::mcp_shim::sleap_dir()
 }
 
+/// The port (and URL).
+const CONFIG_FILE: &str = "mcp.json";
+/// This launch's token.
+const HEADERS_FILE: &str = "mcp-headers.json";
+
 fn config_path() -> Option<PathBuf> {
-    sleap_dir().map(|d| d.join("mcp.json"))
+    sleap_dir().map(|d| d.join(CONFIG_FILE))
 }
 
 fn headers_path() -> Option<PathBuf> {
-    sleap_dir().map(|d| d.join("mcp-headers.json"))
+    sleap_dir().map(|d| d.join(HEADERS_FILE))
 }
 
 fn read_saved_port() -> Option<u16> {
@@ -547,6 +552,28 @@ fn write_private(path: &PathBuf, text: &str) -> Result<(), String> {
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
     Ok(())
+}
+
+/// [`write_private`] through a temp file and rename: a reader sees the old text
+/// or the new, never part of one.
+fn replace_private(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(name);
+    write_private(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, path).map_err(|e| e.to_string()))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("Couldn't write {}: {e}", path.display())
+        })
+}
+
+/// Write the files the helper finds SLEAP by. The token goes first: a helper
+/// reading in between has the new token and the old port, where nothing can
+/// prove itself with it.
+fn write_connection_files(dir: &std::path::Path, info: &McpInfo, token: &str) -> Result<(), String> {
+    replace_private(&dir.join(HEADERS_FILE), &headers_json(token))?;
+    replace_private(&dir.join(CONFIG_FILE), &serde_json::to_string_pretty(info).unwrap_or_default())
 }
 
 /// The headers the helper (or Claude Code's headersHelper) sends.
@@ -585,15 +612,9 @@ pub fn mcp_start<R: Runtime>(
     let deliver: Arc<dyn Deliver> = Arc::new(TauriDeliver(app.clone()));
     let port = choose_port(read_saved_port(), new_port.unwrap_or(false));
     let info = state.start(deliver.clone(), window.label(), port)?;
-    if let Some(dir) = sleap_dir() {
-        state.set_shim(crate::mcp_shim::install_for_this_app(&dir).map(|p| p.to_string_lossy().into_owned()));
-    }
-    let token = state.token()?;
-    let headers = headers_path().ok_or("Couldn't find the home folder")?;
-    write_private(&headers, &headers_json(&token)).map_err(|e| format!("Couldn't write {}: {e}", headers.display()))?;
-    let config = config_path().ok_or("Couldn't find the home folder")?;
-    write_private(&config, &serde_json::to_string_pretty(&info).unwrap_or_default())
-        .map_err(|e| format!("Couldn't write {}: {e}", config.display()))?;
+    let dir = sleap_dir().ok_or("Couldn't find the home folder")?;
+    state.set_shim(crate::mcp_shim::install_for_this_app(&dir).map(|p| p.to_string_lossy().into_owned()));
+    write_connection_files(&dir, &info, &state.token()?)?;
     Ok(state.status(deliver.as_ref()))
 }
 
@@ -873,6 +894,39 @@ mod tests {
     #[test]
     fn install_extension_refuses_non_zip() {
         assert!(mcp_install_claude_extension(b"#!/bin/sh\nrm -rf ~".to_vec()).is_err());
+    }
+
+    // Why: the helper reads these on every message; a half-written file, or the new port with the old token, must not
+    // be what it finds.
+    #[test]
+    fn connection_files_are_replaced_whole_token_first() {
+        let dir = std::env::temp_dir().join(format!("sleap-mcp-conn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let info = |port| McpInfo { port, url: format!("http://127.0.0.1:{port}/mcp") };
+        write_connection_files(&dir, &info(1), "old").unwrap();
+        // A helper that had the file open still reads the old text whole.
+        let mut open = std::fs::File::open(dir.join(HEADERS_FILE)).unwrap();
+        write_connection_files(&dir, &info(2), "new").unwrap();
+        let mut seen = String::new();
+        open.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, headers_json("old"));
+        let ep = crate::mcp_shim::read_endpoint(&dir).unwrap();
+        assert_eq!((ep.port, ep.auth.as_str()), (2, "Bearer new"));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no temp files left");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for f in [HEADERS_FILE, CONFIG_FILE] {
+                assert_eq!(std::fs::metadata(dir.join(f)).unwrap().permissions().mode() & 0o777, 0o600);
+            }
+        }
+        // The port file can't be written: the token was already.
+        std::fs::remove_file(dir.join(CONFIG_FILE)).unwrap();
+        std::fs::create_dir_all(dir.join(CONFIG_FILE).join("x")).unwrap();
+        assert!(write_connection_files(&dir, &info(3), "newer").is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(HEADERS_FILE)).unwrap(), headers_json("newer"));
+        drop(open);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn check(method: &str, host: Option<&str>, origin: Option<&str>, auth: Option<&str>) -> Verdict {
