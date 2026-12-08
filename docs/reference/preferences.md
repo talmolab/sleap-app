@@ -153,7 +153,7 @@ Where jobs run, and the defaults each new training or inference run starts from.
 
 ## Accounts
 
-Services SLEAP and its training tools sign in to. Keys stay in each tool's own credential store; SLEAP keeps no copy. See [Installation ▸ Accounts](../installation.md#accounts).
+Services SLEAP and its training tools sign in to. SLEAP keeps no copy of your Weights & Biases or Hugging Face key. See [Installation ▸ Accounts](../installation.md#accounts).
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
@@ -200,7 +200,7 @@ Where your preferences are kept, and resetting them. See [Preferences](../guides
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Preferences folder**](../guides/saving.md#where-preferences-live) | Opens the ~/.sleap/app folder, which keeps a backup copy of these preferences. Button: **Open folder** | — | — | — | Yes |
+| [**Preferences folder**](../guides/saving.md#where-preferences-live) | Opens ~/.sleap/app, which keeps a backup copy of these preferences. Button: **Open folder** | — | — | — | Yes |
 | [**Export preferences**](../guides/saving.md#where-preferences-live) | Saves your preferences to a file. Never sign-ins, recent files or projects. Button: **Export…** | — | — | — |  |
 | [**Import preferences**](../guides/saving.md#where-preferences-live) | Loads preferences from an exported file. Lists what will change first. Button: **Import…** | — | — | — |  |
 | [**Reset all preferences**](../guides/preferences.md#resetting) | Puts every preference back to its default. Lists what will change first. Button: **Reset…** | — | — | — |  |

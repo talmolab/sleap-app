@@ -20,6 +20,7 @@ import { crossWindowStorage, followOtherWindows, mergeSaved, sameValue } from "@
 import {
   configurePreferencesFile,
   flushPreferencesFile,
+  folderOf,
   parsePreferencesFile,
   preferencesFilePath,
   PREFERENCES_PATH_GLOBAL,
@@ -369,6 +370,8 @@ describe("desktop preferences file: writing", () => {
     } finally {
       delete w[PREFERENCES_PATH_GLOBAL];
     }
+    expect(folderOf("D:\\sleap\\app\\preferences.json")).toBe("D:\\sleap\\app");
+    expect(folderOf("~/.sleap/app/preferences.json")).toBe("~/.sleap/app");
   });
 
   it("isn't written at all in the browser", async () => {

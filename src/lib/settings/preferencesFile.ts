@@ -69,16 +69,34 @@ function injected(name: string): string | null {
   return typeof v === "string" ? v : null;
 }
 
+const USUAL_PATH = "~/.sleap/app/preferences.json";
+
+/** Where the main window keeps the injected path for the windows opened after it. */
+const PREFERENCES_PATH_KEY = "sleap-app-preferences-path";
+
 /**
  * Where the file is, as shown to the user: its real path (`SLEAP_HOME`, or an
- * old folder not imported yet, puts it elsewhere), or the usual one in a window
- * the shell told nothing.
+ * old folder not imported yet, puts it elsewhere). The shell tells only the
+ * first window; later ones read what that one kept.
  */
 export function preferencesFilePath(): string {
-  return injected(PREFERENCES_PATH_GLOBAL) || "~/.sleap/app/preferences.json";
+  const path = injected(PREFERENCES_PATH_GLOBAL);
+  try {
+    if (path) localStorage.setItem(PREFERENCES_PATH_KEY, path);
+    else if (isTauri) return localStorage.getItem(PREFERENCES_PATH_KEY) || USUAL_PATH;
+  } catch {
+    // Storage blocked or absent: only what this window was told.
+  }
+  return path || USUAL_PATH;
+}
+
+/** The folder `path` is in, with either kind of slash. */
+export function folderOf(path: string): string {
+  return path.replace(/[\\/][^\\/]*$/, "");
 }
 
 export const PREFERENCES_FILE_PATH = preferencesFilePath();
+export const PREFERENCES_FOLDER = folderOf(PREFERENCES_FILE_PATH);
 
 /** One store's entry: exactly what persist keeps in localStorage, parsed. */
 export interface StoredBlob {
