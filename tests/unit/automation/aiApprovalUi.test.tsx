@@ -1,7 +1,7 @@
 // Why: the user must see who wants in (and answer once), and see which AI apps are connected and cut them off.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
-import { useAiConnectorStore, setConnectorBackend, type McpStatus } from "@/stores/aiConnectorStore";
+import { MAX_PENDING_APPROVALS, useAiConnectorStore, setConnectorBackend, type McpStatus } from "@/stores/aiConnectorStore";
 import { AiApprovalDialog } from "@/components/dialogs/AiApprovalDialog";
 import { AiConnectedIndicator } from "@/components/layout/AiConnectedIndicator";
 import { AiConnectorSection } from "@/components/panels/AiConnectorSection";
@@ -46,7 +46,9 @@ describe("AI app approval dialog", () => {
     render(<AiApprovalDialog />);
     expect(screen.queryByTestId("ai-approval")).toBeNull();
     act(() => useAiConnectorStore.getState().requestApproval("cursor-vscode", "Cursor"));
-    expect(screen.getByText("Cursor wants to use SLEAP")).toBeTruthy();
+    // Why: any program can call itself "Cursor"; the user must not read it as checked.
+    expect(screen.getByText('An app identifying itself as "Cursor" wants to use SLEAP')).toBeTruthy();
+    expect(screen.getByText(/SLEAP can't check that name/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     expect(useAiConnectorStore.getState().clients["cursor-vscode"].decision).toBe("allowed");
     expect(screen.queryByTestId("ai-approval")).toBeNull();
@@ -65,6 +67,13 @@ describe("AI app approval dialog", () => {
     expect(screen.getByTestId("ai-app-list").textContent).toContain("Claude Desktop");
     fireEvent.click(screen.getByRole("button", { name: "Forget" }));
     expect(useAiConnectorStore.getState().clients["claude-ai"]).toBeUndefined();
+  });
+
+  // Why: an app that keeps changing its name must not bury the user in questions.
+  it("queues a limited number of apps", () => {
+    const st = useAiConnectorStore.getState();
+    for (let i = 0; i < 50; i++) st.requestApproval(`app-${i}`, `App ${i}`);
+    expect(useAiConnectorStore.getState().pending).toHaveLength(MAX_PENDING_APPROVALS);
   });
 
   // Why: nothing is asked while AI access is off.

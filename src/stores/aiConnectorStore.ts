@@ -61,6 +61,9 @@ export interface AiActivity {
   lastSeen: number;
 }
 
+/** Most AI apps waiting for an answer at once; others ask again on their next call. */
+export const MAX_PENDING_APPROVALS = 10;
+
 /** How long after its last request an AI app still counts as connected. */
 export const ACTIVE_MS = 30 * 60 * 1000;
 
@@ -251,6 +254,7 @@ export const useAiConnectorStore = create<ConnectorState>()(
       requestApproval: (name, label) => {
         const s = get();
         if (s.clients[name] || s.pending.some((p) => p.name === name)) return;
+        if (s.pending.length >= MAX_PENDING_APPROVALS) return;
         set({ pending: [...s.pending, { name, label }] });
       },
 
