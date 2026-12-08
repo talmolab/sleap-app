@@ -28,9 +28,11 @@ beforeEach(() => {
   useEnvironmentStore.setState({
     ...useEnvironmentStore.getInitialState(),
     refresh: refresh as never,
-    selectPython: async (path: string) => useEnvironmentStore.setState({ selectedPythonPath: path, pythonCheck: null }),
+    selectPython: async (path: string) => {
+      useEnvironmentStore.setState({ selectedPythonPath: path, pythonCheck: null });
+    },
   });
-  usePreferencesStore.setState({ open: false, history: [], toast: null, flash: null, saveError: null, query: "", changedOnly: false, appUpdateInstalling: false } as never);
+  usePreferencesStore.setState({ open: false, history: [], toast: null, flash: null, saveError: null, query: "", changedOnly: false, appUpdateInstalling: false });
 });
 afterEach(() => cleanup());
 
@@ -97,7 +99,7 @@ describe("channel rows during an install", () => {
 
   it("locks the app's channel while an app update is being installed", async () => {
     useEnvironmentStore.setState({ detectionStatus: "done" });
-    usePreferencesStore.setState({ appUpdateInstalling: true } as never);
+    usePreferencesStore.setState({ appUpdateInstalling: true });
     openUpdates();
     expect(screen.getByRole("combobox", { name: "Update channel" })).toBeDisabled();
     await prefs().applySetting("updates.appChannel", "dev");

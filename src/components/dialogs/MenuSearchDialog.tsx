@@ -5,7 +5,9 @@
  * Up/Down move the highlight and Enter runs the highlighted command (clicking
  * runs it too). The list comes from the same menu definition the menu bar
  * renders (`buildAppMenu`), so it can't drift from the menus, and each entry
- * runs exactly what the menu item does.
+ * runs exactly what the menu item does. Typing also finds settings by name,
+ * old menu names included (several moved from the menus to Preferences);
+ * choosing one opens Preferences there.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +16,8 @@ import { useAppStore } from "../../stores/appStore";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentAppMenu } from "@/lib/menu/useAppMenu";
 import { searchableCommands, type SearchableCommand as MenuAction } from "@/lib/menu/searchable";
+import { SETTINGS, isAvailable } from "@/lib/settings/registry";
+import { openPreferences } from "@/stores/preferencesStore";
 import {
   Dialog,
   DialogContent,
@@ -21,6 +25,18 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+
+/** Settings whose name, or a name they used to have, contains `q` (lowercase). */
+function settingsMatching(q: string): MenuAction[] {
+  return SETTINGS.filter(
+    (d) => isAvailable(d) && !d.hidden?.() && [d.label, ...(d.aliases ?? [])].some((name) => name.toLowerCase().includes(q)),
+  ).map((d) => ({
+    id: `setting:${d.id}`,
+    group: "Settings",
+    label: d.label,
+    run: () => openPreferences({ id: d.id }),
+  }));
+}
 
 export function MenuSearchDialog() {
   const open = useAppStore((s) => s.menuSearchDialogOpen);
@@ -39,11 +55,14 @@ export function MenuSearchDialog() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q === "") return actions;
-    return actions.filter(
-      (a) =>
-        a.label.toLowerCase().includes(q) ||
-        a.group.toLowerCase().includes(q),
-    );
+    return [
+      ...actions.filter(
+        (a) =>
+          a.label.toLowerCase().includes(q) ||
+          a.group.toLowerCase().includes(q),
+      ),
+      ...settingsMatching(q),
+    ];
   }, [actions, query]);
 
   // Reset the query/highlight each time the palette opens.

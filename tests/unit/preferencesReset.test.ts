@@ -1,18 +1,15 @@
 /**
- * File ▸ Reset Preferences to Defaults… (PyQt SLEAP's "Reset preferences to
- * defaults..."): puts the saved display / navigation / layout preferences back
- * to a fresh install's values, only after the user confirms in the app's own
- * dialog (window.confirm does not work in the Tauri WebView).
+ * The app store's part of Preferences ▸ Advanced ▸ Reset all (PyQt SLEAP's
+ * "Reset preferences to defaults..."): puts the saved display / navigation /
+ * layout preferences back to a fresh install's values.
  */
 
 import { describe, it, expect, beforeEach } from "../bun-test";
 import { useAppStore, PERSISTED_KEYS } from "@/stores/appStore";
-import { useConfirmStore } from "@/stores/confirmStore";
 import {
   KEPT_ON_PREFERENCES_RESET,
   preferenceKeysToReset,
   resetPreferencesToDefaults,
-  confirmAndResetPreferences,
 } from "@/lib/preferences";
 import { DEFAULT_PANEL_ORDER } from "@/lib/panelLayout";
 
@@ -37,7 +34,6 @@ function customize() {
 
 beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState());
-  useConfirmStore.setState({ request: null });
 });
 
 describe("preference keys", () => {
@@ -129,25 +125,3 @@ describe("resetPreferencesToDefaults", () => {
   });
 });
 
-describe("confirmAndResetPreferences", () => {
-  // Cancel must leave every preference as it was.
-  it("changes nothing when the user cancels", async () => {
-    customize();
-    const pending = confirmAndResetPreferences();
-    expect(useConfirmStore.getState().request?.confirmLabel).toBe("Reset");
-    useConfirmStore.getState().respond(false);
-    expect(await pending).toBe(false);
-    expect(useAppStore.getState().palette).toBe("alphabet");
-    expect(useAppStore.getState().mediumStepSize).toBe(7);
-  });
-
-  // Only an explicit confirm resets.
-  it("resets after the user confirms", async () => {
-    customize();
-    const pending = confirmAndResetPreferences();
-    useConfirmStore.getState().respond(true);
-    expect(await pending).toBe(true);
-    expect(useAppStore.getState().palette).toBe("standard");
-    expect(useAppStore.getState().mediumStepSize).toBe(10);
-  });
-});
