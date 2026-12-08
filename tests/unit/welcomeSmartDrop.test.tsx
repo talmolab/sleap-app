@@ -69,9 +69,9 @@ describe("Welcome drop opens videos immediately", () => {
 
   it("routeDroppedPaths opens dropped video paths through the window gate (no dialog)", async () => {
     const { routeDroppedPaths } = await import("@/lib/windowDrop");
-    await routeDroppedPaths(["/data/exp/mice.mp4", "/data/exp/flies.avi"]);
+    await routeDroppedPaths(["/data/exp/clip.mp4", "/data/exp/flies.avi"]);
     expect(mockOpenOrFocusMedia).toHaveBeenCalledWith([
-      "/data/exp/mice.mp4",
+      "/data/exp/clip.mp4",
       "/data/exp/flies.avi",
     ]);
     expect(useAppStore.getState().newProjectDialogOpen).toBe(false);
@@ -163,12 +163,12 @@ describe("NewProjectDialog seed hand-off (unchanged)", () => {
 
     act(() => {
       seedNewProjectWithVideos([
-        { file: new File([], "mice.mp4"), absPath: "/data/exp/mice.mp4" },
+        { file: new File([], "clip.mp4"), absPath: "/data/exp/clip.mp4" },
       ]);
       useAppStore.getState().setNewProjectDialogOpen(true);
     });
     await waitFor(() => {
-      expect(screen.getByText("mice.mp4")).toBeInTheDocument();
+      expect(screen.getByText("clip.mp4")).toBeInTheDocument();
     });
     expect(useNewProjectSeedStore.getState().pendingVideos).toHaveLength(0);
 
@@ -179,7 +179,7 @@ describe("NewProjectDialog seed hand-off (unchanged)", () => {
       useAppStore.getState().setNewProjectDialogOpen(true);
     });
     await waitFor(() => {
-      expect(screen.queryByText("mice.mp4")).not.toBeInTheDocument();
+      expect(screen.queryByText("clip.mp4")).not.toBeInTheDocument();
     });
   });
 });
