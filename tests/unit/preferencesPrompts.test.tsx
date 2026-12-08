@@ -184,6 +184,27 @@ describe("SLP 3.0 open prompt", () => {
     await waitFor(() => expect(access).toBe("keep"));
   });
 
+  // E.g. a summary from a mismatched sleap-io.js: not knowing isn't the same as nothing to lose.
+  it("treats a summary without a usable list of unread tables as losing data", async () => {
+    for (const unreadTables of [undefined, null, "events", [1]]) {
+      const summary = { ...SUMMARY, unreadTables } as unknown as Format3Summary;
+      useAppStore.setState({ slpFormat3OpenAs: "keep" });
+      render(<SlpFormatDialog />);
+      let access: unknown;
+      act(() => void askFormat3Access(summary, "x.slp", "open").then((a) => (access = a)));
+      expect((await screen.findByTestId("slp-format-drops")).textContent).toContain("couldn't tell which");
+      expect(access).toBeUndefined();
+      // Only View only can be remembered.
+      fireEvent.click(screen.getByRole("checkbox", { name: "Always open View only" }));
+      const edit = screen.getByRole("button", { name: "Edit (drop unread tables)" }) as HTMLButtonElement;
+      expect(edit.disabled).toBe(true);
+      useAppStore.setState({ slpFormat3OpenAs: "ask" });
+      await act(async () => useSlpFormatStore.getState().respond("keep", true));
+      expect(useAppStore.getState().slpFormat3OpenAs).toBe("ask");
+      cleanup();
+    }
+  });
+
   it("Edit is never remembered from a file with unread tables", async () => {
     render(<SlpFormatDialog />);
     act(() => void askFormat3Access(SUMMARY, "x.slp", "open"));
@@ -491,6 +512,40 @@ describe("export and import preferences", () => {
     expect(Object.keys(bySkeleton).sort()).toEqual(["a|x,y", "mine|n"]);
     expect(bySkeleton["a|x,y"].peakThreshold).toBe(0.6);
     skeletons.setState({ bySkeleton: {} });
+  });
+
+  it("skips inference settings out of their field's range, and a __proto__ key", async () => {
+    const skeletons = useSkeletonInferenceSettingsStore;
+    skeletons.setState({ bySkeleton: { "a|x": { peakThreshold: 0.3, maxTracks: 4 } } });
+    const file = transfer.buildPreferencesFile();
+    file.stores["sleap-app-preferences"].inferenceSettings = { batchSize: -3, peakThreshold: 0.4, filterMethod: "magic" };
+    file.stores[SKELETONS] = {
+      bySkeleton: {
+        "a|x": { peakThreshold: 50, batchSize: -3, trackingWindowSize: 7 },
+        "b|y": { maxInstances: 1.5, trackerMethod: "psychic", robust: 0.5 },
+        PROTO: { peakThreshold: 0.9 },
+      },
+    };
+    const plan = transfer.planImport(JSON.stringify(file).replace('"PROTO"', '"__proto__"'));
+    for (const bad of ["batchSize", "filterMethod", "a: peakThreshold", "b: maxInstances", "b: trackerMethod"]) {
+      expect(plan.skipped.join(" ")).toContain(`(${bad})`);
+    }
+    await transfer.applyImport(plan);
+    expect(useAppStore.getState().inferenceSettings).toEqual({ peakThreshold: 0.4 });
+    const { bySkeleton } = skeletons.getState();
+    expect(Object.keys(bySkeleton)).toEqual(["a|x", "b|y"]);
+    expect(Object.getPrototypeOf(bySkeleton)).toBe(Object.prototype);
+    expect(bySkeleton["a|x"]).toMatchObject({ peakThreshold: 0.3, maxTracks: 4, trackingWindowSize: 7 });
+    expect("batchSize" in bySkeleton["a|x"]).toBe(false);
+    expect(bySkeleton["b|y"]).toMatchObject({ maxInstances: null, trackerMethod: "simple", robust: 0.5 });
+    skeletons.setState({ bySkeleton: {} });
+  });
+
+  it("accepts every inference setting at its default", () => {
+    useAppStore.setState({ inferenceSettings: { batchSize: 8 } });
+    const text = JSON.stringify(transfer.buildPreferencesFile());
+    useAppStore.setState({ inferenceSettings: { batchSize: 2 } });
+    expect(transfer.planImport(text).skipped).toEqual([]);
   });
 
   it("doesn't let a value of the wrong type replace an object", () => {

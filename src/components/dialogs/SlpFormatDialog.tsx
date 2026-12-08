@@ -213,9 +213,11 @@ export function SlpFormatDialog() {
                 <DialogDescription>
                   <span className="font-medium text-foreground">{prompt.fileName}</span>{" "}
                   is in SLP format {formatLabel(prompt.summary.formatId)}
-                  {(prompt.summary.unreadTables?.length ?? 0) > 0
-                    ? " and contains parts this version of SLEAP does not read."
-                    : "."}
+                  {describeFormat3KeepDrops(prompt.summary).length === 0
+                    ? "."
+                    : Array.isArray(prompt.summary.unreadTables)
+                      ? " and contains parts this version of SLEAP does not read."
+                      : " and may contain parts this version of SLEAP does not read."}
                 </DialogDescription>
               )}
             </DialogHeader>

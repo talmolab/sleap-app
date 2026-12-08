@@ -115,9 +115,16 @@ export function describeFormat3Drops(
  * What saving a format 3.0 file natively in format 3.0 (`access: "keep"`)
  * drops, one line per kind. Unlabeled nodes and metadata are preserved in
  * format 3.0; only parts of the file this version does not read are dropped.
+ *
+ * A summary that doesn't list those parts (missing or malformed, e.g. from a
+ * mismatched sleap-io.js) counts as dropping some: an empty result means
+ * "saving loses nothing", so it's never a guess.
  */
 export function describeFormat3KeepDrops(summary: Format3Summary): string[] {
-  const unread = summary.unreadTables ?? [];
+  const unread: unknown = summary.unreadTables;
+  if (!Array.isArray(unread) || !unread.every((t) => typeof t === "string")) {
+    return ["Any parts of the file this version doesn't read (SLEAP couldn't tell which)"];
+  }
   if (unread.length === 0) return [];
   return [`Parts of the file this version doesn't read: ${unread.join(", ")}`];
 }

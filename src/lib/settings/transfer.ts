@@ -156,6 +156,66 @@ function omit(state: AnyState, fields: readonly string[]): AnyState {
   return Object.fromEntries(Object.entries(state).filter(([k]) => !fields.includes(k)));
 }
 
+/** The values the Inference panel's fields take: a range for a number (`int`: whole), else the choices. */
+const UNIT = { min: 0, max: 1 };
+const COUNT = { min: 1, max: 100, int: true };
+const AT_LEAST_0 = { min: 0, max: Infinity, int: true };
+const AT_LEAST_1 = { min: 1, max: Infinity, int: true };
+const INFERENCE_VALUES: Record<string, { min: number; max: number; int?: boolean } | readonly string[]> = {
+  batchSize: { min: 1, max: 128, int: true },
+  sampleCount: AT_LEAST_1,
+  maxInstances: COUNT,
+  peakThreshold: UNIT,
+  integralPatchSize: { min: 3, max: 15, int: true },
+  bboxNmsIou: UNIT,
+  nPoints: { min: 1, max: 50, int: true },
+  maxEdgeLengthRatio: UNIT,
+  distPenaltyWeight: { min: 0, max: 10 },
+  minLineScores: { min: -1, max: 1 },
+  trackingWindowSize: COUNT,
+  maxTracks: COUNT,
+  robust: UNIT,
+  minMatchPoints: AT_LEAST_0,
+  minNewTrackPoints: AT_LEAST_0,
+  trackingTargetInstanceCount: COUNT,
+  trackingPreCullIouThreshold: UNIT,
+  trackingCleanInstanceCount: COUNT,
+  trackingCleanIouThreshold: UNIT,
+  flowImgScale: { min: 0.1, max: 2 },
+  flowWindowSize: { min: 3, max: 99, int: true },
+  flowMaxLevels: { min: 1, max: 10, int: true },
+  kfInitFrameCount: AT_LEAST_1,
+  kfResetGapSize: AT_LEAST_1,
+  filterThreshold: UNIT,
+  filterMinVisibleNodes: AT_LEAST_0,
+  filterMinVisibleNodeFraction: UNIT,
+  filterMinMeanNodeScore: UNIT,
+  filterMinInstanceScore: UNIT,
+  filterMinCentroidDistance: { min: 0, max: Infinity },
+  existingPredictions: ["clear_all", "replace", "keep"],
+  trackerMethod: ["simple", "flow", "kalman"],
+  similarityMethod: ["oks", "iou", "centroids", "euclidean_dist"],
+  matchingMethod: ["hungarian", "greedy"],
+  scoringReduction: ["mean", "max", "robust_quantile"],
+  kfTrackFeatures: ["centroid", "keypoints"],
+  ensureChannels: ["auto", "rgb", "grayscale"],
+  filterMethod: ["iou", "oks"],
+};
+
+/** Whether an inference setting's field could hold `value` (its type is checked elsewhere). */
+function inferenceValueFits(key: string, value: unknown): boolean {
+  const allowed = Object.hasOwn(INFERENCE_VALUES, key) ? INFERENCE_VALUES[key] : undefined;
+  if (!allowed) return true;
+  if (Array.isArray(allowed)) return allowed.includes(value);
+  const { min, max, int } = allowed as { min: number; max: number; int?: boolean };
+  return typeof value !== "number" || (value >= min && value <= max && (!int || Number.isInteger(value)));
+}
+
+/** `saved` without the inference settings whose fields couldn't hold their value. */
+function fittingInference(saved: AnyState): AnyState {
+  return Object.fromEntries(Object.entries(saved).filter(([k, v]) => inferenceValueFits(k, v)));
+}
+
 /** `current` with each of `keys` the file has and `sanitize` accepts as it is. */
 function mergeAccepted(
   incoming: AnyState,
@@ -193,7 +253,7 @@ const OBJECT_FIELDS: Record<string, ObjectField> = {
         return Object.keys(kept).length > 0 ? kept : null;
       }
       const theirs = omit(requireObject(incoming), INFERENCE_MACHINE_KEYS);
-      const usable = sanitizeSavedInferenceSettings(theirs) as AnyState;
+      const usable = sanitizeSavedInferenceSettings(fittingInference(theirs)) as AnyState;
       const known = resolveSavedInferenceSettings(null) as unknown as AnyState;
       for (const key of Object.keys(theirs)) if (key in known && !(key in usable)) skip(key);
       const merged = { ...mine, ...usable };
@@ -230,8 +290,19 @@ const OBJECT_FIELDS: Record<string, ObjectField> = {
     merge: (incoming, current, skip) => {
       const out = { ...(current as AnyState) };
       for (const [skeleton, saved] of Object.entries(requireObject(incoming))) {
-        if (isObject(saved)) out[skeleton] = resolveSkeletonInferenceSettings(saved);
-        else skip(skeleton.split("|")[0] || "a skeleton");
+        const name = skeleton.split("|")[0] || "a skeleton";
+        if (!isObject(saved)) {
+          skip(name);
+          continue;
+        }
+        // What can't be used stays as it is here, or at its default.
+        const fits = fittingInference(saved);
+        const mine = isObject(out[skeleton]) ? out[skeleton] : {};
+        const merged = resolveSkeletonInferenceSettings({ ...mine, ...fits });
+        for (const [key, value] of Object.entries(saved)) {
+          if (Object.hasOwn(merged, key) && !sameValue((merged as unknown as AnyState)[key], value)) skip(`${name}: ${key}`);
+        }
+        out[skeleton] = merged;
       }
       return out;
     },
@@ -344,7 +415,8 @@ function sameKind(value: unknown, current: unknown): boolean {
 export function planImport(text: string): ImportPlan {
   let data: Partial<PreferencesFile>;
   try {
-    data = JSON.parse(text) as Partial<PreferencesFile>;
+    // A "__proto__" key is never a setting, and assigning one changes an object's prototype.
+    data = JSON.parse(text, (key, value: unknown) => (key === "__proto__" ? undefined : value)) as Partial<PreferencesFile>;
   } catch {
     throw new Error("This isn't a SLEAP preferences file (it isn't JSON).");
   }
