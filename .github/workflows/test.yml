@@ -44,9 +44,19 @@ jobs:
       - name: Run tests
         run: bun run test
 
+  # On all three desktop systems: much of the Rust code is platform-specific
+  # (links and permissions in the settings folder, process control, paths).
   rust-tests:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # No debug info: the build is most of this job's time, and the cache's size.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -60,6 +70,7 @@ jobs:
           workspaces: src-tauri -> target
 
       - name: Install system dependencies (Linux)
+        if: runner.os == 'Linux'
         timeout-minutes: 15
         run: |
           set -uo pipefail
@@ -95,13 +106,34 @@ jobs:
               exit 1
             }
 
-      - name: Create placeholder frontend dist and sidecar binaries
+      # The Tauri build script insists that everything the bundle would include exists.
+      - name: Create placeholder frontend dist and bundle files
+        shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist src-tauri/binaries
           TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
-          touch "src-tauri/binaries/ffmpeg-${TRIPLE}" "src-tauri/binaries/ffprobe-${TRIPLE}"
-          chmod +x "src-tauri/binaries/ffmpeg-${TRIPLE}" "src-tauri/binaries/ffprobe-${TRIPLE}"
+          EXE=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            EXE=".exe"
+            mkdir -p src-tauri/windows/bin
+            touch src-tauri/windows/bin/slp_shell_ext.dll
+          fi
+          touch "src-tauri/binaries/ffmpeg-${TRIPLE}${EXE}" "src-tauri/binaries/ffprobe-${TRIPLE}${EXE}"
+          chmod +x "src-tauri/binaries/ffmpeg-${TRIPLE}${EXE}" "src-tauri/binaries/ffprobe-${TRIPLE}${EXE}"
+
+      # Windows won't start the test program without the manifest the real app has
+      # built in (see the file): put it next to the program, then run it.
+      - name: Build Rust unit tests and add their manifest (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          cargo test --lib --no-run
+          for exe in target/debug/deps/app_lib-*.exe; do
+            cp windows/unit-tests.manifest "$exe.manifest"
+          done
 
       - name: Run Rust unit tests
         working-directory: src-tauri
