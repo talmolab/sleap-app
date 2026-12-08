@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import type { RGB } from "@/lib/colorPalettes";
 import { rgbToCSS } from "@/lib/colorPalettes";
 import { useAppStore } from "@/stores/appStore";
+import { selfNamed } from "@/automation/clients";
 import { canAccept, canRevert, proposalInstance, proposalState, proposer, useProposalStore, type Proposal } from "@/stores/proposalStore";
 import { isReviewed, useCompareReviewStore } from "@/stores/compareReviewStore";
 import { acceptProposal, proposalChangeText, rejectProposal, revertProposal, unrejectProposal } from "@/lib/proposalReview";
@@ -182,8 +183,8 @@ export function ClaudePane({
       />
       <div className="flex items-center gap-1 px-1 pt-1">
         <Sparkles className="h-3 w-3 shrink-0" style={{ color: rgbToCSS(CLAUDE_COLOR) }} aria-hidden />
-        <span className="truncate whitespace-nowrap font-medium" title={`Suggested by ${proposer(p)}`}>
-          AI suggestion{p.client ? ` (${p.client})` : ""}
+        <span className="truncate whitespace-nowrap font-medium" title={`Suggested by ${selfNamed(p.client)}`}>
+          Suggested by {selfNamed(p.client)}
         </span>
       </div>
       {/* What it changes, naming the nodes, then the reason in full (wrapped, never cut off). */}

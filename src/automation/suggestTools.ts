@@ -3,9 +3,9 @@
  * track fix, deleting instances, or frames to label. Nothing changes until
  * the user accepts in SLEAP's "AI suggested changes" dialog.
  */
-import { useAiChangeStore, type AiChange, type ChangeKind } from "@/stores/aiChangeStore";
+import { changeNow, useAiChangeStore, type AiChange, type ChangeKind } from "@/stores/aiChangeStore";
 import { AutomationError } from "./errors";
-import { INSTANCE_ID, NODES_SCHEMA, type EditOp, type NodePositions } from "./edits";
+import { INSTANCE_ID, MAX_TRACK_NAME, NODES_SCHEMA, type EditOp, type NodePositions } from "./edits";
 import { textResult, type JsonSchema, type Tool, type ToolContext } from "./registry";
 
 export const REASON_ARG: JsonSchema = {
@@ -39,7 +39,7 @@ export const proposeInstanceTool: Tool = {
       video: { type: "integer", minimum: 0 },
       frame: { type: "integer", minimum: 0 },
       nodes: NODES_SCHEMA as unknown as JsonSchema,
-      track: { type: "string", minLength: 1, maxLength: 100 },
+      track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
       reason: REASON_ARG,
     },
     required: ["video", "frame", "nodes", "reason"],
@@ -66,7 +66,7 @@ export const proposeTrackFixTool: Tool = {
     properties: {
       op: { type: "string", enum: ["assign", "swap"] },
       instances: ID_LIST,
-      track: { type: ["string", "null"], description: 'For "assign": the track name, or null for no track.' },
+      track: { type: ["string", "null"], maxLength: MAX_TRACK_NAME, description: 'For "assign": the track name, or null for no track.' },
       reason: REASON_ARG,
     },
     required: ["op", "instances", "reason"],
@@ -125,15 +125,16 @@ export const proposeFramesToLabelTool: Tool = {
 
 /** How list_proposals reports a change proposal. */
 export function describeChange(c: AiChange, state: string) {
+  const now = changeNow(c);
   return {
     proposal_id: c.id,
     suggested_by: c.client,
     kind: c.kind,
     status: state,
-    video: c.videoIdx,
+    video: now.videoIdx,
     frame: c.frameIdx,
     reason: c.reason,
-    will: c.summary,
+    will: now.summary,
   };
 }
 

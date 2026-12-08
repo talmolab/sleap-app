@@ -1,6 +1,7 @@
 // Why: Edit tools change the user's labels directly and proposals change them once accepted; every change must be
 // all-or-nothing, refuse stale ids, land as one undo step named after the AI app, and undo cleanly.
 import { describe, it, expect, beforeEach } from "../../bun-test";
+import { Video } from "@talmolab/sleap-io.js";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
 import { useProposalStore } from "@/stores/proposalStore";
@@ -53,7 +54,7 @@ describe("Edit tools", () => {
     const inst = frame(10).instances[0];
     expect(inst.points[0].xy).toEqual([50, 60]);
     expect(inst.points[2].visible).toBe(false);
-    expect(commandContext.undoLabel).toBe("Cursor: nose was on the ear");
+    expect(commandContext.undoLabel).toBe('AI (says it\'s "Cursor"): nose was on the ear');
     commandContext.undo();
     expect(frame(10).instances[0].points[0].xy).toEqual([100, 100]);
     expect(frame(10).instances[0].points[2].visible).toBe(true);
@@ -135,6 +136,39 @@ describe("Edit tools", () => {
     expect(frame(50).instances).toHaveLength(1);
   });
 
+  // Why: each edit was checked against the project before the batch, so a batch could leave a "no animals" frame with
+  // animals on it, and was refused where its own earlier edits made it fine.
+  it("batch judges each edit by what the ones before it leave", async () => {
+    const batch = (...edits: unknown[]) => code(() => registry.call("batch", { edits, reason: "x" }, EDIT));
+    const add = (f: number) => ({ op: "add_instance", video: 0, frame: f, nodes: { nose: [10, 10] } });
+    const neg = (f: number, negative: boolean) => ({ op: "mark_negative", video: 0, frame: f, negative });
+    expect(await batch(neg(70, true), add(70))).toBe("BAD_INPUT");
+    expect(await batch(add(70), neg(70, true))).toBe("BAD_INPUT");
+    expect(frame(70)).toBeUndefined();
+    const all = await ids(20);
+    expect(await batch({ op: "delete_instances", instances: all.slice(0, 1) }, neg(20, true))).toBe("BAD_INPUT");
+    expect(frame(20).instances).toHaveLength(2);
+
+    expect(await batch({ op: "delete_instances", instances: all }, neg(20, true))).toBeNull();
+    expect([frame(20).isNegative, frame(20).instances.length]).toEqual([true, 0]);
+    expect(await batch(neg(20, false), add(20))).toBeNull();
+    expect([frame(20).isNegative, frame(20).instances.length]).toEqual([false, 1]);
+    // Emptying a frame and labeling it again in one batch must not lose the new label.
+    expect(await batch({ op: "delete_instances", instances: await ids(20) }, add(20))).toBeNull();
+    expect(frame(20).instances).toHaveLength(1);
+  });
+
+  // Why: an AI app could make a track with a name of any length.
+  it("limits track names", async () => {
+    const [a] = await ids(20);
+    const long = "x".repeat(101);
+    expect(await code(() => registry.call("set_track", { instance: a, track: long, reason: "x" }, EDIT))).toBe("BAD_INPUT");
+    expect(await code(() => registry.call("batch", { edits: [{ op: "set_track", instance: a, track: long }], reason: "x" }, EDIT))).toBe("BAD_INPUT");
+    expect(await code(() => registry.call("propose_track_fix", { op: "assign", instances: [a], track: long, reason: "x" }, {}))).toBe("BAD_INPUT");
+    await registry.call("set_track", { instance: a, track: "x".repeat(100), reason: "x" }, EDIT);
+    await registry.call("set_track", { instance: a, track: null, reason: "x" }, EDIT);
+  });
+
   it("changes nothing when any edit in a call is bad or stale", async () => {
     const [a] = await ids(20);
     const before = JSON.stringify(frame(20).instances.map((i) => i.points.map((p) => p.xy)));
@@ -172,7 +206,7 @@ describe("Edit tools", () => {
 describe("change proposals", () => {
   it("propose_instance waits for the user; Accept applies it as one named undo step", async () => {
     const out = json(
-      await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10] }, reason: "unlabeled mouse" }, { client: "Codex" }),
+      await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10] }, reason: "unlabeled animal" }, { client: "Codex" }),
     );
     expect(out).toMatchObject({ status: "pending" });
     expect(frame(50)).toBeUndefined();
@@ -180,7 +214,7 @@ describe("change proposals", () => {
     expect(listed[0]).toMatchObject({ proposal_id: out.proposal_id, kind: "instance", status: "pending", suggested_by: "Codex" });
     await useAiChangeStore.getState().accept(out.proposal_id);
     expect(frame(50).instances).toHaveLength(1);
-    expect(commandContext.undoLabel).toBe("Codex: unlabeled mouse");
+    expect(commandContext.undoLabel).toBe('AI (says it\'s "Codex"): unlabeled animal');
     expect(await code(() => useAiChangeStore.getState().accept(out.proposal_id))).toBe("NOT_PENDING");
   });
 
@@ -199,11 +233,47 @@ describe("change proposals", () => {
     expect(frame(20).instances).toHaveLength(2);
   });
 
+  // Why: a proposal named its video by number; removing or adding a video in between applied it to another video.
+  it("follows its video when videos move, and is outdated once the video is gone", async () => {
+    const { labels, video } = project;
+    const other = () => new Video({ filename: "other.mp4", openBackend: false, backendMetadata: { shape: [100, 480, 640, 1] } });
+    const [a, b] = await ids(20);
+    const add = json(await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10] }, reason: "r" }, {}));
+    const del = json(await registry.call("propose_delete", { instances: [b], reason: "r" }, {}));
+    const swap = json(await registry.call("propose_track_fix", { op: "swap", instances: [a, b], reason: "r" }, {}));
+    const st = useAiChangeStore.getState();
+    const change = (id: string) => useAiChangeStore.getState().changes.find((c) => c.id === id)!;
+
+    const before = other();
+    labels.videos.unshift(before);
+    expect(changeState(change(add.proposal_id))).toBe("pending");
+    expect(json(await registry.call("list_proposals", {})).proposals[0]).toMatchObject({ video: 1, will: [expect.stringContaining("video 1 frame 50")] });
+    await st.accept(add.proposal_id);
+    expect(labels.find({ video: before })).toHaveLength(0);
+    expect(labels.find({ video, frameIdx: 50 })[0].instances).toHaveLength(1);
+    await st.accept(del.proposal_id);
+    expect(frame(20).instances).toHaveLength(1);
+
+    const gone = json(await registry.call("propose_instance", { video: 1, frame: 60, nodes: { nose: [10, 10] }, reason: "r" }, {}));
+    labels.removeVideo(video);
+    labels.videos.push(other());
+    expect(labels.videos).toHaveLength(2);
+    for (const id of [gone.proposal_id, swap.proposal_id]) {
+      expect(changeState(change(id))).toBe("outdated");
+      expect(await code(() => st.accept(id))).toBe("OUTDATED");
+    }
+    expect(labels.labeledFrames).toHaveLength(0);
+  });
+
   it("propose_frames_to_label adds to the suggestions list once accepted", async () => {
     const out = json(await registry.call("propose_frames_to_label", { video: 0, frames: [5, 7, 5], reason: "unusual poses" }, {}));
     expect(out.will).toEqual(["Add 2 frame(s) of video 0 to the suggestions list"]);
     await useAiChangeStore.getState().accept(out.proposal_id);
     expect(project.labels.suggestions.map((s) => s.frameIdx)).toEqual([5, 7]);
+    // Nothing left to add: it still says which video it's about.
+    const again = json(await registry.call("propose_frames_to_label", { video: 0, frames: [5], reason: "x" }, {}));
+    const listed = json(await registry.call("list_proposals", {})).proposals;
+    expect(listed.find((p: { proposal_id: string }) => p.proposal_id === again.proposal_id).video).toBe(0);
     commandContext.undo();
     expect(useAppStore.getState().labels!.suggestions).toHaveLength(0);
   });
@@ -213,7 +283,7 @@ describe("change proposals", () => {
     act(() => useAiChangeStore.getState().setOpen(true));
     render(<AiChangesDialog />);
     expect(screen.getByText("unlabeled mouse")).toBeTruthy();
-    expect(screen.getByText(/by Codex/)).toBeTruthy();
+    expect(screen.getByText(/by AI \(says it's "Codex"\)/)).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Accept" }));
       await new Promise((r) => setTimeout(r, 0));

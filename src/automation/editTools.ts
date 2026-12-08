@@ -5,7 +5,7 @@
  * They refuse while the user is in the middle of something.
  */
 import { AutomationError } from "./errors";
-import { applyAiEdits, INSTANCE_ID, MAX_EDITS, NODES_SCHEMA, type EditOp, type NodePositions } from "./edits";
+import { applyAiEdits, INSTANCE_ID, MAX_EDITS, MAX_TRACK_NAME, NODES_SCHEMA, type EditOp, type NodePositions } from "./edits";
 import { instanceId } from "./instances";
 import { requireIdleView } from "./navigateTools";
 import { requireLabels } from "./qcFlags";
@@ -53,7 +53,7 @@ export const addInstanceTool: Tool = {
       video: { type: "integer", minimum: 0 },
       frame: { type: "integer", minimum: 0 },
       nodes: NODES_SCHEMA as unknown as JsonSchema,
-      track: { type: "string", minLength: 1, maxLength: 100 },
+      track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
       reason: REASON_ARG,
     },
     required: ["video", "frame", "nodes", "reason"],
@@ -98,7 +98,7 @@ export const setTrackTool: Tool = {
   description: "Set an instance's track (by name; a new name makes a new track), or null to clear it. This frame only.",
   inputSchema: {
     type: "object",
-    properties: { instance: INSTANCE_ID, track: { type: ["string", "null"] }, reason: REASON_ARG },
+    properties: { instance: INSTANCE_ID, track: { type: ["string", "null"], maxLength: MAX_TRACK_NAME }, reason: REASON_ARG },
     required: ["instance", "track", "reason"],
     additionalProperties: false,
   },
@@ -171,7 +171,7 @@ export const batchTool: Tool = {
   name: "batch",
   level: "edit",
   description:
-    'Several edits as ONE undo step (all or nothing). Each edit is an object with "op" and the same fields as the single tool, without reason: {"op":"set_nodes","instance","nodes"}, {"op":"add_instance","video","frame","nodes","track"?}, {"op":"delete_instances","instances"}, {"op":"set_track","instance","track"}, {"op":"swap_tracks","a","b"}, {"op":"accept_predictions","instances"}, {"op":"mark_negative","video","frame","negative"}. An instance may appear in only one edit.',
+    'Several edits as ONE undo step (all or nothing). Each edit is an object with "op" and the same fields as the single tool, without reason: {"op":"set_nodes","instance","nodes"}, {"op":"add_instance","video","frame","nodes","track"?}, {"op":"delete_instances","instances"}, {"op":"set_track","instance","track"}, {"op":"swap_tracks","a","b"}, {"op":"accept_predictions","instances"}, {"op":"mark_negative","video","frame","negative"}. An instance may appear in only one edit. Instance ids are as before the batch; frames are as the edits before leave them (delete a frame\'s instances, then mark it negative).',
   inputSchema: {
     type: "object",
     properties: {

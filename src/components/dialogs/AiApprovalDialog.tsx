@@ -1,12 +1,14 @@
 /**
- * "Cursor wants to use SLEAP": the one-time approval an AI app needs the first
- * time it uses a SLEAP tool (while "Allow AI apps to control SLEAP" is on). The answer
- * is remembered per app and can be changed in Environment ▸ AI apps.
+ * 'An app identifying itself as "Cursor" wants to use SLEAP': the one-time
+ * approval an AI app needs the first time it uses a SLEAP tool (while "Allow AI
+ * apps to control SLEAP" is on). The answer is remembered per app and can be
+ * changed in the Environment panel's AI apps section.
  * Dismissing the dialog leaves the app undecided (it asks again next time).
  */
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { identifiedAs } from "@/automation/clients";
 import { enabledLevels, LEVELS } from "@/automation/levels";
 import { toast } from "@/lib/notify";
 
@@ -23,7 +25,7 @@ export function AiApprovalDialog() {
   };
   const deny = (name: string, label: string) => {
     decide(name, false);
-    toast.info(`${label} can't use SLEAP. To change that, go to Environment ▸ AI apps.`);
+    toast.info(`${label} can't use SLEAP. To change that, go to the Environment panel ▸ AI apps.`);
   };
   const dismiss = () =>
     useAiConnectorStore.setState((s) => ({ pending: s.pending.filter((p) => p.name !== next?.name) }));
@@ -32,12 +34,14 @@ export function AiApprovalDialog() {
     <Dialog open={enabled && next !== null} onOpenChange={(o) => !o && dismiss()}>
       <DialogContent className="sm:max-w-md" data-testid="ai-approval">
         <DialogHeader>
-          <DialogTitle>{next?.label} wants to use SLEAP</DialogTitle>
-          <DialogDescription>An AI app on this computer asked to use SLEAP.</DialogDescription>
+          <DialogTitle>{identifiedAs(next?.label)} wants to use SLEAP</DialogTitle>
+          <DialogDescription>
+            SLEAP can&apos;t check that name. Allow it only if you just asked that app to use SLEAP.
+          </DialogDescription>
         </DialogHeader>
         {next && (
           <div className="space-y-3 text-sm">
-            <p className="text-muted-foreground">If you allow it, {next.label} can:</p>
+            <p className="text-muted-foreground">If you allow it, it can:</p>
             <ul className="list-disc space-y-1 pl-5 text-muted-foreground" data-testid="ai-approval-levels">
               {on.map((l) => (
                 <li key={l.id}>
@@ -48,7 +52,7 @@ export function AiApprovalDialog() {
             <p className="text-xs text-muted-foreground">
               These are the levels turned on now, and they apply to every AI app you allow. It can&apos;t delete
               files or change settings, and SLEAP asks you before it saves or runs a job. SLEAP remembers your answer;
-              you can change it, and the levels, in Environment ▸ AI apps.
+              you can change it in the Environment panel ▸ AI apps, and the levels in Preferences ▸ Privacy &amp; integrations.
               {next.name !== next.label && <span className="block">App id: {next.name}</span>}
             </p>
             <div className="flex justify-end gap-2">

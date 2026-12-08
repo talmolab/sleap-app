@@ -1,6 +1,7 @@
 // Why: Run-jobs tools start real training and inference on the user's computer; nothing may run without the user's
 // OK in SLEAP, and what runs must be what the confirm showed.
 import { describe, it, expect, beforeEach } from "../../bun-test";
+import { Video } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
 import { useInferenceStore, type InferenceConfig } from "@/stores/inferenceStore";
@@ -62,6 +63,7 @@ beforeEach(() => {
   stopped = [];
   runEpochs = [];
   jobEnv.startWaitMs = 200;
+  jobEnv.swapWaitMs = 20;
   setTrainingPanelStart(panel());
   useConfirmStore.setState({ request: null });
   useInferenceStore.setState({
@@ -92,6 +94,12 @@ async function answer(ok: boolean) {
   return req;
 }
 
+/** Wait until SLEAP's confirm is this one. */
+async function answerable(title: string) {
+  for (let i = 0; i < 200 && useConfirmStore.getState().request?.title !== title; i++) await new Promise((r) => setTimeout(r, 5));
+  expect(useConfirmStore.getState().request?.title).toBe(title);
+}
+
 describe("Run jobs", () => {
   it("are hidden and refused until the user turns Run jobs on; Look gets list_models and get_jobs", async () => {
     const names = registry.list(enabledLevels({})).map((t) => t.name);
@@ -111,7 +119,9 @@ describe("Run jobs", () => {
   it("start_inference asks first, then runs exactly what it showed", async () => {
     const call = registry.call("start_inference", { target: "suggestions" }, JOBS);
     const req = await answer(true);
-    expect(req?.title).toBe("Codex: Run inference?");
+    expect(req?.title).toBe("Run inference?");
+    // The name is the app's own word for itself.
+    expect(req?.message).toContain('An app identifying itself as "Codex" asked for this.');
     expect(req?.message).toContain("c2 (centroid)");
     expect(req?.message).toContain("ci2 (centered_instance)");
     expect(json(await call)).toMatchObject({ status: "started", job_id: "inference", pipeline: "top-down", models: ["c2", "ci2"] });
@@ -184,6 +194,68 @@ describe("Run jobs", () => {
     expect(trained).toBe(1);
   });
 
+  // Why: two questions answered yes would start two jobs, and preparing the second could change what the first asked.
+  it("asks about one job at a time, and leaves the first question's settings alone", async () => {
+    const { config } = useTrainingStore.getState();
+    useTrainingStore.setState({ config: { ...config, configs: [...config.configs, { ...config.configs[0], slot: "config", filename: "config.yaml" }] } });
+    const call = registry.call("start_training", {}, JOBS);
+    await tick();
+    expect(useConfirmStore.getState().request?.message).toContain("top-down");
+    expect(await code(() => registry.call("start_training", { model_type: "single_animal" }, JOBS))).toBe("BUSY");
+    expect(await code(() => registry.call("start_inference", { target: "suggestions" }, JOBS))).toBe("BUSY");
+    expect(useTrainingStore.getState().config.modelType).toBe("top_down");
+    expect(useConfirmStore.getState().request?.message).toContain("top-down");
+    await answer(true);
+    expect(json(await call).status).toBe("started");
+    expect([trained, started.length]).toEqual([1, 0]);
+    // Answered: the next one may ask.
+    const next = registry.call("start_inference", { target: "suggestions" }, JOBS);
+    await answer(true);
+    expect(json(await next).status).toBe("started");
+  });
+
+  it("asks nothing over a question the user is already answering", async () => {
+    const theirs = { title: "Delete all predictions?", message: "x" };
+    useConfirmStore.setState({ request: theirs });
+    expect(await code(() => registry.call("start_inference", { target: "suggestions" }, JOBS))).toBe("BUSY");
+    expect(useConfirmStore.getState().request).toBe(theirs);
+  });
+
+  // Why: between the user's yes and the job running (SLEAP may ask to save first), the job is already spoken for.
+  it("refuses a second start while the first is getting going", async () => {
+    let settle = () => {};
+    setTrainingPanelStart(panel({ start: () => new Promise((r) => void (trained++, (settle = r))) }));
+    const call = registry.call("start_training", {}, JOBS);
+    await answer(true);
+    expect(json(await call).status).toBe("requested");
+    expect(await code(() => registry.call("start_training", {}, JOBS))).toBe("BUSY");
+    expect(trained).toBe(1);
+    settle(); // it backed out
+    await tick();
+    setTrainingPanelStart(panel());
+    const again = registry.call("start_training", {}, JOBS);
+    await answer(true);
+    expect(json(await again).status).toBe("started");
+  });
+
+  // Why: the job may have started some other way, or its video moved, while the question was up.
+  it("checks again after the user's yes", async () => {
+    const running = registry.call("start_training", {}, JOBS).catch((e: AutomationError) => e.code);
+    await tick();
+    useTrainingStore.setState({ status: "running" });
+    await answer(true);
+    expect(await running).toBe("BUSY");
+    expect(trained).toBe(0);
+
+    const labels = useAppStore.getState().labels!;
+    const moved = registry.call("start_inference", { target: "video", video: 0 }, JOBS).catch((e: AutomationError) => e.message);
+    await tick();
+    labels.videos.unshift(new Video({ filename: "other.mp4", openBackend: false }));
+    await answer(true);
+    expect(await moved).toContain("videos changed");
+    expect(started).toHaveLength(0);
+  });
+
   it("stop_job stops early or cancels, after the OK", async () => {
     expect(await code(() => registry.call("stop_job", { job_id: "training" }, JOBS))).toBe("BAD_INPUT");
     useTrainingStore.setState({ status: "running" });
@@ -195,6 +267,31 @@ describe("Run jobs", () => {
     await answer(true);
     await c2;
     expect(stopped).toEqual(["stop", "inference"]);
+  });
+
+  // Why: stopping is what the user may need most; a question about starting something, left unanswered, must not
+  // hold it up. It still asks first, and the question it replaces must not count as a yes or a no.
+  it("stop_job takes the place of a waiting start question", async () => {
+    useTrainingStore.setState({ status: "running" });
+    const start = registry.call("start_inference", { target: "suggestions" }, JOBS);
+    await answerable("Run inference?");
+    const stop = registry.call("stop_job", { job_id: "training" }, JOBS);
+    expect(json(await start).status).toBe("withdrawn");
+    // Between the two questions nothing is up for a click to land on, and nothing else may ask.
+    expect(useConfirmStore.getState().request).toBeNull();
+    expect(await code(() => registry.call("start_inference", { target: "suggestions" }, JOBS))).toBe("BUSY");
+    await answerable("Stop training early?");
+    expect(stopped).toEqual([]);
+    expect(await code(() => registry.call("stop_job", { job_id: "training" }, JOBS))).toBe("BUSY");
+    expect(await code(() => registry.call("start_inference", { target: "suggestions" }, JOBS))).toBe("BUSY");
+    useConfirmStore.getState().respond(true);
+    expect(json(await stop).status).toBe("stopping");
+    expect(stopped).toEqual(["stop"]);
+    expect(started).toHaveLength(0);
+    // Both questions are over: the next one may ask.
+    const again = registry.call("start_inference", { target: "suggestions" }, JOBS);
+    await answer(true);
+    expect(json(await again).status).toBe("started");
   });
 
   // Why: SLEAP shows one confirm at a time; asking over the user's own dialog would cancel it and catch their click.
