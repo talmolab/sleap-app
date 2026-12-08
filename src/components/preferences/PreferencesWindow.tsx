@@ -107,6 +107,37 @@ function RowList({ defs, focusId }: { defs: SettingDef[]; focusId: string | null
   );
 }
 
+/** How long a menu or dialog that opened the window may take to hand focus back. */
+const FOCUS_HANDBACK_MS = 500;
+
+/**
+ * Focus the window, unless something in it already has focus. A menu or
+ * Search Menus returns focus to where it was as it closes, after the window
+ * has taken it, so for a moment focus that moves away without a click or a
+ * key is taken back (twice at most: a modal dialog that is open keeps it).
+ */
+function focusWindow(root: HTMLElement | null): (() => void) | undefined {
+  if (!root || root.contains(document.activeElement)) return;
+  root.focus({ preventScroll: true });
+  let tries = 2;
+  const onFocusIn = (e: FocusEvent) => {
+    if (root.contains(e.target as Node)) return;
+    if (tries-- > 0) root.focus({ preventScroll: true });
+    else stop();
+  };
+  const stop = () => {
+    clearTimeout(timer);
+    document.removeEventListener("focusin", onFocusIn);
+    window.removeEventListener("pointerdown", stop, true);
+    window.removeEventListener("keydown", stop, true);
+  };
+  const timer = setTimeout(stop, FOCUS_HANDBACK_MS);
+  document.addEventListener("focusin", onFocusIn);
+  window.addEventListener("pointerdown", stop, true);
+  window.addEventListener("keydown", stop, true);
+  return stop;
+}
+
 export function PreferencesWindow() {
   const open = usePreferencesStore((s) => s.open);
   if (!open) return null;
@@ -165,10 +196,9 @@ function PreferencesWindowBody() {
   useEffect(() => setNow(Date.now()), [st.lastSavedAt]);
   useEffect(() => setConfirmReset(false), [st.page, version]);
 
-  // Focus the window when it opens, so Esc and Ctrl/⌘+Z work right away.
-  useEffect(() => {
-    rootRef.current?.focus();
-  }, []);
+  // Focus the window each time it's asked for, so Esc and Ctrl/⌘+Z work right
+  // away.
+  useEffect(() => focusWindow(rootRef.current), [st.openRequest]);
 
   // A deep-link highlight fades after a moment.
   useEffect(() => {
@@ -244,6 +274,10 @@ function PreferencesWindowBody() {
     } else if (mod && e.key === ",") {
       e.preventDefault();
       st.closePreferences();
+    } else if (mod && e.key.toLowerCase() === "s") {
+      // Preferences are already saved, and the project is saved from the
+      // workspace: only keep the browser from offering to save the page.
+      e.preventDefault();
     } else if (mod && e.key.toLowerCase() === "f") {
       e.preventDefault();
       searchRef.current?.focus();

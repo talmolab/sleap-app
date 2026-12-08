@@ -52,6 +52,8 @@ interface PreferencesState {
   page: SettingsPageId;
   query: string;
   changedOnly: boolean;
+  /** Counts the times the window was asked for, so an open one takes focus again. */
+  openRequest: number;
   /** Setting to scroll to and highlight once (deep links). */
   focusId: string | null;
   /** When the last change was confirmed saved (ms), if any this session. */
@@ -70,7 +72,6 @@ interface PreferencesState {
 
   openPreferences: (target?: OpenTarget) => void;
   closePreferences: () => void;
-  togglePreferences: () => void;
   setPage: (page: SettingsPageId) => void;
   setQuery: (query: string) => void;
   setChangedOnly: (on: boolean) => void;
@@ -222,6 +223,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     page: loadLastPage(),
     query: "",
     changedOnly: false,
+    openRequest: 0,
     focusId: null,
     lastSavedAt: null,
     saveError: null,
@@ -242,6 +244,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       saveLastPage(page);
       set({
         open: true,
+        openRequest: get().openRequest + 1,
         page,
         query: target?.query ?? (target ? "" : get().query),
         focusId: def?.id ?? (fromId ? (target?.id ?? null) : null),
@@ -249,7 +252,6 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       });
     },
     closePreferences: () => set({ open: false, toast: null }),
-    togglePreferences: () => (get().open ? get().closePreferences() : get().openPreferences()),
     setPage: (page) => {
       saveLastPage(page);
       set({ page, query: "", focusId: null });
