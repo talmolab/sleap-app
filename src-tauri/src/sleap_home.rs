@@ -21,7 +21,7 @@
 //! - only without `$SLEAP_HOME`: while it is set, the folder is
 //!   `$SLEAP_HOME/app` and the old one is neither imported, linked nor read;
 //! - only a real folder is imported: an old folder that is itself a link is
-//!   left alone and skipped;
+//!   left alone and skipped, and the user is told how to keep using it;
 //! - one rename on one file system, so an interruption leaves either the old or
 //!   the new state, and of two launches at once only one can move it;
 //! - an existing `~/.sleap/app` always wins (nothing is merged or overwritten);
@@ -234,6 +234,54 @@ fn source(legacy: &[PathBuf], new: &Path) -> Option<PathBuf> {
     legacy.iter().find(|old| old.is_dir() && !is_link(old) && !same_dir(old, new)).cloned()
 }
 
+/// An old folder that is a link to somewhere other than `new`, which the import
+/// skips, and what it points to (whether or not that is there right now).
+fn skipped_link(legacy: &[PathBuf], new: &Path) -> Option<(PathBuf, PathBuf)> {
+    legacy.iter().find_map(|old| {
+        if !is_link(old) || same_dir(old, new) {
+            return None;
+        }
+        let raw = fs::read_link(old).ok()?;
+        let target = old.parent().map(|p| p.join(&raw)).unwrap_or(raw);
+        // The link an import left, whose target has been removed since.
+        let ours = shown(&target) == shown(new);
+        (!ours && (target.is_dir() || !target.exists())).then(|| (old.clone(), target))
+    })
+}
+
+/// A path as the user knows it: Windows' `\\?\` prefix dropped.
+fn shown(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
+        _ => s.into_owned(),
+    }
+}
+
+/// What to tell someone whose old folder is a link: it wasn't imported, and how
+/// to keep using what it points to. (A folder has to be moved aside first: `ln`
+/// would put the link inside it, and `mklink` refuses.)
+fn skipped_link_message(old: &Path, target: &Path, new: &Path) -> String {
+    let (old, target, new) = (shown(old), shown(target), shown(new));
+    let (where_, command) = if cfg!(windows) {
+        // A junction can't point to another computer.
+        let kind = if target.starts_with(r"\\") { "/D" } else { "/J" };
+        ("Command Prompt", format!("mklink {kind} \"{new}\" \"{target}\""))
+    } else {
+        ("a terminal", format!("ln -s \"{target}\" \"{new}\""))
+    };
+    format!(
+        "{old} is a link to {target}. SLEAP now keeps its settings in {new} and doesn't import a \
+         folder that is a link, so it has started with new settings: workers paired with this \
+         computer won't recognize it, and you're signed out of SLEAP Share.\n\n\
+         To keep using the old settings:\n\
+         1. Quit SLEAP.\n\
+         2. If {new} exists, rename it, for example to app-new.\n\
+         3. In {where_}, run: {command}\n\
+         4. Start SLEAP again."
+    )
+}
+
 /// Create `dir` if needed, owner-only on Unix (folders above it get default
 /// permissions). The error names whatever is in the way.
 pub fn make_private_dir(dir: &Path) -> Result<(), String> {
@@ -321,6 +369,10 @@ pub enum Migration {
     Unlinked(String),
     /// Couldn't import now; the old folder stays in use. The text says why.
     Deferred(String),
+    /// Not imported, because the old folder is a link: the app starts with a new
+    /// folder. The text says how to keep using the old one. Only until the new
+    /// folder holds something, so the user is told once.
+    Skipped(String),
     /// `$SLEAP_HOME/app` can't be used, and nothing else is used instead. The
     /// text says why.
     Blocked(String),
@@ -391,8 +443,12 @@ pub fn migrate_app_dir(env: &Env) -> Migration {
             Err(why) => Migration::Unlinked(why),
         };
     }
-    let Some(src) = source(&env.legacy_app_dirs(), &new) else {
-        return Migration::Nothing;
+    let legacy = env.legacy_app_dirs();
+    let Some(src) = source(&legacy, &new) else {
+        return match skipped_link(&legacy, &new) {
+            Some((old, target)) => Migration::Skipped(skipped_link_message(&old, &target, &new)),
+            None => Migration::Nothing,
+        };
     };
 
     let mut error = String::new();
@@ -422,7 +478,9 @@ pub fn migrate_app_dir(env: &Env) -> Migration {
         let _ = fs::remove_file(src.join(IMPORT_MARKER));
     }
     Migration::Deferred(format!(
-        "Couldn't move {} to {} ({error}); SLEAP keeps using the old folder and tries again next launch.",
+        "Couldn't move SLEAP's settings from {} to {} ({error}). SLEAP keeps using the old folder and \
+         tries again the next time it starts. If it keeps happening, quit any AI apps connected to \
+         SLEAP before starting it.",
         src.display(),
         new.display()
     ))
@@ -456,12 +514,14 @@ fn move_once(src: &Path, new: &Path) -> Result<(), String> {
     fs::rename(src, new).map_err(|e| e.to_string())
 }
 
-/// What to tell the user about an import, if it needs telling: something they
-/// have to act on. (A deferred import fixes itself at a later launch.)
+/// What to tell the user about an import: anything but a success.
 fn notice(outcome: &Migration) -> Option<&str> {
     match outcome {
-        Migration::Unlinked(why) | Migration::Blocked(why) => Some(why),
-        Migration::Nothing | Migration::Moved { .. } | Migration::Deferred(_) => None,
+        Migration::Unlinked(why)
+        | Migration::Deferred(why)
+        | Migration::Skipped(why)
+        | Migration::Blocked(why) => Some(why),
+        Migration::Nothing | Migration::Moved { .. } => None,
     }
 }
 
@@ -472,14 +532,11 @@ fn notice(outcome: &Migration) -> Option<&str> {
 pub fn migrate_at_startup() -> Option<String> {
     let env = Env::current()?;
     let outcome = migrate_app_dir(&env);
-    match &outcome {
-        Migration::Nothing => {}
-        Migration::Moved { from, to } => {
-            println!("[sleap-home] moved {} to {}", from.display(), to.display());
-        }
-        Migration::Unlinked(why) | Migration::Deferred(why) | Migration::Blocked(why) => {
-            eprintln!("[sleap-home] {why}")
-        }
+    if let Migration::Moved { from, to } = &outcome {
+        println!("[sleap-home] moved {} to {}", from.display(), to.display());
+    }
+    if let Some(why) = notice(&outcome) {
+        eprintln!("[sleap-home] {why}");
     }
     if !matches!(outcome, Migration::Blocked(_)) {
         if let Err(e) = secure_app_dir(&env.app_dir()) {
@@ -746,7 +803,9 @@ mod tests {
         let h = Home::new("in-the-way").with_old();
         fs::create_dir_all(h.0.join(".sleap")).unwrap();
         fs::write(h.new_dir(), "not a folder").unwrap();
-        assert!(matches!(migrate_app_dir(&h.env()), Migration::Deferred(m) if m.contains("is not a folder")));
+        let outcome = migrate_app_dir(&h.env());
+        assert!(notice(&outcome).expect("shown to the user").contains("is not a folder"));
+        assert!(matches!(outcome, Migration::Deferred(_)));
         assert_eq!(fs::read_to_string(h.new_dir()).unwrap(), "not a folder");
         assert_eq!(h.env().app_dir(), h.old_dir());
     }
@@ -824,9 +883,61 @@ mod tests {
 
         let before = listing(&h.0);
         assert_eq!(h.env().app_dir(), h.new_dir());
-        assert_eq!(migrate_app_dir(&h.env()), Migration::Nothing);
+        let outcome = migrate_app_dir(&h.env());
+        assert!(matches!(outcome, Migration::Skipped(_)), "{outcome:?}");
         assert_eq!(listing(&h.0), before);
         assert!(is_link(&h.old_dir()) && same_dir(&h.old_dir(), &elsewhere));
+        // The user is told what was skipped and where it points.
+        let why = notice(&outcome).expect("shown to the user");
+        for path in [h.old_dir(), elsewhere.clone(), h.new_dir()] {
+            assert!(why.contains(&shown(&path)), "{why}");
+        }
+        // An empty folder made meanwhile changes nothing; once it's in use, that's it.
+        fs::create_dir_all(h.new_dir()).unwrap();
+        assert_eq!(migrate_app_dir(&h.env()), outcome);
+        fs::write(h.new_dir().join("localhost-port"), "1").unwrap();
+        assert_eq!(migrate_app_dir(&h.env()), Migration::Nothing);
+    }
+
+    /// The steps the message gives lead back to the old settings.
+    #[test]
+    fn linking_the_new_folder_keeps_a_linked_old_one_in_use() {
+        let h = Home::new("relink");
+        let elsewhere = h.0.join("bigdisk").join("app");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("connect_identity.key"), [7u8; 32]).unwrap();
+        make_dir_link(&h.old_dir(), &elsewhere).unwrap();
+        assert!(matches!(migrate_app_dir(&h.env()), Migration::Skipped(_)));
+        // That launch makes and fills the new folder, as startup does.
+        secure_app_dir(&h.new_dir()).unwrap();
+        fs::write(h.new_dir().join("localhost-port"), "1").unwrap();
+
+        fs::rename(h.new_dir(), h.0.join(".sleap").join("app-new")).unwrap();
+        make_dir_link(&h.new_dir(), &elsewhere).unwrap();
+
+        assert_eq!(migrate_app_dir(&h.env()), Migration::Nothing);
+        assert_eq!(h.env().app_dir(), h.new_dir());
+        secure_app_dir(&h.new_dir()).unwrap();
+        assert!(is_link(&h.new_dir()));
+        assert_eq!(fs::read(h.new_dir().join("connect_identity.key")).unwrap(), vec![7u8; 32]);
+        let _ = fs::remove_dir(h.new_dir()).or_else(|_| fs::remove_file(h.new_dir()));
+    }
+
+    #[test]
+    fn missing_link_target_is_reported_unless_an_import_left_it() {
+        let h = Home::new("dangling");
+        let disk = h.0.join("unplugged");
+        fs::create_dir_all(&disk).unwrap();
+        make_dir_link(&h.old_dir(), &disk).unwrap();
+        fs::remove_dir(&disk).unwrap();
+        assert!(matches!(migrate_app_dir(&h.env()), Migration::Skipped(m) if m.contains("unplugged")));
+
+        // Someone removes ~/.sleap/app to start over: nothing to say.
+        let h = Home::new("start-over").with_old();
+        assert!(matches!(migrate_app_dir(&h.env()), Migration::Moved { .. }));
+        fs::remove_dir_all(h.new_dir()).unwrap();
+        assert!(is_link(&h.old_dir()));
+        assert_eq!(migrate_app_dir(&h.env()), Migration::Nothing);
     }
 
     #[test]
@@ -873,7 +984,9 @@ mod tests {
             .share_mode(0x1 /* FILE_SHARE_READ */)
             .open(h.old_dir().join("bin").join("sleap-mcp"))
             .unwrap();
-        assert!(matches!(migrate_app_dir(&h.env()), Migration::Deferred(m) if m.starts_with("Couldn't move")));
+        let outcome = migrate_app_dir(&h.env());
+        assert!(notice(&outcome).expect("shown to the user").starts_with("Couldn't move"));
+        assert!(matches!(outcome, Migration::Deferred(_)));
         assert_eq!(h.env().app_dir(), h.old_dir());
         assert!(!h.old_dir().join(IMPORT_MARKER).exists());
         drop(held);
