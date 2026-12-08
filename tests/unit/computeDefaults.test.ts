@@ -195,17 +195,56 @@ describe("Label QC defaults for new projects", () => {
 
   it("are used by a project with no settings of its own", () => {
     expect(loadQcSettings("p1", mine)).toEqual(mine);
-    saveQcSettings("p2", { ...mine, duplicateIou: 0.3 }, mine);
+    saveQcSettings("p2", { ...mine, duplicateIou: 0.3 });
     expect(loadQcSettings("p2", mine).duplicateIou).toBe(0.3);
   });
 
-  it("keep a project's own choice even when it matches the built-in settings", () => {
+  it("keep a project's own choice even when it matches the defaults", () => {
     // gmm back on in this project = the built-in settings, but not the user's defaults.
-    saveQcSettings("p3", DEFAULT_QC_SETTINGS, mine);
+    saveQcSettings("p3", DEFAULT_QC_SETTINGS);
     expect(loadQcSettings("p3", mine).enabled.gmm).toBe(true);
-    // Equal to the user's defaults: nothing stored, the project follows them.
-    saveQcSettings("p4", mine, mine);
-    expect(loadQcSettings("p4", DEFAULT_QC_SETTINGS)).toEqual(DEFAULT_QC_SETTINGS);
+    // Equal to the user's defaults at the time: they may change, the project doesn't.
+    saveQcSettings("p4", mine);
+    expect(loadQcSettings("p4", DEFAULT_QC_SETTINGS)).toEqual(mine);
+  });
+
+  it("leave existing projects as they were when changed", async () => {
+    const qc = useQcStore.getState();
+    const setDefaults = (v: QcSettings | null) => useAppStore.getState().set("qcDefaultSettings", v);
+    const reopened = async (path: string) => {
+      await qc.loadDismissed(path);
+      return useQcStore.getState().settings;
+    };
+    // Settings changed and put back to the defaults, or restored to them.
+    await qc.loadDismissed("/projects/changed.slp");
+    qc.setSettings({ duplicateIou: 0.3 });
+    qc.setSettings({ duplicateIou: DEFAULT_QC_SETTINGS.duplicateIou });
+    await qc.loadDismissed("/projects/restored.slp");
+    qc.setSettings({ duplicateIou: 0.3 });
+    qc.resetSettings();
+    // Label QC only run, with the defaults.
+    await qc.loadDismissed("/projects/run.slp");
+    await qc.run({ labeledFrames: [], videos: [], skeletons: [], tracks: [] } as never);
+    // Open, untouched, when the defaults change.
+    const labels = { labeledFrames: [], videos: [], skeletons: [], tracks: [] } as never;
+    useAppStore.setState({ labels, projectPath: "/projects/open.slp" });
+    expect(useQcStore.getState().dismissedProject).toBe("/projects/open.slp");
+    setDefaults(mine);
+
+    for (const name of ["changed", "restored", "run", "open"]) {
+      expect(await reopened(`/projects/${name}.slp`)).toEqual(DEFAULT_QC_SETTINGS);
+    }
+    // One that never had any gets the new ones.
+    expect(await reopened("/projects/new.slp")).toEqual(mine);
+  });
+
+  it("are what every never-saved project starts from", async () => {
+    const qc = useQcStore.getState();
+    await qc.loadDismissed("__unsaved__");
+    qc.setSettings({ duplicateIou: 0.2 });
+    await qc.loadDismissed("/projects/other.slp");
+    await qc.loadDismissed("__unsaved__");
+    expect(useQcStore.getState().settings).toEqual(DEFAULT_QC_SETTINGS);
   });
 
   it("apply when a project without settings opens, and to Restore defaults", async () => {

@@ -10,6 +10,7 @@ import {
   DEFAULT_QC_SETTINGS,
   MAX_QC_SETTINGS_PROJECTS,
   filterQcResults,
+  hasQcSettings,
   loadQcSettings,
   qcIssueTypes,
   qcVerdictIssueType,
@@ -172,11 +173,13 @@ describe("saving settings per project", () => {
     expect(loadQcSettings("/b.slp")).toEqual(DEFAULT_QC_SETTINGS);
   });
 
-  // Untouched (default) projects take no storage; restoring defaults frees the entry.
-  it("stores nothing for default settings", () => {
+  // The defaults can change, so a project put back to them keeps its own copy.
+  it("stores default settings too", () => {
+    expect(hasQcSettings("/a.slp")).toBe(false);
     saveQcSettings("/a.slp", withSettings({ gmmPercent: 10 }));
     saveQcSettings("/a.slp", DEFAULT_QC_SETTINGS);
-    expect(JSON.parse(localStorage.getItem("sleap-app.qcSettings") ?? "{}")).toEqual({});
+    expect(hasQcSettings("/a.slp")).toBe(true);
+    expect(loadQcSettings("/a.slp", withSettings({ gmmPercent: 20 }))).toEqual(DEFAULT_QC_SETTINGS);
   });
 
   // Storage stays bounded: the oldest projects go first.
