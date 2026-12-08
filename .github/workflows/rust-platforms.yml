@@ -64,16 +64,20 @@ jobs:
         run: cargo test --lib --no-run
 
       # Windows won't start the test program without the manifest the real app has
-      # built in (see the file): put it next to the program.
+      # built in (see the file): put it next to the program. Cargo says where that
+      # is, as the folder depends on its version.
       - name: Add the test program's manifest (Windows)
         if: runner.os == 'Windows'
         shell: bash
         working-directory: src-tauri
         run: |
           set -euo pipefail
-          for exe in target/debug/deps/app_lib-*.exe; do
-            cp windows/unit-tests.manifest "$exe.manifest"
-          done
+          exe="$(cargo test --lib --no-run --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable) | .executable' |
+            tr -d '')"
+          echo "Test program: $exe"
+          test -f "$exe"
+          cp windows/unit-tests.manifest "$exe.manifest"
 
       - name: Run Rust unit tests
         working-directory: src-tauri

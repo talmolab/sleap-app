@@ -4,8 +4,8 @@
   code, which needs version 6 of the common controls; without a manifest asking
   for it Windows loads version 5 and the program dies at start with
   STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139). The app itself has a manifest built
-  in. Copy this next to the test program, as
-  target/debug/deps/app_lib-<hash>.exe.manifest (rust-platforms.yml does).
+  in. Copy this next to the test program cargo names, as <program>.exe.manifest
+  (rust-platforms.yml does).
 -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <dependency>
