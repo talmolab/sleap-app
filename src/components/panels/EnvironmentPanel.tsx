@@ -192,7 +192,7 @@ function Hint({ children }: { children: React.ReactNode }) {
         <TooltipTrigger asChild>
           <Info className="h-3 w-3 shrink-0 cursor-help text-muted-foreground" />
         </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-64 text-left">
+        <TooltipContent side="bottom" className="max-w-64 whitespace-pre-line break-words text-left">
           {children}
         </TooltipContent>
       </Tooltip>
