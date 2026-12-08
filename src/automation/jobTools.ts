@@ -2,7 +2,8 @@
  * Run-jobs tools (off until the user turns on "Run jobs"): train and predict
  * on THIS computer, stop a job, save the project. SLEAP asks the user in the
  * app before every one, showing what will run; nothing runs without their OK,
- * and only one such question is up at a time.
+ * and only one such question is up at a time. A request to stop a job doesn't
+ * wait its turn: it takes another AI question's place.
  * Desktop only (local sleap-nn). Plus two Look tools: list_models, get_jobs.
  *
  * One training and one inference run at a time, so their job ids are simply
@@ -36,6 +37,8 @@ export const jobEnv = {
   findModels: (dir: string): Promise<DiscoveredModel[]> => findTrainedModels(dir),
   /** How long after the user's yes a job has to show it's running before we say "requested". */
   startWaitMs: 4000,
+  /** How long the screen stays clear when a stop question takes another's place, so a click meant for that one can't land on it. */
+  swapWaitMs: 700,
 };
 
 function requireDesktop(): void {
@@ -58,15 +61,37 @@ const runName = (m: DiscoveredModel) => m.path.split(/[/\\]/).pop() ?? m.path;
  */
 let asking: symbol | null = null;
 
+/** A question about stopping a job, the same way (but it needn't wait for `asking`). */
+let askingToStop = false;
+
+/** The other question on screen, which a stop question may take the place of. */
+let onScreen: { request: ConfirmRequest; withdrawn: boolean } | null = null;
+
 /** Take the one question; returns how to give it back. Throws BUSY if it's taken. */
 function takeQuestion(): () => void {
-  if (asking) {
+  if (asking || askingToStop) {
     throw new AutomationError("BUSY", "SLEAP is already asking the user about a job, or starting it. Wait for their answer (get_jobs), then try again.");
   }
   const mine = (asking = Symbol("job question"));
   return () => {
     if (asking === mine) asking = null;
   };
+}
+
+function takeStopQuestion(): () => void {
+  if (askingToStop) throw new AutomationError("BUSY", "SLEAP is already asking the user about stopping a job. Wait for their answer.");
+  askingToStop = true;
+  return () => {
+    askingToStop = false;
+  };
+}
+
+/** Take the AI question on screen (not one of the user's own) back unanswered. */
+async function withdrawQuestion(): Promise<void> {
+  if (!onScreen || useConfirmStore.getState().request !== onScreen.request) return;
+  onScreen.withdrawn = true;
+  useConfirmStore.getState().respond(false);
+  await new Promise((r) => setTimeout(r, jobEnv.swapWaitMs));
 }
 
 type Job = "training" | "inference";
@@ -102,11 +127,15 @@ function requireStartable(job: Job): void {
   if (why) throw new AutomationError("BUSY", why);
 }
 
+type Answer = "started" | "requested" | "declined" | "withdrawn" | "waiting";
+
 interface AskOptions {
   onDecline?: () => void;
   running?: () => boolean;
   /** Why the job can't run any more; checked before asking and again after the user's yes. */
   blocked?: () => string | null;
+  /** This asks about stopping a job: it goes ahead of another AI question. */
+  stop?: boolean;
   /** Gives back the question the caller took ({@link takeQuestion}); taken here if unset. */
   release?: () => void;
 }
@@ -115,7 +144,8 @@ interface AskOptions {
  * Ask the user in SLEAP, then run `action` if they agree. Answers within
  * {@link JOB_CONFIRM_WAIT_MS}; if the user hasn't answered by then the
  * question stays up and the job still starts on their OK. Refuses (BUSY) while
- * another AI app's question is unanswered or its job is starting.
+ * another AI app's question is unanswered or its job is starting; a `stop`
+ * question takes that one's place instead.
  */
 export async function askThenRun(
   ctx: ToolContext,
@@ -123,12 +153,14 @@ export async function askThenRun(
   action: () => Promise<unknown> | unknown,
   waitMs = JOB_CONFIRM_WAIT_MS,
   opts: AskOptions = {},
-): Promise<"started" | "requested" | "declined" | "waiting"> {
-  const release = opts.release ?? takeQuestion();
+): Promise<Answer> {
+  const release = opts.release ?? (opts.stop ? takeStopQuestion() : takeQuestion());
   // Checked again right before asking: SLEAP shows one confirm at a time, so
   // asking now would cancel a dialog the user opened meanwhile (and their
   // click could land on ours).
   try {
+    if (opts.stop) await withdrawQuestion();
+    else if (askingToStop) throw new AutomationError("BUSY", "SLEAP is asking the user about stopping a job. Try again in a moment.");
     requireIdleView();
     if (useConfirmStore.getState().request) throw new AutomationError("BUSY", "The user is answering another question in SLEAP. Try again in a moment.");
     const why = opts.blocked?.();
@@ -139,14 +171,16 @@ export async function askThenRun(
     throw e;
   }
   const ask = async () => {
-    const ok = await confirmDialog({
-      ...req,
-      title: req.title ?? "Run a job?",
-      message: `${identifiedAs(ctx.client)} asked for this.\n\n${req.message}`,
-    });
+    const question = {
+      request: { ...req, title: req.title ?? "Run a job?", message: `${identifiedAs(ctx.client)} asked for this.\n\n${req.message}` },
+      withdrawn: false,
+    };
+    if (!opts.stop) onScreen = question;
+    const ok = await confirmDialog(question.request);
+    if (onScreen === question) onScreen = null;
     if (!ok) {
       opts.onDecline?.();
-      return "declined" as const;
+      return question.withdrawn ? ("withdrawn" as const) : ("declined" as const);
     }
     // Things can change while the question is up.
     const why = opts.blocked?.();
@@ -172,7 +206,7 @@ async function becomes(check: () => boolean, ms: number): Promise<boolean> {
   return check();
 }
 
-const outcome = (r: "started" | "requested" | "declined" | "waiting", job: string, extra: Record<string, unknown> = {}) =>
+const outcome = (r: Answer, job: string, extra: Record<string, unknown> = {}) =>
   r === "requested"
     ? textResult({
         status: "requested",
@@ -182,6 +216,8 @@ const outcome = (r: "started" | "requested" | "declined" | "waiting", job: strin
       })
     : r === "declined"
     ? textResult({ status: "declined", message: "The user said no in SLEAP. Don't retry unless they ask." })
+    : r === "withdrawn"
+    ? textResult({ status: "withdrawn", message: "SLEAP took its question back unanswered because an AI app asked to stop a job. Ask again if the user still wants this." })
     : r === "waiting"
       ? textResult({ status: "waiting_for_user", job_id: job, message: "SLEAP is asking the user. Call get_jobs in a minute to see whether it started." })
       : textResult({ status: "started", job_id: job, message: "Running. Call get_jobs for progress.", ...extra });
@@ -496,6 +532,8 @@ export const stopJobTool: Tool = {
           : cancel
             ? useTrainingStore.getState().cancelTraining()
             : useTrainingStore.getState().stopTraining(),
+      JOB_CONFIRM_WAIT_MS,
+      { stop: true, blocked: () => (jobRunning(job) ? null : `No ${job} is running any more.`) },
     );
     return r === "started" ? textResult({ status: "stopping", job_id: job }) : outcome(r, job);
   },

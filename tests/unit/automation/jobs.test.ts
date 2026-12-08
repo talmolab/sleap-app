@@ -63,6 +63,7 @@ beforeEach(() => {
   stopped = [];
   runEpochs = [];
   jobEnv.startWaitMs = 200;
+  jobEnv.swapWaitMs = 20;
   setTrainingPanelStart(panel());
   useConfirmStore.setState({ request: null });
   useInferenceStore.setState({
@@ -91,6 +92,12 @@ async function answer(ok: boolean) {
   const req = useConfirmStore.getState().request;
   useConfirmStore.getState().respond(ok);
   return req;
+}
+
+/** Wait until SLEAP's confirm is this one. */
+async function answerable(title: string) {
+  for (let i = 0; i < 200 && useConfirmStore.getState().request?.title !== title; i++) await new Promise((r) => setTimeout(r, 5));
+  expect(useConfirmStore.getState().request?.title).toBe(title);
 }
 
 describe("Run jobs", () => {
@@ -260,6 +267,31 @@ describe("Run jobs", () => {
     await answer(true);
     await c2;
     expect(stopped).toEqual(["stop", "inference"]);
+  });
+
+  // Why: stopping is what the user may need most; a question about starting something, left unanswered, must not
+  // hold it up. It still asks first, and the question it replaces must not count as a yes or a no.
+  it("stop_job takes the place of a waiting start question", async () => {
+    useTrainingStore.setState({ status: "running" });
+    const start = registry.call("start_inference", { target: "suggestions" }, JOBS);
+    await answerable("Run inference?");
+    const stop = registry.call("stop_job", { job_id: "training" }, JOBS);
+    expect(json(await start).status).toBe("withdrawn");
+    // Between the two questions nothing is up for a click to land on, and nothing else may ask.
+    expect(useConfirmStore.getState().request).toBeNull();
+    expect(await code(() => registry.call("start_inference", { target: "suggestions" }, JOBS))).toBe("BUSY");
+    await answerable("Stop training early?");
+    expect(stopped).toEqual([]);
+    expect(await code(() => registry.call("stop_job", { job_id: "training" }, JOBS))).toBe("BUSY");
+    expect(await code(() => registry.call("start_inference", { target: "suggestions" }, JOBS))).toBe("BUSY");
+    useConfirmStore.getState().respond(true);
+    expect(json(await stop).status).toBe("stopping");
+    expect(stopped).toEqual(["stop"]);
+    expect(started).toHaveLength(0);
+    // Both questions are over: the next one may ask.
+    const again = registry.call("start_inference", { target: "suggestions" }, JOBS);
+    await answer(true);
+    expect(json(await again).status).toBe("started");
   });
 
   // Why: SLEAP shows one confirm at a time; asking over the user's own dialog would cancel it and catch their click.
