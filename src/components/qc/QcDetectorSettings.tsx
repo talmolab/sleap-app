@@ -302,8 +302,8 @@ export function QcDetectorSettings({
           </TooltipProvider>
           {editingDefaults ? (
             <p className="text-[10px] text-muted-foreground">
-              Used by projects that have no Detector Settings of their own. Projects whose settings
-              you changed keep theirs.
+              Used by projects you haven&apos;t run Label QC in yet. The open project, and others
+              you&apos;ve run it in or changed the settings of, keep theirs.
             </p>
           ) : (
             <>
@@ -325,7 +325,7 @@ export function QcDetectorSettings({
                 className="h-5 px-1.5 text-[10px]"
                 onClick={saveAsDefault}
                 disabled={isProjectDefault}
-                title="Projects without their own Detector Settings start from these"
+                title="Projects you haven't run Label QC in yet start from these"
               >
                 Save as default for new projects
               </Button>

@@ -111,7 +111,7 @@ Export defaults, and what SLEAP keeps about your files. See [Import & Export](..
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Open SLP 3.0 files**](../guides/import-export.md#opening-projects) | For SLP 3.0 files with parts this version doesn't read. | Ask each time | The Open SLP format 3.0 file prompt ▸ Always do this | Right away. |  |
+| [**Open SLP 3.0 files**](../guides/import-export.md#opening-projects) | For files with parts SLEAP can't read. Editable still asks before losing any. | Ask each time | The Open SLP format 3.0 file prompt ▸ Always open View only | Right away. |  |
 | [**Dropping a project onto an open one**](../guides/import-export.md#opening-projects) | What happens when you drag a different .slp onto a window in use. | Ask each time | The Add this project? prompt ▸ Always do this | Right away. | Yes |
 | [**Frames to include**](../guides/import-export.md#labels-packages) | Which frames a labels package holds unless you pick others. | Labeled + suggested frames | Export Labels Package, Upload to SLEAP Share | Right away. |  |
 | [**Frame image format**](../guides/import-export.md#labels-packages) | How frames are stored inside .pkg.slp packages. JPEG files are smaller. | PNG | Export Labels Package, Extract Clip, Upload to SLEAP Share | Right away. |  |
@@ -149,11 +149,11 @@ Where jobs run, and the defaults each new training or inference run starts from.
 | [**Project**](../guides/training.md#full-configuration) | The W&B project new training configs log to. | — | Training ▸ Full Configuration ▸ W&B ▸ Project Name | **Next run** — For training configs set up from now on, unless a config names its own. |  |
 | [**Export format**](../guides/inference.md#exporting-a-model) | The format Export Model starts with. | ONNX | Predict ▸ Export Model… | **Next run** — The next time Export Model opens. Without an NVIDIA GPU it starts on ONNX. | Yes |
 | [**TensorRT precision**](../guides/inference.md#exporting-a-model) | Number precision of TensorRT exports. fp16 is fast and accurate enough for most. | fp16 | Predict ▸ Export Model… ▸ Precision | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
-| [**Export after training**](../guides/inference.md#exporting-a-model) | Whether the Training panel exports each trained model, and to which format. | Don't export | Training ▸ Full Configuration ▸ Export Model | **Next run** — For Training panels opened from now on. | Yes |
+| [**Export after training**](../guides/inference.md#exporting-a-model) | Whether the Training panel exports each trained model, and to which format. | Don't export | Training ▸ Full Configuration ▸ Export Model | **Next run** — For Training panels opened from now on. Without an NVIDIA GPU, TensorRT starts on ONNX. | Yes |
 
 ## Accounts
 
-Services SLEAP and its training tools sign in to. Keys stay in each tool's own credential store; SLEAP keeps no copy. See [Installation ▸ Accounts](../installation.md#accounts).
+Services SLEAP and its training tools sign in to. SLEAP keeps no copy of your Weights & Biases or Hugging Face key. See [Installation ▸ Accounts](../installation.md#accounts).
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
@@ -200,7 +200,7 @@ Where your preferences are kept, and resetting them. See [Preferences](../guides
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Preferences folder**](../guides/saving.md#where-preferences-live) | Opens the ~/.sleap/app folder, which keeps a backup copy of these preferences. Button: **Open folder** | — | — | — | Yes |
+| [**Preferences folder**](../guides/saving.md#where-preferences-live) | Opens ~/.sleap/app, which keeps a backup copy of these preferences. Button: **Open folder** | — | — | — | Yes |
 | [**Export preferences**](../guides/saving.md#where-preferences-live) | Saves your preferences to a file. Never sign-ins, recent files or projects. Button: **Export…** | — | — | — |  |
 | [**Import preferences**](../guides/saving.md#where-preferences-live) | Loads preferences from an exported file. Lists what will change first. Button: **Import…** | — | — | — |  |
 | [**Reset all preferences**](../guides/preferences.md#resetting) | Puts every preference back to its default. Lists what will change first. Button: **Reset…** | — | — | — |  |

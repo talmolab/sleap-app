@@ -4,20 +4,30 @@
  * undo step in the Preferences window.
  */
 
-import { useAppStore } from "@/stores/appStore";
+import { useAppStore, PREFERENCES_STORAGE_KEY } from "@/stores/appStore";
 import { confirmDialog } from "@/stores/confirmStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { resetPreferencesToDefaults } from "@/lib/preferences";
 import { useSkeletonInferenceSettingsStore } from "@/stores/inferenceStore";
 import { getPage } from "./pageList";
 import { SETTINGS, isAvailable, isModified } from "./registry";
-import type { SettingsPageId, ValueSetting } from "./types";
+import type { SettingDef, SettingsPageId, ValueSetting } from "./types";
 
-/** Settings a reset would change: available here, resettable, and not at their default. */
+/**
+ * Settings a reset would change: available here, resettable, and not at their
+ * default. A page's reset leaves hidden rows alone; resetting everything
+ * doesn't (what AI apps may do is hidden while they're off, and must not come
+ * back as it was). Hidden rows of the app store are reset with the rest of it.
+ */
 export function changedResettable(page?: SettingsPageId): ValueSetting[] {
+  const skipHidden = (s: SettingDef) => !!page || s.persisted?.storageKey === PREFERENCES_STORAGE_KEY;
   return SETTINGS.filter(
     (s): s is ValueSetting =>
-      (!page || s.page === page) && isAvailable(s) && s.resettable !== false && !s.hidden?.() && isModified(s),
+      (!page || s.page === page) &&
+      isAvailable(s) &&
+      s.resettable !== false &&
+      !(skipHidden(s) && s.hidden?.()) &&
+      isModified(s),
   );
 }
 

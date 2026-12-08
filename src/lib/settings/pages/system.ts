@@ -16,6 +16,7 @@ import { isPythonVersionCompatible } from "@/lib/sleapNnVersion";
 import { DEVICE_NAME_MAX } from "@/lib/protocolV1/deviceName";
 import { openPreferencesDirectory } from "@/lib/menu/menuActions";
 import { appSetting, storeSetting } from "../adapters";
+import { PREFERENCES_FOLDER } from "../preferencesFile";
 import { confirmAndResetAll } from "../reset";
 import { exportPreferences, importPreferences } from "../transfer";
 import type { SettingDef } from "../types";
@@ -326,7 +327,7 @@ export const ADVANCED_SETTINGS: SettingDef[] = [
     id: "advanced.openFolder",
     page: "advanced",
     label: "Preferences folder",
-    description: "Opens the ~/.sleap/app folder, which keeps a backup copy of these preferences.",
+    description: `Opens ${PREFERENCES_FOLDER}, which keeps a backup copy of these preferences.`,
     docs: "guides/saving#where-preferences-live",
     aliases: ["open preferences directory", "caches", "drafts"],
     platform: "desktop",

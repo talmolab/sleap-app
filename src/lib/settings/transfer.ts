@@ -11,15 +11,21 @@
  *   sleap-nn version notified
  * - no project data: track colors
  * - nothing that names this computer's files or itself: the Python
- *   interpreter, shared folders, video path fixes, the Connect device name
- * - no privacy choice: whether to share usage data is made on each computer
+ *   interpreter, shared folders, video path fixes, the Connect device name,
+ *   folders pinned in the remote folder browser
+ * - nothing about this computer's hardware or screen: the device and runtime
+ *   inference uses, the accelerator, GPUs and workers training uses, window sizes
+ * - no privacy or access choice, made on each computer: whether to share usage
+ *   data, who can reach this computer, whether AI apps may control SLEAP
  * - no one-time prompts already dismissed here
  *
  * Importing lists what will change and asks first (with the consequence of
  * any change that widens access). Settings that have a row in Preferences
- * change through the registry as one undo step; the rest (shortcuts, panel
- * layout, per-skeleton inference settings, …) go through their store's own
- * load checks. Fields this build doesn't know are ignored.
+ * change through the registry as one undo step; the rest (panel layout,
+ * per-skeleton inference settings, …) go through their store's own load
+ * checks. Fields that hold an object of settings (`OBJECT_FIELDS`) are merged
+ * into this computer's copy, so whatever the file leaves out stays as it is.
+ * Fields this build doesn't know are ignored.
  */
 
 import { APP_VERSION } from "@/lib/version";
@@ -29,13 +35,18 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { useAppStore, PERSISTED_KEYS, PREFERENCES_STORAGE_KEY, type AppState } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
-import { useManagedWorkerStore } from "@/stores/managedWorkerStore";
-import { useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { useRemoteBrowserStore } from "@/stores/remoteBrowserStore";
 import {
   SKELETON_INFERENCE_SETTINGS_STORAGE_KEY,
   useSkeletonInferenceSettingsStore,
 } from "@/stores/inferenceStore";
+import { sanitizeModelExportDefaults, sanitizeTrainingDefaults } from "@/lib/computeDefaults";
+import { resolveSavedInferenceSettings, sanitizeSavedInferenceSettings } from "@/lib/inferenceSettings";
+import { resolveSkeletonInferenceSettings } from "@/lib/multiSkeletonInference";
+import { DEFAULT_QC_SETTINGS, sanitizeQcSettings } from "@/lib/analyze/qc/settings";
+import { SORT_LABELS } from "@/lib/remoteBrowser";
+import { sanitizeOverrides } from "@/lib/shortcutEditing";
+import { sameValue } from "./crossWindowStorage";
 import { SETTINGS, formatValue, valuesEqual } from "./registry";
 import { listNames } from "./reset";
 import { isValueSetting, type ValueSetting } from "./types";
@@ -65,6 +76,8 @@ interface StoreSpec {
   title: string;
   fields: readonly string[];
   read: () => AnyState;
+  /** A field's value as the store would load it, where the store checks what it loads. */
+  normalize?: (field: string, value: unknown) => unknown;
   /** Apply fields that have no Preferences row. */
   write: (patch: AnyState) => void;
 }
@@ -78,19 +91,21 @@ function setter(store: { setState: (p: never) => void }) {
   return (patch: AnyState) => store.setState(patch as never);
 }
 
+/** `patch` through the app store's own load step, which repairs what an older or hand-edited file could get wrong. */
+function loadedByAppStore(patch: AnyState): AnyState {
+  const merge = useAppStore.persist.getOptions().merge;
+  const merged = (merge ? merge(patch, useAppStore.getState()) : patch) as AnyState;
+  return pick(merged, Object.keys(patch));
+}
+
 export const STORES: readonly StoreSpec[] = [
   {
     key: PREFERENCES_STORAGE_KEY,
     title: "SLEAP",
     fields: PERSISTED_KEYS.filter((k) => !APP_KEYS_NOT_EXPORTED.includes(k)) as string[],
     read: () => useAppStore.getState() as unknown as AnyState,
-    // Through the store's own load step, which repairs what an older or
-    // hand-edited file could get wrong (unknown shortcuts, missing panels).
-    write: (patch) => {
-      const merge = useAppStore.persist.getOptions().merge;
-      const merged = (merge ? merge(patch, useAppStore.getState()) : patch) as AnyState;
-      useAppStore.setState(pick(merged, Object.keys(patch)) as Partial<AppState>);
-    },
+    normalize: (field, value) => loadedByAppStore({ [field]: value })[field],
+    write: (patch) => useAppStore.setState(loadedByAppStore(patch) as Partial<AppState>),
   },
   {
     key: "sleap-app-environment",
@@ -107,27 +122,216 @@ export const STORES: readonly StoreSpec[] = [
     write: setter(useSkeletonInferenceSettingsStore),
   },
   {
-    key: "sleap-managed-worker",
-    title: "Sharing this computer",
-    fields: ["networkScope", "closeToTray"],
-    read: () => useManagedWorkerStore.getState() as unknown as AnyState,
-    write: setter(useManagedWorkerStore),
-  },
-  {
-    key: "sleap-ai-connector",
-    title: "AI apps",
-    fields: ["enabled"],
-    read: () => useAiConnectorStore.getState() as unknown as AnyState,
-    write: setter(useAiConnectorStore),
-  },
-  {
     key: "sleap-app-remote-browser",
     title: "Remote folder browser",
-    fields: ["view", "sort", "size", "columnWidth", "favorites"],
+    fields: ["view", "sort"],
     read: () => useRemoteBrowserStore.getState() as unknown as AnyState,
     write: setter(useRemoteBrowserStore),
   },
 ];
+
+// ── Fields that hold an object of settings ──
+
+interface ObjectField {
+  /** What goes in the file. Default: the whole value. */
+  forFile?: (value: unknown) => unknown;
+  /**
+   * The value to store: the file's `incoming` merged into `current`. Throws
+   * when the file's value can't be used; calls `skip` with the name of a part
+   * of it that can't.
+   */
+  merge: (incoming: unknown, current: unknown, skip: (part: string) => void) => unknown;
+}
+
+function isObject(v: unknown): v is AnyState {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function requireObject(v: unknown): AnyState {
+  if (!isObject(v)) throw new Error("not a value this setting takes");
+  return v;
+}
+
+function omit(state: AnyState, fields: readonly string[]): AnyState {
+  return Object.fromEntries(Object.entries(state).filter(([k]) => !fields.includes(k)));
+}
+
+/** The values the Inference panel's fields take: a range for a number (`int`: whole), else the choices. */
+const UNIT = { min: 0, max: 1 };
+const COUNT = { min: 1, max: 100, int: true };
+const AT_LEAST_0 = { min: 0, max: Infinity, int: true };
+const AT_LEAST_1 = { min: 1, max: Infinity, int: true };
+const INFERENCE_VALUES: Record<string, { min: number; max: number; int?: boolean } | readonly string[]> = {
+  batchSize: { min: 1, max: 128, int: true },
+  sampleCount: AT_LEAST_1,
+  maxInstances: COUNT,
+  peakThreshold: UNIT,
+  integralPatchSize: { min: 3, max: 15, int: true },
+  bboxNmsIou: UNIT,
+  nPoints: { min: 1, max: 50, int: true },
+  maxEdgeLengthRatio: UNIT,
+  distPenaltyWeight: { min: 0, max: 10 },
+  minLineScores: { min: -1, max: 1 },
+  trackingWindowSize: COUNT,
+  maxTracks: COUNT,
+  robust: UNIT,
+  minMatchPoints: AT_LEAST_0,
+  minNewTrackPoints: AT_LEAST_0,
+  trackingTargetInstanceCount: COUNT,
+  trackingPreCullIouThreshold: UNIT,
+  trackingCleanInstanceCount: COUNT,
+  trackingCleanIouThreshold: UNIT,
+  flowImgScale: { min: 0.1, max: 2 },
+  flowWindowSize: { min: 3, max: 99, int: true },
+  flowMaxLevels: { min: 1, max: 10, int: true },
+  kfInitFrameCount: AT_LEAST_1,
+  kfResetGapSize: AT_LEAST_1,
+  filterThreshold: UNIT,
+  filterMinVisibleNodes: AT_LEAST_0,
+  filterMinVisibleNodeFraction: UNIT,
+  filterMinMeanNodeScore: UNIT,
+  filterMinInstanceScore: UNIT,
+  filterMinCentroidDistance: { min: 0, max: Infinity },
+  existingPredictions: ["clear_all", "replace", "keep"],
+  trackerMethod: ["simple", "flow", "kalman"],
+  similarityMethod: ["oks", "iou", "centroids", "euclidean_dist"],
+  matchingMethod: ["hungarian", "greedy"],
+  scoringReduction: ["mean", "max", "robust_quantile"],
+  kfTrackFeatures: ["centroid", "keypoints"],
+  ensureChannels: ["auto", "rgb", "grayscale"],
+  filterMethod: ["iou", "oks"],
+};
+
+/** Whether an inference setting's field could hold `value` (its type is checked elsewhere). */
+function inferenceValueFits(key: string, value: unknown): boolean {
+  const allowed = Object.hasOwn(INFERENCE_VALUES, key) ? INFERENCE_VALUES[key] : undefined;
+  if (!allowed) return true;
+  if (Array.isArray(allowed)) return allowed.includes(value);
+  const { min, max, int } = allowed as { min: number; max: number; int?: boolean };
+  return typeof value !== "number" || (value >= min && value <= max && (!int || Number.isInteger(value)));
+}
+
+/** `saved` without the inference settings whose fields couldn't hold their value. */
+function fittingInference(saved: AnyState): AnyState {
+  return Object.fromEntries(Object.entries(saved).filter(([k, v]) => inferenceValueFits(k, v)));
+}
+
+/** `current` with each of `keys` the file has and `sanitize` accepts as it is. */
+function mergeAccepted(
+  incoming: AnyState,
+  current: AnyState,
+  keys: readonly string[],
+  sanitize: (raw: unknown) => object,
+  skip: (part: string) => void,
+): AnyState {
+  const out = { ...current };
+  for (const key of keys) {
+    if (!(key in incoming)) continue;
+    if (sameValue((sanitize({ ...current, [key]: incoming[key] }) as AnyState)[key], incoming[key])) {
+      out[key] = incoming[key];
+    } else skip(key);
+  }
+  return out;
+}
+
+/** Inference settings that only fit the computer they were made on. */
+const INFERENCE_MACHINE_KEYS = ["device", "runtime"] as const;
+/** The training defaults that aren't about one computer's hardware. */
+const TRAINING_PORTABLE_KEYS = ["wandbEntity", "wandbProject"] as const;
+
+const REMOTE_VIEWS = ["icons", "list", "columns"];
+
+const OBJECT_FIELDS: Record<string, ObjectField> = {
+  inferenceSettings: {
+    // Every setting, so importing it says the same thing on any computer.
+    forFile: (v) => (v === null ? null : omit({ ...resolveSavedInferenceSettings(v) }, INFERENCE_MACHINE_KEYS)),
+    merge: (incoming, current, skip) => {
+      const mine = sanitizeSavedInferenceSettings(current) as AnyState;
+      // Null: every setting at its default.
+      if (incoming === null) {
+        const kept = pick(mine, INFERENCE_MACHINE_KEYS);
+        return Object.keys(kept).length > 0 ? kept : null;
+      }
+      const theirs = omit(requireObject(incoming), INFERENCE_MACHINE_KEYS);
+      const usable = sanitizeSavedInferenceSettings(fittingInference(theirs)) as AnyState;
+      const known = resolveSavedInferenceSettings(null) as unknown as AnyState;
+      for (const key of Object.keys(theirs)) if (key in known && !(key in usable)) skip(key);
+      const merged = { ...mine, ...usable };
+      return sameValue(resolveSavedInferenceSettings(merged), resolveSavedInferenceSettings(current)) ? current : merged;
+    },
+  },
+  trainingDefaults: {
+    forFile: (v) => pick(v as AnyState, TRAINING_PORTABLE_KEYS),
+    merge: (incoming, current, skip) =>
+      mergeAccepted(requireObject(incoming), current as AnyState, TRAINING_PORTABLE_KEYS, sanitizeTrainingDefaults, skip),
+  },
+  modelExportDefaults: {
+    merge: (incoming, current, skip) =>
+      mergeAccepted(
+        requireObject(incoming),
+        current as AnyState,
+        Object.keys(current as AnyState),
+        sanitizeModelExportDefaults,
+        skip,
+      ),
+  },
+  qcDefaultSettings: {
+    merge: (incoming, current) => {
+      // Null: SLEAP's built-in settings.
+      if (incoming === null) return null;
+      const theirs = requireObject(incoming);
+      const base = sanitizeQcSettings(current ?? DEFAULT_QC_SETTINGS);
+      const enabled = { ...base.enabled, ...(isObject(theirs.enabled) ? theirs.enabled : {}) };
+      return sanitizeQcSettings({ ...base, ...theirs, enabled });
+    },
+  },
+  bySkeleton: {
+    // Added to this computer's: other skeletons keep their settings.
+    merge: (incoming, current, skip) => {
+      const out = { ...(current as AnyState) };
+      for (const [skeleton, saved] of Object.entries(requireObject(incoming))) {
+        const name = skeleton.split("|")[0] || "a skeleton";
+        if (!isObject(saved)) {
+          skip(name);
+          continue;
+        }
+        // What can't be used stays as it is here, or at its default.
+        const fits = fittingInference(saved);
+        const mine = isObject(out[skeleton]) ? out[skeleton] : {};
+        const merged = resolveSkeletonInferenceSettings({ ...mine, ...fits });
+        for (const [key, value] of Object.entries(saved)) {
+          if (Object.hasOwn(merged, key) && !sameValue((merged as unknown as AnyState)[key], value)) skip(`${name}: ${key}`);
+        }
+        out[skeleton] = merged;
+      }
+      return out;
+    },
+  },
+  shortcutOverrides: {
+    // The whole set of changed keys, as one. A set with no usable key doesn't
+    // clear the ones here; an empty set does (no keys were changed there).
+    merge: (incoming) => {
+      const theirs = requireObject(incoming);
+      const usable = sanitizeOverrides(theirs);
+      if (Object.keys(theirs).length > 0 && Object.keys(usable).length === 0) {
+        throw new Error("not a value this setting takes");
+      }
+      return usable;
+    },
+  },
+  sort: {
+    merge: (incoming, current) => {
+      const s = requireObject(incoming);
+      const ok =
+        typeof s.key === "string" &&
+        Object.hasOwn(SORT_LABELS, s.key) &&
+        (s.dir === "asc" || s.dir === "desc") &&
+        typeof s.foldersFirst === "boolean";
+      if (!ok) throw new Error("not a value this setting takes");
+      return { ...(current as AnyState), key: s.key, dir: s.dir, foldersFirst: s.foldersFirst };
+    },
+  },
+};
 
 export interface PreferencesFile {
   format: typeof PREFERENCES_FILE_FORMAT;
@@ -141,7 +345,12 @@ export interface PreferencesFile {
 export function buildPreferencesFile(now: Date = new Date()): PreferencesFile {
   const stores: Record<string, AnyState> = {};
   for (const spec of STORES) {
-    stores[spec.key] = JSON.parse(JSON.stringify(pick(spec.read(), spec.fields))) as AnyState;
+    const state = pick(spec.read(), spec.fields);
+    for (const field of Object.keys(state)) {
+      const forFile = OBJECT_FIELDS[field]?.forFile;
+      if (forFile) state[field] = forFile(state[field]);
+    }
+    stores[spec.key] = JSON.parse(JSON.stringify(state)) as AnyState;
   }
   return {
     format: PREFERENCES_FILE_FORMAT,
@@ -165,12 +374,31 @@ export interface ImportPlan {
   warnings: string[];
 }
 
-/** A Preferences row's setting for a store field, if it has one. */
+/**
+ * The Preferences row for a store field, if one row holds the whole field.
+ * (Several rows share an object field, each showing one of its settings.)
+ */
 function registryDef(storageKey: string, field: string): ValueSetting | undefined {
-  return SETTINGS.find(
+  const defs = SETTINGS.filter(
     (s): s is ValueSetting =>
       isValueSetting(s) && s.persisted?.storageKey === storageKey && s.persisted.path === field,
   );
+  return defs.length === 1 ? defs[0] : undefined;
+}
+
+/** Why `value` doesn't fit a row's control, or null. */
+function controlProblem(def: ValueSetting, value: unknown): string | null {
+  const c = def.control;
+  if (c.kind === "select") {
+    const options = typeof c.options === "function" ? c.options() : c.options;
+    return options.some((o) => o.value === String(value)) ? null : "not one of its choices";
+  }
+  if (c.kind === "slider" || c.kind === "number") {
+    if (typeof value !== "number" || !Number.isFinite(value)) return "not a number";
+    if (c.min !== undefined && value < c.min) return `less than ${c.min}`;
+    if (c.max !== undefined && value > c.max) return `more than ${c.max}`;
+  }
+  return null;
 }
 
 /** Whether `value` has the same kind of shape as the field's current value. */
@@ -187,7 +415,8 @@ function sameKind(value: unknown, current: unknown): boolean {
 export function planImport(text: string): ImportPlan {
   let data: Partial<PreferencesFile>;
   try {
-    data = JSON.parse(text) as Partial<PreferencesFile>;
+    // A "__proto__" key is never a setting, and assigning one changes an object's prototype.
+    data = JSON.parse(text, (key, value: unknown) => (key === "__proto__" ? undefined : value)) as Partial<PreferencesFile>;
   } catch {
     throw new Error("This isn't a SLEAP preferences file (it isn't JSON).");
   }
@@ -203,22 +432,30 @@ export function planImport(text: string): ImportPlan {
     if (!saved || typeof saved !== "object") continue;
     const state = spec.read();
     for (const field of spec.fields) {
-      if (!(field in saved)) continue;
-      const value = (saved as AnyState)[field];
+      if (!Object.hasOwn(saved, field)) continue;
+      let value = (saved as AnyState)[field];
       const def = registryDef(spec.key, field);
+      const name = def?.label ?? otherName(spec, field);
       const current = def?.persisted ? def.persisted.live() : state[field];
       if (valuesEqual(value, current)) continue;
-      if (!sameKind(value, current)) {
-        plan.skipped.push(`${def?.label ?? field}: not a value this setting takes`);
-        continue;
-      }
-      if (def) {
-        const c = def.control;
-        if (c.kind === "select" && Array.isArray(c.options) && !c.options.some((o) => o.value === String(value))) {
-          plan.skipped.push(`${def.label}: not one of its choices`);
+      const object = OBJECT_FIELDS[field];
+      if (object) {
+        try {
+          value = object.merge(value, current, (part) =>
+            plan.skipped.push(`${name} (${part}): not a value this setting takes`),
+          );
+        } catch (e) {
+          plan.skipped.push(`${name}: ${e instanceof Error ? e.message : String(e)}`);
           continue;
         }
-        const invalid = def.validate?.(value);
+      } else if (!sameKind(value, current) || (field === "view" && !REMOTE_VIEWS.includes(value as string))) {
+        plan.skipped.push(`${name}: not a value this setting takes`);
+        continue;
+      }
+      if (!def && spec.normalize) value = spec.normalize(field, value);
+      if (sameValue(value, current)) continue;
+      if (def) {
+        const invalid = controlProblem(def, value) ?? def.validate?.(value);
         if (invalid) {
           plan.skipped.push(`${def.label}: ${invalid}`);
           continue;
@@ -243,8 +480,10 @@ const OTHER_NAMES: Record<string, string> = {
   sidebarOpenPanels: "panel layout",
   sidebarCollapsedSections: "panel layout",
   inferenceSettings: "inference settings",
+  trainingDefaults: "training defaults",
+  modelExportDefaults: "model export defaults",
+  qcDefaultSettings: "Label QC defaults for new projects",
   bySkeleton: "per-skeleton inference settings",
-  favorites: "remote folder favorites",
 };
 
 function otherName(spec: StoreSpec, field: string): string {
@@ -266,7 +505,7 @@ export function describePlan(plan: ImportPlan): string {
   }
   if (plan.other.length > 0) {
     const names = [...new Set(plan.other.map((o) => otherName(o.spec, o.field)))];
-    parts.push(`Also replaced: ${listNames(names.map((label) => ({ label })), 8)}. Undo doesn't cover these.`);
+    parts.push(`Also changed: ${listNames(names.map((label) => ({ label })), 8)}. Undo doesn't cover these.`);
   }
   if (plan.warnings.length > 0) parts.push(plan.warnings.join("\n"));
   if (plan.skipped.length > 0) parts.push(`Not imported: ${plan.skipped.join("; ")}.`);

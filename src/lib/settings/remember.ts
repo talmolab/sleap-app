@@ -24,9 +24,13 @@ export function toastSavedDefault(settingId: string): void {
   });
 }
 
-/** A remembered answer was used instead of asking: say what happened, with a way to change it. */
-export function toastUsedDefault(text: string, settingId: string): void {
+/**
+ * A remembered answer was used instead of asking: say what happened, with a way
+ * to change it. Toasts with the same `id` replace each other (several files at once).
+ */
+export function toastUsedDefault(text: string, settingId: string, id?: string): void {
   toast(text, {
+    ...(id ? { id } : {}),
     action: { label: "Change", onClick: () => void openAt(settingId) },
   });
 }

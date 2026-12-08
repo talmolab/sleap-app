@@ -174,3 +174,8 @@ export function sanitizeModelExportDefaults(raw: unknown): ModelExportDefaults {
 export function startingExportFormat(defaults: ModelExportDefaults, gpuBackend: string | null): ExportFormat {
   return defaults.format !== "onnx" && gpuBackend !== "cuda" ? "onnx" : defaults.format;
 }
+
+/** The Training panel's starting "Export Model" choice, by the same rule. */
+export function startingPostTrainingExport(defaults: ModelExportDefaults, gpuBackend: string | null): PostTrainingExport {
+  return defaults.afterTraining === "tensorrt" && gpuBackend !== "cuda" ? "onnx" : defaults.afterTraining;
+}

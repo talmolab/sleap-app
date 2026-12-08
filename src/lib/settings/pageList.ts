@@ -61,7 +61,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "accounts",
     title: "Accounts",
-    intro: "Services SLEAP and its training tools sign in to. Keys stay in each tool's own credential store; SLEAP keeps no copy.",
+    intro: "Services SLEAP and its training tools sign in to. SLEAP keeps no copy of your Weights & Biases or Hugging Face key.",
     guide: "installation#accounts",
     guideTitle: "Installation ▸ Accounts",
   },

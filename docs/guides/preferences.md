@@ -151,8 +151,14 @@ saved in your project, so a `.slp` you send someone doesn't carry them.
 === "Desktop"
 
     Saved by the desktop app on this computer, for your user account, with a
-    backup copy in `~/.sleap/app/preferences.json`. All SLEAP windows use the
-    same preferences: a change in one window shows in the others.
+    copy in `preferences.json` in the folder **Advanced ▸ Preferences folder**
+    opens (normally `~/.sleap/app`). All SLEAP windows use the same
+    preferences: a change in one window shows in the others.
+
+    Each time you start SLEAP, the first change also keeps that file as it was
+    in `preferences.json.bak`. If the file is ever damaged, SLEAP uses the
+    `.bak` copy, keeps the damaged one as `preferences-unreadable-1.json`, and
+    tells you.
 
 === "Browser"
 
@@ -167,6 +173,22 @@ Sign-ins on the **Accounts** page aren't preferences: Weights & Biases and
 Hugging Face keys stay in each tool's own credential store, and SLEAP keeps no
 copy (see [Installation ▸ Accounts](../installation.md#accounts)). Exporting your
 preferences never includes them.
+
+### Moving preferences to another computer
+
+**Export preferences**, on the **Advanced** page, saves your preferences to a
+file. **Import preferences** loads one: it lists what will change, and what it
+can't use, and asks first. Settings the file doesn't mention stay as they are.
+
+The file leaves out what belongs to one computer, so it's safe to share:
+
+- sign-ins, recent files and anything about your projects
+- folders and file locations, such as the Python interpreter, shared folders,
+  video path fixes and folders pinned in the remote folder browser
+- hardware choices: the device and runtime for inference, and the accelerator,
+  GPUs and data loading for training
+- who can reach the computer, whether AI apps may control SLEAP, and whether to
+  share usage data
 
 The **Saved** line in a setting's details says where that setting is kept. A
 few things SLEAP remembers are kept apart from preferences — on the desktop, in
