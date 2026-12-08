@@ -95,8 +95,11 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
 ];
 
+export function isSettingsPageId(id: unknown): id is SettingsPageId {
+  return SETTINGS_PAGES.some((p) => p.id === id);
+}
+
+/** A page by id; the first page for an id this version doesn't have. */
 export function getPage(id: SettingsPageId): SettingsPage {
-  const page = SETTINGS_PAGES.find((p) => p.id === id);
-  if (!page) throw new Error(`Unknown settings page: ${id}`);
-  return page;
+  return SETTINGS_PAGES.find((p) => p.id === id) ?? SETTINGS_PAGES[0];
 }

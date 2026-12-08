@@ -17,13 +17,15 @@
  * preference change.
  */
 
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ExternalLink, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { isMac, isTauri } from "@/lib/platform";
+import { reportError } from "@/lib/analytics";
+import { toast } from "@/lib/notify";
 import { openExternal } from "@/lib/openExternal";
 import { settingDocsUrl } from "@/lib/settings/docs";
 import { getPage } from "@/lib/settings/pageList";
@@ -106,7 +108,38 @@ function RowList({ defs, focusId }: { defs: SettingDef[]; focusId: string | null
 export function PreferencesWindow() {
   const open = usePreferencesStore((s) => s.open);
   if (!open) return null;
-  return <PreferencesWindowBody />;
+  return (
+    <PreferencesErrorBoundary>
+      <PreferencesWindowBody />
+    </PreferencesErrorBoundary>
+  );
+}
+
+/**
+ * Keeps an error in the window from blanking the whole app: the window closes
+ * and says so, and reopens on General with no search, in case the page or the
+ * search it was on is what failed. Closing unmounts this, so reopening starts
+ * clean.
+ */
+class PreferencesErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("[preferences] The window failed:", error);
+    reportError("render", error?.message, error?.stack);
+    const st = usePreferencesStore.getState();
+    st.setPage("general");
+    st.closePreferences();
+    toast.error("Preferences ran into a problem and closed", { description: error?.message });
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
 }
 
 function PreferencesWindowBody() {
@@ -149,12 +182,13 @@ function PreferencesWindowBody() {
 
   const pages = pagesWithSettings();
   const page = getPage(st.page);
+  const pageId = page.id;
 
   const visible = (d: SettingDef) => !d.hidden?.() && (!st.changedOnly || isModified(d));
   const pageDefs = useMemo(
-    () => SETTINGS.filter((d) => d.page === st.page && visible(d)),
+    () => SETTINGS.filter((d) => d.page === pageId && visible(d)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [st.page, st.changedOnly, version],
+    [pageId, st.changedOnly, version],
   );
   const results = useMemo(
     () =>
@@ -166,7 +200,7 @@ function PreferencesWindowBody() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [st.query, st.changedOnly, version],
   );
-  const changedOnPage = changedResettable(st.page);
+  const changedOnPage = changedResettable(pageId);
 
   const onDragStart = (e: ReactPointerEvent) => {
     if ((e.target as HTMLElement).closest("input,button")) return;
@@ -253,7 +287,7 @@ function PreferencesWindowBody() {
         <nav aria-label="Preference pages" className="w-48 shrink-0 overflow-y-auto border-r border-border p-2">
           {pages.map((p) => {
             const changed = SETTINGS.filter((d) => d.page === p.id && isAvailable(d) && isModified(d)).length;
-            const current = !st.query && p.id === st.page;
+            const current = !st.query && p.id === pageId;
             return (
               <button
                 key={p.id}
@@ -400,7 +434,7 @@ function PreferencesWindowBody() {
                 return;
               }
               setConfirmReset(false);
-              await resetPage(st.page);
+              await resetPage(pageId);
             }}
           >
             {confirmReset ? `Reset ${listNames(changedOnPage, 3)}?` : "Restore page defaults"}

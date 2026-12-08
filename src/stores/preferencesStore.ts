@@ -11,7 +11,7 @@
 
 import { create } from "zustand";
 import { valuesEqual } from "@/lib/settings/values";
-import { SETTINGS_PAGES } from "@/lib/settings/pageList";
+import { isSettingsPageId } from "@/lib/settings/pageList";
 import { isValueSetting, type SettingDef, type SettingsPageId } from "@/lib/settings/types";
 import { countPreference } from "@/lib/analytics";
 import { isTauri } from "@/lib/platform";
@@ -93,7 +93,8 @@ const LAST_PAGE_KEY = "sleap-app-preferences-window";
 function loadLastPage(): SettingsPageId {
   try {
     const v = localStorage.getItem(LAST_PAGE_KEY);
-    if (v) return v as SettingsPageId;
+    // Another version of SLEAP may have saved a page this one doesn't have.
+    if (isSettingsPageId(v)) return v;
   } catch {
     /* storage blocked: start on Display */
   }
@@ -218,7 +219,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       // Ids are `<page>.<name>`, so the page is known even before the
       // registry has loaded.
       const idPage = target?.id?.split(".")[0];
-      const fromId = SETTINGS_PAGES.some((p) => p.id === idPage) ? (idPage as SettingsPageId) : undefined;
+      const fromId = isSettingsPageId(idPage) ? idPage : undefined;
       const page = def?.page ?? fromId ?? target?.page ?? get().page;
       saveLastPage(page);
       set({
