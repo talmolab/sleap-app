@@ -6,6 +6,7 @@
  */
 import type { TrackJobSpec } from "@/lib/sleapConnect";
 import type { InferenceConfig } from "@/stores/inferenceStore";
+import { isBoxPipeline } from "@/platform/inferenceArgs";
 
 export interface RemoteTrackSpecContext {
   /** Worker-side labels/data path. */
@@ -61,6 +62,7 @@ function trackOptionFields(config: InferenceConfig) {
     batch_size: config.batchSize,
     peak_threshold: config.peakThreshold,
     max_instances: config.maxInstances ?? undefined,
+    bbox_nms_iou: isBoxPipeline(config.pipeline) && config.bboxNmsIou != null ? config.bboxNmsIou : undefined,
     integral_refinement: config.integralRefinement ? ("integral" as const) : ("none" as const),
     integral_patch_size: config.integralRefinement ? config.integralPatchSize : undefined,
     ...(config.pipeline === "bottom-up" || config.pipeline === "bottom-up-id"

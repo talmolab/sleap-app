@@ -12,6 +12,7 @@ import baselineBboxCenternet from "@/assets/training_profiles/baseline.bbox_cent
 import baselineBboxSsd from "@/assets/training_profiles/baseline.bbox_ssd.yaml?raw";
 import baselineMediumRfTopdownBbox from "@/assets/training_profiles/baseline_medium_rf.topdown_bbox.yaml?raw";
 import baselineLargeRfTopdownBbox from "@/assets/training_profiles/baseline_large_rf.topdown_bbox.yaml?raw";
+import baselineMultiClassTopdownBbox from "@/assets/training_profiles/baseline.multi_class_topdown_bbox.yaml?raw";
 import type { ModelType } from "@/stores/trainingStore";
 import type { BackboneProfileRecommendation } from "@/lib/modelStats";
 
@@ -40,6 +41,7 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
   { filename: "baseline.bbox_ssd.yaml", headType: "bbox", label: "Preset: Box Detector (SSD)", content: baselineBboxSsd },
   { filename: "baseline_medium_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Medium RF)", content: baselineMediumRfTopdownBbox },
   { filename: "baseline_large_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Large RF)", content: baselineLargeRfTopdownBbox },
+  { filename: "baseline.multi_class_topdown_bbox.yaml", headType: "multi_class_topdown_bbox", label: "Preset: Multi-Class Top-Down, Box Crops", content: baselineMultiClassTopdownBbox },
 ];
 
 /**
@@ -47,7 +49,8 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
  * Slot "centroid" maps directly. Slot "centered_instance" is the crop-stage
  * model of a two-stage pipeline: "centered_instance_bbox" (box crops) in a
  * top-down-box pipeline, "multi_class_topdown" (poses + identity) in a
- * top-down-ID pipeline, else "centered_instance"; slot "bbox" is the "bbox"
+ * top-down-ID pipeline, "multi_class_topdown_bbox" in a top-down-ID-box
+ * pipeline, else "centered_instance"; slot "bbox" is the "bbox"
  * detector family (see lib/bboxModels.ts — match trained runs with
  * `headTypeMatches`). Slot "config" depends on the pipeline modelType.
  */
@@ -56,6 +59,7 @@ export function slotToHeadType(modelType: ModelType, slot: string): string {
   if (slot === "bbox") return "bbox";
   if (slot === "centered_instance") {
     if (modelType === "top_down_bbox") return "centered_instance_bbox";
+    if (modelType === "top_down_bbox_id") return "multi_class_topdown_bbox";
     if (modelType === "top_down_id") return "multi_class_topdown";
     return "centered_instance";
   }

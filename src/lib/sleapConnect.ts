@@ -68,6 +68,8 @@ export interface TrackJobSpec {
    * applies them.
    */
   max_instances?: number;
+  /** Box pipelines: sleap-nn's `--bbox_nms_iou` (omitted = the model's default). */
+  bbox_nms_iou?: number;
   integral_refinement?: "integral" | "none";
   integral_patch_size?: number;
   n_points?: number;

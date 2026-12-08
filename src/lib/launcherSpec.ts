@@ -158,6 +158,8 @@ const HEAD_TYPES_TO_MODEL_TYPE: Array<{ headTypes: string[]; modelType: ModelTyp
   { headTypes: ["bbox_ssd"], modelType: "bbox" },
   { headTypes: ["bbox_centernet", "centered_instance"], modelType: "top_down_bbox" },
   { headTypes: ["bbox_ssd", "centered_instance"], modelType: "top_down_bbox" },
+  { headTypes: ["bbox_centernet", "multi_class_topdown"], modelType: "top_down_bbox_id" },
+  { headTypes: ["bbox_ssd", "multi_class_topdown"], modelType: "top_down_bbox_id" },
 ];
 
 /**

@@ -16,6 +16,7 @@ export const INFERENCE_DEFAULTS: Omit<InferenceConfig, "modelPaths" | "videoInde
   runtime: "auto",
   maxInstances: null,
   peakThreshold: 0.2,
+  bboxNmsIou: null,
   integralRefinement: true,
   integralPatchSize: 5,
   nPoints: 10,

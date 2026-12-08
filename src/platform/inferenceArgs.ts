@@ -13,7 +13,12 @@
  * only argv change is the subcommand name.
  */
 
-import type { InferenceConfig } from "@/stores/inferenceStore";
+import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
+
+/** Whether a pipeline's first (or only) stage is a box detector (sleap-nn >= 0.3.5). */
+export function isBoxPipeline(pipeline: PipelineType | null | undefined): boolean {
+  return pipeline === "bbox" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
+}
 
 /**
  * Minimum `sleap-nn` version the app targets with the `predict` subcommand.
@@ -247,6 +252,12 @@ export function buildInferenceArgs(
     args.push("--max_instances", String(config.maxInstances));
   }
   args.push("--peak_threshold", String(config.peakThreshold));
+  // Box detectors' IoU-NMS (sleap-nn 0.3.5+, predict only; `track` refuses box
+  // models anyway). Unset keeps the model's own default: 0.45 for SSD, off for
+  // CenterNet.
+  if (isBoxPipeline(config.pipeline) && config.bboxNmsIou != null) {
+    args.push("--bbox_nms_iou", String(config.bboxNmsIou));
+  }
 
   // Peak refinement. sleap-nn refines by default ("integral"), so turning it off
   // has to be said: only the value "none" disables it (every version; 0.2.x only

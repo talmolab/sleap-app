@@ -26,6 +26,7 @@ function baseConfig(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
     runtime: "auto",
     maxInstances: null,
     peakThreshold: 0.2,
+    bboxNmsIou: null,
     integralRefinement: false,
     integralPatchSize: 5,
     nPoints: 10,

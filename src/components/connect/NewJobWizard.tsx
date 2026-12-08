@@ -97,6 +97,7 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   // Box models need sleap-nn >= 0.3.5 on the worker (checked below).
   { value: "bbox", label: "Box Detector" },
   { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
+  { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
 ];
 
 /**

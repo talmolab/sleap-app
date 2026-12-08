@@ -27,6 +27,7 @@ import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { isTauri } from "../../platform/index";
 import { pipelineModelsProblem, readModelHead, type ModelHead } from "@/lib/modelDiscovery";
 import { detectGpu } from "../../platform/backend";
+import { isBoxPipeline } from "@/platform/inferenceArgs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/NumberInput";
@@ -97,6 +98,7 @@ const PIPELINE_OPTIONS: { value: PipelineType; label: string; desc: string }[] =
     { value: "bottom-up-id", label: "Bottom-Up + ID", desc: "Bottom-up with identity classification." },
     { value: "bbox", label: "Box Detector", desc: "One box-detector model: a box around each animal, no poses. Needs sleap-nn 0.3.5+." },
     { value: "top-down-bbox", label: "Top-Down (Box Crops)", desc: "Two models: box detector + centered instance. Needs sleap-nn 0.3.5+." },
+    { value: "top-down-bbox-id", label: "Top-Down + ID (Box Crops)", desc: "Two models: box detector + multi-class top-down (poses and identity). Needs sleap-nn 0.3.5+." },
     { value: "centroid", label: "Centroid Only", desc: "One centroid model: one point per animal. On a 1-node skeleton that's the whole pose; on a larger skeleton the points are shown as centroids. Needs sleap-nn 0.3.5+." },
   ];
 
@@ -652,6 +654,7 @@ function InferencePanelContent() {
   const [maxInstances, setMaxInstances] = useState<number | null>(DEFAULTS.maxInstances);
   const [noMaxInstances, setNoMaxInstances] = useState(true);
   const [peakThreshold, setPeakThreshold] = useState(DEFAULTS.peakThreshold);
+  const [bboxNmsIou, setBboxNmsIou] = useState<number | null>(DEFAULTS.bboxNmsIou);
   const [integralRefinement, setIntegralRefinement] = useState(DEFAULTS.integralRefinement);
   const [integralPatchSize, setIntegralPatchSize] = useState(DEFAULTS.integralPatchSize);
   const [nPoints, setNPoints] = useState(DEFAULTS.nPoints);
@@ -941,7 +944,7 @@ function InferencePanelContent() {
     !multiSkeleton && !trackOnly && pipeline === "centroid"
       ? centroidOnlyProblem({ remote: remoteEnabled, sleapNnVersion })
       : !multiSkeleton && !trackOnly && remoteEnabled && workerSleapNn !== null &&
-          (pipeline === "bbox" || pipeline === "top-down-bbox")
+          isBoxPipeline(pipeline)
         ? (bboxRemoteProblem(workerSleapNn) ?? bboxRemoteInferenceProblem(workerFeatures))
         : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
@@ -973,7 +976,7 @@ function InferencePanelContent() {
       ? null
       : pipelineModelsProblem(pipeline, activeModelPaths.map((p) => (remoteEnabled ? null : (modelHeads[p] ?? null))));
   const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
-  const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox";
+  const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
   // sleap-nn tracks poses and masks only, not a detector's boxes.
   // A Centroid Only run on a multi-node skeleton writes centroids, which
   // sleap-nn doesn't track (on a 1-node skeleton it writes instances).
@@ -1002,6 +1005,7 @@ function InferencePanelContent() {
         if (v != null) setMaxInstances(v);
       },
       peakThreshold: (v) => v != null && setPeakThreshold(v),
+      bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
       integralRefinement: (v) => v != null && setIntegralRefinement(v),
       integralPatchSize: (v) => v != null && setIntegralPatchSize(v),
       nPoints: (v) => v != null && setNPoints(v),
@@ -1094,6 +1098,7 @@ function InferencePanelContent() {
       existingPredictions, batchSize, device, runtime,
       maxInstances: noMaxInstances ? null : maxInstances,
       peakThreshold,
+      bboxNmsIou,
       integralRefinement, integralPatchSize,
       nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
       // Track-only implies tracking is always on, regardless of the
@@ -1322,6 +1327,8 @@ function InferencePanelContent() {
                     ? "Add model directories — at least one per skeleton you want to predict."
                     : pipeline === "top-down-bbox"
                     ? "Add two directories (box detector + centered-instance)."
+                    : pipeline === "top-down-bbox-id"
+                    ? "Add two directories (box detector + multi-class top-down)."
                     : isTopDown ? "Add two directories (centroid + centered-instance)." : "Add a model directory."}
                 </p>
               ) : (
@@ -1535,6 +1542,18 @@ function InferencePanelContent() {
                 <>
                   <NumField label="Peak threshold" value={peakThreshold} onChange={setPeakThreshold}
                     min={0} max={1} step={0.05} disabled={isRunning} />
+
+                  {isBoxPipeline(pipeline) && !trackOnly && (
+                    <NullableNumField
+                      label="Box overlap (NMS IoU)"
+                      hint="Two detected boxes that overlap by more than this IoU are merged into the higher-scoring one. Lower merges more; 1 never merges, so touching animals keep separate boxes. Empty (Auto) keeps the model's default: 0.45 for SSD, off for CenterNet."
+                      value={bboxNmsIou}
+                      onChange={setBboxNmsIou}
+                      min={0} max={1} step={0.05}
+                      placeholder="Auto"
+                      disabled={isRunning}
+                    />
+                  )}
 
                   <div className="space-y-1">
                     <NumField label="Max instances" value={maxInstances ?? 0}
@@ -1841,6 +1860,7 @@ function InferencePanelContent() {
         onResetDefaults={() => {
           if (activeRunKey) resetSkeletonSettings(activeRunKey);
           setPeakThreshold(DEFAULTS.peakThreshold);
+          setBboxNmsIou(DEFAULTS.bboxNmsIou);
           setMaxInstances(DEFAULTS.maxInstances); setNoMaxInstances(DEFAULTS.maxInstances === null);
           setIntegralRefinement(DEFAULTS.integralRefinement);
           setIntegralPatchSize(DEFAULTS.integralPatchSize);
