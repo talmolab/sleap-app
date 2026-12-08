@@ -76,10 +76,10 @@ import {
   histogramFromRgba,
   histogramRange,
   isIdentityAdjust,
-  isShownInverted,
   windowOnVideoSwitch,
 } from "../../lib/intensity";
 import type { RawPixelFrame } from "@talmolab/sleap-io.js";
+import { NativeFrameReader } from "../../lib/nativeFrames";
 import { syncTiffFrameCount } from "../../lib/videoPixelInfo";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
@@ -615,6 +615,7 @@ export function VideoPlayer() {
   const frameRawRef = useRef<RawPixelFrame | null>(null);
   // Whether the decoded frame shows those native pixels inverted (MinIsWhite).
   const frameInvertRef = useRef(false);
+  const nativeFramesRef = useRef<NativeFrameReader | null>(null);
   const frameImageDataRef = useRef<ImageData | null>(null);
   const frameVersionRef = useRef(0);
   const frameRgbaRef = useRef<{ version: number; data: Uint8ClampedArray | null } | null>(null);
@@ -1096,6 +1097,7 @@ export function VideoPlayer() {
       prevFrameIdxRef.current = null;
       // New video: forget the previous one's per-frame "missing" indices.
       missingFramesRef.current = new Set();
+      nativeFramesRef.current?.clear();
     }
 
     // Read-ahead prefetch decision (see shouldPrefetch): ON for sequential
@@ -1251,16 +1253,20 @@ export function VideoPlayer() {
         // A deep (>8-bit) video's native pixels: the intensity window, its
         // histogram and Auto work in native units (lib/intensity.ts). The 8-bit
         // frame above stays what everything else (export, embedding, ...) reads.
-        // TIFF backends cache the raw frame getFrame just decoded, so this is
-        // normally a cache hit.
+        // TIFF stacks cache the raw frame getFrame just decoded, so this is
+        // normally a cache hit; image sequences decode it once more.
         const dtype = video.dtype ?? "uint8";
         let rawFrame: RawPixelFrame | null = null;
+        let rawInverted = false;
         if (dtype !== "uint8") {
           try {
-            rawFrame = await video.getRawFrame(frameIdx, {
+            nativeFramesRef.current ??= new NativeFrameReader();
+            const native = await nativeFramesRef.current.read(video, frameIdx, {
               signal: abortController.signal,
               prefetch: false,
             });
+            rawFrame = native?.raw ?? null;
+            rawInverted = native?.inverted ?? false;
           } catch (err) {
             console.warn("[intensity] native frame read failed:", err);
           }
@@ -1293,7 +1299,7 @@ export function VideoPlayer() {
           });
         }
         frameRawRef.current = rawFrame;
-        frameInvertRef.current = rawFrame !== null && isShownInverted(video.backend);
+        frameInvertRef.current = rawInverted;
         frameImageDataRef.current = frameImageData;
         frameVersionRef.current += 1;
 
