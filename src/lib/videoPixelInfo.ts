@@ -51,3 +51,17 @@ export function hyperstackNote(video: Pick<Video, "backend">): string | null {
   const tiff = tiffBackendOf(video.backend);
   return tiff ? describeTiffSeries(tiff.series) : null;
 }
+
+/**
+ * Shorten a TIFF stack's video to the frames its reader found. The reader may
+ * take a frame count from the file's metadata and correct it only when a read
+ * runs past the last page; a grayscale or crop wrapper gives the video a shape
+ * of its own, which that correction doesn't reach. Returns true if it changed.
+ */
+export function syncTiffFrameCount(video: Pick<Video, "backend" | "shape">): boolean {
+  const frames = tiffBackendOf(video.backend)?.shape[0];
+  const shape = video.shape;
+  if (!frames || !shape || frames >= shape[0]) return false;
+  video.shape = [frames, shape[1], shape[2], shape[3]];
+  return true;
+}

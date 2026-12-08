@@ -7,8 +7,9 @@
 import { describe, it, expect } from "../bun-test";
 import path from "node:path";
 import fs from "node:fs";
+import { tinyTiff } from "./helpers/tinyTiff";
 import { GrayscaleVideoBackend, TiffVideoBackend, Video } from "@talmolab/sleap-io.js";
-import { describeTiffSeries, displayedDtype, hyperstackNote, tiffBackendOf } from "@/lib/videoPixelInfo";
+import { describeTiffSeries, displayedDtype, hyperstackNote, syncTiffFrameCount, tiffBackendOf } from "@/lib/videoPixelInfo";
 
 const tiff = async (name: string) => {
   const file = new File([fs.readFileSync(path.join(import.meta.dir, "..", "fixtures", "tiff", name))], name);
@@ -38,5 +39,27 @@ describe("videoPixelInfo", () => {
     const inner = await tiff("multipage.tif");
     expect(tiffBackendOf(GrayscaleVideoBackend.wrap({ inner, grayscale: true }))).toBe(inner);
     expect(tiffBackendOf(null)).toBeNull();
+  });
+});
+
+describe("syncTiffFrameCount", () => {
+  it("shortens a wrapped stack's video when its reader found fewer frames", async () => {
+    const data = new Uint16Array(8 * 6 * 3);
+    const description = "ImageJ=1.53t\nimages=3\n";
+    const tiff = await TiffVideoBackend.create(
+      new File([tinyTiff({ width: 8, height: 6, data, description })], "stack.tif")
+    );
+    const video = new Video({ filename: "stack.tif", openBackend: false });
+    video.backend = GrayscaleVideoBackend.wrap({ inner: tiff, grayscale: true });
+    video.shape = [...video.backend.shape!];
+    expect(syncTiffFrameCount(video)).toBe(false);
+    tiff.shape[0] = 2; // what the reader does when page 2 isn't there
+    expect(syncTiffFrameCount(video)).toBe(true);
+    expect(video.shape).toEqual([2, 6, 8, 1]);
+  });
+
+  it("leaves other videos alone", () => {
+    const video = { backend: { shape: [2, 6, 8, 1] }, shape: [9, 6, 8, 1] };
+    expect(syncTiffFrameCount(video as never)).toBe(false);
   });
 });
