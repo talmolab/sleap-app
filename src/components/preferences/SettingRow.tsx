@@ -185,7 +185,8 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
   const valueDef = isValueSetting(def) ? def : null;
   const modified = valueDef ? !valuesEqual(value, valueDef.default) : false;
   const apply = def.apply ?? "live";
-  const note = def.note?.() ?? null;
+  const locked = def.locked?.() ?? null;
+  const note = locked ?? def.note?.() ?? null;
   const flashed = flash && flash.id === def.id && now - flash.at < 2600 ? flash : null;
   const noteShown = flash && flash.id === def.id && flash.ok && apply !== "live" && now - flash.at < 8000;
 
@@ -200,6 +201,10 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
       clearTimeout(t2);
     };
   }, [flash, def.id]);
+
+  useEffect(() => {
+    if (available) def.onShow?.();
+  }, [available, def]);
 
   useEffect(() => {
     if (highlight) rowRef.current?.scrollIntoView({ block: "center" });
@@ -252,7 +257,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
             </span>
           )}
         </div>
-        <p className="mt-0.5 text-xs text-muted-foreground">{def.description}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{def.liveDescription?.() ?? def.description}</p>
         {note && <p className="mt-0.5 text-xs text-amber-700 dark:text-amber-300">{note}</p>}
       </div>
 
@@ -261,7 +266,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
           <SettingControl
             def={valueDef}
             value={value}
-            disabled={!available}
+            disabled={!available || locked !== null}
             onChange={(v) => void change(v)}
             error={error}
             setError={setError}
@@ -277,7 +282,7 @@ export function SettingRow({ def, highlight }: { def: SettingDef; highlight?: bo
             {def.control.buttonLabel}
           </Button>
         ) : null}
-        {modified && available && def.resettable !== false && valueDef && (
+        {modified && available && !locked && def.resettable !== false && valueDef && (
           <Button
             size="icon"
             variant="ghost"

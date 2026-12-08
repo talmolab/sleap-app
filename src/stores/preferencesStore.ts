@@ -65,6 +65,8 @@ interface PreferencesState {
   pendingRestart: string[];
   restartBannerHidden: boolean;
   toast: PreferencesToast | null;
+  /** An app update is being installed (the Environment panel's Update button). */
+  appUpdateInstalling: boolean;
 
   openPreferences: (target?: OpenTarget) => void;
   closePreferences: () => void;
@@ -228,6 +230,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
     pendingRestart: [],
     restartBannerHidden: false,
     toast: null,
+    appUpdateInstalling: false,
 
     openPreferences: (target) => {
       const def = target?.id ? getSetting(target.id) : undefined;
@@ -265,7 +268,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
         if (!valuesEqual(def.get(), value)) await def.set(value);
         return null;
       }
-      const invalid = def.validate?.(value);
+      const invalid = def.locked?.() ?? def.validate?.(value);
       if (invalid) return invalid;
       const error = await write(def, value);
       markSaved(id, error);
@@ -301,7 +304,7 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       let error: string | null = null;
       for (const { id, value } of changes) {
         const def = await findSetting(id);
-        if (!def || !isValueSetting(def)) continue;
+        if (!def || !isValueSetting(def) || def.locked?.()) continue;
         const prev = def.get();
         if (valuesEqual(prev, value)) continue;
         error = (await write(def, value)) ?? error;
@@ -321,6 +324,13 @@ export const usePreferencesStore = create<PreferencesState>()((set, get) => {
       if (!entry) {
         set({ toast: { text: "Nothing to undo.", undo: false, at: Date.now() } });
         return;
+      }
+      for (const c of entry.changes) {
+        const reason = getSetting(c.id)?.locked?.();
+        if (reason) {
+          set({ toast: { text: reason, undo: false, at: Date.now() } });
+          return;
+        }
       }
       set((s) => ({ history: s.history.slice(0, -1) }));
       let error: string | null = null;

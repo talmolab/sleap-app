@@ -104,6 +104,8 @@ export interface SettingDef<T = any> {
   label: string;
   /** One line, under 15 words: what it changes. */
   description: string;
+  /** Replaces `description` on the row when it depends on the user's setup (their shortcut keys). */
+  liveDescription?: () => string;
   /** Docs path + anchor, e.g. `guides/view#color`. Missing = not documented yet. */
   docs?: string;
   /** Other places to change it: menu path and key, e.g. `View ▸ Show Edges · T`. */
@@ -128,6 +130,10 @@ export interface SettingDef<T = any> {
   validate?: (value: T) => string | null;
   /** A line under the description about the current state, or null for none. */
   note?: () => string | null;
+  /** Why it can't be changed right now (an install is using it), or null. */
+  locked?: () => string | null;
+  /** Called when its row appears, e.g. to look up its options. */
+  onShow?: () => void;
   /** Hide the row (e.g. a reduction picker when the graph has none). */
   hidden?: () => boolean;
   /** Reset leaves it alone (update channel, usage data). Default true. */
