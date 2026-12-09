@@ -1280,6 +1280,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#intensity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Intensity
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rotation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rotation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#color" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1605,6 +1627,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1873,6 +1922,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../reference/formats/" class="md-nav__link">
         
   
@@ -1935,6 +2011,33 @@
     
   
   Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
 
     
   </span>
@@ -2181,6 +2284,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#intensity" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Intensity
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rotation" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rotation
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#color" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2232,8 +2357,11 @@
 
 
 <h1 id="view-display">View &amp; Display<a class="headerlink" href="#view-display" title="Permanent link">&para;</a></h1>
-<p>Everything here lives under the <strong>View</strong> menu, and most of it is also in the
-<strong>View</strong> panel.</p>
+<p>Quick toggles (what is shown, zoom, text size) are in the <strong>View</strong> menu and the
+<strong>View</strong> panel. Lasting display settings — style, color, sizes, trails, the
+magnifier — are in <strong>File ▸ Preferences…</strong> (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span>), on the <strong>Display</strong>
+and <strong>Magnifier &amp; trails</strong> pages; the <strong>View</strong> panel links to each of them.
+Changes there show on the canvas as you make them.</p>
 <h2 id="zoom-and-pan">Zoom and pan<a class="headerlink" href="#zoom-and-pan" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2309,7 +2437,7 @@ are checkboxes that stay on, and only one can be on at a time:</p>
 </tr>
 <tr>
 <td>Hold <span class="keys"><kbd class="key-space">Space</kbd></span> and drag</td>
-<td>Pan</td>
+<td>Pan (a quick tap of <span class="keys"><kbd class="key-space">Space</kbd></span> plays or pauses instead)</td>
 </tr>
 <tr>
 <td>Drag on empty canvas</td>
@@ -2327,15 +2455,15 @@ drag nodes in pan mode. In pan mode, <span class="keys"><kbd class="key-space">S
 <span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag zooms, and double-clicking empty canvas resets the view.</p>
 <p>Two aids for precision work:</p>
 <ul>
-<li><strong>Crosshair When Zoomed</strong> — draws crosshairs so you can line a point up exactly</li>
+<li><strong>Crosshair when zoomed</strong> (Preferences ▸ Display) — draws crosshairs so you can line a point up exactly</li>
 <li><strong>Magnifier When Moving Nodes</strong> — a zoomed view in the top-right corner of the
   video while you drag a node, while you place nodes, or while you hold
   <span class="keys"><kbd class="key-shift">Shift</kbd></span>. The magnifier button on the video turns it on and off too, and the
-  <strong>View</strong> panel sets its size and zoom.</li>
-<li><strong>Play Neighboring Frames in Magnifier</strong> — while the magnifier is up from
+  <strong>Magnifier &amp; trails</strong> page of Preferences sets its size and zoom.</li>
+<li><strong>Play neighboring frames in the magnifier</strong> (Preferences ▸ Magnifier &amp; trails) — while the magnifier is up from
   holding <span class="keys"><kbd class="key-shift">Shift</kbd></span> or placing nodes (not while dragging), it loops through the
   frames around the current one, so you see the motion around the point you're
-  labeling. In the <strong>View</strong> panel, choose earlier and/or later frames and how
+  labeling. On the same page, choose earlier and/or later frames and how
   many on each side (1–10, default 2).</li>
 </ul>
 <h2 id="what-gets-drawn">What gets drawn<a class="headerlink" href="#what-gets-drawn" title="Permanent link">&para;</a></h2>
@@ -2401,8 +2529,39 @@ instances show "--".</p>
 </tr>
 </tbody>
 </table>
+<h2 id="intensity">Intensity<a class="headerlink" href="#intensity" title="Permanent link">&para;</a></h2>
+<p>The <strong>Intensity</strong> section of the <strong>View</strong> panel changes how the video's pixels
+are shown. It never changes the video, exported clips, or embedded frames.</p>
+<ul>
+<li><strong>Histogram with min/max handles</strong> — drag the red (min) and teal (max) lines,
+  or type <strong>Min</strong>/<strong>Max</strong>. Pixels at or below min are black, at or above max
+  white, and the range between is stretched to fill it.</li>
+<li><strong>Auto</strong> — sets min and max from the current frame, leaving 0.35% of its
+  pixels saturated at each end (like ImageJ's Auto).</li>
+<li><strong>Reset</strong> — back to the video's own window, gamma 1, not inverted.</li>
+<li><strong>Gamma</strong> — bends the curve between min and max: below 1 brightens the dark
+  range, above 1 darkens it. The curve is drawn over the histogram.</li>
+<li><strong>Invert</strong> — dark becomes bright.</li>
+<li><strong>Colormap</strong> — grayscale, viridis, magma, inferno, plasma or turbo, applied
+  after everything above. On a color video the colormap colors each pixel's
+  brightness.</li>
+</ul>
+<p>For an ordinary 8-bit video the range is 0-255 and nothing is applied until you
+change something. For a 16-bit or float video (a TIFF stack or raw HDF5 movie)
+the histogram, the handles and the Min/Max boxes use the video's real values
+(for example 0-65535 counts), with decimal steps for float data, and the
+section names the pixel type. Such a video opens with an automatic window
+taken from a few of its frames, so the first frame already looks right.</p>
+<p>The window is shared while you switch between videos of the same kind. Switching
+to a video with a different pixel type or value range resets it to that
+video's own window.</p>
+<h2 id="rotation">Rotation<a class="headerlink" href="#rotation" title="Permanent link">&para;</a></h2>
+<p>The <strong>Rotation</strong> section of the <strong>View</strong> panel turns the displayed frame by 0°,
+90°, 180° or 270°. Labels are placed and stored in the video's own coordinates
+whatever the rotation.</p>
 <h2 id="color">Color<a class="headerlink" href="#color" title="Permanent link">&para;</a></h2>
-<p><strong>View ▸ Apply Distinct Colors To</strong> decides what the palette is spent on:</p>
+<p><strong>Color by</strong>, in the <strong>View</strong> panel, decides what the palette is spent on (it
+resets when SLEAP restarts):</p>
 <table>
 <thead>
 <tr>
@@ -2433,12 +2592,14 @@ instances show "--".</p>
 </tr>
 </tbody>
 </table>
-<p><strong>View ▸ Color Palette</strong> picks the palette: <strong>standard</strong>, <strong>five+</strong> (more distinct
+<p><strong>Palette</strong> (Preferences ▸ Display) picks the palette: <strong>standard</strong>, <strong>five+</strong> (more distinct
 hues, for many tracks), or <strong>alphabet</strong>.</p>
-<p><strong>View ▸ Color Predicted Instances</strong> controls whether predictions get the same
+<p><strong>Color predicted instances</strong> (Preferences ▸ Display, or the quick toggle
+<strong>View ▸ Color Predicted Instances</strong>) controls whether predictions get the same
 color treatment as user labels, or are drawn distinctly so you can tell at a
 glance what still needs accepting.</p>
 <h2 id="sizing">Sizing<a class="headerlink" href="#sizing" title="Permanent link">&para;</a></h2>
+<p>Style and sizes are on Preferences ▸ <strong>Display</strong>; trails on <strong>Magnifier &amp; trails</strong>.</p>
 <ul>
 <li><strong>Node Marker Size</strong> — how big the node circles are</li>
 <li><strong>Pose Opacity</strong> — 100%, 75%, 50% or 25%, to see the animal under the pose</li>
@@ -2457,13 +2618,14 @@ glance what still needs accepting.</p>
 </ul>
 <p>Exported clips (<strong>File ▸ Export ▸ Clip</strong>) use the same trail and Bold Lines
 settings.
-- <strong>Text Size</strong> — the whole UI's text scale (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-equal">=</kbd></span> / <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-minus">-</kbd></span>,
-  and <strong>Reset to Default</strong>)</p>
+- <strong>Text Size</strong> — the whole UI's text scale (<strong>View ▸ Text Size</strong>:
+  <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-equal">=</kbd></span> / <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-minus">-</kbd></span>, and <strong>Reset to Default</strong>; or Preferences ▸ General)</p>
 <h2 id="layout">Layout<a class="headerlink" href="#layout" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Side Panel</strong> — show or hide the panel column</li>
-<li><strong>Sidebar on Left</strong> — move it to the other side</li>
-<li><strong>Allow Multiple Panels</strong> — open several panels at once instead of one at a time</li>
+<li><strong>Panels on the</strong> left or right (Preferences ▸ General) — move it to the other side</li>
+<li><strong>Allow several panels open at once</strong> (Preferences ▸ General) — open several
+  panels at once instead of one at a time</li>
 <li><strong>Panels ▸ Reset to Defaults…</strong> — put the layout back</li>
 </ul>
 <p>The <strong>Panels</strong> menu opens any individual panel; see the

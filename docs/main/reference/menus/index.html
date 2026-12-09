@@ -1484,6 +1484,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1900,6 +1927,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../formats/" class="md-nav__link">
         
   
@@ -1962,6 +2016,33 @@
     
   
   Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
 
     
   </span>
@@ -2324,6 +2405,14 @@
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-o">O</kbd></span> — <code>.slp</code> or <code>.pkg.slp</code></td>
 </tr>
 <tr>
+<td>Open Video…</td>
+<td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-o">O</kbd></span> — one or more videos, TIFF stacks or images, with no project: they open as a new untitled project; several images become one video (<a href="../../guides/videos/#opening-a-video-on-its-own">Videos</a>)</td>
+</tr>
+<tr>
+<td>Open Image Folder…</td>
+<td>The images directly inside a folder, as one video in a new untitled project (<a href="../../guides/videos/#image-sequences">Image sequences</a>)</td>
+</tr>
+<tr>
 <td><strong>Import ▸</strong> Analysis HDF5… / NWB dataset… / COCO dataset… / DeepLabCut dataset… / Multiple DeepLabCut datasets from folder…</td>
 <td><a href="../../guides/import-export/">Import &amp; Export</a></td>
 </tr>
@@ -2380,12 +2469,8 @@
 <td>Desktop only</td>
 </tr>
 <tr>
-<td>Reset Preferences to Defaults…</td>
-<td>Puts display, navigation, panel-layout and text-size settings back to their defaults (asks first). Keeps your update channel, video path fixes and track colors</td>
-</tr>
-<tr>
-<td>Open Preferences Directory…</td>
-<td>Desktop only</td>
+<td>Preferences…</td>
+<td>Opens the Preferences window (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span>, or the gear at the right of the status bar): every lasting, app-wide setting, with search. Each change applies and saves at once. Resetting every preference, and opening the <code>.sleap/app</code> folder (desktop), are on its <strong>Advanced</strong> page. On the macOS desktop app this item is <strong>SLEAP ▸ Settings…</strong> instead</td>
 </tr>
 <tr>
 <td>Clear Video Transcode Cache…</td>
@@ -2411,8 +2496,12 @@
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-j">J</kbd></span> / <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-j">J</kbd></span></td>
 </tr>
 <tr>
+<td>Play / Pause</td>
+<td><span class="keys"><kbd class="key-space">Space</kbd></span> (a quick tap)</td>
+</tr>
+<tr>
 <td>Frame Step Sizes…</td>
-<td>How many frames the medium (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-arrow-right">Right</kbd></span>) and large (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-arrow-right">Right</kbd></span>) steps jump; 10 and 100 by default</td>
+<td>Opens Preferences ▸ Navigation &amp; playback at the medium (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-arrow-right">Right</kbd></span>) and large (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-arrow-right">Right</kbd></span>) step sizes; 10 and 100 frames by default</td>
 </tr>
 <tr>
 <td>Next / Previous Labeled Frame</td>
@@ -2424,7 +2513,7 @@
 </tr>
 <tr>
 <td>Next / Previous Suggestion</td>
-<td><span class="keys"><kbd class="key-space">Space</kbd></span> / <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span></td>
+<td><span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span></td>
 </tr>
 <tr>
 <td>Last Interacted Frame</td>
@@ -2463,8 +2552,12 @@
 </thead>
 <tbody>
 <tr>
-<td>Side Panel / Sidebar on Left / Allow Multiple Panels</td>
-<td>Layout</td>
+<td>Open View Panel</td>
+<td>Opens the <a href="../panels/">View panel</a>: intensity, colormap, rotation and the overlay toggles</td>
+</tr>
+<tr>
+<td>Side Panel</td>
+<td>Shows or hides the side panels. Which side they sit on, and whether several can be open at once, are in <strong>Preferences ▸ General</strong></td>
 </tr>
 <tr>
 <td><strong>Panels ▸</strong> <em>(one checkbox per panel)</em> / Reset to Defaults…</td>
@@ -2507,87 +2600,27 @@
 <td><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-v">V</kbd></span></td>
 </tr>
 <tr>
-<td><strong>Display ▸</strong> Manual / Only selected (with hidden points) / All instances, visible points only / All visible + selected hidden points</td>
-<td>How much hidden geometry is drawn</td>
-</tr>
-<tr>
 <td>Show Node Names / Show Edges</td>
 <td><span class="keys"><kbd class="key-t">T</kbd></span> / <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span></td>
-</tr>
-<tr>
-<td>Show Mean Node Score</td>
-<td>Adds a <em>Mean node score</em> column to the Instances panel</td>
-</tr>
-<tr>
-<td>Crosshair When Zoomed / Magnifier When Moving Nodes</td>
-<td>Precision aids</td>
-</tr>
-<tr>
-<td>Play Neighboring Frames in Magnifier</td>
-<td>Loops the frames around the current one inside the magnifier</td>
-</tr>
-<tr>
-<td><strong>Edge Style ▸</strong> Line / Wedge</td>
-<td></td>
-</tr>
-<tr>
-<td>Bold Lines</td>
-<td>Edges and node outlines twice as thick</td>
-</tr>
-<tr>
-<td><strong>Node Marker Size ▸</strong> Small (2) / Medium (4) / Large (6) / Extra Large (8)</td>
-<td></td>
-</tr>
-<tr>
-<td><strong>Pose Opacity ▸</strong> 100% / 75% / 50% / 25%</td>
-<td></td>
-</tr>
-<tr>
-<td><strong>Node Label Size ▸</strong> Small (8) / Medium (10) / Large (12) / Extra Large (14)</td>
-<td></td>
-</tr>
-<tr>
-<td><strong>Trail Length ▸</strong> Off / Short (10) / Medium (50) / Long (100) / Very Long (250) / Maximum (500)</td>
-<td>Frames of motion history drawn behind each instance</td>
-</tr>
-<tr>
-<td><strong>Trail Node ▸</strong> Centroid / <em>(each skeleton node)</em></td>
-<td>The point the trail follows</td>
-</tr>
-<tr>
-<td>Fade Older Trail Segments</td>
-<td>On by default: older parts of a trail are fainter</td>
-</tr>
-<tr>
-<td><strong>Trail Opacity ▸</strong> 25% / 50% / 75% / 100%</td>
-<td></td>
-</tr>
-<tr>
-<td><strong>Trail Width ▸</strong> 1 px … 8 px</td>
-<td>Screen pixels, whatever the zoom; default 4 px</td>
-</tr>
-<tr>
-<td><strong>Color Palette ▸</strong> standard / five+ / alphabet</td>
-<td></td>
-</tr>
-<tr>
-<td><strong>Apply Distinct Colors To ▸</strong> Auto (Node / Track) / Tracks / Instances / Nodes / Edges</td>
-<td></td>
 </tr>
 <tr>
 <td>Color Predicted Instances</td>
 <td>Off by default: predictions are drawn yellow until you turn this on</td>
 </tr>
 <tr>
-<td>Show Track Scores</td>
-<td></td>
+<td><strong>Display ▸</strong> Manual / Only selected (with hidden points) / All instances, visible points only / All visible + selected hidden points</td>
+<td>How much hidden geometry is drawn</td>
 </tr>
 <tr>
-<td>Create Local Scrub Proxies for Network Videos (Desktop)</td>
-<td>Desktop only; off by default. Builds a local copy of large network-drive videos for smoother scrubbing</td>
+<td>Magnifier When Moving Nodes</td>
+<td>The inset that follows a dragged node</td>
 </tr>
 </tbody>
 </table>
+<p>The Show …, Display, Text Size and Magnifier items are quick toggles of
+settings that are also in <strong>File ▸ Preferences…</strong>. Edge style, marker and label sizes, opacity, palette, trails, the magnifier's
+size and zoom, neighboring frames and scrub copies for network videos are
+changed only there (<a href="../../guides/view/#color">Display</a>, <a href="../../guides/view/#sizing">Sizing</a>).</p>
 <p><a href="../../guides/view/">View guide</a></p>
 <h2 id="labels">Labels<a class="headerlink" href="#labels" title="Permanent link">&para;</a></h2>
 <table>
@@ -2609,10 +2642,6 @@
 <tr>
 <td><strong>Instance Placement Method ▸</strong> Best / Template / Force Directed / Random / Copy Prior Frame / Copy Predictions</td>
 <td><a href="../../guides/labeling/#placement-methods">Labeling</a></td>
-</tr>
-<tr>
-<td>Show Hints During Labeling</td>
-<td></td>
 </tr>
 <tr>
 <td>Delete Instance</td>
@@ -2730,7 +2759,7 @@
 <td>Both ask first</td>
 </tr>
 <tr>
-<td><strong>Seekbar Header ▸</strong> None / Instance Count / Point Displacement / Primary Point Displacement / Tracking Score / Instance Score / Point Score / Number of predicted points / Min Centroid Proximity</td>
+<td><strong>Seekbar Header ▸</strong> Show Seekbar Graph · None / Instance Count / Point Displacement / Primary Point Displacement / Tracking Score / Instance Score / Point Score / Number of predicted points / Min Centroid Proximity</td>
 <td><a href="../../guides/navigation/#statistic-graphs">Navigation</a></td>
 </tr>
 </tbody>
@@ -2806,7 +2835,7 @@
 </tr>
 <tr>
 <td>Keyboard Shortcuts…</td>
-<td><a href="../shortcuts/">Reference</a></td>
+<td>Opens Preferences ▸ Keyboard shortcuts, where you change them. <a href="../shortcuts/">Reference</a></td>
 </tr>
 <tr>
 <td>Labeling Tips…</td>
@@ -2833,8 +2862,16 @@
 <td>Opens the releases page</td>
 </tr>
 <tr>
+<td>Share Usage Data</td>
+<td>Sends feature usage and error reports to the SLEAP team; never videos, labels or file names. See <a href="../../usage-data/">Usage Data</a></td>
+</tr>
+<tr>
+<td>About Usage Data</td>
+<td>Opens <a href="../../usage-data/">Usage Data</a>: what is shared and what never is</td>
+</tr>
+<tr>
 <td>About SLEAP Label</td>
-<td>Version and channel</td>
+<td>Version, channel and your <a href="../../usage-data/#your-support-id">Support ID</a></td>
 </tr>
 </tbody>
 </table>

@@ -565,6 +565,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Updating">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dev-branches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dev branches
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -606,6 +623,28 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Keeping sleap-nn up to date
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI apps
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#accounts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accounts
       </span>
     </span>
   </a>
@@ -1725,6 +1764,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1990,6 +2056,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../reference/formats/" class="md-nav__link">
         
   
@@ -2052,6 +2145,33 @@
     
   
   Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
 
     
   </span>
@@ -2323,6 +2443,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Updating">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dev-branches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dev branches
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2364,6 +2501,28 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Keeping sleap-nn up to date
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ai-apps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        AI apps
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#accounts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Accounts
       </span>
     </span>
   </a>
@@ -2601,11 +2760,18 @@ reports is always the version it actually is.
 <hr />
 <h2 id="updating">Updating<a class="headerlink" href="#updating" title="Permanent link">&para;</a></h2>
 <p>Open the <strong>Environment</strong> panel and click <strong>Update</strong>. The app downloads the new
-version, swaps it in, and relaunches.</p>
+version while you keep working (its badge then reads <strong>v… ready</strong>), and installs
+it when you quit SLEAP. To install it now, click <strong>Restart now</strong>; it asks first
+if you have unsaved changes. An update never closes SLEAP on its own.</p>
 <ul>
-<li><strong>Channel</strong> — the panel's dropdown (<em>Stable</em>, <em>Latest</em>, <em>Dev (main)</em>) picks
-  which builds you get. Installed from <code>/latest/</code>? Switch it to <strong>Latest</strong>; the
-  app starts on Stable.</li>
+<li><strong>Channel</strong> — <strong>Preferences ▸ Updates &amp; environment</strong> picks which builds you
+  get: <em>Stable</em>, <em>Latest</em> or <em>Dev</em>. Installed from <code>/latest/</code>? Switch it to
+  <strong>Latest</strong>; the app starts on Stable. On <strong>Dev</strong> you can also
+  <a href="#dev-branches">pick a branch</a>.</li>
+<li><strong>Auto-update</strong> — on the same page. <em>Off — just tell me</em> (the default)
+  shows a notice once per new version on your channel, with a <strong>Download</strong>
+  button. <em>Install when I quit</em> downloads it in the background
+  and installs it the next time you quit.</li>
 <li><strong>Update badge</strong> — a pulsing orange dot on the <strong>Environment</strong> button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.</li>
@@ -2613,6 +2779,25 @@ version, swaps it in, and relaunches.</p>
   <code>.AppImage</code> updates in place.</li>
 </ul>
 <p>The browser app has nothing to update — reload the page.</p>
+<h3 id="dev-branches">Dev branches<a class="headerlink" href="#dev-branches" title="Permanent link">&para;</a></h3>
+<p>On the <strong>Dev</strong> channel, SLEAP, <code>sleap-nn</code> and <code>sleap-connect</code> each follow a
+branch of their GitHub repository, so you can try a change before it's released.
+Set the channel to <strong>Dev</strong> in <strong>Preferences ▸ Updates &amp; environment</strong> and a
+branch row appears under it. It starts on <code>main</code>.</p>
+<ul>
+<li><strong>SLEAP</strong> lists the branches that have a build: <code>main</code>, built nightly, and
+  any release branches the developers have built.</li>
+<li><strong>sleap-nn</strong> and <strong>sleap-connect</strong> list every branch and install its newest
+  commit. The <strong>Environment</strong> panel shows the commit you have, and offers
+  <strong>Update</strong> when the branch has moved on.</li>
+</ul>
+<p>To go back, choose another channel, then click <strong>Update</strong> or <strong>Switch</strong> in the
+<strong>Environment</strong> panel.</p>
+<div class="admonition warning">
+<p class="admonition-title">Branches can be out of step</p>
+<p>A branch may be older than this version of SLEAP expects, or unfinished.
+Use <strong>Stable</strong> or <strong>Latest</strong> for everyday work.</p>
+</div>
 <hr />
 <h2 id="environment-setup">Environment setup<a class="headerlink" href="#environment-setup" title="Permanent link">&para;</a></h2>
 <p>Labeling needs nothing installed. <strong>Training and inference</strong> need
@@ -2633,8 +2818,12 @@ never touch conda, pip, or a shell:</p>
    collide with anything else on your system.</li>
 </ol>
 <p>You do not need to pick a Python interpreter — <code>uv</code> resolves a suitable one on its own
-and downloads a managed Python if it needs to. Each piece shows as detected /
-not detected, with a button to fix it.</p>
+and downloads a managed Python if it needs to. Each piece — SLEAP itself, <code>uv</code>,
+<code>sleap-nn</code> and <code>sleap-connect</code> — shows its version with a badge beside it
+(<strong>up to date</strong>, <strong>↑ v…</strong> when a newer version is out, <strong>not installed</strong>), and an <strong>Install</strong> or
+<strong>Update</strong> button appears only when there is something to do. The channels and
+the interpreter are changed in Preferences: the panel's <strong>Preferences</strong> button
+opens it.</p>
 <p>The <strong>Advanced</strong> options are there if you want to override that: choose a
 specific interpreter that <code>uv</code> found, or install a particular Python version for
 it to use.</p>
@@ -2643,14 +2832,21 @@ it to use.</p>
 matching PyTorch build (<code>--torch-backend=auto</code>) — you do not choose a CUDA
 version by hand.</p>
 <p>If you plan to <a href="../guides/inference/#exporting-a-model">export models</a> to ONNX or
-TensorRT, use the <strong>Extras</strong> field in the panel's <code>sleap-nn</code> section: tick
-<strong>ONNX</strong> and/or <strong>TensorRT</strong>, then click <strong>Apply</strong>, which reinstalls <code>sleap-nn</code>
-with exactly those extras. <strong>TensorRT</strong> is greyed out where it can't be used —
-on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.</p>
+TensorRT, or train DETR / pretrained ViT models, use the <strong>Extras</strong> field in the
+panel's <code>sleap-nn</code> section: tick <strong>ONNX</strong>, <strong>TensorRT</strong>, and/or <strong>Pretrained
+backbones</strong> (<code>timm</code>, <code>transformers</code>), then click <strong>Apply</strong>, which reinstalls
+<code>sleap-nn</code> with exactly those extras. <strong>TensorRT</strong> is greyed out where it can't
+be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.</p>
 <h3 id="keeping-sleap-nn-up-to-date">Keeping sleap-nn up to date<a class="headerlink" href="#keeping-sleap-nn-up-to-date" title="Permanent link">&para;</a></h3>
-<p>The panel reports the installed <code>sleap-nn</code> version, links to its release notes,
-and offers <strong>Update</strong> or <strong>Force reinstall</strong>. <code>uv</code> itself can be updated from the
-same place.</p>
+<p>The panel reports the installed <code>sleap-nn</code> version (and its companion <code>sleap-io</code>
+version), links to release notes, and offers <strong>Update</strong> when a newer version is
+out, and <strong>Reinstall</strong> at any time.
+Its channel, in <strong>Preferences ▸ Updates &amp; environment</strong>, is <strong>Stable</strong> (full
+releases <code>&lt;0.5</code>), <strong>Latest</strong> (<code>&gt;=0.4.0a0,&lt;0.5</code> with <code>sleap-io &gt;=0.10.0a0</code>, for
+native SLP 3.0, <code>bbox_detr</code>, ViT backbones, and <code>0.4.0a2</code> inference options) or
+<strong>Dev</strong> (<a href="#dev-branches">a branch</a>). <code>uv</code> itself and <code>sleap-connect</code> can be
+updated from the same panel; <code>sleap-connect</code> has its own channel, <strong>Latest</strong> or
+<strong>Dev</strong>.</p>
 <div class="admonition tip">
 <p class="admonition-title">No GPU? No problem</p>
 <p><strong>Train on CPU</strong> — fine for a tiny sanity-check run, painful for anything
@@ -2658,6 +2854,110 @@ real. Or pair the app with a <strong>remote worker</strong> that has a GPU and s
 training and inference jobs to it — this works from the browser too. See
 <a href="../guides/remote-compute/">Remote Compute</a>.</p>
 </div>
+<h3 id="ai-apps">AI apps<a class="headerlink" href="#ai-apps" title="Permanent link">&para;</a></h3>
+<p><strong>Allow AI apps to control SLEAP</strong>, in <strong>Preferences ▸ Privacy &amp; integrations</strong>
+(<a href="../guides/preferences/">Preferences</a>), lets AI apps on this computer —
+Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
+other app that speaks MCP — work with the project you have open. It is off until
+you turn it on, and exists only in the desktop app.</p>
+<p>With it on, what an AI app you allow can do comes in levels. Turn them on and
+off under <strong>What AI apps may do</strong> there, or in the Environment panel's <strong>AI apps</strong>
+section:</p>
+<table>
+<thead>
+<tr>
+<th>Level</th>
+<th>What AI apps can do</th>
+<th>On at first</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Look</strong></td>
+<td>See the open project: videos, labels, predictions and <a href="../guides/label-qc/">Label QC</a> flags. Always on</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>Suggest</strong></td>
+<td>Propose changes, such as fixes for Label QC flags or corrected poses. Nothing changes until you accept them</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><strong>Navigate</strong></td>
+<td>Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project</td>
+<td>No</td>
+</tr>
+<tr>
+<td><strong>Edit</strong></td>
+<td>Change labels directly. Each change is one Undo step named after the AI app</td>
+<td>No</td>
+</tr>
+<tr>
+<td><strong>Run jobs</strong></td>
+<td>Train, predict and save on this computer. SLEAP asks you before each one</td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<p>Preferences asks before turning on <strong>Edit</strong> or <strong>Run jobs</strong>. AI apps can't delete
+files or change settings.</p>
+<p>To set an app up, turn the switch on, click <strong>Connect an AI app…</strong> in the
+Environment panel's <strong>AI apps</strong> section and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the app's config file after showing you the change and
+backing the file up). Every app runs the same small helper SLEAP installs in
+<code>~/.sleap/app/bin</code>, so the setup holds no password or token.</p>
+<p><strong>Copy prompt to connect</strong>, next to it, copies a message to paste into any AI
+app instead: it gives the app that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the app can add SLEAP itself or tell
+you where to. It also tells the app that a <a href="../guides/remote-compute/">remote worker</a>'s
+pairing invite comes from SLEAP's <strong>Connect</strong> window, so it asks you for one
+rather than making one up.</p>
+<p>The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the app gives itself, which SLEAP can't check, so allow it only if you
+just asked that app to use SLEAP. Your answer is remembered per app; the <strong>AI
+apps</strong> section lists the apps you've answered, with <strong>Revoke</strong> (or <strong>Forget</strong>) to
+make an app ask again.</p>
+<p>One SLEAP window answers AI apps at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show <strong>Connect AI apps
+to this window</strong> to take over.</p>
+<h3 id="accounts">Accounts<a class="headerlink" href="#accounts" title="Permanent link">&para;</a></h3>
+<p>Some training and model features use accounts with outside services. Manage
+them in <strong>Preferences ▸ Accounts</strong> (<a href="../guides/preferences/">Preferences</a>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span>); each shows whether this
+computer is signed in, and where the sign-in comes from.</p>
+<table>
+<thead>
+<tr>
+<th>Account</th>
+<th>Used for</th>
+<th>Where the sign-in is kept</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Weights &amp; Biases</strong></td>
+<td>Logging training runs to wandb.ai, when a training config turns W&amp;B on</td>
+<td>The <code>api.wandb.ai</code> entry in <code>~/.netrc</code> (<code>_netrc</code> on Windows), where <code>wandb login</code> keeps it. The <code>WANDB_API_KEY</code> environment variable wins if set</td>
+</tr>
+<tr>
+<td><strong>Hugging Face</strong></td>
+<td>Downloading pretrained backbones and models that need an account</td>
+<td><code>~/.cache/huggingface/token</code> (or <code>$HF_HOME/token</code>), where <code>huggingface-cli login</code> keeps it. The <code>HF_TOKEN</code> environment variable wins if set</td>
+</tr>
+<tr>
+<td><strong>SLEAP Share</strong></td>
+<td>Uploading projects to slp.sh and listing your uploads (<a href="../guides/import-export/#sleap-share-account">more</a>)</td>
+<td>The app's own storage (desktop: <code>~/.sleap/app</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>SLEAP doesn't keep its own copy of the Weights &amp; Biases or Hugging Face key: it
+checks the key with the service, then saves it where that tool looks, so signing
+in here, or with the tool's own <code>login</code> command, works for both. <strong>Sign out</strong>
+removes it from there. A sign-in that comes from an environment variable can only
+be changed by changing the variable.</p>
+<p>These sign-ins are for training and inference on this computer, in the desktop
+app. Jobs on a <a href="../guides/remote-compute/">SLEAP Connect</a> worker use the
+worker's own sign-ins.</p>
 <h3 id="checking-what-the-app-sees">Checking what the app sees<a class="headerlink" href="#checking-what-the-app-sees" title="Permanent link">&para;</a></h3>
 <p><strong>Help ▸ Collect Diagnostics…</strong> gathers the runtime, versions, detected GPU,
 environment state, and recent session log into a single file you can attach to a

@@ -1484,6 +1484,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -1933,6 +1960,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../formats/" class="md-nav__link">
         
   
@@ -1995,6 +2049,33 @@
     
   
   Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
 
     
   </span>
@@ -2372,28 +2453,32 @@
 <p>These match <a href="https://docs.sleap.ai">SLEAP</a>'s defaults, so muscle memory carries
 over from the legacy GUI.</p>
 <p><span class="keys"><kbd class="key-command">Cmd</kbd></span> is shown for macOS; on Windows and Linux it is <span class="keys"><kbd class="key-control">Ctrl</kbd></span>.</p>
-<p><strong>Help ▸ Keyboard Shortcuts…</strong> shows these inside the app, and lets you
-change them; this page lists the defaults.</p>
+<p><strong>Help ▸ Keyboard Shortcuts…</strong> opens the <strong>Keyboard shortcuts</strong> page of the
+Preferences window, which shows these inside the app and lets you change
+them; this page lists the defaults.</p>
 <h2 id="changing-shortcuts">Changing shortcuts<a class="headerlink" href="#changing-shortcuts" title="Permanent link">&para;</a></h2>
-<p>In <strong>Help ▸ Keyboard Shortcuts…</strong>, click an action's key, then press the new
-key (<span class="keys"><kbd class="key-escape">Esc</kbd></span> cancels). If another action already uses that key, the app asks
+<p>In <strong>Preferences ▸ Keyboard shortcuts</strong> (<strong>Help ▸ Keyboard Shortcuts…</strong> opens
+it), click an action's key, then press the new key (<span class="keys"><kbd class="key-escape">Esc</kbd></span> cancels). If another action already uses that key, the app asks
 whether to move it; if you say yes, the other action is left without a key.
 The ✕ next to a key removes it, and ↺ puts an action back on its default.
-Changes apply when you click <strong>Save</strong>, everywhere: on the canvas, in the
-menus (including the macOS menu bar), and in <strong>Help ▸ Search Menus</strong>.</p>
+Like every preference, a change applies and is saved at once, everywhere: on
+the canvas, in the menus (including the macOS menu bar), and in <strong>Help ▸
+Search Menus</strong>. <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-z">Z</kbd></span> in the Preferences window undoes the last change;
+undoing a move gives the key back to the action it came from.</p>
 <ul>
 <li>Your shortcuts are saved on this computer with your other preferences.
-  <strong>File ▸ Reset Preferences to Defaults…</strong> (or <strong>Reset to Defaults</strong> in the
-  dialog) puts them all back.</li>
+  <strong>Reset all shortcuts</strong> on that page puts them all back, as does
+  <strong>Preferences ▸ Advanced ▸ Reset all preferences</strong>.</li>
 <li><strong>Export…</strong> saves them as a <code>shortcuts.yaml</code> file, and <strong>Import…</strong> loads
-  one, for example to use the same keys on another computer. The file uses
+  one (it applies at once, and can be undone), for example to use the same keys on another computer. The file uses
   the same format as SLEAP's own <code>shortcuts.yaml</code>, so you can import your
   shortcuts from the legacy SLEAP GUI too (there, <code>Ctrl</code> means <span class="keys"><kbd class="key-command">Cmd</kbd></span> on
   macOS). Entries you never changed in SLEAP keep this app's keys (for
   example <span class="keys"><kbd class="key-t">T</kbd></span> for node names and <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-m">M</kbd></span> for Merge Instance).</li>
 <li>Some keys can't be assigned: Undo/Redo, the text-size keys,
   <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-1">1</kbd></span>–<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-9">9</kbd></span> (set track), <span class="keys"><kbd class="key-backspace">Backspace</kbd></span>/<span class="keys"><kbd class="key-delete">Del</kbd></span> (delete selected
-  nodes) and <span class="keys"><kbd class="key-space">Space</kbd></span> (hold to pan; only the suggestion keys may use it).
+  nodes) and <span class="keys"><kbd class="key-space">Space</kbd></span> (hold to pan; only Play/Pause and the suggestion keys may
+  use it).
   Nor can keys the system or browser keep: <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span> and <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-space">Space</kbd></span> on
   macOS; <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-q">Q</kbd></span>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-h">H</kbd></span>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-m">M</kbd></span> and <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-w">W</kbd></span> in the macOS desktop
   app; and in a browser, its tab and window keys such as <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-w">W</kbd></span>,
@@ -2419,12 +2504,20 @@ menus (including the macOS menu bar), and in <strong>Help ▸ Search Menus</stro
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-o">O</kbd></span></td>
 </tr>
 <tr>
+<td>Open video (no project)</td>
+<td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-o">O</kbd></span></td>
+</tr>
+<tr>
 <td>Save</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-s">S</kbd></span></td>
 </tr>
 <tr>
 <td>Save As</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-s">S</kbd></span></td>
+</tr>
+<tr>
+<td>Preferences (opens or closes the window)</td>
+<td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-comma">,</kbd></span></td>
 </tr>
 <tr>
 <td>Quit</td>
@@ -2441,6 +2534,10 @@ menus (including the macOS menu bar), and in <strong>Help ▸ Search Menus</stro
 </tr>
 </thead>
 <tbody>
+<tr>
+<td>Play / pause</td>
+<td><span class="keys"><kbd class="key-space">Space</kbd></span> (a quick tap; holding it pans)</td>
+</tr>
 <tr>
 <td>Next / previous frame</td>
 <td><span class="keys"><kbd class="key-arrow-right">Right</kbd></span> / <span class="keys"><kbd class="key-arrow-left">Left</kbd></span></td>
@@ -2502,7 +2599,7 @@ menus (including the macOS menu bar), and in <strong>Help ▸ Search Menus</stro
 </tr>
 <tr>
 <td>Next / previous suggestion</td>
-<td><span class="keys"><kbd class="key-space">Space</kbd></span> / <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span></td>
+<td><span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span></td>
 </tr>
 <tr>
 <td>Next track spawn frame</td>
@@ -2838,9 +2935,11 @@ two-finger swipe behave identically without the app guessing which one you have.
 Hold <span class="keys"><kbd class="key-control">Ctrl</kbd></span> to zoom instead. Here <span class="keys"><kbd class="key-control">Ctrl</kbd></span> means <span class="keys"><kbd class="key-control">Ctrl</kbd></span> on macOS as well
 (as it does for <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + drag to clone): <span class="keys"><kbd class="key-command">Cmd</kbd></span> with the scroll wheel does not
 zoom. A trackpad pinch zooms in Chrome and Edge.</p>
-<p><span class="keys"><kbd class="key-space">Space</kbd></span> does three things. A <strong>tap</strong> jumps to the next suggestion — it fires on
-release, and is skipped if you clicked or dragged while holding it. A <strong>hold</strong>
-pans (in pan mode, it selects instead). A <strong>double-tap</strong> cycles the zoom modes.</p>
+<p><span class="keys"><kbd class="key-space">Space</kbd></span> does three things. A <strong>tap</strong> plays or pauses — it fires on release,
+and is skipped if you held it longer than a moment or dragged while holding it. A <strong>hold</strong>
+pans (in pan mode, it selects instead). A <strong>double-tap</strong> cycles the zoom modes
+(and leaves playback as it was). Next / previous suggestion, which were <span class="keys"><kbd class="key-space">Space</kbd></span> /
+<span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span> in legacy SLEAP, are <span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span> here.</p>
 <h2 id="models">Models<a class="headerlink" href="#models" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
