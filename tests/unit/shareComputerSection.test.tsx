@@ -437,6 +437,71 @@ describe("ShareComputerSection", () => {
     );
   });
 
+  it("a too-old CLI's boxed error stays out of the update banner, behind Details", async () => {
+    const boxed =
+      "sleap-connect status --json failed: Usage: sleap-connect status [OPTIONS]\n" +
+      "╭─ Error ─────────────────╮\n│ No such option: --json  │\n╰─────────────────────────╯";
+    const fake = makeBackend(
+      makeStatus({
+        needs_update: true,
+        managed_api: null,
+        status_error: boxed,
+        status_error_kind: "cli_too_old",
+      }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(<ShareComputerSection />);
+    const cta = await screen.findByTestId("share-computer-update-cta");
+    // Nothing box-drawn anywhere in the banner, and the raw text isn't in the sentence.
+    expect(cta.textContent ?? "").not.toMatch(/[╭╮╰╯│─]/);
+    expect(screen.getByText(/sleap-connect on this computer needs updating/i)).toBeInTheDocument();
+    const details = screen.getByTestId("share-computer-update-details");
+    expect(details.tagName).toBe("DETAILS");
+    expect((details as HTMLDetailsElement).open).toBe(false);
+    expect(details.textContent).toContain("No such option: --json");
+    expect(screen.getByRole("button", { name: /Update sleap-connect/i })).toBeInTheDocument();
+  });
+
+  it("while sharing, a failed status read is one sentence plus Details", async () => {
+    const fake = makeBackend(
+      makeStatus({
+        state: "running",
+        pid: 1234,
+        status_error: "sleap-connect status --json timed out after 10s",
+        status_error_kind: "failed",
+      }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(<ShareComputerSection />);
+    const banner = await screen.findByTestId("share-computer-status-error");
+    expect(banner.querySelector("p")?.textContent).toBe(
+      "Couldn't read the worker's status, so job counts may be out of date.",
+    );
+    expect(screen.getByTestId("share-computer-status-error-details").textContent).toContain(
+      "timed out after 10s",
+    );
+  });
+
+  it("while sharing, a too-old CLI offers the update action", async () => {
+    const fake = makeBackend(
+      makeStatus({
+        state: "running",
+        pid: 1234,
+        status_error: "Error: No such option: --json",
+      }),
+    );
+    setManagedWorkerBackend(fake.backend);
+    const { ShareComputerSection } = await import("@/components/connect/ShareComputerSection");
+    render(<ShareComputerSection />);
+    const banner = await screen.findByTestId("share-computer-status-error");
+    expect(banner.querySelector("p")?.textContent).toBe(
+      "sleap-connect on this computer needs updating.",
+    );
+    expect(banner.querySelector("button")?.textContent).toMatch(/Update sleap-connect/);
+  });
+
   it("a managed worker left over from an earlier session is offered stop / take over", async () => {
     const fake = makeBackend(
       makeStatus({

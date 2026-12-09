@@ -225,6 +225,26 @@ fn parse_status_json_reads_managed_api_and_fails_on_garbage() {
 }
 
 #[test]
+fn classify_status_error_spots_an_old_cli() {
+    // Typer/rich's boxed usage error from a CLI without `--json`.
+    let boxed = "sleap-connect status --json failed: Usage: sleap-connect status [OPTIONS]\n\
+        Try 'sleap-connect status --help' for help.\n\
+        ╭─ Error ──────────────────────╮\n\
+        │ No such option: --json       │\n\
+        ╰──────────────────────────────╯";
+    assert_eq!(classify_status_error(boxed), STATUS_ERROR_CLI_TOO_OLD);
+    assert_eq!(
+        classify_status_error("sleap-connect status --json failed: Error: No such command 'status'."),
+        STATUS_ERROR_CLI_TOO_OLD
+    );
+    assert_eq!(
+        classify_status_error("sleap-connect status --json timed out after 10s"),
+        STATUS_ERROR_FAILED
+    );
+    assert_eq!(classify_status_error("Invalid status JSON: expected value"), STATUS_ERROR_FAILED);
+}
+
+#[test]
 fn partition_separates_ours_external_and_orphaned_managed() {
     let raw = r#"{ "managed_api": 1, "workers": [
         {"data_dir": "/h/.sleap-connect", "pid": 1001, "mode": "managed", "different_host": false,
