@@ -263,6 +263,8 @@ interface ConnectState {
    * worker, projected out for existing single-worker callers.
    */
   connections: Record<string, { status: LinkStatus; route: TransportKind }>;
+  /** Per worker: when its current connect attempt began (ms epoch); absent when none runs. */
+  connectingSince: Record<string, number>;
   /** Live QUIC path status (`"connecting" | "direct" | "relayed"` + RTT) per iroh worker. */
   connectionPaths: Record<string, ConnectionPathInfo>;
   /**
@@ -1302,6 +1304,19 @@ function ensureConnection(nodeId: string, options?: ConnectOptions): ManagedConn
       // still needs its subscription re-attached to the new client.
       resubscribeWorker(nodeId, client);
     },
+    onAttempt: (active) => {
+      useConnectStore.setState((state) => {
+        const rest = Object.fromEntries(
+          Object.entries(state.connectingSince).filter(([id]) => id !== nodeId),
+        );
+        // A new attempt counts from its own start.
+        return {
+          connectingSince: active
+            ? { ...rest, [nodeId]: (managedDeps.now ?? Date.now)() }
+            : rest,
+        };
+      });
+    },
     now: managedDeps.now,
     sleep: managedDeps.sleep,
   });
@@ -1668,6 +1683,7 @@ export const useConnectStore = create<ConnectState>()(
       reattachableJob: null,
       activeTransport: null,
       connections: {},
+      connectingSince: {},
       connectionPaths: {},
       workerErrors: {},
       workerInfo: {},
