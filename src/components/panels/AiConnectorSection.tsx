@@ -64,6 +64,17 @@ export function AiConnectorSection() {
       aside={
         <>
           {busy && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
+          {/* The panel's own Preferences button opens Updates & environment;
+              AI access lives on another page, so this section links there. */}
+          <button
+            type="button"
+            className="shrink-0 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+            title="Allow AI apps to control SLEAP, and what they may do: Preferences ▸ Privacy & integrations"
+            data-testid="ai-preferences"
+            onClick={() => openPreferences({ id: "privacy.aiConnector" })}
+          >
+            Preferences
+          </button>
           <ExternalLinkButton
             url={aiAppsDocsUrl(docsUrl)}
             title="AI apps guide: connecting an app, permission levels and approvals"
@@ -76,12 +87,15 @@ export function AiConnectorSection() {
       {/* The switch itself is in Preferences ▸ Privacy & integrations (one
           place to change it, with its consequence spelled out); this shows
           its state and keeps the connection controls that follow from it. */}
-      <Field label="Access" align={on ? "center" : "start"}>
+      <Field label="Access" align={enabled ? "center" : "start"}>
         <div className="flex min-w-0 items-center gap-1.5" data-testid="ai-connector-state">
           <span className="font-medium">{on ? "On" : "Off"}</span>
           <Hint label="About AI apps">{AI_ACCESS_ABOUT}</Hint>
         </div>
-        {!on && (
+        {/* Only while the setting is off: after PORT_IN_USE it is on but not
+            running, and "Turn on" would send the user to a switch that's
+            already on (the error and "Use a new port" below are the way out). */}
+        {!enabled && (
           <div className="text-[10px] text-muted-foreground">
             <button
               type="button"

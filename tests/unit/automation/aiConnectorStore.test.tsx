@@ -148,6 +148,33 @@ describe("AI connector setting", () => {
   });
 });
 
+describe("AI apps section links", () => {
+  // Why: the section is the only route from the panel to the AI switch (the
+  // panel's own Preferences button opens Updates & environment), and "Turn on"
+  // must not show for a switch that is already on but couldn't start.
+  it("links to the AI switch, and says Turn on only while it is off", async () => {
+    fakeBackend("main", { portTaken: true });
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
+    const view = render(<AiConnectorSection />);
+    expect(screen.getByRole("button", { name: "Turn on in Preferences" })).toBeTruthy();
+    view.unmount();
+    // Saved on, and at the next launch its port is taken: on, but not running.
+    useAiConnectorStore.setState({ enabled: true });
+    render(<AiConnectorSection />);
+    await act(async () => {
+      await useAiConnectorStore.getState().setEnabled(true);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(useAiConnectorStore.getState()).toMatchObject({ enabled: true, portInUse: true });
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
+    expect(screen.queryByRole("button", { name: "Turn on in Preferences" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use a new port" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("ai-preferences"));
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
+  });
+});
+
 describe("AI app approval", () => {
   // Why: each AI app needs the user's one-time OK; it is remembered and can be revoked.
   it("asks once per app, remembers the answer, and can revoke it", async () => {

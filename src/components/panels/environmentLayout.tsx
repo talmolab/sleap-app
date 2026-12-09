@@ -217,7 +217,7 @@ export function Tag({
   );
 }
 
-/** Where an updatable component stands. `null` = unknown; no badge is shown. */
+/** Where an updatable component stands. `null` = nothing to say (no badge). */
 export type UpdateState =
   | { kind: "current" }
   /** Something newer is out. `label` overrides "↑ v{to}". */
@@ -227,8 +227,19 @@ export type UpdateState =
   | { kind: "checking" }
   | { kind: "failed"; reason: string }
   | { kind: "missing" }
+  /**
+   * The check couldn't run (offline, timed out, a branch lookup failed). Not
+   * the same as "up to date": the Update action stays available.
+   */
+  | { kind: "unknown"; title?: string }
+  /** Updated by something else (uv from Homebrew or pip); `title` says what to run. */
+  | { kind: "external"; label: string; title: string }
   /** Nothing to report that the user can act on; `title` says why. */
   | { kind: "na"; title: string };
+
+/** The tooltip on a "couldn't check" badge when the caller gives none. */
+export const UNKNOWN_TITLE =
+  "SLEAP couldn't check for a newer version (offline, or the check timed out). Update still works; Refresh checks again.";
 
 const BADGE_TONE = {
   ok: "bg-green-500/10 text-green-500",
@@ -286,6 +297,18 @@ export function UpdateBadge({ state }: { state: UpdateState | null }) {
       );
     case "missing":
       return <Tag className={BADGE_TONE.muted}>not installed</Tag>;
+    case "unknown":
+      return (
+        <Tag className={BADGE_TONE.muted} title={state.title ?? UNKNOWN_TITLE}>
+          couldn't check
+        </Tag>
+      );
+    case "external":
+      return (
+        <Tag className={BADGE_TONE.muted} title={state.title}>
+          {state.label}
+        </Tag>
+      );
     case "na":
       return (
         <Tag className={BADGE_TONE.muted} title={state.title}>
@@ -330,12 +353,17 @@ export function VersionLine({
   );
 }
 
-/** Tri-state `updateAvailable` (null = the check couldn't run) to a badge state. */
+/**
+ * Tri-state `updateAvailable` to a badge state. `null` means the check
+ * couldn't run, which the backend leaves unknown on purpose (so Update stays
+ * usable): it is shown as "couldn't check", never as nothing, because no
+ * badge next to a version reads as "nothing to do".
+ */
 export function stateFromFlag(
   updateAvailable: boolean | null | undefined,
   latestVersion?: string | null
-): UpdateState | null {
+): UpdateState {
   if (updateAvailable === true) return { kind: "update", to: latestVersion };
   if (updateAvailable === false) return { kind: "current" };
-  return null;
+  return { kind: "unknown" };
 }

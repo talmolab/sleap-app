@@ -208,4 +208,44 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     fireEvent.click(screen.getByTitle("Upgrade to v0.1.1"));
     expect(upgradeCalls).toEqual(["sleap-connect"]);
   });
+
+  it("says a check that couldn't run, and keeps Update, instead of looking current", async () => {
+    const { EnvironmentPanel } = await import(
+      "@/components/panels/EnvironmentPanel"
+    );
+    const { useEnvironmentStore } = await import("@/stores/environmentStore");
+    // `uv tool list --outdated` timed out: every tool's flag is left null.
+    const connect = makeTool({ name: "sleap-connect", version: "0.1.0", latestVersion: null, updateAvailable: null, commands: ["sleap-connect"] });
+    act(() => {
+      useEnvironmentStore.setState({
+        uv: { ...useEnvironmentStore.getState().uv!, updateAvailable: null, latestVersion: null, selfUpdateSupported: null },
+        tools: [makeTool(), connect],
+        rawTools: [makeTool(), connect],
+      });
+    });
+    render(<EnvironmentPanel />);
+    // uv and sleap-connect: unknown, with Update still offered.
+    expect(screen.getAllByText("couldn't check")).toHaveLength(2);
+    expect(screen.getByTitle("Update uv to latest version")).not.toBeDisabled();
+    fireEvent.click(screen.getByTitle("Upgrade to latest version"));
+    expect(upgradeCalls).toEqual(["sleap-connect"]);
+  });
+
+  it("tells a package-manager uv how to update instead of offering an Update that can't work", async () => {
+    const { EnvironmentPanel } = await import(
+      "@/components/panels/EnvironmentPanel"
+    );
+    const { useEnvironmentStore } = await import("@/stores/environmentStore");
+    // What parse_self_update_dry_run returns when `uv self update` refuses.
+    act(() => {
+      useEnvironmentStore.setState({
+        uv: { ...useEnvironmentStore.getState().uv!, updateAvailable: null, latestVersion: null, selfUpdateSupported: false },
+      });
+    });
+    const { baseElement } = render(<EnvironmentPanel />);
+    expect(screen.getByText("package manager").getAttribute("title")).toContain("brew upgrade uv");
+    expect(baseElement.textContent).toContain("Update it with brew upgrade uv");
+    expect(screen.queryByText("couldn't check")).toBeNull();
+    expect(screen.queryByTitle(/Update uv/)).toBeNull();
+  });
 });

@@ -94,6 +94,10 @@ import { confirmDialog } from "@/stores/confirmStore";
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
 const SLEAP_IO_RELEASES_URL = "https://github.com/talmolab/sleap-io/releases/tag";
 
+/** What to do about a uv that a package manager installed (it can't self-update). */
+const UV_PACKAGE_MANAGER_HINT =
+  "Installed by a package manager, so it can't update itself — update it with `brew upgrade uv`, `pip install --upgrade uv`, or similar.";
+
 const SLEAP_NN_CHANNELS: {
   value: SleapNnChannel;
   label: string;
@@ -126,7 +130,10 @@ function devVersion(
             title: `${branch} is at ${branchCommit}`,
           }
         : { kind: "current" }
-      : null,
+      : {
+          kind: "unknown",
+          title: `SLEAP couldn't look up the newest commit on ${branch}. Update still installs it; Refresh checks again.`,
+        },
   };
 }
 
@@ -512,9 +519,14 @@ function ToolActions({
     );
   }
 
-  // Like every other component in the panel, Update shows only when there is
-  // something to update to; the badge beside the version says when there isn't.
-  const hasUpdate = tool.updateAvailable === true || extraUpdateAvailable;
+  // Like every other component in the panel, Update shows only when there may
+  // be something to update to: known to be, or the check couldn't run
+  // (`null`, left unknown on purpose by list_uv_tools so Update stays usable;
+  // the badge then says "couldn't check"). Hidden only when known current.
+  const hasUpdate =
+    tool.updateAvailable === true ||
+    tool.updateAvailable === null ||
+    extraUpdateAvailable;
   const updateTitle =
     tool.updateAvailable && tool.latestVersion
       ? `Upgrade to v${tool.latestVersion}`
@@ -817,9 +829,10 @@ export function AppUpdateSection() {
   // the underlying reason in the tooltip for whoever is debugging the checker.
   const localBuildTitle = (why: string) =>
     `Running via \`tauri:dev\` (unpackaged) — there is no installer to apply an update to, so this check is informational only. ${why}`;
-  const appState: UpdateState | null = !version
-    ? null
-    : checking
+  // Independent of `version`: check_update compares against the running
+  // build on the native side, so a failed getVersion() must not hide whether
+  // the check is running, failed (with its Retry) or found something.
+  const appState: UpdateState = checking
       ? { kind: "checking" }
       : checkError
         ? isLocalBuild
@@ -849,36 +862,34 @@ export function AppUpdateSection() {
       }
     >
       <Field label="Version">
-        {version ? (
-          <VersionLine
-            version={`v${version}`}
-            versionTitle={`v${version}`}
-            state={appState}
-            notes={
-              hasReleaseNotesPage && !checking && !checkError
-                ? {
-                    url: `${SLEAP_APP_RELEASES_URL}/v${latestVersion}`,
-                    title: `View release notes for v${latestVersion}`,
-                  }
-                : null
-            }
-            after={
-              !checking &&
-              checkError &&
-              !isLocalBuild && (
-                <button
-                  type="button"
-                  onClick={() => void runCheck(channel, branch, true)}
-                  className="shrink-0 text-[10px] text-amber-500 underline underline-offset-2 transition-colors hover:text-foreground"
-                >
-                  Retry
-                </button>
-              )
-            }
-          />
-        ) : (
-          <span className="text-muted-foreground">Unknown</span>
-        )}
+        <VersionLine
+          version={
+            version ? `v${version}` : <span className="text-muted-foreground">Unknown</span>
+          }
+          versionTitle={version ? `v${version}` : "SLEAP couldn't read its own version"}
+          state={appState}
+          notes={
+            hasReleaseNotesPage && !checking && !checkError
+              ? {
+                  url: `${SLEAP_APP_RELEASES_URL}/v${latestVersion}`,
+                  title: `View release notes for v${latestVersion}`,
+                }
+              : null
+          }
+          after={
+            !checking &&
+            checkError &&
+            !isLocalBuild && (
+              <button
+                type="button"
+                onClick={() => void runCheck(channel, branch, true)}
+                className="shrink-0 text-[10px] text-amber-500 underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                Retry
+              </button>
+            )
+          }
+        />
       </Field>
 
       <Field label="Build">
@@ -950,11 +961,12 @@ export function AppUpdateSection() {
 // ---------------------------------------------------------------------------
 
 /**
- * The panel's one link to Preferences. The update channels, the Python
- * interpreter and the AI apps switch are all changed there (one place, with
- * their consequences spelled out); the panel shows what they are set to and
- * keeps the installs and status that follow from them. One link for the whole
- * panel instead of a "Change in Preferences" on every row that has a setting.
+ * The panel's link to Preferences ▸ Updates & environment. The update
+ * channels and the Python interpreter are changed there (one place, with their
+ * consequences spelled out); the panel shows what they are set to and keeps
+ * the installs and status that follow from them. One link for the whole panel
+ * instead of a "Change in Preferences" on every row that has a setting. The AI
+ * apps switch is on the Privacy page, so that section has its own link.
  */
 export function EnvironmentPreferencesLink() {
   return (
@@ -963,7 +975,7 @@ export function EnvironmentPreferencesLink() {
       size="sm"
       className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
       onClick={() => openPreferences({ page: "updates" })}
-      title="Change the update channels, the Python interpreter and AI access in Preferences"
+      title="Change the update channels and the Python interpreter in Preferences"
     >
       <Settings className="h-3 w-3" />
       Preferences
@@ -1094,10 +1106,9 @@ export function EnvironmentPanel({
     return {
       version: tool.version ? `v${tool.version}` : null,
       versionTitle: undefined,
-      state: stateFromFlag(
-        tool.latestVersion ? tool.updateAvailable : null,
-        tool.latestVersion
-      ),
+      // The same flag ToolActions reads, so the badge and the Update button
+      // never disagree.
+      state: stateFromFlag(tool.updateAvailable, tool.latestVersion),
       notes: notesVersion
         ? {
             url: `${SLEAP_NN_RELEASES_URL}/v${notesVersion}`,
@@ -1195,12 +1206,33 @@ export function EnvironmentPanel({
             neither is something most users ever need to see. */}
         {detected && (
           <Section title="Toolchain">
-            <Field label="uv" align={uv?.available ? "center" : "start"}>
+            <Field
+              label="uv"
+              align={uv?.available && uv.selfUpdateSupported !== false ? "center" : "start"}
+            >
               {uv?.available ? (
-                <VersionLine
-                  version={uv.version ? `v${uv.version}` : undefined}
-                  state={stateFromFlag(uv.updateAvailable, uv.latestVersion)}
-                />
+                <>
+                  <VersionLine
+                    version={uv.version ? `v${uv.version}` : undefined}
+                    state={
+                      // uv self update refuses for a Homebrew/pip install, and
+                      // then reports no update status at all (see
+                      // parse_self_update_dry_run): say who updates it instead.
+                      uv.selfUpdateSupported === false
+                        ? {
+                            kind: "external",
+                            label: "package manager",
+                            title: UV_PACKAGE_MANAGER_HINT,
+                          }
+                        : stateFromFlag(uv.updateAvailable, uv.latestVersion)
+                    }
+                  />
+                  {uv.selfUpdateSupported === false && (
+                    <Detail title={UV_PACKAGE_MANAGER_HINT}>
+                      Update it with brew upgrade uv, pip install -U uv, or similar.
+                    </Detail>
+                  )}
+                </>
               ) : (
                 <>
                   <VersionLine state={{ kind: "missing" }} />
@@ -1240,19 +1272,19 @@ export function EnvironmentPanel({
                 </Button>
               </Actions>
             ) : (
-              uv.updateAvailable && (
+              // Known newer, or the check couldn't run: Update stays usable
+              // either way. A package-manager uv can't update itself, so it
+              // gets the hint on its row instead of a button that can't work.
+              uv.selfUpdateSupported !== false &&
+              uv.updateAvailable !== false && (
                 <Actions>
-                  {/* Still shown when uv can't update itself: the reason it
-                      can't, and what to run instead, is in its tooltip. */}
                   <UpdateButton
                     onClick={doUpdateUv}
-                    disabled={isInstalling || uv.selfUpdateSupported === false}
+                    disabled={isInstalling}
                     title={
-                      uv.selfUpdateSupported === false
-                        ? "This uv was installed via a package manager — update it with `brew upgrade`, `pip install --upgrade uv`, or similar instead."
-                        : uv.latestVersion
-                          ? `Update to v${uv.latestVersion}`
-                          : "Update uv to latest version"
+                      uv.updateAvailable && uv.latestVersion
+                        ? `Update to v${uv.latestVersion}`
+                        : "Update uv to latest version"
                     }
                   />
                 </Actions>
