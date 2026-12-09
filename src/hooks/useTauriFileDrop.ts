@@ -21,10 +21,31 @@ export function useTauriFileDrop(
   onFiles: (files: PickedVideoFile[]) => void,
   onDragState?: (over: boolean) => void,
 ): void {
-  // Keep the latest callbacks in refs so the (async) listener is registered once,
-  // not re-subscribed on every render of a parent passing inline functions.
   const filesRef = useRef(onFiles);
   filesRef.current = onFiles;
+  useTauriPathDrop(
+    ref,
+    (paths) => {
+      const picked = pickedFromPaths(paths);
+      if (picked.length) filesRef.current(picked);
+    },
+    onDragState,
+  );
+}
+
+/**
+ * Desktop-only: fire `onPaths` with every path (file or folder) dropped OVER
+ * the given element, unfiltered. `useTauriFileDrop` narrows this to videos.
+ */
+export function useTauriPathDrop(
+  ref: React.RefObject<HTMLElement | null>,
+  onPaths: (paths: string[]) => void,
+  onDragState?: (over: boolean) => void,
+): void {
+  // Keep the latest callbacks in refs so the (async) listener is registered once,
+  // not re-subscribed on every render of a parent passing inline functions.
+  const pathsRef = useRef(onPaths);
+  pathsRef.current = onPaths;
   const stateRef = useRef(onDragState);
   stateRef.current = onDragState;
 
@@ -58,12 +79,14 @@ export function useTauriFileDrop(
         // type === "drop"
         stateRef.current?.(false);
         if (!overBox(p.position)) return;
-        const picked = pickedFromPaths(p.paths);
-        if (picked.length) filesRef.current(picked);
+        if (p.paths.length) pathsRef.current(p.paths);
       });
       if (active) unlisten = fn;
       else fn();
-    })();
+    })().catch((err) => {
+      // No drop listener: the box still works by clicking.
+      console.warn("[drop] couldn't listen for file drops:", err);
+    });
 
     return () => {
       active = false;
