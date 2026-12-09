@@ -103,9 +103,10 @@ reports is always the version it actually is.
 Open the **Environment** panel and click **Update**. The app downloads the new
 version, swaps it in, and relaunches.
 
-- **Channel** — the panel's dropdown (*Stable*, *Latest*, *Dev (main)*) picks
-  which builds you get. Installed from `/latest/`? Switch it to **Latest**; the
-  app starts on Stable.
+- **Channel** — **Preferences ▸ Updates & environment** picks which builds you
+  get: *Stable*, *Latest* or *Dev*. Installed from `/latest/`? Switch it to
+  **Latest**; the app starts on Stable. On **Dev** you can also
+  [pick a branch](#dev-branches).
 - **Update badge** — a pulsing orange dot on the **Environment** button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.
@@ -113,6 +114,27 @@ version, swaps it in, and relaunches.
   `.AppImage` updates in place.
 
 The browser app has nothing to update — reload the page.
+
+### Dev branches
+
+On the **Dev** channel, SLEAP, `sleap-nn` and `sleap-connect` each follow a
+branch of their GitHub repository, so you can try a change before it's released.
+Set the channel to **Dev** in **Preferences ▸ Updates & environment** and a
+branch row appears under it. It starts on `main`.
+
+- **SLEAP** lists the branches that have a build. `main` is built nightly; the
+  developers build others when needed.
+- **sleap-nn** and **sleap-connect** list every branch and install its newest
+  commit. The **Environment** panel shows the commit you have, and offers
+  **Update** when the branch has moved on.
+
+To go back, choose another channel, then click **Update** or **Switch** in the
+**Environment** panel.
+
+!!! warning "Branches can be out of step"
+
+    A branch may be older than this version of SLEAP expects, or unfinished.
+    Use **Stable** or **Latest** for everyday work.
 
 ---
 
@@ -162,10 +184,12 @@ be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GP
 
 The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
 version), links to release notes, and offers **Update** or **Force reinstall**.
-The **Channel** selector chooses between **Stable** (full releases `<0.5`) and
-**Pre-release** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for native SLP
-3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options). `uv` itself
-and `sleap-connect` can be updated from the same panel.
+Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
+releases `<0.5`), **Latest** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for
+native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
+**Dev** ([a branch](#dev-branches)). `uv` itself and `sleap-connect` can be
+updated from the same panel; `sleap-connect` has its own channel, **Latest** or
+**Dev**.
 
 !!! tip "No GPU? No problem"
 

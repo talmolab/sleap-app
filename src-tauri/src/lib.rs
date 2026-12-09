@@ -3,6 +3,7 @@ mod app_menu;
 mod bundled_tools;
 mod connect_identity;
 mod credentials;
+mod dev_branches;
 mod environment;
 mod fs_grants;
 mod iroh_client;
@@ -915,6 +916,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             connect_identity::read_legacy_path_mappings,
             update_channels::check_update,
             update_channels::install_update,
+            dev_branches::list_dev_branches,
             mcp_bridge::mcp_start,
             mcp_bridge::mcp_stop,
             mcp_bridge::mcp_status,

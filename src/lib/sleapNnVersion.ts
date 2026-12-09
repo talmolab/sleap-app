@@ -1,17 +1,20 @@
 /**
  * The range of sleap-nn versions this build of the app installs, channel
- * selection (`stable` vs `prerelease`), PEP 440 version comparison, PyPI
+ * selection (`stable`, `prerelease` or `dev`), PEP 440 version comparison, PyPI
  * release filtering, and uv install argument helpers.
  *
  * - `stable`: full releases `<0.5` (currently 0.3.x, or 0.4.0+ once final ships).
  * - `prerelease`: pre-releases and full releases `>=0.4.0a0,<0.5` alongside
  *   `sleap-io>=0.10.0a0,<0.11.0` for native SLP 3.0, DARK refinement, and `bbox_detr`.
+ *   Shown as "Latest", like the app's own channel.
+ * - `dev`: the newest commit of a branch, whatever its version (see `devBranch.ts`).
  */
 
+import { commitInstallSpec } from "@/lib/devBranch";
 import type { PyPiPackageVersions, UvTool } from "@/platform/backend";
 
 /** Release channel for the managed `sleap-nn` uv tool. */
-export type SleapNnChannel = "stable" | "prerelease";
+export type SleapNnChannel = "stable" | "prerelease" | "dev";
 
 /** Default sleap-nn channel on this build before the user picks one explicitly. */
 export const DEFAULT_SLEAP_NN_CHANNEL: SleapNnChannel = "prerelease";
@@ -72,11 +75,18 @@ export function sleapNnVersionSpecifier(
  *
  * `uv` records the specifier with the tool, so a later `uv tool upgrade` also
  * stays within the supported range.
+ *
+ * The `dev` channel installs `commit`, which it requires.
  */
 export function sleapNnInstallSpec(
   extras: readonly string[],
-  channel: SleapNnChannel = DEFAULT_SLEAP_NN_CHANNEL
+  channel: SleapNnChannel = DEFAULT_SLEAP_NN_CHANNEL,
+  commit: string | null = null
 ): string {
+  if (channel === "dev") {
+    if (!commit) throw new Error("No commit to install sleap-nn from.");
+    return commitInstallSpec("sleap-nn", extras, commit);
+  }
   const extrasPart = extras.length > 0 ? `[${extras.join(",")}]` : "";
   return `sleap-nn${extrasPart}${sleapNnVersionSpecifier(channel)}`;
 }
@@ -88,13 +98,15 @@ export function sleapNnInstallSpec(
  * passes `--with sleap-io>=0.10.0a0,<0.11.0` so `uv` resolves the matching
  * pre-release `sleap-io` without enabling global `--prerelease=allow`. On the
  * `stable` channel `--with` is omitted so `sleap-nn` resolves its own stable
- * `sleap-io` dependency.
+ * `sleap-io` dependency, and on `dev` so a branch gets the `sleap-io` it asks
+ * for (`main` is still on 0.9; `uv` allows the pre-releases a source install
+ * names).
  */
 export function sleapNnUvExtraArgs(
   prefixArgs: readonly string[] = [],
   channel: SleapNnChannel = DEFAULT_SLEAP_NN_CHANNEL
 ): string[] {
-  if (channel === "stable") {
+  if (channel === "stable" || channel === "dev") {
     return [...prefixArgs, "--torch-backend=auto"];
   }
   return [
@@ -449,6 +461,19 @@ export function reconcileSleapNnTool(
   };
 }
 
+/**
+ * A tool on the `dev` channel, given the newest commit of its branch (`null` =
+ * not known yet). `latestVersion` stays empty: a branch has commits, not
+ * versions, so nothing announces it as a release.
+ */
+export function reconcileDevTool(tool: UvTool, branchCommit: string | null): UvTool {
+  return {
+    ...tool,
+    updateAvailable: branchCommit ? tool.commit !== branchCommit : null,
+    latestVersion: null,
+  };
+}
+
 /** Full Environment-panel view of sleap-nn + bundled sleap-io status for a channel. */
 export interface SleapNnStatusView {
   /** Target sleap-nn version that Install / Update / Switch would land on this channel. */
@@ -460,7 +485,8 @@ export interface SleapNnStatusView {
   /**
    * True when installed sleap-nn is a <0.5 pre-release and the user selected
    * `stable` whose latest release is older (e.g. 0.4.0a0 -> 0.3.5), or offline
-   * on `stable` with a pre-release installed.
+   * on `stable` with a pre-release installed. Also when a branch is installed
+   * (Dev) and the user went back to releases, unless there's a newer one.
    */
   isSwitchDowngrade: boolean;
   /** True when the sleap-io inside sleap-nn's venv has a newer compatible release on PyPI. */
@@ -486,6 +512,18 @@ export function resolveSleapNnStatus(input: {
   const installed = tool?.version ?? null;
   const installedIsPrerelease = isPep440Prerelease(installed);
   const installedSleapIoIsPrerelease = isPep440Prerelease(installedSleapIoVersion);
+
+  if (channel === "dev") {
+    return {
+      targetVersion: null,
+      targetSleapIoVersion: null,
+      sleapNnUpdateAvailable: tool?.updateAvailable === true,
+      isSwitchDowngrade: false,
+      sleapIoUpdateAvailable: false,
+      installedIsPrerelease,
+      installedSleapIoIsPrerelease,
+    };
+  }
 
   const pypiTargetNn =
     pypi && pypi.sleapNn.length > 0
@@ -519,6 +557,7 @@ export function resolveSleapNnStatus(input: {
       isSwitchDowngrade = true;
     }
   }
+  if (tool?.commit && !sleapNnUpdateAvailable) isSwitchDowngrade = true;
 
   const targetSleapIoVersion =
     pypi && pypi.sleapIo.length > 0

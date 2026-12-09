@@ -95,6 +95,7 @@ import {
   type NewNodeState,
   type PlaybackFps,
 } from "@/lib/persistedUiState";
+import { DEFAULT_DEV_BRANCH } from "@/lib/devBranch";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 import type { QcSettings } from "@/lib/analyze/qc/settings";
 import {
@@ -125,7 +126,7 @@ function clearTransientVisibility(state: Draft<AppState>) {
 }
 
 /** Which desktop self-update channel to check: full releases only, the
- * newest of {release, pre-release}, or continuous builds off `main`. */
+ * newest of {release, pre-release}, or builds off a branch (`updateBranch`). */
 export type UpdateChannel = "stable" | "latest" | "dev";
 
 /** What an untitled media project was opened from (see `AppState.quickOpenMedia`). */
@@ -510,6 +511,8 @@ export interface AppState {
   qcDisplayMode: QcMode;
   // Desktop self-update channel (persisted app preference)
   updateChannel: UpdateChannel;
+  // The branch the "dev" channel follows (persisted app preference)
+  updateBranch: string;
   // Whether the user has EVER manually picked a channel (persisted, sticky).
   // False on a fresh profile — that's the window where AppUpdateSection is
   // allowed to correct updateChannel's hardcoded "stable" default to match
@@ -1082,6 +1085,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "scrubProxyEnabled",
   "qcDisplayMode",
   "updateChannel",
+  "updateBranch",
   "updateChannelExplicitlySet",
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
@@ -1267,6 +1271,7 @@ export const useAppStore = create<AppState>()(
       showNonVisibleOverride: new Map<Instance, boolean>(),
       qcDisplayMode: "manual",
       updateChannel: "stable",
+      updateBranch: DEFAULT_DEV_BRANCH,
       updateChannelExplicitlySet: false,
       hasOptedIntoLatestChannel: false,
       packagesSetupNudgeDismissed: false,

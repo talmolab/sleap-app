@@ -102,6 +102,7 @@ The app reports feature usage and errors to `analytics.sleap.ai` (Help ▸ Share
   - Deployed to: `https://app.sleap.ai/main/`
 - `https://app.sleap.ai/dev/`:
   - Synced with the desktop app's "dev" update channel instead — refreshed nightly (or on-demand via `workflow_dispatch`), not on every push. See `.github/workflows/build-dev.yml`.
+  - The desktop Dev channel can follow other branches. Running that workflow on a branch publishes a `dev-<branch>` release, which puts the branch in the app's list; it has no web deployment.
 - On GitHub Release (full release or pre-release), **after `build.yml` succeeds** — not when the release is published:
   - Deployed to its own permanent path, never touched again: `https://app.sleap.ai/<tag>/` (e.g. `/v0.1.2-1/`).
   - A full (non-prerelease) release also becomes: `https://app.sleap.ai` (stable/root).

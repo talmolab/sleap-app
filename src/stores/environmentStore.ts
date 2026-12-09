@@ -43,13 +43,21 @@ import {
   isPep440Prerelease,
   isPythonVersionCompatible,
   isSleapNnVersionBelowCap,
+  reconcileDevTool,
   reconcileSleapNnTool,
   sleapNnInstallSpec,
   sleapNnUvExtraArgs,
   sleapNnVersionSpecifier,
   type SleapNnChannel,
 } from "@/lib/sleapNnVersion";
-import { SLEAP_CONNECT_PRERELEASE_SPEC, sleapConnectToolSpec } from "@/lib/workerCommand";
+import { sleapConnectToolSpec, type SleapConnectChannel } from "@/lib/workerCommand";
+import {
+  DEFAULT_DEV_BRANCH,
+  latestBranchCommit,
+  listDevBranches,
+  type DevBranch,
+  type DevRepo,
+} from "@/lib/devBranch";
 
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
 
@@ -62,6 +70,61 @@ async function safeCheckSleapNnVersions(): Promise<PyPiPackageVersions | null> {
   } catch {
     return null;
   }
+}
+
+type ToolChannels = Pick<
+  EnvironmentState,
+  | "sleapNnChannel"
+  | "sleapNnBranch"
+  | "sleapConnectChannel"
+  | "sleapConnectBranch"
+  | "devBranches"
+  | "pypiVersions"
+>;
+
+/** The newest known commit of a package's chosen branch, or null before it's been looked up. */
+export function knownBranchCommit(
+  s: ToolChannels,
+  repo: "sleap-nn" | "sleap-connect"
+): string | null {
+  const branch = repo === "sleap-nn" ? s.sleapNnBranch : s.sleapConnectBranch;
+  return s.devBranches[repo]?.find((b) => b.name === branch)?.commit ?? null;
+}
+
+/** `uv tool list` entries, with the updates the chosen channels offer. */
+function reconcileTools(tools: UvTool[], s: ToolChannels): UvTool[] {
+  return tools.map((t) => {
+    if (t.name === "sleap-nn") {
+      return s.sleapNnChannel === "dev"
+        ? reconcileDevTool(t, knownBranchCommit(s, "sleap-nn"))
+        : reconcileSleapNnTool(t, s.sleapNnChannel, s.pypiVersions);
+    }
+    if (t.name === "sleap-connect" && s.sleapConnectChannel === "dev") {
+      return reconcileDevTool(t, knownBranchCommit(s, "sleap-connect"));
+    }
+    return t;
+  });
+}
+
+/** State after `patch`, with `tools` brought in line with it. */
+function withChannels(
+  s: EnvironmentState,
+  patch: Partial<ToolChannels>
+): Partial<EnvironmentState> {
+  const base = s.rawTools.length > 0 ? s.rawTools : s.tools;
+  return { ...patch, tools: reconcileTools(base, { ...s, ...patch }) };
+}
+
+/** The commit to install from: the chosen branch's newest, or null when not on the Dev channel. */
+async function commitToInstall(
+  s: ToolChannels,
+  repo: "sleap-nn" | "sleap-connect"
+): Promise<string | null> {
+  const [channel, branch] =
+    repo === "sleap-nn"
+      ? [s.sleapNnChannel, s.sleapNnBranch]
+      : [s.sleapConnectChannel, s.sleapConnectBranch];
+  return channel === "dev" ? latestBranchCommit(repo, branch) : null;
 }
 
 // De-dupes concurrent callers of checkSleapNnUpdateAndNotify (e.g. App.tsx's
@@ -83,10 +146,20 @@ export interface EnvironmentState {
   interpreters: PythonInterpreter[];
   downloadable: PythonInterpreter[];
 
-  /** Release channel preference for `sleap-nn` (`stable` vs `prerelease`). Persisted. */
+  /** Release channel preference for `sleap-nn`. Persisted. */
   sleapNnChannel: SleapNnChannel;
   /** Whether the user has explicitly picked `sleapNnChannel` in the dropdown. Persisted. */
   sleapNnChannelExplicitlySet: boolean;
+  /** The branch sleap-nn's `dev` channel follows. Persisted. */
+  sleapNnBranch: string;
+  /** Release channel preference for `sleap-connect` on this computer. Persisted. */
+  sleapConnectChannel: SleapConnectChannel;
+  /** The branch sleap-connect's `dev` channel follows. Persisted. */
+  sleapConnectBranch: string;
+  /** The branches each Dev channel can follow, once looked up. */
+  devBranches: Partial<Record<DevRepo, DevBranch[]>>;
+  /** Why the last look-up of a repository's branches failed. */
+  devBranchErrors: Partial<Record<DevRepo, string>>;
   /** Latest non-yanked PyPI version lists for `sleap-nn` and `sleap-io`. */
   pypiVersions: PyPiPackageVersions | null;
   pypiVersionsStatus: DetectionStatus;
@@ -128,6 +201,13 @@ export interface EnvironmentState {
   refresh: () => Promise<void>;
   fetchPypiVersions: () => Promise<PyPiPackageVersions | null>;
   setSleapNnChannel: (channel: SleapNnChannel) => void;
+  setSleapNnBranch: (branch: string) => void;
+  setSleapConnectChannel: (channel: SleapConnectChannel) => void;
+  setSleapConnectBranch: (branch: string) => void;
+  /** Look up a repository's branches and their newest commits. Never rejects. */
+  fetchDevBranches: (repo: DevRepo) => Promise<void>;
+  /** The same, for the packages that are on their Dev channel. */
+  fetchDevBranchesInUse: () => void;
   detectAccelerator: () => Promise<void>;
   detectExtras: () => Promise<void>;
   selectPython: (path: string) => Promise<void>;
@@ -185,6 +265,9 @@ const PERSISTED_KEYS: (keyof EnvironmentState)[] = [
   "lastNotifiedSleapNnVersion",
   "sleapNnChannel",
   "sleapNnChannelExplicitlySet",
+  "sleapNnBranch",
+  "sleapConnectChannel",
+  "sleapConnectBranch",
 ];
 
 export const useEnvironmentStore = create<EnvironmentState>()(
@@ -198,6 +281,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
       downloadable: [],
       sleapNnChannel: DEFAULT_SLEAP_NN_CHANNEL,
       sleapNnChannelExplicitlySet: false,
+      sleapNnBranch: DEFAULT_DEV_BRANCH,
+      sleapConnectChannel: "latest",
+      sleapConnectBranch: DEFAULT_DEV_BRANCH,
+      devBranches: {},
+      devBranchErrors: {},
       pypiVersions: null,
       pypiVersionsStatus: "idle",
       accelerator: null,
@@ -274,10 +362,15 @@ export const useEnvironmentStore = create<EnvironmentState>()(
             rawTools: uvTools,
             pypiVersions: nextPypi,
             pypiVersionsStatus: "done",
-            tools: uvTools.map((t) => reconcileSleapNnTool(t, channel, nextPypi)),
+            tools: reconcileTools(uvTools, {
+              ...get(),
+              sleapNnChannel: channel,
+              pypiVersions: nextPypi,
+            }),
             interpreters: pythons,
             downloadable: downloadablePythons,
           });
+          get().fetchDevBranchesInUse();
 
           // Not awaited: the probe has to import torch in sleap-nn's venv,
           // which takes seconds, and nothing else in the panel depends on it.
@@ -324,32 +417,52 @@ export const useEnvironmentStore = create<EnvironmentState>()(
       fetchPypiVersions: async () => {
         set({ pypiVersionsStatus: "checking" });
         const pypi = await safeCheckSleapNnVersions();
-        const channel = get().sleapNnChannel;
-        const baseTools =
-          get().rawTools.length > 0 ? get().rawTools : get().tools;
-        set({
-          pypiVersions: pypi ?? get().pypiVersions,
+        set((s) => ({
           pypiVersionsStatus: "done",
-          tools: baseTools.map((t) =>
-            reconcileSleapNnTool(t, channel, pypi ?? get().pypiVersions)
-          ),
-        });
+          ...withChannels(s, { pypiVersions: pypi ?? s.pypiVersions }),
+        }));
         return pypi;
       },
 
       setSleapNnChannel: (channel: SleapNnChannel) => {
-        const { rawTools, tools, pypiVersions } = get();
-        const baseTools = rawTools.length > 0 ? rawTools : tools;
-        set({
-          sleapNnChannel: channel,
+        set((s) => ({
           sleapNnChannelExplicitlySet: true,
-          tools: baseTools.map((t) =>
-            reconcileSleapNnTool(t, channel, pypiVersions)
-          ),
-        });
-        if (isTauri && !pypiVersions) {
-          void get().fetchPypiVersions();
+          ...withChannels(s, { sleapNnChannel: channel }),
+        }));
+        if (channel === "dev") void get().fetchDevBranches("sleap-nn");
+        else if (isTauri && !get().pypiVersions) void get().fetchPypiVersions();
+      },
+
+      setSleapNnBranch: (branch: string) =>
+        set((s) => withChannels(s, { sleapNnBranch: branch })),
+
+      setSleapConnectChannel: (channel: SleapConnectChannel) => {
+        set((s) => withChannels(s, { sleapConnectChannel: channel }));
+        if (channel === "dev") void get().fetchDevBranches("sleap-connect");
+      },
+
+      setSleapConnectBranch: (branch: string) =>
+        set((s) => withChannels(s, { sleapConnectBranch: branch })),
+
+      fetchDevBranches: async (repo: DevRepo) => {
+        if (!isTauri) return;
+        try {
+          const branches = await listDevBranches(repo);
+          set((s) => ({
+            devBranchErrors: { ...s.devBranchErrors, [repo]: undefined },
+            ...withChannels(s, { devBranches: { ...s.devBranches, [repo]: branches } }),
+          }));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[env] Couldn't list ${repo}'s branches:`, err);
+          set((s) => ({ devBranchErrors: { ...s.devBranchErrors, [repo]: msg } }));
         }
+      },
+
+      fetchDevBranchesInUse: () => {
+        const s = get();
+        if (s.sleapNnChannel === "dev") void s.fetchDevBranches("sleap-nn");
+        if (s.sleapConnectChannel === "dev") void s.fetchDevBranches("sleap-connect");
       },
 
       detectAccelerator: async () => {
@@ -488,7 +601,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
             const gpu = await detectGpu();
             console.log("[env] Detected GPU type:", gpu);
             const torchExtra = gpu === "cuda" ? "torch-cuda130" : "torch-cpu";
-            installPkg = sleapNnInstallSpec([torchExtra], channel);
+            installPkg = sleapNnInstallSpec(
+              [torchExtra],
+              channel,
+              await commitToInstall(get(), "sleap-nn")
+            );
             extraArgs = sleapNnUvExtraArgs([], channel);
             const selectedVersion = selectedPythonPath
               ? (interpreters.find((i) => i.path === selectedPythonPath)?.version ??
@@ -513,12 +630,13 @@ export const useEnvironmentStore = create<EnvironmentState>()(
                 ],
               }));
             } else if (pkg === "sleap-connect") {
-              const channel = get().sleapNnChannel;
-              installPkg = sleapConnectToolSpec(channel);
+              installPkg = sleapConnectToolSpec({
+                commit: await commitToInstall(get(), "sleap-connect"),
+              });
               set((state) => ({
                 installLog: [
                   ...state.installLog,
-                  `[env] Installing ${installPkg} (${channel})`,
+                  `[env] Installing ${installPkg}`,
                 ],
               }));
             }
@@ -593,7 +711,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           // forces a reinstall. That's also what makes unchecking work: the
           // omitted extra simply isn't in the new env. The torch backend has
           // to be restated for the same reason, or it would be dropped.
-          const installPkg = sleapNnInstallSpec([torchExtra, ...extras], channel);
+          const installPkg = sleapNnInstallSpec(
+            [torchExtra, ...extras],
+            channel,
+            await commitToInstall(get(), "sleap-nn")
+          );
           let pythonArg: string | null = selectedPythonPath ?? SLEAP_NN_PYTHON_SPEC;
           const selectedVersion = selectedPythonPath
             ? (interpreters.find((i) => i.path === selectedPythonPath)?.version ??
@@ -660,7 +782,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
             // with the bounded requirement and `--upgrade` instead: it moves to
             // the newest version in range and records the constraint.
             const current = get().tools.find((t) => t.name === "sleap-nn");
-            if (current?.version && !isSleapNnVersionBelowCap(current.version)) {
+            if (
+              channel !== "dev" &&
+              current?.version &&
+              !isSleapNnVersionBelowCap(current.version)
+            ) {
               // The capped install would move this env DOWN. Never do that
               // from a button that says Update.
               throw new Error(
@@ -694,7 +820,8 @@ export const useEnvironmentStore = create<EnvironmentState>()(
             const torchExtra = gpu === "cuda" ? "torch-cuda130" : "torch-cpu";
             const installPkg = sleapNnInstallSpec(
               [torchExtra, ...exportExtras(installed)],
-              channel
+              channel,
+              await commitToInstall(get(), "sleap-nn")
             );
             // Keep the interpreter the env already has when it satisfies
             // sleap-nn's Python requirement (`>=3.11,<3.14`). If upgrading
@@ -728,12 +855,13 @@ export const useEnvironmentStore = create<EnvironmentState>()(
               sleapNnUvExtraArgs(["--upgrade"], channel)
             );
           } else if (pkg === "sleap-connect") {
-            const channel = get().sleapNnChannel;
-            const installPkg = sleapConnectToolSpec(channel);
+            const installPkg = sleapConnectToolSpec({
+              commit: await commitToInstall(get(), "sleap-connect"),
+            });
             set((state) => ({
               installLog: [
                 ...state.installLog,
-                `[env] Updating ${installPkg} (${channel})`,
+                `[env] Updating ${installPkg}`,
               ],
             }));
             await installUvToolCmd(installPkg, null, false, onEvent, ["--upgrade"]);
@@ -791,7 +919,8 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           const preserved = installed ? exportExtras(installed) : [];
           const installPkg = sleapNnInstallSpec(
             [torchExtra, ...preserved],
-            channel
+            channel,
+            await commitToInstall(get(), "sleap-nn")
           );
           const extraArgs = sleapNnUvExtraArgs([], channel);
 
@@ -872,7 +1001,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
                   : null;
             const torchExtra = gpu === "cuda" ? "torch-cuda130" : "torch-cpu";
             const preserved = installed ? exportExtras(installed) : [];
-            installPkg = sleapNnInstallSpec([torchExtra, ...preserved], channel);
+            installPkg = sleapNnInstallSpec(
+              [torchExtra, ...preserved],
+              channel,
+              await commitToInstall(get(), "sleap-nn")
+            );
             extraArgs = sleapNnUvExtraArgs([], channel);
             const selectedVersion = selectedPythonPath
               ? (interpreters.find((i) => i.path === selectedPythonPath)?.version ??
@@ -897,12 +1030,13 @@ export const useEnvironmentStore = create<EnvironmentState>()(
               ],
             }));
           } else if (pkg === "sleap-connect") {
-            const channel = get().sleapNnChannel;
-            installPkg = sleapConnectToolSpec(channel);
+            installPkg = sleapConnectToolSpec({
+              commit: await commitToInstall(get(), "sleap-connect"),
+            });
             set((state) => ({
               installLog: [
                 ...state.installLog,
-                `[env] Reinstalling ${installPkg} (${channel})`,
+                `[env] Reinstalling ${installPkg}`,
               ],
             }));
           }
@@ -943,10 +1077,14 @@ export const useEnvironmentStore = create<EnvironmentState>()(
         };
 
         try {
+          // Before anything is uninstalled: on the Dev channel it can fail.
+          const installPkg = sleapConnectToolSpec({
+            commit: await commitToInstall(get(), "sleap-connect"),
+          });
           await uninstallUvToolCmd("sleap-rtc", onEvent);
           if (!failed) {
             await installUvToolCmd(
-              sleapConnectToolSpec(get().sleapNnChannel),
+              installPkg,
               selectedPythonPath,
               false,
               onEvent
@@ -979,6 +1117,10 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           }
         };
         try {
+          const installPkg = sleapConnectToolSpec({
+            commit: await commitToInstall(get(), "sleap-connect"),
+            withNn: true,
+          });
           if (get().tools.some((t) => t.name === "sleap-rtc")) {
             // Both provide the same executables; the worker's settings stay.
             await uninstallUvToolCmd("sleap-rtc", onEvent);
@@ -996,11 +1138,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
           set((state) => ({
             installLog: [
               ...state.installLog,
-              `[env] Installing ${SLEAP_CONNECT_PRERELEASE_SPEC} (Python ${pythonArg})`,
+              `[env] Installing ${installPkg} (Python ${pythonArg})`,
             ],
           }));
           if (!failed) {
-            await installUvToolCmd(SLEAP_CONNECT_PRERELEASE_SPEC, pythonArg, true, onEvent, [
+            await installUvToolCmd(installPkg, pythonArg, true, onEvent, [
               "--torch-backend=auto",
             ]);
           }
@@ -1111,9 +1253,11 @@ export const useEnvironmentStore = create<EnvironmentState>()(
             }
             const nextPypi = pypi ?? get().pypiVersions;
             // An update at or above the sleap-nn cap (or a channel downgrade) is not announced.
-            const uvTools = listedTools.map((t) =>
-              reconcileSleapNnTool(t, channel, nextPypi)
-            );
+            const uvTools = reconcileTools(listedTools, {
+              ...get(),
+              sleapNnChannel: channel,
+              pypiVersions: nextPypi,
+            });
             set({
               uv: uvInfo,
               sleapNnChannel: channel,
@@ -1121,6 +1265,7 @@ export const useEnvironmentStore = create<EnvironmentState>()(
               pypiVersions: nextPypi,
               tools: uvTools,
             });
+            get().fetchDevBranchesInUse();
 
             const tool = uvTools.find((t) => t.name === "sleap-nn");
             if (!tool?.updateAvailable || !tool.latestVersion) return;

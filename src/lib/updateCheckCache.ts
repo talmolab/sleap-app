@@ -49,10 +49,11 @@ interface CacheEntry {
 // Keyed by `${channel}:${mode}` -- a strict "is there something newer" check
 // and an allowDowngrade "what's this channel's current version" check are
 // different queries and must not share a cache slot.
-type CacheKey = `${UpdateChannel}:${"strict" | "any"}`;
+// Each branch of the "dev" channel is its own query too.
+type CacheKey = `${UpdateChannel}:${string}:${"strict" | "any"}`;
 
-function cacheKey(channel: UpdateChannel, allowDowngrade: boolean): CacheKey {
-  return `${channel}:${allowDowngrade ? "any" : "strict"}`;
+function cacheKey(channel: UpdateChannel, branch: string | null, allowDowngrade: boolean): CacheKey {
+  return `${channel}:${branch ?? ""}:${allowDowngrade ? "any" : "strict"}`;
 }
 
 const cache = new Map<CacheKey, CacheEntry>();
@@ -77,9 +78,16 @@ export async function checkUpdateCached(
   {
     force = false,
     allowDowngrade = false,
-  }: { force?: boolean; allowDowngrade?: boolean } = {}
+    branch: devBranch = null,
+  }: {
+    force?: boolean;
+    allowDowngrade?: boolean;
+    /** The branch to check on the "dev" channel (default `main`). */
+    branch?: string | null;
+  } = {}
 ): Promise<PendingUpdate | null> {
-  const key = cacheKey(channel, allowDowngrade);
+  const branch = channel === "dev" ? devBranch : null;
+  const key = cacheKey(channel, branch, allowDowngrade);
 
   if (!force) {
     const cached = cache.get(key);
@@ -96,7 +104,7 @@ export async function checkUpdateCached(
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<PendingUpdate | null>(
         sleapCmd("check_update"),
-        { channel, allowDowngrade }
+        { channel, branch, allowDowngrade }
       );
       cache.set(key, { result, checkedAt: Date.now() });
       // Ambient badge means "a newer version is out" -- only a strict check

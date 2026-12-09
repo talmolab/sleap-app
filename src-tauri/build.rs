@@ -108,6 +108,7 @@ fn main() {
                     // self-update channels
                     "check_update",
                     "install_update",
+                    "list_dev_branches",
                     // Claude connector (loopback MCP endpoint)
                     "mcp_start",
                     "mcp_stop",

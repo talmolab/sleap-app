@@ -26,6 +26,7 @@ import { settingDocsUrl } from "@/lib/settings/docs";
 import { formatValue, isAvailable, valuesEqual } from "@/lib/settings/registry";
 import { isValueSetting, type ApplyKind, type SettingDef, type ValueSetting } from "@/lib/settings/types";
 import { savedValue, usePreferencesStore } from "@/stores/preferencesStore";
+import { SearchSelect } from "./SearchSelect";
 
 export const APPLY_BADGE: Record<Exclude<ApplyKind, "live">, string> = {
   restart: "After restart",
@@ -148,6 +149,11 @@ function SettingControl({
   }
   if (c.kind === "select") {
     const options = typeof c.options === "function" ? c.options() : c.options;
+    if (c.search) {
+      return (
+        <SearchSelect label={def.label} value={String(value)} options={options} disabled={disabled} onChange={onChange} />
+      );
+    }
     const known = c.fallback === undefined || options.some((o) => o.value === String(value));
     return (
       <Select value={known ? String(value) : c.fallback} disabled={disabled} onValueChange={(v) => onChange(v)}>
