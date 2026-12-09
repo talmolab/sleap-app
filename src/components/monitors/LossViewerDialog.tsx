@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { ExternalLink } from "lucide-react";
 import { LossPlot } from "@/components/monitors/LossPlot";
 import { VizImageViewer } from "@/components/monitors/VizImageViewer";
+import { BoxTrainingCharts } from "@/components/monitors/BoxTrainingCharts";
+import { TrainingPreview } from "@/components/monitors/TrainingPreview";
 import { ErrorOutput } from "@/components/monitors/ErrorOutput";
 import { openVizWindow } from "@/lib/newInstance";
 
@@ -89,7 +91,10 @@ export function LossViewerDialog({
               </Button>
             </div>
           )}
+          {open && model && <BoxTrainingCharts model={model} />}
           {open && model && <VizImageViewer model={model} />}
+          {/* Re-read when an epoch ends or the run finishes (the predictions come last). */}
+          {open && model?.runDir && <TrainingPreview runDir={model.runDir} refreshKey={`${model.epoch}:${model.status}`} />}
         </div>
 
         {isActive && (
