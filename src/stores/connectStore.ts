@@ -279,7 +279,7 @@ interface ConnectState {
   workerErrors: Record<string, string | null>;
   /** Last-fetched `worker.info` snapshot per worker (sleap-connect #98), keyed by `nodeId`. */
   workerInfo: Record<string, WorkerInfo>;
-  /** Shared `sleap2` pairing invite session state (shared across ConnectPanel & ConnectDialog so only one iroh listener ever binds). */
+  /** Shared invite session state (SLEAP's pairing code) (shared across ConnectPanel & ConnectDialog so only one iroh listener ever binds). */
   inviteSession: {
     inviteCode: string;
     expiresAt: number;
@@ -342,7 +342,7 @@ interface ConnectState {
     options?: ConnectOptions,
   ) => Promise<void>;
   /**
-   * Complete pairing from an app-generated `sleap2` invite session: upserts
+   * Complete pairing from SLEAP's own pairing code: upserts
    * the worker, shows a toast with a quick Forget action, and immediately
    * connects via `connectToWorker`.
    */
@@ -373,9 +373,9 @@ interface ConnectState {
     workerId: string,
     cancelJobs?: boolean,
   ) => Promise<{ stopping: boolean; survivingJobs: number }>;
-  /** Acquire a reference to the shared `sleap2` pairing invite session; returns a release callback. */
+  /** Acquire a reference to the shared invite session (SLEAP's pairing code); returns a release callback. */
   acquireInviteSession: (onPaired?: () => void) => () => void;
-  /** Cancel and recreate the active shared `sleap2` invite session. */
+  /** Cancel and recreate the shared invite session (a new code; the old one stops working). */
   refreshInviteSession: () => void;
   /** Arm `127.0.0.1:9631` local/SSH polling on the shared invite session. */
   armInviteLocalPolling: () => void;
@@ -1065,7 +1065,7 @@ const managed = new Map<string, ManagedConnection>();
 /** `clientFor`'s in-flight initial dials, so concurrent calls for one worker share a single `start()`. */
 const clientForStarts = new Map<string, Promise<WorkerClient>>();
 
-/** Module-level shared `sleap2` invite session (ref-counted across ConnectPanel & ConnectDialog). */
+/** Module-level shared invite session (ref-counted across ConnectPanel & ConnectDialog). */
 let sharedInviteRefCount = 0;
 let sharedInviteGeneration = 0;
 let sharedInviteHandle: PairInviteSession | null = null;
