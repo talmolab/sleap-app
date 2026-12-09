@@ -1205,7 +1205,8 @@ export function VideoPlayer() {
           // From the playhead, not the frame just painted: an older read landing
           // late must not start decoding a stretch the playhead already passed.
           const st = useAppStore.getState();
-          if (shouldDecodeAhead({ isPlaying: st.isPlaying, isScrubbing: st.isScrubbing })) {
+          // Off in Preferences ▸ Navigation & playback ▸ Decode ahead while playing.
+          if (st.decodeAheadOnPlay && shouldDecodeAhead({ isPlaying: st.isPlaying, isScrubbing: st.isScrubbing })) {
             (
               v.backend as {
                 decodeAhead?: (fromFrame: number) => void;
@@ -1307,11 +1308,14 @@ export function VideoPlayer() {
     // request as the baseline for the next one's jump-distance measurement.
     const prevFrameIdx = prevFrameIdxRef.current;
     prevFrameIdxRef.current = frameIdx;
-    const prefetch = shouldPrefetch({
-      prev: prevFrameIdx,
-      next: frameIdx,
-      isScrubbing,
-    });
+    // Off altogether in Preferences ▸ Navigation & playback ▸ Read ahead.
+    const prefetch =
+      useAppStore.getState().imageReadAhead &&
+      shouldPrefetch({
+        prev: prevFrameIdx,
+        next: frameIdx,
+        isScrubbing,
+      });
 
     const readFrame = async (signal: AbortSignal): Promise<LoadedFrame | null> => {
       // Fresh read: clear any prior per-frame "image missing" flag; a failed

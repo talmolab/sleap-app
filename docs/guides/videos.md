@@ -129,6 +129,27 @@ Playback runs at the video's own frame rate, up to 60 fps (30 fps when the
 file doesn't say, or when **Preferences ▸ Navigation & playback ▸ Frame rate**
 is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
 (say 200 fps) therefore plays at 60 fps at 1×.
+### Memory and read-ahead
+
+To make stepping and playback instant, each open video keeps recently decoded
+frames in memory and decodes a little ahead of where you are. A decoded frame
+is uncompressed (4 bytes per pixel), so this is where most of the viewer's
+memory goes: 120 frames of a 1600×960 video is about 700 MB, and every video you
+have viewed in a project keeps its own. On a computer that runs short of memory,
+lower these under **Preferences ▸ Navigation & playback ▸ Memory & read-ahead**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Frames kept in memory** | 120 | Decoded frames each open MP4, MOV, MKV, WebM or AVI video keeps. The row shows what that costs for the open video. |
+| **Frames decoded ahead** | 60 | Frames an MP4 decodes past the frame you jump to, so stepping forward from there doesn't wait. Never more than the frames kept in memory allow. |
+| **Decode ahead while playing** | On | Keeps an MP4 decoding ahead of the playhead during playback. Off, playback decodes only when it runs out of frames, which can pause it briefly. |
+| **Read ahead in image sequences** | On | Reads the next few images before you reach them while stepping or playing. |
+| **TIFF stack memory** | 256 MB | Memory each open TIFF stack may use for decoded pages. |
+
+The two toggles apply right away. The sizes are set when a video is opened, so
+a change applies to videos opened from then on: reopen the project to apply it
+to the ones already open. Videos opened from a URL, embedded frames and image
+sequences use built-in sizes.
 
 ## Codecs
 
