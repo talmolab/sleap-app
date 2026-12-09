@@ -443,3 +443,45 @@ export function evalModelsFrom(
       nodes: nodeLabels(r.nodeNames, nodeCount(distsOf(r.metrics))),
     }));
 }
+
+/** How many of its evaluated frames a model shares with the first compared model. */
+export interface FrameOverlap {
+  model: EvalModel;
+  /** Frames (video + frame index) with a matched instance in this model's metrics. */
+  frames: number;
+  /** Of those, also in the first model's. */
+  shared: number;
+  /**
+   * shared / the smaller model's frame count, 0–1. Against the smaller set, not
+   * the union: a model that misses every animal in some frames has no metrics
+   * for them, and on the same split must still count as the same frames.
+   */
+  overlap: number;
+}
+
+/** Below this overlap, compared models count as evaluated on different frames. */
+export const SAME_FRAMES_OVERLAP = 0.95;
+
+/**
+ * Compare each model's evaluated frames with the first model's. sleap-nn draws
+ * a new random validation split for every run unless its seed is fixed, so two
+ * models' numbers can come from mostly different frames. Frames are keyed by
+ * video file name and frame index (folders can differ between machines).
+ */
+export function frameOverlaps(models: readonly EvalModel[]): FrameOverlap[] {
+  const keys = (m: EvalModel) => {
+    const d = m.metrics.distance;
+    const out = new Set<string>();
+    (d?.frame_idxs ?? []).forEach((f, i) => out.add(`${videoName(d?.video_paths[i] ?? "")}\u0000${f}`));
+    return out;
+  };
+  const sets = models.map(keys);
+  const base = sets[0] ?? new Set<string>();
+  return models.slice(1).map((model, k) => {
+    const s = sets[k + 1];
+    let shared = 0;
+    for (const key of s) if (base.has(key)) shared++;
+    const smaller = Math.min(base.size, s.size);
+    return { model, frames: s.size, shared, overlap: smaller > 0 ? shared / smaller : 1 };
+  });
+}

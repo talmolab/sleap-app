@@ -220,3 +220,27 @@ describe("Prototype plots in the evaluation window", () => {
     expect(screen.getByRole("img", { name: "Node error over time" })).toBeInTheDocument();
   });
 });
+
+describe("Models evaluated on different frames", () => {
+  it("warns when compared models were evaluated on different frames, with how many they share", async () => {
+    const a = await row("eval_model_a");
+    const b = await row("eval_model_b");
+    await renderTable([a, b]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByLabelText("Evaluate eval_model_b"));
+    fireEvent.click(screen.getByRole("button", { name: "Compare 2 Models…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Compare 2 Models" });
+    const alert = within(dialog).getByRole("alert");
+    expect(alert.textContent).toContain("These models were evaluated on different frames.");
+    expect(alert.textContent).toContain(`${b.runName} shares 66 of its 73 frames with ${a.runName} (90% overlap).`);
+  });
+
+  it("no warning for a single model", async () => {
+    const a = await row("eval_model_a");
+    await renderTable([a]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+});
