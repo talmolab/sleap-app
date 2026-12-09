@@ -177,8 +177,12 @@ Release channels and the Python environment used for training and inference. See
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Update channel**](../installation.md#release-channels) | Which SLEAP releases are offered as updates. Help links follow it too. Reset leaves it alone. | Stable | — | **Next update check** — At the next update check. | Yes |
-| [**sleap-nn channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-nn releases are offered when you install or update it. | Pre-release | — | **Next update check** — At the next update check. | Yes |
+| [**Update channel**](../installation.md#release-channels) | Which SLEAP builds are offered as updates. Help links follow it too. Reset leaves it alone. | Stable | — | **Next update check** — At the next update check. | Yes |
+| [**Dev branch**](../installation.md#dev-branches) | The branch Dev updates come from. Lists the branches that have a build. Reset leaves it alone. | main | — | **Next update check** — At the next update check. | Yes |
+| [**sleap-nn channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-nn is offered when you install or update it. | Latest (includes pre-releases) | — | **Next update check** — At the next update check. | Yes |
+| [**sleap-nn branch**](../installation.md#dev-branches) | The branch sleap-nn is installed from on its Dev channel. | main | — | **Next update check** — At the next update check. | Yes |
+| [**sleap-connect channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-connect is offered when you install or update it on this computer. | Latest (includes pre-releases) | — | **Next update check** — At the next update check. | Yes |
+| [**sleap-connect branch**](../installation.md#dev-branches) | The branch sleap-connect is installed from on its Dev channel. | main | — | **Next update check** — At the next update check. | Yes |
 | [**Python interpreter**](../installation.md#environment-setup) | The Python that runs training and inference on this computer. Reset leaves it alone. | — | — | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
 
 ## Privacy & integrations

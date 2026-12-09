@@ -46,6 +46,7 @@ import {
   VERSION_KIND_LABEL,
 } from "@/lib/version";
 import {
+  knownBranchCommit,
   useEnvironmentStore,
   type DetectionStatus,
   type InstallStatus,
@@ -65,11 +66,14 @@ import {
   type ExtrasSelection,
 } from "@/lib/extras";
 import {
+  comparePep440Versions,
   isPythonVersionCompatible,
   resolveSleapNnStatus,
   SLEAP_NN_PYTHON_SPEC,
   type SleapNnChannel,
 } from "@/lib/sleapNnVersion";
+import { MIN_SLEAP_CONNECT_VERSION } from "@/lib/workerCommand";
+import { shortCommit } from "@/lib/devBranch";
 import { openExternal } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
 import { sleapCmd } from "@/lib/sleapPlugin";
@@ -90,7 +94,8 @@ const SLEAP_NN_CHANNELS: {
   label: string;
 }[] = [
   { value: "stable", label: "Stable" },
-  { value: "prerelease", label: "Pre-release" },
+  { value: "prerelease", label: "Latest" },
+  { value: "dev", label: "Dev" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -264,6 +269,41 @@ function VersionStatus({
             ? latestVersion
               ? `→ v${latestVersion}`
               : "update available"
+            : "up to date"}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** A tool on its Dev channel: the commit installed, and whether its branch has moved on. */
+function DevStatus({
+  tool,
+  branch,
+  branchCommit,
+}: {
+  tool: UvTool;
+  branch: string;
+  branchCommit: string | null;
+}) {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      <span
+        className="shrink-0"
+        title={tool.commit ?? "Installed from a release, not from a branch"}
+      >
+        {tool.commit ? shortCommit(tool.commit) : "release"}
+      </span>
+      {branchCommit && (
+        <span
+          className={cn(
+            "truncate text-[10px]",
+            tool.updateAvailable ? "text-orange-500" : "text-green-500"
+          )}
+          title={`${branch} is at ${branchCommit}`}
+        >
+          {tool.updateAvailable
+            ? `→ ${branch} @ ${shortCommit(branchCommit)}`
             : "up to date"}
         </span>
       )}
@@ -681,7 +721,7 @@ const UPDATE_CHANNELS: {
 }[] = [
   { value: "stable", label: "Stable" },
   { value: "latest", label: "Latest" },
-  { value: "dev", label: "Dev (main)" },
+  { value: "dev", label: "Dev" },
 ];
 
 // classifyVersion / VERSION_KIND_LABEL now live in @/lib/version, because the
@@ -726,8 +766,8 @@ export function isOlderVersion(target: string, current: string): boolean {
 // Whether this is an unpackaged `tauri:dev` run — checking still works (it's
 // just a network call + version compare), but there's no installer for
 // download_and_install() to swap, so the Update button stays hidden. This is
-// entirely orthogonal to the "Dev (main)" UPDATE CHANNEL above, which is a
-// normal PACKAGED build, just one built continuously off `main` instead of a
+// entirely orthogonal to the "Dev" UPDATE CHANNEL above, which is a
+// normal PACKAGED build, just one built off a branch instead of a
 // tagged release — hence the distinct "local build" label below rather than
 // reusing the word "dev" for both.
 const isLocalBuild = import.meta.env.DEV;
@@ -760,7 +800,7 @@ export function installedReleaseNotes(
     : {
         url: null,
         title:
-          "Dev builds are built continuously from main and have no release notes of their own.",
+          "Dev builds are built from a branch and have no release notes of their own.",
       };
 }
 
@@ -778,6 +818,7 @@ export function AppUpdateSection() {
   // that anything had gone wrong.
   const [checkError, setCheckError] = useState<string | null>(null);
   const channel = useAppStore((s) => s.updateChannel);
+  const branch = useAppStore((s) => s.updateBranch);
 
   // Guards against a stale response from an earlier channel overwriting a
   // fresher one: check_update's requests can resolve out of order (e.g. a
@@ -797,13 +838,17 @@ export function AppUpdateSection() {
   // channel's actual current version even if it's older than what's running
   // (e.g. switching off a `dev` build back to `stable`), not just "nothing
   // newer here".
-  const runCheck = useCallback(async (ch: UpdateChannel, force = false) => {
+  const runCheck = useCallback(async (ch: UpdateChannel, br: string, force = false) => {
     const requestId = ++requestIdRef.current;
     setChecking(true);
     setPendingUpdate(null);
     setCheckError(null);
     try {
-      const update = await checkUpdateCached(ch, { force, allowDowngrade: true });
+      const update = await checkUpdateCached(ch, {
+        force,
+        allowDowngrade: true,
+        branch: br,
+      });
       if (requestIdRef.current !== requestId) return; // superseded — drop it
       setPendingUpdate(update);
       // The allowDowngrade check above never feeds the ambient "something
@@ -857,8 +902,8 @@ export function AppUpdateSection() {
 
   useEffect(() => {
     if (!isTauri) return;
-    void runCheck(channel);
-  }, [channel, runCheck]);
+    void runCheck(channel, branch);
+  }, [channel, branch, runCheck]);
 
   if (!isTauri) return null;
 
@@ -893,6 +938,7 @@ export function AppUpdateSection() {
       // must match the runCheck call above that produced pendingUpdate.
       await invoke(sleapCmd("install_update"), {
         channel,
+        branch: channel === "dev" ? branch : null,
         expectedVersion: pendingUpdate.version,
         allowDowngrade: true,
       });
@@ -909,7 +955,7 @@ export function AppUpdateSection() {
       // on this channel since we last checked) means the cached result is
       // now known-stale -- reusing it here would just reproduce the same
       // rejection on the next click until the 1h cache TTL happens to expire.
-      void runCheck(channel, true);
+      void runCheck(channel, branch, true);
     }
   };
 
@@ -993,6 +1039,7 @@ export function AppUpdateSection() {
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate" data-testid="update-channel">
             {UPDATE_CHANNELS.find((c) => c.value === channel)?.label ?? channel}
+            {channel === "dev" && ` (${branch})`}
           </span>
           {/* Changed in Preferences ▸ Updates & environment; this section
               re-checks the new channel as soon as it changes. NOT disabled
@@ -1011,9 +1058,9 @@ export function AppUpdateSection() {
               newest: a full release or a pre-release.
             </p>
             <p>
-              <span className="font-semibold">Dev (main)</span> — Latest
-              changes from GitHub (<code>main</code> branch). May be less
-              stable than a released version.
+              <span className="font-semibold">Dev</span> — Latest changes from
+              a branch on GitHub (<code>main</code> unless you pick another).
+              May be less stable than a released version.
             </p>
           </Hint>
         </div>
@@ -1046,7 +1093,7 @@ export function AppUpdateSection() {
                 Check failed
               </span>
               <button
-                onClick={() => void runCheck(channel, true)}
+                onClick={() => void runCheck(channel, branch, true)}
                 className="shrink-0 text-[10px] underline underline-offset-2 transition-colors hover:text-foreground"
               >
                 Retry
@@ -1153,6 +1200,9 @@ export function EnvironmentPanel({
     interpreters,
     downloadable,
     sleapNnChannel,
+    sleapNnBranch,
+    sleapConnectChannel,
+    sleapConnectBranch,
     pypiVersions,
     accelerator,
     acceleratorStatus,
@@ -1177,6 +1227,8 @@ export function EnvironmentPanel({
     doInstallUv,
     clearInstallLog,
   } = useEnvironmentStore();
+  const sleapNnCommit = useEnvironmentStore((s) => knownBranchCommit(s, "sleap-nn"));
+  const connectCommit = useEnvironmentStore((s) => knownBranchCommit(s, "sleap-connect"));
 
   // Auto-detect on mount
   useEffect(() => {
@@ -1216,6 +1268,10 @@ export function EnvironmentPanel({
   const oldConnectTool = connectTool
     ? undefined
     : tools.find((t) => t.name === "sleap-rtc");
+  // A branch is installed, and the user went back to releases.
+  const connectIsSwitch = sleapConnectChannel !== "dev" && !!connectTool?.commit;
+  const connectTooOld =
+    (comparePep440Versions(connectTool?.version, MIN_SLEAP_CONNECT_VERSION) ?? 0) < 0;
   const isDetecting = detectionStatus === "checking";
   const detected = detectionStatus === "done" || detectionStatus === "error";
   const isInstalling = installStatus === "installing";
@@ -1502,7 +1558,13 @@ export function EnvironmentPanel({
             <Field label="Status" align={sleapNnTool ? "center" : "start"}>
               <span className="flex min-w-0 items-center gap-1.5">
                 <StatusIcon ok={!!sleapNnTool} />
-                {sleapNnTool ? (
+                {sleapNnTool && sleapNnChannel === "dev" ? (
+                  <DevStatus
+                    tool={sleapNnTool}
+                    branch={sleapNnBranch}
+                    branchCommit={sleapNnCommit}
+                  />
+                ) : sleapNnTool ? (
                   sleapNnStatus.isSwitchDowngrade ? (
                     <>
                       <span className="truncate text-blue-500">
@@ -1555,7 +1617,9 @@ export function EnvironmentPanel({
               </span>
               {!sleapNnTool && (
                 <Detail>
-                  {sleapNnChannel === "prerelease"
+                  {sleapNnChannel === "dev"
+                    ? `Will install the ${sleapNnBranch} branch`
+                    : sleapNnChannel === "prerelease"
                     ? `Will install ${
                         sleapNnStatus.targetVersion
                           ? `v${sleapNnStatus.targetVersion}`
@@ -1578,6 +1642,7 @@ export function EnvironmentPanel({
               <div className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate" data-testid="sleap-nn-channel">
                   {SLEAP_NN_CHANNELS.find((c) => c.value === sleapNnChannel)?.label ?? sleapNnChannel}
+                  {sleapNnChannel === "dev" && ` (${sleapNnBranch})`}
                 </span>
                 {/* Changed in Preferences; the Install / Switch / Update
                     actions below follow the new channel. */}
@@ -1593,11 +1658,16 @@ export function EnvironmentPanel({
                     stable workflows.
                   </p>
                   <p>
-                    <span className="font-semibold">Pre-release</span> —
+                    <span className="font-semibold">Latest</span> — also
                     includes alpha/beta/RC builds (
                     <code>&gt;=0.4.0a0,&lt;0.5</code> with{" "}
                     <code>sleap-io &gt;=0.10.0a0</code>) for native SLP 3.0,{" "}
                     <code>bbox_detr</code>, and ViT backbones.
+                  </p>
+                  <p>
+                    <span className="font-semibold">Dev</span> — the newest
+                    commit of a branch on GitHub (<code>main</code> unless you
+                    pick another).
                   </p>
                 </Hint>
               </div>
@@ -1674,7 +1744,9 @@ export function EnvironmentPanel({
                   isInstalling && (installTarget?.includes("sleap-nn") ?? false)
                 }
                 installTitle={
-                  sleapNnStatus.targetVersion
+                  sleapNnChannel === "dev"
+                    ? `Install sleap-nn from the ${sleapNnBranch} branch`
+                    : sleapNnStatus.targetVersion
                     ? `Install sleap-nn v${sleapNnStatus.targetVersion} (${sleapNnChannel === "prerelease" ? "pre-release" : "stable"})`
                     : `Install sleap-nn (${sleapNnChannel})`
                 }
@@ -1719,7 +1791,15 @@ export function EnvironmentPanel({
                   )}
                 >
                   {connectTool
-                    ? "Installed"
+                    ? sleapConnectChannel === "dev" ? (
+                        <DevStatus
+                          tool={connectTool}
+                          branch={sleapConnectBranch}
+                          branchCommit={connectCommit}
+                        />
+                      ) : (
+                        "Installed"
+                      )
                     : oldConnectTool
                       ? "Installed under its old name, sleap-rtc"
                       : "Not installed"}
@@ -1733,6 +1813,26 @@ export function EnvironmentPanel({
                 </Hint>
               </span>
             </Field>
+            <Field label="Channel">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate" data-testid="sleap-connect-channel">
+                  {sleapConnectChannel === "dev"
+                    ? `Dev (${sleapConnectBranch})`
+                    : "Latest"}
+                </span>
+                <ChangeInPreferences
+                  to={{ id: "updates.sleapConnectChannel" }}
+                  disabled={isInstalling}
+                  title={isInstalling ? "Wait for the install to finish" : undefined}
+                />
+              </div>
+            </Field>
+            {connectTooOld && (
+              <p className="text-[10px] text-amber-400">
+                This version of SLEAP needs sleap-connect{" "}
+                {MIN_SLEAP_CONNECT_VERSION} or newer.
+              </p>
+            )}
             {oldConnectTool && (
               <p className="text-[10px] text-amber-400">
                 SLEAP Connect is now installed as sleap-connect. Switch to get
@@ -1768,6 +1868,8 @@ export function EnvironmentPanel({
                     isInstalling &&
                     (installTarget?.includes("sleap-connect") ?? false)
                   }
+                  isSwitchDowngrade={connectIsSwitch}
+                  onSwitch={() => doReinstallTool("sleap-connect")}
                   onInstall={() => doInstallTool("sleap-connect")}
                   onUpgrade={() => doUpgradeTool("sleap-connect")}
                   onReinstall={() => doReinstallTool("sleap-connect")}

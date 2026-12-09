@@ -300,7 +300,7 @@ Deployment is automated via GitHub Actions:
 - **Nightly on `main`** -- `.github/workflows/build-dev.yml` builds desktop installers for the rolling `dev` pre-release; on success, `deploy.yml` syncs [https://app.sleap.ai/dev/](https://app.sleap.ai/dev/) and `/docs/dev/` to the same commit.
 - **On GitHub Release** (published) -- `.github/workflows/build.yml` builds desktop installers for all three platforms and attaches them to the release (Linux `.deb` / `.AppImage` / `.rpm`, universal macOS `.dmg`, Windows `.msi` / `-setup.exe`, plus `latest.json`). Once all desktop builds succeed, `deploy.yml` publishes the browser app to its permanent `/<tag>/` path, advances `/latest/` (and `/docs/latest/`) if it is the highest version, and for a **non-pre-release** also updates **production** at [https://app.sleap.ai](https://app.sleap.ai) (and `/docs/stable/`).
 
-  The desktop in-app updater supports switching between **Stable**, **Latest** (includes pre-releases), and **Dev (main)** channels in the **Environment** panel.
+  The desktop in-app updater supports switching between **Stable**, **Latest** (includes pre-releases), and **Dev** (a branch, `main` by default) channels in **Preferences ▸ Updates & environment**.
 
 All three workflows can also be run manually from the **Actions** tab (`deploy.yml` / `build.yml` / `build-dev.yml` `workflow_dispatch`).
 

@@ -9,9 +9,9 @@
 //! call on the Rust side. The frontend only ever sends a channel name — never
 //! a URL — and this module maps it to a manifest.
 //!
-//! `dev` is a simple static manifest URL: a rolling GitHub Release (tag
-//! `dev`) that build-dev.yml replaces on every push to `main`, so the URL
-//! never changes and always has a manifest.
+//! `dev` is a simple static manifest URL per branch: a rolling GitHub Release
+//! that build-dev.yml replaces on every build (tag `dev` for `main`,
+//! `dev-<branch>` for any other; see dev_branches.rs), so the URL never changes.
 //!
 //! `stable` and `latest` are both resolved DYNAMICALLY on every check by
 //! querying the GitHub Releases API for whichever non-draft release is
@@ -41,10 +41,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Updater, UpdaterExt};
 
-const REPO: &str = "talmolab/sleap-app";
+use crate::dev_branches::{dev_release_tag, is_valid_branch, DEFAULT_BRANCH};
 
-const ENDPOINT_DEV: &str =
-    "https://github.com/talmolab/sleap-app/releases/download/dev/latest.json";
+const REPO: &str = "talmolab/sleap-app";
 
 #[derive(Deserialize)]
 struct GhAsset {
@@ -170,11 +169,24 @@ async fn resolve_release_endpoint(full_releases_only: bool) -> Result<url::Url, 
     .map_err(|e| e.to_string())
 }
 
-async fn endpoint_for(channel: &str) -> Result<url::Url, String> {
+/// The manifest of a branch's dev build.
+fn dev_endpoint(branch: &str) -> Result<url::Url, String> {
+    if !is_valid_branch(branch) {
+        return Err(format!("not a branch name: {branch}"));
+    }
+    url::Url::parse(&format!(
+        "https://github.com/{REPO}/releases/download/{}/latest.json",
+        dev_release_tag(branch)
+    ))
+    .map_err(|e| e.to_string())
+}
+
+/// `branch` only matters on `dev`; `None` is `main`.
+async fn endpoint_for(channel: &str, branch: Option<&str>) -> Result<url::Url, String> {
     match channel {
         "stable" => resolve_release_endpoint(true).await,
         "latest" => resolve_release_endpoint(false).await,
-        "dev" => url::Url::parse(ENDPOINT_DEV).map_err(|e| e.to_string()),
+        "dev" => dev_endpoint(branch.unwrap_or(DEFAULT_BRANCH)),
         other => Err(format!("unknown update channel: {other}")),
     }
 }
@@ -207,9 +219,10 @@ fn should_offer_update(current: &Version, release: &Version, allow_downgrade: bo
 async fn build_updater<R: Runtime>(
     app: &AppHandle<R>,
     channel: &str,
+    branch: Option<&str>,
     allow_downgrade: bool,
 ) -> Result<Updater, String> {
-    let endpoint = endpoint_for(channel).await?;
+    let endpoint = endpoint_for(channel, branch).await?;
     let builder = app
         .updater_builder()
         .endpoints(vec![endpoint])
@@ -244,9 +257,10 @@ pub struct UpdateInfo {
 pub async fn check_update<R: Runtime>(
     app: AppHandle<R>,
     channel: String,
+    branch: Option<String>,
     allow_downgrade: bool,
 ) -> Result<Option<UpdateInfo>, String> {
-    let updater = build_updater(&app, &channel, allow_downgrade).await?;
+    let updater = build_updater(&app, &channel, branch.as_deref(), allow_downgrade).await?;
     let update = updater.check().await.map_err(|e| e.to_string())?;
     Ok(update.map(|u| UpdateInfo {
         version: u.version,
@@ -273,10 +287,11 @@ pub async fn check_update<R: Runtime>(
 pub async fn install_update<R: Runtime>(
     app: AppHandle<R>,
     channel: String,
+    branch: Option<String>,
     expected_version: String,
     allow_downgrade: bool,
 ) -> Result<(), String> {
-    let updater = build_updater(&app, &channel, allow_downgrade).await?;
+    let updater = build_updater(&app, &channel, branch.as_deref(), allow_downgrade).await?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err("no update available".into());
     };
@@ -295,6 +310,18 @@ pub async fn install_update<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_branch_has_its_own_dev_manifest() {
+        let url = |b| dev_endpoint(b).unwrap().to_string();
+        let base = "https://github.com/talmolab/sleap-app/releases/download";
+        assert_eq!(url("main"), format!("{base}/dev/latest.json"));
+        assert_eq!(
+            url("release/0.2"),
+            format!("{base}/dev-release/0.2/latest.json")
+        );
+        assert!(dev_endpoint("../../../evil").is_err());
+    }
 
     #[test]
     fn parses_release_and_prerelease_tags() {
