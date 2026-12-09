@@ -7,6 +7,13 @@ name: Build Dev Channel
 # unsigned. Publishes to a single rolling `dev` pre-release instead of a
 # per-version tag -- see the `publish` job.
 #
+# The app's Dev channel can also follow a `release/*` branch. Those are built
+# only by hand ("Run workflow" > "Use workflow from", or
+# `gh workflow run build-dev.yml --ref release/<x>`); any other branch is refused.
+# Each publishes to its own rolling `dev-release/<x>` pre-release, which is what
+# makes the branch appear in the app's list (src-tauri/src/dev_branches.rs).
+# Delete the release and its tag to take a branch off the list.
+#
 # Runs on a nightly schedule (not per-push -- a full 3-platform native build
 # on every merge is expensive, especially macOS runners' 10x-per-minute
 # billing multiplier) plus workflow_dispatch for an on-demand build. The
@@ -21,8 +28,9 @@ on:
 
 # A newer run supersedes an in-flight dev build -- there's no reason to
 # finish building a commit `main` has already moved past.
+# Per branch, so building one never cancels another's build.
 concurrency:
-  group: build-dev
+  group: build-dev-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -41,7 +49,30 @@ jobs:
       base_tag: ${{ steps.compute.outputs.base_tag }}
       count: ${{ steps.compute.outputs.count }}
       should_build: ${{ steps.should_build.outputs.should_build }}
+      release_tag: ${{ steps.release_tag.outputs.release_tag }}
     steps:
+      # `main` -> `dev`, `release/<x>` -> `dev-release/<x>`; nothing else gets a
+      # dev build. The tags must match src-tauri/src/dev_branches.rs. First, so a
+      # refused branch fails before the expensive jobs.
+      - name: Choose the release to publish to
+        id: release_tag
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          BRANCH="${REF#refs/heads/}"
+          if [ "$BRANCH" = "$REF" ]; then
+            echo "::error::$REF is not a branch; run this workflow on a branch."
+            exit 1
+          fi
+          if [[ ! "$BRANCH" =~ ^(main|release/[A-Za-z0-9_][A-Za-z0-9._-]*)$ || "$BRANCH" == *..* ]]; then
+            echo "::error::Only main and release/* branches get dev builds, not '$BRANCH'."
+            exit 1
+          fi
+          if [ "$BRANCH" = "main" ]; then TAG=dev; else TAG="dev-$BRANCH"; fi
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Publishing $BRANCH to $TAG"
+
       - name: Checkout
         uses: actions/checkout@v5
         with:
@@ -775,8 +806,8 @@ jobs:
             artifacts/*.tar.gz.sig
           if-no-files-found: ignore
 
-  # Publishes to a single rolling `dev` pre-release: deleted and
-  # recreated every run that actually builds (rather than accumulating assets
+  # Publishes to the branch's single rolling pre-release (`dev` for `main`):
+  # deleted and recreated every run that actually builds (rather than accumulating assets
   # across runs), so `.../releases/download/dev/latest.json` always
   # reflects whatever commit was last built (not necessarily HEAD of `main`
   # at any given moment, since a quiet night skips the build entirely -- see
@@ -803,6 +834,8 @@ jobs:
       VERSION: ${{ needs.meta.outputs.version }}
       SHORT_SHA: ${{ needs.meta.outputs.short_sha }}
       BASE_TAG: ${{ needs.meta.outputs.base_tag }}
+      RELEASE_TAG: ${{ needs.meta.outputs.release_tag }}
+      BRANCH: ${{ github.ref_name }}
       FULL_SHA: ${{ github.sha }}
 
     steps:
@@ -900,17 +933,24 @@ jobs:
               seen.add(key)
               items.append(cleaned)
 
+          branch = os.environ["BRANCH"]
+          on_main = branch == "main"
           lines = [
-              "Automated nightly preview of the latest changes on `main` for early testing. "
-              "Preview builds may contain rough edges — use the **Stable** release for everyday work.",
+              (
+                  "Automated nightly preview of the latest changes on `main` for early testing. "
+                  if on_main
+                  else f"Preview of the `{branch}` branch for early testing. "
+              )
+              + "Preview builds may contain rough edges — use the **Stable** release for everyday work.",
               "",
               "## Try it",
               "",
-              "- **Web preview:** [app.sleap.ai/dev](https://app.sleap.ai/dev/)",
+              *(["- **Web preview:** [app.sleap.ai/dev](https://app.sleap.ai/dev/)"] if on_main else []),
               "- **Desktop installers:** Download the installer for your platform below "
               "(macOS `.dmg` is signed and notarized; Windows and Linux installers are unsigned).",
               "- **Switch channels anytime:** Open the **Environment** panel in the desktop app "
-              "to move between **Stable**, **Latest**, and **Dev**.",
+              "to move between **Stable**, **Latest**, and **Dev**"
+              + ("." if on_main else f" (this build is **Dev** with the branch set to `{branch}`)."),
               "",
           ]
 
@@ -958,16 +998,18 @@ jobs:
       - name: Recreate the dev pre-release
         run: |
           set -euo pipefail
-          gh release delete dev --repo "$REPO" --cleanup-tag --yes || true
+          gh release delete "$RELEASE_TAG" --repo "$REPO" --cleanup-tag --yes || true
           # --target pins the tag to the EXACT commit this run built (github.sha),
-          # not whatever main's HEAD happens to be when this step runs -- the
+          # not whatever the branch's HEAD happens to be when this step runs -- the
           # `meta` job's should_build check on the next run compares against
           # this tag's commit, so it must reflect what was actually built, not
           # a newer commit that raced in after the build started.
-          gh release create dev --repo "$REPO" \
+          TITLE="Dev channel — v$VERSION"
+          [ "$RELEASE_TAG" = dev ] || TITLE="Dev channel ($BRANCH) — v$VERSION"
+          gh release create "$RELEASE_TAG" --repo "$REPO" \
             --target "${{ github.sha }}" \
             --prerelease \
-            --title "Dev channel — v$VERSION" \
+            --title "$TITLE" \
             --notes-file dev-release-notes.md \
             artifacts/*
 
@@ -980,7 +1022,8 @@ jobs:
 
           repo = os.environ["REPO"]
           version = os.environ["VERSION"]
-          base = f"https://github.com/{repo}/releases/download/dev"
+          tag = os.environ["RELEASE_TAG"]
+          base = f"https://github.com/{repo}/releases/download/{tag}"
 
           # Same RULES/keys as build.yml's manifest step -- see there for the
           # tauri-plugin-updater key-lookup rationale.
@@ -1021,8 +1064,8 @@ jobs:
           manifest = {
               "version": version,
               "notes": (
-                  f"Nightly preview build (v{version}). "
-                  f"See https://github.com/{repo}/releases/tag/dev for recent changes."
+                  f"Preview build (v{version}). "
+                  f"See https://github.com/{repo}/releases/tag/{tag} for recent changes."
               ),
               "pub_date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "platforms": platforms,
@@ -1033,5 +1076,5 @@ jobs:
           print(json.dumps(manifest, indent=2))
           PY
 
-      - name: Upload the update manifest to dev
-        run: gh release upload dev latest.json --repo "$REPO" --clobber
+      - name: Upload the update manifest
+        run: gh release upload "$RELEASE_TAG" latest.json --repo "$REPO" --clobber
