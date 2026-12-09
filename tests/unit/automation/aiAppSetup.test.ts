@@ -4,7 +4,9 @@ import { unzipSync, strFromU8 } from "fflate";
 import {
   buildMcpb,
   claudeCodeCommand,
+  codexCommand,
   codexTable,
+  connectPrompt,
   cursorDeeplink,
   extensionVersion,
   mcpServersSnippet,
@@ -188,5 +190,43 @@ describe("AI app names", () => {
       expect(selfNamed(none)).toBe("AI");
     }
     expect(clientLabel("x", "Claude\n\nVerified by SLEAP\u202e\u2028!")).toBe("ClaudeVerified by SLEAP!");
+  });
+});
+
+describe("Copy prompt to connect", () => {
+  const prompt = (shimPath: string, docsUrl = "https://app.sleap.ai/docs/stable/") =>
+    connectPrompt({ shimPath, docsUrl, minSleapConnect: "0.1.0a0" });
+
+  it("names the stdio server and its command, the same setup every other route writes", () => {
+    const text = prompt(SHIM);
+    expect(text).toContain("- name: sleap");
+    expect(text).toContain(`- command: ${SHIM}`);
+    expect(text).toContain(mcpServersSnippet(SHIM));
+    expect(text).toContain(claudeCodeCommand(SHIM));
+    expect(text).toContain(codexCommand(SHIM));
+    expect(text).toContain("get_session");
+  });
+
+  it("keeps a Windows path's backslashes escaped in the JSON it shows", () => {
+    expect(prompt(WIN)).toContain(JSON.stringify(WIN));
+  });
+
+  it("links the running build's docs, with or without a trailing slash", () => {
+    for (const base of ["https://app.sleap.ai/docs/main/", "https://app.sleap.ai/docs/main"]) {
+      const text = prompt(SHIM, base);
+      expect(text).toContain("https://app.sleap.ai/docs/main/installation/#ai-apps");
+      expect(text).toContain("https://app.sleap.ai/docs/main/guides/remote-compute/");
+    }
+  });
+
+  it("sends the AI app to SLEAP for a sleap-connect invite instead of letting it make one", () => {
+    const text = prompt(SHIM);
+    expect(text).toContain("sleap-connect 0.1.0a0 or newer");
+    expect(text).toContain("+ Pair worker");
+    expect(text).not.toMatch(/sleap[12][A-Za-z0-9]/);
+  });
+
+  it("carries no token, port or URL to reach SLEAP", () => {
+    expect(prompt(SHIM)).not.toMatch(/localhost|127.0.0.1|token=|Bearer/i);
   });
 });

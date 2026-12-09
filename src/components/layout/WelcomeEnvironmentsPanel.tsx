@@ -15,7 +15,10 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { isTauri } from "@/lib/platform";
 import { useEnvironmentStore } from "@/stores/environmentStore";
-import { EnvironmentPanel } from "../panels/EnvironmentPanel";
+import {
+  EnvironmentPanel,
+  EnvironmentPreferencesLink,
+} from "../panels/EnvironmentPanel";
 import { PanelCloseButton } from "./PanelCloseButton";
 
 interface WelcomeEnvironmentsPanelProps {
@@ -37,11 +40,12 @@ export function WelcomeEnvironmentsPanel({
       style={{ width: 320 }}
     >
       {/* Section header — same height/label style as Sidebar's panel header,
-          with Refresh inlined beside Close. */}
+          with Preferences and Refresh inlined beside Close. */}
       <div className="flex items-center gap-1 h-9 pl-2 pr-1.5 border-b border-border shrink-0">
         <span className="flex-1 min-w-0 text-sm font-medium text-foreground tracking-wide truncate">
           Environment
         </span>
+        {isTauri && <EnvironmentPreferencesLink />}
         {isTauri && (
           <Button
             variant="ghost"
