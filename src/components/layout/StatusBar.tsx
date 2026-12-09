@@ -30,6 +30,7 @@ import { Crosshair, Minus, Pencil, Plus, Settings } from "lucide-react";
 import { openPreferences } from "@/stores/preferencesStore";
 import { isTauri } from "../../platform/index";
 import { AiConnectedIndicator } from "./AiConnectedIndicator";
+import { SkeletonCountMarker } from "./SkeletonCountMarker";
 import { computeStatusStats, formatLabeledCount, instancesToShowCount } from "@/lib/statusStats";
 import {
   describeFormat3Features,
@@ -231,6 +232,7 @@ export function StatusBar() {
                 </span>
               </>
             )}
+            <SkeletonCountMarker />
             {isNegative && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />
