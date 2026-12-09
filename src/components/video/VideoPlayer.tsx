@@ -85,7 +85,8 @@ import { followTiffFrameCount } from "../../lib/tiffFrameCount";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
-import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle } from "@/lib/bboxEditing";
+import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
+import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
 import { derivePoseBboxes } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
@@ -424,7 +425,7 @@ export function VideoPlayer() {
 
   // Multi-node selection state (local/ephemeral)
   const [selectedNodes, setSelectedNodes] = useState<Set<string>>(new Set());
-  const [interactionMode, setInteractionMode] = useState<"idle" | "marquee" | "dragging" | "roi" | "zoomBox">("idle");
+  const [interactionMode, setInteractionMode] = useState<"idle" | "marquee" | "dragging" | "roi" | "zoomBox" | "scaling">("idle");
   const [marqueeStart, setMarqueeStart] = useState<{ x: number; y: number } | null>(null);
   const [marqueeEnd, setMarqueeEnd] = useState<{ x: number; y: number } | null>(null);
   // Alt+drag zoom box (PyQt SLEAP), in video-frame coords while it is drawn.
@@ -504,6 +505,14 @@ export function VideoPlayer() {
 
   // Track the last scene position during drag for delta calculations (alt-drag)
   const lastDragPos = useRef<{ x: number; y: number } | null>(null);
+  // Scaling the selected instance by a corner of its selection box: the box
+  // and the points (image coords; null = unplaced) when the drag began.
+  const scaleDragRef = useRef<{
+    instanceIdx: number;
+    corner: ScaleCorner;
+    rect: Rect;
+    points: ([number, number] | null)[];
+  } | null>(null);
 
   // Skeleton-builder transient gesture state (refs so mid-gesture updates don't
   // churn React; redraws are triggered via bumpOverlayVersion).
@@ -3103,6 +3112,24 @@ export function VideoPlayer() {
     }
   }, [selectedInstance, frameIdx, labelingMode]);
 
+  /** The selected user instance's selection-box corner under (x, y), if any. */
+  const scaleCornerAt = useCallback(
+    (x: number, y: number) => {
+      // View only: nothing scales (as with dragging a node).
+      if (isViewOnlyLabels(useAppStore.getState().labels)) return null;
+      const instances = renderedInstancesRef.current;
+      const instanceIdx = instances.findIndex((i) => i.isSelected && !i.isPredicted);
+      if (instanceIdx < 0) return null;
+      const z = baseScale * zoom;
+      const inst = instances[instanceIdx];
+      const rect = selectionBoxRect(inst.nodes, SELECTION_BOX_PAD_PX / z, inst.showNonVisible);
+      if (!rect) return null;
+      const corner = hitTestScaleCorner(rect, x, y, (SCALE_HANDLE_HALF_PX + 2) / z);
+      return corner ? { instanceIdx, corner, rect } : null;
+    },
+    [baseScale, zoom]
+  );
+
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       // Middle-click panning
@@ -3342,6 +3369,26 @@ export function VideoPlayer() {
       const nodeThreshold = (markerSize * 2) / (baseScale * zoom);
       const instanceThreshold = 30 / (baseScale * zoom);
 
+      // A corner of the selected user instance's box: drag it to scale the
+      // whole instance, as in legacy SLEAP (VisibleBoundingBox).
+      const scaleHit = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ? null : scaleCornerAt(x, y);
+      const scaleTarget = scaleHit ? useAppStore.getState().labeledFrame?.instances[scaleHit.instanceIdx] : undefined;
+      if (scaleHit && scaleTarget) {
+        e.preventDefault();
+        const video = useAppStore.getState().video;
+        commandContext.execute(BeginEdit);
+        scaleDragRef.current = {
+          ...scaleHit,
+          points: scaleTarget.points.map((p) => {
+            if (isNaN(p.xy[0]) || isNaN(p.xy[1])) return null;
+            const q = toImageCoords(video, p.xy[0], p.xy[1]);
+            return [q[0], q[1]];
+          }),
+        };
+        setInteractionMode("scaling");
+        return;
+      }
+
       // Ctrl+click-and-drag on a user instance clones it and immediately
       // starts dragging the copy, mirroring PyQt SLEAP's
       // QtInstance.mousePressEvent (Ctrl+click -> duplicate_instance()).
@@ -3523,7 +3570,7 @@ export function VideoPlayer() {
       setMarqueeStart({ x, y });
       setMarqueeEnd({ x, y });
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, scaleCornerAt]
   );
 
   // Node-drag perf (#329): coalesce the overlay redraw to one per frame and
@@ -3665,13 +3712,14 @@ export function VideoPlayer() {
         const st = useAppStore.getState();
         if (st.bboxDrawMode) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
-        } else if (renderedBboxesRef.current.length > 0) {
+        } else {
           const p = canvasToScene(e.clientX, e.clientY);
-          const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx);
-          const cursor = hit ? handleCursor(hit.handle) : null;
+          const hit = renderedBboxesRef.current.length > 0
+            ? hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx)
+            : null;
+          const corner = hit || interactionMode !== "idle" ? null : scaleCornerAt(p.x, p.y)?.corner;
+          const cursor = hit ? handleCursor(hit.handle) : corner ? scaleCornerCursor(corner) : null;
           if (cursor !== bboxHoverCursor) setBboxHoverCursor(cursor);
-        } else if (bboxHoverCursor !== null) {
-          setBboxHoverCursor(null);
         }
       }
 
@@ -3694,6 +3742,34 @@ export function VideoPlayer() {
       if (interactionMode === "zoomBox") {
         const { x, y } = canvasToScene(e.clientX, e.clientY);
         setZoomBox((box) => (box ? { ...box, x2: x, y2: y } : box));
+        return;
+      }
+
+      // Scaling: stretch the instance to the dragged box, from where it began.
+      if (interactionMode === "scaling" && scaleDragRef.current) {
+        const drag = scaleDragRef.current;
+        const { x, y } = canvasToScene(e.clientX, e.clientY);
+        const st = useAppStore.getState();
+        const instance = st.labeledFrame?.instances[drag.instanceIdx];
+        if (!instance) return;
+        const minSize = (2 * SELECTION_BOX_PAD_PX + 2 * SCALE_HANDLE_HALF_PX) / (baseScale * zoom);
+        const to = dragScaleCorner(drag.rect, drag.corner, x, y, fw, fh, minSize);
+        drag.points.forEach((p, i) => {
+          const point = instance.points[i];
+          if (!p || !point) return;
+          const [sx, sy] = scalePoint(p, drag.rect, to, drag.corner, fw, fh);
+          point.xy = toSourceCoords(st.video, sx, sy);
+        });
+        if (!dragMovedRef.current) {
+          dragMovedRef.current = true;
+          setLabelsAutosaveInteracting(true);
+        }
+        if (dragRafRef.current == null) {
+          dragRafRef.current = requestAnimationFrame(() => {
+            dragRafRef.current = null;
+            useAppStore.getState().bumpOverlayVersion();
+          });
+        }
         return;
       }
 
@@ -3845,7 +3921,7 @@ export function VideoPlayer() {
         }
       }
     },
-    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose]
+    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, scaleCornerAt, fw, fh]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -4006,7 +4082,9 @@ export function VideoPlayer() {
       return;
     }
 
-    if (interactionMode === "dragging" || isDragging) {
+    if (interactionMode === "scaling") scaleDragRef.current = null;
+
+    if (interactionMode === "scaling" || interactionMode === "dragging" || isDragging) {
       const endClient = lastDragClientRef.current;
       if (endClient) {
         setHoveredNode((prev) =>
