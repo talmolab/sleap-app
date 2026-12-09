@@ -76,6 +76,13 @@ export interface FrameLoaderHooks<T> {
   fail: (frame: number, error: unknown) => void;
   /** A read that was not discarded has finished, whatever its outcome. */
   settled?: () => void;
+  /**
+   * A read produced a result that will never be painted: it was aborted or
+   * superseded while loading, or a newer frame is already on screen. Called
+   * exactly once per such result, so whatever it holds (a frame canvas) can be
+   * released instead of waiting for garbage collection.
+   */
+  discard?: (result: T) => void;
 }
 
 /** Extra reads of the newest frame when one comes back empty. */
@@ -258,7 +265,10 @@ export class LatestFrameLoader<T> {
 
   private finish(run: ActiveRead<T>, value: T | null, error: unknown, failed: boolean): void {
     // Discarded (preempted, forced, cancelled): its result no longer matters.
-    if (!this.active.delete(run)) return;
+    if (!this.active.delete(run)) {
+      if (value !== null && value !== undefined) this.hooks.discard?.(value);
+      return;
+    }
     const isLatest = run.gen === this.latestGen;
     let retry = false;
     if (failed) {
@@ -276,6 +286,8 @@ export class LatestFrameLoader<T> {
         // a frame requested between the two must not paint over it.
         this.shownGen = this.newestGenFor(run.req.frame, run.gen);
         this.hooks.commit(run.req.frame, value);
+      } else {
+        this.hooks.discard?.(value);
       }
     } else {
       // The newest frame came back empty: read it again rather than leave an

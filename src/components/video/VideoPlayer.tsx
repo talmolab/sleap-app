@@ -140,7 +140,7 @@ import { toImageCoords, toSourceCoords } from "@/lib/cropTransform";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { shouldPrefetch, shouldDecodeAhead, backendDropsStaleReads } from "@/lib/videoPrefetch";
 import { expandFrameBytesToRGBA, inferFrameChannels } from "@/lib/videoExport";
-import { frameToCanvas } from "@/lib/frameCanvas";
+import { frameToCanvas, releaseCanvas } from "@/lib/frameCanvas";
 import {
   FUTURE_TINT,
   LOUPE_STEP_MS,
@@ -636,7 +636,10 @@ export function VideoPlayer() {
   const [bboxPreview, setBboxPreview] = useState<[number, number][] | null>(null);
   const [bboxHoverCursor, setBboxHoverCursor] = useState<string | null>(null);
 
-  // Store frame as ImageBitmap so we can re-draw with transforms
+  // The shown frame, in a canvas we own, so we can re-draw with transforms.
+  // Every frame canvas is freed (releaseCanvas) the moment nothing draws from
+  // it (replaced, superseded, unmounted): its pixel memory is not left for
+  // garbage collection to find (#658).
   const frameBitmapRef = useRef<OffscreenCanvas | null>(null);
   // Frame index frameBitmapRef holds (it lags frameIdx while a read is in flight).
   const frameBitmapIdxRef = useRef<number | null>(null);
@@ -1126,6 +1129,16 @@ export function VideoPlayer() {
     ]);
   }, [cw, ch, fw, fh, baseScale, offsetX, offsetY, panX, panY, zoom, rotation]);
 
+  // Take the shown frame's canvas off screen and free it. The magnifier must
+  // not keep drawing from it (a freed canvas can't be drawn).
+  const dropShownFrame = (next: OffscreenCanvas | null) => {
+    const prev = frameBitmapRef.current;
+    frameBitmapRef.current = next;
+    if (!prev || prev === next) return;
+    if (displayFrameRef.current === prev) displayFrameRef.current = next;
+    releaseCanvas(prev);
+  };
+
   // Frame reads, latest frame wins (see lib/latestFrameLoader.ts). A read per
   // frameIdx change that ran to completion let reads pile up behind a slow
   // backend: the background froze while the overlays kept moving, and the
@@ -1143,7 +1156,7 @@ export function VideoPlayer() {
             // codec) — blank the canvas instead of leaving the previously
             // viewed video's frame on screen, which reads as "nothing
             // happened" when a Locate-video placeholder is the only cue.
-            frameBitmapRef.current = null;
+            dropShownFrame(null);
             frameBitmapIdxRef.current = null;
             setFrameDims((prev) => (prev[0] === 0 && prev[1] === 0 ? prev : [0, 0]));
             setBitmapVersion((v) => v + 1);
@@ -1177,7 +1190,7 @@ export function VideoPlayer() {
           // It needs a full-frame getImageData (a GPU->CPU readback that costs
           // ~200-340ms in WKWebView); running it here blocked every seek. The frame
           // now paints immediately and the histogram catches up when nav settles.
-          frameBitmapRef.current = bmp;
+          dropShownFrame(bmp);
           frameBitmapIdxRef.current = idx;
           setFrameDims((prev) => (prev[0] === bmp.width && prev[1] === bmp.height ? prev : [bmp.width, bmp.height]));
           setBitmapVersion((n) => n + 1);
@@ -1208,7 +1221,7 @@ export function VideoPlayer() {
           // happened" — and flag the per-frame placeholder. This is the lazy,
           // at-view-time discovery that replaces the old eager load-time per-frame
           // existence sweep.
-          frameBitmapRef.current = null;
+          dropShownFrame(null);
           frameBitmapIdxRef.current = null;
           setFrameDims((prev) => (prev[0] === 0 && prev[1] === 0 ? prev : [0, 0]));
           setBitmapVersion((v) => v + 1);
@@ -1222,9 +1235,26 @@ export function VideoPlayer() {
         // issue the next frame. The gated (non-mp4) scrub loop only issues
         // while no read is loading, so there is nothing in flight to race.
         settled: () => useAppStore.getState().set("frameLoading", false),
+        // A frame that was read but will never be painted (superseded while
+        // loading, or older than what is on screen): free its canvas.
+        discard: (loaded) => {
+          if (loaded.kind === "frame") releaseCanvas(loaded.bmp);
+        },
       })
   );
-  useEffect(() => () => frameLoader.cancel(), [frameLoader]);
+  useEffect(
+    () => () => {
+      // Unmount: free the frame canvases now. Reads still in flight free
+      // theirs through the loader's discard hook when they land.
+      frameLoader.cancel();
+      dropShownFrame(null);
+      displayFrameRef.current = null;
+      const neighbors = neighborFramesRef.current;
+      for (const c of neighbors.frames.values()) releaseCanvas(c);
+      neighbors.frames = new Map();
+    },
+    [frameLoader]
+  );
   // What the last read was for, to tell a forced re-read (new video, readNonce,
   // backend swap) from an ordinary frame change.
   const readKeyRef = useRef<{ video: unknown; readNonce: number; backendSwapNonce: number } | null>(null);
@@ -1339,7 +1369,8 @@ export function VideoPlayer() {
       // close it; the old defensive `createImageBitmap(frame)` clone did that
       // but is pathologically slow in WKWebView (~300 ms for a 1280x1024 frame,
       // which dominated every seek). A drawImage into our own canvas is ~1-5 ms
-      // and leaves the backend's cache untouched.
+      // and leaves the backend's cache untouched. The canvas must be freed on
+      // every path that doesn't return it to the loader.
       let bmp: OffscreenCanvas;
       // 8-bit pixels already in hand (no canvas readback needed to adjust them).
       let frameImageData: ImageData | null = null;
@@ -1403,9 +1434,14 @@ export function VideoPlayer() {
         return null;
       }
 
+      // Superseded from here on: the canvas is freed, not handed to the loader.
+      const dropFrame = (): null => {
+        releaseCanvas(bmp);
+        return null;
+      };
       if (signal.aborted) {
         if (debugFlags.logSeeking) console.debug(`[seek] frame ${frameIdx} cancelled after decode`);
-        return null;
+        return dropFrame();
       }
 
       // A deep (>8-bit) video's native pixels: the intensity window, its
@@ -1428,16 +1464,22 @@ export function VideoPlayer() {
         } catch (err) {
           console.warn("[intensity] native frame read failed:", err);
         }
-        if (signal.aborted) return null;
+        if (signal.aborted) return dropFrame();
       }
       // A new video's default intensity window (applied on paint).
       let defaultWindow: [number, number] | null = null;
       if (intensityVideoRef.current !== video) {
-        const w =
-          dtype === "uint8"
-            ? WINDOW_8BIT
-            : await defaultIntensityWindow(video.backend, rawFrame);
-        if (signal.aborted) return null;
+        let w: readonly number[];
+        try {
+          w =
+            dtype === "uint8"
+              ? WINDOW_8BIT
+              : await defaultIntensityWindow(video.backend, rawFrame);
+        } catch (err) {
+          dropFrame();
+          throw err;
+        }
+        if (signal.aborted) return dropFrame();
         defaultWindow = [w[0], w[1]];
       }
       return {
@@ -1653,12 +1695,18 @@ export function VideoPlayer() {
   // and rerun once a missing or lazily opened video's backend comes up.
   useEffect(() => {
     const store = neighborFramesRef.current;
+    // A neighbor canvas that leaves the store is freed at once, not left for
+    // garbage collection.
+    const dropNeighbors = () => {
+      for (const c of store.frames.values()) releaseCanvas(c);
+      store.frames = new Map();
+    };
     if (store.video !== video) {
       store.video = video;
-      store.frames = new Map();
+      dropNeighbors();
     }
     if (!temporalLoupe && store.frames.size > 0) {
-      store.frames = new Map();
+      dropNeighbors();
       setNeighborVersion((v) => v + 1);
     }
     const centerIdx = frameBitmapIdxRef.current;
@@ -1670,8 +1718,10 @@ export function VideoPlayer() {
       video.shape?.[0] ?? null,
       { earlier: neighborFramesEarlier, later: neighborFramesLater }
     );
-    for (const idx of [...store.frames.keys()]) {
-      if (!wanted.includes(idx)) store.frames.delete(idx);
+    for (const [idx, canvas] of [...store.frames]) {
+      if (wanted.includes(idx)) continue;
+      store.frames.delete(idx);
+      releaseCanvas(canvas);
     }
     let cancelled = false;
     const id = setTimeout(async () => {
@@ -1684,7 +1734,10 @@ export function VideoPlayer() {
           // of the current frame, so that frame would never be painted.
           const frame = await video.getFrame(idx, { prefetch: false, pinned: true });
           const canvas = await frameToCanvas(frame, video.shape);
-          if (cancelled || store.video !== video) return;
+          if (cancelled || store.video !== video) {
+            releaseCanvas(canvas);
+            return;
+          }
           if (canvas) store.frames.set(idx, canvas);
         } catch {
           // An unreadable neighbor is just left out of the context.
