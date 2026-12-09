@@ -23,6 +23,7 @@ vi.mock("@/lib/notify", () => ({
 import { CommandContext } from "@/commands/CommandContext";
 import { useAppStore } from "@/stores/appStore";
 import { useQcStore } from "@/stores/qcStore";
+import { useChoiceStore } from "@/stores/choiceStore";
 import {
   AddInstance,
   CopyInstance,
@@ -377,14 +378,18 @@ describe("workflows that still need one skeleton refuse clearly", () => {
     );
   });
 
-  // Analysis CSV/HDF5 lay data out on one skeleton (sleap-io.js skeletons[0]).
-  it("Export CSV refuses instead of exporting the first skeleton only", async () => {
+  // Analysis CSV/HDF5 lay data out on one skeleton (sleap-io.js skeletons[0]):
+  // ask which skeleton instead of exporting the first one silently (#99).
+  it("Export CSV asks which skeleton instead of exporting the first only", async () => {
     setup();
-    await ctx.execute(ExportCSVCommand);
-    expect(toastInfo).toHaveBeenCalledWith(
-      "Exporting analysis files with several skeletons isn't supported yet.",
-      expect.anything(),
-    );
+    const run = ctx.execute(ExportCSVCommand);
+    await Promise.resolve();
+    const req = useChoiceStore.getState().request;
+    expect(req?.title).toBe("Which skeleton?");
+    expect(req?.options.map((o) => o.label)).toEqual(["mouse", "pellet", "Each skeleton"]);
+    useChoiceStore.getState().respond(null); // Cancel: nothing exported
+    await run;
+    expect(toastInfo).not.toHaveBeenCalled();
   });
 
   // Loading "the" skeleton from a multi-skeleton .slp would have to guess.

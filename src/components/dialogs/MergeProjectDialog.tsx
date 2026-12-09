@@ -466,6 +466,27 @@ export function MergeProjectDialog() {
                 </label>
               </RadioGroup>
 
+              {skeletonDiff.unifyUnavailable && (
+                <div className="space-y-1" data-testid="merge-skeleton-mapping">
+                  <p className="text-muted-foreground">{skeletonDiff.unifyUnavailable}</p>
+                  {skeletonDiff.mapping && skeletonDiff.mapping.length > 0 && (
+                    <ul className="space-y-0.5">
+                      {skeletonDiff.mapping.map((m, i) => (
+                        <li key={i}>
+                          <span className="font-medium text-foreground">{m.incoming}</span>{" "}
+                          →{" "}
+                          {m.project ? (
+                            <span>merges into “{m.project}”</span>
+                          ) : (
+                            <span className="text-amber-500">added as a new skeleton</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               {skeletonDiff.canUnify && skeletonMode === "unify" && (
                 <div
                   className="space-y-1.5 rounded-md border border-border/60 bg-muted/30 p-2.5"
