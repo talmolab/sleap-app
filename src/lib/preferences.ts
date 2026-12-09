@@ -28,6 +28,7 @@ export const KEPT_ON_PREFERENCES_RESET: readonly (keyof AppState)[] = [
   "shareUsageData",
   "usageDataNoticeSeen",
   "hasSeenLabelingHintsPrompt",
+  "lastNotifiedAppUpdateVersion",
   "videoPrefixSwaps",
   "recentProjects",
   "trackColorOverrides",

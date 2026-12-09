@@ -107,7 +107,9 @@ fn main() {
                     "read_legacy_path_mappings",
                     // self-update channels
                     "check_update",
-                    "install_update",
+                    "download_update",
+                    "downloaded_update",
+                    "install_downloaded_update",
                     "list_dev_branches",
                     // Claude connector (loopback MCP endpoint)
                     "mcp_start",
