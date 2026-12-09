@@ -65,7 +65,7 @@ function fmt(v: number | null | undefined, digits = 4): string {
   return typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—";
 }
 
-const COLUMNS = [
+const KEYPOINT_COLUMNS = [
   "Path",
   "Timestamp",
   "Model Type",
@@ -73,10 +73,16 @@ const COLUMNS = [
   "OKS mAP",
   "Vis Precision",
   "Vis Recall",
-  "Dist 95%",
-  "Dist 75%",
-  "Dist Avg",
 ] as const;
+
+/**
+ * Shown when a model reports instance detection (a centroid model): the share
+ * of its predicted animals that are real, and of real animals it found. A
+ * centroid model has no OKS or node visibility, so this is its precision/recall.
+ */
+const DETECTION_COLUMNS = ["Det Precision", "Det Recall"] as const;
+
+const DISTANCE_COLUMNS = ["Dist 95%", "Dist 75%", "Dist Avg"] as const;
 
 /** Extra columns shown when a box detector is in the table. */
 const BBOX_COLUMNS = ["Box mAP", "Box AP50", "Box AP75", "Box IoU"] as const;
@@ -187,7 +193,14 @@ export function ModelMetricsDialog({
 
   // Box columns only when a box detector is listed.
   const showBbox = rows.some((r) => r.metrics?.mode === "bbox");
-  const columns: readonly string[] = showBbox ? [...COLUMNS, ...BBOX_COLUMNS] : COLUMNS;
+  // Detection columns only when a model reports detection (e.g. a centroid model).
+  const showDetection = rows.some((r) => r.metrics?.detection);
+  const columns: readonly string[] = [
+    ...KEYPOINT_COLUMNS,
+    ...(showDetection ? DETECTION_COLUMNS : []),
+    ...DISTANCE_COLUMNS,
+    ...(showBbox ? BBOX_COLUMNS : []),
+  ];
 
   const openDetail = (row: ModelMetricsRow) => {
     setSelected(row);
@@ -205,7 +218,14 @@ export function ModelMetricsDialog({
     const overlay = useModelOverlayStore.getState();
     const deps = runFileDeps ?? (await defaultRunFileDeps().catch(() => NO_FILES));
     const result = await showOnVideo(
-      { runDir: model.key, split: model.metrics.split, modelName: model.name, metricsVideoPath: videoPath, frameIdx },
+      {
+        runDir: model.key,
+        split: model.metrics.split,
+        modelName: model.name,
+        metricsVideoPath: videoPath,
+        frameIdx,
+        centroid: model.metrics.mode === "centroid",
+      },
       {
         labels: app.labels,
         nodeNames: app.skeleton?.nodes.map((n) => n.name) ?? model.nodes,
@@ -261,7 +281,7 @@ export function ModelMetricsDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {/* Both-axis scroll so the wide 10-column table stays inside the
+          {/* Both-axis scroll so the wide table stays inside the
               dialog instead of spilling past its right edge. */}
           {/* [&_[data-slot=table-container]]:overflow-visible neutralizes
               Table's own overflow-x-auto wrapper, which otherwise counts as
@@ -318,6 +338,12 @@ export function ModelMetricsDialog({
                       <TableCell className="font-mono tabular-nums">{fmt(s?.oksMAP)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.visPrecision)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.visRecall)}</TableCell>
+                      {showDetection && (
+                        <>
+                          <TableCell className="font-mono tabular-nums">{fmt(s?.detPrecision)}</TableCell>
+                          <TableCell className="font-mono tabular-nums">{fmt(s?.detRecall)}</TableCell>
+                        </>
+                      )}
                       <TableCell className="font-mono tabular-nums">{fmt(s?.distP95)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.distP75)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.distAvg)}</TableCell>

@@ -117,6 +117,22 @@ describe("showOnVideo", () => {
     expect(calls.added).toHaveLength(1);
   });
 
+  it("opens the frame for a centroid model and says why its predictions aren't drawn", async () => {
+    const labels = project();
+    const { t, calls } = target(labels);
+    const r = await showOnVideo(
+      { runDir: RUN_A, split: "train", modelName: "centroid run", metricsVideoPath: "20260226_04.MP4", frameIdx: 12, centroid: true },
+      t,
+      diskDeps,
+    );
+    expect(r).toEqual({
+      ok: true,
+      message: "Frame 12 of 20260226_04.MP4. centroid run predicts centroids, which can't be drawn over the poses.",
+    });
+    expect(calls.goTo).toEqual([[labels.videos[0], 12]]);
+    expect(calls.added).toHaveLength(0);
+  });
+
   it("still opens the frame when the run has no prediction file", async () => {
     const labels = project();
     const { t, calls } = target(labels);

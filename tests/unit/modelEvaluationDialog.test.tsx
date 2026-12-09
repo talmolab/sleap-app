@@ -115,3 +115,60 @@ describe("Evaluate from the Metrics table", () => {
     expect(within(dialog).getByRole("img", { name: "Node error over time" })).toBeInTheDocument();
   });
 });
+
+describe("Centroid models in the Metrics table and evaluation window", () => {
+  it("shows detection precision/recall in the table, only when a model reports them", async () => {
+    const a = await row("eval_model_a");
+    await renderTable([a]);
+    await screen.findByLabelText("Evaluate eval_model_a");
+    expect(screen.queryByRole("columnheader", { name: "Det Precision" })).toBeNull();
+    cleanup();
+
+    const c = await row("eval_centroid", "val");
+    await renderTable([a, c]);
+    const cell = (await screen.findByText("eval_centroid")).closest("tr")!;
+    const headers = screen.getAllByRole("columnheader").map((h) => h.textContent);
+    const values = within(cell).getAllByRole("cell").map((td) => td.textContent);
+    const at = (name: string) => values[headers.indexOf(name)];
+    expect(at("Det Precision")).toBe("1.0000");
+    expect(at("Det Recall")).toBe("1.0000");
+    expect(at("OKS mAP")).toBe("—");
+    expect(at("Dist Avg")).toBe("3.2999");
+    // The keypoint model has no detection numbers.
+    const kp = within(screen.getByText("eval_model_a").closest("tr")!).getAllByRole("cell").map((td) => td.textContent);
+    expect(kp[headers.indexOf("Det Precision")]).toBe("—");
+  });
+
+  it("a centroid run can be ticked and evaluated: its one node is the centroid", async () => {
+    const c = await row("eval_centroid", "val");
+    await renderTable([c]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_centroid"));
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
+
+    // Detection shows; keypoint-only scores it doesn't have are left out.
+    const det = within(dialog).getByText("Detection recall").closest("tr")!;
+    expect(within(det).getAllByRole("cell")[1].textContent).toBe("1.000");
+    expect(within(dialog).queryByText("mOKS")).toBeNull();
+    expect(within(dialog).queryByText("Visibility precision")).toBeNull();
+    const matched = within(dialog).getByText("Matched instances").closest("tr")!;
+    expect(within(matched).getAllByRole("cell")[1].textContent).toBe("512");
+
+    openTab("Instances");
+    const list = await within(dialog).findByRole("list", { name: "Worst instances" });
+    const worst = rankWorst(instanceScores(c.metrics, "distance"), "distance");
+    const first = within(list).getAllByRole("listitem")[0];
+    expect(first.textContent).toContain(`frame ${worst[0].frameIdx}`);
+    expect(first.textContent).toContain("centroid");
+  });
+
+  it("a keypoint-only comparison has no detection rows", async () => {
+    const a = await row("eval_model_a");
+    await renderTable([a]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
+    expect(within(dialog).getByText("mOKS")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Detection precision")).toBeNull();
+  });
+});

@@ -165,7 +165,19 @@ export interface ShowOnVideoTarget {
  * found; the predictions are best effort.
  */
 export async function showOnVideo(
-  opts: { runDir: string; split: string; modelName: string; metricsVideoPath: string; frameIdx: number },
+  opts: {
+    runDir: string;
+    split: string;
+    modelName: string;
+    metricsVideoPath: string;
+    frameIdx: number;
+    /**
+     * A centroid model: its predictions are single points on a one-node
+     * skeleton, which the predictions overlay (poses in the project
+     * skeleton's nodes) can't draw.
+     */
+    centroid?: boolean;
+  },
   target: ShowOnVideoTarget,
   deps: RunFileDeps,
 ): Promise<{ ok: boolean; message: string }> {
@@ -175,6 +187,12 @@ export async function showOnVideo(
   const video = projectVideoFor(opts.metricsVideoPath, labels.videos);
   if (!video) return { ok: false, message: `This project has no video matching ${name}.` };
   target.goTo(video, opts.frameIdx);
+  if (opts.centroid) {
+    return {
+      ok: true,
+      message: `Frame ${opts.frameIdx} of ${name}. ${opts.modelName} predicts centroids, which can't be drawn over the poses.`,
+    };
+  }
 
   const { pr } = runSplitFiles(opts.runDir, opts.split);
   if (target.hasOverlay(pr, video)) {

@@ -40,6 +40,8 @@ const SCORE_ROWS: ScoreRow[] = [
   { label: "95th pct error (px)", hint: "95th percentile of node error.", get: (m) => m.distance?.p95, lowerBetter: true, digits: 2 },
   { label: "Visibility precision", hint: "Of nodes predicted visible, the fraction visible in the ground truth.", get: (m) => m.visibility?.precision, digits: 3 },
   { label: "Visibility recall", hint: "Of nodes visible in the ground truth, the fraction predicted visible.", get: (m) => m.visibility?.recall, digits: 3 },
+  { label: "Detection precision", hint: "Of the animals predicted, the fraction matched to a labeled animal (centroid models).", get: (m) => m.detection?.precision, digits: 3 },
+  { label: "Detection recall", hint: "Of the labeled animals, the fraction the model found (centroid models).", get: (m) => m.detection?.recall, digits: 3 },
   { label: "Matched instances", hint: "Ground-truth instances matched to a prediction.", get: (m) => distsOf(m).length, neutral: true, digits: 0 },
 ];
 
@@ -149,8 +151,11 @@ export function EvalOverview({ models, pckThreshold }: { models: EvalModel[]; pc
             </tr>
           </thead>
           <tbody className="select-text">
-            {SCORE_ROWS.map((row) => {
-              const values = models.map((m) => row.get(m.metrics) ?? null);
+            {SCORE_ROWS.map((row) => ({ row, values: models.map((m) => row.get(m.metrics) ?? null) }))
+              // A row no model reports (OKS for centroid models, detection for
+              // keypoint models) would be a line of dashes.
+              .filter(({ values }) => values.some((v) => v !== null))
+              .map(({ row, values }) => {
               const best = multi && !row.neutral ? bestIndex(values, !!row.lowerBetter) : -1;
               return (
                 <tr key={row.label} className="border-b border-border/25 last:border-0">
