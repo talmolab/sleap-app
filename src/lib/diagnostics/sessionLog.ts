@@ -23,7 +23,9 @@ const LOGS_DIR_NAME = "sleap-logs";
 const KEEP_PREVIOUS_SESSIONS = 1;
 const FLUSH_INTERVAL_MS = 2000;
 /** Sentinel written at boot and removed on clean shutdown. If it's still here at
- *  the next boot, the prior session ended improperly (crash/freeze/force-quit). */
+ *  the next launch of the app, the prior run ended improperly (crash/freeze/
+ *  force-quit). It records the app process it belongs to, so a page that loads
+ *  again inside the same process doesn't mistake it for a crash. */
 const SENTINEL_FILE = "session.running";
 
 /** A prior session that never marked clean — surfaced as a recovery prompt. */
@@ -69,6 +71,44 @@ export function getSessionId(): string {
 
 export function getBootTimestamp(): number {
   return bootTimestamp;
+}
+
+/**
+ * Whether a sentinel found at boot means the app's previous run ended without a
+ * clean shutdown. Pure; exported for unit testing.
+ *
+ * Only a sentinel from a DIFFERENT app process counts. One from this same
+ * process means the page loaded again (a reload, a Vite full reload in dev, the
+ * main window recreated from the tray) while the app kept running. A sentinel
+ * with no process id was written by an older version; those versions also left
+ * it behind on every Windows update, so it is not evidence of a crash.
+ */
+export function priorCrashFromSentinel(
+  prev: unknown,
+  currentProcessId: string,
+): PriorCrashInfo | null {
+  if (!currentProcessId || typeof prev !== "object" || prev === null) return null;
+  const p = prev as Record<string, unknown>;
+  if (typeof p.processId !== "string" || !p.processId) return null;
+  if (p.processId === currentProcessId) return null;
+  if (!p.sessionId) return null;
+  return {
+    sessionId: String(p.sessionId),
+    bootTimestamp: Number(p.bootTimestamp) || 0,
+    logName: String(p.logName || ""),
+  };
+}
+
+/** This app process's id from the Rust side (stable across page loads in the
+ *  process), or "" if it can't be had. */
+async function getProcessInstanceId(): Promise<string> {
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const { sleapCmd } = await import("@/lib/sleapPlugin");
+    return await invoke<string>(sleapCmd("process_instance_id"));
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -168,22 +208,20 @@ export async function initSessionLog(): Promise<void> {
     // first window's LIVE sentinel and falsely flag it as a prior crash.
     const primary = await isPrimaryWindow();
     const sentinelPath = await join(dir, SENTINEL_FILE);
+    const processId = primary ? await getProcessInstanceId() : "";
 
-    // Improper-shutdown detection: a leftover sentinel from a PRIOR session means
-    // it never cleared (crash / freeze / force-quit). Capture it for the recovery
-    // prompt before we claim the sentinel for this run. Primary window only.
+    // Improper-shutdown detection: a leftover sentinel from a PRIOR app process
+    // means it never cleared (crash / freeze / force-quit). Capture it for the
+    // recovery prompt before we claim the sentinel for this run. Primary window
+    // only.
     if (primary) {
       try {
         const { readTextFile, exists } = await import("@tauri-apps/plugin-fs");
         if (await exists(sentinelPath)) {
-          const prev = JSON.parse(await readTextFile(sentinelPath));
-          if (prev?.sessionId && prev.sessionId !== sessionId) {
-            priorCrashInfo = {
-              sessionId: String(prev.sessionId),
-              bootTimestamp: Number(prev.bootTimestamp) || 0,
-              logName: String(prev.logName || ""),
-            };
-          }
+          priorCrashInfo = priorCrashFromSentinel(
+            JSON.parse(await readTextFile(sentinelPath)),
+            processId,
+          );
         }
       } catch {
         /* no / corrupt sentinel — nothing to recover */
@@ -206,7 +244,7 @@ export async function initSessionLog(): Promise<void> {
       try {
         await writeTextFile(
           sentinelPath,
-          JSON.stringify({ sessionId, bootTimestamp, logName }),
+          JSON.stringify({ sessionId, bootTimestamp, logName, processId }),
           { append: false },
         );
       } catch {

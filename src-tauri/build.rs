@@ -37,6 +37,7 @@ fn main() {
                     "copy_file",
                     "remove_file",
                     "get_initial_file",
+                    "process_instance_id",
                     "get_initial_url",
                     "resolve_open",
                     "window_set_file",
