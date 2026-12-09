@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeEach, beforeAll } from "../bun-test";
 import { render, screen, cleanup } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
+import { fullText } from "./helpers/fullText";
 import { Instance, Labels, LabeledFrame, Skeleton, Video } from "@talmolab/sleap-io.js";
 
 beforeAll(() => {
@@ -73,7 +74,7 @@ describe("StatusBar live updates on in-place edits", () => {
     labels.append(lf);
     useAppStore.getState().setLabeledFrame(lf);
     useAppStore.getState().markChanged();
-    expect(await screen.findByText("1 instance")).toBeTruthy();
+    expect(await screen.findByText(fullText("1 instance"))).toBeTruthy();
 
     // Second instance: pushed onto the SAME `lf` object (mutated in place),
     // and setLabeledFrame(lf) sets that identical reference again — no
@@ -81,6 +82,6 @@ describe("StatusBar live updates on in-place edits", () => {
     lf.instances.push(makeInstance(skeleton));
     useAppStore.getState().setLabeledFrame(lf);
     useAppStore.getState().markChanged();
-    expect(await screen.findByText("2 instances")).toBeTruthy();
+    expect(await screen.findByText(fullText("2 instances"))).toBeTruthy();
   });
 });
