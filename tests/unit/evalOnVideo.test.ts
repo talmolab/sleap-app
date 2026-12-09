@@ -6,13 +6,13 @@ import { normalizeMetrics } from "@/lib/metrics/loadModelMetrics";
 import { Instance, LabeledFrame, Labels, PredictedInstance, Skeleton, Video, loadSlp } from "@talmolab/sleap-io.js";
 import {
   frameCoverage,
-  loadRunCoverage,
   projectVideoFor,
   runSplitFiles,
   showOnVideo,
   type RunFileDeps,
   type ShowOnVideoTarget,
 } from "@/lib/metrics/evalOnVideo";
+import { loadRunFiles } from "@/lib/metrics/runFiles";
 
 // Real sleap-nn run outputs (video path rewritten to /data/session/…): model A
 // drops some animals entirely, model B predicts every labeled one.
@@ -54,8 +54,8 @@ describe("projectVideoFor", () => {
 
 describe("frame coverage", () => {
   it("counts animals a model missed or added on labeled frames", async () => {
-    const a = await loadRunCoverage(RUN_A, "train", diskDeps);
-    const b = await loadRunCoverage(RUN_B, "train", diskDeps);
+    const a = await loadRunFiles(RUN_A, metricsOf(RUN_A), diskDeps);
+    const b = await loadRunFiles(RUN_B, metricsOf(RUN_B), diskDeps);
     if (!a.ok || !b.ok) throw new Error("fixtures should load");
     expect(a.coverage.frames).toBe(73);
     expect(b.coverage.frames).toBe(73);
@@ -84,7 +84,7 @@ describe("frame coverage", () => {
   });
 
   it("says which file is missing", async () => {
-    const r = await loadRunCoverage(join(import.meta.dir, "../fixtures/metrics"), "train", diskDeps);
+    const r = await loadRunFiles(join(import.meta.dir, "../fixtures/metrics"), metricsOf(RUN_A), diskDeps);
     expect(r).toEqual({ ok: false, reason: "No labels_gt.train.0.slp in the run folder" });
   });
 });

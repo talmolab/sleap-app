@@ -17,7 +17,7 @@ import {
   type EvalModel,
 } from "@/lib/metrics/evaluation";
 import type { ModelMetrics } from "@/lib/metrics/types";
-import { NodeBarChart, VisibilityMatrix } from "./evalCharts";
+import { ChartCard, NodeBarChart, VisibilityMatrix } from "./evalCharts";
 
 interface ScoreRow {
   label: string;
@@ -53,14 +53,6 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 /** sleap-nn's OKS thresholds run 0.50–0.95 in steps of 0.05. */
 const OKS_TICKS = [0.5, 0.6, 0.7, 0.8, 0.9];
 
-function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="rounded-md border border-border/50 p-2.5">
-      <div className="text-xs font-semibold text-foreground mb-1">{title}</div>
-      {children}
-    </div>
-  );
-}
 
 export function EvalOverview({ models, pckThreshold }: { models: EvalModel[]; pckThreshold: number }) {
   const multi = models.length > 1;

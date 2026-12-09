@@ -130,22 +130,6 @@ export async function defaultRunFileDeps(): Promise<RunFileDeps> {
   };
 }
 
-/** Load a run's ground truth and predictions for a split; null (with why) when they're missing. */
-export async function loadRunCoverage(
-  runDir: string,
-  split: string,
-  deps: RunFileDeps,
-): Promise<{ ok: true; coverage: FrameCoverage } | { ok: false; reason: string }> {
-  const { gt, pr } = runSplitFiles(runDir, split);
-  try {
-    if (!(await deps.exists(gt))) return { ok: false, reason: `No ${pathBaseName(gt)} in the run folder` };
-    if (!(await deps.exists(pr))) return { ok: false, reason: `No ${pathBaseName(pr)} in the run folder` };
-    const [gtLabels, prLabels] = await Promise.all([deps.loadPath(gt), deps.loadPath(pr)]);
-    return { ok: true, coverage: frameCoverage(gtLabels, prLabels) };
-  } catch (e) {
-    return { ok: false, reason: `Couldn't read the run's files: ${e instanceof Error ? e.message : String(e)}` };
-  }
-}
 
 /** What the app needs to show an instance: the project and ways to move to it and draw over it. */
 export interface ShowOnVideoTarget {

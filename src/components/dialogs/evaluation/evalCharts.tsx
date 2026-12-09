@@ -5,6 +5,16 @@
  */
 import { errorColor, type ErrorHeatmap } from "@/lib/metrics/evaluation";
 
+/** A titled, bordered box around one chart. */
+export function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-md border border-border/50 p-2.5">
+      <div className="text-xs font-semibold text-foreground mb-1">{title}</div>
+      {children}
+    </div>
+  );
+}
+
 export interface BarSeries {
   label: string;
   color: string;

@@ -240,6 +240,29 @@ describe("show an instance on the video", () => {
     expect(data.action.label).toBe("Back to evaluation");
   });
 
+  it("Confidence shows each run's scores, reusing the files Coverage read", async () => {
+    await openEvaluation(["eval_model_a", "eval_model_b"]);
+    openTab("Coverage");
+    const dialog = screen.getByRole("dialog", { name: "Compare 2 Models" });
+    expect(await within(dialog).findByText("7 missing")).toBeInTheDocument();
+    await waitFor(() => expect(slpReads).toHaveLength(4));
+
+    openTab("Confidence");
+    // Model A's labels_pr differs from what its metrics scored on 12 rows: those stay unlinked.
+    expect(await within(dialog).findByText(/61 of 73 matched instances linked/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/73 of 73 matched instances linked/)).toBeInTheDocument();
+    for (const name of [
+      "Point score distribution",
+      "Mean point score by node",
+      "Node error by point score",
+      "Points kept by a score cutoff",
+    ]) {
+      expect(within(dialog).getByRole("img", { name })).toBeInTheDocument();
+    }
+    await act(async () => {});
+    expect(slpReads).toHaveLength(4);
+  });
+
   it("explains when the project has no matching video", async () => {
     useAppStore
       .getState()

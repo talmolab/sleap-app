@@ -3,20 +3,14 @@
  * model missed or added. Distance, PCK and OKS only score matched instances, so
  * a model that skips an animal entirely can look fine by those.
  */
-import { useEffect } from "react";
 import { Loader2 } from "lucide-react";
-import {
-  defaultRunFileDeps,
-  loadRunCoverage,
-  type FrameCoverage,
-  type RunFileDeps,
-} from "@/lib/metrics/evalOnVideo";
+import type { RunFileDeps } from "@/lib/metrics/evalOnVideo";
+import type { RunFilesResult } from "@/lib/metrics/runFiles";
 import { videoName, type EvalModel } from "@/lib/metrics/evaluation";
 import type { ShowInstance } from "./EvalInstances";
+import { useRunFiles } from "./useRunFiles";
 
-/** One run's coverage, or why it couldn't be read. */
-export type CoverageResult = { ok: true; coverage: FrameCoverage } | { ok: false; reason: string };
-type Result = CoverageResult;
+type Result = RunFilesResult;
 
 const LIST_MAX = 30;
 
@@ -31,41 +25,11 @@ export function EvalCoverage({
   onShow?: ShowInstance;
   /** File access for the run folders (defaults to the desktop filesystem). */
   deps?: RunFileDeps;
-  /**
-   * Results so far, by run dir. Held by the evaluation window rather than this
-   * tab, which unmounts whenever another tab is chosen: the run's .slp files are
-   * read once, not on every visit.
-   */
+  /** Run files read so far, by run dir (see useRunFiles: shared with the Confidence tab). */
   results: Record<string, Result>;
   onResult: (runDir: string, result: Result) => void;
 }) {
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      let d: RunFileDeps;
-      try {
-        d = deps ?? (await defaultRunFileDeps());
-      } catch (e) {
-        const reason = `Run folders can't be read here: ${e instanceof Error ? e.message : String(e)}`;
-        if (!cancelled) for (const m of models) onResult(m.key, { ok: false, reason });
-        return;
-      }
-      for (const m of models) {
-        if (results[m.key]) continue;
-        const r = await loadRunCoverage(m.key, m.metrics.split, d).catch(
-          (e): Result => ({ ok: false, reason: e instanceof Error ? e.message : String(e) }),
-        );
-        if (cancelled) return;
-        onResult(m.key, r);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // Load each model once: `results` only grows while the models stay the same.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [models, deps]);
+  useRunFiles(models, deps, results, onResult);
 
   return (
     <div className="space-y-3">
