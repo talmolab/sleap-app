@@ -54,6 +54,7 @@ export function pickInputs(s: AppState) {
     overlayModelOutputs: s.overlayModelOutputs,
     propagateTrackLabels: s.propagateTrackLabels,
     seekbarHeaderGraph: s.seekbarHeaderGraph,
+    showSeekbarHeader: s.showSeekbarHeader,
     shareUsageData: s.shareUsageData,
     shortcutOverrides: s.shortcutOverrides,
     shortcutCaptureActive: s.shortcutCaptureActive,
@@ -112,6 +113,7 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     overlayModelOutputs: i.overlayModelOutputs,
     propagateTrackLabels: i.propagateTrackLabels,
     seekbarHeaderGraph: i.seekbarHeaderGraph,
+    showSeekbarHeader: i.showSeekbarHeader,
   };
 }
 

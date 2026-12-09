@@ -58,6 +58,8 @@ export interface UvTool {
   /** `null` = update check couldn't run (offline, timed out); otherwise whether a newer version is available. */
   updateAvailable: boolean | null;
   latestVersion: string | null;
+  /** The commit it was installed from, when it came from a branch (Dev channel) rather than PyPI. */
+  commit?: string | null;
 }
 
 export interface PythonInterpreter {

@@ -190,6 +190,7 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       overlayModelOutputs: false,
       propagateTrackLabels: true,
       seekbarHeaderGraph: "none",
+      showSeekbarHeader: true,
     });
     const cmds = searchableCommands(menu);
     const item = cmds.find((c) => c.id === "file.export.slpCopy");

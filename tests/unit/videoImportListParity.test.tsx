@@ -40,6 +40,21 @@ describe("VideoImportList bulk buttons", () => {
   });
 });
 
+describe("VideoImportList long filenames", () => {
+  // A long name with no spaces used to widen the dialog's grid column, pushing
+  // the row and the Cancel/Import buttons past the dialog's edge. It is now
+  // cut off with "…", with the full name on hover.
+  it("can shrink, and keeps the full name in a tooltip", () => {
+    const name = "190719_090330_wt_18159206_rig1.2@15000-17560.mp4";
+    const { container } = render(
+      <VideoImportList videos={[{ ...media, file: new File([], name) }]} onChange={() => {}} onRemove={() => {}} />,
+    );
+    expect((container.firstElementChild as HTMLElement).className).toContain("min-w-0");
+    expect(screen.getByTitle(name).textContent).toBe(name);
+    cleanup();
+  });
+});
+
 describe("importGrayscale", () => {
   // Forcing RGB on an HDF5 movie (and saving grayscale:false) differed from
   // PyQt, which opens it with grayscale=None (autodetect).

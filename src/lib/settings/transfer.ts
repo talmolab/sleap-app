@@ -65,6 +65,7 @@ export const APP_KEYS_NOT_EXPORTED: readonly (keyof AppState)[] = [
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
   "hasSeenLabelingHintsPrompt",
+  "lastNotifiedAppUpdateVersion",
 ];
 
 type AnyState = Record<string, unknown>;
@@ -110,7 +111,13 @@ export const STORES: readonly StoreSpec[] = [
   {
     key: "sleap-app-environment",
     title: "Environment",
-    fields: ["sleapNnChannel", "sleapNnChannelExplicitlySet"],
+    fields: [
+      "sleapNnChannel",
+      "sleapNnChannelExplicitlySet",
+      "sleapNnBranch",
+      "sleapConnectChannel",
+      "sleapConnectBranch",
+    ],
     read: () => useEnvironmentStore.getState() as unknown as AnyState,
     write: setter(useEnvironmentStore),
   },
@@ -390,6 +397,8 @@ function registryDef(storageKey: string, field: string): ValueSetting | undefine
 function controlProblem(def: ValueSetting, value: unknown): string | null {
   const c = def.control;
   if (c.kind === "select") {
+    // A searchable list (Git branches) may not be loaded, and can change.
+    if (c.search) return typeof value === "string" && value !== "" ? null : "not a name";
     const options = typeof c.options === "function" ? c.options() : c.options;
     return options.some((o) => o.value === String(value)) ? null : "not one of its choices";
   }

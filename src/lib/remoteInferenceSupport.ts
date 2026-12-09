@@ -15,7 +15,7 @@
  * nothing is reported here.
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
-import { normalizeIntegralRefinement } from "@/platform/inferenceArgs";
+import { isBoxPipeline, normalizeIntegralRefinement } from "@/platform/inferenceArgs";
 import { INFERENCE_DEFAULTS as D } from "@/lib/inferenceDefaults";
 
 /** `worker.info.features` entry for a worker that applies every inference field the app sends. */
@@ -46,7 +46,7 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   if (c.uploadBatches) out.push("Upload batches to GPU");
   if (c.flipTest) out.push("Flip test");
   if (c.rescore) out.push("Rescore");
-  if (c.bboxNmsIou != null) out.push("BBox NMS IoU");
+  if (isBoxPipeline(c.pipeline) && c.bboxNmsIou != null) out.push("Box overlap (NMS IoU)");
   if (c.slpVersion && c.slpVersion !== D.slpVersion) out.push("Output SLP format");
   if (
     (c.pipeline === "bottom-up" || c.pipeline === "bottom-up-id") &&

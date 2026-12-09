@@ -69,6 +69,8 @@ export type SettingControl =
       options: SelectOption[] | (() => SelectOption[]);
       /** The option shown while the saved value isn't one of `options` (a node this skeleton lacks). */
       fallback?: string;
+      /** Show a box to narrow a long list. */
+      search?: boolean;
     }
   | { kind: "slider"; min: number; max: number; step?: number; unit?: string }
   | { kind: "number"; min?: number; max?: number; unit?: string }

@@ -94,7 +94,7 @@ and **Details**. Click a row to jump to it and fix it.
 
 **Add flagged frames to Suggestions** pushes every flagged frame on the tab
 into the [Suggestions](suggestions.md) list, so you can work through them with
-++space++ like any other labeling pass. Rule checks you switched off or issue
+++bracket-right++ like any other labeling pass. Rule checks you switched off or issue
 types you hid are left out.
 
 ## The Label QC panel

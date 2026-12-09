@@ -8,8 +8,9 @@
 
 import { useEffect } from "react";
 import { tinykeys } from "tinykeys";
-import { STEP_SIZES, bindActions, type ShortcutOverrides } from "../lib/shortcuts";
-import { EDITABLE_ACTIONS, isEditableAction } from "../lib/shortcutEditing";
+import { STEP_SIZES, bindActions, shortcutBindings, type ShortcutOverrides } from "../lib/shortcuts";
+import { SHIFT_SELECT_ACTIONS, extendFrameRange, withShift } from "../lib/frameRangeExtend";
+import { EDITABLE_ACTIONS, isEditableAction, sameKey } from "../lib/shortcutEditing";
 import { currentAppMenu } from "../lib/menu/useAppMenu";
 import { menuItemForAction } from "../lib/menu/menuShortcuts";
 import { useAppStore } from "../stores/appStore";
@@ -20,6 +21,7 @@ import { openNewInstance } from "../lib/newInstance";
 import { dismiss, toast } from "../lib/notify";
 import { hintIfPredictionsRemain } from "../lib/labelingHints";
 import { spacePanState } from "../lib/spacePanTracking";
+import { classifySpacePress, createSpacePlayPause, isInDialogOrMenuTarget } from "../lib/spaceTap";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   commandContext,
@@ -55,7 +57,7 @@ import {
 } from "../commands";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
 import { isNativeMenuShortcut } from "@/lib/menu/nativeMenuOwnership";
-import { handleQcReviewKey } from "@/stores/qcStore";
+import { handleQcReviewKey, qcOkTarget } from "@/stores/qcStore";
 import { handleProposalKey } from "@/lib/proposalReview";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { toggleModelPredictions } from "@/lib/modelOverlay/canvasActions";
@@ -113,6 +115,23 @@ function isTextInput(e: KeyboardEvent): boolean {
   const tag = (e.target as HTMLElement)?.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable === true;
 }
+
+/** Space-tap Play/Pause (lib/spaceTap.ts), on the app store. */
+const spacePlayPause = createSpacePlayPause({
+  now: () => performance.now(),
+  canPlay: () => useAppStore.getState().video !== null,
+  isPlaying: () => useAppStore.getState().isPlaying,
+  frameIdx: () => useAppStore.getState().frameIdx,
+  togglePlay: () => useAppStore.getState().togglePlay(),
+  restore: (playing, frameIdx) => {
+    const st = useAppStore.getState();
+    // setFrameIdx pauses (a seek stops playback), so seek first, then resume
+    // if the tap found it playing.
+    if (st.frameIdx !== frameIdx || st.isPlaying) st.setFrameIdx(frameIdx);
+    if (playing !== useAppStore.getState().isPlaying) useAppStore.getState().togglePlay();
+  },
+  draggedWhileHeld: () => spacePanState.draggedWhileHeld,
+});
 
 /**
  * Editable actions with no handler of their own here (e.g. Delete Predictions
@@ -172,6 +191,57 @@ export function buildKeyBindings(handlers: Bindings, overrides: ShortcutOverride
   return out;
 }
 
+/**
+ * Shift + each frame-step / Home / End key: the same move, and the seekbar
+ * selection grows to the new frame (legacy SLEAP's Shift selection). A
+ * Shift+key that is already some action's key (⌘⇧→ is the large step) keeps
+ * that meaning.
+ */
+export function shiftSelectBindings(
+  handlers: Bindings,
+  taken: Bindings,
+  overrides: ShortcutOverrides,
+): Bindings {
+  const out: Bindings = {};
+  const used = Object.keys(taken);
+  for (const action of SHIFT_SELECT_ACTIONS) {
+    const move = handlers[action];
+    if (!move) continue;
+    for (const key of shortcutBindings(action, overrides)) {
+      const shifted = withShift(key);
+      if (!shifted || [...used, ...Object.keys(out)].some((k) => sameKey(k, shifted))) continue;
+      const commandKey = hasCommandModifier(shifted);
+      out[shifted] = (e) => {
+        if (!commandKey && isTypingTarget(e)) return;
+        const { video, frameIdx: before } = useAppStore.getState();
+        move(e);
+        const s = useAppStore.getState();
+        if (s.video !== video || s.frameIdx === before) return;
+        s.set("frameRange", extendFrameRange(s.frameRange, before, s.frameIdx));
+      };
+    }
+  }
+  return out;
+}
+
+/**
+ * Key N (1–9): select the Nth instance on the frame. If an action has the key
+ * (3 is Ignore Label QC Flag), that action gets it instead, except that 3
+ * only ignores a flag when there is one here to ignore.
+ */
+export function selectNthInstanceKey(n: number, overrides: ShortcutOverrides): (e: KeyboardEvent) => void {
+  const key = `Digit${n}`;
+  return (e) => {
+    if (isTypingTarget(e)) return;
+    const owner = EDITABLE_ACTIONS.find((a) => shortcutBindings(a, overrides).some((k) => sameKey(k, key)));
+    if (owner && (owner !== "ignore qc flag" || qcOkTarget() !== null)) return;
+    e.preventDefault();
+    const s = useAppStore.getState();
+    const instance = s.labeledFrame?.instances[n - 1];
+    if (instance) s.setInstance(instance);
+  };
+}
+
 export function useKeyboardShortcuts() {
   const overrides = useAppStore((s) => s.shortcutOverrides);
   useEffect(() => {
@@ -181,7 +251,7 @@ export function useKeyboardShortcuts() {
     // keys; the rest are fixed keys. On macOS desktop the native menu owns
     // its ⌘ shortcuts: leave those to it (not preventDefault-ed, so the menu
     // still gets the keystroke).
-    const unsubscribe = tinykeys(window, leaveNativeMenuShortcuts(buildKeyBindings({
+    const handlers: Bindings = {
       // Frame navigation (direct store for responsiveness). In the Label QC
       // Review window ← / → step through the flags instead.
       "frame next": (e) => {
@@ -233,6 +303,27 @@ export function useKeyboardShortcuts() {
       "goto prev labeled": (e) => {
         e.preventDefault();
         commandContext.execute(GoPrevLabeledFrame);
+      },
+
+      // Play/Pause. On Space (the default) it acts on release, and only for a
+      // quick tap — a hold pans the view (VideoPlayer) — so the press is only
+      // recorded here; see the keyup bindings below and lib/spaceTap.ts. Any
+      // other key the user gives it toggles at once.
+      "play/pause": (e) => {
+        // No video open (the Welcome screen): leave the key alone, so it
+        // can't arm playback for the next project.
+        if (isTextInput(e) || !store().video) return;
+        if (e.code !== "Space") {
+          e.preventDefault();
+          store().togglePlay();
+          return;
+        }
+        // The same classifier VideoPlayer asks for its double-tap zoom, so the
+        // two always agree on whether this press is a double tap.
+        const kind = classifySpacePress(e);
+        if (kind === "ignore") return; // repeat, modifier, dialog or menu
+        e.preventDefault();
+        spacePlayPause.press(kind);
       },
 
       // Suggestion navigation (Space / Shift+Space). Only preventDefault here
@@ -683,7 +774,17 @@ export function useKeyboardShortcuts() {
         const prev = labels.videos[(idx - 1 + labels.videos.length) % labels.videos.length];
         if (prev) store().setVideo(prev);
       },
-    }, overrides)));
+
+      // 1–9 select the Nth instance on the frame, as in legacy SLEAP.
+      ...Object.fromEntries(
+        [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [`Digit${n}`, selectNthInstanceKey(n, overrides)]),
+      ),
+    };
+    const bindings = buildKeyBindings(handlers, overrides);
+    const unsubscribe = tinykeys(window, leaveNativeMenuShortcuts({
+      ...shiftSelectBindings(handlers, bindings, overrides),
+      ...bindings,
+    }));
 
     // Suggestion navigation on Space/Shift+Space fires on *release*, not
     // press, and only if no pan-drag happened while Space was held (see
@@ -692,6 +793,12 @@ export function useKeyboardShortcuts() {
     const unsubscribeSuggestionNav = tinykeys(
       window,
       onlySpaceKeys(bindActions<(e: KeyboardEvent) => void>({
+        // Play/Pause on a quick tap of Space (lib/spaceTap.ts decides tap vs
+        // hold, and lets a double tap only zoom).
+        "play/pause": (e) => {
+          if (isTextInput(e) || isInDialogOrMenuTarget(e.target)) return;
+          spacePlayPause.release();
+        },
         "goto next suggestion": (e) => {
           if (isTextInput(e)) return;
           if (spacePanState.draggedWhileHeld) return;

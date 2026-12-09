@@ -39,7 +39,7 @@ import { NewProjectDialog } from "../dialogs/NewProjectDialog";
 import { TranscodeProgressDialog } from "../dialogs/TranscodeProgressDialog";
 import { TranscodeConfirmDialog } from "../dialogs/TranscodeConfirmDialog";
 import { VideoCheckDialog } from "../dialogs/VideoCheckDialog";
-import { useQuickVideoChecks } from "@/hooks/useQuickVideoChecks";
+import { QuickVideoChecks } from "@/hooks/useQuickVideoChecks";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { isTauri } from "../../lib/platform";
 import { AiApprovalDialog } from "../dialogs/AiApprovalDialog";
@@ -160,7 +160,6 @@ export function AppShell() {
   const loadingProgress = useAppStore((s) => s.loadingProgress);
   const loadingCancel = useAppStore((s) => s.loadingCancel);
   const sidebarSide = useAppStore((s) => s.sidebarSide);
-  useQuickVideoChecks();
 
   // Dialog state
   const deletePredictionsDialogOpen = useAppStore(
@@ -224,6 +223,15 @@ export function AppShell() {
     let cancelled = false;
     void diagnosticsReady.then(() => {
       if (cancelled || !getPriorCrashInfo()) return;
+      // Running from source, the app is routinely stopped without a clean quit
+      // (Ctrl+C on `tauri dev`, a Rust rebuild, tauri-pilot or a script killing
+      // it), so the prompt would fire on nearly every launch. Note it instead.
+      if (import.meta.env.DEV === true) {
+        console.info(
+          "[diagnostics] previous run ended without a clean quit (prompt skipped in dev builds)",
+        );
+        return;
+      }
       // Stays until acted on (a crash notice shouldn't silently vanish), but MUST
       // be dismissable — both actions clear it, plus an explicit Dismiss for users
       // who don't want to send anything (otherwise the Infinity toast never goes
@@ -352,6 +360,8 @@ export function AppShell() {
       </ErrorBoundary>
 
       <StatusBar />
+
+      <QuickVideoChecks />
 
       {/* Global dialogs */}
       <NewProjectDialog />

@@ -127,14 +127,14 @@ describe("AI connector setting", () => {
   // Why: the switch lives in Preferences (one place to change it); the panel
   // shows its state, links there, and once on offers "Connect an AI app"
   // (no command with a token to paste).
-  it("the panel shows the switch, links to Preferences, and offers to connect an AI app", async () => {
+  it("the panel shows the switch, links to Preferences while it is off, and offers to connect an AI app", async () => {
     fakeBackend("main");
     const { usePreferencesStore } = await import("@/stores/preferencesStore");
     usePreferencesStore.setState({ open: false, focusId: null });
     render(<AiConnectorSection />);
     expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
     expect(screen.queryByRole("checkbox", { name: "Allow AI apps to control SLEAP" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Change in Preferences" }));
+    fireEvent.click(screen.getByRole("button", { name: "Turn on in Preferences" }));
     expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
     expect(screen.queryByTestId("ai-connect-app")).toBeNull();
     await act(async () => {
@@ -142,8 +142,73 @@ describe("AI connector setting", () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(screen.getByTestId("ai-connector-state").textContent).toContain("On");
+    expect(screen.queryByRole("button", { name: "Turn on in Preferences" })).toBeNull();
     fireEvent.click(screen.getByTestId("ai-connect-app"));
     expect(useAiConnectorStore.getState().connectOpen).toBe(true);
+  });
+});
+
+describe("AI apps section links", () => {
+  // Why: the section is the only route from the panel to the AI switch (the
+  // panel's own Preferences button opens Updates & environment), and "Turn on"
+  // must not show for a switch that is already on but couldn't start.
+  it("links to the AI switch, and says Turn on only while it is off", async () => {
+    fakeBackend("main", { portTaken: true });
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
+    const view = render(<AiConnectorSection />);
+    expect(screen.getByRole("button", { name: "Turn on in Preferences" })).toBeTruthy();
+    view.unmount();
+    // Saved on, and at the next launch its port is taken: on, but not running.
+    useAiConnectorStore.setState({ enabled: true });
+    render(<AiConnectorSection />);
+    await act(async () => {
+      await useAiConnectorStore.getState().setEnabled(true);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(useAiConnectorStore.getState()).toMatchObject({ enabled: true, portInUse: true });
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
+    expect(screen.queryByRole("button", { name: "Turn on in Preferences" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use a new port" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("ai-preferences"));
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
+  });
+});
+
+describe("Copy prompt to connect", () => {
+  // Why: the user asked for it in the section; a new user, with access off
+  // (the default), must still find it -- greyed, saying what to do first.
+  it("shows while access is off, greyed with the reason, and copies once it's on", async () => {
+    fakeBackend("main");
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (t: string) => void writes.push(t) },
+    });
+    render(<AiConnectorSection />);
+    const btn = screen.getByTestId("ai-copy-prompt");
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    expect(btn.getAttribute("title")).toBe("Turn on AI access first (Preferences ▸ Privacy & integrations)");
+    await act(async () => {
+      fireEvent.click(btn);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(writes).toEqual([]);
+    // Copying doesn't turn access on: that stays a choice made in Preferences.
+    expect(useAiConnectorStore.getState().enabled).toBe(false);
+
+    await act(async () => {
+      await useAiConnectorStore.getState().setEnabled(true);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const on = screen.getByTestId("ai-copy-prompt");
+    expect(on.getAttribute("aria-disabled")).toBe("false");
+    await act(async () => {
+      fireEvent.click(on);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("- command: /h/.sleap-app/bin/sleap-mcp");
   });
 });
 

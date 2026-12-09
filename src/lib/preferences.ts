@@ -15,18 +15,20 @@ import { useAppStore, PERSISTED_KEYS, type AppState } from "@/stores/appStore";
 /**
  * Persisted keys a preferences reset leaves alone. They are saved alongside the
  * preferences but are not display or navigation settings: the desktop update
- * channel, one-time prompts that would otherwise reappear, the choice whether
+ * channel and its branch, one-time prompts that would otherwise reappear, the choice whether
  * to share usage data, and data the user built up for specific projects (video
  * path fixes, track colors).
  */
 export const KEPT_ON_PREFERENCES_RESET: readonly (keyof AppState)[] = [
   "updateChannel",
+  "updateBranch",
   "updateChannelExplicitlySet",
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
   "shareUsageData",
   "usageDataNoticeSeen",
   "hasSeenLabelingHintsPrompt",
+  "lastNotifiedAppUpdateVersion",
   "videoPrefixSwaps",
   "recentProjects",
   "trackColorOverrides",

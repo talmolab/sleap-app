@@ -68,7 +68,7 @@ for an animal changing color. Three ways to get to the right frames quickly:
 - **Where something jumps.** A swap looks like a sudden jump in position. In
   the [Suggestions](suggestions.md) panel, generate **Velocity** suggestions
   on a stable node, such as the torso rather than a paw, then step through them
-  with ++space++. A higher threshold gives fewer, more likely frames.
+  with ++bracket-right++. A higher threshold gives fewer, more likely frames.
 - **Where trails cross.** Set **View ▸ Trail Length** to about 50 and step
   through the video in big jumps (++cmd+right++ / ++ctrl+right++ moves 10
   frames). Trails that cross or tangle mark a swap.

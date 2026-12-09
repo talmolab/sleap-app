@@ -860,9 +860,10 @@ esac
         assert!(wait_until(Duration::from_secs(5), || fake.dir.join("worker.pid").exists()));
         let pid: u32 = std::fs::read_to_string(fake.dir.join("worker.pid")).unwrap().trim().parse().unwrap();
         fake.report_ours(pid, 1);
-        let status = starter.join().unwrap().unwrap();
-        // The post-ready probe may have raced the status file; refresh learns it either way.
-        let status = if status.data_dir.is_some() { status } else { refresh_blocking(&worker, &env) };
+        starter.join().unwrap().unwrap();
+        // The post-ready probe may have run before our status file was written
+        // (the fake's own status has the data dir, but no jobs): ask again.
+        let status = refresh_blocking(&worker, &env);
         assert_eq!(status.data_dir.as_deref(), Some(fake.data_dir.to_str().unwrap()));
         assert_eq!(status.running_jobs, 1);
 

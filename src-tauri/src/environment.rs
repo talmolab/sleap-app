@@ -53,6 +53,9 @@ pub struct UvTool {
     /// `Some(true)` = a newer version is available (see `latest_version`).
     pub update_available: Option<bool>,
     pub latest_version: Option<String>,
+    /// The commit it was installed from, when it came from a branch (the Dev
+    /// channel) rather than from PyPI.
+    pub commit: Option<String>,
 }
 
 /// A Python interpreter discovered by `uv python list`.
@@ -1024,7 +1027,7 @@ pub async fn check_sleap_nn_versions() -> PyPiPackageVersions {
 #[tauri::command]
 pub async fn list_uv_tools<R: Runtime>(app: AppHandle<R>) -> Vec<UvTool> {
     let uv = resolve_uv(&app).await;
-    let mut tools = match shell_output(&app, &uv, &["tool", "list"]).await {
+    let mut tools = match shell_output(&app, &uv, &["tool", "list", "--show-version-specifiers"]).await {
         Some(output) => parse_uv_tool_list(&output),
         None => vec![],
     };
@@ -1962,6 +1965,15 @@ pub async fn stop_progress_relay(
 // Parsers (pure functions, testable)
 // ---------------------------------------------------------------------------
 
+/// The commit in a GitHub source archive URL (`.../archive/<commit>.zip`), which
+/// is what the Dev channel installs from (see src/lib/devBranch.ts).
+fn archive_commit(source: &str) -> Option<String> {
+    let (_, rest) = source.split_once("/archive/")?;
+    let (commit, _) = rest.split_once(".zip")?;
+    (commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| commit.to_string())
+}
+
 /// Parse the output of `uv tool list`.
 ///
 /// Format:
@@ -1989,11 +2001,13 @@ fn parse_uv_tool_list(output: &str) -> Vec<UvTool> {
                 tools.push(tool);
             }
 
-            let mut parts = trimmed.splitn(2, ' ');
+            // `name v1.2.3 [required: <what it was installed from>]`
+            let mut parts = trimmed.splitn(3, ' ');
             let name = parts.next().unwrap_or(trimmed).to_string();
-            let version = parts.next().map(|v| {
-                v.trim().strip_prefix('v').unwrap_or(v.trim()).to_string()
-            });
+            let version = parts
+                .next()
+                .map(|v| v.strip_prefix('v').unwrap_or(v).to_string());
+            let commit = parts.next().and_then(archive_commit);
 
             current = Some(UvTool {
                 name,
@@ -2001,6 +2015,7 @@ fn parse_uv_tool_list(output: &str) -> Vec<UvTool> {
                 commands: Vec::new(),
                 update_available: None,
                 latest_version: None,
+                commit,
             });
         }
     }
@@ -2684,6 +2699,23 @@ ruff v0.5.0
         assert_eq!(tools[0].name, "sleap-nn");
         assert_eq!(tools[1].name, "ruff");
         assert_eq!(tools[1].version, Some("0.5.0".to_string()));
+    }
+
+    #[test]
+    fn test_parse_uv_tool_list_source() {
+        let sha = "5bb1ee740a44fd901e615b86e4fc0991c7d53a8c";
+        let output = format!(
+            "sleap-nn v0.4.0a3 [required: >=0.4.0a0, <0.5]
+- sleap-nn
+             sleap-connect v0.1.0a2 [required:  https://github.com/talmolab/sleap-connect/archive/{sha}.zip]
+- sleap-connect
+"
+        );
+        let tools = parse_uv_tool_list(&output);
+        assert_eq!(tools[0].version.as_deref(), Some("0.4.0a3"));
+        assert_eq!(tools[0].commit, None);
+        assert_eq!(tools[1].version.as_deref(), Some("0.1.0a2"));
+        assert_eq!(tools[1].commit.as_deref(), Some(sha));
     }
 
     #[test]

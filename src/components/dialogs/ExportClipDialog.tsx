@@ -5,12 +5,17 @@
  * range/fps/scale/background, a scrubbable WYSIWYG preview of the focused video,
  * and encodes each to an H.264 mp4 (skeleton overlay burned in; PyQt parity).
  * Range/fps/scale/background are per-video. The overlay style (markers, lines,
- * opacity, trails) applies to every clip and starts from the View settings. Export runs SEQUENTIALLY (one encoder at a time) with per-video
- * progress, failure-isolation, and a single Cancel. Desktop writes every clip
- * into one chosen destination folder; the browser downloads them per file.
+ * opacity, trails) applies to every clip and starts from the View settings;
+ * so do Quality and the Advanced encoding options. Export runs SEQUENTIALLY
+ * (one encoder at a time) with per-video progress, failure-isolation, and a
+ * single Cancel. Desktop writes every clip into one chosen destination folder;
+ * the browser downloads them per file.
+ *
+ * The dialog resizes from its corner grip, and the splitter between the
+ * preview and the settings moves; both are remembered while the app runs.
  */
 
-import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useAppStore } from "../../stores/appStore";
 import {
   saveBytesFile,
@@ -52,25 +57,30 @@ import {
   type ClipOverlayStyle,
   type ClipQuality,
 } from "@/lib/videoExport";
-import { ClipPreview } from "./ClipPreview";
+import {
+  clipEncoderSettings,
+  sanitizeClipEncodeOptions,
+  type ClipEncodeOptions,
+} from "@/lib/clipEncode";
+import { encodedPreviewRun } from "@/lib/clipPreviewView";
+import { ClipPreview, type EncodedPreviewResult } from "./ClipPreview";
 import { ClipVideoList, type ClipJobInfo } from "./ClipVideoList";
 import { ClipSettings } from "./ClipSettings";
 import { ClipOverlaySettings } from "./ClipOverlaySettings";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ClipEncodeSettings } from "./ClipEncodeSettings";
 import { renderTrails } from "@/canvas/TrailRenderer";
 import { toastExported } from "@/lib/exportToast";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { invoke } from "@tauri-apps/api/core";
 
 type Phase = "form" | "checking" | "unsupported" | "encoding";
+
+/** Dialog + settings-pane size, kept while the app runs (CSS px). */
+const layout = { width: 1100, height: 860, settingsHeight: 220 };
+const MIN_W = 640;
+const MIN_H = 480;
+const MIN_PREVIEW_H = 160;
+const MIN_SETTINGS_H = 96;
 
 /** Ensure a video's dimensions are known (probe getFrame(0) once). */
 async function ensureProbed(video: Video): Promise<void> {
@@ -121,6 +131,14 @@ export function ExportClipDialog() {
   const [overlay, setOverlay] = useState<ClipOverlayStyle>(() =>
     initialClipOverlayStyle(useAppStore.getState())
   );
+  const [encodeOptions, setEncodeOptions] = useState<ClipEncodeOptions>(() =>
+    sanitizeClipEncodeOptions(useAppStore.getState().clipEncodeOptions)
+  );
+  // Whether the encoder holds a constant QP for the focused clip (null: probing).
+  const [qpSupported, setQpSupported] = useState<boolean | null>(null);
+  const [size, setSize] = useState({ width: layout.width, height: layout.height });
+  const [settingsHeight, setSettingsHeight] = useState(layout.settingsHeight);
+  const rightRef = useRef<HTMLDivElement>(null);
 
   const focused = state.focused;
   const focusedConfig = state.configs.find((c) => c.video === focused) ?? null;
@@ -134,6 +152,7 @@ export function ExportClipDialog() {
     setJobs(new Map());
     setOverlay(initialClipOverlayStyle(useAppStore.getState()));
     setQuality(useAppStore.getState().clipExportQuality);
+    setEncodeOptions(sanitizeClipEncodeOptions(useAppStore.getState().clipEncodeOptions));
     setOpenWhenDone(useAppStore.getState().clipOpenWhenDone);
     dispatch({
       type: "reset",
@@ -188,6 +207,41 @@ export function ExportClipDialog() {
     };
   }, [open, focused]);
 
+  // Output size of the focused clip (for the QP probe and the encoder summary).
+  const focusedOutput = useMemo(() => {
+    const w = focusedConfig?.video.shape?.[2] ?? 0;
+    const h = focusedConfig?.video.shape?.[1] ?? 0;
+    return w && h ? computeClipOutputDimensions(w, h, clampClipScale(focusedConfig!.scale)) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- shape is probed in place; bumpProbe re-renders
+  }, [focusedConfig?.video, focusedConfig?.scale, focusedConfig?.video.shape?.[1], focusedConfig?.video.shape?.[2]]);
+  const focusedFps = focusedConfig?.fps ?? 30;
+
+  useEffect(() => {
+    if (!open || !focusedOutput) return;
+    let cancelled = false;
+    setQpSupported(null);
+    (async () => {
+      const { probeClipQpSupport } = await import("@/lib/videoExportPipeline");
+      const ok = await probeClipQpSupport(
+        focusedOutput,
+        focusedFps,
+        encodeOptions.hardwareAcceleration
+      );
+      if (!cancelled) setQpSupported(ok);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, focusedOutput, focusedFps, encodeOptions.hardwareAcceleration]);
+
+  const focusedEncoder = useMemo(
+    () =>
+      focusedOutput && qpSupported !== null
+        ? clipEncoderSettings(quality, encodeOptions, focusedOutput, focusedFps, qpSupported)
+        : null,
+    [focusedOutput, focusedFps, quality, encodeOptions, qpSupported]
+  );
+
   const handleOpenChange = useCallback(
     (next: boolean) => {
       // Don't allow closing mid-encode via overlay click; use Cancel instead.
@@ -206,11 +260,14 @@ export function ExportClipDialog() {
   }, [phase, setOpen]);
 
   // Encode ONE video's clip → mp4 bytes (throws on invalid range / cancel).
+  // `preview` encodes just a few frames ending at one frame, for the
+  // preview's "Show encoded" view; the clip is otherwise encoded identically.
   const encodeOne = useCallback(
     async (
       cfg: ClipConfig,
-      cb: { signal: AbortSignal; onProgress: (done: number, total: number) => void }
-    ): Promise<Uint8Array> => {
+      cb: { signal: AbortSignal; onProgress: (done: number, total: number) => void },
+      preview?: { frame: number; overlay: boolean }
+    ): Promise<Uint8Array | "not-in-clip"> => {
       if (!labels) throw new Error("No project loaded.");
       const fvideo = cfg.video;
       await ensureProbed(fvideo);
@@ -223,17 +280,31 @@ export function ExportClipDialog() {
       const scale = clampClipScale(cfg.scale);
       const output = computeClipOutputDimensions(srcW, srcH, scale);
 
-      // PyQt's default: only the frames with instances, back to back.
-      const frames = cfg.includeUnlabeled
+      // When unlabeled frames are left out: only the frames with instances,
+      // back to back (PyQt's default; ours writes every frame).
+      const clipFrames = cfg.includeUnlabeled
         ? undefined
         : labeledFramesInRange(labels, fvideo, rr.range);
+      let frames = clipFrames;
+      if (preview) {
+        const run = encodedPreviewRun(
+          clipFrames ?? null,
+          rr.range,
+          preview.frame,
+          cfg.fps,
+          encodeOptions.keyFrameInterval
+        );
+        if (run.length === 0) return "not-in-clip";
+        frames = run;
+      }
+      const withOverlay = preview?.overlay ?? true;
 
       const frameToLf = new Map<number, LabeledFrame>();
       for (const lf of labels.find({ video: fvideo })) frameToLf.set(lf.frameIdx, lf);
       const tracks = labels.tracks;
       const projectHasTracks = hasAssignedTracks(labels);
       const overlayForFrame = (frameIdx: number) => {
-        const lf = frameToLf.get(frameIdx);
+        const lf = withOverlay ? frameToLf.get(frameIdx) : undefined;
         if (!lf) return [];
         return buildExportRenderedInstances(lf.instances, {
           palette: overlay.palette,
@@ -248,9 +319,10 @@ export function ExportClipDialog() {
       };
 
       const trails = clipTrailStyle(overlay);
-      const { buildClipExportPipeline, decodeExportFrame } = await import(
+      const { buildClipExportPipeline, decodeExportFrame, probeClipQpSupport } = await import(
         "@/lib/videoExportPipeline"
       );
+      const qp = await probeClipQpSupport(output, cfg.fps, encodeOptions.hardwareAcceleration);
       const deps = buildClipExportPipeline({
         output,
         fps: cfg.fps,
@@ -258,7 +330,7 @@ export function ExportClipDialog() {
         decodeFrame: (frameIdx) => decodeExportFrame(fvideo, frameIdx),
         overlayForFrame,
         renderUnderlay:
-          trails.length > 0
+          trails.length > 0 && withOverlay
             ? (ctx, frameIdx, zoom) =>
                 renderTrails(
                   ctx,
@@ -273,7 +345,7 @@ export function ExportClipDialog() {
                   trails.style
                 )
             : undefined,
-        quality,
+        encode: clipEncoderSettings(quality, encodeOptions, output, cfg.fps, qp),
       });
       return runClipExport(
         {
@@ -305,7 +377,48 @@ export function ExportClipDialog() {
       overlay,
       trackColorOverrides,
       quality,
+      encodeOptions,
     ]
+  );
+
+  // The preview's "Show encoded" view: encode the frames leading up to the
+  // shown one with the current settings, and decode that frame back.
+  const renderEncoded = useCallback(
+    async (
+      frameIdx: number,
+      opts: { signal: AbortSignal; overlay: boolean }
+    ): Promise<EncodedPreviewResult> => {
+      if (!focusedConfig) return null;
+      const bytes = await encodeOne(
+        focusedConfig,
+        { signal: opts.signal, onProgress: () => {} },
+        { frame: frameIdx, overlay: opts.overlay }
+      );
+      if (bytes === "not-in-clip") return "not-in-clip";
+      const { decodeLastClipFrame } = await import("@/lib/videoExportPipeline");
+      return decodeLastClipFrame(bytes);
+    },
+    [encodeOne, focusedConfig]
+  );
+  // Everything the encoded frame depends on besides the frame itself.
+  const encodeKey = useMemo(
+    () =>
+      JSON.stringify([
+        quality,
+        encodeOptions,
+        overlay,
+        focusedConfig?.scale,
+        focusedConfig?.fps,
+        focusedConfig?.background,
+        focusedConfig?.start,
+        focusedConfig?.end,
+        focusedConfig?.includeUnlabeled,
+        showNonVisibleNodes,
+        showInstances,
+        edgeStyle,
+        trackColorOverrides,
+      ]),
+    [quality, encodeOptions, overlay, focusedConfig, showNonVisibleNodes, showInstances, edgeStyle, trackColorOverrides]
   );
 
   const handleExportBatch = useCallback(
@@ -326,6 +439,7 @@ export function ExportClipDialog() {
       if (dest.mode === "cancelled") return;
       const app = useAppStore.getState();
       app.set("clipExportQuality", quality);
+      app.set("clipEncodeOptions", encodeOptions);
       app.set("clipOpenWhenDone", openWhenDone);
       const dir = dest.mode === "dir" ? dest.dir : null;
 
@@ -339,7 +453,11 @@ export function ExportClipDialog() {
       const savedPaths: string[] = [];
       try {
         const summary = await runClipExportBatch(toExport, {
-          exportOne: (cfg, cbk) => encodeOne(cfg, cbk),
+          exportOne: async (cfg, cbk) => {
+            const bytes = await encodeOne(cfg, cbk);
+            if (bytes === "not-in-clip") throw new Error("Nothing to export.");
+            return bytes;
+          },
           saveOne: async (cfg, bytes) => {
             const len = cfg.video.shape?.[0] ?? 0;
             const rr = resolveClipFrameRange(cfg.start, cfg.end, len);
@@ -387,7 +505,7 @@ export function ExportClipDialog() {
         setPhase((p) => (p === "encoding" ? "form" : p));
       }
     },
-    [labels, state.configs, filename, encodeOne, openWhenDone, quality]
+    [labels, state.configs, filename, encodeOne, openWhenDone, quality, encodeOptions]
   );
 
   if (!video || !labels) return null;
@@ -408,9 +526,64 @@ export function ExportClipDialog() {
       ? Math.round((current.progress.done / current.progress.total) * 100)
       : 0;
 
+  // Corner grip: the dialog is centred, so it grows by twice the drag to keep
+  // the grip under the pointer.
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    // From the size on screen: the stored one may be larger than this window.
+    const rect = (e.currentTarget as HTMLElement).parentElement?.getBoundingClientRect();
+    const w0 = rect?.width ?? size.width;
+    const h0 = rect?.height ?? size.height;
+    const move = (ev: PointerEvent) => {
+      const width = Math.max(MIN_W, Math.min(window.innerWidth - 16, w0 + 2 * (ev.clientX - x0)));
+      const height = Math.max(MIN_H, Math.min(window.innerHeight - 16, h0 + 2 * (ev.clientY - y0)));
+      layout.width = width;
+      layout.height = height;
+      setSize({ width, height });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  // Splitter between the preview (above, takes the rest) and the settings.
+  const startSplit = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const y0 = e.clientY;
+    const s0 = settingsHeight;
+    const total = rightRef.current?.clientHeight ?? 0;
+    const move = (ev: PointerEvent) => {
+      const max = Math.max(MIN_SETTINGS_H, total - MIN_PREVIEW_H - 8);
+      const h = Math.max(MIN_SETTINGS_H, Math.min(max, s0 - (ev.clientY - y0)));
+      layout.settingsHeight = h;
+      setSettingsHeight(h);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const nudgeSplit = (delta: number) => {
+    const total = rightRef.current?.clientHeight ?? 0;
+    const max = Math.max(MIN_SETTINGS_H, total - MIN_PREVIEW_H - 8);
+    const h = Math.max(MIN_SETTINGS_H, Math.min(max, settingsHeight + delta));
+    layout.settingsHeight = h;
+    setSettingsHeight(h);
+  };
+
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-[760px] max-h-[85vh] flex flex-col overflow-hidden">
+      <DialogContent
+        className="flex flex-col overflow-hidden sm:max-w-none max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] gap-3"
+        style={{ width: size.width, height: size.height }}
+      >
         <DialogHeader className="shrink-0">
           <DialogTitle>Export Clips</DialogTitle>
           <DialogDescription>
@@ -423,7 +596,7 @@ export function ExportClipDialog() {
         {unsupported ? (
           <div className="py-2 text-sm text-muted-foreground">{supportMessage}</div>
         ) : (
-          <div className="flex gap-3 py-2 flex-1 min-h-0">
+          <div className="flex gap-3 flex-1 min-h-0">
             {/* Left: video list */}
             <div className="w-56 shrink-0 min-h-0">
               <ClipVideoList
@@ -437,95 +610,98 @@ export function ExportClipDialog() {
               />
             </div>
 
-            {/* Right: preview + per-video settings */}
-            <div className="flex-1 min-w-0 min-h-0 space-y-3 overflow-y-auto">
-              {focused && focusedConfig && !encoding && (
-                <ClipPreview
-                  key={focusedIndex}
-                  video={focused}
-                  start={focusedConfig.start}
-                  end={focusedConfig.end}
-                  overlay={overlay}
-                  onRangeChange={(s, e) =>
-                    dispatch({ type: "setRange", video: focused, start: s, end: e })
-                  }
-                />
-              )}
-              {focusedConfig && (
-                <ClipSettings
-                  config={focusedConfig}
-                  disabled={encoding}
-                  onRange={(s, e) =>
-                    dispatch({ type: "setRange", video: focusedConfig.video, start: s, end: e })
-                  }
-                  onFps={(fps) => dispatch({ type: "setFps", video: focusedConfig.video, fps })}
-                  onScale={(scale) =>
-                    dispatch({ type: "setScale", video: focusedConfig.video, scale })
-                  }
-                  onBackground={(background) =>
-                    dispatch({ type: "setBackground", video: focusedConfig.video, background })
-                  }
-                  onIncludeUnlabeled={(includeUnlabeled) =>
-                    dispatch({
-                      type: "setIncludeUnlabeled",
-                      video: focusedConfig.video,
-                      includeUnlabeled,
-                    })
-                  }
-                />
-              )}
-              {!encoding && (
-                <ClipOverlaySettings
-                  style={overlay}
-                  nodeNames={labels.skeletons[0]?.nodes.map((n) => n.name) ?? []}
-                  hasTracks={hasAssignedTracks(labels)}
-                  onChange={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
-                />
-              )}
-              {!encoding && (
-                <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
-                  <div className="space-y-1">
-                    <Label htmlFor="clip-quality">Quality (all clips)</Label>
-                    <Select
-                      value={quality}
-                      onValueChange={(v) => setQuality(v as ClipQuality)}
-                    >
-                      <SelectTrigger id="clip-quality" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="low">Low (smallest file)</SelectItem>
-                        <SelectItem value="medium">Medium</SelectItem>
-                        <SelectItem value="high">High</SelectItem>
-                        <SelectItem value="very-high">Very high (largest file)</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <label
-                    htmlFor="clip-open-when-done"
-                    className="flex items-end gap-2 pb-2 text-sm"
-                  >
-                    <Checkbox
-                      id="clip-open-when-done"
-                      checked={openWhenDone}
-                      onCheckedChange={(v) => setOpenWhenDone(v === true)}
-                    />
-                    Open when done
-                  </label>
-                  <p className="col-span-2 text-xs text-muted-foreground">
-                    Quality sets the bitrate. SLEAP&apos;s CRF setting has no
-                    equivalent here: the app&apos;s H.264 encoders are
-                    bitrate-controlled.
-                  </p>
-                </div>
-              )}
-              {encoding && (
+            {/* Right: preview | splitter | per-video + output settings */}
+            <div ref={rightRef} className="flex flex-1 min-w-0 min-h-0 flex-col">
+              {encoding ? (
                 <div className="space-y-1 pt-1">
                   <Progress value={curPct} />
                   <p className="text-xs text-muted-foreground">
                     Exporting video {Math.min(finished + 1, jobs.size)} of {jobs.size} ({curPct}%)
                   </p>
                 </div>
+              ) : (
+                <>
+                  <div className="flex-1 min-h-0" style={{ minHeight: MIN_PREVIEW_H }}>
+                    {focused && focusedConfig && (
+                      <ClipPreview
+                        key={focusedIndex}
+                        video={focused}
+                        start={focusedConfig.start}
+                        end={focusedConfig.end}
+                        scale={focusedConfig.scale}
+                        overlay={overlay}
+                        onRangeChange={(s, e) =>
+                          dispatch({ type: "setRange", video: focused, start: s, end: e })
+                        }
+                        renderEncoded={renderEncoded}
+                        encodeKey={encodeKey}
+                      />
+                    )}
+                  </div>
+                  <div
+                    role="separator"
+                    aria-orientation="horizontal"
+                    aria-label="Resize preview and settings"
+                    tabIndex={0}
+                    className="group flex h-3 shrink-0 cursor-row-resize items-center justify-center outline-none"
+                    onPointerDown={startSplit}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowUp") nudgeSplit(24);
+                      else if (e.key === "ArrowDown") nudgeSplit(-24);
+                      else return;
+                      e.preventDefault();
+                    }}
+                    title="Drag to resize the preview"
+                  >
+                    <div className="h-1 w-12 rounded-full bg-border group-hover:bg-muted-foreground group-focus-visible:bg-ring" />
+                  </div>
+                  <div
+                    className="shrink-0 min-h-0 space-y-3 overflow-y-auto pr-1"
+                    style={{ height: settingsHeight }}
+                  >
+                    {focusedConfig && (
+                      <ClipSettings
+                        config={focusedConfig}
+                        disabled={encoding}
+                        onRange={(s, e) =>
+                          dispatch({ type: "setRange", video: focusedConfig.video, start: s, end: e })
+                        }
+                        onFps={(fps) => dispatch({ type: "setFps", video: focusedConfig.video, fps })}
+                        onScale={(scale) =>
+                          dispatch({ type: "setScale", video: focusedConfig.video, scale })
+                        }
+                        onBackground={(background) =>
+                          dispatch({ type: "setBackground", video: focusedConfig.video, background })
+                        }
+                        onIncludeUnlabeled={(includeUnlabeled) =>
+                          dispatch({
+                            type: "setIncludeUnlabeled",
+                            video: focusedConfig.video,
+                            includeUnlabeled,
+                          })
+                        }
+                      />
+                    )}
+                    <ClipOverlaySettings
+                      style={overlay}
+                      nodeNames={labels.skeletons[0]?.nodes.map((n) => n.name) ?? []}
+                      hasTracks={hasAssignedTracks(labels)}
+                      onChange={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
+                    />
+                    <ClipEncodeSettings
+                      quality={quality}
+                      onQuality={setQuality}
+                      options={encodeOptions}
+                      onOptions={(patch) =>
+                        setEncodeOptions((o) => sanitizeClipEncodeOptions({ ...o, ...patch }))
+                      }
+                      openWhenDone={openWhenDone}
+                      onOpenWhenDone={setOpenWhenDone}
+                      qpSupported={qpSupported}
+                      resolved={focusedEncoder}
+                    />
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -558,6 +734,16 @@ export function ExportClipDialog() {
             </>
           )}
         </DialogFooter>
+        <div
+          aria-hidden
+          className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize touch-none"
+          onPointerDown={startResize}
+          title="Drag to resize"
+        >
+          <svg viewBox="0 0 16 16" className="h-4 w-4 text-muted-foreground/70">
+            <path d="M15 6 6 15M15 10l-5 5M15 14l-1 1" stroke="currentColor" strokeWidth="1.2" fill="none" />
+          </svg>
+        </div>
       </DialogContent>
     </Dialog>
   );

@@ -1,6 +1,6 @@
 /**
  * A failed or in-flight update check must never masquerade as a healthy
- * one, and must never lock the Channel control (now a link to Preferences).
+ * one, and must never lock the way to change the channel.
  *
  * Regression guard for two defects that compounded into a silent dead UI:
  *
@@ -52,9 +52,14 @@ async function renderPanel() {
   return view;
 }
 
-function channelTrigger() {
-  // The channel is changed in Preferences; the panel links there.
-  return screen.getByRole("button", { name: "Change in Preferences" });
+/**
+ * The channel is changed in Preferences, through the panel's one Preferences
+ * link, which sits outside this section and never depends on a check. So the
+ * section itself must hold nothing disabled while a check is pending or failed.
+ */
+function expectNothingLocked() {
+  for (const b of screen.queryAllByRole("button")) expect(b).not.toBeDisabled();
+  expect(screen.getByTestId("update-channel").textContent).toContain("Dev");
 }
 
 describe("EnvironmentPanel update-check failure states", () => {
@@ -73,7 +78,7 @@ describe("EnvironmentPanel update-check failure states", () => {
     const { baseElement } = await renderPanel();
 
     // Still pending -- exactly the state that used to lock the control.
-    expect(channelTrigger()).not.toBeDisabled();
+    expectNothingLocked();
     expect(baseElement.textContent).toContain("Checking...");
   });
 
@@ -95,7 +100,7 @@ describe("EnvironmentPanel update-check failure states", () => {
       "no full release has a latest.json manifest yet",
     );
     expect(screen.getByText("Retry")).toBeInTheDocument();
-    expect(channelTrigger()).not.toBeDisabled();
+    expectNothingLocked();
   });
 
   it("still reports 'up to date' when a check genuinely succeeds", async () => {

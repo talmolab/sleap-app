@@ -3,6 +3,7 @@
  * worker (identical on bash, zsh, PowerShell 5.1/7, SLURM, and Run:ai),
  * SSH tunnel commands, and package specifiers for `uv tool install`.
  */
+import { commitInstallSpec } from "@/lib/devBranch";
 import type { SleapNnChannel } from "@/lib/sleapNnVersion";
 
 export type WorkerChannel = SleapNnChannel;
@@ -23,14 +24,27 @@ export const SLEAP_CONNECT_PRERELEASE_SPEC = "sleap-connect[nn]>=0.1.0a0";
 export const SLEAP_CONNECT_TOOL_SPEC = "sleap-connect>=0.1.0a0";
 
 /**
- * Bare `sleap-connect` spec (no `[nn]` extra, for desktop `uv tool install`).
- *
- * Always pins `>=0.1.0a0` on SLEAP 0.2 regardless of local `sleap-nn` channel,
- * because protocol v2 (`--remote`, `--pair sleap-...`, `--managed`) requires
- * `sleap-connect >= 0.1.0a0` (PyPI stable `0.0.8` is protocol v1).
+ * Release channel for the `sleap-connect` uv tool on this computer. There is no
+ * `stable`: the newest full release on PyPI (`0.0.8`) is protocol v1, which
+ * this version of SLEAP can't talk to.
  */
-export function sleapConnectToolSpec(_channel?: SleapNnChannel): string {
-  return SLEAP_CONNECT_TOOL_SPEC;
+export type SleapConnectChannel = "latest" | "dev";
+
+/** The first `sleap-connect` this version of SLEAP can talk to (protocol v2). */
+export const MIN_SLEAP_CONNECT_VERSION = "0.1.0a0";
+
+/**
+ * The `sleap-connect` requirement for `uv tool install` on this computer:
+ * `>=0.1.0a0` from PyPI whatever the local `sleap-nn` channel, because protocol
+ * v2 (`--remote`, `--pair sleap-...`, `--managed`) needs it, or the source at
+ * `commit` on the Dev channel. `withNn` adds the `[nn]` extra.
+ */
+export function sleapConnectToolSpec({
+  commit = null,
+  withNn = false,
+}: { commit?: string | null; withNn?: boolean } = {}): string {
+  if (commit) return commitInstallSpec("sleap-connect", withNn ? ["nn"] : [], commit);
+  return withNn ? SLEAP_CONNECT_PRERELEASE_SPEC : SLEAP_CONNECT_TOOL_SPEC;
 }
 
 /**

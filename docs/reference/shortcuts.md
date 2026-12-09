@@ -31,7 +31,8 @@ undoing a move gives the key back to the action it came from.
   example ++t++ for node names and ++shift+m++ for Merge Instance).
 - Some keys can't be assigned: Undo/Redo, the text-size keys,
   ++cmd+1++–++cmd+9++ (set track), ++backspace++/++delete++ (delete selected
-  nodes) and ++space++ (hold to pan; only the suggestion keys may use it).
+  nodes) and ++space++ (hold to pan; only Play/Pause and the suggestion keys may
+  use it).
   Nor can keys the system or browser keep: ++cmd+tab++ and ++cmd+space++ on
   macOS; ++cmd+q++, ++cmd+h++, ++cmd+m++ and ++cmd+w++ in the macOS desktop
   app; and in a browser, its tab and window keys such as ++cmd+w++,
@@ -55,6 +56,7 @@ undoing a move gives the key back to the action it came from.
 
 | Action | Shortcut |
 |---|---|
+| Play / pause | ++space++ (a quick tap; holding it pans) |
 | Next / previous frame | ++right++ / ++left++ |
 | ± 10 frames | ++cmd+right++ / ++cmd+left++ |
 | ± 100 frames | ++cmd+shift+right++ / ++cmd+shift+left++, or SLEAP's ++cmd+alt+right++ / ++cmd+alt+left++ (desktop app only on macOS: browsers there use it to switch tabs) |
@@ -64,6 +66,7 @@ undoing a move gives the key back to the action it came from.
 | Select to frame… | ++cmd+shift+j++ |
 | Mark frame | ++cmd+m++ |
 | Go to marked frame | ++cmd+shift+m++ |
+| Extend the seekbar selection | Hold ++shift++ with any key above that moves the frame (++shift+right++, ++shift+home++, …), as in SLEAP. Where ++shift++ already makes another shortcut (++cmd+shift+right++ is ± 100 frames), that one wins. |
 
 ## Labeled-frame navigation
 
@@ -71,7 +74,7 @@ undoing a move gives the key back to the action it came from.
 |---|---|
 | Next / previous labeled frame | ++alt+right++ / ++alt+left++ |
 | Next / previous user-labeled frame | ++cmd+u++ / ++cmd+shift+u++ |
-| Next / previous suggestion | ++space++ / ++shift+space++ |
+| Next / previous suggestion | ++bracket-right++ / ++bracket-left++ |
 | Next track spawn frame | ++cmd+e++ |
 | Last interacted frame | ++cmd+a++ |
 
@@ -87,6 +90,7 @@ undoing a move gives the key back to the action it came from.
 | Action | Shortcut |
 |---|---|
 | Select next instance | ++grave-accent++ |
+| Select the 1st–9th instance on the frame | ++1++–++9++. With Label QC results, ++3++ still ignores the flag when the selected instance (or a box) on this frame is flagged. A digit you give to another action goes to that action instead. |
 | Select next instance and zoom | ++shift+down++ |
 | Select previous instance and zoom | ++shift+up++ |
 | Clear selection | ++escape++ |
@@ -158,6 +162,7 @@ Mouse and trackpad, on the video canvas.
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it, as in SLEAP |
 | ++alt++ + double-click empty canvas | Reset the zoom |
 | ++alt++ + scroll | Rotate the selected instance |
+| Drag a corner of the selected user instance's box | Stretch or shrink the whole instance, anchored at the opposite corner and kept inside the frame (as in SLEAP) |
 | Right-click a node | Flip it between visible and non-visible |
 | Right-click an instance's body or empty canvas | Context menu: add, copy, paste, delete or merge instances, assign a track, mark the frame negative |
 | Double-click a prediction | Accept it as your label |
@@ -174,9 +179,11 @@ Hold ++ctrl++ to zoom instead. Here ++ctrl++ means ++ctrl++ on macOS as well
 (as it does for ++ctrl++ + drag to clone): ++cmd++ with the scroll wheel does not
 zoom. A trackpad pinch zooms in Chrome and Edge.
 
-++space++ does three things. A **tap** jumps to the next suggestion — it fires on
-release, and is skipped if you clicked or dragged while holding it. A **hold**
-pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes.
+++space++ does three things. A **tap** plays or pauses — it fires on release,
+and is skipped if you held it longer than a moment or dragged while holding it. A **hold**
+pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes
+(and leaves playback as it was). Next / previous suggestion, which were ++space++ /
+++shift+space++ in legacy SLEAP, are ++bracket-right++ / ++bracket-left++ here.
 
 ## Models
 

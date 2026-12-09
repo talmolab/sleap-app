@@ -10,7 +10,7 @@
  * - Merge another user instance into the selected one
  */
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type AnimationEvent, type ReactNode } from "react";
 import { Instance, PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
 import {
@@ -49,8 +49,54 @@ interface ContextMenuProps {
   selectedNodes?: Set<string>;
   onToggleSelectedNodesVisibility?: () => void;
   onSetSelectedNodesState?: (state: PointState) => void;
+  /** Asks to close: the parent sets `closing` and keeps the menu mounted. */
   onClose: () => void;
+  /** True while the menu fades out after `onClose`. */
+  closing?: boolean;
+  /** The fade-out has finished: the parent unmounts the menu now. */
+  onClosed?: () => void;
 }
+
+/*
+ * Open and close fades, matching the Radix menus (see `menu-fade-in` /
+ * `menu-fade-out` in index.css). A closing menu takes no pointer events, so
+ * a click during the fade reaches whatever is underneath.
+ */
+const FADE_IN = "animate-[menu-fade-in_100ms_ease-out]";
+const FADE_OUT = "pointer-events-none animate-[menu-fade-out_100ms_ease-in_forwards]";
+/** Unmount anyway if `animationend` never comes (no animation, hidden tab). */
+const FADE_OUT_FALLBACK_MS = 150;
+
+/** Calls `onDone` once `active` has held for the fade-out fallback time. */
+function useFadeOutFallback(active: boolean, onDone: () => void) {
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  });
+  useEffect(() => {
+    if (!active) return;
+    const t = setTimeout(() => onDoneRef.current(), FADE_OUT_FALLBACK_MS);
+    return () => clearTimeout(t);
+  }, [active]);
+}
+
+/** True when `e` is this element's own fade-out ending (not a child's). */
+function isOwnFadeOutEnd(e: AnimationEvent<HTMLElement>) {
+  return e.target === e.currentTarget && e.animationName === "menu-fade-out";
+}
+
+/**
+ * Holds its children still while `frozen`. A menu item runs its command as
+ * the menu starts to fade, and the command changes what the menu would show
+ * (Delete Instance drops the instance section); without this the menu would
+ * re-lay itself out mid-fade.
+ */
+const Frozen = memo(
+  function Frozen({ children }: { frozen: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (_prev, next) => next.frozen
+);
 
 export function ContextMenu({
   x,
@@ -61,7 +107,10 @@ export function ContextMenu({
   onToggleSelectedNodesVisibility,
   onSetSelectedNodesState,
   onClose,
+  closing = false,
+  onClosed,
 }: ContextMenuProps) {
+  useFadeOutFallback(closing, () => onClosed?.());
   const labels = useAppStore((s) => s.labels);
   const instance = useAppStore((s) => s.instance);
   const labeledFrame = useAppStore((s) => s.labeledFrame);
@@ -141,10 +190,18 @@ export function ContextMenu({
     <div
       ref={menuRef}
       data-tutorial-keep-clear
-      className="fixed z-50 min-w-[180px] bg-popover text-popover-foreground border border-border rounded-md shadow-md py-1"
+      data-state={closing ? "closed" : "open"}
+      className={cn(
+        "fixed z-50 min-w-[180px] bg-popover text-popover-foreground border border-border rounded-md shadow-md py-1",
+        closing ? FADE_OUT : FADE_IN
+      )}
       style={{ left: clampedPos.left, top: clampedPos.top }}
       onClick={(e) => e.stopPropagation()}
+      onAnimationEnd={(e) => {
+        if (closing && isOwnFadeOutEnd(e)) onClosed?.();
+      }}
     >
+      <Frozen frozen={closing}>
       {/* Selected nodes state actions */}
       {selectedNodes && selectedNodes.size > 1 && !isPredicted && (
         <>
@@ -330,6 +387,7 @@ export function ContextMenu({
           void requestToggleNegativeFrame();
         }}
       />
+      </Frozen>
     </div>
   );
 }
@@ -381,6 +439,11 @@ function ContextMenuSubmenu({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // Stays true after `open` goes false, until the fade-out ends.
+  const [mounted, setMounted] = useState(false);
+  if (open && !mounted) setMounted(true);
+  const closing = mounted && !open;
+  useFadeOutFallback(closing, () => setMounted(false));
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const triggerRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top?: number; bottom?: number; left?: number; right?: number }>({});
@@ -429,11 +492,18 @@ function ContextMenuSubmenu({
           <span>&#x25B8;</span>
         </span>
       </button>
-      {open && (
+      {mounted && (
         <div
           data-tutorial-keep-clear
-          className="absolute min-w-[160px] rounded-md border border-border bg-popover p-1 shadow-lg z-[100]"
+          data-state={closing ? "closed" : "open"}
+          className={cn(
+            "absolute min-w-[160px] rounded-md border border-border bg-popover p-1 shadow-lg z-[100]",
+            closing ? FADE_OUT : FADE_IN
+          )}
           style={position}
+          onAnimationEnd={(e) => {
+            if (closing && isOwnFadeOutEnd(e)) setMounted(false);
+          }}
         >
           {children}
         </div>

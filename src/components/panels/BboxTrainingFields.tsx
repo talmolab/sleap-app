@@ -1,5 +1,6 @@
 /**
- * Box settings for the box-detector model types (`bbox`, `top_down_bbox`),
+ * Box settings for the box-detector model types (`bbox`, `top_down_bbox`,
+ * `top_down_bbox_id`),
  * shared by the Training panel and the Full Configuration window.
  *
  * - Box source and padding: where the detector's ground-truth boxes come from
@@ -10,6 +11,7 @@
  *   animal (`preprocessing.crop_mode`, `crop_bbox_aspect`, `crop_bbox_padding`).
  */
 import type { ConfigFile, ConfigHyperparams, ModelType, BboxSource, CropBboxAspect } from "@/stores/trainingStore";
+import { isBboxModelType, isBoxPairModelType } from "@/stores/trainingStore";
 import { useMemo } from "react";
 import { NumberInput } from "@/components/NumberInput";
 import { useAppStore } from "@/stores/appStore";
@@ -79,9 +81,9 @@ export function BboxTrainingFields({
   /** Set when a reused model fixes Box source / padding (lib/reuseTrainedModel.ts): those two are locked, with this as the reason. */
   boxSettingsLockedBy?: string | null;
 }) {
-  if (modelType !== "bbox" && modelType !== "top_down_bbox") return null;
+  if (!isBboxModelType(modelType)) return null;
   const detector = configs.find((c) => c.slot === "bbox");
-  const instance = modelType === "top_down_bbox" ? configs.find((c) => c.slot === "centered_instance") : undefined;
+  const instance = isBoxPairModelType(modelType) ? configs.find((c) => c.slot === "centered_instance") : undefined;
   const source = detector ?? instance;
   if (!source) return null;
   const hp = source.hyperparams;
@@ -204,6 +206,25 @@ export function BboxTrainingFields({
                   onCommit={(n) => onUpdateSlot(instance.slot, { cropBboxPadding: n })}
                   className={`${control} w-20`}
                   disabled={disabled}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`${text} text-muted-foreground shrink-0 flex items-center gap-1`}>
+                  Min crop window (px)
+                  {hint(
+                    "Smallest side of the window cut around a box before it's resized to the crop size, so a tiny or partly labeled animal isn't magnified without limit. Empty (Auto): a quarter of the median window, set when training starts.",
+                  )}
+                </span>
+                <NumberInput
+                  nullable
+                  min={1}
+                  step={1}
+                  value={instance.hyperparams.cropBboxMinSize}
+                  onCommit={(n) => onUpdateSlot(instance.slot, { cropBboxMinSize: n })}
+                  placeholder="Auto"
+                  className={`${control} w-20`}
+                  disabled={disabled}
+                  data-testid="crop-bbox-min-size"
                 />
               </div>
             </>

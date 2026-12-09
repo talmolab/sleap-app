@@ -36,10 +36,11 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | Item | Notes |
 |---|---|
 | Go to Frame… / Select to Frame… | ++cmd+j++ / ++cmd+shift+j++ |
+| Play / Pause | ++space++ (a quick tap) |
 | Frame Step Sizes… | Opens Preferences ▸ Navigation & playback at the medium (++cmd+right++) and large (++cmd+shift+right++) step sizes; 10 and 100 frames by default |
 | Next / Previous Labeled Frame | ++alt+right++ / ++alt+left++ |
 | Navigate All Frames / Navigate Labeled Frames Only / Navigate Suggested Frames Only / Navigate Imaged Frames Only | Sets what ++right++ / ++left++ step through |
-| Next / Previous Suggestion | ++space++ / ++shift+space++ |
+| Next / Previous Suggestion | ++bracket-right++ / ++bracket-left++ |
 | Last Interacted Frame | ++cmd+a++ |
 | Next / Previous User Labeled Frame | ++cmd+u++ / ++cmd+shift+u++ |
 | Next Track Spawn Frame | ++cmd+e++ |
@@ -119,7 +120,7 @@ The bottom of the menu shows the project's labeled-frame and instance counts.
 | Delete Instance and Track | ++cmd+shift+backspace++ |
 | **Delete Track ▸** *(one entry per track)* | Only when the project has tracks |
 | Delete Unused Tracks / Delete All Tracks | Both ask first |
-| **Seekbar Header ▸** None / Instance Count / Point Displacement / Primary Point Displacement / Tracking Score / Instance Score / Point Score / Number of predicted points / Min Centroid Proximity | [Navigation](../guides/navigation.md#statistic-graphs) |
+| **Seekbar Header ▸** Show Seekbar Graph · None / Instance Count / Point Displacement / Primary Point Displacement / Tracking Score / Instance Score / Point Score / Number of predicted points / Min Centroid Proximity | [Navigation](../guides/navigation.md#statistic-graphs) |
 
 ## Predict
 

@@ -60,9 +60,9 @@ describe("workerCommand", () => {
     );
   });
 
-  it("always pins >=0.1.0a0 for bare sleap-connect tool spec on every channel", () => {
-    expect(sleapConnectToolSpec("prerelease")).toBe(SLEAP_CONNECT_TOOL_SPEC);
-    expect(sleapConnectToolSpec("stable")).toBe(SLEAP_CONNECT_TOOL_SPEC);
+  it("always pins >=0.1.0a0 for a sleap-connect release", () => {
+    expect(sleapConnectToolSpec()).toBe(SLEAP_CONNECT_TOOL_SPEC);
+    expect(sleapConnectToolSpec({ withNn: true })).toBe(SLEAP_CONNECT_PRERELEASE_SPEC);
     expect(SLEAP_CONNECT_TOOL_SPEC).toBe("sleap-connect>=0.1.0a0");
   });
 

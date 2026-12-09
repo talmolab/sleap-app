@@ -119,7 +119,7 @@ describe("buildRemoteTrackSpecs — allowedVideoIndices (PR3a restricted-coverag
 });
 
 describe("buildRemoteTrackSpecs — sleap-nn 0.4 / track_options_v2 fields", () => {
-  it("preserves DARK refinement, precision, flip_test, rescore, bbox_nms_iou, slp_version, and centroid_only", () => {
+  it("preserves DARK refinement, precision, flip_test, rescore, slp_version, and centroid_only (bbox_nms_iou: box pipelines only)", () => {
     const specs = buildRemoteTrackSpecs(
       {
         ...makeConfig("video", 0),
@@ -144,7 +144,8 @@ describe("buildRemoteTrackSpecs — sleap-nn 0.4 / track_options_v2 fields", () 
       upload_batches: true,
       flip_test: true,
       rescore: true,
-      bbox_nms_iou: 0.45,
+      // A centroid model has no box stage (box pipelines: see bboxPairs.test.ts).
+      bbox_nms_iou: undefined,
       slp_version: "v3",
       centroid_only: true,
       centroid_output: "centroid",

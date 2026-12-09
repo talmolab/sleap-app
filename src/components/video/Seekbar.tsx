@@ -48,7 +48,19 @@ import {
   TRACKS_MIN_HEIGHT,
   TRACKS_TOP_PAD_PX,
 } from "@/lib/seekbarHeaderHeight";
+import {
+  nextSeekbarRows,
+  occupancyRuns,
+  seekbarBarLayout,
+  showSeekbarHeaderRow,
+  sizeCanvasToCss,
+  SEEKBAR_MARK_PX,
+  SEEKBAR_RULER_PX,
+  type SeekbarRows,
+} from "@/lib/seekbarLayout";
 import { inferFrameCount } from "@/lib/inferFrameCount";
+import { mainShortcut } from "@/lib/shortcuts";
+import { formatShortcut } from "@/lib/formatShortcut";
 import { PLAYBACK_SPEEDS, playbackFrameRate } from "@/lib/persistedUiState";
 import { isFastScrub, FAST_SCRUB_FRAMES_PER_TICK } from "@/lib/videoPrefetch";
 import { isUserLabeledFrame } from "@/lib/frameLabeling";
@@ -108,7 +120,7 @@ const WORKER_GRAPHS: ReadonlySet<StatisticGraphType> = new Set<StatisticGraphTyp
  * Height (px) of the ruler strip at the top of the main bar: the frame
  * numbers live there, so the markers below never run over them.
  */
-const RULER_PX = 16;
+const RULER_PX = SEEKBAR_RULER_PX;
 
 /** The ruler strip's fill (the bar below it is #27272a, Tailwind zinc-800). */
 const RULER_FILL = "#1f1f23";
@@ -233,6 +245,7 @@ export function Seekbar() {
   const seekbarHeaderReduction = useAppStore((s) => s.seekbarHeaderReduction);
   const seekbarHeaderHeight = useAppStore((s) => s.seekbarHeaderHeight);
   const seekbarTracksHeight = useAppStore((s) => s.seekbarTracksHeight);
+  const showSeekbarHeader = useAppStore((s) => s.showSeekbarHeader);
   // When the sidebar is on the left, the transport controls + header graph
   // picker move left too. We reorder via `order` (grid auto-flow) rather than an
   // explicit `col-start`: WebKit (the desktop WKWebView) mis-sizes an `auto`
@@ -270,16 +283,22 @@ export function Seekbar() {
   const togglePlay = useAppStore((s) => s.togglePlay);
   const playbackSpeed = useAppStore((s) => s.playbackSpeed);
   const playbackFps = useAppStore((s) => s.playbackFps);
+  // The Play/Pause key as the user has it bound (Space by default: a quick tap).
+  const shortcutOverrides = useAppStore((s) => s.shortcutOverrides);
+  const playPauseBinding = mainShortcut("play/pause", shortcutOverrides);
+  const playPauseKey = playPauseBinding ? formatShortcut(playPauseBinding) : null;
   const animFrameRef = useRef<number>(0);
   const lastTimeRef = useRef<number>(0);
 
   // Range selection state
   const [isSelectingRange, setIsSelectingRange] = useState(false);
   const [rangeAnchor, setRangeAnchor] = useState<number | null>(null);
-  // Bumped on window resize so canvas effects that DON'T depend on frameIdx —
-  // notably the header frame-markers — recompute their DPR-scaled backing store
-  // at the new width; otherwise the header alone goes blurry after a resize.
-  const [resizeTick, setResizeTick] = useState(0);
+  // The latest draw function of each canvas, so a ResizeObserver callback can
+  // repaint it at the new size synchronously — before the browser paints the
+  // stretched old bitmap (see the resize effect near the bottom).
+  const drawBarRef = useRef<() => void>(() => {});
+  const drawHeaderRef = useRef<() => void>(() => {});
+  const drawTracksRef = useRef<() => void>(() => {});
 
   // Playback frame rate: the video's own when known (and chosen in
   // Preferences ▸ Navigation), else 30 fps. videoRevision: a backend that
@@ -767,20 +786,31 @@ export function Seekbar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hoverFrame, labels, video, overlayVersion]);
 
+  // The hover tooltip shows unless a scrub or range selection is under way (the
+  // solid playhead is there instead).
+  const showHoverTip =
+    hoverInfo !== null && hoverX !== null && scrubFrame === null && !isSelectingRange;
+
   // Position the hover tooltip centered on the cursor, clamped to the seekbar so
   // it never spills off either edge. Measuring the rendered width (nowrap) lets
   // the clamp account for the box, unlike a CSS-only translate. Layout effect
   // runs pre-paint, so there's no flash at the default position.
+  //
+  // `showHoverTip` is a dep because the tooltip unmounts during a scrub and
+  // mounts afresh (at `left: 0`) when it ends. A click without moving still
+  // starts one — the browser sends a mousemove at the same spot once the frame
+  // changes under the cursor — so on release neither hoverX nor hoverInfo has
+  // changed, and without this the remounted tooltip stayed at the far left.
   useLayoutEffect(() => {
     const tip = tooltipRef.current;
     const container = containerRef.current;
-    if (!tip || !container || hoverX === null) return;
+    if (!showHoverTip || !tip || !container || hoverX === null) return;
     const cw = container.clientWidth;
     const w = tip.offsetWidth;
     // The tooltip is positioned in the bar's wrapper; the canvas is inset in it.
     const x = container.offsetLeft + hoverX;
     tip.style.left = `${Math.max(0, Math.min(container.offsetLeft + cw - w, x - w / 2))}px`;
-  }, [hoverX, hoverInfo]);
+  }, [hoverX, hoverInfo, showHoverTip]);
 
   // Global mouse tracking during seekbar drag — serialized read loop.
   //
@@ -922,20 +952,33 @@ export function Seekbar() {
     };
   }, [isDragging, resolveScrubFrame, setFrameIdx]);
 
-  // Render instance count header graph
-  useEffect(() => {
+  // Instance count per frame for the "instance-count" header graph, built once
+  // per data change so a redraw (every resize step) only paints. Keyed on the
+  // debounced editSeq like the other header series.
+  const instanceCounts = useMemo(() => {
+    if (seekbarHeaderGraph !== "instance-count" || !labels || !video) return null;
+    let max = 0;
+    const counts: Array<[number, number]> = [];
+    for (const lf of labels.labeledFrames) {
+      if (lf.video !== video) continue;
+      counts.push([lf.frameIdx, lf.instances.length]);
+      if (lf.instances.length > max) max = lf.instances.length;
+    }
+    return { counts, max };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labels, video, seekbarHeaderGraph, editSeq]);
+
+  // Render the header graph. A plain draw function (not an effect body) so the
+  // resize observer can call it directly at the new size.
+  const drawHeader = useCallback(() => {
     const canvas = headerCanvasRef.current;
     const container = headerContainerRef.current;
     if (!canvas || !container) return;
 
     const rect = container.getBoundingClientRect();
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = seekbarHeaderHeight * window.devicePixelRatio;
-
-    const ctx = canvas.getContext("2d");
+    const ctx = sizeCanvasToCss(canvas, rect.width, seekbarHeaderHeight, window.devicePixelRatio);
     if (!ctx) return;
 
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
     const w = rect.width;
     // Draw against the current (user-resizable) header height so a taller
     // header spreads values out — bars/polylines scale with `h`.
@@ -956,20 +999,11 @@ export function Seekbar() {
     let scale: { min: number; max: number } | null = null;
 
     if (seekbarHeaderGraph === "instance-count") {
-      // Build instance count per frame
-      const currentVideo = video;
-      let maxCount = 0;
-      const counts = new Map<number, number>();
-      for (const lf of labels.labeledFrames) {
-        if (lf.video !== currentVideo) continue;
-        counts.set(lf.frameIdx, lf.instances.length);
-        if (lf.instances.length > maxCount) maxCount = lf.instances.length;
-      }
-
       // Draw bar chart (skip if no instances; markers still draw below).
-      if (maxCount > 0) {
+      const maxCount = instanceCounts?.max ?? 0;
+      if (instanceCounts && maxCount > 0) {
         ctx.fillStyle = HEADER_FILL;
-        for (const [fi, count] of counts) {
+        for (const [fi, count] of instanceCounts.counts) {
           const x = (fi / (totalFrames - 1)) * w;
           const barH = (count / maxCount) * usable; // leave `topPad` headroom
           ctx.fillRect(x, h - barH, Math.max(1, w / totalFrames), barH);
@@ -984,7 +1018,12 @@ export function Seekbar() {
     // on top of the graph — PyQt parity + readability.
     drawHeaderFrameMarkers(ctx, totalFrames, w, h);
     if (scale) drawHeaderYScale(ctx, scale.min, scale.max, h, topPad);
-  }, [totalFrames, labels, video, seekbarHeaderGraph, headerSeries, seekbarHeaderHeight, resizeTick]);
+  }, [totalFrames, labels, video, seekbarHeaderGraph, headerSeries, instanceCounts, seekbarHeaderHeight]);
+
+  useEffect(() => {
+    drawHeaderRef.current = drawHeader;
+    drawHeader();
+  }, [drawHeader]);
 
   // Precompute the seekbar header's static content (per-track occupied frames +
   // labeled-frame marks) ONCE per data change — NOT per frame. The draw effect
@@ -1021,9 +1060,56 @@ export function Seekbar() {
       const isNeg = (lf as { isNegative?: boolean }).isNegative ?? false;
       marks.push([lf.frameIdx, userLabeled, isNeg]);
     }
-    return { byTrack, marks };
+    // Runs of consecutive frames per track: the tracks band draws one rect per
+    // run, so repainting it on every resize step stays cheap.
+    const runsByTrack = byTrack.map(occupancyRuns);
+    return { byTrack, runsByTrack, marks };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [labels, video, editSeq]);
+
+  // What the video has right now: labeled frames to graph, and flags for the
+  // bar's flag row (suggestions, the marked-frame bookmark). `suggestions` is
+  // replaced (not mutated) on every change, so its identity is enough.
+  const hasLabeledFramesNow = (headerData?.marks.length ?? 0) > 0;
+  const suggestions = labels?.suggestions;
+  const hasSuggestionsInVideo = useMemo(
+    () => !!video && (suggestions ?? []).some((sf) => sf.video === video),
+    [suggestions, video],
+  );
+  const hasMarkedFrameInVideo = !!markedFrame && markedFrame.video === video;
+  const hasFlagsNow = hasSuggestionsInVideo || hasMarkedFrameInVideo;
+
+  // Which optional rows show (nextSeekbarRows): re-decided only on navigation
+  // (frame or video), never on an edit, and kept once shown for the video. A
+  // row popping in or out changes the seekbar's height and so rescales the
+  // frame view — placing the first instance must not move where the next
+  // click lands. A layout effect, so a video switch never paints stale rows.
+  // rowsRef mirrors the state so this effect, which runs on every playback
+  // frame, only calls setState (and so re-renders) when the rows change.
+  const [rows, setRows] = useState<SeekbarRows | null>(null);
+  const rowsRef = useRef<SeekbarRows | null>(null);
+  useLayoutEffect(() => {
+    const next = nextSeekbarRows(rowsRef.current, {
+      video,
+      hasLabeledFrames: hasLabeledFramesNow,
+      hasFlags: hasFlagsNow,
+    });
+    if (next !== rowsRef.current) {
+      rowsRef.current = next;
+      setRows(next);
+    }
+    // Deliberately NOT on hasLabeledFramesNow / hasFlagsNow: see above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [video, frameIdx]);
+
+  // The header graph row shows when it's turned on and the video has labeled
+  // data to graph — a new project's empty video gets no blank graph row. The
+  // user's own toggle applies at once.
+  const showHeader = showSeekbarHeaderRow({
+    enabled: showSeekbarHeader,
+    hasLabeledFrames: rows?.header ?? false,
+  });
+  const barLayout = seekbarBarLayout({ hasFlags: rows?.flags ?? false });
 
   // Per-track occupancy band sizing. It AUTO-heights to the track count (legible
   // lanes for many-track projects) unless the user has dragged it to an explicit
@@ -1067,86 +1153,133 @@ export function Seekbar() {
       : null;
   const showTrackHover = tracksExpanded && hoveredTrackValid;
 
-  // Render seekbar
-  useEffect(() => {
+  // Render seekbar, in two layers so playback stays cheap. The STATIC layer
+  // (ruler, gridlines, range, suggestion flags, every labeled-frame tick,
+  // the marked-frame flag) only changes with the data or the size, so it is
+  // drawn once into an offscreen canvas. Each frame then copies that layer
+  // and adds the playhead and hover line: three draw calls instead of one
+  // fillRect per labeled frame (~18k per frame on a fully predicted video).
+  const { flagTop, markTop } = barLayout;
+  const barLayerRef = useRef<{
+    canvas: HTMLCanvasElement;
+    draw: unknown; // the drawBarLayer it was drawn with (identity = data)
+  } | null>(null);
+  const drawBarLayer = useCallback(
+    (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+      // Slightly lighter than the card, so the bar reads as a track.
+      ctx.fillStyle = "#27272a";
+      ctx.fillRect(0, 0, w, h);
+
+      if (totalFrames === 0) return;
+
+      const frameToX = (f: number) => (f / (totalFrames - 1)) * w;
+
+      // The ruler strip (frame numbers) on top, then gridlines through both,
+      // matching the header's, so the bar isn't a flat strip.
+      drawBarRuler(ctx, totalFrames, w);
+      drawFrameGridlines(ctx, totalFrames, w, h);
+
+      // Draw frame range selection
+      if (frameRange) {
+        const x1 = frameToX(frameRange[0]);
+        const x2 = frameToX(frameRange[1]);
+        ctx.fillStyle = "rgba(59, 130, 246, 0.25)";
+        ctx.fillRect(x1, RULER_PX, x2 - x1, h - RULER_PX);
+      }
+
+      // Track occupancy is drawn on its OWN dedicated strip below the bar (full
+      // alpha, taller lanes — see the tracks-strip render effect) instead of
+      // being crammed into ≤4px 60%-alpha lanes here.
+
+      // Draw suggestion frame marks: small bright-yellow flags hanging into the
+      // flag row, just under the ruler (the row only exists when there are any).
+      if (suggestions && flagTop !== null) {
+        ctx.fillStyle = "#fde047"; // bright yellow
+        ctx.beginPath();
+        for (const sf of suggestions) {
+          if (sf.video !== video) continue;
+          const x = frameToX(sf.frameIdx);
+          ctx.moveTo(x - SUGGESTION_FLAG_HALF_WIDTH_PX, flagTop);
+          ctx.lineTo(x + SUGGESTION_FLAG_HALF_WIDTH_PX, flagTop);
+          ctx.lineTo(x, flagTop + SUGGESTION_FLAG_HEIGHT_PX);
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
+
+      // Draw labeled frame marks (frame + user/predicted flag precomputed):
+      // red negative/background, blue user-labeled, light-blue predicted. One
+      // path per colour (in that paint order: predicted under user under
+      // negative) rather than a fillStyle switch per tick.
+      if (headerData) {
+        const colours: Array<[string, (u: boolean, n: boolean) => boolean]> = [
+          ["#67e8f9", (u, n) => !u && !n],
+          ["#3b82f6", (u, n) => u && !n],
+          ["#ef4444", (_u, n) => n],
+        ];
+        for (const [colour, pick] of colours) {
+          ctx.fillStyle = colour;
+          ctx.beginPath();
+          for (const [f, hasUser, isNeg] of headerData.marks) {
+            if (pick(hasUser, isNeg)) ctx.rect(frameToX(f) - 1, markTop, 2, SEEKBAR_MARK_PX);
+          }
+          ctx.fill();
+        }
+      }
+
+      // Draw the marked-frame bookmark: an amber down-triangle "flag" in the
+      // flag row, larger than the yellow suggestion flags.
+      if (markedFrame && markedFrame.video === video && flagTop !== null) {
+        const mx = frameToX(markedFrame.frameIdx);
+        ctx.fillStyle = "#f59e0b"; // amber
+        ctx.beginPath();
+        ctx.moveTo(mx - 4, flagTop);
+        ctx.lineTo(mx + 4, flagTop);
+        ctx.lineTo(mx, flagTop + 7);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // `suggestions` (identity) is a dep so new suggestion flags paint at once.
+    },
+    [totalFrames, headerData, suggestions, video, frameRange, markedFrame, flagTop, markTop],
+  );
+
+  // The per-frame part: copy the static layer (redrawing it only when its data
+  // or the canvas size changed), then the playhead and the hover line.
+  const drawBar = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
     const rect = container.getBoundingClientRect();
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = rect.height * window.devicePixelRatio;
-
-    const ctx = canvas.getContext("2d");
+    const dpr = window.devicePixelRatio;
+    const ctx = sizeCanvasToCss(canvas, rect.width, rect.height, dpr);
     if (!ctx) return;
 
-    ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
     const w = rect.width;
     const h = rect.height;
 
-    // Slightly lighter than the card, so the bar reads as a track.
-    ctx.fillStyle = "#27272a";
-    ctx.fillRect(0, 0, w, h);
+    let layer = barLayerRef.current;
+    if (
+      !layer ||
+      layer.draw !== drawBarLayer ||
+      layer.canvas.width !== canvas.width ||
+      layer.canvas.height !== canvas.height
+    ) {
+      const lc = layer?.canvas ?? document.createElement("canvas");
+      const lctx = sizeCanvasToCss(lc, w, h, dpr);
+      if (!lctx) return;
+      // Same pixel size as the bar (sizeCanvasToCss rounds both alike).
+      drawBarLayer(lctx, w, h);
+      layer = { canvas: lc, draw: drawBarLayer };
+      barLayerRef.current = layer;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(layer.canvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (totalFrames === 0) return;
-
     const frameToX = (f: number) => (f / (totalFrames - 1)) * w;
-
-    // The ruler strip (frame numbers) on top, then gridlines through both,
-    // matching the header's, so the bar isn't a flat strip.
-    drawBarRuler(ctx, totalFrames, w);
-    drawFrameGridlines(ctx, totalFrames, w, h);
-
-    // Draw frame range selection
-    if (frameRange) {
-      const x1 = frameToX(frameRange[0]);
-      const x2 = frameToX(frameRange[1]);
-      ctx.fillStyle = "rgba(59, 130, 246, 0.25)";
-      ctx.fillRect(x1, RULER_PX, x2 - x1, h - RULER_PX);
-    }
-
-    // Track occupancy is drawn on its OWN dedicated strip below the bar (full
-    // alpha, taller lanes — see the tracks-strip render effect) instead of being
-    // crammed into ≤4px 60%-alpha lanes here, fighting the marks/playhead/hover.
-
-    // Draw suggestion frame marks: small bright-yellow flags on the bar's top
-    // edge, just under the ruler.
-    if (labels) {
-      const currentVideo = useAppStore.getState().video;
-      ctx.fillStyle = "#fde047"; // bright yellow
-      ctx.beginPath();
-      for (const sf of labels.suggestions ?? []) {
-        if (sf.video !== currentVideo) continue;
-        const x = frameToX(sf.frameIdx);
-        ctx.moveTo(x - SUGGESTION_FLAG_HALF_WIDTH_PX, RULER_PX);
-        ctx.lineTo(x + SUGGESTION_FLAG_HALF_WIDTH_PX, RULER_PX);
-        ctx.lineTo(x, RULER_PX + SUGGESTION_FLAG_HEIGHT_PX);
-        ctx.closePath();
-      }
-      ctx.fill();
-    }
-
-    // Draw labeled frame marks (frame + user/predicted flag precomputed).
-    if (headerData) {
-      for (const [f, hasUser, isNeg] of headerData.marks) {
-        // red negative/background / blue user-labeled / light-blue predicted
-        ctx.fillStyle = isNeg ? "#ef4444" : hasUser ? "#3b82f6" : "#67e8f9";
-        ctx.fillRect(frameToX(f) - 1, h - 14, 2, 10);
-      }
-    }
-
-    // Draw the marked-frame bookmark: an amber down-triangle "flag" at the top
-    // of the bar, larger than the yellow suggestion flags.
-    if (markedFrame && markedFrame.video === video) {
-      const mx = frameToX(markedFrame.frameIdx);
-      ctx.fillStyle = "#f59e0b"; // amber
-      ctx.beginPath();
-      ctx.moveTo(mx - 4, RULER_PX);
-      ctx.lineTo(mx + 4, RULER_PX);
-      ctx.lineTo(mx, RULER_PX + 7);
-      ctx.closePath();
-      ctx.fill();
-    }
 
     // Draw current frame indicator. While scrubbing, follow the cursor
     // (scrubFrame) so the bar glides smoothly even if the image load lags;
@@ -1162,29 +1295,32 @@ export function Seekbar() {
       ctx.fillStyle = "rgba(255,255,255,0.3)";
       ctx.fillRect(hx - 0.5, 0, 1, h);
     }
-  }, [frameIdx, scrubFrame, totalFrames, headerData, labels, palette, hoverFrame, video, frameRange, markedFrame]);
+  }, [frameIdx, scrubFrame, totalFrames, hoverFrame, drawBarLayer]);
+
+  useEffect(() => {
+    drawBarRef.current = drawBar;
+    drawBar();
+  }, [drawBar]);
 
   // Render the dedicated per-track occupancy band. Each track gets its own lane
   // in its palette color at FULL alpha, so coverage is legible — versus the old
   // ≤4px, 60%-alpha lanes crammed onto the bar. Recomputes only on
   // data/palette/height/resize — NEVER per frame — and the height dep is the
   // DEFERRED value, so a fast resize drag doesn't re-rasterize the (tracks ×
-  // frames) lane set every tick.
-  useEffect(() => {
+  // frames) lane set every tick. Each lane is drawn as runs of consecutive
+  // frames (one rect per run), which keeps a resize repaint cheap.
+  const drawTracks = useCallback(() => {
     const canvas = tracksCanvasRef.current;
     const container = tracksContainerRef.current;
     if (!canvas || !container || !headerData) return;
-    // clientWidth excludes a vertical scrollbar's width, so lanes fill the
-    // scrollable content area exactly.
-    const w = container.clientWidth;
+    // The canvas fills the scrollable content area (a vertical scrollbar is
+    // outside it); its own fractional width, not the rounded clientWidth, so
+    // the backing store maps 1:1 to device pixels.
+    const w = canvas.getBoundingClientRect().width;
     const h = tracksCanvasHeight; // FULL height of all lanes (scrolls in the viewport)
     if (w === 0 || h === 0) return;
-    const dpr = window.devicePixelRatio;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    const ctx = canvas.getContext("2d");
+    const ctx = sizeCanvasToCss(canvas, w, h, window.devicePixelRatio);
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
     ctx.fillStyle = "#141418";
     ctx.fillRect(0, 0, w, h);
     if (totalFrames === 0) return;
@@ -1196,13 +1332,21 @@ export function Seekbar() {
     const gap = Math.min(TRACKS_LANE_GAP_PX, tracksLaneHeight * 0.25);
     const barH = Math.max(1, tracksLaneHeight - gap);
     const trackList = labels?.tracks;
-    headerData.byTrack.forEach((frameIdxs, trackIdx) => {
+    headerData.runsByTrack.forEach((runs, trackIdx) => {
       const trackName = (trackList?.[trackIdx] as { name?: string } | undefined)?.name ?? null;
       ctx.fillStyle = rgbToCSS(getTrackColor(palette, trackIdx, trackName, trackColorOverrides), 1);
       const y = TRACKS_TOP_PAD_PX + trackIdx * tracksLaneHeight;
-      for (const f of frameIdxs) ctx.fillRect(frameToX(f), y, rectW, barH);
+      for (const [start, end] of runs) {
+        const x = frameToX(start);
+        ctx.fillRect(x, y, frameToX(end) + rectW - x, barH);
+      }
     });
-  }, [headerData, totalFrames, palette, trackColorOverrides, labels, tracksLaneHeight, tracksCanvasHeight, resizeTick]);
+  }, [headerData, totalFrames, palette, trackColorOverrides, labels, tracksLaneHeight, tracksCanvasHeight]);
+
+  useEffect(() => {
+    drawTracksRef.current = drawTracks;
+    drawTracks();
+  }, [drawTracks]);
 
   // Playback animation loop
   useEffect(() => {
@@ -1226,16 +1370,61 @@ export function Seekbar() {
     return () => cancelAnimationFrame(animFrameRef.current);
   }, [isPlaying, playbackSpeed, fps]);
 
-  // Handle window resize
+  // Repaint each canvas at its new size the moment its box changes — a window
+  // resize, the sidebar opening or being dragged, a UI-scale change. A
+  // ResizeObserver fires after layout but before paint, so drawing straight
+  // from its callback means the stretched old bitmap is never shown. (This
+  // used to hang off window `resize` alone and nudge the main bar through a
+  // same-value setFrameIdx, which re-rendered nothing: the bar stayed a blurry
+  // stretched copy until the next hover or frame change, and a sidebar resize
+  // never repainted anything.) Re-observes when the header or tracks row
+  // mounts or unmounts; observe() reports the initial size, so a row that
+  // just appeared paints too.
   useEffect(() => {
-    const handleResize = () => {
-      // Re-run the main bar (via frameIdx) AND the header effect (via resizeTick)
-      // so both recompute their DPR backing store — the header ignores frameIdx.
-      setResizeTick((t) => t + 1);
-      useAppStore.getState().setFrameIdx(useAppStore.getState().frameIdx);
+    const targets = new Map<Element, { current: () => void }>();
+    if (containerRef.current) targets.set(containerRef.current, drawBarRef);
+    if (headerContainerRef.current) targets.set(headerContainerRef.current, drawHeaderRef);
+    if (tracksContainerRef.current) targets.set(tracksContainerRef.current, drawTracksRef);
+    // The tracks band only needs a repaint when its WIDTH changes: its height
+    // is the live band height while the user drags the band's top edge, and
+    // the lane bitmap's height follows the deferred band height through
+    // drawTracks' own deps instead (so a drag doesn't repaint every lane on
+    // every pointer move).
+    const tracksEl = tracksContainerRef.current;
+    let tracksWidth = -1;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === tracksEl) {
+          const w = entry.contentRect.width;
+          if (w === tracksWidth) continue;
+          tracksWidth = w;
+        }
+        targets.get(entry.target)?.current();
+      }
+    });
+    for (const el of targets.keys()) ro.observe(el);
+    return () => ro.disconnect();
+  }, [showHeader, hasTrackOccupancy]);
+
+  // The device pixel ratio can change without the boxes changing size (the
+  // window moved to a screen with a different scale): repaint everything at
+  // the new ratio. A resolution media query fires once per change, so it is
+  // re-armed for the new ratio each time.
+  useEffect(() => {
+    let mq: MediaQueryList | null = null;
+    const onChange = () => {
+      drawBarRef.current();
+      drawHeaderRef.current();
+      drawTracksRef.current();
+      arm();
     };
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    const arm = () => {
+      mq?.removeEventListener("change", onChange);
+      mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      mq.addEventListener("change", onChange);
+    };
+    arm();
+    return () => mq?.removeEventListener("change", onChange);
   }, []);
 
   return (
@@ -1245,7 +1434,9 @@ export function Seekbar() {
       }`}
     >
       {/* Instance count header graph - subgrid aligns canvas with seekbar below.
-          Height is user-resizable via the drag handle on its top edge. */}
+          Height is user-resizable via the drag handle on its top edge. Hidden
+          when turned off, or while the video has nothing to graph. */}
+      {showHeader && (
       <div
         className="relative grid grid-cols-subgrid col-span-full items-center bg-card border-t border-border px-2 gap-2"
         style={{ height: seekbarHeaderHeight }}
@@ -1312,6 +1503,16 @@ export function Seekbar() {
                     {spec.label}
                   </Button>
                 ))}
+                <div className="my-1 h-px bg-border" />
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="justify-start text-xs text-muted-foreground"
+                  title="Show it again from Tracks ▸ Seekbar Header or Preferences ▸ Navigation"
+                  onClick={() => setKey("showSeekbarHeader", false)}
+                >
+                  Hide Graph
+                </Button>
               </div>
             </PopoverContent>
           </Popover>
@@ -1351,6 +1552,7 @@ export function Seekbar() {
           })()}
         </div>
       </div>
+      )}
 
       {/* Per-track occupancy band — its OWN resizable row (like the header),
           so it can grow tall for many-track projects without overflowing the
@@ -1437,7 +1639,10 @@ export function Seekbar() {
       )}
 
       {/* `relative` keeps this row painted above the bands above it. */}
-      <div className="relative grid grid-cols-subgrid col-span-full items-center h-[64px] bg-card border-t border-border px-2 gap-2">
+      <div
+        className="relative grid grid-cols-subgrid col-span-full items-center bg-card border-t border-border px-2 gap-2"
+        style={{ height: barLayout.rowHeight }}
+      >
         {/* Seekbar canvas (relative wrapper hosts the floating hover tooltip) */}
         {/* The wrapper is painted like the canvas (ruler strip on top, the bar's
             zinc-800 below), so the mx-1 inset reads as part of both rather than
@@ -1451,8 +1656,10 @@ export function Seekbar() {
         >
           <div
             ref={containerRef}
-            // 36px bar + the 16px ruler strip on top (RULER_PX).
-            className="mx-1 h-[52px] cursor-pointer overflow-hidden min-w-0"
+            // The ruler strip, the flag row when there are flags, and the marks
+            // row (seekbarBarLayout); rows with nothing in them collapse.
+            className="mx-1 cursor-pointer overflow-hidden min-w-0"
+            style={{ height: barLayout.height }}
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
@@ -1467,7 +1674,7 @@ export function Seekbar() {
           {/* Hover-preview tooltip — floats above the bar near the cursor
               (positioned by the layout effect above), suppressed while
               scrubbing/selecting (the solid playhead is there). */}
-          {hoverInfo && hoverX !== null && scrubFrame === null && !isSelectingRange && (
+          {showHoverTip && hoverInfo && (
             <div
               ref={tooltipRef}
               className="pointer-events-none absolute bottom-full left-0 z-50 mb-1 whitespace-nowrap rounded-md border border-border bg-popover/95 px-2 py-1 text-[10px] leading-tight text-popover-foreground shadow-md backdrop-blur-sm"
@@ -1541,7 +1748,7 @@ export function Seekbar() {
                 {isPlaying ? <Pause /> : <Play />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top"><p>{isPlaying ? "Pause" : "Play"}</p></TooltipContent>
+            <TooltipContent side="top"><p>{isPlaying ? "Pause" : "Play"}{playPauseKey ? ` (${playPauseKey})` : ""}</p></TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>

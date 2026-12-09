@@ -15,6 +15,12 @@
  *   classic top-down second stage). A box-crop model can't follow a centroid
  *   model (sleap-nn: "Box-scaled crops need a stage 1 that reports boxes"), so
  *   the two are kept apart.
+ * - `"multi_class_topdown_bbox"` / `"multi_class_topdown"`: the same split for
+ *   the multi-class (poses + identity) top-down model.
+ *
+ * A fixed-crop model can follow a detector too when it was trained on crops
+ * centered on box centers (`centroid_method: bbox_center`, what the app writes
+ * for a box pair's fixed-crop model), so that also fills a box family.
  *
  * Pure (no store / Tauri imports) so discovery and tests can use it.
  */
@@ -46,23 +52,46 @@ export function cropModeOf(doc: unknown): CropMode {
 }
 
 /**
- * Whether a trained run (its active head key and, when known, its crop mode)
- * can fill a slot of `headType` — a real head key, or one of the families
- * above. `cropMode: null` means unknown and matches either centered-instance
- * kind.
+ * What a training config's YAML (already parsed) centers its crops on
+ * (`confmaps.centroid_method` of its crop head), or null when unset.
+ */
+export function centroidMethodOf(doc: unknown): string | null {
+  const heads = (doc as { model_config?: { head_configs?: Record<string, unknown> } } | null)?.model_config
+    ?.head_configs;
+  for (const key of ["centered_instance", "multi_class_topdown"]) {
+    const confmaps = (heads?.[key] as { confmaps?: { centroid_method?: unknown } } | null | undefined)?.confmaps;
+    if (typeof confmaps?.centroid_method === "string") return confmaps.centroid_method;
+  }
+  return null;
+}
+
+/** The crop-model head key of each box-pair family. */
+const BOX_CROP_FAMILIES: Record<string, string> = {
+  centered_instance_bbox: "centered_instance",
+  multi_class_topdown_bbox: "multi_class_topdown",
+};
+
+/**
+ * Whether a trained run (its active head key and, when known, its crop mode
+ * and centroid method) can fill a slot of `headType` — a real head key, or
+ * one of the families above. `cropMode: null` means unknown and matches
+ * either kind of crop model.
  */
 export function headTypeMatches(
   headType: string,
-  run: { headKey: string | null; cropMode?: CropMode | null },
+  run: { headKey: string | null; cropMode?: CropMode | null; centroidMethod?: string | null },
 ): boolean {
   const cropMode = run.cropMode ?? null;
+  const boxFamilyHead = BOX_CROP_FAMILIES[headType];
+  if (boxFamilyHead) {
+    return run.headKey === boxFamilyHead && (cropMode !== "fixed" || run.centroidMethod === "bbox_center");
+  }
   switch (headType) {
     case "bbox":
       return isBboxHeadKey(run.headKey);
-    case "centered_instance_bbox":
-      return run.headKey === "centered_instance" && cropMode !== "fixed";
     case "centered_instance":
-      return run.headKey === "centered_instance" && cropMode !== "bbox";
+    case "multi_class_topdown":
+      return run.headKey === headType && cropMode !== "bbox";
     default:
       return run.headKey === headType;
   }
