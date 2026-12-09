@@ -23,6 +23,7 @@ import { connectPrompt } from "@/lib/aiAppSetup";
 import { getDocsUrl, useDocsUrl } from "@/lib/docsUrl";
 import { MIN_SLEAP_CONNECT_VERSION } from "@/lib/workerCommand";
 import { toast } from "@/lib/notify";
+import { cn } from "@/lib/utils";
 import { Detail, ExternalLinkButton, Field, Hint, Section } from "./environmentLayout";
 
 /** How often the panel re-reads the endpoint's state while shown. */
@@ -154,10 +155,13 @@ export function AiConnectorSection() {
       )}
 
       {/* The full width rather than the value column: the two buttons don't
-          fit side by side in the value column at the panel's ~320px. */}
-      {mine && (
-        <div className="py-[3px]">
-          <div className="flex flex-wrap gap-1">
+          fit side by side in the value column at the panel's ~320px.
+          Copy prompt shows even while access is off, greyed with the reason,
+          so a new user finds it before turning access on. It doesn't turn
+          access on itself: that is a consent setting Preferences asks about. */}
+      <div className="py-[3px]">
+        <div className="flex flex-wrap gap-1">
+          {mine && (
             <Button
               size="sm"
               className={BTN}
@@ -166,11 +170,24 @@ export function AiConnectorSection() {
             >
               Connect an AI app…
             </Button>
-            <CopyPromptButton shimPath={status?.shim_path ?? null} />
-          </div>
-          {status?.shim_error && <p className="mt-0.5 text-[10px] text-red-400">{status.shim_error}</p>}
+          )}
+          <CopyPromptButton
+            shimPath={status?.running ? (status.shim_path ?? null) : null}
+            blocked={
+              !enabled
+                ? "Turn on AI access first (Preferences ▸ Privacy & integrations)"
+                : !status?.running
+                  ? busy
+                    ? "AI access is starting…"
+                    : "AI access is on but isn't running: see the message above"
+                  : null
+            }
+          />
         </div>
-      )}
+        {mine && status?.shim_error && (
+          <p className="mt-0.5 text-[10px] text-red-400">{status.shim_error}</p>
+        )}
+      </div>
 
       <LevelSwitches />
       <AiAppList />
@@ -182,29 +199,39 @@ export function AiConnectorSection() {
 /**
  * Copies {@link connectPrompt}: paste it into any AI app and it sets SLEAP up
  * itself (or says where). Needs the helper's path, which exists once access
- * is on in this window.
+ * is on. Unavailable, it stays visible and greyed with `blocked` (or the
+ * helper error) as its title: aria-disabled rather than `disabled`, because a
+ * disabled button gets no hover, so its title, the only explanation, never shows.
  */
-function CopyPromptButton({ shimPath }: { shimPath: string | null }) {
+function CopyPromptButton({
+  shimPath,
+  blocked,
+}: {
+  shimPath: string | null;
+  /** Why it can't copy yet, or null. */
+  blocked: string | null;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(t);
   }, [copied]);
+  const ready = !blocked && !!shimPath;
   return (
     <Button
       size="sm"
       variant="outline"
-      className={BTN}
       data-testid="ai-copy-prompt"
-      disabled={!shimPath}
+      aria-disabled={!ready}
+      className={cn(BTN, !ready && "cursor-not-allowed opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input/30")}
       title={
-        shimPath
+        ready
           ? "Copy a message to paste into your AI app (Claude, Codex, Cursor, …): it tells the app how to connect to SLEAP"
-          : "SLEAP couldn't set up its AI helper, so there is nothing to connect to yet"
+          : (blocked ?? "SLEAP couldn't set up its AI helper, so there is nothing to connect to yet")
       }
       onClick={async () => {
-        if (!shimPath) return;
+        if (!ready || !shimPath) return;
         const text = connectPrompt({
           shimPath,
           docsUrl: getDocsUrl(),

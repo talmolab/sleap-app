@@ -175,6 +175,43 @@ describe("AI apps section links", () => {
   });
 });
 
+describe("Copy prompt to connect", () => {
+  // Why: the user asked for it in the section; a new user, with access off
+  // (the default), must still find it -- greyed, saying what to do first.
+  it("shows while access is off, greyed with the reason, and copies once it's on", async () => {
+    fakeBackend("main");
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (t: string) => void writes.push(t) },
+    });
+    render(<AiConnectorSection />);
+    const btn = screen.getByTestId("ai-copy-prompt");
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    expect(btn.getAttribute("title")).toBe("Turn on AI access first (Preferences ▸ Privacy & integrations)");
+    await act(async () => {
+      fireEvent.click(btn);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(writes).toEqual([]);
+    // Copying doesn't turn access on: that stays a choice made in Preferences.
+    expect(useAiConnectorStore.getState().enabled).toBe(false);
+
+    await act(async () => {
+      await useAiConnectorStore.getState().setEnabled(true);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const on = screen.getByTestId("ai-copy-prompt");
+    expect(on.getAttribute("aria-disabled")).toBe("false");
+    await act(async () => {
+      fireEvent.click(on);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("- command: /h/.sleap-app/bin/sleap-mcp");
+  });
+});
+
 describe("AI app approval", () => {
   // Why: each AI app needs the user's one-time OK; it is remembered and can be revoked.
   it("asks once per app, remembers the answer, and can revoke it", async () => {
