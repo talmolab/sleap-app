@@ -7,6 +7,7 @@ import {
   distsOf,
   histogram,
   instanceOks,
+  nodeMpck,
   nodeStats,
   oksCurves,
   pckAt,
@@ -16,7 +17,7 @@ import {
   type EvalModel,
 } from "@/lib/metrics/evaluation";
 import type { ModelMetrics } from "@/lib/metrics/types";
-import { NodeBarChart } from "./evalCharts";
+import { NodeBarChart, VisibilityMatrix } from "./evalCharts";
 
 interface ScoreRow {
   label: string;
@@ -38,6 +39,7 @@ const SCORE_ROWS: ScoreRow[] = [
   { label: "Mean error (px)", hint: "Mean node error over nodes present in both.", get: (m) => m.distance?.avg, lowerBetter: true, digits: 2 },
   { label: "Median error (px)", hint: "50th percentile of node error.", get: (m) => m.distance?.p50, lowerBetter: true, digits: 2 },
   { label: "95th pct error (px)", hint: "95th percentile of node error.", get: (m) => m.distance?.p95, lowerBetter: true, digits: 2 },
+  { label: "99th pct error (px)", hint: "99th percentile of node error.", get: (m) => m.distance?.p99, lowerBetter: true, digits: 2 },
   { label: "Visibility precision", hint: "Of nodes predicted visible, the fraction visible in the ground truth.", get: (m) => m.visibility?.precision, digits: 3 },
   { label: "Visibility recall", hint: "Of nodes visible in the ground truth, the fraction predicted visible.", get: (m) => m.visibility?.recall, digits: 3 },
   { label: "Detection precision", hint: "Of the animals predicted, the fraction matched to a labeled animal (centroid models).", get: (m) => m.detection?.precision, digits: 3 },
@@ -112,7 +114,12 @@ export function EvalOverview({ models, pckThreshold }: { models: EvalModel[]; pc
     const nodes = models[0]?.nodes ?? [];
     const sameNodes = models.every((m) => m.nodes.join("\u0000") === nodes.join("\u0000"));
     const stats = models.map((m) => nodeStats(distsOf(m.metrics), m.nodes, pckThreshold));
-    const medianMax = Math.max(1, ...stats.flatMap((s) => s.map((n) => n.median ?? 0)));
+    // The axis reaches the top of the tallest whisker.
+    const meanMax = Math.max(1, ...stats.flatMap((s) => s.map((n) => (n.mean ?? 0) + (n.sd ?? 0))));
+    const visibility = models.flatMap((m) => {
+      const v = m.metrics.visibility;
+      return v ? [{ label: m.name, color: m.color, tp: v.tp, fn: v.fn, fp: v.fp, tn: v.tn }] : [];
+    });
 
     return {
       thresholds,
@@ -128,8 +135,19 @@ export function EvalOverview({ models, pckThreshold }: { models: EvalModel[]; pc
       nodes,
       sameNodes,
       nodePck: models.map((m, i) => ({ label: m.name, color: m.color, values: stats[i].map((s) => s.pck) })),
-      nodeMedian: models.map((m, i) => ({ label: m.name, color: m.color, values: stats[i].map((s) => s.median) })),
-      medianMax,
+      nodeMpck: models.map((m) => ({
+        label: m.name,
+        color: m.color,
+        values: nodeMpck(distsOf(m.metrics), pckThresholds(m.metrics)),
+      })),
+      nodeMean: models.map((m, i) => ({
+        label: m.name,
+        color: m.color,
+        values: stats[i].map((s) => s.mean),
+        spread: stats[i].map((s) => s.sd),
+      })),
+      meanMax,
+      visibility,
     };
   }, [models, pckThreshold]);
 
@@ -211,19 +229,37 @@ export function EvalOverview({ models, pckThreshold }: { models: EvalModel[]; pc
             <p className="text-[11px] text-muted-foreground py-2">These models have different skeletons.</p>
           )}
         </ChartCard>
-        <ChartCard title="Median error by node (px)">
+        <ChartCard title="mPCK by node">
           {charts.sameNodes ? (
             <NodeBarChart
               nodes={charts.nodes}
-              series={charts.nodeMedian}
-              max={charts.medianMax}
-              format={(v) => v.toFixed(1)}
-              ariaLabel="Median error by node"
+              series={charts.nodeMpck}
+              max={1}
+              format={pct}
+              ariaLabel="mPCK by node"
             />
           ) : (
             <p className="text-[11px] text-muted-foreground py-2">These models have different skeletons.</p>
           )}
         </ChartCard>
+        <ChartCard title="Mean error by node (px, ± SD)">
+          {charts.sameNodes ? (
+            <NodeBarChart
+              nodes={charts.nodes}
+              series={charts.nodeMean}
+              max={charts.meanMax}
+              format={(v) => v.toFixed(1)}
+              ariaLabel="Mean error by node"
+            />
+          ) : (
+            <p className="text-[11px] text-muted-foreground py-2">These models have different skeletons.</p>
+          )}
+        </ChartCard>
+        {charts.visibility.length > 0 && (
+          <ChartCard title="Node visibility">
+            <VisibilityMatrix models={charts.visibility} />
+          </ChartCard>
+        )}
         {charts.apSeries.length > 0 && (
           <ChartCard title="Average precision vs OKS threshold">
             <MiniLineChart series={charts.apSeries} xLabel="OKS threshold" yLabel="AP" xTicks={OKS_TICKS} xDomain={[0.5, 0.95]} ariaLabel="AP vs OKS threshold" />

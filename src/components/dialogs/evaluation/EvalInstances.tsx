@@ -129,25 +129,42 @@ export function EvalInstances({
     return { series, models: withPoints.map((w) => w.model), top };
   }, [models, metric, pckThreshold, video]);
 
+  // Ranking by PCK colours the heatmap by hit rate at the threshold; otherwise by mean error.
+  const heatmapHitRate = metric === "pck";
   const heatmap = useMemo(() => {
     const rows = scores.filter((s) => s.videoPath === video).map((s) => s.index);
-    const hm = errorHeatmap(dists, model?.metrics.distance?.frame_idxs ?? [], rows);
-    return { hm, rows, cap: Math.max(1, robustMax(hm.cells.flat())) };
-  }, [scores, video, dists, model]);
+    const hm = errorHeatmap(
+      dists,
+      model?.metrics.distance?.frame_idxs ?? [],
+      rows,
+      undefined,
+      heatmapHitRate ? pckThreshold : undefined,
+    );
+    return { hm, rows, cap: heatmapHitRate ? 1 : Math.max(1, robustMax(hm.cells.flat())) };
+  }, [scores, video, dists, model, heatmapHitRate, pckThreshold]);
 
-  /** A heatmap cell opens the instance in its frame range with the largest error on its node. */
+  /**
+   * A heatmap cell opens the instance in its frame range with the largest
+   * error on its node, or one where the node is missing when none was measured.
+   */
   const showCell = (node: number, column: number) => {
     if (!onShow || !model || video === null) return;
     const [a, b] = heatmap.hm.columns[column];
     const frames = model.metrics.distance?.frame_idxs ?? [];
     let best: number | null = null;
+    let missing: number | null = null;
     for (const i of heatmap.rows) {
       const f = frames[i];
+      if (f < a || f > b) continue;
       const d = dists[i]?.[node];
-      if (f < a || f > b || typeof d !== "number") continue;
+      if (typeof d !== "number") {
+        missing ??= i;
+        continue;
+      }
       if (best === null || d > (dists[best][node] as number)) best = i;
     }
-    if (best !== null) onShow(model, video, frames[best]);
+    const pick = best ?? missing;
+    if (pick !== null) onShow(model, video, frames[pick]);
   };
 
   if (!model) return null;
@@ -358,15 +375,23 @@ export function EvalInstances({
             </div>
             <div className="rounded-md border border-border/50 p-2.5">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-semibold">Node error over time{models.length > 1 ? ` · ${model.name}` : ""}</span>
-                <ErrorScaleLegend low="0 px" high={`≥ ${heatmap.cap.toFixed(1)} px`} />
+                <span className="text-xs font-semibold">
+                  {heatmapHitRate ? `PCK@${pckThreshold} px by node over time` : "Node error over time"}
+                  {models.length > 1 ? ` · ${model.name}` : ""}
+                </span>
+                {heatmapHitRate ? (
+                  <ErrorScaleLegend low="100%" high="0% under the threshold" />
+                ) : (
+                  <ErrorScaleLegend low="0 px" high={`≥ ${heatmap.cap.toFixed(1)} px`} />
+                )}
               </div>
               {heatmap.hm.columns.length > 0 ? (
                 <ErrorHeatmapChart
                   heatmap={heatmap.hm}
                   nodes={model.nodes}
                   cap={heatmap.cap}
-                  ariaLabel="Node error over time"
+                  hitRate={heatmapHitRate}
+                  ariaLabel={heatmapHitRate ? "Node PCK over time" : "Node error over time"}
                   onCellClick={onShow ? showCell : undefined}
                 />
               ) : (

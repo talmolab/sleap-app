@@ -77,6 +77,8 @@ export interface NodeStats {
   /** Matched instances where this node is missing from the GT or prediction. */
   missing: number;
   mean: number | null;
+  /** Population standard deviation of the measured errors (numpy `nanstd`). */
+  sd: number | null;
   median: number | null;
   p95: number | null;
   /** Fraction of instances with this node's error under the threshold (missing = miss). */
@@ -105,15 +107,33 @@ export function nodeStats(
     }
     vals.sort((a, b) => a - b);
     const total = vals.length + missing;
+    const mean = vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null;
     return {
       node,
       count: vals.length,
       missing,
-      mean: vals.length ? vals.reduce((s, v) => s + v, 0) / vals.length : null,
+      mean,
+      sd: mean === null ? null : Math.sqrt(vals.reduce((s, v) => s + (v - mean) ** 2, 0) / vals.length),
       median: vals.length ? percentileSorted(vals, 50) : null,
       p95: vals.length ? percentileSorted(vals, 95) : null,
       pck: total > 0 ? hit / total : null,
     };
+  });
+}
+
+/**
+ * Each node's mPCK: its PCK averaged over the thresholds (missing = miss).
+ * This is sleap-nn's `pck_metrics.mPCK_parts`, recomputed from `dists`.
+ */
+export function nodeMpck(dists: (number | null)[][], thresholds: readonly number[]): (number | null)[] {
+  return Array.from({ length: nodeCount(dists) }, (_, j) => {
+    if (dists.length === 0 || thresholds.length === 0) return null;
+    let hit = 0;
+    for (const row of dists) {
+      const d = row[j];
+      if (isNum(d)) for (const t of thresholds) if (d < t) hit++;
+    }
+    return hit / (dists.length * thresholds.length);
   });
 }
 
@@ -285,11 +305,15 @@ export function histogram(values: readonly number[], bins: number, min: number, 
   return { edges: counts.map((_, i) => min + i * width), width, counts };
 }
 
-/** A node × frame grid of mean error, over the given instances of one video. */
+/** A node × frame grid over the given instances of one video. */
 export interface ErrorHeatmap {
   /** Frame range each column covers: [start, end] inclusive. */
   columns: [number, number][];
-  /** cells[node][column]: mean error of that node over the column's instances, or null. */
+  /**
+   * cells[node][column]: the mean error of that node over the column's
+   * instances, or with `pckThreshold`, the fraction of them under it (a missing
+   * node is a miss). Null when the column has none to score.
+   */
   cells: (number | null)[][];
 }
 
@@ -298,6 +322,7 @@ export function errorHeatmap(
   frameIdxs: readonly number[],
   rows: readonly number[],
   maxColumns = 60,
+  pckThreshold?: number,
 ): ErrorHeatmap {
   const nodes = nodeCount(dists);
   if (rows.length === 0 || nodes === 0) return { columns: [], cells: Array.from({ length: nodes }, () => []) };
@@ -309,14 +334,20 @@ export function errorHeatmap(
   const colOf = (f: number) => Math.min(ncol - 1, Math.floor((f - lo) / span));
   const sums = Array.from({ length: nodes }, () => new Array<number>(ncol).fill(0));
   const counts = Array.from({ length: nodes }, () => new Array<number>(ncol).fill(0));
+  const hitRate = pckThreshold !== undefined;
   rows.forEach((i, k) => {
     const c = colOf(frames[k]);
-    (dists[i] ?? []).forEach((d, j) => {
-      if (isNum(d)) {
+    for (let j = 0; j < nodes; j++) {
+      const d = dists[i]?.[j];
+      if (hitRate) {
+        // Every instance counts; a missing node is a miss.
+        if (isNum(d) && d < pckThreshold) sums[j][c]++;
+        counts[j][c]++;
+      } else if (isNum(d)) {
         sums[j][c] += d;
         counts[j][c]++;
       }
-    });
+    }
   });
   const columns = Array.from({ length: ncol }, (_, c): [number, number] => [
     Math.ceil(lo + c * span),

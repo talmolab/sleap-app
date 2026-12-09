@@ -10,7 +10,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { ModelMetricsDialog } from "@/components/dialogs/ModelMetricsDialog";
 import { buildModelMetricsRow, type MetricsFsAccess } from "@/lib/metrics/loadModelMetrics";
-import { instanceScores, rankWorst } from "@/lib/metrics/evaluation";
+import { evalModelsFrom, instanceScores, rankWorst } from "@/lib/metrics/evaluation";
+import { DEFAULT_INSTANCES_VIEW, EvalInstances } from "@/components/dialogs/evaluation/EvalInstances";
 import type { ModelMetricsRow } from "@/lib/metrics/types";
 
 const FIXTURES = join(import.meta.dir, "../fixtures/metrics");
@@ -170,5 +171,52 @@ describe("Centroid models in the Metrics table and evaluation window", () => {
     const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
     expect(within(dialog).getByText("mOKS")).toBeInTheDocument();
     expect(within(dialog).queryByText("Detection precision")).toBeNull();
+  });
+});
+
+describe("Prototype plots in the evaluation window", () => {
+  it("Overview: p99, mPCK by node, mean error ± SD by node, and the visibility matrix", async () => {
+    const a = await row("eval_model_a");
+    await renderTable([a]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
+
+    const p99 = within(dialog).getByText("99th pct error (px)").closest("tr")!;
+    expect(within(p99).getAllByRole("cell")[1].textContent).toBe(a.metrics!.distance!.p99!.toFixed(2));
+
+    // mPCK by node is sleap-nn's mPCK_parts.
+    const mpck = within(dialog).getByRole("img", { name: "mPCK by node" });
+    const parts = (a.metrics!.raw.pck_metrics as { mPCK_parts: number[] }).mPCK_parts;
+    expect(mpck.querySelector('[data-node="tail base"]')!.textContent).toContain(`${Math.round(parts[6] * 100)}%`);
+
+    // Each node's bar carries a ± SD whisker and label.
+    const mean = within(dialog).getByRole("img", { name: "Mean error by node" });
+    expect(mean.querySelectorAll("[data-whisker]")).toHaveLength(7);
+    expect(mean.querySelector('[data-node="nose"]')!.textContent).toMatch(/\d+\.\d ± \d+\.\d/);
+
+    const vis = within(dialog).getByRole("table", { name: /Node visibility/ });
+    const cells = within(vis).getAllByRole("cell").map((c) => c.textContent);
+    const v = a.metrics!.visibility!;
+    expect(cells).toEqual([v.tp, v.fn, v.fp, v.tn].map(String));
+  });
+
+  it("ranking by PCK colours the heatmap by hit rate at the threshold", async () => {
+    const a = await row("eval_model_a");
+    render(
+      <EvalInstances
+        models={evalModelsFrom([a])}
+        pckThreshold={5}
+        view={{ ...DEFAULT_INSTANCES_VIEW, metric: "pck" }}
+        onViewChange={() => {}}
+      />,
+    );
+    expect(screen.getByText("PCK@5 px by node over time")).toBeInTheDocument();
+    const hm = screen.getByRole("img", { name: "Node PCK over time" });
+    expect(hm.querySelector("title")!.textContent).toMatch(/% under the threshold$/);
+    cleanup();
+
+    render(<EvalInstances models={evalModelsFrom([a])} pckThreshold={5} view={DEFAULT_INSTANCES_VIEW} onViewChange={() => {}} />);
+    expect(screen.getByRole("img", { name: "Node error over time" })).toBeInTheDocument();
   });
 });

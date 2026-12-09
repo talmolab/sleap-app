@@ -14,6 +14,7 @@ import {
   histogram,
   instanceOks,
   instanceScores,
+  nodeMpck,
   nodeStats,
   oksCurves,
   pckAt,
@@ -64,6 +65,8 @@ describe("recomputed metrics match sleap-nn's stored values", () => {
         const mean = perNode.reduce((s, row) => s + row[j], 0) / thresholds.length;
         expect(mean).toBeCloseTo(p, 12);
       });
+      // …and the same values straight from nodeMpck (the "mPCK by node" chart).
+      nodeMpck(dists, thresholds).forEach((v, j) => expect(v as number).toBeCloseTo(parts[j], 12));
 
       const oks = instanceOks(m)!;
       expect(oks).toHaveLength(dists.length);
@@ -75,6 +78,14 @@ describe("recomputed metrics match sleap-nn's stored values", () => {
       expect(percentileSorted(flat, 95)).toBeCloseTo(m.distance!.p95 as number, 9);
     });
   }
+
+  it("node SD is the population SD of the measured errors (numpy nanstd)", () => {
+    const [a, b] = nodeStats([[2], [4], [null], [4], [4], [5], [5], [7], [9]], null, 5);
+    expect(b).toBeUndefined();
+    expect(a.mean).toBe(5);
+    expect(a.sd).toBe(2);
+    expect(nodeStats([[null]], null, 5)[0].sd).toBeNull();
+  });
 
   it("node stats use the run's node names and count missing nodes", () => {
     const m = fixture("a");
@@ -178,6 +189,19 @@ describe("histogram, heatmap and colours", () => {
     expect(hm.cells).toEqual([
       [2, 100],
       [10, 200],
+    ]);
+  });
+
+  it("PCK heatmap: the share of each node under the threshold, a missing node a miss", () => {
+    const dists = [
+      [1, 10],
+      [3, null],
+      [100, 2],
+    ];
+    const hm = errorHeatmap(dists, [0, 1, 9], [0, 1, 2], 2, 5);
+    expect(hm.cells).toEqual([
+      [1, 0],
+      [0, 1],
     ]);
   });
 
