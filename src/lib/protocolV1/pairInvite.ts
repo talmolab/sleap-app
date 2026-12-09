@@ -96,6 +96,13 @@ export interface PairInvitePendingOffer {
 export interface PairInviteSession {
   /** One-line `sleap-...` code (SLEAP-made) to pass to `sleap-connect serve --pair`. */
   inviteCode: string;
+  /**
+   * The same invite without the localhost port, for "Remote machine" mode,
+   * where SLEAP never polls `127.0.0.1`. A `--local-only` worker then says it
+   * can't use the code instead of waiting for a poll that never comes. `null`
+   * without an iroh listener (the code would carry no route at all).
+   */
+  remoteInviteCode: string | null;
   /** Unix timestamp (seconds) when this invite expires. */
   expiresAt: number;
   hasIroh: boolean;
@@ -781,6 +788,14 @@ export async function startPairInviteSession(
     relay_url: relayUrl,
     ws_port: wsPort,
   });
+  const remoteInviteCode = appIrohId
+    ? await encodePairInvite({
+        secret,
+        expires_at: expiresAt,
+        app_iroh_id: appIrohId,
+        relay_url: relayUrl,
+      })
+    : null;
 
   const pollLocalOnce = async () => {
     if (cancelled || claimed || pollInFlight || pendingLocalApproval) return;
@@ -939,6 +954,7 @@ export async function startPairInviteSession(
 
   return {
     inviteCode,
+    remoteInviteCode,
     expiresAt,
     hasIroh: appIrohId !== null,
     hasLocalWs: true,
