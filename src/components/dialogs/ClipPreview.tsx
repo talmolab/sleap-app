@@ -89,7 +89,8 @@ export function ClipPreview({ video, start, end, overlay, onRangeChange }: ClipP
       decodingRef.current = true;
       try {
         const { decodeExportFrame } = await import("@/lib/videoExportPipeline");
-        const frame = await decodeExportFrame(video, frameIdx);
+        // Unpinned: an interactive preview, only the newest frame matters.
+        const frame = await decodeExportFrame(video, frameIdx, { pinned: false });
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
         const s = Math.min(MAX_W / srcW, MAX_H / srcH, 1);
