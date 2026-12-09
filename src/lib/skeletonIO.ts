@@ -19,8 +19,16 @@ import {
   StreamingH5File,
 } from "@talmolab/sleap-io.js";
 import { loadSlp } from "@/lib/slpRead";
+import { copyPoint } from "@/lib/slpFormat";
 import type { Skeleton, Instance, Node } from "@talmolab/sleap-io.js";
 import { distinctSkeletonCount } from "./skeletonStructure";
+
+/**
+ * How unmapped / newly-added nodes are populated on existing instances:
+ *   - `"unlabeled"` (SLP 3.0): `{ xy: [NaN, NaN], visible: false, complete: false, labeled: false }`
+ *   - `"absent"`    (SLP 2.x): `{ xy: [NaN, NaN], visible: false, complete: false }` (`labeled: true`)
+ */
+export type UnmappedNodeFill = "unlabeled" | "absent";
 
 /**
  * Diff of node NAMES between the current ("old") and the imported ("new")
@@ -199,10 +207,14 @@ export async function parseSkeletonFile(
     }
 
     case "slp": {
-      // filenameHint names the file in a read error (e.g. a refused SLP
-      // format), which would otherwise say "slp-data.slp".
+      // Only the skeleton is taken from the file, which is never written back:
+      // an SLP format 3.0 file opens View only without asking. filenameHint
+      // names the file in a read error (e.g. a refused SLP format), which
+      // would otherwise say "slp-data.slp".
       const labels = await loadSlp(toArrayBuffer(data), {
         openVideos: false,
+        format3: "view",
+        fileName: filename,
         h5: { filenameHint: filename },
       });
       // A project file with several different skeletons: don't guess which one
@@ -255,12 +267,15 @@ export async function parseSkeletonFile(
  * has `newNodes.length` entries, in `newNodes` order.
  *
  * @param linkMap newName → oldName explicit links from the replace dialog.
+ * @param unmapped How truly added (unlinked) nodes are filled (`"absent"` by default,
+ *   or `"unlabeled"` to mark them `labeled: false` for SLP 3.0).
  */
 export function remapInstancePoints(
   instance: Instance,
   oldNodes: Node[],
   newNodes: Node[],
   linkMap: Map<string, string>,
+  unmapped: UnmappedNodeFill = "absent",
 ): Instance["points"] {
   // Map old node NAME → its point (aligned by index to oldNodes).
   const oldByName = new Map<string, Instance["points"][number]>();
@@ -281,11 +296,16 @@ export function remapInstancePoints(
       // 0.5.x, `instance.points[i]` is a columnar proxy whose xy/visible/
       // complete/score are prototype getters, so `{ ...src }` (own-enumerable
       // only) silently drops them all. Mirrors `clonePoints` in editCommands.
+      // (copyPoint also keeps a node's `labeled` flag.)
+      return copyPoint(src, { score: src.score, name: newNode.name });
+    }
+
+    if (unmapped === "unlabeled") {
       return {
-        xy: [src.xy[0], src.xy[1]] as [number, number],
-        visible: src.visible,
-        complete: src.complete,
-        score: src.score,
+        xy: [NaN, NaN] as [number, number],
+        visible: false,
+        complete: false,
+        labeled: false,
         name: newNode.name,
       };
     }

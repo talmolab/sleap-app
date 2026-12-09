@@ -10,10 +10,10 @@ import { useEffect } from "react";
 import { tinykeys } from "tinykeys";
 import { STEP_SIZES, bindActions, shortcutBindings, type ShortcutOverrides } from "../lib/shortcuts";
 import { SHIFT_SELECT_ACTIONS, extendFrameRange, withShift } from "../lib/frameRangeExtend";
-import { EDITABLE_ACTIONS, isEditableAction, sameKey, sanitizeOverrides } from "../lib/shortcutEditing";
+import { EDITABLE_ACTIONS, isEditableAction, sameKey } from "../lib/shortcutEditing";
 import { currentAppMenu } from "../lib/menu/useAppMenu";
 import { menuItemForAction } from "../lib/menu/menuShortcuts";
-import { useAppStore, PREFERENCES_STORAGE_KEY } from "../stores/appStore";
+import { useAppStore } from "../stores/appStore";
 import { Track } from "@talmolab/sleap-io.js";
 import { confirmDeleteInstanceAndTrack } from "@/lib/trackDeleteConfirms";
 import { quitApp } from "../lib/quit";
@@ -21,6 +21,7 @@ import { openNewInstance } from "../lib/newInstance";
 import { dismiss, toast } from "../lib/notify";
 import { hintIfPredictionsRemain } from "../lib/labelingHints";
 import { spacePanState } from "../lib/spacePanTracking";
+import { classifySpacePress, createSpacePlayPause, isInDialogOrMenuTarget } from "../lib/spaceTap";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   commandContext,
@@ -95,10 +96,42 @@ function hasCommandModifier(binding: string): boolean {
   return binding.split("+").some((t) => t === "$mod" || t === "Control" || t === "Meta");
 }
 
+/**
+ * Standard text-editing ⌘/Ctrl combos that must always belong to focused text
+ * inputs/textareas rather than being hijacked by canvas shortcuts.
+ */
+const TEXT_EDITING_BINDINGS = new Set([
+  "$mod+KeyC",
+  "$mod+KeyV",
+  "$mod+Shift+KeyV",
+  "$mod+KeyX",
+  "$mod+KeyA",
+  "$mod+KeyZ",
+  "$mod+Shift+KeyZ",
+  "$mod+KeyY",
+]);
+
 function isTextInput(e: KeyboardEvent): boolean {
   const tag = (e.target as HTMLElement)?.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable === true;
 }
+
+/** Space-tap Play/Pause (lib/spaceTap.ts), on the app store. */
+const spacePlayPause = createSpacePlayPause({
+  now: () => performance.now(),
+  canPlay: () => useAppStore.getState().video !== null,
+  isPlaying: () => useAppStore.getState().isPlaying,
+  frameIdx: () => useAppStore.getState().frameIdx,
+  togglePlay: () => useAppStore.getState().togglePlay(),
+  restore: (playing, frameIdx) => {
+    const st = useAppStore.getState();
+    // setFrameIdx pauses (a seek stops playback), so seek first, then resume
+    // if the tap found it playing.
+    if (st.frameIdx !== frameIdx || st.isPlaying) st.setFrameIdx(frameIdx);
+    if (playing !== useAppStore.getState().isPlaying) useAppStore.getState().togglePlay();
+  },
+  draggedWhileHeld: () => spacePanState.draggedWhileHeld,
+});
 
 /**
  * Editable actions with no handler of their own here (e.g. Delete Predictions
@@ -136,9 +169,10 @@ export function buildKeyBindings(handlers: Bindings, overrides: ShortcutOverride
   }
   const out = bindActions({ ...menuFallbacks(new Set(Object.keys(actions))), ...actions }, overrides);
   // The user can bind plain keys to actions that only ever had ⌘ keys (Fit,
-  // Close, …): never run those while typing in a text field.
+  // Close, …), and standard text-editing combos (⌘/Ctrl+C/V/X/A/Z) must never
+  // hijack focused inputs/textareas.
   for (const [key, handler] of Object.entries(out)) {
-    if (!hasCommandModifier(key)) {
+    if (!hasCommandModifier(key) || TEXT_EDITING_BINDINGS.has(key)) {
       out[key] = (e) => {
         if (isTypingTarget(e)) return;
         handler(e);
@@ -271,6 +305,27 @@ export function useKeyboardShortcuts() {
         commandContext.execute(GoPrevLabeledFrame);
       },
 
+      // Play/Pause. On Space (the default) it acts on release, and only for a
+      // quick tap — a hold pans the view (VideoPlayer) — so the press is only
+      // recorded here; see the keyup bindings below and lib/spaceTap.ts. Any
+      // other key the user gives it toggles at once.
+      "play/pause": (e) => {
+        // No video open (the Welcome screen): leave the key alone, so it
+        // can't arm playback for the next project.
+        if (isTextInput(e) || !store().video) return;
+        if (e.code !== "Space") {
+          e.preventDefault();
+          store().togglePlay();
+          return;
+        }
+        // The same classifier VideoPlayer asks for its double-tap zoom, so the
+        // two always agree on whether this press is a double tap.
+        const kind = classifySpacePress(e);
+        if (kind === "ignore") return; // repeat, modifier, dialog or menu
+        e.preventDefault();
+        spacePlayPause.press(kind);
+      },
+
       // Suggestion navigation (Space / Shift+Space). Only preventDefault here
       // -- the actual jump is deferred to key-release below, so a hold-Space-
       // then-drag pan gesture (VideoPlayer.tsx) doesn't also jump frames out
@@ -396,7 +451,7 @@ export function useKeyboardShortcuts() {
         if (isTextInput(e)) return;
         if (handleQcReviewKey("refit")) e.preventDefault();
       },
-      // Label QC Review only: A / X accept / reject Claude's suggestion on screen.
+      // Label QC Review only: A / X accept / reject the AI app's suggestion on screen.
       KeyA: (e) => {
         if (isTextInput(e)) return;
         if (handleProposalKey("accept")) e.preventDefault();
@@ -549,10 +604,12 @@ export function useKeyboardShortcuts() {
 
       // Undo/Redo
       "$mod+KeyZ": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.undo();
       },
       "$mod+Shift+KeyZ": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.redo();
       },
@@ -582,22 +639,28 @@ export function useKeyboardShortcuts() {
         await quitApp();
       },
 
-      // Copy/paste
+      // Copy/paste — never hijack native clipboard shortcuts in text fields or
+      // when the user has highlighted text in the UI.
       "copy instance": (e) => {
+        if (isTypingTarget(e)) return;
+        if (window.getSelection()?.toString()) return;
         e.preventDefault();
         commandContext.execute(CopyInstance);
       },
       "paste instance": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(PasteInstance);
       },
 
       // Track copy/paste
       "copy track": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(CopyTrack);
       },
       "paste track": (e) => {
+        if (isTypingTarget(e)) return;
         e.preventDefault();
         commandContext.execute(PasteTrack);
       },
@@ -730,6 +793,12 @@ export function useKeyboardShortcuts() {
     const unsubscribeSuggestionNav = tinykeys(
       window,
       onlySpaceKeys(bindActions<(e: KeyboardEvent) => void>({
+        // Play/Pause on a quick tap of Space (lib/spaceTap.ts decides tap vs
+        // hold, and lets a double tap only zoom).
+        "play/pause": (e) => {
+          if (isTextInput(e) || isInDialogOrMenuTarget(e.target)) return;
+          spacePlayPause.release();
+        },
         "goto next suggestion": (e) => {
           if (isTextInput(e)) return;
           if (spacePanState.draggedWhileHeld) return;
@@ -749,36 +818,11 @@ export function useKeyboardShortcuts() {
       unsubscribeSuggestionNav();
     };
   }, [overrides]);
-
-  // Another window saved new shortcuts: take them, so this window neither
-  // keeps the old keys nor writes them back over the new ones.
-  useEffect(() => syncShortcutsAcrossWindows(), []);
+  // Shortcuts saved in another window reach this one through the app store's
+  // cross-window sync (`followOtherWindows` in appStore), like every preference.
 }
 
 /** The bindings whose key is Space (with any modifiers). */
 function onlySpaceKeys(bindings: Bindings): Bindings {
   return Object.fromEntries(Object.entries(bindings).filter(([key]) => key.split("+").includes("Space")));
-}
-
-/**
- * Follow shortcut changes saved by another window (desktop windows and
- * browser tabs share the preferences in localStorage). Returns unsubscribe.
- */
-export function syncShortcutsAcrossWindows(): () => void {
-  if (typeof window === "undefined") return () => {};
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== PREFERENCES_STORAGE_KEY || !e.newValue) return;
-    let saved: unknown;
-    try {
-      saved = (JSON.parse(e.newValue) as { state?: { shortcutOverrides?: unknown } }).state?.shortcutOverrides;
-    } catch {
-      return;
-    }
-    const next = sanitizeOverrides(saved);
-    if (JSON.stringify(next) !== JSON.stringify(useAppStore.getState().shortcutOverrides)) {
-      useAppStore.getState().set("shortcutOverrides", next);
-    }
-  };
-  window.addEventListener("storage", onStorage);
-  return () => window.removeEventListener("storage", onStorage);
 }

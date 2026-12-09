@@ -253,6 +253,39 @@ export const OpenProjectCommand: Command = {
 };
 
 /**
+ * Open one or more videos (or raw HDF5 movies) with no `.slp`: they land in the
+ * viewer as a new, blank, untitled project that isn't marked changed until the
+ * first edit. Multi-select keeps them in one project. See `lib/openMedia.ts`.
+ */
+export const OpenVideoCommand: Command = {
+  name: "OpenVideo",
+  topics: [],
+  skipAutoSnapshot: true,
+  async execute(ctx: CommandContext) {
+    const { pickAndOpenMedia } = await import("@/lib/openMedia");
+    await pickAndOpenMedia();
+    // Like OpenProject: setLabels inside the open handles all updates.
+    void ctx;
+  },
+};
+
+/**
+ * Open a folder of images (PNG/JPEG/BMP/TIFF, naturally sorted) as ONE
+ * image-sequence video in a new untitled project, like Open Video. See
+ * `lib/openMedia.ts` (`pickAndOpenImageFolder`).
+ */
+export const OpenImageFolderCommand: Command = {
+  name: "OpenImageFolder",
+  topics: [],
+  skipAutoSnapshot: true,
+  async execute(ctx: CommandContext) {
+    const { pickAndOpenImageFolder } = await import("@/lib/openMedia");
+    await pickAndOpenImageFolder();
+    void ctx;
+  },
+};
+
+/**
  * Import a SLEAP Analysis HDF5 (`.analysis.h5`) file as a new project.
  *
  * Analysis files carry predicted points + tracks and store the source

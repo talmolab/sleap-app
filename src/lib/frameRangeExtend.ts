@@ -42,7 +42,7 @@ export const SHIFT_SELECT_ACTIONS: readonly string[] = [
   "goto end",
 ];
 
-/** Keys that aren't actions (can't be changed), for the Keyboard Shortcuts dialog. */
+/** Keys that aren't actions (can't be changed), for the Keyboard Shortcuts page in Preferences. */
 export const OTHER_KEYS: { action: string; keys: string }[] = [
   { action: "Select the 1st–9th instance on the frame", keys: "1–9" },
   { action: "Extend the seekbar selection", keys: "Shift + a frame-step key, Home or End" },

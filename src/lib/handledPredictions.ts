@@ -2,7 +2,7 @@
  * Predictions the user has already dealt with on a frame: one a user instance
  * was made from (`fromPredicted`), or one a user instance overlaps (the same
  * animal, matched on mean node distance as Compare Models' Accept matches).
- * Prediction review skips them, and a Claude correction for one is outdated:
+ * Prediction review skips them, and a the AI app correction for one is outdated:
  * accepting it would label that animal twice.
  *
  * Its own module so the proposal store and the connector's tools can both use

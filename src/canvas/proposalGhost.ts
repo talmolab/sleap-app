@@ -1,5 +1,5 @@
 /**
- * Claude's proposed pose, drawn over the instance it would change (QC Review):
+ * the AI app's proposed pose, drawn over the instance it would change (QC Review):
  * a ring where each moved node would go, with a thin line from where it is
  * now, the edges it would change as dashed "ghost" lines, and an × on nodes it
  * would mark not visible. Separate from SkeletonRenderer so the main renderer stays
@@ -7,7 +7,7 @@
  */
 import type { RenderedInstance, RenderOptions } from "./SkeletonRenderer";
 
-/** Claude's color (warm orange), so the ghost can't be mistaken for a pose. */
+/** the AI app's color (warm orange), so the ghost can't be mistaken for a pose. */
 export const PROPOSAL_COLOR = "#e8743b";
 
 /** One node of a proposal: unchanged, moved to (x, y) in image coords, or hidden. */

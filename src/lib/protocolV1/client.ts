@@ -21,7 +21,8 @@ import {
   buildHello,
   buildReq,
   parseEnvelope,
-  PROTOCOL_VERSION,
+  PROTO_MAX,
+  PROTO_MIN,
   type AgentInfo,
   type Envelope,
   type EventFrame,
@@ -42,7 +43,23 @@ import {
   INTERNAL,
   WorkerProtocolError,
 } from "./errors";
-import type { ClientIdentity } from "./identity";
+import {
+  isValidNonce,
+  SIGN_DOMAIN_CLIENT_AUTH,
+  SIGN_DOMAIN_PAIR_CLAIM,
+  type ClientIdentity,
+} from "./identity";
+import type { IrohPathUpdate } from "./tauriIrohSocket";
+import {
+  describeWorkerClose,
+  readPeerClose,
+  socketErrorText,
+  workerTooNewMessage,
+  workerTooOldMessage,
+} from "./closeReason";
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const WORKER_HELLO_DOMAIN_PREFIX = "sleap-connect:v2:worker-hello:";
 
 /**
  * The subset of the `WebSocket` interface this client needs. Lets tests
@@ -57,6 +74,10 @@ export interface WebSocketLike {
   onmessage: ((ev: { data: string }) => void) | null;
   onclose: ((ev: unknown) => void) | null;
   onerror: ((ev: unknown) => void) | null;
+  /** Optional live QUIC path change callback (set by `tauriIrohSocket.ts`). */
+  onpathchange?: ((info: IrohPathUpdate) => void) | null;
+  /** Most recent QUIC path snapshot (desktop iroh only). */
+  readonly lastPathInfo?: IrohPathUpdate | null;
   /** The desktop iroh socket's Rust-side connection id (`tauriIrohSocket.ts`), once open; absent on a real `WebSocket`. */
   readonly irohConnectionId?: number | null;
 }
@@ -66,16 +87,40 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 15000;
 
 export type ConnectionState = "connecting" | "unauthenticated" | "authenticated" | "closed";
 
-/** A worker's snapshot of its own hardware/software (`worker.info`, sleap-connect #98). */
+/** Worker lifecycle & network-exposure metadata (`worker.info.lifecycle`, protocol v2). */
+export interface WorkerLifecycleInfo {
+  mode: "foreground" | "background" | "ephemeral" | "managed";
+  startedAt: number | null;
+  shutdownPolicy: "manual" | "until_jobs_done" | "idle_timeout" | "persistent";
+  idleTimeoutSecs: number | null;
+  idleShutdownAt: number | null;
+  maxLifetimeAt: number | null;
+  networkScope: "local" | "lan" | "remote";
+  relayHost: string | null;
+  activeClientsCount: number;
+  remoteStopAllowed: boolean;
+}
+
+/** A worker's snapshot of its own hardware/software (`worker.info`). */
 export interface WorkerInfo {
   gpuModel: string;
   gpuMemoryMb: number;
   gpuCount: number;
   cudaVersion: string;
   sleapNnVersion: string;
+  sleapIoVersion?: string;
+  sleapNnExtras?: {
+    backbones?: boolean;
+    export?: boolean;
+    tensorrt?: boolean;
+  };
+  workerName?: string;
+  ephemeral?: boolean;
   busy: boolean;
-  /** What the worker supports beyond the base protocol (e.g. "output_dir"); [] on older workers. */
+  /** What the worker supports beyond the base protocol (e.g. "output_dir", "track_options_v2"); [] on older workers. */
   features: string[];
+  /** Additive v2 lifecycle & exposure snapshot (absent on older workers). */
+  lifecycle?: WorkerLifecycleInfo;
 }
 
 export interface JobProject {
@@ -334,18 +379,16 @@ export class WorkerClient {
   private readonly _pending = new Map<number, PendingRequest>();
   private readonly _jobListeners = new Map<string, Set<(event: WorkerEvent) => void>>();
   private readonly _closeListeners = new Set<(info: CloseInfo) => void>();
+  private readonly _pathListeners = new Set<(info: IrohPathUpdate) => void>();
+  private _pathInfo: IrohPathUpdate | null = null;
   private _closeNotified = false;
 
   private _peerNodeId: string | null = null;
-  // The nonce the WORKER sent us in its hello — what auth.prove signs
-  // (spec §3.3: each side signs the *other* side's nonce).
+  // The nonce the WORKER sent us in its hello — what auth.prove / pair.claim sign.
   private _peerNonce: string | null = null;
-  // The nonce WE sent in our own hello — symmetric auth verifies the
-  // worker's hello.proof against this value (the worker signs it right
-  // back in the SAME hello exchange, no extra round-trip).
+  // The nonce WE sent in our own hello — symmetric auth verifies hello.proof against it.
   private _ownNonce: string | null = null;
-  // The worker's blob-serving HTTP port, if it announced one — see
-  // fetchBlob(). null on a worker not running the blob HTTP server.
+  // The worker's validated blob-serving HTTP port (1..65535), if announced.
   private _peerBlobPort: number | null = null;
 
   private _connectWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
@@ -354,8 +397,8 @@ export class WorkerClient {
     this._url = options.url;
     this._identity = options.identity;
     this._agent = options.agent ?? { name: "sleap-app", version: "0.0.0", platform: "unknown" };
-    this._protoMin = options.protoMin ?? PROTOCOL_VERSION;
-    this._protoMax = options.protoMax ?? PROTOCOL_VERSION;
+    this._protoMin = options.protoMin ?? PROTO_MIN;
+    this._protoMax = options.protoMax ?? PROTO_MAX;
     this._requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this._createSocket =
       options.createSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike);
@@ -373,6 +416,25 @@ export class WorkerClient {
   /** The Rust-side id of this client's iroh connection (desktop only), for `tauriIrohBlob.ts`; `null` over a WebSocket or before it opens. */
   get irohConnectionId(): number | null {
     return this._socket?.irohConnectionId ?? null;
+  }
+
+  /** Most recent live QUIC path classification for iroh connections; `null` for WS. */
+  get pathInfo(): IrohPathUpdate | null {
+    return this._pathInfo ?? this._socket?.lastPathInfo ?? null;
+  }
+
+  /** Subscribe to live QUIC path transitions (direct/relayed + RTT). */
+  onPathChange(cb: (info: IrohPathUpdate) => void): () => void {
+    this._pathListeners.add(cb);
+    const current = this.pathInfo;
+    if (current) {
+      try {
+        cb(current);
+      } catch {
+        // ignore listener errors
+      }
+    }
+    return () => this._pathListeners.delete(cb);
   }
 
   /** The worker's node_id, known once the `hello` handshake completes. */
@@ -416,13 +478,39 @@ export class WorkerClient {
 
       socket.onmessage = (ev) => this._handleMessage(ev.data);
 
-      socket.onerror = () => {
-        console.warn("[protocolV1] WebSocket error");
+      socket.onpathchange = (info) => {
+        this._pathInfo = info;
+        for (const cb of [...this._pathListeners]) {
+          try {
+            cb(info);
+          } catch (e) {
+            console.warn("[protocolV2] onPathChange listener threw", e);
+          }
+        }
       };
 
-      socket.onclose = () => {
+      // A browser WebSocket's error event carries no text, but the iroh
+      // socket's does (a failed dial, an oversized frame) — kept so a close
+      // that gives no reason of its own can still say what went wrong.
+      let lastSocketError = "";
+      socket.onerror = (ev) => {
+        lastSocketError = socketErrorText(ev) || lastSocketError;
+        console.warn("[protocolV2] WebSocket error", lastSocketError);
+      };
+
+      socket.onclose = (ev) => {
         if (this._state !== "closed") {
-          this._failNonIntentional(new WorkerProtocolError(CLIENT_CLOSED, "Connection closed"));
+          // The worker says why it refused us in the close frame itself —
+          // notably a protocol mismatch, which it reports before (instead of)
+          // sending hello — so the code/reason must survive to the UI.
+          this._failNonIntentional(
+            describeWorkerClose(readPeerClose(ev), {
+              protoMin: this._protoMin,
+              protoMax: this._protoMax,
+              mode: this._exposureMode(),
+              lastError: lastSocketError,
+            }),
+          );
         }
       };
     });
@@ -474,21 +562,31 @@ export class WorkerClient {
     });
   }
 
-  /** First-contact trust via a pairing ticket's one-time secret (spec §3.2). */
+  /** First-contact trust via a pairing ticket's one-time secret + protocol v2 PoP signature. */
   async pairClaim(secret: string): Promise<void> {
-    await this._request("pair.claim", { secret, node_id: this._identity.nodeId });
+    if (!isValidNonce(this._peerNonce)) {
+      throw new WorkerProtocolError(
+        INTERNAL,
+        "pairClaim() called before a valid hello handshake completed",
+      );
+    }
+    const sig = await this._identity.signDomain(
+      SIGN_DOMAIN_PAIR_CLAIM,
+      `${this._peerNonce}:${secret}`,
+    );
+    await this._request("pair.claim", { secret, node_id: this._identity.nodeId, sig });
     this._state = "authenticated";
   }
 
-  /** Re-prove identity on an already-paired connection (spec §3.3 step 3). */
+  /** Re-prove identity on an already-paired connection (protocol v2 domain-separated signature). */
   async authProve(): Promise<void> {
-    if (this._peerNonce === null) {
+    if (!isValidNonce(this._peerNonce)) {
       throw new WorkerProtocolError(
         INTERNAL,
-        "authProve() called before the hello handshake completed",
+        "authProve() called before a valid hello handshake completed",
       );
     }
-    const sig = await this._identity.sign(this._peerNonce);
+    const sig = await this._identity.signDomain(SIGN_DOMAIN_CLIENT_AUTH, this._peerNonce);
     await this._request("auth.prove", { sig });
     this._state = "authenticated";
   }
@@ -569,15 +667,65 @@ export class WorkerClient {
   /** A snapshot of the worker's own hardware/software (spec/sleap-connect #98). */
   async workerInfo(): Promise<WorkerInfo> {
     const result = await this._request("worker.info", {});
+    const rawExtras = result.sleap_nn_extras;
+    const sleapNnExtras =
+      rawExtras && typeof rawExtras === "object"
+        ? {
+            backbones:
+              typeof (rawExtras as Record<string, unknown>).backbones === "boolean"
+                ? ((rawExtras as Record<string, unknown>).backbones as boolean)
+                : undefined,
+            export:
+              typeof (rawExtras as Record<string, unknown>).export === "boolean"
+                ? ((rawExtras as Record<string, unknown>).export as boolean)
+                : undefined,
+            tensorrt:
+              typeof (rawExtras as Record<string, unknown>).tensorrt === "boolean"
+                ? ((rawExtras as Record<string, unknown>).tensorrt as boolean)
+                : undefined,
+          }
+        : undefined;
+    const lifecycle = parseWorkerLifecycle(result.lifecycle);
     return {
       gpuModel: (result.gpu_model as string) ?? "unknown",
       gpuMemoryMb: (result.gpu_memory_mb as number) ?? 0,
       gpuCount: (result.gpu_count as number) ?? 0,
       cudaVersion: (result.cuda_version as string) ?? "unknown",
       sleapNnVersion: (result.sleap_nn_version as string) ?? "unknown",
+      sleapIoVersion:
+        typeof result.sleap_io_version === "string" ? result.sleap_io_version : undefined,
+      sleapNnExtras,
+      workerName: typeof result.worker_name === "string" ? result.worker_name : undefined,
+      ephemeral: typeof result.ephemeral === "boolean" ? result.ephemeral : undefined,
       busy: !!result.busy,
       features: Array.isArray(result.features) ? (result.features as string[]) : [],
+      ...(lifecycle ? { lifecycle } : {}),
     };
+  }
+
+  /** Request a remote worker shutdown (only allowed when `worker.info.lifecycle.remoteStopAllowed` is true). */
+  async workerShutdown(
+    cancelJobs = false,
+  ): Promise<{ stopping: boolean; survivingJobs: number }> {
+    const result = await this._request("worker.shutdown", { cancel_jobs: cancelJobs });
+    return {
+      stopping: result.stopping === true,
+      survivingJobs: typeof result.surviving_jobs === "number" ? result.surviving_jobs : 0,
+    };
+  }
+
+  /** Mint a short-lived HMAC Bearer capability token for fetching `sha256` from the loopback blob HTTP server. */
+  async blobsToken(sha256: string): Promise<{ token: string; expiresAt: number }> {
+    if (!SHA256_HEX_RE.test(sha256)) {
+      throw new WorkerProtocolError(BLOB_UNKNOWN, `Invalid blob sha256 digest: ${sha256}`);
+    }
+    const result = await this._request("blobs.token", { sha256 });
+    const token = typeof result.token === "string" ? result.token : "";
+    if (!token) {
+      throw new WorkerProtocolError(BLOB_UNKNOWN, "Worker returned an empty blob access token");
+    }
+    const expiresAt = typeof result.expires_at === "number" ? result.expires_at : 0;
+    return { token, expiresAt };
   }
 
   /**
@@ -727,17 +875,23 @@ export class WorkerClient {
    * nothing to serve).
    */
   async fetchBlob(sha256: string, expectedSize?: number): Promise<Uint8Array> {
+    if (!SHA256_HEX_RE.test(sha256)) {
+      throw new WorkerProtocolError(BLOB_UNKNOWN, `Invalid blob sha256 digest: ${sha256}`);
+    }
     if (this._peerBlobPort === null) {
       throw new WorkerProtocolError(
         BLOB_UNKNOWN,
         "Worker did not announce a blob port — it isn't running the blob HTTP server",
       );
     }
+    const { token } = await this.blobsToken(sha256);
     const url = `${this._blobHttpOrigin()}/blobs/${sha256}`;
 
     let response: Response;
     try {
-      response = await this._fetch(url);
+      response = await this._fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
     } catch (err) {
       throw new WorkerProtocolError(
         BLOB_UNKNOWN,
@@ -768,6 +922,11 @@ export class WorkerClient {
     }
 
     return buffer;
+  }
+
+  /** How this client reaches its worker — a loopback/tunnelled WebSocket, or iroh — so an upgrade hint's command matches it. */
+  private _exposureMode(): "local" | "remote" {
+    return /^wss?:/i.test(this._url) ? "local" : "remote";
   }
 
   private _blobHttpOrigin(): string {
@@ -833,27 +992,41 @@ export class WorkerClient {
 
   private _handleHello(hello: HelloFrame): void {
     if (this._state !== "connecting") {
-      console.warn("[protocolV1] Unexpected 'hello' frame after handshake, ignoring");
+      console.warn("[protocolV2] Unexpected 'hello' frame after handshake, ignoring");
       return;
     }
     if (hello.proto.max < this._protoMin || hello.proto.min > this._protoMax) {
+      const upgradeHint =
+        hello.proto.max < this._protoMin
+          ? workerTooOldMessage({
+              workerProto: hello.proto.max,
+              appProto: this._protoMin,
+              mode: this._exposureMode(),
+            })
+          : workerTooNewMessage({ workerProto: hello.proto.min, appProto: this._protoMax });
       this._failNonIntentional(
         new WorkerProtocolError(
           CLIENT_PROTO_MISMATCH,
-          `Worker's protocol range [${hello.proto.min},${hello.proto.max}] does not overlap ` +
-            `ours [${this._protoMin},${this._protoMax}]`,
+          `${upgradeHint} (worker [${hello.proto.min},${hello.proto.max}] vs app [${this._protoMin},${this._protoMax}])`,
         ),
       );
       return;
     }
 
-    // Symmetric auth: verify the worker's proof BEFORE trusting anything
-    // else this connection says. Web Crypto is async, so the rest of hello
-    // processing (and resolving _connectWaiter) waits for it — nothing a
-    // caller does with this client can run before that resolves anyway.
+    if (!isValidNonce(hello.nonce)) {
+      this._failNonIntentional(
+        new WorkerProtocolError(
+          CLIENT_WORKER_UNVERIFIED,
+          "Worker sent an invalid hello.nonce (must be non-empty ASCII <= 128 chars)",
+        ),
+      );
+      return;
+    }
+
+    // Symmetric auth: verify the worker's v2 domain-separated proof BEFORE trusting anything.
     void this._verifyWorkerProof(hello).then(
       (verified) => {
-        if (this._state !== "connecting") return; // closed/failed while this was pending
+        if (this._state !== "connecting") return;
         if (!verified) {
           this._failNonIntentional(
             new WorkerProtocolError(
@@ -865,7 +1038,9 @@ export class WorkerClient {
         }
         this._peerNodeId = hello.node_id;
         this._peerNonce = hello.nonce;
-        this._peerBlobPort = hello.blob_port ?? null;
+        const p = hello.blob_port;
+        this._peerBlobPort =
+          typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 65535 ? p : null;
         this._state = "unauthenticated";
         this._connectWaiter?.resolve();
         this._connectWaiter = null;
@@ -875,20 +1050,15 @@ export class WorkerClient {
   }
 
   /**
-   * Checks `hello.proof` — the worker's signature over OUR OWN nonce
-   * (`_ownNonce`, sent in our hello) — against the public key encoded in
-   * `hello.node_id` from that SAME frame. `false` for a missing proof
-   * (never silently treated as "not applicable" — an unproven peer is an
-   * unverified peer), a malformed node_id/proof, or a genuinely bad
-   * signature; these aren't distinguished further since the caller's only
-   * next move is the same either way (fail the connection).
+   * Checks `hello.proof` — the worker's Ed25519 signature over
+   * `"sleap-connect:v2:worker-hello:" + ownNonce` — against `hello.node_id`.
    */
   private async _verifyWorkerProof(hello: HelloFrame): Promise<boolean> {
-    if (!hello.proof || this._ownNonce === null) return false;
+    if (!hello.proof || !isValidNonce(this._ownNonce)) return false;
     try {
       const publicKey = await crypto.subtle.importKey(
         "raw",
-        base64UrlToBytes(hello.node_id),
+        base64UrlToBytes(hello.node_id) as BufferSource,
         "Ed25519",
         false,
         ["verify"],
@@ -896,8 +1066,8 @@ export class WorkerClient {
       return await crypto.subtle.verify(
         "Ed25519",
         publicKey,
-        base64UrlToBytes(hello.proof),
-        new TextEncoder().encode(this._ownNonce),
+        base64UrlToBytes(hello.proof) as BufferSource,
+        new TextEncoder().encode(`${WORKER_HELLO_DOMAIN_PREFIX}${this._ownNonce}`),
       );
     } catch {
       return false;
@@ -969,8 +1139,48 @@ function base64UrlToBytes(b64url: string): Uint8Array {
 }
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  const digest = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+function parseWorkerLifecycle(raw: unknown): WorkerLifecycleInfo | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const mode =
+    r.mode === "foreground" ||
+    r.mode === "background" ||
+    r.mode === "ephemeral" ||
+    r.mode === "managed"
+      ? r.mode
+      : null;
+  if (!mode) return undefined;
+  const shutdownPolicy =
+    r.shutdown_policy === "manual" ||
+    r.shutdown_policy === "until_jobs_done" ||
+    r.shutdown_policy === "idle_timeout" ||
+    r.shutdown_policy === "persistent"
+      ? r.shutdown_policy
+      : "manual";
+  const networkScope =
+    r.network_scope === "local" || r.network_scope === "lan" || r.network_scope === "remote"
+      ? r.network_scope
+      : "local";
+  const numOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    mode,
+    startedAt: numOrNull(r.started_at),
+    shutdownPolicy,
+    idleTimeoutSecs: numOrNull(r.idle_timeout_secs),
+    idleShutdownAt: numOrNull(r.idle_shutdown_at),
+    maxLifetimeAt: numOrNull(r.max_lifetime_at),
+    networkScope,
+    relayHost: typeof r.relay_host === "string" && r.relay_host ? r.relay_host : null,
+    activeClientsCount:
+      typeof r.active_clients_count === "number" && Number.isFinite(r.active_clients_count)
+        ? r.active_clients_count
+        : 0,
+    remoteStopAllowed: r.remote_stop_allowed === true,
+  };
 }

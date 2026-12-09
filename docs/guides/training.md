@@ -16,9 +16,12 @@ the [Tutorial](../tutorial/index.md) walks the whole loop.
 | **Bottom-Up** | Predicts all parts across the whole image, then groups them into animals | Many animals; needs a fully connected skeleton |
 | **Top-Down + ID** | Top-down, plus a learned identity class per animal | Animals are visually distinguishable and you want identity from the model |
 | **Bottom-Up + ID** | Bottom-up, plus identity classes | Same, for the bottom-up pipeline |
+| **Box Detector** | Predicts a bounding box (with score) around each animal, no poses. Pick **CenterNet**, **SSD**, or **DETR** via preset (`sleap-nn >= 0.3.5`; DETR needs `>= 0.4.0a0` + backbones extra) | Detecting animals as boxes, from drawn boxes or boxes derived from poses/masks |
+| **Top-Down (Box Crops)** | Finds a box per animal, then crops and resizes each box for a centered-instance pose model (`sleap-nn >= 0.3.5`) | Multiple animals whose sizes vary across the frame or camera |
 
-Top-down trains **two** models — a **centroid** model and a **centered instance**
-model — so the panel shows two config slots. The other types use one.
+Two-stage pipelines (**Top-Down**, **Top-Down + ID**, and **Top-Down (Box
+Crops)**) train **two** models, so the panel shows two config slots. The other
+types use one.
 
 !!! tip "Pick the anchor part deliberately"
 
@@ -63,7 +66,9 @@ A few terms that come up throughout the configuration:
   slot under **Model Type & Configs**. These settings are *hyperparameters*:
   you choose them before training. The model's *parameters*, its weights, are
   what training learns. The app fills each slot from your last trained run, or
-  from a built-in baseline profile.
+  from a built-in baseline profile. You can also load a legacy TensorFlow SLEAP
+  (1.4 and earlier) `training_config.json` file — the app converts its settings
+  onto the matching `sleap-nn` baseline profile automatically.
 - **Backbone.** The network the model is built on. **UNet** is the default and
   works well for most projects. **ConvNeXt** and **Swin Transformer** can start
   from weights pretrained on ImageNet, but they need color (RGB) input. See sleap-nn's
@@ -100,10 +105,10 @@ The **Pipeline** tab:
 
 | Section | What's in it |
 |---|---|
-| **Pipeline Type** | The pipeline, plus pipeline-wide fields such as **Anchor Part** and sigma |
+| **Pipeline Type** | The pipeline, plus pipeline-wide fields such as **Anchor Part** and sigma, and for box pipelines **Box source**, **Box padding (px)**, **Instance crops**, **Crop shape**, and **Crop margin** |
 | **Inference Target** | **Post-Training Inference Target**, **Skip user labeled frames**, and **Existing predictions** (Replace, Keep, Clear all) |
 | **Pre/Post-proc.** | **Convert Colors** (Auto, RGB, Grayscale), **Max Instances**, **Filter Overlapping Instances** |
-| **Performance** | **Data Pipeline** (Stream (no caching), Cache in Memory, Cache to Disk), **Dataloader Workers**, **Accelerator**, **Number of Devices**, **Multi-GPU Strategy** |
+| **Performance** | **Data Pipeline** (Stream (no caching), Cache in Memory, Cache to Disk), **Dataloader Workers**, **Accelerator**, **Number of Devices**, **Multi-GPU Strategy**, **GPU Indices** |
 | **W&B** | **Enable WandB for logging**, **Offline Mode**, API key, entity, project, and group names |
 | **Evaluation** | **Run evaluation during training** (mOKS, mAP, PCK) at a set epoch frequency |
 | **Output** | **Run Name**, **Runs Folder**, **Checkpoint**, **Visualization**, and **Export Model** (convert to ONNX or TensorRT when training finishes) |
@@ -113,10 +118,10 @@ Each model's tab:
 
 | Section | What's in it |
 |---|---|
-| **Data** | **Validation Fraction**, **Overfit Mode (train=val)**, **Random Seed**, **Input Scaling**, and **Crop Size**. Size the crop from [Instance Size Distribution](instance-size.md), not from a guess |
-| **Augmentation** | **Rotation**, **Scale**, **Uniform Noise**, **Gaussian Noise**, **Contrast**, **Brightness**. Usually the cheapest accuracy you can buy on a small labeled set |
-| **Optimization** | **Batch Size**, **Epochs**, **Initial Learning Rate**, **LR Scheduler**, **Stop Training on Plateau**, and **Online Mining** for datasets with a few very hard frames |
-| **Model** | **Backbone** (UNet, ConvNeXt, Swin Transformer), **Max Stride**, **Filters**, **Filters Rate**, **Middle Block**, and more |
+| **Data** | **Validation Fraction**, **Overfit Mode (train=val)**, **Random Seed**, **Use Negative Frames** / **Negative Loss Weight**, **Input Scaling**, and **Crop Size**. Size fixed crops from [Instance Size Distribution](instance-size.md), not from a guess |
+| **Augmentation** | **Rotation**, **Scale**, **Uniform Noise**, **Gaussian Noise**, **Contrast**, **Brightness**, **Flip Left/Right**. Usually the cheapest accuracy you can buy on a small labeled set |
+| **Optimization** | **Optimizer** (`Adam` / `AdamW`), **Steps per Epoch** / **Min Steps per Epoch**, **Batch Size**, **Epochs**, **Initial Learning Rate**, **LR Scheduler**, **Stop Training on Plateau**, and **Online Mining** for datasets with a few very hard frames |
+| **Model** | **Backbone** (UNet, ConvNeXt, Swin Transformer), **Max Stride**, **Filters**, **Filters Rate**, **Middle Block**, sub-head settings (bottom-up **Sigma for Edges** / **PAFs Output Stride**, bottom-up ID **Class Maps Sigma** / **Class Maps Output Stride**, top-down ID **FC Layers** / **FC Units** / **Global Pool**), and more |
 
 ### Scratch, fine-tune, or resume
 

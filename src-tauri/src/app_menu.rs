@@ -7,7 +7,7 @@
 //! a click in its in-window menu bar would.
 //!
 //! Around the app's menus this adds what macOS expects: the application menu
-//! (About, Hide, Quit), the system text-editing items in Labels ▸ Text Editing
+//! (About, Settings…, Hide, Quit), the system text-editing items in Labels ▸ Text Editing
 //! (Cut/Copy/Paste/Select All, so text fields keep working), and Window.
 //! There are deliberately NO system Undo/Redo items: their ⌘Z/⇧⌘Z would
 //! intercept the keystroke before the WebView, so the app's own undo never
@@ -59,10 +59,24 @@ pub struct TopMenu {
     pub items: Vec<MenuNode>,
 }
 
+/// SLEAP ▸ Settings… (macOS's place for File ▸ Preferences…, which the web
+/// app leaves out of its native File menu so ⌘, has one owner). Its label
+/// and key come from the web app, so a rebound Preferences key shows here.
+#[derive(Debug, Deserialize)]
+pub struct SettingsItem {
+    pub label: String,
+    pub accelerator: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct MenuSpec {
     pub menus: Vec<TopMenu>,
+    #[serde(default)]
+    pub settings: Option<SettingsItem>,
 }
+
+/// The id SLEAP ▸ Settings… sends: File ▸ Preferences…'s, which the web app runs.
+const SETTINGS_ID: &str = "file.preferences";
 
 fn item<R: Runtime, M: Manager<R>>(
     m: &M,
@@ -120,6 +134,17 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>, spec: &MenuSpec) -> tauri::Res
     // unsaved changes first; both run in the web app via their ids.
     app_menu.append(&item(app, "help.about", "About SLEAP", true, None)?)?;
     app_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    if let Some(settings) = &spec.settings {
+        // The standard macOS Settings… ⌘, item, opening the Preferences window.
+        app_menu.append(&item(
+            app,
+            SETTINGS_ID,
+            &settings.label,
+            true,
+            settings.accelerator.as_deref(),
+        )?)?;
+        app_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
     app_menu.append(&PredefinedMenuItem::hide(app, None)?)?;
     app_menu.append(&PredefinedMenuItem::hide_others(app, None)?)?;
     app_menu.append(&PredefinedMenuItem::show_all(app, None)?)?;
@@ -187,6 +212,16 @@ fn shape_of(spec: &MenuSpec) -> String {
         }
     }
     let mut out = String::new();
+    // The Settings item is built, not updated in place: its label and key
+    // are part of the shape.
+    if let Some(settings) = &spec.settings {
+        let _ = write!(
+            out,
+            "settings:{}:{};",
+            settings.label,
+            settings.accelerator.as_deref().unwrap_or("")
+        );
+    }
     for top in &spec.menus {
         let _ = write!(out, "{}:{}[", top.id, top.label);
         walk(&mut out, &top.items);
@@ -334,6 +369,21 @@ mod tests {
             MenuNode::Item { accelerator: Some(a), .. } if a == "CmdOrCtrl+S"
         ));
         assert!(matches!(&spec.menus[0].items[2], MenuNode::Check { accelerator: None, .. }));
+        assert!(spec.settings.is_none());
+    }
+
+    #[test]
+    fn parses_the_settings_item_and_rebuilds_when_its_key_changes() {
+        let parse = |json: &str| -> MenuSpec { serde_json::from_str(json).unwrap() };
+        let a = parse(
+            r#"{"menus":[],"settings":{"label":"Settings…","accelerator":"CmdOrCtrl+Comma"}}"#,
+        );
+        let b = parse(r#"{"menus":[],"settings":{"label":"Settings…","accelerator":null}}"#);
+        assert!(matches!(
+            &a.settings,
+            Some(SettingsItem { accelerator: Some(k), .. }) if k == "CmdOrCtrl+Comma"
+        ));
+        assert_ne!(shape_of(&a), shape_of(&b));
     }
 
     #[test]

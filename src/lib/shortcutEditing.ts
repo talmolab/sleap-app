@@ -20,7 +20,7 @@ import {
 
 /** The editable actions, grouped as the Shortcuts dialog lists them. */
 export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
-  File: ["new", "open", "save", "save as", "close", "export clip", "export_analysis_current"],
+  File: ["new", "open", "open video", "save", "save as", "close", "preferences", "export clip", "export_analysis_current"],
   Navigation: [
     "frame next",
     "frame prev",
@@ -30,6 +30,7 @@ export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
     "frame prev large step",
     "goto start",
     "goto end",
+    "play/pause",
     "goto next labeled",
     "goto prev labeled",
     "goto next suggestion",
@@ -58,6 +59,8 @@ export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
     "merge instance",
     "select instance nodes",
     "toggle node visibility",
+    "mark node unlabeled",
+    "mark node absent",
     "accept all predictions",
     "mark negative",
     "copy instance",
@@ -228,7 +231,7 @@ const OTHER_SYSTEM: Record<string, string> = {
 };
 
 /** The actions that may have Space (it also pans the view while held). */
-const SPACE_ACTIONS = new Set(["goto next suggestion", "goto prev suggestion"]);
+const SPACE_ACTIONS = new Set(["play/pause", "goto next suggestion", "goto prev suggestion"]);
 
 function lookup(table: Record<string, string>, key: string, mac: boolean): string | null {
   for (const [reserved, label] of Object.entries(table)) {
@@ -239,8 +242,8 @@ function lookup(table: Record<string, string>, key: string, mac: boolean): strin
 
 /**
  * What a key is reserved for, or null if it's free to assign: keys the app
- * always uses (Undo, …), Space (hold-to-pan) for anything but the suggestion
- * keys, and keys the system, the browser or the macOS desktop app's own menus
+ * always uses (Undo, …), Space (hold-to-pan) for anything but Play/Pause and
+ * the suggestion keys, and keys the system, the browser or the macOS desktop app's own menus
  * keep. An action may always keep its own default keys, even where the
  * platform takes one (e.g. ⌘N in a browser): that's no worse than today.
  */

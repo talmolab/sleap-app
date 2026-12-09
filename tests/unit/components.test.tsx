@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
+import { fullText } from "./helpers/fullText";
 
 // Mock the useFileIO hook used by WelcomeScreen
 vi.mock("@/hooks/useFileIO", () => ({
@@ -52,12 +53,15 @@ describe("Component rendering", () => {
       expect(container).toBeTruthy();
     });
 
-    it("shows 'No project loaded' when no labels", async () => {
+    it("shows 'No project loaded', Browser badge, and hides labeling-mode button when no labels", async () => {
       const { StatusBar } = await import(
         "@/components/layout/StatusBar"
       );
       render(<StatusBar />);
       expect(screen.getByText("No project loaded")).toBeInTheDocument();
+      expect(screen.getByText("Browser")).toBeInTheDocument();
+      expect(screen.queryByText("Tauri FS")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("status-labeling-mode-button")).not.toBeInTheDocument();
     });
 
     it("shows filename when project is loaded", async () => {
@@ -141,7 +145,7 @@ describe("Component rendering", () => {
       );
       render(<StatusBar />);
       // StatusBar shows a 0-based frame counter: frameIdx 42 of 100 -> "Frame 42 / 99".
-      expect(screen.getByText(/Frame 42 \/ 99/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Frame 42 \/ 99/))).toBeInTheDocument();
     });
 
     it("shows user-labeled frame count", async () => {
@@ -179,7 +183,7 @@ describe("Component rendering", () => {
         "@/components/layout/StatusBar"
       );
       render(<StatusBar />);
-      expect(screen.getByText(/Labeled: 2/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Labeled: 2/))).toBeInTheDocument();
     });
 
     it("shows Video index out of total", async () => {
@@ -202,7 +206,7 @@ describe("Component rendering", () => {
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(/Video 2\s*\/\s*2/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Video 2\s*\/\s*2/))).toBeInTheDocument();
     });
 
     it("shows in-video / in-project labeled split with >1 video", async () => {
@@ -236,8 +240,8 @@ describe("Component rendering", () => {
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(/2 in video/)).toBeInTheDocument();
-      expect(screen.getByText(/3 in project/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/2 in video/))).toBeInTheDocument();
+      expect(screen.getByText(fullText(/3 in project/))).toBeInTheDocument();
     });
 
     it("shows predicted frames count and percentage when > 0", async () => {
@@ -361,7 +365,7 @@ describe("Component rendering", () => {
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(/Frames 4-9 selected/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Frames 4-9 selected/))).toBeInTheDocument();
     });
   });
 
@@ -397,14 +401,27 @@ describe("Component rendering", () => {
       expect(useAppStore.getState().newProjectDialogOpen).toBe(true);
     });
 
-    it("shows a drag-and-drop hint", async () => {
+    it("shows a drag-and-drop hint for projects and videos", async () => {
       const { WelcomeScreen } = await import(
         "@/components/layout/WelcomeScreen"
       );
       render(<WelcomeScreen />);
       expect(
-        screen.getByText(/drag .* drop a .slp file/i)
+        screen.getByText(/drag .* drop a \.slp project or video/i)
       ).toBeInTheDocument();
+    });
+
+    it("renders the responsive DOM logo and hides Environment button on web", async () => {
+      const { WelcomeScreen } = await import(
+        "@/components/layout/WelcomeScreen"
+      );
+      render(<WelcomeScreen />);
+      const logo = screen.getByTestId("welcome-logo");
+      expect(logo.tagName).toBe("IMG");
+      expect(logo.getAttribute("src")).toContain("icon.png");
+      expect(
+        screen.queryByRole("button", { name: /Environment/i })
+      ).not.toBeInTheDocument();
     });
   });
 

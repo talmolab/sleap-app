@@ -6,7 +6,15 @@
  */
 import type { TrackJobSpec } from "@/lib/sleapConnect";
 import type { InferenceConfig } from "@/stores/inferenceStore";
-import { isBoxPipeline } from "@/platform/inferenceArgs";
+import {
+  hasNonDefaultBboxVisBeta,
+  hasNonDefaultChiralityView,
+  hasNonDefaultPoseNmsBoxIou,
+  hasNonDefaultPoseNmsOksThreshold,
+  hasNonDefaultProbposeThreshold,
+  isBoxPipeline,
+  normalizeIntegralRefinement,
+} from "@/platform/inferenceArgs";
 
 export interface RemoteTrackSpecContext {
   /** Worker-side labels/data path. */
@@ -57,14 +65,47 @@ function sampleRandom(totalFrames: number, count: number, random: () => number):
 
 /** Model/tracking/filter fields common to every track spec of a run. */
 function trackOptionFields(config: InferenceConfig) {
+  const refinement = normalizeIntegralRefinement(config.integralRefinement);
+  const trackOn =
+    config.tracking &&
+    config.pipeline !== "bbox" &&
+    !(config.pipeline === "centroid" && config.centroidOutput === "centroid");
   return {
     model_paths: config.modelPaths,
     batch_size: config.batchSize,
     peak_threshold: config.peakThreshold,
     max_instances: config.maxInstances ?? undefined,
+    integral_refinement: refinement,
+    integral_patch_size:
+      refinement !== "none" && refinement !== "dark" && refinement !== "local"
+        ? config.integralPatchSize
+        : undefined,
+    precision: config.precision && config.precision !== "32" ? config.precision : undefined,
+    upload_batches: config.uploadBatches || undefined,
+    flip_test: config.flipTest || undefined,
+    rescore: config.rescore || undefined,
     bbox_nms_iou: isBoxPipeline(config.pipeline) && config.bboxNmsIou != null ? config.bboxNmsIou : undefined,
-    integral_refinement: config.integralRefinement ? ("integral" as const) : ("none" as const),
-    integral_patch_size: config.integralRefinement ? config.integralPatchSize : undefined,
+    ...(hasNonDefaultBboxVisBeta(config.bboxVisBeta)
+      ? { bbox_vis_beta: config.bboxVisBeta }
+      : {}),
+    ...(hasNonDefaultProbposeThreshold(config.probposeThreshold)
+      ? { probpose_threshold: config.probposeThreshold }
+      : {}),
+    ...(hasNonDefaultChiralityView(config.chiralityView)
+      ? { chirality_view: config.chiralityView }
+      : {}),
+    ...(hasNonDefaultPoseNmsOksThreshold(config.poseNmsOksThreshold)
+      ? { pose_nms_oks_threshold: config.poseNmsOksThreshold }
+      : {}),
+    ...(hasNonDefaultPoseNmsBoxIou(config.poseNmsBoxIou)
+      ? { pose_nms_box_iou: config.poseNmsBoxIou }
+      : {}),
+    slp_version: config.slpVersion && config.slpVersion !== "auto" ? config.slpVersion : undefined,
+    centroid_only: config.pipeline === "centroid" ? true : undefined,
+    centroid_output:
+      config.pipeline === "centroid" && config.centroidOutput === "centroid"
+        ? ("centroid" as const)
+        : undefined,
     ...(config.pipeline === "bottom-up" || config.pipeline === "bottom-up-id"
       ? {
           n_points: config.nPoints,
@@ -76,51 +117,51 @@ function trackOptionFields(config: InferenceConfig) {
     device: config.device !== "auto" ? config.device : undefined,
     runtime: config.runtime && config.runtime !== "auto" ? config.runtime : undefined,
     exclude_user_labeled: config.excludeUserLabeled || undefined,
-    robust: config.tracking ? config.robust : undefined,
+    robust: trackOn ? config.robust : undefined,
     ensure_channels: config.ensureChannels !== "auto" ? config.ensureChannels : undefined,
-    tracker: config.tracking ? config.trackerMethod : undefined,
-    similarity: config.tracking ? config.similarityMethod : undefined,
-    match: config.tracking ? config.matchingMethod : undefined,
-    track_window: config.tracking ? config.trackingWindowSize : undefined,
-    max_tracks: config.tracking && config.maxTracks != null ? config.maxTracks : undefined,
-    connect_single_breaks: config.tracking && config.connectSingleBreaks ? true : undefined,
-    min_match_points: config.tracking ? config.minMatchPoints : undefined,
-    min_new_track_points: config.tracking ? config.minNewTrackPoints : undefined,
-    scoring_reduction: config.tracking ? config.scoringReduction : undefined,
+    tracker: trackOn ? config.trackerMethod : undefined,
+    similarity: trackOn ? config.similarityMethod : undefined,
+    match: trackOn ? config.matchingMethod : undefined,
+    track_window: trackOn ? config.trackingWindowSize : undefined,
+    max_tracks: trackOn && config.maxTracks != null ? config.maxTracks : undefined,
+    connect_single_breaks: trackOn && config.connectSingleBreaks ? true : undefined,
+    min_match_points: trackOn ? config.minMatchPoints : undefined,
+    min_new_track_points: trackOn ? config.minNewTrackPoints : undefined,
+    scoring_reduction: trackOn ? config.scoringReduction : undefined,
     tracking_target_instance_count:
-      config.tracking && config.trackingTargetInstanceCount != null
+      trackOn && config.trackingTargetInstanceCount != null
         ? config.trackingTargetInstanceCount
         : undefined,
     tracking_pre_cull_to_target:
-      config.tracking && config.trackingPreCullToTarget ? true : undefined,
+      trackOn && config.trackingPreCullToTarget ? true : undefined,
     tracking_pre_cull_iou_threshold:
-      config.tracking && config.trackingPreCullToTarget
+      trackOn && config.trackingPreCullToTarget
         ? config.trackingPreCullIouThreshold
         : undefined,
     tracking_clean_instance_count:
-      config.tracking && config.trackingCleanInstanceCount != null
+      trackOn && config.trackingCleanInstanceCount != null
         ? config.trackingCleanInstanceCount
         : undefined,
     tracking_clean_iou_threshold:
-      config.tracking && config.trackingCleanInstanceCount != null
+      trackOn && config.trackingCleanInstanceCount != null
         ? config.trackingCleanIouThreshold
         : undefined,
-    of_img_scale: config.tracking && config.trackerMethod === "flow" ? config.flowImgScale : undefined,
+    of_img_scale: trackOn && config.trackerMethod === "flow" ? config.flowImgScale : undefined,
     of_window_size:
-      config.tracking && config.trackerMethod === "flow" ? config.flowWindowSize : undefined,
+      trackOn && config.trackerMethod === "flow" ? config.flowWindowSize : undefined,
     of_max_levels:
-      config.tracking && config.trackerMethod === "flow" ? config.flowMaxLevels : undefined,
-    use_kalman: config.tracking && config.trackerMethod === "kalman" ? true : undefined,
+      trackOn && config.trackerMethod === "flow" ? config.flowMaxLevels : undefined,
+    use_kalman: trackOn && config.trackerMethod === "kalman" ? true : undefined,
     kf_track_features:
-      config.tracking && config.trackerMethod === "kalman" ? config.kfTrackFeatures : undefined,
+      trackOn && config.trackerMethod === "kalman" ? config.kfTrackFeatures : undefined,
     kf_init_frame_count:
-      config.tracking && config.trackerMethod === "kalman" ? config.kfInitFrameCount : undefined,
+      trackOn && config.trackerMethod === "kalman" ? config.kfInitFrameCount : undefined,
     kf_node_indices:
-      config.tracking && config.trackerMethod === "kalman" && config.kfNodeIndices.length > 0
+      trackOn && config.trackerMethod === "kalman" && config.kfNodeIndices.length > 0
         ? config.kfNodeIndices.join(",")
         : undefined,
     kf_reset_gap_size:
-      config.tracking && config.trackerMethod === "kalman" ? config.kfResetGapSize : undefined,
+      trackOn && config.trackerMethod === "kalman" ? config.kfResetGapSize : undefined,
     filter_overlapping: config.filterOverlapping || undefined,
     filter_overlapping_method: config.filterOverlapping ? config.filterMethod : undefined,
     filter_overlapping_threshold: config.filterOverlapping ? config.filterThreshold : undefined,

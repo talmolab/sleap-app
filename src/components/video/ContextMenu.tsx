@@ -10,7 +10,7 @@
  * - Merge another user instance into the selected one
  */
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type AnimationEvent, type ReactNode } from "react";
 import { Instance, PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
 import {
@@ -23,8 +23,16 @@ import {
   AddTrack,
   SetInstanceTrack,
   ToggleNodeVisibility,
+  SetPointState,
   MergeInstance,
 } from "../../commands";
+import {
+  getPointState,
+  hasPointCoords,
+  nextCyclePointState,
+  POINT_STATE_LABELS,
+  type PointState,
+} from "@/lib/pointState";
 import { cn } from "@/lib/utils";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentShortcut } from "@/lib/shortcutPrefs";
@@ -40,8 +48,55 @@ interface ContextMenuProps {
   nodeIdx: number | null;
   selectedNodes?: Set<string>;
   onToggleSelectedNodesVisibility?: () => void;
+  onSetSelectedNodesState?: (state: PointState) => void;
+  /** Asks to close: the parent sets `closing` and keeps the menu mounted. */
   onClose: () => void;
+  /** True while the menu fades out after `onClose`. */
+  closing?: boolean;
+  /** The fade-out has finished: the parent unmounts the menu now. */
+  onClosed?: () => void;
 }
+
+/*
+ * Open and close fades, matching the Radix menus (see `menu-fade-in` /
+ * `menu-fade-out` in index.css). A closing menu takes no pointer events, so
+ * a click during the fade reaches whatever is underneath.
+ */
+const FADE_IN = "animate-[menu-fade-in_100ms_ease-out]";
+const FADE_OUT = "pointer-events-none animate-[menu-fade-out_100ms_ease-in_forwards]";
+/** Unmount anyway if `animationend` never comes (no animation, hidden tab). */
+const FADE_OUT_FALLBACK_MS = 150;
+
+/** Calls `onDone` once `active` has held for the fade-out fallback time. */
+function useFadeOutFallback(active: boolean, onDone: () => void) {
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  });
+  useEffect(() => {
+    if (!active) return;
+    const t = setTimeout(() => onDoneRef.current(), FADE_OUT_FALLBACK_MS);
+    return () => clearTimeout(t);
+  }, [active]);
+}
+
+/** True when `e` is this element's own fade-out ending (not a child's). */
+function isOwnFadeOutEnd(e: AnimationEvent<HTMLElement>) {
+  return e.target === e.currentTarget && e.animationName === "menu-fade-out";
+}
+
+/**
+ * Holds its children still while `frozen`. A menu item runs its command as
+ * the menu starts to fade, and the command changes what the menu would show
+ * (Delete Instance drops the instance section); without this the menu would
+ * re-lay itself out mid-fade.
+ */
+const Frozen = memo(
+  function Frozen({ children }: { frozen: boolean; children: ReactNode }) {
+    return <>{children}</>;
+  },
+  (_prev, next) => next.frozen
+);
 
 export function ContextMenu({
   x,
@@ -50,8 +105,12 @@ export function ContextMenu({
   nodeIdx,
   selectedNodes,
   onToggleSelectedNodesVisibility,
+  onSetSelectedNodesState,
   onClose,
+  closing = false,
+  onClosed,
 }: ContextMenuProps) {
+  useFadeOutFallback(closing, () => onClosed?.());
   const labels = useAppStore((s) => s.labels);
   const instance = useAppStore((s) => s.instance);
   const labeledFrame = useAppStore((s) => s.labeledFrame);
@@ -106,12 +165,10 @@ export function ContextMenu({
     commandContext.execute(cmd, params);
   };
 
+  // A one-off method goes to the command as a parameter, so the saved
+  // placement method (a persisted preference) is never touched.
   const addWithMethod = (method: InstancePlacementMethod) => {
-    const store = useAppStore.getState();
-    const saved = store.instanceInitMethod;
-    store.set("instanceInitMethod", method);
-    exec(AddInstance, { location: sceneLocation });
-    store.set("instanceInitMethod", saved);
+    exec(AddInstance, { location: sceneLocation, method });
   };
 
   const hasInstance = instance !== null;
@@ -133,18 +190,56 @@ export function ContextMenu({
     <div
       ref={menuRef}
       data-tutorial-keep-clear
-      className="fixed z-50 min-w-[180px] bg-popover text-popover-foreground border border-border rounded-md shadow-md py-1"
+      data-state={closing ? "closed" : "open"}
+      className={cn(
+        "fixed z-50 min-w-[180px] bg-popover text-popover-foreground border border-border rounded-md shadow-md py-1",
+        closing ? FADE_OUT : FADE_IN
+      )}
       style={{ left: clampedPos.left, top: clampedPos.top }}
       onClick={(e) => e.stopPropagation()}
+      onAnimationEnd={(e) => {
+        if (closing && isOwnFadeOutEnd(e)) onClosed?.();
+      }}
     >
-      {/* Selected nodes visibility toggle */}
+      <Frozen frozen={closing}>
+      {/* Selected nodes state actions */}
       {selectedNodes && selectedNodes.size > 1 && !isPredicted && (
         <>
           <ContextMenuItem
-            label={`Toggle ${selectedNodes.size} Selected Nodes Visibility`}
-            shortcut="V"
+            label={`Cycle ${selectedNodes.size} Selected Nodes State`}
+            shortcut={formatShortcut(currentShortcut("toggle node visibility"))}
             onClick={() => {
               onToggleSelectedNodesVisibility?.();
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Visible`}
+            onClick={() => {
+              onSetSelectedNodesState?.("visible");
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Occluded`}
+            onClick={() => {
+              onSetSelectedNodesState?.("occluded");
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Unlabeled`}
+            shortcut={formatShortcut(currentShortcut("mark node unlabeled"))}
+            onClick={() => {
+              onSetSelectedNodesState?.("unlabeled");
+              onClose();
+            }}
+          />
+          <ContextMenuItem
+            label={`Mark ${selectedNodes.size} Selected Nodes Absent`}
+            shortcut={formatShortcut(currentShortcut("mark node absent"))}
+            onClick={() => {
+              onSetSelectedNodesState?.("absent");
               onClose();
             }}
           />
@@ -152,25 +247,57 @@ export function ContextMenu({
         </>
       )}
 
-      {/* Node-specific actions */}
-      {hasNode && !isPredicted && (
-        <>
-          <ContextMenuItem
-            label={
-              instance.points[nodeIdx!]?.visible
-                ? "Mark Node Non-Visible"
-                : "Mark Node Visible"
-            }
-            shortcut="V"
-            onClick={() => {
-              const lf = useAppStore.getState().labeledFrame;
-              const instanceIdx = lf ? lf.instances.indexOf(instance) : -1;
-              exec(ToggleNodeVisibility, { nodes: [{ instanceIdx, nodeIdx: nodeIdx! }] });
-            }}
-          />
-          <ContextMenuSeparator />
-        </>
-      )}
+      {/* Node-specific state actions */}
+      {hasNode && !isPredicted && (() => {
+        const pt = instance.points[nodeIdx!];
+        const nodeState: PointState = pt ? getPointState(pt) : "absent";
+        const placed = pt ? hasPointCoords(pt) : false;
+        const nextLabel = POINT_STATE_LABELS[nextCyclePointState(nodeState)];
+        const setSingleState = (state: PointState) => {
+          const lf = useAppStore.getState().labeledFrame;
+          const idx = lf ? lf.instances.indexOf(instance) : -1;
+          exec(SetPointState, { nodes: [{ instanceIdx: idx, nodeIdx: nodeIdx! }], state });
+        };
+        return (
+          <>
+            <ContextMenuItem
+              label={`Cycle Node State (→ ${nextLabel})`}
+              shortcut={formatShortcut(currentShortcut("toggle node visibility"))}
+              disabled={!placed}
+              onClick={() => {
+                const lf = useAppStore.getState().labeledFrame;
+                const idx = lf ? lf.instances.indexOf(instance) : -1;
+                exec(ToggleNodeVisibility, { nodes: [{ instanceIdx: idx, nodeIdx: nodeIdx! }] });
+              }}
+            />
+            <ContextMenuItem
+              label="Mark Node Visible"
+              active={nodeState === "visible"}
+              disabled={!placed}
+              onClick={() => setSingleState("visible")}
+            />
+            <ContextMenuItem
+              label="Mark Node Occluded"
+              active={nodeState === "occluded"}
+              disabled={!placed}
+              onClick={() => setSingleState("occluded")}
+            />
+            <ContextMenuItem
+              label="Mark Node Unlabeled"
+              shortcut={formatShortcut(currentShortcut("mark node unlabeled"))}
+              active={nodeState === "unlabeled"}
+              onClick={() => setSingleState("unlabeled")}
+            />
+            <ContextMenuItem
+              label="Mark Node Absent"
+              shortcut={formatShortcut(currentShortcut("mark node absent"))}
+              active={nodeState === "absent"}
+              onClick={() => setSingleState("absent")}
+            />
+            <ContextMenuSeparator />
+          </>
+        );
+      })()}
 
       {/* Instance actions */}
       {hasInstance && (
@@ -260,6 +387,7 @@ export function ContextMenu({
           void requestToggleNegativeFrame();
         }}
       />
+      </Frozen>
     </div>
   );
 }
@@ -311,6 +439,11 @@ function ContextMenuSubmenu({
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  // Stays true after `open` goes false, until the fade-out ends.
+  const [mounted, setMounted] = useState(false);
+  if (open && !mounted) setMounted(true);
+  const closing = mounted && !open;
+  useFadeOutFallback(closing, () => setMounted(false));
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   const triggerRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState<{ top?: number; bottom?: number; left?: number; right?: number }>({});
@@ -359,11 +492,18 @@ function ContextMenuSubmenu({
           <span>&#x25B8;</span>
         </span>
       </button>
-      {open && (
+      {mounted && (
         <div
           data-tutorial-keep-clear
-          className="absolute min-w-[160px] rounded-md border border-border bg-popover p-1 shadow-lg z-[100]"
+          data-state={closing ? "closed" : "open"}
+          className={cn(
+            "absolute min-w-[160px] rounded-md border border-border bg-popover p-1 shadow-lg z-[100]",
+            closing ? FADE_OUT : FADE_IN
+          )}
           style={position}
+          onAnimationEnd={(e) => {
+            if (closing && isOwnFadeOutEnd(e)) setMounted(false);
+          }}
         >
           {children}
         </div>

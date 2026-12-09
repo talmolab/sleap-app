@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  For running the Rust unit tests on Windows. The test program links the dialog
+  code, which needs version 6 of the common controls; without a manifest asking
+  for it Windows loads version 5 and the program dies at start with
+  STATUS_ENTRYPOINT_NOT_FOUND (0xc0000139). The app itself has a manifest built
+  in. Copy this next to the test program cargo names, as <program>.exe.manifest
+  (rust-platforms.yml does).
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>

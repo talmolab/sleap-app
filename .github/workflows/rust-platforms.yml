@@ -1,0 +1,84 @@
+name: Rust tests (Windows, macOS)
+
+# The Rust unit tests on the systems test.yml's Linux job doesn't cover: links and
+# permissions in the settings folder, process control and paths differ there. Each
+# is a full build of the desktop app's dependencies, so only when the Rust code
+# changes.
+
+on:
+  push:
+    branches: [main, "release/**"]
+    paths: ["src-tauri/**", ".github/workflows/rust-platforms.yml"]
+  pull_request:
+    branches: [main, "release/**"]
+    paths: ["src-tauri/**", ".github/workflows/rust-platforms.yml"]
+
+concurrency:
+  group: rust-platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      # No debug info: the build is nearly all of this job's time, and the cache's size.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      # Dependencies, which rarely change. Kept even when a test fails.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          cache-on-failure: true
+
+      # The Tauri build script insists that everything the bundle would include exists.
+      - name: Create placeholder frontend dist and bundle files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist src-tauri/binaries
+          TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
+          EXE=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            EXE=".exe"
+            mkdir -p src-tauri/windows/bin
+            touch src-tauri/windows/bin/slp_shell_ext.dll
+          fi
+          touch "src-tauri/binaries/ffmpeg-${TRIPLE}${EXE}" "src-tauri/binaries/ffprobe-${TRIPLE}${EXE}"
+          chmod +x "src-tauri/binaries/ffmpeg-${TRIPLE}${EXE}" "src-tauri/binaries/ffprobe-${TRIPLE}${EXE}"
+
+      - name: Build Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib --no-run
+
+      # Windows won't start the test program without the manifest the real app has
+      # built in (see the file): put it next to the program. Cargo says where that
+      # is, as the folder depends on its version.
+      - name: Add the test program's manifest (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        working-directory: src-tauri
+        run: |
+          set -euo pipefail
+          exe="$(cargo test --lib --no-run --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .profile.test and .executable) | .executable' |
+            tr -d '\r')"
+          echo "Test program: $exe"
+          test -f "$exe"
+          cp windows/unit-tests.manifest "$exe.manifest"
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib

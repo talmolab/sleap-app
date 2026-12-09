@@ -69,7 +69,7 @@ describe("Claude suggests row", () => {
     useProposalStore.getState().addFix(target, { 0: [5, 6], 2: null });
     renderReview();
     const row = screen.getByTestId("claude-suggestion");
-    expect(row.textContent).toContain("Claude suggests");
+    expect(row.textContent).toContain("AI suggests");
     const names = inst().skeleton.nodeNames;
     // Hand-test: the summary names the nodes ("Moves head · hides tail_base"), not just counts.
     expect(screen.getByTestId("claude-suggestion-summary").textContent).toBe(`Moves ${names[0]} · hides ${names[2]}`);
@@ -106,7 +106,7 @@ describe("Claude suggests row", () => {
     expect(inst().points[0].xy).toEqual([5, 6]);
     expect(screen.getByTestId("claude-suggestion").textContent).toContain("Accepted (Ctrl+Z to undo)");
     expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
-    expect(commandContext.undoCommandName).toBe("Claude: nose was on the ear");
+    expect(commandContext.undoCommandName).toBe("AI: nose was on the ear");
     act(() => {
       commandContext.undo();
     });
@@ -126,7 +126,7 @@ describe("Claude suggests row", () => {
     });
     expect(screen.getByTestId("claude-suggestion").textContent).toContain("Undone");
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
-    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video, 0)).toHaveLength(1);
+    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video)).toHaveLength(1);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Accept" }));
       await new Promise((r) => setTimeout(r, 0));
@@ -190,7 +190,7 @@ describe("review fixes", () => {
   it("shows Claude's reason in the undo label as written", async () => {
     useProposalStore.getState().addFix({ ...target, reason: "noseTip sat on theLeftWing" }, { 0: [5, 6] });
     await useProposalStore.getState().accept(useProposalStore.getState().proposals[0].id);
-    expect(commandContext.undoLabel).toBe("Claude: noseTip sat on theLeftWing");
+    expect(commandContext.undoLabel).toBe("AI: noseTip sat on theLeftWing");
   });
 
   // Why: if the instance can't be marked OK, the row must not say "Ignored".
@@ -235,22 +235,22 @@ describe("ghost pose", () => {
   // Why: the ghost must sit on the right instance and show moved and hidden nodes.
   it("maps a pending fix to the drawn instance with moved / hidden / same nodes", () => {
     useProposalStore.getState().addFix(target, { 0: [5, 6], 2: null });
-    const ghosts = proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video, 0);
+    const ghosts = proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video);
     expect(ghosts).toEqual([
       { instanceIdx: 1, nodes: [{ kind: "move", x: 5, y: 6 }, { kind: "same" }, { kind: "hide" }] },
     ]);
     // Not drawn on other frames, or once decided.
     const other = project.labels.find({ video: project.video, frameIdx: 10 })[0];
-    expect(proposalGhosts(useProposalStore.getState().proposals, other, project.video, 0)).toEqual([]);
+    expect(proposalGhosts(useProposalStore.getState().proposals, other, project.video)).toEqual([]);
     useProposalStore.getState().reject(useProposalStore.getState().proposals[0].id);
-    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video, 0)).toEqual([]);
+    expect(proposalGhosts(useProposalStore.getState().proposals, lf20(), project.video)).toEqual([]);
   });
 
   // Why: on a cropped video the canvas draws crop-local pixels, not stored (source) ones.
   it("draws cropped videos in crop-local pixels", () => {
     const cropped = { cropRect: [100, 50, 400, 300] } as unknown as typeof project.video;
     useProposalStore.getState().addFix(target, { 0: [150, 80] });
-    const [g] = proposalGhosts(useProposalStore.getState().proposals, lf20(), cropped, 0);
+    const [g] = proposalGhosts(useProposalStore.getState().proposals, lf20(), cropped);
     expect(g.nodes[0]).toEqual({ kind: "move", x: 50, y: 30 });
   });
 

@@ -120,7 +120,7 @@ export function OverlayModelsDialog({ open, onOpenChange }: OverlayModelsDialogP
 
   const handleBrowse = async (slot: string) => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const picked = await tauriOpen({
         directory: true,
         multiple: false,

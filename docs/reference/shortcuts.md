@@ -5,30 +5,34 @@ over from the legacy GUI.
 
 ++cmd++ is shown for macOS; on Windows and Linux it is ++ctrl++.
 
-**Help ▸ Keyboard Shortcuts…** shows these inside the app, and lets you
-change them; this page lists the defaults.
+**Help ▸ Keyboard Shortcuts…** opens the **Keyboard shortcuts** page of the
+Preferences window, which shows these inside the app and lets you change
+them; this page lists the defaults.
 
 ## Changing shortcuts
 
-In **Help ▸ Keyboard Shortcuts…**, click an action's key, then press the new
-key (++esc++ cancels). If another action already uses that key, the app asks
+In **Preferences ▸ Keyboard shortcuts** (**Help ▸ Keyboard Shortcuts…** opens
+it), click an action's key, then press the new key (++esc++ cancels). If another action already uses that key, the app asks
 whether to move it; if you say yes, the other action is left without a key.
 The ✕ next to a key removes it, and ↺ puts an action back on its default.
-Changes apply when you click **Save**, everywhere: on the canvas, in the
-menus (including the macOS menu bar), and in **Help ▸ Search Menus**.
+Like every preference, a change applies and is saved at once, everywhere: on
+the canvas, in the menus (including the macOS menu bar), and in **Help ▸
+Search Menus**. ++cmd+z++ in the Preferences window undoes the last change;
+undoing a move gives the key back to the action it came from.
 
 - Your shortcuts are saved on this computer with your other preferences.
-  **File ▸ Reset Preferences to Defaults…** (or **Reset to Defaults** in the
-  dialog) puts them all back.
+  **Reset all shortcuts** on that page puts them all back, as does
+  **Preferences ▸ Advanced ▸ Reset all preferences**.
 - **Export…** saves them as a `shortcuts.yaml` file, and **Import…** loads
-  one, for example to use the same keys on another computer. The file uses
+  one (it applies at once, and can be undone), for example to use the same keys on another computer. The file uses
   the same format as SLEAP's own `shortcuts.yaml`, so you can import your
   shortcuts from the legacy SLEAP GUI too (there, `Ctrl` means ++cmd++ on
   macOS). Entries you never changed in SLEAP keep this app's keys (for
   example ++t++ for node names and ++shift+m++ for Merge Instance).
 - Some keys can't be assigned: Undo/Redo, the text-size keys,
   ++cmd+1++–++cmd+9++ (set track), ++backspace++/++delete++ (delete selected
-  nodes) and ++space++ (hold to pan; only the suggestion keys may use it).
+  nodes) and ++space++ (hold to pan; only Play/Pause and the suggestion keys may
+  use it).
   Nor can keys the system or browser keep: ++cmd+tab++ and ++cmd+space++ on
   macOS; ++cmd+q++, ++cmd+h++, ++cmd+m++ and ++cmd+w++ in the macOS desktop
   app; and in a browser, its tab and window keys such as ++cmd+w++,
@@ -42,14 +46,17 @@ menus (including the macOS menu bar), and in **Help ▸ Search Menus**.
 |---|---|
 | New project | ++cmd+n++ |
 | Open project | ++cmd+o++ |
+| Open video (no project) | ++cmd+shift+o++ |
 | Save | ++cmd+s++ |
 | Save As | ++cmd+shift+s++ |
+| Preferences (opens or closes the window) | ++cmd+comma++ |
 | Quit | ++cmd+q++ |
 
 ## Frame navigation
 
 | Action | Shortcut |
 |---|---|
+| Play / pause | ++space++ (a quick tap; holding it pans) |
 | Next / previous frame | ++right++ / ++left++ |
 | ± 10 frames | ++cmd+right++ / ++cmd+left++ |
 | ± 100 frames | ++cmd+shift+right++ / ++cmd+shift+left++, or SLEAP's ++cmd+alt+right++ / ++cmd+alt+left++ (desktop app only on macOS: browsers there use it to switch tabs) |
@@ -67,7 +74,7 @@ menus (including the macOS menu bar), and in **Help ▸ Search Menus**.
 |---|---|
 | Next / previous labeled frame | ++alt+right++ / ++alt+left++ |
 | Next / previous user-labeled frame | ++cmd+u++ / ++cmd+shift+u++ |
-| Next / previous suggestion | ++space++ / ++shift+space++ |
+| Next / previous suggestion | ++bracket-right++ / ++bracket-left++ |
 | Next track spawn frame | ++cmd+e++ |
 | Last interacted frame | ++cmd+a++ |
 
@@ -172,9 +179,11 @@ Hold ++ctrl++ to zoom instead. Here ++ctrl++ means ++ctrl++ on macOS as well
 (as it does for ++ctrl++ + drag to clone): ++cmd++ with the scroll wheel does not
 zoom. A trackpad pinch zooms in Chrome and Edge.
 
-++space++ does three things. A **tap** jumps to the next suggestion — it fires on
-release, and is skipped if you clicked or dragged while holding it. A **hold**
-pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes.
+++space++ does three things. A **tap** plays or pauses — it fires on release,
+and is skipped if you held it longer than a moment or dragged while holding it. A **hold**
+pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes
+(and leaves playback as it was). Next / previous suggestion, which were ++space++ /
+++shift+space++ in legacy SLEAP, are ++bracket-right++ / ++bracket-left++ here.
 
 ## Models
 

@@ -10,6 +10,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
+import { resolveSleapNnStatus } from "@/lib/sleapNnVersion";
 import { isTauri } from "@/platform/index";
 
 export interface EnvironmentUpdateStatusInput {
@@ -124,13 +125,25 @@ export function useEnvironmentUpdateStatus() {
   const sleapNnTool = useEnvironmentStore((s) =>
     s.tools.find((t) => t.name === "sleap-nn")
   );
+  const sleapNnChannel = useEnvironmentStore((s) => s.sleapNnChannel);
+  const pypiVersions = useEnvironmentStore((s) => s.pypiVersions);
+  const extras = useEnvironmentStore((s) => s.extras);
+
+  const sleapNnStatus = resolveSleapNnStatus({
+    tool: sleapNnTool,
+    channel: sleapNnChannel,
+    pypi: pypiVersions,
+    installedSleapIoVersion: extras?.sleapIoVersion,
+  });
 
   const { available, title, label, showSetupNudge } =
     computeEnvironmentUpdateStatus({
       isTauri,
       uvAvailable: uv === null ? null : uv.available,
       sleapNnInstalled: !!sleapNnTool,
-      sleapNnUpdateAvailable: sleapNnTool?.updateAvailable ?? false,
+      sleapNnUpdateAvailable:
+        sleapNnStatus.sleapNnUpdateAvailable ||
+        sleapNnStatus.sleapIoUpdateAvailable,
       packagesSetupNudgeDismissed,
       stableUpdateAvailable,
       stableUpdateVersion,
@@ -178,17 +191,28 @@ export function UpdatePill({
       className="shrink-0 inline-flex items-center gap-1 rounded-full bg-orange-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-orange-500 animate-pulse"
     >
       {children}
+      {/* A span, not a <button>: the pill sits inside buttons (the Environment
+          button, the sidebar tab), and a button inside a button is invalid HTML. */}
       {onDismiss && (
-        <button
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Don't show this again"
           onClick={(e) => {
             e.stopPropagation();
             onDismiss();
           }}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" && e.key !== " ") return;
+            e.preventDefault();
+            e.stopPropagation();
+            onDismiss();
+          }}
           title="Don't show this again"
-          className="leading-none hover:text-orange-300"
+          className="leading-none cursor-pointer hover:text-orange-300"
         >
           <X className="h-2.5 w-2.5" />
-        </button>
+        </span>
       )}
     </span>
   );

@@ -14,6 +14,8 @@ export type { ChangeRecord } from "./CommandContext";
 export {
   NewProjectCommand,
   OpenProjectCommand,
+  OpenVideoCommand,
+  OpenImageFolderCommand,
   ImportAnalysisH5Command,
   ImportNwbCommand,
   ImportCocoCommand,
@@ -106,6 +108,8 @@ export {
   AddInstancesFromAllPredictionsInProject,
   BeginEdit,
   ToggleNodeVisibility,
+  SetPointState,
+  SetRecordMetadata,
   MoveInstance,
   RotateInstance,
 } from "./editCommands";

@@ -43,6 +43,8 @@ import {
   Video,
   loadSlp,
   saveSlpToBytes,
+  setSourceAccess,
+  sourceMarkOf,
 } from "@talmolab/sleap-io.js";
 
 const skeleton = new Skeleton({ nodes: ["a", "b"], name: "s" });
@@ -479,5 +481,249 @@ describe("open-time check", () => {
       { key: KEEP_CHOICE, label: "Keep as is", primary: true },
     ]);
     expect(req.hideCancel).toBe(true);
+  });
+
+  // SLP 3.0 View-only guard: never prompt, probe, mutate provenance, or markChanged.
+  it("skips prompts, provenance mutation, and markChanged on View-only SLP 3.0 files", async () => {
+    const seedVideo = makeVideo("/data/v3_trimmed.mp4", 2);
+    const seedFrame = new LabeledFrame({
+      video: seedVideo,
+      frameIdx: 5,
+      instances: [user(5)],
+      metadata: { annotator: "alice" },
+    });
+    const seed = new Labels({
+      videos: [seedVideo],
+      skeletons: [skeleton],
+      labeledFrames: [seedFrame],
+    });
+    const v3Bytes = await saveSlpToBytes(seed, { slpVersion: "v3" });
+    const viewOnlyLabels = await loadSlp(v3Bytes, { openVideos: false, format3: "view" });
+    expect(viewOnlyLabels.sourceFormat?.access).toBe("view");
+    viewOnlyLabels.videos[0].backend = {
+      hiddenLeadingFrames: 2,
+    } as unknown as Video["backend"];
+
+    useAppStore.setState(useAppStore.getInitialState());
+    expectEditListCheck(viewOnlyLabels);
+    useAppStore.getState().setLabels(viewOnlyLabels, "v3_trimmed.slp", "/data/v3_trimmed.slp");
+    expect(useAppStore.getState().hasChanges).toBe(false);
+
+    const { d, calls } = deps(viewOnlyLabels, KEEP_CHOICE, { supported: true, hidden: 2 });
+    const origKeep = d.keep;
+    d.keep = (l, v) => {
+      origKeep(l, v);
+      useAppStore.getState().markChanged();
+    };
+    await runEditListCheck(viewOnlyLabels, d);
+
+    expect(calls.prompts).toEqual([]);
+    expect(calls.shifts).toEqual([]);
+    expect(calls.probes).toEqual([]);
+    expect(viewOnlyLabels.provenance[FRAME_INDEX_PROVENANCE_KEY]).toBeUndefined();
+    expect(useAppStore.getState().hasChanges).toBe(false);
+
+    // Even when a video wasn't marked as file-sourced (normally stamped "ffmpeg"),
+    // a View-only file must not mutate provenance.
+    const viewOnlyFresh = await loadSlp(v3Bytes, { openVideos: false, format3: "view" });
+    viewOnlyFresh.videos[0].backend = {
+      hiddenLeadingFrames: 2,
+    } as unknown as Video["backend"];
+    await runEditListCheck(viewOnlyFresh, deps(viewOnlyFresh, SHIFT_CHOICE).d);
+    expect(viewOnlyFresh.provenance[FRAME_INDEX_PROVENANCE_KEY]).toBeUndefined();
+
+    // Deferred video probing is also skipped while View only.
+    viewOnlyLabels.videos[0].backend = null;
+    await runEditListCheck(viewOnlyLabels, d, { probe: true });
+    expect(calls.probes).toEqual([]);
+
+    // Once editing is allowed, the check runs normally.
+    setSourceAccess(viewOnlyLabels, "keep");
+    viewOnlyLabels.videos[0].backend = {
+      hiddenLeadingFrames: 2,
+    } as unknown as Video["backend"];
+    await runEditListCheck(viewOnlyLabels, d);
+    expect(calls.prompts).toEqual(["Frame numbers changed for “v3_trimmed.mp4”"]);
+    expect(getVideoRecord(viewOnlyLabels, viewOnlyLabels.videos[0])).toBe("kept");
+  });
+});
+
+describe("applyLabelShift SLP 3.0 metadata & source mark preservation", () => {
+  it("preserves and merges LabeledFrame.metadata and copies source marks onto every rebuilt frame", async () => {
+    const seedVideo = makeVideo("/data/v3_meta.mp4", 2);
+    const f3 = new LabeledFrame({
+      video: seedVideo,
+      frameIdx: 3,
+      instances: [pred(30)],
+      metadata: { pipeline: "pred_v1", shared: "stay" },
+    });
+    const f5 = new LabeledFrame({
+      video: seedVideo,
+      frameIdx: 5,
+      instances: [pred(50), user(5)],
+      metadata: { annotator: "alice", shared: "move" },
+    });
+    const f8 = new LabeledFrame({
+      video: seedVideo,
+      frameIdx: 8,
+      instances: [user(8)],
+      metadata: { note: "moved_only", batch: 7 },
+    });
+    const f10 = new LabeledFrame({
+      video: seedVideo,
+      frameIdx: 10,
+      instances: [pred(100)],
+      metadata: { kept_only: true },
+    });
+    const f12 = new LabeledFrame({
+      video: seedVideo,
+      frameIdx: 12,
+      instances: [],
+      metadata: { qc_flag: "reviewed" },
+    });
+
+    const seed = new Labels({
+      videos: [seedVideo],
+      skeletons: [skeleton],
+      labeledFrames: [f3, f5, f8, f10, f12],
+    });
+    const v3Bytes = await saveSlpToBytes(seed, { slpVersion: "v3" });
+    const labels = await loadSlp(v3Bytes, { openVideos: false, format3: "keep" });
+    const video = labels.videos[0];
+    const expectedMark = sourceMarkOf(labels.labeledFrames[0]);
+    expect(expectedMark?.formatId).toBe(3);
+    expect(expectedMark?.access).toBe("keep");
+
+    applyLabelShift(labels, video, 2);
+
+    const rebuilt3 = at(labels, video, 3)!;
+    const rebuilt5 = at(labels, video, 5)!;
+    const rebuilt6 = at(labels, video, 6)!;
+    const rebuilt10 = at(labels, video, 10)!;
+    const rebuilt12 = at(labels, video, 12)!;
+    expect(at(labels, video, 8)).toBeNull();
+
+    // Metadata preserved/merged across merged, split, moved-only, stayed-only, and metadata-only frames.
+    expect(rebuilt3.metadata).toEqual({
+      pipeline: "pred_v1",
+      annotator: "alice",
+      shared: "move",
+    });
+    expect(rebuilt5.metadata).toEqual({ annotator: "alice", shared: "move" });
+    expect(rebuilt6.metadata).toEqual({ note: "moved_only", batch: 7 });
+    expect(rebuilt10.metadata).toEqual({ kept_only: true });
+    expect(rebuilt12.metadata).toEqual({ qc_flag: "reviewed" });
+
+    // Every rebuilt LabeledFrame carries the format 3.0 source mark.
+    for (const lf of [rebuilt3, rebuilt5, rebuilt6, rebuilt10, rebuilt12]) {
+      expect(sourceMarkOf(lf)).toBe(expectedMark);
+    }
+
+    // Rebuilt frames do not alias the same mutable metadata object.
+    rebuilt3.metadata.annotator = "bob";
+    expect(rebuilt5.metadata.annotator).toBe("alice");
+
+    // Round-trip save + reload keeps the metadata on disk in format 3.0.
+    const reloaded = await loadSlp(await saveSlpToBytes(labels), { openVideos: false });
+    expect(at(reloaded, reloaded.videos[0], 3)?.metadata).toEqual({
+      pipeline: "pred_v1",
+      annotator: "bob",
+      shared: "move",
+    });
+    expect(at(reloaded, reloaded.videos[0], 6)?.metadata).toEqual({
+      note: "moved_only",
+      batch: 7,
+    });
+  });
+
+  it("keeps a restrictive view-only source mark when merging stayed and moved frames", async () => {
+    const vKeep = makeVideo("/data/v3_mix.mp4", 2);
+    const keepSeed = new Labels({
+      videos: [vKeep],
+      skeletons: [skeleton],
+      labeledFrames: [
+        new LabeledFrame({
+          video: vKeep,
+          frameIdx: 5,
+          instances: [user(5)],
+          metadata: { from: "keep" },
+        }),
+      ],
+    });
+    const viewSeed = new Labels({
+      videos: [vKeep],
+      skeletons: [skeleton],
+      labeledFrames: [
+        new LabeledFrame({
+          video: vKeep,
+          frameIdx: 3,
+          instances: [pred(30)],
+          metadata: { from: "view" },
+        }),
+      ],
+    });
+    const keepLoaded = await loadSlp(await saveSlpToBytes(keepSeed, { slpVersion: "v3" }), {
+      openVideos: false,
+      format3: "keep",
+    });
+    const viewLoaded = await loadSlp(await saveSlpToBytes(viewSeed, { slpVersion: "v3" }), {
+      openVideos: false,
+      format3: "view",
+    });
+
+    const video = keepLoaded.videos[0];
+    const viewFrame = viewLoaded.labeledFrames[0];
+    viewFrame.video = video;
+    keepLoaded.labeledFrames.unshift(viewFrame);
+    keepLoaded.reindex();
+
+    expect(sourceMarkOf(viewFrame)?.access).toBe("view");
+    expect(sourceMarkOf(keepLoaded.labeledFrames[1])?.access).toBe("keep");
+
+    applyLabelShift(keepLoaded, video, 2);
+
+    const merged = at(keepLoaded, video, 3)!;
+    expect(merged.instances).toHaveLength(2);
+    expect(sourceMarkOf(merged)?.access).toBe("view");
+  });
+
+  it("preserves LabeledFrame.metadata and source marks across ShiftVideoLabelsCommand undo/redo", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    const seedVideo = makeVideo("/data/v3_undo.mp4", 2);
+    const seed = new Labels({
+      videos: [seedVideo],
+      skeletons: [skeleton],
+      labeledFrames: [
+        new LabeledFrame({
+          video: seedVideo,
+          frameIdx: 6,
+          instances: [user(6)],
+          metadata: { reviewer: "carol" },
+        }),
+      ],
+    });
+    const labels = await loadSlp(await saveSlpToBytes(seed, { slpVersion: "v3" }), {
+      openVideos: false,
+      format3: "keep",
+    });
+    const video = labels.videos[0];
+    const origMark = sourceMarkOf(labels.labeledFrames[0]);
+    expect(origMark?.formatId).toBe(3);
+
+    useAppStore.getState().setLabels(labels, "v3_undo.slp");
+    useAppStore.getState().setVideo(video);
+    const ctx = new CommandContext();
+
+    await ctx.execute(ShiftVideoLabelsCommand, { video, by: 2 });
+    expect(at(labels, video, 4)?.metadata).toEqual({ reviewer: "carol" });
+    expect(sourceMarkOf(at(labels, video, 4)!)).toBe(origMark);
+
+    expect(ctx.undo()).toBe(true);
+    expect(at(labels, video, 6)?.metadata).toEqual({ reviewer: "carol" });
+    expect(sourceMarkOf(at(labels, video, 6)!)).toBe(origMark);
+
+    expect(ctx.redo()).toBe(true);
+    expect(at(labels, video, 4)?.metadata).toEqual({ reviewer: "carol" });
+    expect(sourceMarkOf(at(labels, video, 4)!)).toBe(origMark);
   });
 });

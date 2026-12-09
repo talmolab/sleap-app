@@ -35,7 +35,14 @@ import {
   buildSerializableEmbedPlan,
   appendEncodedVideos,
 } from "@talmolab/sleap-io.js";
-import type { EmbedOption, Labels, SlpWriteOptions } from "@talmolab/sleap-io.js";
+import type {
+  EmbedOption,
+  Labels,
+  SlpVersion,
+  SlpWriteOptions,
+} from "@talmolab/sleap-io.js";
+import type { UnlabeledAs } from "@/lib/slpFormatStatus";
+import { withImageFormat, type PackageImageOptions } from "@/lib/packageImageFormat";
 
 // Same derivation as loadProject.ts / saveEmbeddedPkgStreaming.ts: h5wasm served
 // same-origin (works with or without cross-origin isolation).
@@ -95,7 +102,8 @@ export async function saveEmbeddedPkgOpfs(
   labels: Labels,
   source: FileSystemFileHandle | File,
   destHandle: FileSystemFileHandle,
-  onProgress?: (done: number, total: number) => void
+  onProgress?: (done: number, total: number) => void,
+  formatOptions?: { slpVersion?: SlpVersion; unlabeledAs?: UnlabeledAs }
 ): Promise<string> {
   // Re-read the source FRESH: a File snapshot captured at open time may be stale
   // by now (the native Save dialog stole focus, time elapsed, or it lives on a
@@ -105,7 +113,12 @@ export async function saveEmbeddedPkgOpfs(
   const sourceFile = "getFile" in source ? await source.getFile() : source;
 
   // 1. Small structure (labels/metadata, no embedded images).
-  const structureBytes = await saveSlpStructureToBytes(labels, { embed: false });
+  const structureOpts: SlpWriteOptions = { embed: false };
+  if (formatOptions?.slpVersion) structureOpts.slpVersion = formatOptions.slpVersion;
+  if (formatOptions?.slpVersion === "v2" && formatOptions?.unlabeledAs) {
+    structureOpts.unlabeledAs = formatOptions.unlabeledAs;
+  }
+  const structureBytes = await saveSlpStructureToBytes(labels, structureOpts);
 
   // Plan the raw-copy of already-embedded images. Throws if any video would need
   // the encode (new-embed) path — out of scope for this re-save writer.
@@ -147,9 +160,10 @@ export async function saveEmbeddedPkgOpfs(
  * an mp4 project) into the pre-acquired `destHandle`, the same way as
  * {@link saveEmbeddedPkgOpfs}: the small structure is seeded into an OPFS file,
  * then each embedded frame is read here (an mp4 decodes in its own worker) and
- * PNG-encoded + appended by the writer's worker, so the window stays responsive
- * and only a few frames are in memory at a time. Finally the OPFS file is
- * streamed into `destHandle`. Returns the saved file name.
+ * encoded (PNG, or JPEG with `image`) + appended by the writer's worker, so
+ * the window stays responsive and only a few frames are in memory at a time.
+ * Finally the OPFS file is streamed into `destHandle`. Returns the saved file
+ * name.
  *
  * `onProgress` returning `false` cancels (io throws `ExportCancelled`); the
  * staging file is removed on any failure, and the destination is left as the
@@ -158,12 +172,30 @@ export async function saveEmbeddedPkgOpfs(
 export async function exportNewPkgOpfs(
   labels: Labels,
   destHandle: FileSystemFileHandle,
-  options: { embed: EmbedOption; onProgress?: SlpWriteOptions["onProgress"] }
+  options: {
+    embed: EmbedOption;
+    onProgress?: SlpWriteOptions["onProgress"];
+    /** The package's frame format; absent or PNG writes as before. */
+    image?: PackageImageOptions;
+    /** Target SLP layout (`"auto"` / `"v2"` / `"v3"`). */
+    slpVersion?: SlpVersion;
+    /** How unlabeled points are handled when `slpVersion === "v2"`. */
+    unlabeledAs?: UnlabeledAs;
+  }
 ): Promise<string> {
-  const structureBytes = await saveSlpStructureToBytes(labels, { embed: options.embed });
-  const plan = await buildSerializableEmbedPlan(labels, options.embed, "", {
-    allowEncode: true,
-  });
+  const baseStructureOpts = withImageFormat({ embed: options.embed }, options.image);
+  const structureOpts: SlpWriteOptions = { ...baseStructureOpts };
+  if (options.slpVersion) structureOpts.slpVersion = options.slpVersion;
+  if (options.slpVersion === "v2" && options.unlabeledAs) {
+    structureOpts.unlabeledAs = options.unlabeledAs;
+  }
+  const structureBytes = await saveSlpStructureToBytes(labels, structureOpts);
+  const plan = await buildSerializableEmbedPlan(
+    labels,
+    options.embed,
+    "",
+    withImageFormat({ allowEncode: true }, options.image)
+  );
 
   const opfsPath = newOpfsPath();
   try {

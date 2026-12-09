@@ -90,14 +90,23 @@ Claude Code). For native MCP tool use instead of the CLI, run `tauri-pilot mcp`.
 > the existing server instead of killing it:
 > `bun run tauri dev --config '{"build":{"beforeDevCommand":""}}'`
 
+## Usage analytics
+The app reports feature usage and errors to `analytics.sleap.ai` (Help ▸ Share Usage Data). Map of the whole system, across this repo, `sleap-analytics-service` and `sleap-analytics`: `docs/.internal/analytics.md`.
+- Code: `src/lib/analytics/` (+ `src-tauri/src/analytics.rs` for the desktop transport). App code calls only the leaf API in `src/lib/analytics/index.ts`.
+- `src/lib/analytics/events.ts` is the catalog of everything that can be sent. Adding an event or property means updating `docs/usage-data.md` in the same change.
+- Never put file names, paths, video/project/node/track names or anything the user typed into an event. Free text goes through `scrubText`; counts describing a project go through `bucket`.
+- Dev builds and automated browsers never report. To exercise it locally see "Testing it locally" in the map.
+
 # Deployment
 - On push to `main`:
   - Deployed to: `https://app.sleap.ai/main/`
 - `https://app.sleap.ai/dev/`:
   - Synced with the desktop app's "dev" update channel instead — refreshed nightly (or on-demand via `workflow_dispatch`), not on every push. See `.github/workflows/build-dev.yml`.
+  - The desktop Dev channel can also follow a `release/*` branch (no other branch gets a dev build). Running that workflow on one by hand publishes a `dev-release/<x>` release, which puts the branch in the app's list; it has no web deployment.
 - On GitHub Release (full release or pre-release), **after `build.yml` succeeds** — not when the release is published:
   - Deployed to its own permanent path, never touched again: `https://app.sleap.ai/<tag>/` (e.g. `/v0.1.2-1/`).
   - A full (non-prerelease) release also becomes: `https://app.sleap.ai` (stable/root).
+  - "Full" vs. "pre-release" is the checkbox on the GitHub release, not the version. `build.yml`'s `validate` job fails a `-N` tag whose release is not marked as a pre-release, so it cannot reach the stable channel or the stable site; tick the box and re-run.
   - If it's genuinely the highest known version (release or pre-release), also becomes: `https://app.sleap.ai/latest/`.
   - Tauri installer is built and attached to the release.
   - The web deploy is deliberately gated on the desktop build *succeeding*: a release is atomic, so if any platform's installer fails to build, app.sleap.ai must not start serving that version either. Re-running the failed platform leg re-fires the deploy on success — there is no manual deploy step. (`/latest/` also requires the release's `latest.json` asset, which only exists once `build.yml` has finished; checking for it on `release: published` could never pass, which is why `/latest/` was never deployed before this was wired up.)

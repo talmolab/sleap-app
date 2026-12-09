@@ -35,13 +35,13 @@ describe("defaultOutputDir", () => {
     expect(checked).toEqual(["/root/vast/amick/tutorial"]);
   });
 
-  it("falls back to <serve folder>/sleap-connect/<project> when the project folder isn't on the worker", async () => {
+  it("falls back to <serve folder>/sleap-runs/<project> when the project folder isn't on the worker", async () => {
     const result = await defaultOutputDir({
       ...base,
       projectPath: "/Users/me/Desktop/labels.v002.slp",
       isSharedFolder: async () => true,
     });
-    expect(result).toEqual({ dir: "/root/vast/amick/sleap-connect/labels.v002", source: "serve-folder" });
+    expect(result).toEqual({ dir: "/root/vast/amick/sleap-runs/labels.v002", source: "serve-folder" });
   });
 
   it("falls back when the mapped folder doesn't exist there", async () => {

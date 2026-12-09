@@ -39,37 +39,54 @@ export interface ChoiceRequest {
    * Esc / click-outside / ✕ still resolve `null`; the caller decides what that means.
    */
   hideCancel?: boolean;
+  /**
+   * Show an "Always do this" checkbox; whether it was ticked comes back from
+   * {@link choiceDialogRemember}. Only for prompts with a matching preference.
+   */
+  rememberable?: boolean;
+}
+
+/** The answer to a prompt, and whether "Always do this" was ticked. */
+export interface ChoiceReply {
+  key: string | null;
+  remember: boolean;
 }
 
 interface ChoiceStore {
   request: ChoiceRequest | null;
-  /** Show the modal; resolves the chosen option key, or null on cancel/dismiss. */
-  choose: (req: ChoiceRequest) => Promise<string | null>;
+  /** Show the modal; resolves the chosen option key (and the checkbox), or null on cancel/dismiss. */
+  choose: (req: ChoiceRequest) => Promise<ChoiceReply>;
   /** Answer the active request (from the dialog buttons / dismiss). */
-  respond: (key: string | null) => void;
+  respond: (key: string | null, remember?: boolean) => void;
 }
 
 // Single pending resolver — prompts are sequential; a new request supersedes any
 // pending one (resolved null). Not render state, so kept out of the store.
-let resolver: ((key: string | null) => void) | null = null;
+let resolver: ((reply: ChoiceReply) => void) | null = null;
 
 export const useChoiceStore = create<ChoiceStore>((set) => ({
   request: null,
   choose: (req) =>
-    new Promise<string | null>((resolve) => {
-      resolver?.(null); // supersede any prior pending prompt
+    new Promise<ChoiceReply>((resolve) => {
+      resolver?.({ key: null, remember: false }); // supersede any prior pending prompt
       resolver = resolve;
       set({ request: req });
     }),
-  respond: (key) => {
+  respond: (key, remember = false) => {
     const r = resolver;
     resolver = null;
     set({ request: null });
-    r?.(key);
+    // Dismissing never remembers anything.
+    r?.({ key, remember: key !== null && remember });
   },
 }));
 
 /** Promise-based multi-choice prompt. Resolves the chosen key, or `null` on cancel/dismiss. */
 export function choiceDialog(req: ChoiceRequest): Promise<string | null> {
-  return useChoiceStore.getState().choose(req);
+  return useChoiceStore.getState().choose(req).then((r) => r.key);
+}
+
+/** {@link choiceDialog} with an "Always do this" checkbox; resolves the key and whether it was ticked. */
+export function choiceDialogRemember(req: Omit<ChoiceRequest, "rememberable">): Promise<ChoiceReply> {
+  return useChoiceStore.getState().choose({ ...req, rememberable: true });
 }

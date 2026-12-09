@@ -45,9 +45,11 @@ import {
   type RangeSource,
   type Labels,
   type SerializableEmbedPlan,
+  type SlpVersion,
   type SlpWriteOptions,
   type AppendEncodedVideosOptions,
 } from "@talmolab/sleap-io.js";
+import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import {
   withNativeWriteHandle,
   writeOpen,
@@ -61,6 +63,9 @@ import {
   removeFile,
 } from "./nativeWrite";
 import { fileSize, readRange } from "./nativeRange";
+import { legacyV2WriteOptions, markLabelsSavedToSource } from "@/lib/slpFormat";
+import { withImageFormat, type PackageImageOptions } from "@/lib/packageImageFormat";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
 // Same derivation as loadProject.ts / writeBridgeSpike.ts: h5wasm must be served
 // same-origin so the streaming Worker can load it under cross-origin isolation
@@ -79,9 +84,30 @@ export interface SaveEmbeddedPkgStreamingOptions {
    * (throws io's `ExportCancelled`, after removing the partial file). */
   onProgress?: SlpWriteOptions["onProgress"];
   /** Supplies a new embed's frames from outside the app's decoders (desktop:
-   * ffmpeg-extracted PNGs, see `extractFrames.ts`); as io's
-   * `appendEncodedVideos` option. */
+   * ffmpeg-extracted PNGs, see `extractFrames.ts`; io encodes them as JPEG
+   * for a JPEG package); as io's `appendEncodedVideos` option. */
   frameReader?: AppendEncodedVideosOptions["frameReader"];
+  /** The package's frame format (Export Labels Package). Absent or PNG:
+   * written exactly as before. JPEG: new frames are stored as JPEG at its
+   * quality (io's `imageFormat` / `imageQuality`), passed to both the
+   * structure write and the plan so the two agree. */
+  image?: PackageImageOptions;
+  /** Target SLP layout for the structure write (`"auto"` by default, preserving
+   * format 3.0 natively; `"v2"` writes an explicit 2.x copy for legacy tools). */
+  slpVersion?: SlpVersion;
+  /** How to handle unlabeled points when writing the 2.x layout (`"absent"` or
+   * `"error"`). Ignored unless `slpVersion === "v2"`. */
+  unlabeledAs?: UnlabeledAs;
+  /** Optional read-only `RangeSource` for copying already-embedded images when
+   * no local on-disk `sourcePath` exists (e.g. a remote `.pkg.slp` opened from
+   * SLEAP Share over HTTP Range requests). Ignored when `sourcePath` is set. */
+  sourceRangeSource?: { source: RangeSource; filename: string };
+  /** When `true`, this full save overwrites or becomes the active project's
+   * source file on disk: strictly AFTER the final atomic rename succeeds,
+   * `markSavedToSource` is called on `labels` (with `{ layout }` when an
+   * explicit `"v2"` / `"v3"` `slpVersion` was used). Leave `false`/omitted for
+   * non-source copies (exports, job snapshots, uploads). */
+  savedToSource?: boolean;
 }
 
 /** Fresh, collision-resistant random suffix for a temp file name. */
@@ -169,7 +195,10 @@ async function appendEmbeddedVideosToTemp(
   tempPath: string,
   sourcePath: string | null,
   labels: Labels,
-  options: Pick<SaveEmbeddedPkgStreamingOptions, "onProgress" | "frameReader"> = {}
+  options: Pick<
+    SaveEmbeddedPkgStreamingOptions,
+    "onProgress" | "frameReader" | "sourceRangeSource"
+  > = {}
 ): Promise<void> {
   await writeOpenAppend(tempPath);
   const writer = new StreamingH5Writer();
@@ -183,17 +212,24 @@ async function appendEmbeddedVideosToTemp(
     };
 
     if (plan.entries.length > 0) {
-      if (!sourcePath) {
+      let source: RangeSource;
+      let sourceName: string;
+      if (sourcePath) {
+        const sourceSize = await fileSize(sourcePath);
+        source = {
+          size: sourceSize,
+          readRange: (o, l) => readRange(sourcePath, o, l),
+        };
+        sourceName = sourcePath;
+      } else if (options.sourceRangeSource) {
+        source = options.sourceRangeSource.source;
+        sourceName = options.sourceRangeSource.filename;
+      } else {
         throw new Error(
           "saveEmbeddedPkgStreaming: copying already-embedded images needs the source file"
         );
       }
-      const sourceSize = await fileSize(sourcePath);
-      const source: RangeSource = {
-        size: sourceSize,
-        readRange: (o, l) => readRange(sourcePath, o, l),
-      };
-      await writer.openAppend(destSink, tempPath, destSize, source, sourcePath, H5WASM_URL);
+      await writer.openAppend(destSink, tempPath, destSize, source, sourceName, H5WASM_URL);
       const res = await writer.appendEmbeddedVideos(plan.entries);
       if (res.success !== true) {
         throw new Error(
@@ -308,6 +344,7 @@ async function saveEmbeddedPkgStreamingNow(
   sourcePath: string | null,
   options?: SaveEmbeddedPkgStreamingOptions
 ): Promise<void> {
+  assertRangeBackendsValid(labels);
   if (
     typeof SharedArrayBuffer === "undefined" ||
     !(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated
@@ -339,7 +376,16 @@ async function saveEmbeddedPkgStreamingNow(
       // 1+2. Main-thread structure write: labels graph + videos_json ONLY, no
       // embedded image data. Small (KB-MB), so writing it whole to a byte
       // buffer first (rather than streaming) is fine.
-      const structureBytes = await saveSlpStructureToBytes(labels, { embed: embedMode });
+      const baseStructureOpts = withImageFormat({ embed: embedMode }, options?.image);
+      const structureOpts: SlpWriteOptions =
+        options?.slpVersion === "v2"
+          ? options.unlabeledAs
+            ? { ...baseStructureOpts, slpVersion: "v2", unlabeledAs: options.unlabeledAs }
+            : legacyV2WriteOptions(baseStructureOpts)
+          : options?.slpVersion
+            ? { ...baseStructureOpts, slpVersion: options.slpVersion }
+            : baseStructureOpts;
+      const structureBytes = await saveSlpStructureToBytes(labels, structureOpts);
       await writeOpen(stagePath);
       stageCreated = true;
       await writeAt(0, structureBytes);
@@ -352,9 +398,12 @@ async function saveEmbeddedPkgStreamingNow(
       // Use the SAME embedMode for the plan as for the structure write, so
       // videos_json (which claims which videos are embedded) and the actually
       // appended datasets agree.
-      const plan = await buildSerializableEmbedPlan(labels, embedMode, sourcePath ?? "", {
-        allowEncode: true,
-      });
+      const plan = await buildSerializableEmbedPlan(
+        labels,
+        embedMode,
+        sourcePath ?? options?.sourceRangeSource?.filename ?? "",
+        withImageFormat({ allowEncode: true }, options?.image)
+      );
 
       if (plan.entries.length === 0 && plan.encodeEntries.length === 0) {
         // Nothing to append — the structure IS the whole file.
@@ -367,7 +416,11 @@ async function saveEmbeddedPkgStreamingNow(
           stagePath,
           sourcePath,
           labels,
-          { onProgress: options?.onProgress, frameReader: options?.frameReader }
+          {
+            onProgress: options?.onProgress,
+            frameReader: options?.frameReader,
+            sourceRangeSource: options?.sourceRangeSource,
+          }
         );
         await verifyAppendedTemp(plan, stagePath);
       }
@@ -390,6 +443,16 @@ async function saveEmbeddedPkgStreamingNow(
       } else {
         await renameFile(stagePath, destPath);
         console.log(`[saveEmbeddedPkgStreaming] renamed ${stagePath} -> ${destPath}`);
+      }
+      if (options?.savedToSource) {
+        const explicitLayout =
+          options.slpVersion === "v2" || options.slpVersion === "v3"
+            ? options.slpVersion
+            : undefined;
+        markLabelsSavedToSource(
+          labels,
+          explicitLayout ? { layout: explicitLayout } : undefined
+        );
       }
     } catch (err) {
       // Clean up in reverse order of creation. Both are best-effort deletes; the

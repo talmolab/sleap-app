@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    branches: [main, "release/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "release/**"]
 
 concurrency:
   group: test-${{ github.ref }}
@@ -43,3 +43,124 @@ jobs:
 
       - name: Run tests
         run: bun run test
+
+  rust-tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install system dependencies (Linux)
+        timeout-minutes: 15
+        run: |
+          set -uo pipefail
+          APT_OPTS="-o Acquire::ForceIPv4=true
+                    -o Acquire::Retries=3
+                    -o Acquire::http::Timeout=30
+                    -o Acquire::https::Timeout=30
+                    -o DPkg::Lock::Timeout=60"
+
+          apt_retry() {
+            for attempt in 1 2 3; do
+              if sudo timeout 300 apt-get $APT_OPTS "$@"; then
+                return 0
+              fi
+              echo "apt-get $1 failed or stalled (attempt $attempt of 3); retrying"
+              sleep 10
+            done
+            return 1
+          }
+
+          apt_retry update ||
+            echo "::warning::apt-get update did not fully succeed; continuing anyway"
+
+          apt_retry install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libjavascriptcoregtk-4.1-dev \
+            librsvg2-dev \
+            libglib2.0-dev \
+            libayatana-appindicator3-dev ||
+            {
+              echo "::error::could not install Linux build dependencies"
+              exit 1
+            }
+
+      - name: Create placeholder frontend dist and sidecar binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist src-tauri/binaries
+          TRIPLE="$(rustc -vV | awk '/^host:/ { print $2 }')"
+          touch "src-tauri/binaries/ffmpeg-${TRIPLE}" "src-tauri/binaries/ffprobe-${TRIPLE}"
+          chmod +x "src-tauri/binaries/ffmpeg-${TRIPLE}" "src-tauri/binaries/ffprobe-${TRIPLE}"
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+  windows-shell-ext:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri/windows/shell-ext -> target
+
+      - name: Parse PowerShell build script
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'scripts/build-windows-shell-ext.ps1').Path, [ref] $null, [ref] $errors) | Out-Null
+          if ($errors) {
+            foreach ($e in $errors) {
+              Write-Host "::error file=scripts/build-windows-shell-ext.ps1,line=$($e.Extent.StartLineNumber)::$($e.Message)"
+            }
+            exit 1
+          }
+
+      - name: Run shell extension unit tests
+        working-directory: src-tauri/windows/shell-ext
+        run: cargo test
+
+      - name: Build slp_shell_ext.dll and verify COM exports
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/build-windows-shell-ext.ps1
+          $dll = Resolve-Path 'src-tauri\windows\bin\slp_shell_ext.dll'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vcInstall = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vcInstall\VC\Tools\MSVC" -Filter dumpbin.exe -Recurse |
+            Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw 'dumpbin.exe not found' }
+          $exports = (& $dumpbin /EXPORTS $dll) -join "`n"
+          Write-Host $exports
+          foreach ($sym in @('DllGetClassObject', 'DllCanUnloadNow', 'DllRegisterServer', 'DllUnregisterServer')) {
+            if ($exports -notmatch "\b$sym\b") {
+              throw "Missing required COM DLL export: $sym"
+            }
+          }
+          Write-Host 'All required COM DLL exports verified.'
+
+      - name: Upload slp_shell_ext.dll artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: slp-shell-ext-windows-x64
+          path: src-tauri/windows/bin/slp_shell_ext.dll
+          retention-days: 14

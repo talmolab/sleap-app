@@ -27,6 +27,7 @@ import { VideoPlayer } from "../video/VideoPlayer";
 
 import { PANELS } from "./panelRegistry";
 import { reorderById, visibleOpenPanels } from "@/lib/panelLayout";
+import { clampSidebarWidth } from "@/lib/persistedUiState";
 import { hasUnsavedWork } from "@/lib/unsavedGuard";
 import { toast } from "@/lib/notify";
 import { ClearAllToastsButton } from "@/components/layout/ClearAllToastsButton";
@@ -34,15 +35,20 @@ import { diagnosticsReady, getPriorCrashInfo } from "@/lib/diagnostics";
 import { setupLabelsAutosave } from "@/lib/labelsAutosave";
 import { WelcomeScreen } from "./WelcomeScreen";
 import { GoToFrameDialog } from "../dialogs/GoToFrameDialog";
-import { FrameStepSizesDialog } from "../dialogs/FrameStepSizesDialog";
 import { NewProjectDialog } from "../dialogs/NewProjectDialog";
 import { TranscodeProgressDialog } from "../dialogs/TranscodeProgressDialog";
 import { TranscodeConfirmDialog } from "../dialogs/TranscodeConfirmDialog";
 import { VideoCheckDialog } from "../dialogs/VideoCheckDialog";
-import { useQuickVideoChecks } from "@/hooks/useQuickVideoChecks";
+import { QuickVideoChecks } from "@/hooks/useQuickVideoChecks";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
-import { SlpFormatRefusalDialog } from "../dialogs/SlpFormatRefusalDialog";
+import { isTauri } from "../../lib/platform";
+import { AiApprovalDialog } from "../dialogs/AiApprovalDialog";
+import { ConnectAiAppDialog } from "../dialogs/ConnectAiAppDialog";
+import { AiChangesDialog } from "../dialogs/AiChangesDialog";
 import { ChoiceDialog } from "../dialogs/ChoiceDialog";
+import { SlpFormatDialog } from "../dialogs/SlpFormatDialog";
+import { SaveSlpCopyDialog } from "../dialogs/SaveSlpCopyDialog";
+import { ViewOnlyBanner } from "./ViewOnlyBanner";
 import { PromptDialog } from "../dialogs/PromptDialog";
 import { SelectToFrameDialog } from "../dialogs/SelectToFrameDialog";
 import { DeletePredictionsDialog } from "../dialogs/DeletePredictionsDialog";
@@ -51,6 +57,8 @@ import { CustomInstanceDeleteDialog } from "../dialogs/CustomInstanceDeleteDialo
 import { MergeProjectDialog } from "../dialogs/MergeProjectDialog";
 import { ExportModelDialog } from "../dialogs/ExportModelDialog";
 import { AddVideoUrlDialog } from "../dialogs/AddVideoUrlDialog";
+import { OpenFromShareDialog } from "../dialogs/OpenFromShareDialog";
+import { UploadToShareDialog } from "../dialogs/UploadToShareDialog";
 import { ExportClipDialog } from "../dialogs/ExportClipDialog";
 import { ModelMetricsDialog } from "../dialogs/ModelMetricsDialog";
 import { SizeDistributionDialog } from "../dialogs/SizeDistributionDialog";
@@ -59,7 +67,8 @@ import { OverlayModelsDialog } from "../dialogs/OverlayModelsDialog";
 import { CompareModelsDialog } from "../dialogs/CompareModelsDialog";
 import { ExportPackageDialog } from "../dialogs/ExportPackageDialog";
 import { ExtractClipDialog } from "../dialogs/ExtractClipDialog";
-import { ShortcutsDialog } from "../dialogs/ShortcutsDialog";
+import { DefaultsEditors } from "../preferences/DefaultsEditors";
+import { PreferencesWindow } from "../preferences/PreferencesWindow";
 import { LabelingTipsDialog } from "../dialogs/LabelingTipsDialog";
 import { HelpDialog } from "../dialogs/HelpDialog";
 import { DiagnosticsDialog } from "../dialogs/DiagnosticsDialog";
@@ -151,7 +160,6 @@ export function AppShell() {
   const loadingProgress = useAppStore((s) => s.loadingProgress);
   const loadingCancel = useAppStore((s) => s.loadingCancel);
   const sidebarSide = useAppStore((s) => s.sidebarSide);
-  useQuickVideoChecks();
 
   // Dialog state
   const deletePredictionsDialogOpen = useAppStore(
@@ -181,8 +189,6 @@ export function AppShell() {
   const setExportPackageDialogOpen = useAppStore(
     (s) => s.setExportPackageDialogOpen
   );
-  const shortcutsDialogOpen = useAppStore((s) => s.shortcutsDialogOpen);
-  const setShortcutsDialogOpen = useAppStore((s) => s.setShortcutsDialogOpen);
   const labelingTipsDialogOpen = useAppStore((s) => s.labelingTipsDialogOpen);
   const setLabelingTipsDialogOpen = useAppStore((s) => s.setLabelingTipsDialogOpen);
   const helpDialogOpen = useAppStore((s) => s.helpDialogOpen);
@@ -217,6 +223,15 @@ export function AppShell() {
     let cancelled = false;
     void diagnosticsReady.then(() => {
       if (cancelled || !getPriorCrashInfo()) return;
+      // Running from source, the app is routinely stopped without a clean quit
+      // (Ctrl+C on `tauri dev`, a Rust rebuild, tauri-pilot or a script killing
+      // it), so the prompt would fire on nearly every launch. Note it instead.
+      if (import.meta.env.DEV === true) {
+        console.info(
+          "[diagnostics] previous run ended without a clean quit (prompt skipped in dev builds)",
+        );
+        return;
+      }
       // Stays until acted on (a crash notice shouldn't silently vanish), but MUST
       // be dismissable — both actions clear it, plus an explicit Dismiss for users
       // who don't want to send anything (otherwise the Infinity toast never goes
@@ -268,12 +283,14 @@ export function AppShell() {
 
       <ErrorBoundary>
         <div
+          data-testid="app-shell-content"
           className={cn(
             "flex-1 flex overflow-hidden relative",
             // With the menus in the native menu bar nothing sits between the
             // window edge and the frame viewer, so give it a margin, like
-            // PyQt SLEAP's around its viewer.
-            NATIVE_MENU_BAR && "p-3",
+            // PyQt SLEAP's around its viewer. Only when a project is open so
+            // the Welcome screen bleeds edge-to-edge on macOS.
+            NATIVE_MENU_BAR && projectLoaded && "p-3",
           )}
         >
           {projectLoaded ? (
@@ -289,6 +306,7 @@ export function AppShell() {
             >
               {/* Video player takes remaining space */}
               <div className="flex-1 flex flex-col min-w-0 h-full">
+                <ViewOnlyBanner />
                 <VideoPlayer />
               </div>
 
@@ -343,13 +361,18 @@ export function AppShell() {
 
       <StatusBar />
 
+      <QuickVideoChecks />
+
       {/* Global dialogs */}
       <NewProjectDialog />
       <GoToFrameDialog />
-      <FrameStepSizesDialog />
+      {isTauri && <ConnectAiAppDialog />}
+      {isTauri && <AiApprovalDialog />}
+      {isTauri && <AiChangesDialog />}
       <ConfirmDialog />
-      <SlpFormatRefusalDialog />
       <ChoiceDialog />
+      <SlpFormatDialog />
+      <SaveSlpCopyDialog />
       <PromptDialog />
       <TranscodeConfirmDialog />
       <TranscodeProgressDialog />
@@ -357,6 +380,8 @@ export function AppShell() {
       <SelectToFrameDialog />
       <MergeProjectDialog />
       <AddVideoUrlDialog />
+      <OpenFromShareDialog />
+      <UploadToShareDialog />
       <ExportModelDialog />
       <BboxesFromPosesDialog />
       <CustomInstanceDeleteDialog />
@@ -388,10 +413,8 @@ export function AppShell() {
         onOpenChange={setExportPackageDialogOpen}
       />
       <ExtractClipDialog />
-      <ShortcutsDialog
-        open={shortcutsDialogOpen}
-        onOpenChange={setShortcutsDialogOpen}
-      />
+      <PreferencesWindow />
+      <DefaultsEditors />
       <LabelingTipsDialog
         open={labelingTipsDialogOpen}
         onOpenChange={setLabelingTipsDialogOpen}
@@ -449,15 +472,18 @@ function Sidebar() {
   // icon rail sits on the window edge and the resize handle faces the canvas.
   const onLeft = sidebarSide === "left";
 
-  // Sidebar resize state
-  const [panelWidth, setPanelWidth] = useState(320);
-  // Per-section flex-grow weights for the stacked panels (keyed by panel id).
-  // Local + non-persisted, matching panelWidth; a section defaults to weight 1.
-  // Dragging a divider between two expanded sections redistributes weight
-  // between just that pair, leaving the others untouched.
-  const [sectionWeights, setSectionWeights] = useState<Record<string, number>>(
-    {},
-  );
+  // Sidebar resize state. The width and the per-section flex-grow weights of
+  // the stacked panels (keyed by panel id; a section defaults to weight 1) are
+  // saved preferences. Dragging a divider between two expanded sections
+  // redistributes weight between just that pair, leaving the others untouched.
+  // While a drag is in progress the live value is held locally and saved once,
+  // on release.
+  const savedPanelWidth = useAppStore((s) => s.sidebarPanelWidth);
+  const savedSectionWeights = useAppStore((s) => s.sidebarSectionWeights);
+  const [dragPanelWidth, setDragPanelWidth] = useState<number | null>(null);
+  const [dragSectionWeights, setDragSectionWeights] = useState<Record<string, number> | null>(null);
+  const panelWidth = dragPanelWidth ?? savedPanelWidth;
+  const sectionWeights = dragSectionWeights ?? savedSectionWeights;
   const isResizing = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
@@ -500,6 +526,7 @@ function Sidebar() {
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
 
+    let latest = panelWidth;
     const handleMove = (e: MouseEvent) => {
       if (!isResizing.current) return;
       // Drag toward the canvas widens the panel: leftward for a right-docked
@@ -507,8 +534,8 @@ function Sidebar() {
       const delta = onLeft
         ? e.clientX - startX.current
         : startX.current - e.clientX;
-      const newWidth = Math.max(220, Math.min(600, startWidth.current + delta));
-      setPanelWidth(newWidth);
+      latest = clampSidebarWidth(startWidth.current + delta);
+      setDragPanelWidth(latest);
     };
 
     const handleUp = () => {
@@ -517,11 +544,13 @@ function Sidebar() {
       document.body.style.userSelect = "";
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
+      if (latest !== panelWidth) set("sidebarPanelWidth", latest);
+      setDragPanelWidth(null);
     };
 
     window.addEventListener("mousemove", handleMove);
     window.addEventListener("mouseup", handleUp);
-  }, [panelWidth, onLeft]);
+  }, [panelWidth, onLeft, set]);
 
   // Drag the divider between two adjacent expanded sections to adjust their
   // relative heights. Captures the pair's current pixel heights + weights, then
@@ -552,28 +581,32 @@ function Sidebar() {
       document.body.style.cursor = "row-resize";
       document.body.style.userSelect = "none";
 
+      let latest = sectionWeights;
       const onMove = (ev: MouseEvent) => {
         const hAbove = Math.max(
           MIN,
           Math.min(sumH - MIN, h0Above + (ev.clientY - startY)),
         );
         const hBelow = sumH - hAbove;
-        setSectionWeights((w) => ({
-          ...w,
+        latest = {
+          ...sectionWeights,
           [aboveId]: hAbove / density,
           [belowId]: hBelow / density,
-        }));
+        };
+        setDragSectionWeights(latest);
       };
       const onUp = () => {
         document.body.style.cursor = "";
         document.body.style.userSelect = "";
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        if (latest !== sectionWeights) set("sidebarSectionWeights", latest);
+        setDragSectionWeights(null);
       };
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
     },
-    [sectionWeights],
+    [sectionWeights, set],
   );
 
   // Pointer-based drag-to-reorder. Native HTML5 DnD proved unreliable here: the

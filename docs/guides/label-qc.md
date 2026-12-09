@@ -94,7 +94,7 @@ and **Details**. Click a row to jump to it and fix it.
 
 **Add flagged frames to Suggestions** pushes every flagged frame on the tab
 into the [Suggestions](suggestions.md) list, so you can work through them with
-++space++ like any other labeling pass. Rule checks you switched off or issue
+++bracket-right++ like any other labeling pass. Rule checks you switched off or issue
 types you hid are left out.
 
 ## The Label QC panel
@@ -255,8 +255,13 @@ thresholds, if any:
 | **Wrong chain order** | **turn ≥**: how sharp a turn along a chain counts as out of order; **inv frac ≥**: the share of turns that must be | 60°, 0.3 |
 | **Out of range**, **Empty instance**, **Incomplete frame**, **Negative frame** | none | |
 | **Sparse instance** | **nodes <**: fewer visible nodes than this | 2 |
+| **Pose outside box** *(projects with drawn boxes)* | **margin >**: how far outside, as a share of the box's longer side | 0.1 |
+| **Duplicate box** *(projects with drawn boxes)* | **IoU ≥**: how much two drawn boxes of the same category must overlap | 0.8 |
+| **Box size outlier** *(projects with drawn boxes)* | **z ≥**: robust z-score on box area (needs at least 6 boxes) | 3.5 |
+| **Box without pose**, **Zero-size box** *(projects with drawn boxes)* | none | |
 
-All checks start on.
+All checks start on. The drawn-box checks appear in Detector Settings only when
+the project contains drawn boxes.
 
 - **Checkboxes and the anomaly score apply right away**: unticking a check
   hides its flags everywhere, without running QC again. Tick it to get them

@@ -43,6 +43,7 @@ import {
   type LabelShiftPlan,
 } from "./editListShift";
 import { createPlainBackendForPath } from "./resolveVideos";
+import { isViewOnlyLabels } from "./slpFormat";
 
 /** What is known about a video's hidden frames. */
 export type HiddenFrameDetection = { supported: false } | { supported: true; hidden: number };
@@ -186,6 +187,9 @@ export async function runEditListCheck(
   deps: EditListCheckDeps = defaultDeps,
   options: { probe?: boolean } = {}
 ): Promise<void> {
+  // SLP format 3.0 projects opened View only are read-only: never prompt to
+  // shift/keep, never mutate `labels.provenance`, and never call `markChanged()`.
+  if (isViewOnlyLabels(labels)) return;
   if (running.has(labels)) {
     rerunRequested.add(labels);
     return;
@@ -197,7 +201,11 @@ export async function runEditListCheck(
       rerunRequested.delete(labels);
       await checkOnce(labels, deps, probe);
       probe = false;
-    } while (rerunRequested.has(labels) && deps.currentLabels() === labels);
+    } while (
+      rerunRequested.has(labels) &&
+      deps.currentLabels() === labels &&
+      !isViewOnlyLabels(labels)
+    );
   } catch (err) {
     console.warn("[edit-list] check failed:", err);
   } finally {
@@ -206,8 +214,9 @@ export async function runEditListCheck(
 }
 
 async function checkOnce(labels: Labels, deps: EditListCheckDeps, probe: boolean): Promise<void> {
+  if (isViewOnlyLabels(labels)) return;
   const fromFile = videosFromFile.get(labels);
-  const stillOpen = () => deps.currentLabels() === labels;
+  const stillOpen = () => deps.currentLabels() === labels && !isViewOnlyLabels(labels);
   for (const video of [...labels.videos]) {
     if (!stillOpen()) return;
     if (!canHaveEditList(video) || getVideoRecord(labels, video)) continue;

@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useAppStore, type AppState } from "@/stores/appStore";
 import { commandContext } from "@/commands";
 import { isTauri } from "@/lib/platform";
+import { usageDataEnabled } from "@/lib/analytics/consent";
 import { buildAppMenu, type MenuSnapshot } from "./appMenu";
 import { withUserShortcuts, withoutShortcuts } from "./menuShortcuts";
 import type { AppMenu } from "./types";
@@ -23,6 +24,7 @@ export function pickInputs(s: AppState) {
   return {
     projectLoaded: s.projectLoaded,
     projectPath: s.projectPath,
+    recentProjects: s.recentProjects,
     labels: s.labels,
     labeledFrame: s.labeledFrame,
     hasChanges: s.hasChanges,
@@ -32,8 +34,6 @@ export function pickInputs(s: AppState) {
     skeleton: s.skeleton,
     navigationDomain: s.navigationDomain,
     sidebarCollapsed: s.sidebarCollapsed,
-    sidebarSide: s.sidebarSide,
-    sidebarMultiPanel: s.sidebarMultiPanel,
     fit: s.fit,
     followSelection: s.followSelection,
     actualSize: s.actualSize,
@@ -44,37 +44,18 @@ export function pickInputs(s: AppState) {
     qcDisplayMode: s.qcDisplayMode,
     showLabels: s.showLabels,
     showEdges: s.showEdges,
-    showBboxes: s.showBboxes,
-    showCentroids: s.showCentroids,
-    showPoseBboxes: s.showPoseBboxes,
     bboxDrawMode: s.bboxDrawMode,
-    showCrosshair: s.showCrosshair,
     showInset: s.showInset,
-    temporalLoupe: s.temporalLoupe,
-    edgeStyle: s.edgeStyle,
-    markerSize: s.markerSize,
-    poseOpacity: s.poseOpacity,
-    nodeLabelSize: s.nodeLabelSize,
-    trailLength: s.trailLength,
-    trailNode: s.trailNode,
-    trailAlpha: s.trailAlpha,
-    trailFade: s.trailFade,
-    trailWidth: s.trailWidth,
-    boldLines: s.boldLines,
-    showMeanNodeScore: s.showMeanNodeScore,
-    palette: s.palette,
-    distinctlyColor: s.distinctlyColor,
     colorPredicted: s.colorPredicted,
-    showTrackScore: s.showTrackScore,
-    scrubProxyEnabled: s.scrubProxyEnabled,
     hiddenPanels: s.hiddenPanels,
     instanceInitMethod: s.instanceInitMethod,
-    showLabelingHints: s.showLabelingHints,
     frameRange: s.frameRange,
     overlayModelPaths: s.overlayModelPaths,
     overlayModelOutputs: s.overlayModelOutputs,
     propagateTrackLabels: s.propagateTrackLabels,
     seekbarHeaderGraph: s.seekbarHeaderGraph,
+    showSeekbarHeader: s.showSeekbarHeader,
+    shareUsageData: s.shareUsageData,
     shortcutOverrides: s.shortcutOverrides,
     shortcutCaptureActive: s.shortcutCaptureActive,
   };
@@ -93,8 +74,10 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
   const canRedo = commandContext.canRedo;
   return {
     isTauri,
+    shareUsageData: usageDataEnabled(i.shareUsageData),
     projectLoaded: i.projectLoaded,
     hasProjectPath: !!i.projectPath,
+    recentProjects: i.recentProjects,
     videoNames: i.labels?.videos.map(videoName) ?? [],
     trackNames: i.labels?.tracks.map((t) => t.name) ?? [],
     hasInstance: !!i.instance,
@@ -106,8 +89,6 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     redoLabel: canRedo ? `Redo ${commandContext.redoLabel ?? ""}` : null,
     navigationDomain: i.navigationDomain,
     sidebarCollapsed: i.sidebarCollapsed,
-    sidebarSide: i.sidebarSide,
-    sidebarMultiPanel: i.sidebarMultiPanel,
     fit: i.fit,
     followSelection: i.followSelection,
     actualSize: i.actualSize,
@@ -118,33 +99,11 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     qcDisplayMode: i.qcDisplayMode,
     showLabels: i.showLabels,
     showEdges: i.showEdges,
-    showBboxes: i.showBboxes,
-    showCentroids: i.showCentroids,
-    showPoseBboxes: i.showPoseBboxes,
     bboxDrawMode: i.bboxDrawMode,
-    showCrosshair: i.showCrosshair,
     showInset: i.showInset,
-    temporalLoupe: i.temporalLoupe,
-    edgeStyle: i.edgeStyle,
-    markerSize: i.markerSize,
-    poseOpacity: i.poseOpacity,
-    nodeLabelSize: i.nodeLabelSize,
-    trailLength: i.trailLength,
-    trailNode: i.trailNode,
-    trailNodeOptions: i.skeleton?.nodes?.map((n) => n.name) ?? [],
-    trailAlpha: i.trailAlpha,
-    trailFade: i.trailFade,
-    trailWidth: i.trailWidth,
-    boldLines: i.boldLines,
-    showMeanNodeScore: i.showMeanNodeScore,
-    palette: i.palette,
-    distinctlyColor: i.distinctlyColor,
     colorPredicted: i.colorPredicted,
-    showTrackScore: i.showTrackScore,
-    scrubProxyEnabled: i.scrubProxyEnabled,
     hiddenPanels: i.hiddenPanels,
     instanceInitMethod: i.instanceInitMethod,
-    showLabelingHints: i.showLabelingHints,
     frameIsNegative: i.labeledFrame?.isNegative ?? false,
     hasFrameRange: i.frameRange !== null,
     totalLabeled: i.labels?.labeledFrames.length ?? 0,
@@ -154,6 +113,7 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     overlayModelOutputs: i.overlayModelOutputs,
     propagateTrackLabels: i.propagateTrackLabels,
     seekbarHeaderGraph: i.seekbarHeaderGraph,
+    showSeekbarHeader: i.showSeekbarHeader,
   };
 }
 
@@ -168,6 +128,9 @@ function menuFrom(i: MenuInputs): AppMenu {
 export function currentAppMenu(): AppMenu {
   return menuFrom(pickInputs(useAppStore.getState()));
 }
+
+// Recent projects opened in another window reach this one's menus through the
+// app store's cross-window sync (`followOtherWindows` in appStore).
 
 export function useAppMenu(): AppMenu {
   const inputs = useAppStore(useShallow(pickInputs));

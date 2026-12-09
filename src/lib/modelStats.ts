@@ -202,15 +202,17 @@ export function detectVideoDimensions(labels: Labels | null): { height: number; 
 }
 
 /** The number of channels the model will actually see: an explicit
- *  rgb/grayscale choice always wins; "auto" passes through the project's
- *  real video channel count (falling back to 1 if unknown). */
+ *  rgb/grayscale choice always wins; "auto" follows the project's video: 1
+ *  for gray (also with alpha, or if unknown), 3 for color (also with alpha).
+ *  A TIFF stack can have such other counts; its frames are embedded as gray or
+ *  RGB, and sleap-nn corrects the count for frames it reads from the stack. */
 export function resolveInputChannels(
   colorMode: "auto" | "rgb" | "grayscale",
   detectedChannels: number | null,
 ): number {
   if (colorMode === "rgb") return 3;
   if (colorMode === "grayscale") return 1;
-  return detectedChannels ?? 1;
+  return (detectedChannels ?? 1) >= 3 ? 3 : 1;
 }
 
 // ── Augmentation Padding ─────────────────────────────────────────────

@@ -32,13 +32,34 @@ describe("planPairing", () => {
         addrOverride: " ws://1.2.3.4:9631 ",
         now: NOW,
       }),
-    ).toEqual({ kind: "ready", transport: "ws", detail: "Connects to ws://1.2.3.4:9631." });
+    ).toEqual({
+      kind: "ready",
+      transport: "ws",
+      detail: "Connects to ws://1.2.3.4:9631.",
+      resolvedAddr: "ws://1.2.3.4:9631",
+    });
   });
 
-  it("browser + relay only → needs an address, and says the web version is why", () => {
+  it("browser + relay only + matched local probe → ready over localhost WS", () => {
+    const plan = planPairing(code({ hasRelay: true }), {
+      irohAvailable: false,
+      localProbeUrl: "ws://127.0.0.1:9631",
+      now: NOW,
+    });
+    expect(plan).toEqual({
+      kind: "ready",
+      transport: "ws",
+      detail: "Found this worker on this computer (ws://127.0.0.1:9631).",
+      resolvedAddr: "ws://127.0.0.1:9631",
+    });
+  });
+
+  it("browser + relay only without local probe → needs-address with honest desktop/localhost guidance", () => {
     const plan = planPairing(code({ hasRelay: true }), { irohAvailable: false, now: NOW });
     expect(plan.kind).toBe("needs-address");
     expect(plan.kind === "needs-address" && plan.reason).toMatch(/web version/);
+    expect(plan.kind === "needs-address" && plan.reason).toMatch(/127\.0\.0\.1:9631/);
+    expect(plan.kind === "needs-address" && plan.reason).toMatch(/desktop app/);
   });
 
   it("nothing to dial → needs an address, and says the worker may not be running", () => {

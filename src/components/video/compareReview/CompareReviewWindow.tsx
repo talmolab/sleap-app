@@ -12,8 +12,8 @@
  * cards keep the size of a slot in a row of 4 (centered; more wrap). Only
  * disagreements above the window's own threshold (default 25 px) are listed.
  *
- * Claude's corrections of predictions are reviewed here too (claudeEntries.ts):
- * a "Claude's suggestion" pane joins the item for that animal, and a
+ * the AI app's corrections of predictions are reviewed here too (claudeEntries.ts):
+ * a "the AI app's suggestion" pane joins the item for that animal, and a
  * correction no models disagree on (or with no models loaded) is an item of
  * its own, next to the project's prediction.
  */
@@ -42,8 +42,8 @@ import { useProposalStore } from "@/stores/proposalStore";
 import { buildEntries, correctedPoseXy, proposalPoseXy, type ReviewEntry } from "./claudeEntries";
 import { ClaudePane, entryDone, PredictionPane } from "./ClaudePanes";
 
-/** Height under a card's picture for its name and buttons (Claude's text can make it taller; the area scrolls). */
-/** Height under a card's picture for its name, Claude's 2-line text and buttons. */
+/** Height under a card's picture for its name and buttons (the AI app's text can make it taller; the area scrolls). */
+/** Height under a card's picture for its name, the AI app's 2-line text and buttons. */
 export const CARD_FOOTER_PX = 110;
 
 /**
@@ -97,12 +97,11 @@ export function CompareReviewWindow() {
 export function ReviewWindow({ onClose }: { onClose: () => void }) {
   const { shown, progress, items: groups, truncated, totalFrames, threshold } = useReviewQueue();
   const video = useAppStore((s) => s.video);
-  const labels = useAppStore((s) => s.labels);
   const skeleton = useAppStore((s) => s.skeleton);
   const decisions = useCompareReviewStore((s) => s.decisions);
   const skip = useCompareReviewStore((s) => s.skip);
   const proposals = useProposalStore((s) => s.proposals);
-  // The item on view, by key: Claude's items are listed before the models' have been found, so a position would move.
+  // The item on view, by key: the AI app's items are listed before the models' have been found, so a position would move.
   const [posKey, setPosKey] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(true);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -110,12 +109,11 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
 
   const edges = useMemo(() => skeleton?.edgeIndices ?? [], [skeleton]);
   const nodeNames = useMemo(() => skeleton?.nodes.map((n) => n.name) ?? [], [skeleton]);
-  // The models' disagreements plus Claude's corrections on this video, worst first.
+  // The models' disagreements plus the AI app's corrections on this video, worst first.
   const items = useMemo<ReviewEntry[]>(() => {
-    const videoIdx = labels && video ? labels.videos.indexOf(video) : -1;
-    const corrections = proposals.filter((p) => p.kind === "correct" && p.videoIdx === videoIdx);
+    const corrections = proposals.filter((p) => p.kind === "correct" && p.video === video);
     return buildEntries(groups, corrections, nodeNames);
-  }, [groups, proposals, labels, video, nodeNames]);
+  }, [groups, proposals, video, nodeNames]);
   const done = (e: ReviewEntry) => entryDone(isReviewed(decisions[e.key]), e.claude);
 
   // Start at the worst item not decided yet, then stay put until the user moves
@@ -130,7 +128,7 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (posKey === null && items.length > 0) setPosKey(items[firstOpen].key);
   }, [posKey, items, firstOpen]);
-  // Opened on one of Claude's suggestions (the toast, the Environment panel): show it.
+  // Opened on one of the AI app's suggestions (the toast, the Environment panel): show it.
   const focus = useCompareReviewStore((s) => s.focusProposal);
   useEffect(() => {
     if (!focus) return;
@@ -354,7 +352,7 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <span className="whitespace-nowrap text-sm font-semibold">{onlyClaude ? "Review Claude's suggestions" : "Review disagreements"}</span>
+          <span className="whitespace-nowrap text-sm font-semibold">{onlyClaude ? "Review AI suggestions" : "Review disagreements"}</span>
           <ReviewThresholdInput />
           <span className="flex-1" />
           <label htmlFor="review-zoom" className="flex items-center gap-1.5 whitespace-nowrap">
@@ -385,7 +383,7 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
                   testId="review-jump-frame"
                 />
                 {item?.trackName ? ` · ${item.trackName}` : ""}
-                {entry.kind === "claude" ? " · Claude" : ""}
+                {entry.kind === "claude" ? " · AI" : ""}
               </>
             ) : (
               "–"
@@ -400,14 +398,14 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
         </div>
         {onlyClaude && items.length > 0 ? (
           <div className="px-2 py-1 text-muted-foreground" data-testid="review-status">
-            No models to compare are shown: listing Claude&apos;s suggestions, each next to the project&apos;s prediction.
+            No models to compare are shown: listing AI suggestions, each next to the project&apos;s prediction.
           </div>
         ) : (
           <QueueStatus progress={progress} count={groups.length} truncated={truncated} totalFrames={totalFrames} threshold={threshold} shown={shown.length} />
         )}
         {entry?.kind === "claude" && video && (
           <div className="px-3 pb-1 text-muted-foreground" data-testid="review-claude-only">
-            Claude&apos;s suggestion for a prediction no models disagree on{entry.sortPx > 0 ? ` · moves a node up to ${entry.sortPx.toFixed(0)} px` : ""} · changed nodes are named on the panes
+            AI suggestion for a prediction no models disagree on{entry.sortPx > 0 ? ` · moves a node up to ${entry.sortPx.toFixed(0)} px` : ""} · changed nodes are named on the panes
           </div>
         )}
         {item && video && (

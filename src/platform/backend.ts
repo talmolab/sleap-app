@@ -8,6 +8,10 @@
 import { isTauri } from "./index";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { saveSlpToBytes, type Labels, type Skeleton } from "@talmolab/sleap-io.js";
+import type { JobLabelsCopy } from "@/lib/jobLabelsFile";
+import { legacyV2WriteOptions } from "@/lib/slpFormat";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
+import { installedSleapNnVersion, sleapNnSupportsSlp3 } from "@/lib/sleapNnVersion";
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import {
   buildInferenceArgs,
@@ -54,6 +58,8 @@ export interface UvTool {
   /** `null` = update check couldn't run (offline, timed out); otherwise whether a newer version is available. */
   updateAvailable: boolean | null;
   latestVersion: string | null;
+  /** The commit it was installed from, when it came from a branch (Dev channel) rather than PyPI. */
+  commit?: string | null;
 }
 
 export interface PythonInterpreter {
@@ -222,6 +228,12 @@ export interface SleapNnExtras {
   onnx: boolean;
   /** sleap-nn's `[tensorrt]` extra: tensorrt + torch_tensorrt. */
   tensorrt: boolean;
+  /** sleap-nn's `[backbones]` extra: timm + transformers (DETR & pretrained ViT backbones). */
+  backbones?: boolean;
+  /** Python version of the installed sleap-nn venv (e.g. `"3.12.7"`), when probed. */
+  pythonVersion?: string | null;
+  /** Installed `sleap-io` version inside sleap-nn's venv (e.g. `"0.10.0a0"`), when probed. */
+  sleapIoVersion?: string | null;
   /**
    * Whether TensorRT is installable here at all. sleap-nn marks both tensorrt
    * deps linux/win-only, so on macOS the extra resolves to nothing — asking
@@ -236,11 +248,31 @@ export async function detectSleapNnExtras(): Promise<SleapNnExtras> {
     return {
       onnx: false,
       tensorrt: false,
+      sleapIoVersion: null,
       tensorrtSupported: false,
       error: "Extras detection is only available in the desktop app.",
     };
   }
   return invokeCmd<SleapNnExtras>("detect_sleap_nn_extras", {});
+}
+
+/**
+ * Available non-yanked PyPI versions for `sleap-nn` and `sleap-io`.
+ * Used for channel-aware update checks (`stable` vs `prerelease`) and
+ * tracking `--with sleap-io` companion updates that `uv tool list --outdated`
+ * doesn't inspect.
+ */
+export interface PyPiPackageVersions {
+  sleapNn: string[];
+  sleapIo: string[];
+  error: string | null;
+}
+
+export async function checkSleapNnVersions(): Promise<PyPiPackageVersions> {
+  if (!isTauri) {
+    return { sleapNn: [], sleapIo: [], error: null };
+  }
+  return invokeCmd<PyPiPackageVersions>("check_sleap_nn_versions", {});
 }
 
 /** Point-in-time GPU stats (NVIDIA util/VRAM via nvidia-smi; backend-only on mps/cpu). */
@@ -272,6 +304,43 @@ export interface WandbAuth {
 export async function checkWandbAuth(): Promise<WandbAuth> {
   if (!isTauri) return { authenticated: false, source: null, username: null };
   return invokeCmd<WandbAuth>("check_wandb_auth", {});
+}
+
+/** An account a training or inference tool signs in to (credentials.rs). */
+export type CredentialService = "wandb" | "huggingface";
+
+/** Sign-in state of one account on this computer, read from the tool's own credential store. */
+export interface CredentialStatus {
+  service: CredentialService;
+  signedIn: boolean;
+  /** `env` (an environment variable the app can't change) or `file`. */
+  source: "env" | "file" | null;
+  /** The variable name or file path it came from. */
+  location: string | null;
+  /** Where a sign-in made here is written. */
+  storePath: string | null;
+  /** Account name, when known (after signing in or checking with the service). */
+  username: string | null;
+}
+
+/** Whether this computer is signed in, without contacting the service. Desktop only. */
+export async function credentialStatus(service: CredentialService): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_status", { service });
+}
+
+/** Ask the service whose account the stored credential is; rejects if it refuses it. */
+export async function credentialVerify(service: CredentialService): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_verify", { service });
+}
+
+/** Check `key` with the service, then save it in the tool's own credential store. */
+export async function credentialSignIn(service: CredentialService, key: string): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_sign_in", { service, key });
+}
+
+/** Remove the saved credential from the tool's store (not one set by an environment variable). */
+export async function credentialSignOut(service: CredentialService): Promise<CredentialStatus> {
+  return invokeCmd<CredentialStatus>("credential_sign_out", { service });
 }
 
 /** Install a uv tool (e.g., sleap-nn). */
@@ -327,17 +396,27 @@ export async function installUv(
 /**
  * Spawn a long-running command and stream stdout/stderr via Channel.
  * Returns true if the process exited successfully.
+ *
+ * `gpuJob` marks local training/inference: Rust refuses it while "Share This
+ * Computer" runs a remote job, and holds the worker's GPU lock while it runs
+ * (src-tauri/src/managed_worker.rs, `begin_local_gpu_job`). Rust also infers
+ * it for `sleap-nn train|track|predict` when not given.
  */
 export async function runPythonCommand(
   program: string,
   args: string[],
-  onEvent: (event: ProcessEvent) => void
+  onEvent: (event: ProcessEvent) => void,
+  gpuJob?: "training" | "inference",
 ): Promise<boolean> {
   if (!isTauri) {
     console.warn("runPythonCommand is only available in Tauri");
     return false;
   }
-  return streamingInvoke<boolean>("run_python_command", { program, args }, onEvent);
+  return streamingInvoke<boolean>(
+    "run_python_command",
+    { program, args, gpuJob: gpuJob ?? null },
+    onEvent,
+  );
 }
 
 /**
@@ -491,7 +570,7 @@ export async function runTraining(
   console.log("[training] Running:", command);
   console.log("[training] Model will be saved to:", modelPath);
 
-  const success = await runPythonCommand("sleap-nn", args, onEvent);
+  const success = await runPythonCommand("sleap-nn", args, onEvent, "training");
   console.log("[training] Process finished: success=%s", success);
 
   return { success, command, modelPath };
@@ -503,26 +582,35 @@ export async function runTraining(
  * 2. Build CLI args with data path, output path, and config
  * 3. Spawn process with streaming
  */
+export interface RunInferenceOptions {
+  /**
+   * Labels to give sleap-nn instead of the project file (written to a temp
+   * .slp) — a multi-skeleton run's per-skeleton copy (see
+   * `labelsForSkeleton`). Ignored when the run reads the video file directly.
+   */
+  inputLabels?: Labels;
+  /** Extra tag in the predictions filename (e.g. the skeleton's name). */
+  outputTag?: string;
+  /**
+   * Multi-skeleton run: the skeleton it predicts. "Exclude user-labeled
+   * frames" then skips only frames with a user instance of THIS skeleton,
+   * as sleap-nn does on the per-skeleton copy.
+   */
+  skeleton?: Skeleton;
+  /**
+   * The job's 2.x copy of the project, shared by its runs (see
+   * `jobLabelsFile.ts`); used only when the project file is still in SLP
+   * format 3.0. Without one, a run that needs a copy writes its own and
+   * deletes it when sleap-nn exits.
+   */
+  labelsCopy?: JobLabelsCopy;
+}
+
 export async function runInference(
   config: InferenceConfig,
   projectPath: string | null,
   onEvent: (event: ProcessEvent) => void,
-  opts: {
-    /**
-     * Labels to give sleap-nn instead of the project file (written to a temp
-     * .slp) — a multi-skeleton run's per-skeleton copy (see
-     * `labelsForSkeleton`). Ignored when the run reads the video file directly.
-     */
-    inputLabels?: Labels;
-    /** Extra tag in the predictions filename (e.g. the skeleton's name). */
-    outputTag?: string;
-    /**
-     * Multi-skeleton run: the skeleton it predicts. "Exclude user-labeled
-     * frames" then skips only frames with a user instance of THIS skeleton,
-     * as sleap-nn does on the per-skeleton copy.
-     */
-    skeleton?: Skeleton;
-  } = {},
+  optsOrCopy: RunInferenceOptions | JobLabelsCopy = {},
 ): Promise<{
   success: boolean;
   outputPath: string | null;
@@ -530,6 +618,14 @@ export async function runInference(
   /** Not run: Exclude user-labeled frames left no frame of the target to predict. */
   nothingToPredict?: boolean;
 }> {
+  const opts: RunInferenceOptions =
+    typeof optsOrCopy === "object" &&
+    optsOrCopy !== null &&
+    "path" in optsOrCopy &&
+    typeof (optsOrCopy as JobLabelsCopy).path === "function"
+      ? { labelsCopy: optsOrCopy as JobLabelsCopy }
+      : (optsOrCopy as RunInferenceOptions);
+  const labelsCopy = opts.labelsCopy;
   if (!isTauri) {
     console.warn("Inference is only available in Tauri desktop mode");
     return { success: false, outputPath: null, command: "" };
@@ -540,22 +636,48 @@ export async function runInference(
   const tmp = await tempDir();
   const ts = Date.now();
 
-  // Use original project file if available, otherwise serialize. A
-  // per-skeleton input (opts.inputLabels) is written further down, only when
-  // the run doesn't read the video file directly.
-  let dataPath: string;
-  if (projectPath || opts.inputLabels) {
-    dataPath = projectPath ?? "";
-    if (projectPath) console.log("[inference] Using project file:", dataPath);
+  // Resolve the installed sleap-nn version up front (preferring the uv-tool
+  // entry, which is what actually runs, with pythonCheck as fallback). This
+  // drives both SLP 3.0 native passthrough (>= 0.4.0a0) and `predict` vs
+  // legacy `track` subcommand selection.
+  const program = "sleap-nn";
+  let sleapNnVersion: string | null = null;
+  try {
+    const { useEnvironmentStore } = await import("@/stores/environmentStore");
+    sleapNnVersion = installedSleapNnVersion(useEnvironmentStore.getState());
+  } catch {
+    sleapNnVersion = null;
+  }
+  const nativeSlp3 = sleapNnSupportsSlp3(sleapNnVersion);
+
+  // Use the original project file if available, otherwise serialize. A
+  // project file still in SLP format 3.0 is read through the job's 2.x copy
+  // only when the installed sleap-nn is < 0.4.0a0 (or unknown); sleap-nn
+  // 0.4.0a0+ reads SLP 3.0 natively (via sleap-io >= 0.10.0a0). A per-skeleton
+  // input (opts.inputLabels) is written further down — both only when the run
+  // doesn't read the video file directly.
+  const { projectFileIsFormat3, createJobLabelsCopy } = await import("@/lib/jobLabelsFile");
+  let dataPath: string | null = null;
+  if (opts.inputLabels) {
+    if (projectPath) console.log("[inference] Using project file:", projectPath);
+  } else if (projectPath) {
+    const { useAppStore } = await import("@/stores/appStore");
+    if (!projectFileIsFormat3(useAppStore.getState().labels) || nativeSlp3) {
+      dataPath = projectPath;
+      console.log("[inference] Using project file:", dataPath);
+    }
   } else {
     const { writeFile } = await import("@tauri-apps/plugin-fs");
     // Lazy import to avoid pulling in saveSlpToBytes when not needed
     const { useAppStore } = await import("@/stores/appStore");
     const labels = useAppStore.getState().labels;
     if (!labels) throw new Error("No project loaded");
+    assertRangeBackendsValid(labels);
     dataPath = await join(tmp, `sleap_inference_input_${ts}.slp`);
     console.log("[inference] Serializing project to temp file:", dataPath);
-    const bytes = await saveSlpToBytes(labels);
+    const bytes = nativeSlp3
+      ? await saveSlpToBytes(labels)
+      : await saveSlpToBytes(labels, legacyV2WriteOptions());
     await writeFile(dataPath, bytes);
     console.log("[inference] Wrote %d bytes to %s", bytes.byteLength, dataPath);
   }
@@ -591,14 +713,10 @@ export async function runInference(
   }
 
   // Pick the sleap-nn subcommand by installed version: the new `predict`
-  // (Predictor) pipeline when available (>= 0.2.0), else fall back to the legacy
+  // (Predictor) pipeline when available (>= 0.3.2), else fall back to the legacy
   // `track` command — present in every sleap-nn version and exactly what the app
   // invoked before the `predict` migration. Older installs are never blocked and
   // see no regression; only newer installs get the new pipeline.
-  const program = "sleap-nn";
-  const { useEnvironmentStore } = await import("@/stores/environmentStore");
-  const sleapNnVersion =
-    useEnvironmentStore.getState().pythonCheck?.sleapNnVersion ?? null;
   const subcommand = pickInferenceSubcommand(sleapNnVersion);
   if (subcommand === "track") {
     console.log(
@@ -670,10 +788,13 @@ export async function runInference(
     dataPath = videoDataPath;
     console.log("[inference] Video-scoped run targeting the video file directly:", dataPath);
   } else if (opts.inputLabels) {
+    assertRangeBackendsValid(opts.inputLabels);
     const { writeFile } = await import("@tauri-apps/plugin-fs");
     const tag = opts.outputTag ? `_${opts.outputTag}` : "";
     dataPath = await join(tmp, `sleap_inference_input_${ts}${tag}.slp`);
-    const bytes = await saveSlpToBytes(opts.inputLabels);
+    const bytes = nativeSlp3
+      ? await saveSlpToBytes(opts.inputLabels)
+      : await saveSlpToBytes(opts.inputLabels, legacyV2WriteOptions());
     await writeFile(dataPath, bytes);
     console.log("[inference] Wrote per-skeleton input (%d bytes) to %s", bytes.byteLength, dataPath);
   }
@@ -724,21 +845,32 @@ export async function runInference(
     `${videoPrefix}${sourceName}${opts.outputTag ? `.${opts.outputTag}` : ""}.${formatPredictionsTimestamp()}.predictions.slp`
   );
 
-  const args = buildInferenceArgs(config, {
-    dataPath,
-    outputPath,
-    sampledFrames,
-    currentFrameIdx,
-    suppressVideoIndex: videoDataPath !== null,
-    subcommand,
-    frames,
-  });
+  // The project file is in format 3.0 and the run reads the project: use the
+  // job's 2.x copy (or this run's own, deleted when sleap-nn exits).
+  let ownCopy: JobLabelsCopy | null = null;
+  try {
+    if (dataPath === null) {
+      const copy = labelsCopy ?? (ownCopy = createJobLabelsCopy("inference"));
+      dataPath = await copy.path();
+    }
+    const args = buildInferenceArgs(config, {
+      dataPath,
+      outputPath,
+      sampledFrames,
+      currentFrameIdx,
+      suppressVideoIndex: videoDataPath !== null,
+      subcommand,
+      frames,
+    });
 
-  const command = `${program} ${args.join(" ")}`;
-  console.log("[inference] Running:", command);
-  const success = await runPythonCommand(program, args, onEvent);
-  console.log("[inference] Process finished: success=%s, output=%s", success, outputPath);
-  return { success, outputPath, command };
+    const command = `${program} ${args.join(" ")}`;
+    console.log("[inference] Running:", command);
+    const success = await runPythonCommand(program, args, onEvent, "inference");
+    console.log("[inference] Process finished: success=%s, output=%s", success, outputPath);
+    return { success, outputPath, command };
+  } finally {
+    await ownCopy?.release();
+  }
 }
 
 /**
@@ -762,45 +894,4 @@ export async function runExport(
   const success = await runPythonCommand("sleap-nn", args, onEvent);
   console.log("[export] Process finished: success=%s", success);
   return { success, command, outputDir: opts.outputDir };
-}
-
-// === RTC commands (native WebRTC via Rust backend) ===
-
-export interface RtcWorkerInfo {
-  peerId: string;
-  name: string;
-  status: string;
-  gpu?: { model: string; memoryMb: number; cudaVersion: string };
-  mounts: string[];
-}
-
-export async function rtcJoinRoom(roomId: string): Promise<RtcWorkerInfo[]> {
-  if (!isTauri) return [];
-  return invokeCmd<RtcWorkerInfo[]>("rtc_join_room", { roomId });
-}
-
-export async function rtcConnectWorker(
-  workerId: string,
-  onMessage: (msg: string) => void,
-): Promise<void> {
-  if (!isTauri) return;
-  const { invoke, Channel } = await import("@tauri-apps/api/core");
-  const channel = new Channel<string>();
-  channel.onmessage = onMessage;
-  return invoke(sleapCmd("rtc_connect_worker"), { workerId, onMessage: channel });
-}
-
-export async function rtcSend(msg: string): Promise<void> {
-  if (!isTauri) return;
-  return invokeCmd("rtc_send", { msg });
-}
-
-export async function rtcDisconnectWorker(): Promise<void> {
-  if (!isTauri) return;
-  return invokeCmd("rtc_disconnect_worker");
-}
-
-export async function rtcLeaveRoom(): Promise<void> {
-  if (!isTauri) return;
-  return invokeCmd("rtc_leave_room");
 }

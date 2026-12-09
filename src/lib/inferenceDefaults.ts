@@ -4,6 +4,7 @@
  * settings (`inferenceSettings.ts`).
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
+import { DEFAULT_POSE_NMS_BOX_IOU } from "@/platform/inferenceArgs";
 
 export const INFERENCE_DEFAULTS: Omit<InferenceConfig, "modelPaths" | "videoIndex" | "frameRange"> = {
   pipeline: "top-down",
@@ -16,9 +17,19 @@ export const INFERENCE_DEFAULTS: Omit<InferenceConfig, "modelPaths" | "videoInde
   runtime: "auto",
   maxInstances: null,
   peakThreshold: 0.2,
-  bboxNmsIou: null,
-  integralRefinement: true,
+  integralRefinement: "auto",
   integralPatchSize: 5,
+  precision: "32",
+  uploadBatches: false,
+  flipTest: false,
+  rescore: false,
+  bboxNmsIou: null,
+  bboxVisBeta: 0,
+  probposeThreshold: 0,
+  chiralityView: "auto",
+  poseNmsOksThreshold: null,
+  poseNmsBoxIou: DEFAULT_POSE_NMS_BOX_IOU,
+  slpVersion: "auto",
   nPoints: 10,
   maxEdgeLengthRatio: 0.25,
   distPenaltyWeight: 1.0,
