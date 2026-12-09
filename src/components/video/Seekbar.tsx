@@ -1084,11 +1084,20 @@ export function Seekbar() {
   // row popping in or out changes the seekbar's height and so rescales the
   // frame view — placing the first instance must not move where the next
   // click lands. A layout effect, so a video switch never paints stale rows.
+  // rowsRef mirrors the state so this effect, which runs on every playback
+  // frame, only calls setState (and so re-renders) when the rows change.
   const [rows, setRows] = useState<SeekbarRows | null>(null);
+  const rowsRef = useRef<SeekbarRows | null>(null);
   useLayoutEffect(() => {
-    setRows((prev) =>
-      nextSeekbarRows(prev, { video, hasLabeledFrames: hasLabeledFramesNow, hasFlags: hasFlagsNow }),
-    );
+    const next = nextSeekbarRows(rowsRef.current, {
+      video,
+      hasLabeledFrames: hasLabeledFramesNow,
+      hasFlags: hasFlagsNow,
+    });
+    if (next !== rowsRef.current) {
+      rowsRef.current = next;
+      setRows(next);
+    }
     // Deliberately NOT on hasLabeledFramesNow / hasFlagsNow: see above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [video, frameIdx]);
@@ -1144,83 +1153,133 @@ export function Seekbar() {
       : null;
   const showTrackHover = tracksExpanded && hoveredTrackValid;
 
-  // Render seekbar. A plain draw function so the resize observer can repaint it
-  // at the new size directly; the effect below runs it on every data change.
+  // Render seekbar, in two layers so playback stays cheap. The STATIC layer
+  // (ruler, gridlines, range, suggestion flags, every labeled-frame tick,
+  // the marked-frame flag) only changes with the data or the size, so it is
+  // drawn once into an offscreen canvas. Each frame then copies that layer
+  // and adds the playhead and hover line: three draw calls instead of one
+  // fillRect per labeled frame (~18k per frame on a fully predicted video).
   const { flagTop, markTop } = barLayout;
+  const barLayerRef = useRef<{
+    canvas: HTMLCanvasElement;
+    draw: unknown; // the drawBarLayer it was drawn with (identity = data)
+  } | null>(null);
+  const drawBarLayer = useCallback(
+    (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+      // Slightly lighter than the card, so the bar reads as a track.
+      ctx.fillStyle = "#27272a";
+      ctx.fillRect(0, 0, w, h);
+
+      if (totalFrames === 0) return;
+
+      const frameToX = (f: number) => (f / (totalFrames - 1)) * w;
+
+      // The ruler strip (frame numbers) on top, then gridlines through both,
+      // matching the header's, so the bar isn't a flat strip.
+      drawBarRuler(ctx, totalFrames, w);
+      drawFrameGridlines(ctx, totalFrames, w, h);
+
+      // Draw frame range selection
+      if (frameRange) {
+        const x1 = frameToX(frameRange[0]);
+        const x2 = frameToX(frameRange[1]);
+        ctx.fillStyle = "rgba(59, 130, 246, 0.25)";
+        ctx.fillRect(x1, RULER_PX, x2 - x1, h - RULER_PX);
+      }
+
+      // Track occupancy is drawn on its OWN dedicated strip below the bar (full
+      // alpha, taller lanes — see the tracks-strip render effect) instead of
+      // being crammed into ≤4px 60%-alpha lanes here.
+
+      // Draw suggestion frame marks: small bright-yellow flags hanging into the
+      // flag row, just under the ruler (the row only exists when there are any).
+      if (suggestions && flagTop !== null) {
+        ctx.fillStyle = "#fde047"; // bright yellow
+        ctx.beginPath();
+        for (const sf of suggestions) {
+          if (sf.video !== video) continue;
+          const x = frameToX(sf.frameIdx);
+          ctx.moveTo(x - SUGGESTION_FLAG_HALF_WIDTH_PX, flagTop);
+          ctx.lineTo(x + SUGGESTION_FLAG_HALF_WIDTH_PX, flagTop);
+          ctx.lineTo(x, flagTop + SUGGESTION_FLAG_HEIGHT_PX);
+          ctx.closePath();
+        }
+        ctx.fill();
+      }
+
+      // Draw labeled frame marks (frame + user/predicted flag precomputed):
+      // red negative/background, blue user-labeled, light-blue predicted. One
+      // path per colour (in that paint order: predicted under user under
+      // negative) rather than a fillStyle switch per tick.
+      if (headerData) {
+        const colours: Array<[string, (u: boolean, n: boolean) => boolean]> = [
+          ["#67e8f9", (u, n) => !u && !n],
+          ["#3b82f6", (u, n) => u && !n],
+          ["#ef4444", (_u, n) => n],
+        ];
+        for (const [colour, pick] of colours) {
+          ctx.fillStyle = colour;
+          ctx.beginPath();
+          for (const [f, hasUser, isNeg] of headerData.marks) {
+            if (pick(hasUser, isNeg)) ctx.rect(frameToX(f) - 1, markTop, 2, SEEKBAR_MARK_PX);
+          }
+          ctx.fill();
+        }
+      }
+
+      // Draw the marked-frame bookmark: an amber down-triangle "flag" in the
+      // flag row, larger than the yellow suggestion flags.
+      if (markedFrame && markedFrame.video === video && flagTop !== null) {
+        const mx = frameToX(markedFrame.frameIdx);
+        ctx.fillStyle = "#f59e0b"; // amber
+        ctx.beginPath();
+        ctx.moveTo(mx - 4, flagTop);
+        ctx.lineTo(mx + 4, flagTop);
+        ctx.lineTo(mx, flagTop + 7);
+        ctx.closePath();
+        ctx.fill();
+      }
+      // `suggestions` (identity) is a dep so new suggestion flags paint at once.
+    },
+    [totalFrames, headerData, suggestions, video, frameRange, markedFrame, flagTop, markTop],
+  );
+
+  // The per-frame part: copy the static layer (redrawing it only when its data
+  // or the canvas size changed), then the playhead and the hover line.
   const drawBar = useCallback(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return;
 
     const rect = container.getBoundingClientRect();
-    const ctx = sizeCanvasToCss(canvas, rect.width, rect.height, window.devicePixelRatio);
+    const dpr = window.devicePixelRatio;
+    const ctx = sizeCanvasToCss(canvas, rect.width, rect.height, dpr);
     if (!ctx) return;
 
     const w = rect.width;
     const h = rect.height;
 
-    // Slightly lighter than the card, so the bar reads as a track.
-    ctx.fillStyle = "#27272a";
-    ctx.fillRect(0, 0, w, h);
+    let layer = barLayerRef.current;
+    if (
+      !layer ||
+      layer.draw !== drawBarLayer ||
+      layer.canvas.width !== canvas.width ||
+      layer.canvas.height !== canvas.height
+    ) {
+      const lc = layer?.canvas ?? document.createElement("canvas");
+      const lctx = sizeCanvasToCss(lc, w, h, dpr);
+      if (!lctx) return;
+      // Same pixel size as the bar (sizeCanvasToCss rounds both alike).
+      drawBarLayer(lctx, w, h);
+      layer = { canvas: lc, draw: drawBarLayer };
+      barLayerRef.current = layer;
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(layer.canvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (totalFrames === 0) return;
-
     const frameToX = (f: number) => (f / (totalFrames - 1)) * w;
-
-    // The ruler strip (frame numbers) on top, then gridlines through both,
-    // matching the header's, so the bar isn't a flat strip.
-    drawBarRuler(ctx, totalFrames, w);
-    drawFrameGridlines(ctx, totalFrames, w, h);
-
-    // Draw frame range selection
-    if (frameRange) {
-      const x1 = frameToX(frameRange[0]);
-      const x2 = frameToX(frameRange[1]);
-      ctx.fillStyle = "rgba(59, 130, 246, 0.25)";
-      ctx.fillRect(x1, RULER_PX, x2 - x1, h - RULER_PX);
-    }
-
-    // Track occupancy is drawn on its OWN dedicated strip below the bar (full
-    // alpha, taller lanes — see the tracks-strip render effect) instead of being
-    // crammed into ≤4px 60%-alpha lanes here, fighting the marks/playhead/hover.
-
-    // Draw suggestion frame marks: small bright-yellow flags hanging into the
-    // flag row, just under the ruler (the row only exists when there are any).
-    if (suggestions && flagTop !== null) {
-      ctx.fillStyle = "#fde047"; // bright yellow
-      ctx.beginPath();
-      for (const sf of suggestions) {
-        if (sf.video !== video) continue;
-        const x = frameToX(sf.frameIdx);
-        ctx.moveTo(x - SUGGESTION_FLAG_HALF_WIDTH_PX, flagTop);
-        ctx.lineTo(x + SUGGESTION_FLAG_HALF_WIDTH_PX, flagTop);
-        ctx.lineTo(x, flagTop + SUGGESTION_FLAG_HEIGHT_PX);
-        ctx.closePath();
-      }
-      ctx.fill();
-    }
-
-    // Draw labeled frame marks (frame + user/predicted flag precomputed).
-    if (headerData) {
-      for (const [f, hasUser, isNeg] of headerData.marks) {
-        // red negative/background / blue user-labeled / light-blue predicted
-        ctx.fillStyle = isNeg ? "#ef4444" : hasUser ? "#3b82f6" : "#67e8f9";
-        ctx.fillRect(frameToX(f) - 1, markTop, 2, SEEKBAR_MARK_PX);
-      }
-    }
-
-    // Draw the marked-frame bookmark: an amber down-triangle "flag" in the flag
-    // row, larger than the yellow suggestion flags.
-    if (markedFrame && markedFrame.video === video && flagTop !== null) {
-      const mx = frameToX(markedFrame.frameIdx);
-      ctx.fillStyle = "#f59e0b"; // amber
-      ctx.beginPath();
-      ctx.moveTo(mx - 4, flagTop);
-      ctx.lineTo(mx + 4, flagTop);
-      ctx.lineTo(mx, flagTop + 7);
-      ctx.closePath();
-      ctx.fill();
-    }
 
     // Draw current frame indicator. While scrubbing, follow the cursor
     // (scrubFrame) so the bar glides smoothly even if the image load lags;
@@ -1236,8 +1295,7 @@ export function Seekbar() {
       ctx.fillStyle = "rgba(255,255,255,0.3)";
       ctx.fillRect(hx - 0.5, 0, 1, h);
     }
-    // `suggestions` (identity) is a dep so new suggestion flags paint at once.
-  }, [frameIdx, scrubFrame, totalFrames, headerData, suggestions, hoverFrame, video, frameRange, markedFrame, flagTop, markTop]);
+  }, [frameIdx, scrubFrame, totalFrames, hoverFrame, drawBarLayer]);
 
   useEffect(() => {
     drawBarRef.current = drawBar;
