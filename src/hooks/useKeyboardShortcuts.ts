@@ -20,7 +20,7 @@ import { openNewInstance } from "../lib/newInstance";
 import { dismiss, toast } from "../lib/notify";
 import { hintIfPredictionsRemain } from "../lib/labelingHints";
 import { spacePanState } from "../lib/spacePanTracking";
-import { createSpacePlayPause } from "../lib/spaceTap";
+import { classifySpacePress, createSpacePlayPause, isInDialogOrMenuTarget } from "../lib/spaceTap";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   commandContext,
@@ -115,20 +115,10 @@ function isTextInput(e: KeyboardEvent): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable === true;
 }
 
-/**
- * Focus is in a dialog or an open menu, where Space presses the focused button
- * or item: Play/Pause leaves it alone there rather than starting playback
- * behind the dialog.
- */
-function isInDialogOrMenu(e: KeyboardEvent): boolean {
-  const el = e.target as Element | null;
-  return typeof el?.closest === "function" &&
-    el.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null;
-}
-
 /** Space-tap Play/Pause (lib/spaceTap.ts), on the app store. */
 const spacePlayPause = createSpacePlayPause({
   now: () => performance.now(),
+  canPlay: () => useAppStore.getState().video !== null,
   isPlaying: () => useAppStore.getState().isPlaying,
   frameIdx: () => useAppStore.getState().frameIdx,
   togglePlay: () => useAppStore.getState().togglePlay(),
@@ -268,10 +258,20 @@ export function useKeyboardShortcuts() {
       // recorded here; see the keyup bindings below and lib/spaceTap.ts. Any
       // other key the user gives it toggles at once.
       "play/pause": (e) => {
-        if (isTextInput(e) || isInDialogOrMenu(e)) return;
+        // No video open (the Welcome screen): leave the key alone, so it
+        // can't arm playback for the next project.
+        if (isTextInput(e) || !store().video) return;
+        if (e.code !== "Space") {
+          e.preventDefault();
+          store().togglePlay();
+          return;
+        }
+        // The same classifier VideoPlayer asks for its double-tap zoom, so the
+        // two always agree on whether this press is a double tap.
+        const kind = classifySpacePress(e);
+        if (kind === "ignore") return; // repeat, modifier, dialog or menu
         e.preventDefault();
-        if (e.code !== "Space") store().togglePlay();
-        else if (!e.repeat) spacePlayPause.press();
+        spacePlayPause.press(kind);
       },
 
       // Suggestion navigation (Space / Shift+Space). Only preventDefault here
@@ -734,7 +734,7 @@ export function useKeyboardShortcuts() {
         // Play/Pause on a quick tap of Space (lib/spaceTap.ts decides tap vs
         // hold, and lets a double tap only zoom).
         "play/pause": (e) => {
-          if (isTextInput(e) || isInDialogOrMenu(e)) return;
+          if (isTextInput(e) || isInDialogOrMenuTarget(e.target)) return;
           spacePlayPause.release();
         },
         "goto next suggestion": (e) => {

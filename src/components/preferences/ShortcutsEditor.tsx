@@ -128,8 +128,8 @@ export function ShortcutsEditor() {
   const overrides = useAppStore((s) => s.shortcutOverrides);
   const [capturing, setCapturing] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
-  // The release of a captured key mustn't reach the app either (Space and
-  // Shift+Space act on release).
+  // The release of a captured key mustn't reach the app either (a Space tap acts
+  // on release: Play/Pause, or the suggestion keys if bound to Space).
   const swallowKeyUp = useRef(false);
 
   const tryAssign = useCallback(async (action: string, key: string) => {

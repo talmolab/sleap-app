@@ -1430,6 +1430,8 @@ export const useAppStore = create<AppState>()(
 
           // A clip selected in the previous project means nothing here.
           state.frameRange = null;
+          // A new project starts paused, whatever the previous one was doing.
+          state.isPlaying = false;
 
           // Set first video and skeleton
           if (labels.videos.length > 0) {
@@ -1600,7 +1602,9 @@ export const useAppStore = create<AppState>()(
 
       togglePlay: () =>
         set((state) => {
-          state.isPlaying = !state.isPlaying;
+          // Nothing to play without a video: a Space tap on the Welcome screen
+          // must not leave playback armed for the next project.
+          state.isPlaying = state.video ? !state.isPlaying : false;
         }),
 
       setNavigationDomain: (mode) =>

@@ -49,12 +49,14 @@ import {
   TRACKS_TOP_PAD_PX,
 } from "@/lib/seekbarHeaderHeight";
 import {
+  nextSeekbarRows,
   occupancyRuns,
   seekbarBarLayout,
   showSeekbarHeaderRow,
   sizeCanvasToCss,
   SEEKBAR_MARK_PX,
   SEEKBAR_RULER_PX,
+  type SeekbarRows,
 } from "@/lib/seekbarLayout";
 import { inferFrameCount } from "@/lib/inferFrameCount";
 import { mainShortcut } from "@/lib/shortcuts";
@@ -1065,25 +1067,40 @@ export function Seekbar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [labels, video, editSeq]);
 
-  // The header graph row shows when it's turned on and the video has labeled
-  // data to graph — a new project's empty video gets no blank graph row.
-  const showHeader = showSeekbarHeaderRow({
-    enabled: showSeekbarHeader,
-    hasLabeledFrames: (headerData?.marks.length ?? 0) > 0,
-  });
-
-  // The bar's flag row (suggestion flags, the marked-frame bookmark) collapses
-  // when this video has neither. `suggestions` is replaced (not mutated) on
-  // every change, so its identity is enough to re-check.
+  // What the video has right now: labeled frames to graph, and flags for the
+  // bar's flag row (suggestions, the marked-frame bookmark). `suggestions` is
+  // replaced (not mutated) on every change, so its identity is enough.
+  const hasLabeledFramesNow = (headerData?.marks.length ?? 0) > 0;
   const suggestions = labels?.suggestions;
   const hasSuggestionsInVideo = useMemo(
     () => !!video && (suggestions ?? []).some((sf) => sf.video === video),
     [suggestions, video],
   );
   const hasMarkedFrameInVideo = !!markedFrame && markedFrame.video === video;
-  const barLayout = seekbarBarLayout({
-    hasFlags: hasSuggestionsInVideo || hasMarkedFrameInVideo,
+  const hasFlagsNow = hasSuggestionsInVideo || hasMarkedFrameInVideo;
+
+  // Which optional rows show (nextSeekbarRows): re-decided only on navigation
+  // (frame or video), never on an edit, and kept once shown for the video. A
+  // row popping in or out changes the seekbar's height and so rescales the
+  // frame view — placing the first instance must not move where the next
+  // click lands. A layout effect, so a video switch never paints stale rows.
+  const [rows, setRows] = useState<SeekbarRows | null>(null);
+  useLayoutEffect(() => {
+    setRows((prev) =>
+      nextSeekbarRows(prev, { video, hasLabeledFrames: hasLabeledFramesNow, hasFlags: hasFlagsNow }),
+    );
+    // Deliberately NOT on hasLabeledFramesNow / hasFlagsNow: see above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [video, frameIdx]);
+
+  // The header graph row shows when it's turned on and the video has labeled
+  // data to graph — a new project's empty video gets no blank graph row. The
+  // user's own toggle applies at once.
+  const showHeader = showSeekbarHeaderRow({
+    enabled: showSeekbarHeader,
+    hasLabeledFrames: rows?.header ?? false,
   });
+  const barLayout = seekbarBarLayout({ hasFlags: rows?.flags ?? false });
 
   // Per-track occupancy band sizing. It AUTO-heights to the track count (legible
   // lanes for many-track projects) unless the user has dragged it to an explicit
@@ -1238,9 +1255,10 @@ export function Seekbar() {
     const canvas = tracksCanvasRef.current;
     const container = tracksContainerRef.current;
     if (!canvas || !container || !headerData) return;
-    // clientWidth excludes a vertical scrollbar's width, so lanes fill the
-    // scrollable content area exactly.
-    const w = container.clientWidth;
+    // The canvas fills the scrollable content area (a vertical scrollbar is
+    // outside it); its own fractional width, not the rounded clientWidth, so
+    // the backing store maps 1:1 to device pixels.
+    const w = canvas.getBoundingClientRect().width;
     const h = tracksCanvasHeight; // FULL height of all lanes (scrolls in the viewport)
     if (w === 0 || h === 0) return;
     const ctx = sizeCanvasToCss(canvas, w, h, window.devicePixelRatio);
@@ -1309,8 +1327,22 @@ export function Seekbar() {
     if (containerRef.current) targets.set(containerRef.current, drawBarRef);
     if (headerContainerRef.current) targets.set(headerContainerRef.current, drawHeaderRef);
     if (tracksContainerRef.current) targets.set(tracksContainerRef.current, drawTracksRef);
+    // The tracks band only needs a repaint when its WIDTH changes: its height
+    // is the live band height while the user drags the band's top edge, and
+    // the lane bitmap's height follows the deferred band height through
+    // drawTracks' own deps instead (so a drag doesn't repaint every lane on
+    // every pointer move).
+    const tracksEl = tracksContainerRef.current;
+    let tracksWidth = -1;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) targets.get(entry.target)?.current();
+      for (const entry of entries) {
+        if (entry.target === tracksEl) {
+          const w = entry.contentRect.width;
+          if (w === tracksWidth) continue;
+          tracksWidth = w;
+        }
+        targets.get(entry.target)?.current();
+      }
     });
     for (const el of targets.keys()) ro.observe(el);
     return () => ro.disconnect();

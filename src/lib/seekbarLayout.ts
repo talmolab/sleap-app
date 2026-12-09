@@ -115,3 +115,36 @@ export function sizeCanvasToCss(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return ctx;
 }
+
+/**
+ * Which optional seekbar rows are showing: the header graph row and the bar's
+ * flag row. They change the seekbar's height, which resizes the frame view
+ * above it — mid-labeling, that rescales the image and moves the point the
+ * next click lands on. So they are re-decided only when the user navigates
+ * (another frame or video), never on an edit, and once a row shows for a video
+ * it stays for that video (deleting the last instance or suggestion doesn't
+ * pull it away again).
+ */
+export interface SeekbarRows {
+  /** The video these were decided for. */
+  video: unknown;
+  /** The video has labeled frames to graph. */
+  header: boolean;
+  /** The video has suggestions or a marked frame. */
+  flags: boolean;
+}
+
+/**
+ * The rows after a navigation, given what the video has now. Returns `prev`
+ * itself when nothing changes, so a React state update bails out.
+ */
+export function nextSeekbarRows(
+  prev: SeekbarRows | null,
+  now: { video: unknown; hasLabeledFrames: boolean; hasFlags: boolean },
+): SeekbarRows {
+  const same = prev !== null && prev.video === now.video;
+  const header = now.hasLabeledFrames || (same && prev.header);
+  const flags = now.hasFlags || (same && prev.flags);
+  if (same && header === prev.header && flags === prev.flags) return prev;
+  return { video: now.video, header, flags };
+}

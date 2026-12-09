@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  nextSeekbarRows,
   occupancyRuns,
   seekbarBarLayout,
   showSeekbarHeaderRow,
@@ -111,5 +112,38 @@ describe("sizeCanvasToCss", () => {
       [2, 0, 0, 2, 0, 0],
       [2, 0, 0, 2, 0, 0],
     ]);
+  });
+});
+
+describe("nextSeekbarRows", () => {
+  const v1 = { name: "v1" };
+  const v2 = { name: "v2" };
+
+  it("decides from what a newly shown video has", () => {
+    expect(nextSeekbarRows(null, { video: v1, hasLabeledFrames: false, hasFlags: false })).toEqual({
+      video: v1,
+      header: false,
+      flags: false,
+    });
+  });
+
+  it("keeps a row once it showed for the video, even after its data goes", () => {
+    const shown = nextSeekbarRows(null, { video: v1, hasLabeledFrames: true, hasFlags: true });
+    const after = nextSeekbarRows(shown, { video: v1, hasLabeledFrames: false, hasFlags: false });
+    expect(after).toBe(shown); // same object: no re-render, no height change
+  });
+
+  it("adds a row on the next navigation after data appears", () => {
+    const empty = nextSeekbarRows(null, { video: v1, hasLabeledFrames: false, hasFlags: false });
+    expect(nextSeekbarRows(empty, { video: v1, hasLabeledFrames: true, hasFlags: false }).header).toBe(true);
+  });
+
+  it("starts over for another video", () => {
+    const shown = nextSeekbarRows(null, { video: v1, hasLabeledFrames: true, hasFlags: true });
+    expect(nextSeekbarRows(shown, { video: v2, hasLabeledFrames: false, hasFlags: false })).toEqual({
+      video: v2,
+      header: false,
+      flags: false,
+    });
   });
 });

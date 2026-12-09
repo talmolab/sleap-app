@@ -233,10 +233,23 @@ describe("appStore", () => {
     });
 
     it("togglePlay flips the flag", () => {
+      useAppStore.setState({ video: mockVideo({ shape: [100, 480, 640, 3] }) });
       expect(useAppStore.getState().isPlaying).toBe(false);
       useAppStore.getState().togglePlay();
       expect(useAppStore.getState().isPlaying).toBe(true);
       useAppStore.getState().togglePlay();
+      expect(useAppStore.getState().isPlaying).toBe(false);
+    });
+
+    it("togglePlay does nothing with no video (a Space tap on the Welcome screen)", () => {
+      useAppStore.setState({ video: null });
+      useAppStore.getState().togglePlay();
+      expect(useAppStore.getState().isPlaying).toBe(false);
+    });
+
+    it("loading a project stops playback", () => {
+      useAppStore.setState({ video: mockVideo({ shape: [100, 480, 640, 3] }), isPlaying: true });
+      useAppStore.getState().setLabels(mockLabels({ videos: [mockVideo()] }), "next.slp");
       expect(useAppStore.getState().isPlaying).toBe(false);
     });
 
