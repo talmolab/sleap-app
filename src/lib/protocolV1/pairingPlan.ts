@@ -11,6 +11,7 @@
  * - Else nothing can work as-is: say why and open the address box.
  */
 
+import { MSG_EXPIRED_WORKER_CODE, MSG_NOT_A_CODE } from "./pairCode";
 import type { TransportKind } from "./transport";
 import type { WebSocketLike } from "./client";
 
@@ -45,8 +46,7 @@ export type PairingPlan =
     }
   | { kind: "error"; message: string };
 
-export const NOT_A_CODE =
-  "That doesn't look like a pairing code. Copy the whole line starting with sleap1.";
+export const NOT_A_CODE = MSG_NOT_A_CODE;
 
 /**
  * Probe `ws://127.0.0.1:<port>` to see if the worker identified by `nodeId`
@@ -108,11 +108,7 @@ export function planPairing(
 ): PairingPlan {
   const now = opts.now ?? Date.now() / 1000;
   if (code.expiresAt !== undefined && code.expiresAt <= now) {
-    const mins = Math.max(1, Math.round((now - code.expiresAt) / 60));
-    return {
-      kind: "error",
-      message: `This code expired ${mins} min ago. Run sleap-connect pair on the worker for a new one.`,
-    };
+    return { kind: "error", message: MSG_EXPIRED_WORKER_CODE };
   }
   const typed = opts.addrOverride?.trim();
   if (typed) {

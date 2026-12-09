@@ -41,7 +41,7 @@ describe("PairWorkerForm (desktop)", () => {
     });
     await renderForm();
 
-    fireEvent.change(screen.getByPlaceholderText("sleap1…"), { target: { value: code } });
+    fireEvent.change(screen.getByPlaceholderText("sleap-…"), { target: { value: code } });
     await waitFor(() =>
       expect(screen.getByText(/Connects directly when it can, through a relay when it can't/)).toBeInTheDocument(),
     );
@@ -62,7 +62,7 @@ describe("PairWorkerForm (desktop)", () => {
     });
     await renderForm();
 
-    fireEvent.change(screen.getByPlaceholderText("sleap1…"), { target: { value: code } });
+    fireEvent.change(screen.getByPlaceholderText("sleap-…"), { target: { value: code } });
     fireEvent.click(screen.getByRole("button", { name: /Advanced: connect by address/ }));
     fireEvent.change(screen.getByLabelText(/Worker address/), {
       target: { value: "ws://100.88.12.7:9631" },
@@ -82,7 +82,7 @@ describe("PairWorkerForm (desktop)", () => {
     });
     await renderForm();
 
-    fireEvent.change(screen.getByPlaceholderText("sleap1…"), { target: { value: code } });
+    fireEvent.change(screen.getByPlaceholderText("sleap-…"), { target: { value: code } });
 
     await waitFor(() =>
       expect(screen.getByText(/Make sure it's running \(sleap-connect serve\)/)).toBeInTheDocument(),
