@@ -282,6 +282,8 @@ interface ConnectState {
   /** Shared invite session state (SLEAP's pairing code) (shared across ConnectPanel & ConnectDialog so only one iroh listener ever binds). */
   inviteSession: {
     inviteCode: string;
+    /** `inviteCode` without the localhost port, for "Remote machine" mode. */
+    remoteInviteCode: string | null;
     expiresAt: number;
     hasIroh: boolean;
     hasLocalWs: boolean;
@@ -1153,6 +1155,7 @@ function startSharedInviteSession(): void {
       useConnectStore.setState({
         inviteSession: {
           inviteCode: created.inviteCode,
+          remoteInviteCode: created.remoteInviteCode,
           expiresAt: created.expiresAt,
           hasIroh: created.hasIroh,
           hasLocalWs: created.hasLocalWs,
