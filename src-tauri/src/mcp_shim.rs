@@ -33,9 +33,9 @@ use ring::hmac;
 use serde_json::{json, Value};
 
 /// What every tool call says while SLEAP can't be reached.
-pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Preferences ▸ Privacy & integrations), then try again.";
+pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Preferences ▸ Privacy & integrations, or the Environment panel ▸ AI apps), then try again.";
 /// What every tool call says when something on SLEAP's port answers but isn't the SLEAP this helper expects.
-pub const MISMATCH_MESSAGE: &str = "A different version of SLEAP, or another program, is answering where SLEAP should be, so nothing was sent to it. Ask the user to quit every open SLEAP, open SLEAP again, and turn \"Allow AI apps to control SLEAP\" off and on (Preferences ▸ Privacy & integrations), then try again.";
+pub const MISMATCH_MESSAGE: &str = "A different version of SLEAP, or another program, is answering where SLEAP should be, so nothing was sent to it. Ask the user to quit every open SLEAP, open SLEAP again, and turn \"Allow AI apps to control SLEAP\" off and on (Preferences ▸ Privacy & integrations, or the Environment panel ▸ AI apps), then try again.";
 /// The flag that runs the app binary as the helper.
 pub const SHIM_FLAG: &str = "--mcp-stdio";
 /// The helper's name (the stable launcher, and the binary name that selects shim mode).
@@ -884,6 +884,7 @@ mod tests {
         assert_eq!(r["result"]["isError"], true);
         assert_eq!(r["result"]["content"][0]["text"], CLOSED_MESSAGE);
         assert!(CLOSED_MESSAGE.contains("Preferences ▸ Privacy & integrations"), "where the switch is");
+        assert!(CLOSED_MESSAGE.contains("Environment panel ▸ AI apps"), "and its other place");
         let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":6,"method":"ping"}"#));
         assert!(r["result"].is_object());
         let r = parse(shim.handle_line(r#"{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"x"}}"#));

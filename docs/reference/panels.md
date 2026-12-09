@@ -18,7 +18,7 @@ Defaults…** restores the layout.
 | **Frames** | Every labeled frame in the project, with instance counts and prediction scores |
 | **Training** | Configure and run sleap-nn training — [guide](../guides/training.md) |
 | **Inference** | Configure and run predictions — [guide](../guides/inference.md) |
-| **Environment** | Python toolchain setup via `uv`: installs, updates and status (desktop only). It shows the update channels, the interpreter and whether AI apps may control SLEAP; change those in **Preferences ▸ Updates & environment** and **Privacy & integrations** — [guide](../installation.md#environment-setup) |
+| **Environment** | Python toolchain setup via `uv`: installs, updates and status (desktop only). It shows the update channels and the interpreter (change those in **Preferences ▸ Updates & environment**), and the same AI app controls as **Preferences ▸ Privacy & integrations** — [guide](../installation.md#environment-setup) |
 | **Connect** | Connect to remote GPU workers — [guide](../guides/remote-compute.md) |
 | **Notifications** | History of toasts and messages |
 | **Debug** | Internal state, for bug reports |
