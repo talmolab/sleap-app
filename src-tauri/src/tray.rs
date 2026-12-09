@@ -365,6 +365,7 @@ mod tests {
             other_app_workers: vec![],
             error: None,
             status_error: None,
+            status_error_kind: None,
             installed: true,
             sleap_connect_bin: Some("/usr/local/bin/sleap-connect".to_string()),
             managed_api: Some(1),
