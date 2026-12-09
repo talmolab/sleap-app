@@ -247,7 +247,8 @@ body,
    fading menu can't take a click. Selects are the exception: Radix Select
    (2.x) has no Presence and unmounts at once, so they only fade in.
    Dialogs and tooltips are left alone. The hand-built canvas context menu
-   (video/ContextMenu.tsx) uses the same keyframes for both directions. */
+   (video/ContextMenu.tsx) uses the same keyframes for both directions.
+   Menu bar menus are the other exception (rule below). */
 [data-slot="dropdown-menu-content"],
 [data-slot="dropdown-menu-sub-content"],
 [data-slot="context-menu-content"],
@@ -263,6 +264,15 @@ body,
     animation: menu-fade-out 100ms ease-in forwards;
     pointer-events: none;
   }
+}
+
+/* Menu bar menus fade in but close at once. Hovering from one open menu bar
+   menu to the next closes the first and opens the second, which takes focus.
+   A fading menu stays mounted and still listens for focus leaving it, so it
+   saw that focus move as a click away and closed the whole menu bar: the
+   next menu never opened, and its trigger kept the focus ring. */
+[data-slot="menubar-content"][data-state="closed"] {
+  animation: none;
 }
 
 @keyframes menu-fade-in {
@@ -406,6 +416,16 @@ button,
   outline: 2px solid var(--primary);
   outline-offset: -2px;
   border-radius: 2px;
+}
+
+/* Menu rows and menu bar triggers already mark focus with their accent fill
+   (`focus:bg-accent`), so they don't get the ring as well. Radix focuses the
+   row under the mouse, and after any keypress the browser counts that as
+   keyboard focus, so the ring drew an orange box around whatever row the
+   mouse was over. This rule is unlayered, like the ring, so it wins over the
+   rows' own `outline-hidden`, which the ring otherwise beats. */
+:is([role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]):focus-visible {
+  outline: none;
 }
 
 /* Panel header styling consistency */
