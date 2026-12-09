@@ -147,6 +147,30 @@ describe("ManagedConnection", () => {
     expect(mc.client).toBeNull();
   });
 
+  it("start() reports the attempt's begin and end, success or failure, without a status change", async () => {
+    for (const ok of [true, false]) {
+      const clock = makeClock();
+      const { dial } = makeDialQueue([ok ? { ok: true, client: new FakeClient() } : { ok: false, error: new Error("refused") }]);
+      const { log, onStatus } = statusLog();
+      const attempts: boolean[] = [];
+      const mc = new ManagedConnection({
+        dial,
+        preferredRoute: "ws",
+        canFallBackToIroh: false,
+        onStatus,
+        onConnected: () => {},
+        onAttempt: (a) => attempts.push(a),
+        now: clock.now,
+        sleep: clock.sleep,
+      });
+      if (ok) await mc.start();
+      else await expect(mc.start()).rejects.toThrow("refused");
+      expect(attempts).toEqual([true, false]);
+      expect(log).toEqual(ok ? [["connected", "ws"]] : []);
+      mc.stop();
+    }
+  });
+
   it("reconnects on the same route after an unintentional close, backing off between attempts", async () => {
     const clock = makeClock();
     const first = new FakeClient();
