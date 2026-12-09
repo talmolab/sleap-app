@@ -26,6 +26,7 @@ import { getPlatform, isTauri } from "@/platform/index";
 import { videoBasename } from "@/lib/videoFilter";
 import { buildStandaloneVideo, getBasename, videoIssue } from "@/lib/resolveVideos";
 import { applyVideoReplacement } from "@/lib/replaceVideo";
+import { commandContext } from "@/commands";
 import {
   decodeAllNative,
   frameCheckUnavailable,
@@ -253,6 +254,8 @@ export function VideoCheckDialog() {
     const app = useAppStore.getState();
     const wasCurrent = app.video === video;
     applyVideoReplacement(labels, video, newVideo);
+    // Not an undo step, and older steps still point at the old video.
+    commandContext.reset();
     if (wasCurrent) {
       app.setVideo(newVideo);
       app.setFrameIdx(Math.min(app.frameIdx, (newVideo.shape?.[0] ?? 1) - 1));

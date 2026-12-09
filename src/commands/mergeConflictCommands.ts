@@ -36,7 +36,7 @@ export const MergeConflictsCommand: Command = {
     const resolutions =
       (params?.resolutions as ResolvedConflict[] | undefined) ?? [];
 
-    const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject");
+    const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject", { projectLists: true });
     const result = await applyConflictResolutions(labels, donor, resolutions);
     ctx.pushUndoSnapshot(snapshot);
     ctx.state.markChanged();

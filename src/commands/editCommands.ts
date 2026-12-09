@@ -1013,7 +1013,7 @@ export const MergePredictions: Command = {
     // `keep`/`clear_all` append (the project-wide wipe below handles clear_all).
     const frame = mode === "replace" ? "replace_predictions" : "keep_both";
 
-    const snapshot = ctx.takeAllFramesSnapshot("MergePredictions");
+    const snapshot = ctx.takeAllFramesSnapshot("MergePredictions", { projectLists: true });
 
     // Several skeletons (#99): the predictions belong to the project skeleton
     // with the same node names, and the mode only touches THAT skeleton's
@@ -1156,7 +1156,7 @@ export const MergeTracks: Command = {
     if (!retracked) return;
     const videoTarget = params?.videoTarget as PredictionVideoTarget | undefined;
 
-    const snapshot = ctx.takeAllFramesSnapshot("MergeTracks");
+    const snapshot = ctx.takeAllFramesSnapshot("MergeTracks", { projectLists: true });
 
     // Match tracks by NAME (retracked.tracks are freshly deserialized from a
     // temp file, so they never share object identity with the project's own

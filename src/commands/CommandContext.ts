@@ -127,13 +127,20 @@ interface UndoSnapshot {
   /** Track names captured by value, so a rename (SetTrackName) is undoable. */
   trackNames: string[];
   /**
-   * Project-level collections a bulk op (e.g. `Labels.merge`) can grow but that
-   * live outside individual frames. Snapshotted by reference so undo reverts a
-   * merge that added a video/skeleton/suggestion — not just its frames+tracks.
+   * The project's skeletons, by reference, so undo reverts a merge or Add
+   * Skeleton that added one.
    */
-  videos: Video[];
   skeletons: Skeleton[];
-  suggestions: SuggestionFrame[];
+  /**
+   * The project's videos and suggestions, by reference, recorded only by a
+   * command that changes them (merges, the edit-list label shift; see
+   * {@link CommandContext.takeAllFramesSnapshot}'s `projectLists`). Adding or
+   * removing a video and editing suggestions aren't undo steps, so every other
+   * step must leave those lists as they are: undoing an instance edit used to
+   * drop a video added or suggestions generated after it.
+   */
+  videos?: Video[];
+  suggestions?: SuggestionFrame[];
   /** Index of selected instance in the current frame's instances array. */
   selectedIdx: number;
   /** The video that was active when the snapshot was taken. */
@@ -339,17 +346,19 @@ export class CommandContext {
       trackRefs: null,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
-      videos: labels ? [...labels.videos] : [],
       skeletons: labels ? [...labels.skeletons] : [],
-      suggestions: labels ? [...labels.suggestions] : [],
       selectedIdx,
       activeVideo: video,
       activeFrameIdx: frameIdx,
     };
   }
 
-  /** Take a snapshot of ALL labeled frames (for bulk operations). */
-  takeAllFramesSnapshot(commandName: string): UndoSnapshot {
+  /**
+   * Take a snapshot of ALL labeled frames (for bulk operations). Pass
+   * `projectLists` for a command that can change the project's videos or
+   * suggestions (e.g. `Labels.merge`), so undo restores those lists too.
+   */
+  takeAllFramesSnapshot(commandName: string, opts?: { projectLists?: boolean }): UndoSnapshot {
     const { labels, video, frameIdx, instance } = this.state;
     let allFrames: SingleFrameData[] = [];
     let selectedIdx = -1;
@@ -372,9 +381,10 @@ export class CommandContext {
       trackRefs: null,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
-      videos: labels ? [...labels.videos] : [],
       skeletons: labels ? [...labels.skeletons] : [],
-      suggestions: labels ? [...labels.suggestions] : [],
+      ...(opts?.projectLists && labels
+        ? { videos: [...labels.videos], suggestions: [...labels.suggestions] }
+        : {}),
       selectedIdx,
       activeVideo: video,
       activeFrameIdx: frameIdx,
@@ -432,9 +442,7 @@ export class CommandContext {
       trackRefs: null,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
-      videos: labels ? [...labels.videos] : [],
       skeletons: labels ? [...labels.skeletons] : [],
-      suggestions: labels ? [...labels.suggestions] : [],
       selectedIdx,
       activeVideo,
       activeFrameIdx,
@@ -473,9 +481,7 @@ export class CommandContext {
       },
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
-      videos: labels ? [...labels.videos] : [],
       skeletons: labels ? [...labels.skeletons] : [],
-      suggestions: labels ? [...labels.suggestions] : [],
       selectedIdx,
       activeVideo: video,
       activeFrameIdx: frameIdx,
@@ -556,18 +562,20 @@ export class CommandContext {
     } else {
       before = this.takeSnapshot(snapshot.commandName);
     }
+    // The redo step records the videos/suggestions only if this step did.
+    if (snapshot.videos) before.videos = [...labels.videos];
+    if (snapshot.suggestions) before.suggestions = [...labels.suggestions];
 
-    // Restore tracks + the project-level collections a merge can grow (videos,
-    // skeletons, suggestions), so undoing a merge that added a video/skeleton
-    // reverts them instead of leaving an orphan (e.g. status bar stuck on
-    // "Video 1 / 2" after undo).
+    // Restore tracks and skeletons, plus the videos/suggestions if this step
+    // recorded them, so undoing a merge that added a video/skeleton reverts it
+    // instead of leaving an orphan (e.g. status bar stuck on "Video 1 / 2").
     labels.tracks = [...snapshot.tracks];
     snapshot.tracks.forEach((t, i) => {
       if (i < snapshot.trackNames.length) t.name = snapshot.trackNames[i];
     });
-    labels.videos = [...snapshot.videos];
+    if (snapshot.videos) labels.videos = [...snapshot.videos];
     labels.skeletons = [...snapshot.skeletons];
-    labels.suggestions = [...snapshot.suggestions];
+    if (snapshot.suggestions) labels.suggestions = [...snapshot.suggestions];
 
     if (snapshot.allFrames) {
       // Multi-frame restore: rebuild all labeled frames
