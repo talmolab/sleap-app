@@ -26,7 +26,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   {
     id: "navigation",
     title: "Navigation & playback",
-    intro: "How far the arrow keys jump, which frames they visit, and the seekbar.",
+    intro: "How far the arrow keys jump, which frames they visit, the seekbar, and how much video is kept in memory.",
     guide: "guides/navigation",
     guideTitle: "Navigation",
   },

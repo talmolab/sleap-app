@@ -74,7 +74,7 @@ The inset that follows a dragged node, and the trails drawn behind each track. S
 
 ## Navigation & playback
 
-How far the arrow keys jump, which frames they visit, and the seekbar. See [Navigation](../guides/navigation.md).
+How far the arrow keys jump, which frames they visit, the seekbar, and how much video is kept in memory. See [Navigation](../guides/navigation.md).
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
@@ -86,6 +86,11 @@ How far the arrow keys jump, which frames they visit, and the seekbar. See [Navi
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |
 | [**Playback speed**](../guides/navigation.md#the-seekbar) | How fast Play runs, relative to the frame rate below. | 1× | The seekbar's speed button | Right away. |  |
 | [**Frame rate**](../guides/navigation.md#the-seekbar) | Play at the video's own frame rate (up to 60 fps), or always at 30 fps. | Video's own frame rate | — | Right away. |  |
+| [**Frames kept in memory**](../guides/videos.md#memory-and-read-ahead) | Decoded frames each open video keeps for instant stepping. Fewer uses less memory. | 120 frames | — | **From now on** — For videos opened from now on. |  |
+| [**Frames decoded ahead**](../guides/videos.md#memory-and-read-ahead) | Frames an MP4 decodes past the one you jump to, ready for stepping forward. | 60 frames | — | **From now on** — For videos opened from now on. |  |
+| [**Decode ahead while playing**](../guides/videos.md#memory-and-read-ahead) | Keeps decoding ahead of the playhead so playback doesn't pause to catch up. | On | — | Right away. |  |
+| [**Read ahead in image sequences**](../guides/videos.md#memory-and-read-ahead) | Reads the next few images before you reach them while stepping or playing. | On | — | Right away. |  |
+| [**TIFF stack memory**](../guides/videos.md#memory-and-read-ahead) | Memory each open TIFF stack may use for decoded pages. | 256 MB | — | **From now on** — For stacks opened from now on. |  |
 
 ## Labeling
 

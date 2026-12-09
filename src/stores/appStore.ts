@@ -498,6 +498,25 @@ export interface AppState {
    */
   scrubProxyEnabled: boolean;
 
+  // === Video memory & read-ahead (lib/videoBuffers.ts; persisted) ===
+  /**
+   * Decoded frames each open compressed video (MP4, MOV, MKV, AVI…) keeps in
+   * memory. Each is a full frame (width x height x 4 bytes), so this is the
+   * main lever on the viewer's memory use. Read when a video is opened.
+   */
+  videoFrameCacheSize: number;
+  /**
+   * Frames an MP4 reader decodes past the frame it was asked for, so stepping
+   * forward from there is a cache hit. Read when a video is opened.
+   */
+  videoDecodeLookahead: number;
+  /** While playing, keep the reader decoding ahead of the playhead. */
+  decodeAheadOnPlay: boolean;
+  /** While stepping or playing, let a reader fetch the neighboring frames early (image sequences). */
+  imageReadAhead: boolean;
+  /** Memory a TIFF stack's reader may use for decoded pages, in MB. Read when a stack is opened. */
+  tiffCacheMb: number;
+
   // === Image-features suggestions ROI (transient; session-only, NOT persisted) ===
   /**
    * Per-video crop region (source-frame pixels) used by the image-features
@@ -1107,6 +1126,11 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showSeekbarHeader",
   "navigationDomain",
   "scrubProxyEnabled",
+  "videoFrameCacheSize",
+  "videoDecodeLookahead",
+  "decodeAheadOnPlay",
+  "imageReadAhead",
+  "tiffCacheMb",
   "qcDisplayMode",
   "updateChannel",
   "updateBranch",
@@ -1292,6 +1316,12 @@ export const useAppStore = create<AppState>()(
       showSeekbarHeader: true,
       navigationDomain: "all" as NavigationDomain,
       scrubProxyEnabled: false,
+      // sleap-io.js's own defaults (see lib/videoBuffers.ts).
+      videoFrameCacheSize: 120,
+      videoDecodeLookahead: 60,
+      decodeAheadOnPlay: true,
+      imageReadAhead: true,
+      tiffCacheMb: 256,
 
       // Per-instance visibility (transient) + QC display mode (persisted)
       hiddenInstances: new Set<Instance>(),

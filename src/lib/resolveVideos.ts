@@ -34,6 +34,7 @@ import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
 import { isTiffName, withoutUrlQuery } from "./mediaNames";
 import { useAppStore } from "@/stores/appStore";
+import { currentVideoBufferOptions, type VideoBufferOptions } from "@/lib/videoBuffers";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   ensureDecodablePath,
@@ -1430,7 +1431,10 @@ export async function createBackendForFile(
   file: File,
   grayscale?: boolean | null,
   hdf5?: Hdf5VideoHints,
-  tiff?: TiffVideoHints
+  tiff?: TiffVideoHints,
+  // Cache and look-ahead sizes: from Preferences (lib/videoBuffers.ts), unless
+  // the caller needs the built-in ones (a frame check's private reader).
+  buffers: VideoBufferOptions = currentVideoBufferOptions()
 ): Promise<VideoBackend> {
   // An HDF5 container (`.pkg.slp` / `.h5`) used AS a video: its frames live in
   // an embedded-image dataset, not in a media container, so it never reaches the
@@ -1442,21 +1446,21 @@ export async function createBackendForFile(
   const backend = await (async () => {
     switch (backendKindForFilename(file.name)) {
       case "mediabunny":
-        return MediaBunnyVideoBackend.fromBlob(file, file.name);
+        return MediaBunnyVideoBackend.fromBlob(file, file.name, buffers.frameCache);
       case "avi":
-        return AviVideoBackend.fromBlob(file, file.name);
+        return AviVideoBackend.fromBlob(file, file.name, buffers.frameCache);
       case "seq":
         return SeqVideoBackend.create(file);
       case "tiff":
         // TIFF stack: pages decoded lazily by slicing the File (never read
         // whole), in the layout a saved project recorded (relink).
-        return TiffVideoBackend.create(file, { ...tiff, filename: file.name });
+        return TiffVideoBackend.create(file, { ...buffers.tiff, ...tiff, filename: file.name });
       case "image":
         // One image file → a 1-frame video, read from its own bytes.
         return ImageVideoBackend.create({ filename: [file.name], files: [file] });
       case "mp4box":
       default:
-        return new Mp4BoxVideoBackend(file);
+        return new Mp4BoxVideoBackend(file, buffers.mp4);
     }
   })();
   return grayscale === undefined
@@ -1616,6 +1620,7 @@ const defaultProxyOpenDeps: ProxyOpenDeps = {
   resolveProxy: resolveScrubProxyOpenPath,
   openProxyBackend: async (proxyPath, name) =>
     new Mp4BoxVideoBackend(await makeVideoRangeSource(proxyPath), {
+      ...currentVideoBufferOptions().mp4,
       filename: name,
     }),
 };
@@ -1768,6 +1773,7 @@ export async function scheduleBackgroundProxyBuild(
       }),
     openProxyBackend: async (proxyPath, n) =>
       new Mp4BoxVideoBackend(await makeVideoRangeSource(proxyPath), {
+        ...currentVideoBufferOptions().mp4,
         filename: n,
       }),
     isStillActive: () => useAppStore.getState().video === video,
@@ -1817,7 +1823,8 @@ export async function scheduleWorkerDecodeUpgrade(
   return runWorkerDecodeUpgrade(original, path, name, {
     isAvailable: isWorkerDecodeAvailable,
     buildDescriptor: buildTauriByteSourceDescriptor,
-    createWorkerBackend: (params) => WorkerMp4BoxBackend.create(params),
+    createWorkerBackend: (params) =>
+      WorkerMp4BoxBackend.create({ ...params, ...currentVideoBufferOptions().mp4 }),
     isStillActive,
     currentBackend: () => video.backend,
     swap: (backend) => {
@@ -1902,7 +1909,8 @@ export async function scheduleWorkerDecodeUpgradeBrowser(
   await runWorkerDecodeUpgrade(original, name, name, {
     isAvailable: isWorkerDecodeAvailable,
     buildDescriptor: async () => descriptor,
-    createWorkerBackend: (params) => WorkerMp4BoxBackend.create(params),
+    createWorkerBackend: (params) =>
+      WorkerMp4BoxBackend.create({ ...params, ...currentVideoBufferOptions().mp4 }),
     isStillActive: () => useAppStore.getState().video === video,
     currentBackend: () => video.backend,
     swap: (backend) => {
@@ -1981,6 +1989,8 @@ async function createBackendForPath(
     return createHdf5BackendForPath(path, hdf5, grayscale);
   }
   const kind = backendKindForFilename(name);
+  // Cache and look-ahead sizes from Preferences (lib/videoBuffers.ts).
+  const buffers = currentVideoBufferOptions();
   const backend = await (async () => {
     if (kind === "mediabunny") {
       // Decodable external video (MOV/MKV/WebM/Ogg/TS): on desktop, proxy a big
@@ -1989,7 +1999,8 @@ async function createBackendForPath(
       if (proxied) return proxied;
       return MediaBunnyVideoBackend.fromRangeSource(
         await makeVideoRangeSource(path),
-        name
+        name,
+        buffers.frameCache
       );
     }
     if (kind === "avi") {
@@ -2038,7 +2049,7 @@ async function createBackendForPath(
             toast.success(`Converted ${name}`);
             return new Mp4BoxVideoBackend(
               await makeVideoRangeSource(result.path),
-              { filename: name }
+              { ...buffers.mp4, filename: name }
             );
           }
           // Decodable original (H.264/MJPEG in an AVI/WMV container): only a
@@ -2066,7 +2077,8 @@ async function createBackendForPath(
       }
       return AviVideoBackend.fromRangeSource(
         await makeVideoRangeSource(path),
-        name
+        name,
+        buffers.frameCache
       );
     }
     if (kind === "seq") {
@@ -2081,6 +2093,7 @@ async function createBackendForPath(
       // transcode or worker upgrade: those are media-container work. A saved
       // project's layout is used rather than re-detected (tiffHintsForVideo).
       return TiffVideoBackend.create(await makeVideoRangeSource(path), {
+        ...buffers.tiff,
         ...tiff,
         filename: path,
       });
@@ -2098,6 +2111,7 @@ async function createBackendForPath(
       if (proxied) return proxied;
     }
     return new Mp4BoxVideoBackend(await makeVideoRangeSource(path), {
+      ...buffers.mp4,
       filename: name,
     });
   })();
