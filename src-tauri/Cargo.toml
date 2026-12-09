@@ -112,6 +112,13 @@ iroh = "1.3.0"
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
+# For update_channels.rs: an update installed when SLEAP quits runs the NSIS
+# installer through ShellExecuteW, as tauri-plugin-updater itself does.
+# Already in the build at 0.60 with these features (the updater's own Windows
+# dependency), so no new crate.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+
 [dev-dependencies]
 # `tauri::test::mock_app()` for the fs-scope grant tests in fs_grants.rs, which
 # build real `tauri::fs::Scope`s (runtime + capability) to check that runtime

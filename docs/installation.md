@@ -101,12 +101,18 @@ reports is always the version it actually is.
 ## Updating
 
 Open the **Environment** panel and click **Update**. The app downloads the new
-version, swaps it in, and relaunches.
+version while you keep working (its badge then reads **v… ready**), and installs
+it when you quit SLEAP. To install it now, click **Restart now**; it asks first
+if you have unsaved changes. An update never closes SLEAP on its own.
 
 - **Channel** — **Preferences ▸ Updates & environment** picks which builds you
   get: *Stable*, *Latest* or *Dev*. Installed from `/latest/`? Switch it to
   **Latest**; the app starts on Stable. On **Dev** you can also
   [pick a branch](#dev-branches).
+- **Auto-update** — on the same page. *Off — just tell me* (the default)
+  shows a notice once per new version on your channel, with a **Download**
+  button. *Install when I quit* downloads it in the background
+  and installs it the next time you quit.
 - **Update badge** — a pulsing orange dot on the **Environment** button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.

@@ -65,6 +65,7 @@ export const APP_KEYS_NOT_EXPORTED: readonly (keyof AppState)[] = [
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
   "hasSeenLabelingHintsPrompt",
+  "lastNotifiedAppUpdateVersion",
 ];
 
 type AnyState = Record<string, unknown>;

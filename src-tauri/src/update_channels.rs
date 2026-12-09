@@ -34,12 +34,14 @@
 //! frontend's 1h cache (src/lib/updateCheckCache.ts) holds that to roughly
 //! one call per hour per channel per session.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Runtime};
-use tauri_plugin_updater::{Updater, UpdaterExt};
+use tauri::{ipc::Channel, AppHandle, Manager, Runtime};
+use tauri_plugin_updater::{Update, Updater, UpdaterExt};
 
 use crate::dev_branches::{dev_release_tag, is_valid_branch, DEFAULT_BRANCH};
 
@@ -269,13 +271,40 @@ pub async fn check_update<R: Runtime>(
     }))
 }
 
-/// Re-checks the given channel, then downloads and installs the update if one
-/// is available. The frontend is expected to relaunch the app once this
-/// resolves.
+/// A downloaded, signature-checked update, kept until SLEAP quits or the user
+/// clicks Restart now.
+struct ReadyUpdate {
+    update: Update,
+    bytes: Vec<u8>,
+}
+
+/// At most one downloaded update (managed state, see lib.rs). Downloading never
+/// installs: that waits for quit (`install_on_exit`) or an explicit Restart now
+/// (`install_downloaded_update`), so an update never closes SLEAP out from under
+/// someone who is working.
+#[derive(Default)]
+pub struct DownloadedUpdate {
+    ready: Mutex<Option<ReadyUpdate>>,
+    /// The coming exit is a restart (`ExitRequested` carried
+    /// `RESTART_EXIT_CODE`), so the update goes in the way that reopens SLEAP.
+    restarting: AtomicBool,
+}
+
+/// Download progress, streamed to the frontend.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadProgress {
+    pub downloaded: u64,
+    pub total: Option<u64>,
+}
+
+/// Re-checks the given channel, then downloads (and verifies) the update and
+/// keeps it for later. Replaces any update downloaded before. Returns the
+/// version that's now ready.
 ///
 /// `expected_version` pins this to the exact version the user saw and clicked
 /// "Update" for: if a newer release lands on the channel in the moments
-/// between that render and this call, we refuse to silently install the
+/// between that render and this call, we refuse to silently fetch the
 /// different version — the frontend re-checks and asks again instead.
 ///
 /// `allow_downgrade` must match whatever `check_update` call produced
@@ -284,13 +313,14 @@ pub async fn check_update<R: Runtime>(
 /// button, and could wrongly report "no update available" for an intentional
 /// channel-switch downgrade.
 #[tauri::command]
-pub async fn install_update<R: Runtime>(
+pub async fn download_update<R: Runtime>(
     app: AppHandle<R>,
     channel: String,
     branch: Option<String>,
     expected_version: String,
     allow_downgrade: bool,
-) -> Result<(), String> {
+    on_progress: Channel<DownloadProgress>,
+) -> Result<String, String> {
     let updater = build_updater(&app, &channel, branch.as_deref(), allow_downgrade).await?;
     let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
         return Err("no update available".into());
@@ -301,10 +331,143 @@ pub async fn install_update<R: Runtime>(
             update.version
         ));
     }
-    update
-        .download_and_install(|_, _| {}, || {})
+    let mut downloaded: u64 = 0;
+    let mut last_step: Option<u64> = None;
+    let bytes = update
+        .download(
+            |chunk, total| {
+                downloaded += chunk as u64;
+                // One message per whole percent (per MiB when the size is
+                // unknown), not one per network chunk.
+                let step = match total {
+                    Some(t) if t > 0 => downloaded * 100 / t,
+                    _ => downloaded >> 20,
+                };
+                if last_step != Some(step) {
+                    last_step = Some(step);
+                    let _ = on_progress.send(DownloadProgress { downloaded, total });
+                }
+            },
+            || {},
+        )
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let version = update.version.clone();
+    *app.state::<DownloadedUpdate>().ready.lock().unwrap() = Some(ReadyUpdate { update, bytes });
+    Ok(version)
+}
+
+/// The version of the update that's downloaded and waiting, if any — so a
+/// window opened later still shows it as ready.
+#[tauri::command]
+pub fn downloaded_update<R: Runtime>(app: AppHandle<R>) -> Option<String> {
+    app.state::<DownloadedUpdate>()
+        .ready
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|r| r.update.version.clone())
+}
+
+/// Restart now: installs the downloaded update. On Windows this exits, and the
+/// installer reopens SLEAP; on macOS/Linux it replaces the app and returns, and
+/// the frontend relaunches.
+#[tauri::command]
+pub async fn install_downloaded_update<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    let state = app.state::<DownloadedUpdate>();
+    let Some(ready) = state.ready.lock().unwrap().take() else {
+        return Err("no update has been downloaded".into());
+    };
+    if let Err(e) = ready.update.install(&ready.bytes) {
+        // Keep it, so quitting can still install it.
+        *state.ready.lock().unwrap() = Some(ready);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+/// From `RunEvent::ExitRequested`: remembers when the exit is a restart.
+pub fn note_exit_requested<R: Runtime>(app: &AppHandle<R>, code: Option<i32>) {
+    if code == Some(tauri::RESTART_EXIT_CODE) {
+        if let Some(state) = app.try_state::<DownloadedUpdate>() {
+            state.restarting.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// From `RunEvent::Exit`, after teardown: installs a downloaded update as SLEAP
+/// quits, without reopening it. On a restart it uses the plugin's own install
+/// instead, so SLEAP comes back on the new version.
+///
+/// A restart called on the main thread (the process plugin's `relaunch()`)
+/// never reaches `RunEvent::Exit`, so it skips this: the download is dropped
+/// and the update is offered again after the restart.
+pub fn install_on_exit<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<DownloadedUpdate>() else {
+        return;
+    };
+    let Some(ready) = state.ready.lock().unwrap().take() else {
+        return;
+    };
+    if state.restarting.load(Ordering::Relaxed) {
+        if let Err(e) = ready.update.install(&ready.bytes) {
+            log::error!("[updater] installing v{} on restart failed: {e}", ready.update.version);
+        }
+        return;
+    }
+    install_without_relaunch(&ready);
+}
+
+/// Runs the NSIS installer the way the plugin does, minus `/R` (which makes
+/// the installer reopen SLEAP when it finishes). The file has to outlive this
+/// process, so it isn't a self-deleting temp file.
+#[cfg(windows)]
+fn install_without_relaunch(ready: &ReadyUpdate) {
+    use std::iter::once;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::{
+        w,
+        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOW},
+    };
+
+    let version = &ready.update.version;
+    // createUpdaterArtifacts v2 ships the NSIS setup.exe itself. Anything
+    // else (an MSI, a zip) would need the plugin's install, which reopens
+    // SLEAP — not what someone who just quit expects, so leave it.
+    if !ready.bytes.starts_with(b"MZ") {
+        log::error!("[updater] v{version} isn't an NSIS installer; not installing it on quit");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("SLEAP-{version}-updater"));
+    let path = dir.join(format!("SLEAP-{version}-setup.exe"));
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, &ready.bytes)) {
+        log::error!("[updater] couldn't save the v{version} installer: {e}");
+        return;
+    }
+    let file: Vec<u16> = path.as_os_str().encode_wide().chain(once(0)).collect();
+    // /P: passive (a progress bar, no questions). /UPDATE: update in place.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            w!("open"),
+            file.as_ptr(),
+            w!("/P /UPDATE"),
+            std::ptr::null(),
+            SW_SHOW,
+        )
+    };
+    // ShellExecuteW reports success as a value above 32.
+    if (result as isize) <= 32 {
+        log::error!("[updater] couldn't start the v{version} installer (code {})", result as isize);
+    }
+}
+
+/// macOS/Linux replace the app in place and return; nothing reopens it.
+#[cfg(not(windows))]
+fn install_without_relaunch(ready: &ReadyUpdate) {
+    if let Err(e) = ready.update.install(&ready.bytes) {
+        log::error!("[updater] installing v{} on quit failed: {e}", ready.update.version);
+    }
 }
 
 #[cfg(test)]

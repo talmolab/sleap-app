@@ -81,15 +81,13 @@ import {
 import { MIN_SLEAP_CONNECT_VERSION } from "@/lib/workerCommand";
 import { shortCommit } from "@/lib/devBranch";
 import { cn } from "@/lib/utils";
-import { sleapCmd } from "@/lib/sleapPlugin";
 import {
   checkUpdateCached,
   type PendingUpdate,
 } from "@/lib/updateCheckCache";
 import { useAppStore, type UpdateChannel } from "@/stores/appStore";
-import { hasUnsavedWork } from "@/lib/unsavedGuard";
 import { toast } from "@/lib/notify";
-import { confirmDialog } from "@/stores/confirmStore";
+import { useAppUpdateStore } from "@/stores/appUpdateStore";
 
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
 const SLEAP_IO_RELEASES_URL = "https://github.com/talmolab/sleap-io/releases/tag";
@@ -419,12 +417,15 @@ function UpdateButton({
   title,
   disabled = false,
   busy = false,
+  busyLabel = "Updating...",
   downgrade = false,
 }: {
   onClick: () => void;
   title: string;
   disabled?: boolean;
   busy?: boolean;
+  /** What the button says while busy, e.g. a download's progress. */
+  busyLabel?: string;
   /** The target is older than what's installed: it's a switch, not an update. */
   downgrade?: boolean;
 }) {
@@ -444,7 +445,7 @@ function UpdateButton({
       ) : (
         <ArrowUpCircle className="mr-1 size-3" />
       )}
-      {busy ? "Updating..." : downgrade ? "Switch" : "Update"}
+      {busy ? busyLabel : downgrade ? "Switch" : "Update"}
     </Button>
   );
 }
@@ -598,14 +599,16 @@ export function isOlderVersion(target: string, current: string): boolean {
 
 /**
  * Shows the desktop app's own version, whether a newer version is available
- * on the selected update channel (via the check_update/install_update
+ * on the selected update channel (via the check_update/download_update
  * commands — see src-tauri/src/update_channels.rs — the same ones App.tsx's
  * startup check uses), a release-notes link, and a manual Update button.
- * Independent of the uv/Python detection cycle above.
+ * Update only downloads; the update installs when SLEAP quits, or on an
+ * explicit Restart now (appUpdateStore.ts). Independent of the uv/Python
+ * detection cycle above.
  */
 // Whether this is an unpackaged `tauri:dev` run — checking still works (it's
-// just a network call + version compare), but there's no installer for
-// download_and_install() to swap, so the Update button stays hidden. This is
+// just a network call + version compare), but there's no installer for an
+// update to swap, so the Update button stays disabled. This is
 // entirely orthogonal to the "Dev" UPDATE CHANNEL above, which is a
 // normal PACKAGED build, just one built off a branch instead of a
 // tagged release — hence the distinct "local build" label below rather than
@@ -649,7 +652,12 @@ export function installedReleaseNotes(
 export function AppUpdateSection() {
   const [version, setVersion] = useState<string | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null);
-  const [updating, setUpdating] = useState(false);
+  // Shared with the startup notice, so a download it started shows here too.
+  const downloading = useAppUpdateStore((s) => s.downloading);
+  const progress = useAppUpdateStore((s) => s.progress);
+  const ready = useAppUpdateStore((s) => s.ready);
+  const installing = usePreferencesStore((s) => s.appUpdateInstalling);
+  const updating = !!downloading || installing;
   const [checking, setChecking] = useState(false);
   // Why the last check failed, or null if it didn't. Rendered on row 1 with
   // a Retry -- a check that fails has to SAY so. It used to only
@@ -745,57 +753,51 @@ export function AppUpdateSection() {
     void runCheck(channel, branch);
   }, [channel, branch, runCheck]);
 
+  // An update downloaded before this window (or this panel) opened.
+  useEffect(() => {
+    if (!isTauri) return;
+    void useAppUpdateStore.getState().init();
+  }, []);
+
   if (!isTauri) return null;
 
+  const reportUpdateError = (err: unknown) => {
+    console.error("[env] App update failed:", err);
+    toast.error("Update failed", {
+      description: err instanceof Error ? err.message : String(err),
+    });
+    // Forced: download_update's own rejection (e.g. a newer version landed
+    // on this channel since we last checked) means the cached result is
+    // now known-stale -- reusing it here would just reproduce the same
+    // rejection on the next click until the 1h cache TTL happens to expire.
+    void runCheck(channel, branch, true);
+  };
+
+  // Downloads only: SLEAP stays open, and the update installs when it quits
+  // (or on Restart now, below), so nothing needs saving first.
   const doUpdate = async () => {
     if (!pendingUpdate) return;
-    // Installing swaps the app's files and relaunches the process — a full
-    // restart, not a hot-reload — so warn first if there's anything that
-    // hasn't been saved to disk yet.
-    if (hasUnsavedWork(useAppStore.getState())) {
-      const proceed = await confirmDialog({
-        title: "Unsaved changes",
-        message: "You have unsaved changes. Installing this update will restart SLEAP. Continue?",
-        confirmLabel: "Install and restart",
-        destructive: true,
-      });
-      if (!proceed) return;
-    }
-    // The restart also stops "Share This Computer": ask first if it is running
-    // a remote job, and stop it cleanly before the installer swaps the files
-    // (the same prompt every user-initiated stop goes through).
-    const { stopServingBeforeAppRestart } = await import("@/lib/managedWorkerStop");
-    if (!(await stopServingBeforeAppRestart())) return;
-    setUpdating(true);
-    // Preferences locks its Update channel row too.
-    usePreferencesStore.setState({ appUpdateInstalling: true });
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      // Pinned to the exact version shown/clicked: install_update refuses
+      // Pinned to the exact version shown/clicked: download_update refuses
       // (and reports back) if a newer release landed on this channel in the
-      // moments since we last checked, rather than silently installing a
-      // different version than the one the user agreed to. allowDowngrade
-      // must match the runCheck call above that produced pendingUpdate.
-      await invoke(sleapCmd("install_update"), {
+      // moments since we last checked. allowDowngrade must match the
+      // runCheck call above that produced pendingUpdate.
+      await useAppUpdateStore.getState().download({
         channel,
-        branch: channel === "dev" ? branch : null,
-        expectedVersion: pendingUpdate.version,
+        branch,
+        version: pendingUpdate.version,
         allowDowngrade: true,
       });
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
     } catch (err) {
-      console.error("[env] App update failed:", err);
-      toast.error("Update failed", {
-        description: err instanceof Error ? err.message : String(err),
-      });
-      setUpdating(false);
-      usePreferencesStore.setState({ appUpdateInstalling: false });
-      // Forced: install_update's own rejection (e.g. a newer version landed
-      // on this channel since we last checked) means the cached result is
-      // now known-stale -- reusing it here would just reproduce the same
-      // rejection on the next click until the 1h cache TTL happens to expire.
-      void runCheck(channel, branch, true);
+      reportUpdateError(err);
+    }
+  };
+
+  const doRestart = async () => {
+    try {
+      await useAppUpdateStore.getState().restartNow();
+    } catch (err) {
+      reportUpdateError(err);
     }
   };
 
@@ -832,7 +834,16 @@ export function AppUpdateSection() {
   // Independent of `version`: check_update compares against the running
   // build on the native side, so a failed getVersion() must not hide whether
   // the check is running, failed (with its Retry) or found something.
-  const appState: UpdateState = checking
+  // A downloaded update outranks whatever the channel check says: it is
+  // what installs when SLEAP quits.
+  const appState: UpdateState = ready
+    ? {
+        kind: "update",
+        to: ready,
+        label: `v${ready} ready`,
+        title: `v${ready} is downloaded. It installs when you quit SLEAP.`,
+      }
+    : checking
       ? { kind: "checking" }
       : checkError
         ? isLocalBuild
@@ -869,7 +880,7 @@ export function AppUpdateSection() {
           versionTitle={version ? `v${version}` : "SLEAP couldn't read its own version"}
           state={appState}
           notes={
-            hasReleaseNotesPage && !checking && !checkError
+            hasReleaseNotesPage && !ready && !checking && !checkError
               ? {
                   url: `${SLEAP_APP_RELEASES_URL}/v${latestVersion}`,
                   title: `View release notes for v${latestVersion}`,
@@ -877,6 +888,7 @@ export function AppUpdateSection() {
               : null
           }
           after={
+            !ready &&
             !checking &&
             checkError &&
             !isLocalBuild && (
@@ -938,18 +950,49 @@ export function AppUpdateSection() {
         </div>
       </Field>
 
-      {!checking && !checkError && updateAvailable && !isLocalBuild && (
+      {!ready && !checking && !checkError && updateAvailable && !isLocalBuild && (
         <Actions>
           <UpdateButton
             onClick={doUpdate}
             busy={updating}
+            busyLabel={
+              downloading
+                ? `Downloading...${progress !== null ? ` ${progress}%` : ""}`
+                : undefined
+            }
             downgrade={isSwitchDowngrade}
             title={
               isSwitchDowngrade
-                ? `Download and install v${latestVersion} (this channel's current version, older than what's running), then relaunch`
-                : "Download and install the new version, then relaunch"
+                ? `Download v${latestVersion} (this channel's current version, older than what's running). It installs when you quit SLEAP.`
+                : `Download v${latestVersion}. It installs when you quit SLEAP.`
             }
           />
+        </Actions>
+      )}
+
+      {/* Downloaded: it goes in when SLEAP quits. Restart now is the only
+          way it installs while SLEAP is open, and it asks about unsaved
+          work first. */}
+      {ready && (
+        <Actions>
+          <span className="truncate text-[10px] text-muted-foreground">
+            Installs when you quit SLEAP.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-5 shrink-0 text-[10px]"
+            onClick={doRestart}
+            disabled={installing}
+            title={`Install v${ready} and restart SLEAP now`}
+          >
+            {installing ? (
+              <Loader2 className="mr-1 size-3 animate-spin" />
+            ) : (
+              <RotateCw className="mr-1 size-3" />
+            )}
+            {installing ? "Restarting..." : "Restart now"}
+          </Button>
         </Actions>
       )}
     </Section>

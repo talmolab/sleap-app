@@ -129,6 +129,10 @@ function clearTransientVisibility(state: Draft<AppState>) {
  * newest of {release, pre-release}, or builds off a branch (`updateBranch`). */
 export type UpdateChannel = "stable" | "latest" | "dev";
 
+/** What happens when a newer SLEAP is out: say so, or download it and
+ * install it when SLEAP quits. Neither installs while SLEAP is open. */
+export type AppInstallMode = "notify" | "onQuit";
+
 /** What an untitled media project was opened from (see `AppState.quickOpenMedia`). */
 export interface QuickOpenMedia {
   /** File name of the first video (no folder). */
@@ -519,6 +523,12 @@ export interface AppState {
   updateChannel: UpdateChannel;
   // The branch the "dev" channel follows (persisted app preference)
   updateBranch: string;
+  // What happens when a newer SLEAP is out (persisted app preference; see
+  // appUpdateStore.ts's checkAndNotify)
+  appInstallMode: AppInstallMode;
+  // The last SLEAP version the startup notice was shown for (persisted), so
+  // each version is announced once, like lastNotifiedSleapNnVersion.
+  lastNotifiedAppUpdateVersion: string | null;
   // Whether the user has EVER manually picked a channel (persisted, sticky).
   // False on a fresh profile — that's the window where AppUpdateSection is
   // allowed to correct updateChannel's hardcoded "stable" default to match
@@ -1093,6 +1103,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "qcDisplayMode",
   "updateChannel",
   "updateBranch",
+  "appInstallMode",
+  "lastNotifiedAppUpdateVersion",
   "updateChannelExplicitlySet",
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
@@ -1280,6 +1292,8 @@ export const useAppStore = create<AppState>()(
       qcDisplayMode: "manual",
       updateChannel: "stable",
       updateBranch: DEFAULT_DEV_BRANCH,
+      appInstallMode: "notify",
+      lastNotifiedAppUpdateVersion: null,
       updateChannelExplicitlySet: false,
       hasOptedIntoLatestChannel: false,
       packagesSetupNudgeDismissed: false,
