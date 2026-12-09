@@ -43,6 +43,8 @@ import { useConnectStore } from "@/stores/connectStore";
 import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
+import { ModelDropzone } from "@/components/panels/ModelDropzone";
+import { addUniquePaths } from "@/lib/modelDrop";
 import { isTauri } from "../../platform/index";
 import { pipelineModelsProblem, readModelHead, type ModelHead } from "@/lib/modelDiscovery";
 import { detectGpu } from "../../platform/backend";
@@ -66,7 +68,6 @@ import {
   XCircle,
   AlertCircle,
   AlertTriangle,
-  FolderOpen,
   Folder,
   Play,
   X,
@@ -1230,14 +1231,29 @@ function InferencePanelContent() {
     );
   }
 
+  /** Add model directories (picked or dropped) to the list in use, skipping repeats. */
+  const addModelPaths = (paths: string[]) => {
+    if (remoteEnabled) setRemoteModelPaths((prev) => addUniquePaths(prev, paths));
+    else setModelPaths((prev) => addUniquePaths(prev, paths));
+  };
+
   const handleAddModel = async () => {
     try {
       const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({ directory: true, title: "Select Model Directory" });
-      if (selected && !modelPaths.includes(selected as string)) {
-        setModelPaths((prev) => [...prev, selected as string]);
-      }
+      if (selected) addModelPaths([selected as string]);
     } catch { /* cancelled */ }
+  };
+
+  /** Click on the Models box: this computer's folder picker, or the worker's browser. */
+  const browseForModel = () => {
+    if (remoteEnabled) {
+      setFileBrowserMode("directory");
+      setFileBrowserCallback(() => (path: string) => addModelPaths([path]));
+      setFileBrowserOpen(true);
+    } else {
+      void handleAddModel();
+    }
   };
 
   const handleRunInference = async () => {
@@ -1391,22 +1407,12 @@ function InferencePanelContent() {
 
             {/* ── Models ──────────────────────────────────────────────── */}
             <Section title="Models" defaultOpen={true}>
-              <div className="flex justify-end">
-                <Button variant="outline" size="sm" className="h-6 text-[10px] px-2"
-                  onClick={() => {
-                    if (remoteEnabled) {
-                      setFileBrowserMode("directory");
-                      setFileBrowserCallback(() => (path: string) => {
-                        setRemoteModelPaths((prev) => [...prev, path]);
-                      });
-                      setFileBrowserOpen(true);
-                    } else {
-                      handleAddModel();
-                    }
-                  }} disabled={isRunning}>
-                  <FolderOpen className="h-3 w-3 mr-1" /> {remoteEnabled ? "Browse Worker" : "Add"}
-                </Button>
-              </div>
+              <ModelDropzone
+                remote={remoteEnabled}
+                disabled={isRunning}
+                onBrowse={browseForModel}
+                onAdd={addModelPaths}
+              />
               {activeModelPaths.length === 0 ? (
                 <p className="text-[10px] text-muted-foreground">
                   {multiSkeleton
