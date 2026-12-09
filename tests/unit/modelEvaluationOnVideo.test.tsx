@@ -31,6 +31,7 @@ const { runSplitFiles } = await import("@/lib/metrics/evalOnVideo");
 const { instanceScores, rankWorst } = await import("@/lib/metrics/evaluation");
 const { useAppStore } = await import("@/stores/appStore");
 const { useModelOverlayStore } = await import("@/stores/modelOverlayStore");
+const { useEvalReturnStore } = await import("@/stores/evalReturnStore");
 import type { ModelMetricsRow } from "@/lib/metrics/types";
 import type { RunFileDeps } from "@/lib/metrics/evalOnVideo";
 
@@ -134,15 +135,18 @@ describe("show an instance on the video", () => {
     const [message, data] = toastInfo.mock.calls[0] as unknown as [string, ToastData];
     expect(message).toBe(`Frame ${worst.frameIdx} of 20260226_04.MP4, with ${a.runName}'s predictions.`);
     expect(data.action.label).toBe("Back to evaluation");
-    // Stays until used: looking at the frame can take any amount of time.
-    expect(data.duration).toBe(Infinity);
+    // Predictions are drawn, so the panel holds the way back and the toast closes on its own.
+    expect(data.duration).toBeUndefined();
+    const back = useEvalReturnStore.getState().returnToEvaluation;
+    expect(back).toBeTruthy();
     toastDismiss.mockClear();
 
-    act(() => data.action.onClick());
+    act(() => back!());
     const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
     expect(within(dialog).getByRole("tab", { name: "Instances" }).getAttribute("aria-selected")).toBe("true");
-    // Back in the window, the toast goes.
+    // Back in the window, the toast and the panel's button go.
     await waitFor(() => expect(toastDismiss).toHaveBeenCalledWith(data.id));
+    expect(useEvalReturnStore.getState().returnToEvaluation).toBeNull();
   });
 
   it("opening a second frame replaces the toast rather than adding another", async () => {
@@ -218,6 +222,22 @@ describe("show an instance on the video", () => {
     const [message] = toastInfo.mock.calls[0] as unknown as [string];
     expect(message).toContain(`${a.runName}'s`);
     expect(message).toContain(`${b.runName}'s`);
+  });
+
+  it("with nothing drawn, the toast stays until used (the panel isn't shown)", async () => {
+    useAppStore
+      .getState()
+      .setLabels(new Labels({ videos: [new Video({ filename: "/other.mp4", openBackend: false })] }), "x.slp");
+    await openEvaluation(["eval_model_a"]);
+    openTab("Instances");
+    const list = await screen.findByRole("list", { name: "Worst instances" });
+    await act(async () => {
+      fireEvent.click(within(list).getAllByRole("button")[0]);
+    });
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    const [, data] = toastError.mock.calls[0] as unknown as [string, { duration?: number; action: { label: string } }];
+    expect(data.duration).toBe(Infinity);
+    expect(data.action.label).toBe("Back to evaluation");
   });
 
   it("explains when the project has no matching video", async () => {

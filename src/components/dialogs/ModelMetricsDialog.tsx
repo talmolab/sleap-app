@@ -43,6 +43,7 @@ import { evalModelsFrom, hasInstanceErrors } from "@/lib/metrics/evaluation";
 import { defaultRunFileDeps, runSplitFiles, showOnVideo, type RunFileDeps } from "@/lib/metrics/evalOnVideo";
 import type { ShowInstance } from "@/components/dialogs/evaluation/EvalInstances";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
+import { useEvalReturnStore } from "@/stores/evalReturnStore";
 import { toast } from "@/lib/notify";
 
 /** Used where run folders can't be read (the browser): the frame still opens, without predictions. */
@@ -127,10 +128,15 @@ export function ModelMetricsDialog({
     }, 0);
     return () => clearTimeout(t);
   }, [open, reopenEval]);
-  // Back in the evaluation window, by the toast or the menu: the toast is done.
+  // Back in the evaluation window (by the panel's button, the toast or the
+  // menu): the toast and the panel's way back are done.
   useEffect(() => {
-    if (evalOpen) toast.dismiss(BACK_TO_EVALUATION_TOAST);
+    if (!evalOpen) return;
+    toast.dismiss(BACK_TO_EVALUATION_TOAST);
+    useEvalReturnStore.getState().setReturnToEvaluation(null);
   }, [evalOpen]);
+  // Nothing to go back to once this window is gone.
+  useEffect(() => () => useEvalReturnStore.getState().setReturnToEvaluation(null), []);
 
   // Reset the working dir set whenever the seed changes.
   useEffect(() => {
@@ -251,19 +257,21 @@ export function ModelMetricsDialog({
     const added = shown.models.filter((m) => sources.has(m.source) && m.video === video);
     for (const m of added) if (!m.visible) shown.setVisible(m.id, true);
     if (added.length > 0 && useModelOverlayStore.getState().hideModels) shown.toggleHideModels();
-    // Stays until used or dismissed: looking at the frame can take longer than
-    // any timeout, and the toast is the only way back short of the menu. One id,
-    // so opening another frame replaces it rather than stacking a second.
+    // The way back: the Compare Model Predictions panel's "Back to evaluation"
+    // button, shown while this is set.
+    const backToEvaluation = () => {
+      setReopenEval(true);
+      onOpenChange(true);
+    };
+    useEvalReturnStore.getState().setReturnToEvaluation(backToEvaluation);
+    // The toast says what was drawn (or why not). With predictions drawn, the
+    // panel holds the way back, so the toast closes on its own; with none (a
+    // centroid model, a missing file, no matching video) the panel isn't shown,
+    // so the toast stays until used. One id: opening another frame replaces it.
     (result.ok ? toast.info : toast.error)(result.message, {
       id: BACK_TO_EVALUATION_TOAST,
-      duration: Infinity,
-      action: {
-        label: "Back to evaluation",
-        onClick: () => {
-          setReopenEval(true);
-          onOpenChange(true);
-        },
-      },
+      ...(added.length === 0 ? { duration: Infinity } : {}),
+      action: { label: "Back to evaluation", onClick: backToEvaluation },
     });
   };
 
