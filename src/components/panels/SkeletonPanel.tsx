@@ -20,6 +20,7 @@ import {
   RemoveSymmetryCommand,
   RenameNodeCommand,
   LoadSkeletonTemplateCommand,
+  AddSkeletonCommand,
   OpenSkeletonCommand,
   countInstancesForSkeleton,
   installSkeletonUndoInterceptor,
@@ -45,6 +46,7 @@ import { handleSlpFormatError, toastLoadError } from "@/lib/slpAccess";
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { ReplaceSkeletonDialog } from "./ReplaceSkeletonDialog";
 import { SkeletonPicker } from "./SkeletonPicker";
+import { isValidSkeletonName } from "@/lib/multiSkeleton";
 import {
   validDestinationNames,
   initialEdgeSelection,
@@ -416,13 +418,44 @@ export function SkeletonPanel() {
   };
 
   const handleTemplateSelect = (templateId: string) => {
-    if (nodes.length > 0) {
-      // Existing skeleton — confirm replacement
+    if (existingInstanceCount > 0) {
+      // Instances depend on this skeleton: replacing clears their points, so
+      // ask (Replace / Add as a new skeleton / Cancel).
       setPendingTemplateId(templateId);
       setTemplateConfirmOpen(true);
     } else {
+      // Nothing uses this skeleton: replace it in place (never append a
+      // second skeleton). Undoable, so no prompt.
+      const hadNodes = nodes.length > 0;
       commandContext.execute(LoadSkeletonTemplateCommand, { templateId });
+      setSelectedNodeIdx(null);
+      setSelectedEdgeIdx(null);
+      if (hadNodes) {
+        toast.success(`Replaced “${skeleton.name || "skeleton"}” with the template`, {
+          description: "No instances used it. Undo (⌘Z / Ctrl+Z) restores it.",
+        });
+      }
     }
+  };
+
+  /** Keep the active skeleton and its instances; add the template beside it. */
+  const addTemplateAsNewSkeleton = () => {
+    const template = pendingTemplateId ? SKELETON_TEMPLATES[pendingTemplateId] : null;
+    if (template) {
+      const taken = labels?.skeletons ?? [];
+      // "Bees (21 nodes)" → "Bees": the picker shows the node count already.
+      const base = template.name.replace(/\s*\(\d+ nodes?\)$/, "") || "skeleton";
+      let name = base;
+      for (let n = 2; !isValidSkeletonName(name, taken); n++) name = `${base} ${n}`;
+      commandContext.execute(AddSkeletonCommand, {
+        name,
+        templateId: pendingTemplateId,
+      });
+    }
+    setPendingTemplateId(null);
+    setTemplateConfirmOpen(false);
+    setSelectedNodeIdx(null);
+    setSelectedEdgeIdx(null);
   };
 
   const confirmLoadTemplate = () => {
@@ -1175,10 +1208,12 @@ export function SkeletonPanel() {
           <DialogHeader>
             <DialogTitle>Replace Skeleton?</DialogTitle>
             <DialogDescription>
-              The current skeleton has {nodes.length} node
-              {nodes.length !== 1 ? "s" : ""}. Loading a template will replace
-              all nodes and edges. All existing instance points will be reset.
-              This action can be undone.
+              {existingInstanceCount} instance
+              {existingInstanceCount !== 1 ? "s use" : " uses"} “
+              {skeleton.name || "this skeleton"}”. Replacing it with the
+              template clears {existingInstanceCount !== 1 ? "their" : "its"}{" "}
+              points (undoable). To keep them, add the template as a new
+              skeleton instead: the project then holds both.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1191,6 +1226,14 @@ export function SkeletonPanel() {
               }}
             >
               Cancel
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={addTemplateAsNewSkeleton}
+              data-testid="template-add-as-new"
+            >
+              Add as new skeleton
             </Button>
             <Button
               variant="destructive"

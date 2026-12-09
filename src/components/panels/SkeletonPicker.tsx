@@ -8,7 +8,7 @@
  * appears once there are two or more.
  */
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pencil, Plus } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { commandContext } from "../../commands/CommandContext";
@@ -21,6 +21,8 @@ import {
   nextSkeletonName,
   skeletonDisplayName,
 } from "@/lib/multiSkeleton";
+import { cleanupRemovalCount, planSkeletonCleanup } from "@/lib/skeletonCleanup";
+import { useSkeletonCleanupDialog } from "../dialogs/SkeletonCleanupDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -46,15 +48,23 @@ export function SkeletonPicker() {
   const active = useAppStore((s) => s.skeleton);
   // `labels.skeletons` is mutated in place (Add pushes, undo reassigns), and
   // renames mutate a skeleton in place: re-render on the count and on edits.
-  useAppStore((s) => s.labels?.skeletons.length ?? 0);
-  useAppStore((s) => s.editSeq);
-  useAppStore((s) => s.overlayVersion);
+  const skeletonObjects = useAppStore((s) => s.labels?.skeletons.length ?? 0);
+  const editSeq = useAppStore((s) => s.editSeq);
+  const overlayVersion = useAppStore((s) => s.overlayVersion);
   const setActiveSkeleton = useAppStore((s) => s.setActiveSkeleton);
   const [dialog, setDialog] = useState<NameDialog>(null);
 
   const skeletons = labels?.skeletons ?? [];
   const activeIdx = active ? skeletons.indexOf(active) : -1;
   const multi = skeletons.length > 1;
+
+  // Skeletons no instance uses (never the active one: it may be brand new).
+  // Only scanned with 2+ skeletons, so single-skeleton projects pay nothing.
+  const removable = useMemo(
+    () => (multi ? cleanupRemovalCount(planSkeletonCleanup(labels, active)) : 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [multi, labels, active, skeletonObjects, editSeq, overlayVersion],
+  );
 
   const nodeCount = active?.nodes.length ?? 0;
   const edgeCount = active?.edges.length ?? 0;
@@ -147,6 +157,16 @@ export function SkeletonPicker() {
           </>
         )}
       </div>
+      {removable > 0 && (
+        <button
+          type="button"
+          className="text-xs text-amber-500 hover:underline"
+          data-testid="skeleton-cleanup-link"
+          onClick={() => useSkeletonCleanupDialog.getState().show({ keepActive: true })}
+        >
+          {removable} unused skeleton{removable === 1 ? "" : "s"} · Remove…
+        </button>
+      )}
 
       <Dialog open={dialog !== null} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent className="sm:max-w-sm">
