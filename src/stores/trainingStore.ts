@@ -479,6 +479,23 @@ export interface ConfigHyperparams {
   cropBboxMinSize: number | null;
 }
 
+/**
+ * Intensity augmentation ranges, as sleap-nn's IntensityConfig defaults them
+ * (and legacy SLEAP's profiles): noise is a fraction of full intensity (0–1,
+ * sleap-nn multiplies by 255); contrast and brightness are factors, 1 meaning
+ * unchanged. Used for a new config and for a loaded one missing a field.
+ */
+export const INTENSITY_DEFAULTS = {
+  uniformNoiseMin: 0.0,
+  uniformNoiseMax: 0.04,
+  gaussianNoiseMean: 0.0,
+  gaussianNoiseStd: 0.02,
+  contrastMin: 0.9,
+  contrastMax: 1.1,
+  brightnessMin: 0.9,
+  brightnessMax: 1.1,
+};
+
 export const defaultHyperparams: ConfigHyperparams = {
   backbone: "",
   maxEpochs: 100,
@@ -522,17 +539,10 @@ export const defaultHyperparams: ConfigHyperparams = {
   scaleMin: 0.9,
   scaleMax: 1.1,
   uniformNoiseEnabled: false,
-  uniformNoiseMin: 0.0,
-  uniformNoiseMax: 0.1,
   gaussianNoiseEnabled: false,
-  gaussianNoiseMean: 0.0,
-  gaussianNoiseStd: 0.04,
   contrastEnabled: false,
-  contrastMin: 0.5,
-  contrastMax: 2.0,
   brightnessEnabled: false,
-  brightnessMin: 0.0,
-  brightnessMax: 0.2,
+  ...INTENSITY_DEFAULTS,
   flipEnabled: false,
   flipProbability: 0.5,
   cropSize: null,
@@ -2357,17 +2367,17 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         scaleMin: typeof geoCfg.scale_min === "number" ? geoCfg.scale_min : 0.9,
         scaleMax: typeof geoCfg.scale_max === "number" ? geoCfg.scale_max : 1.1,
         uniformNoiseEnabled: uniformP > 0,
-        uniformNoiseMin: typeof intCfg.uniform_noise_min === "number" ? intCfg.uniform_noise_min : 0.0,
-        uniformNoiseMax: typeof intCfg.uniform_noise_max === "number" ? intCfg.uniform_noise_max : 0.1,
+        uniformNoiseMin: typeof intCfg.uniform_noise_min === "number" ? intCfg.uniform_noise_min : INTENSITY_DEFAULTS.uniformNoiseMin,
+        uniformNoiseMax: typeof intCfg.uniform_noise_max === "number" ? intCfg.uniform_noise_max : INTENSITY_DEFAULTS.uniformNoiseMax,
         gaussianNoiseEnabled: gaussP > 0,
-        gaussianNoiseMean: typeof intCfg.gaussian_noise_mean === "number" ? intCfg.gaussian_noise_mean : 0.0,
-        gaussianNoiseStd: typeof intCfg.gaussian_noise_std === "number" ? intCfg.gaussian_noise_std : 0.04,
+        gaussianNoiseMean: typeof intCfg.gaussian_noise_mean === "number" ? intCfg.gaussian_noise_mean : INTENSITY_DEFAULTS.gaussianNoiseMean,
+        gaussianNoiseStd: typeof intCfg.gaussian_noise_std === "number" ? intCfg.gaussian_noise_std : INTENSITY_DEFAULTS.gaussianNoiseStd,
         contrastEnabled: contrastP > 0,
-        contrastMin: typeof intCfg.contrast_min === "number" ? intCfg.contrast_min : 0.5,
-        contrastMax: typeof intCfg.contrast_max === "number" ? intCfg.contrast_max : 2.0,
+        contrastMin: typeof intCfg.contrast_min === "number" ? intCfg.contrast_min : INTENSITY_DEFAULTS.contrastMin,
+        contrastMax: typeof intCfg.contrast_max === "number" ? intCfg.contrast_max : INTENSITY_DEFAULTS.contrastMax,
         brightnessEnabled: brightnessP > 0,
-        brightnessMin: typeof intCfg.brightness_min === "number" ? intCfg.brightness_min : 0.0,
-        brightnessMax: typeof intCfg.brightness_max === "number" ? intCfg.brightness_max : 0.2,
+        brightnessMin: typeof intCfg.brightness_min === "number" ? intCfg.brightness_min : INTENSITY_DEFAULTS.brightnessMin,
+        brightnessMax: typeof intCfg.brightness_max === "number" ? intCfg.brightness_max : INTENSITY_DEFAULTS.brightnessMax,
         flipEnabled: typeof geoCfg.flip_p === "number" && geoCfg.flip_p > 0,
         flipProbability:
           typeof geoCfg.flip_p === "number" && geoCfg.flip_p > 0 && geoCfg.flip_p <= 1
