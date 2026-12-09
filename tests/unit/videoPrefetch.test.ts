@@ -13,6 +13,7 @@ import { describe, it, expect } from "../bun-test";
 import {
   shouldPrefetch,
   shouldDecodeAhead,
+  backendDropsStaleReads,
   isFastScrub,
   FAST_SCRUB_FRAMES_PER_TICK,
   PREFETCH_JUMP_THRESHOLD,
@@ -171,5 +172,30 @@ describe("isFastScrub", () => {
 
   it("exposes a sane default threshold", () => {
     expect(FAST_SCRUB_FRAMES_PER_TICK).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("backendDropsStaleReads", () => {
+  const mp4 = { decodeAhead: () => {}, getFrame: async () => null };
+  const hdf5 = { getFrame: async () => null };
+
+  it("is true for an mp4 backend (has decodeAhead)", () => {
+    expect(backendDropsStaleReads(mp4)).toBe(true);
+  });
+
+  it("looks through grayscale / crop wrappers to the mp4 underneath", () => {
+    // A grayscale MP4 used to get one read at a time and played ~3-4 fps slower.
+    expect(backendDropsStaleReads({ inner: mp4 })).toBe(true);
+    expect(backendDropsStaleReads({ inner: { inner: mp4 } })).toBe(true);
+  });
+
+  it("is false for backends that work through every read (HDF5, images, TIFF)", () => {
+    expect(backendDropsStaleReads(hdf5)).toBe(false);
+    expect(backendDropsStaleReads({ inner: hdf5 })).toBe(false);
+  });
+
+  it("is false with no backend yet", () => {
+    expect(backendDropsStaleReads(null)).toBe(false);
+    expect(backendDropsStaleReads(undefined)).toBe(false);
   });
 });

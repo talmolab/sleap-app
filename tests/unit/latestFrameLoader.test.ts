@@ -1,0 +1,503 @@
+/**
+ * Tests for the viewer's latest-wins frame-read scheduling
+ * (src/lib/latestFrameLoader.ts).
+ *
+ * The regressions it guards:
+ * - During playback / held stepping with a slow backend, reads were queued
+ *   per frame and worked through in order: the background froze while the
+ *   overlays moved on, and the frame you stopped on only painted once the whole
+ *   backlog had drained. Now at most one read is in flight and only the newest
+ *   frame asked for in the meantime is read next.
+ * - The final frame could stay unpainted when its read came back empty (a
+ *   backend dropped it as stale because another caller asked for a frame).
+ *   Now the newest frame is re-read, so the frame shown always ends up matching
+ *   the last one requested.
+ *
+ * Loads here are fake async reads resolved by hand, so the tests are instant.
+ */
+
+import { describe, it, expect } from "../bun-test";
+import {
+  LatestFrameLoader,
+  DEFAULT_EMPTY_RETRIES,
+  type LoaderClock,
+} from "@/lib/latestFrameLoader";
+
+/** A clock the test advances by hand; timers fire only from `advance`. */
+function fakeClock() {
+  let now = 0;
+  let nextId = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  const clock: LoaderClock = {
+    now: () => now,
+    setTimeout: (fn, ms) => {
+      const id = nextId++;
+      timers.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout: (id) => {
+      timers.delete(id as number);
+    },
+  };
+  const advance = (ms: number) => {
+    now += ms;
+    for (const [id, t] of [...timers].sort((a, b) => a[1].at - b[1].at)) {
+      if (t.at <= now) {
+        timers.delete(id);
+        t.fn();
+      }
+    }
+  };
+  return { clock, advance, pendingTimers: () => timers.size };
+}
+
+interface FakeRead {
+  frame: number;
+  signal: AbortSignal;
+  resolve: (v: string | null) => void;
+  reject: (e: unknown) => void;
+}
+
+/** A fake backend whose reads resolve only when the test says so. */
+function harness(opts?: { emptyRetries?: number; stallMs?: number; clock?: LoaderClock }) {
+  const reads: FakeRead[] = [];
+  const commits: number[] = [];
+  const failures: number[] = [];
+  let settledCount = 0;
+  const loader = new LatestFrameLoader<string>(
+    {
+      commit: (frame, value) => {
+        expect(value).toBe(`img${frame}`);
+        commits.push(frame);
+      },
+      fail: (frame) => failures.push(frame),
+      settled: () => {
+        settledCount += 1;
+      },
+    },
+    // A fake clock that never advances unless a test drives it, so no real
+    // watchdog timers outlive a test.
+    { clock: fakeClock().clock, ...opts },
+  );
+  const request = (
+    frame: number,
+    extra?: { preempt?: boolean; concurrent?: boolean; force?: boolean },
+  ) =>
+    loader.request({
+      frame,
+      ...extra,
+      load: (signal) =>
+        new Promise<string | null>((resolve, reject) => {
+          reads.push({ frame, signal, resolve, reject });
+        }),
+    });
+  /** Resolve the newest read of `frame` with its image (or `null`). */
+  const finish = async (frame: number, value: string | null = `img${frame}`) => {
+    const read = [...reads].reverse().find((r) => r.frame === frame);
+    if (!read) throw new Error(`no read of ${frame}`);
+    read.resolve(value);
+    await flush();
+  };
+  return {
+    loader,
+    reads,
+    commits,
+    failures,
+    request,
+    finish,
+    settled: () => settledCount,
+    readFrames: () => reads.map((r) => r.frame),
+  };
+}
+
+/** Let settled fake reads run through the loader (microtasks only: instant). */
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+};
+
+describe("LatestFrameLoader — waiting (playback / stepping)", () => {
+  it("reads and paints a single request", async () => {
+    const h = harness();
+    h.request(3);
+    expect(h.loader.busy).toBe(true);
+    await h.finish(3);
+    expect(h.commits).toEqual([3]);
+    expect(h.loader.busy).toBe(false);
+    expect(h.settled()).toBe(1);
+  });
+
+  it("skips every frame asked for while a read is busy, then reads the newest", async () => {
+    const h = harness();
+    h.request(0);
+    for (let f = 1; f <= 30; f++) h.request(f);
+    // Only the first read went to the backend: no per-frame backlog.
+    expect(h.readFrames()).toEqual([0]);
+    await h.finish(0);
+    // The busy read still paints (it is newer than what was on screen), then
+    // the loader jumps straight to the newest frame.
+    expect(h.commits).toEqual([0]);
+    expect(h.readFrames()).toEqual([0, 30]);
+    await h.finish(30);
+    expect(h.commits).toEqual([0, 30]);
+    expect(h.loader.busy).toBe(false);
+  });
+
+  it("does not abort the busy read when not scrubbing", () => {
+    const h = harness();
+    h.request(0);
+    h.request(1);
+    expect(h.reads[0].signal.aborted).toBe(false);
+  });
+
+  it("gives up on a read that stalls while a newer frame waits", async () => {
+    const c = fakeClock();
+    const h = harness({ clock: c.clock, stallMs: 4000 });
+    h.request(1); // never returns (stalled mount)
+    c.advance(1000);
+    h.request(2);
+    c.advance(2999); // 3999 ms into read 1: still waiting
+    expect(h.readFrames()).toEqual([1]);
+    expect(h.reads[0].signal.aborted).toBe(false);
+    c.advance(1); // 4000 ms: give up on it
+    expect(h.reads[0].signal.aborted).toBe(true);
+    expect(h.readFrames()).toEqual([1, 2]);
+    await h.finish(2);
+    expect(h.commits).toEqual([2]);
+    await h.finish(1); // the stalled read finally returning is not painted
+    expect(h.commits).toEqual([2]);
+    expect(c.pendingTimers()).toBe(0);
+  });
+
+  it("times the read that is actually running, not one that already finished", async () => {
+    const c = fakeClock();
+    const h = harness({ clock: c.clock, stallMs: 4000 });
+    h.request(1);
+    h.request(2); // watchdog set for read 1's deadline (t=4000)
+    c.advance(3000);
+    await h.finish(1); // read 2 starts at t=3000
+    h.request(3);
+    c.advance(1000); // t=4000: read 2 has run 1000 ms only
+    expect(h.reads[1].signal.aborted).toBe(false);
+    expect(h.readFrames()).toEqual([1, 2]);
+    c.advance(3000); // t=7000: read 2 has run 4000 ms
+    expect(h.reads[1].signal.aborted).toBe(true);
+    expect(h.readFrames()).toEqual([1, 2, 3]);
+  });
+
+  it("never gives up on a slow read when nothing newer is waiting", () => {
+    const c = fakeClock();
+    const h = harness({ clock: c.clock, stallMs: 4000 });
+    h.request(1);
+    c.advance(60_000);
+    expect(h.reads[0].signal.aborted).toBe(false);
+    expect(c.pendingTimers()).toBe(0);
+  });
+
+  it("asking again for the frame being read drops what was pending", async () => {
+    const h = harness();
+    h.request(0);
+    h.request(5);
+    h.request(0);
+    await h.finish(0);
+    expect(h.readFrames()).toEqual([0]);
+    expect(h.commits).toEqual([0]);
+    expect(h.loader.busy).toBe(false);
+  });
+});
+
+describe("LatestFrameLoader — concurrent (mp4 backends)", () => {
+  it("starts every read at once and never paints an older frame over a newer one", async () => {
+    const h = harness();
+    for (let f = 0; f <= 3; f++) h.request(f, { concurrent: true });
+    expect(h.readFrames()).toEqual([0, 1, 2, 3]);
+    // A cache hit for the newest frame lands first...
+    await h.finish(3);
+    expect(h.commits).toEqual([3]);
+    // ...so the slow decodes that finish after it are not painted.
+    await h.finish(0);
+    await h.finish(2);
+    await h.finish(1);
+    expect(h.commits).toEqual([3]);
+    expect(h.loader.busy).toBe(false);
+  });
+
+  it("paints an older read that lands first, then the newer one", async () => {
+    const h = harness();
+    h.request(10, { concurrent: true });
+    h.request(11, { concurrent: true });
+    await h.finish(10);
+    await h.finish(11);
+    expect(h.commits).toEqual([10, 11]);
+  });
+
+  it("paints a frame asked for again after a newer frame was painted meanwhile", async () => {
+    // Stand on 6, click 1000 (a slow cold decode), jump back to 6 (a cache
+    // hit that paints at once), click 1000 again while its first read is
+    // still running. The 1000 read now stands for the newest request, so it
+    // must paint even though frame 6 was painted after it started.
+    const h = harness();
+    h.request(1000, { concurrent: true });
+    h.request(6, { concurrent: true });
+    await h.finish(6);
+    h.request(1000, { concurrent: true });
+    expect(h.readFrames()).toEqual([1000, 6]); // reuses the running read
+    await h.finish(1000);
+    expect(h.commits).toEqual([6, 1000]);
+    expect(h.loader.busy).toBe(false);
+  });
+
+  it("re-reads a frame asked for again if its reused read comes back empty", async () => {
+    const h = harness();
+    h.request(1000, { concurrent: true });
+    h.request(6, { concurrent: true });
+    await h.finish(6);
+    h.request(1000, { concurrent: true });
+    await h.finish(1000, null);
+    expect(h.readFrames()).toEqual([1000, 6, 1000]);
+    await h.finish(1000);
+    expect(h.commits).toEqual([6, 1000]);
+  });
+
+  it("a frame asked for again is not covered by a frame asked for in between", async () => {
+    // A, then B, then A again (a second read: B was the newest in flight).
+    // The first A read lands: that's the newest frame's image already, so B
+    // landing later must not flick the canvas back to B.
+    const h = harness();
+    h.request(1, { concurrent: true });
+    h.request(2, { concurrent: true });
+    h.request(1, { concurrent: true });
+    expect(h.readFrames()).toEqual([1, 2, 1]);
+    h.reads[0].resolve("img1");
+    await flush();
+    await h.finish(2);
+    await h.finish(1);
+    expect(h.commits).toEqual([1]);
+    expect(h.readFrames()).toEqual([1, 2, 1]); // nothing re-read
+    expect(h.loader.busy).toBe(false);
+  });
+
+  it("an older read landing after the newest one failed does not cover the failure", async () => {
+    const h = harness();
+    h.request(5, { concurrent: true });
+    h.request(6, { concurrent: true });
+    h.reads[1].reject(new Error("decode error"));
+    await flush();
+    expect(h.failures).toEqual([6]);
+    await h.finish(5);
+    expect(h.commits).toEqual([]);
+  });
+
+  it("re-reads the newest frame when the backend dropped it as stale", async () => {
+    const h = harness();
+    h.request(20, { concurrent: true });
+    h.request(21, { concurrent: true });
+    await h.finish(20);
+    await h.finish(21, null);
+    expect(h.readFrames()).toEqual([20, 21, 21]);
+    await h.finish(21);
+    expect(h.commits).toEqual([20, 21]);
+  });
+});
+
+describe("LatestFrameLoader — preempt (scrub)", () => {
+  it("aborts a superseded scrub read and starts the newest at once", async () => {
+    const h = harness();
+    h.request(10, { preempt: true });
+    h.request(20, { preempt: true });
+    h.request(30, { preempt: true });
+    expect(h.readFrames()).toEqual([10, 20, 30]);
+    expect(h.reads[0].signal.aborted).toBe(true);
+    expect(h.reads[1].signal.aborted).toBe(true);
+    expect(h.reads[2].signal.aborted).toBe(false);
+    // A superseded read that still resolves late is never painted.
+    await h.finish(10);
+    await h.finish(20);
+    expect(h.commits).toEqual([]);
+    await h.finish(30);
+    expect(h.commits).toEqual([30]);
+    // Only the read that was not discarded releases the scrub gate.
+    expect(h.settled()).toBe(1);
+  });
+
+  it("a scrub request aborts a busy playback read", async () => {
+    const h = harness();
+    h.request(0);
+    h.request(50, { preempt: true });
+    expect(h.reads[0].signal.aborted).toBe(true);
+    expect(h.readFrames()).toEqual([0, 50]);
+  });
+
+  it("the release after a scrub does not wait for the busy scrub read", async () => {
+    const h = harness();
+    h.request(40, { preempt: true });
+    h.request(42); // release: not scrubbing any more
+    expect(h.reads[0].signal.aborted).toBe(true);
+    expect(h.readFrames()).toEqual([40, 42]);
+    await h.finish(42);
+    expect(h.commits).toEqual([42]);
+  });
+});
+
+describe("LatestFrameLoader — force (new video / re-read)", () => {
+  it("discards the busy read and anything pending, even for the same frame", async () => {
+    const h = harness();
+    h.request(7);
+    h.request(8);
+    h.request(7, { force: true });
+    expect(h.reads[0].signal.aborted).toBe(true);
+    expect(h.readFrames()).toEqual([7, 7]);
+    h.reads[0].resolve("img7"); // the discarded read finishing late
+    await flush();
+    expect(h.commits).toEqual([]);
+    await h.finish(7);
+    expect(h.commits).toEqual([7]);
+    expect(h.readFrames()).toEqual([7, 7]); // frame 8 was dropped with the rest
+  });
+
+  it("cancel aborts and forgets everything", async () => {
+    const h = harness();
+    h.request(1);
+    h.request(2);
+    h.loader.cancel();
+    expect(h.reads[0].signal.aborted).toBe(true);
+    await h.finish(1);
+    expect(h.commits).toEqual([]);
+    expect(h.readFrames()).toEqual([1]);
+    expect(h.loader.busy).toBe(false);
+  });
+});
+
+describe("LatestFrameLoader — the final frame is always shown", () => {
+  it("re-reads the newest frame when its read comes back empty", async () => {
+    const h = harness();
+    h.request(0);
+    h.request(9);
+    await h.finish(0);
+    // The backend dropped the read of 9 as stale (another caller asked for a
+    // frame) and returned nothing: read it again instead of leaving 0 up.
+    await h.finish(9, null);
+    expect(h.readFrames()).toEqual([0, 9, 9]);
+    await h.finish(9);
+    expect(h.commits).toEqual([0, 9]);
+  });
+
+  it("gives up after a bounded number of empty re-reads", async () => {
+    const h = harness();
+    h.request(99);
+    for (let i = 0; i <= DEFAULT_EMPTY_RETRIES; i++) await h.finish(99, null);
+    expect(h.readFrames().length).toBe(DEFAULT_EMPTY_RETRIES + 1);
+    expect(h.loader.busy).toBe(false);
+    expect(h.commits).toEqual([]);
+  });
+
+  it("does not re-read an empty frame that is no longer the newest", async () => {
+    const h = harness();
+    h.request(1);
+    h.request(2);
+    await h.finish(1, null);
+    expect(h.readFrames()).toEqual([1, 2]);
+    await h.finish(2);
+    expect(h.commits).toEqual([2]);
+  });
+
+  it("reports an error only for the newest frame", async () => {
+    const h = harness();
+    h.request(1);
+    h.request(2);
+    h.reads[0].reject(new Error("stale read failed"));
+    await flush();
+    expect(h.failures).toEqual([]);
+    expect(h.readFrames()).toEqual([1, 2]);
+    h.reads[1].reject(new Error("missing image"));
+    await flush();
+    expect(h.failures).toEqual([2]);
+    expect(h.loader.busy).toBe(false);
+  });
+
+  it("random request / resolve interleavings always end on the last frame requested", async () => {
+    // Deterministic PRNG so a failure reproduces.
+    let seed = 12345;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    for (let trial = 0; trial < 200; trial++) {
+      // Half the trials use only waiting/preempt reads (one at a time), half
+      // also mix in concurrent ones.
+      const allowConcurrent = trial % 2 === 1;
+      const commits: number[] = [];
+      // Frames in the order they were requested.
+      const requested: number[] = [];
+      // For each paint, the latest request for that frame so far: must never
+      // go backwards (a paint never covers a frame requested after its own).
+      const committedOrder: number[] = [];
+      // Reads in flight at the fake backend, each resolving after some ticks.
+      const live: { frame: number; signal: AbortSignal; ticks: number; resolve: (v: string | null) => void; first: boolean }[] = [];
+      const seen = new Set<number>();
+      let maxLive = 0;
+      // Each tick is 1 s of fake time and the watchdog gives up after 2.5 s,
+      // so slow reads sometimes get dropped for the frame waiting behind them.
+      const c = fakeClock();
+      const loader = new LatestFrameLoader<string>(
+        {
+          commit: (f) => {
+            commits.push(f);
+            committedOrder.push(requested.lastIndexOf(f));
+          },
+          fail: () => {
+            throw new Error("no read fails in this test");
+          },
+        },
+        { clock: c.clock, stallMs: 2500 },
+      );
+      const tick = async () => {
+        c.advance(1000);
+        for (const r of [...live]) {
+          r.ticks -= 1;
+          // A backend that honors abort stops early; otherwise it finishes.
+          if (r.signal.aborted || r.ticks <= 0) {
+            live.splice(live.indexOf(r), 1);
+            // The first read of a frame is sometimes dropped as stale (null).
+            r.resolve(r.first && rand() < 0.3 ? null : `img${r.frame}`);
+          }
+        }
+        await flush();
+      };
+      let last = -1;
+      const steps = 5 + Math.floor(rand() * 40);
+      for (let s = 0; s < steps; s++) {
+        if (rand() < 0.6) {
+          const frame = Math.floor(rand() * 20);
+          requested.push(frame);
+          last = frame;
+          loader.request({
+            frame,
+            preempt: rand() < 0.3,
+            concurrent: allowConcurrent && rand() < 0.5,
+            force: rand() < 0.05,
+            load: (signal) =>
+              new Promise((resolve) => {
+                const first = !seen.has(frame);
+                seen.add(frame);
+                live.push({ frame, signal, ticks: 1 + Math.floor(rand() * 4), resolve, first });
+                maxLive = Math.max(maxLive, live.filter((r) => !r.signal.aborted).length);
+              }),
+          });
+        } else {
+          await tick();
+        }
+      }
+      // Requests stop: let everything settle.
+      for (let i = 0; i < 50 && (loader.busy || live.length); i++) await tick();
+      expect(loader.busy).toBe(false);
+      if (last >= 0) expect(commits.at(-1)).toBe(last);
+      // Latest wins: a read never paints over a frame requested after it.
+      for (let i = 1; i < committedOrder.length; i++) {
+        expect(committedOrder[i]).toBeGreaterThanOrEqual(committedOrder[i - 1]);
+      }
+      // Without concurrent reads, never more than one read the loader still
+      // cares about at a time.
+      if (!allowConcurrent) expect(maxLive).toBeLessThanOrEqual(1);
+    }
+  });
+});
