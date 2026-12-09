@@ -2,7 +2,7 @@
  * Connect window §4b.3 — the left-column list of paired workers: a status
  * dot (idle/busy/offline, or a flagged identity mismatch), the GPU specs
  * line (`worker.info`, refreshed by ConnectDialog on open), lifecycle &
- * exposure badges, filter chips, "+ Pair worker", and clean empty state.
+ * exposure badges, filter chips, "+ Add Worker", and clean empty state.
  */
 import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -145,7 +145,7 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
           className="h-6 text-[10px]"
           onClick={() => setShowPairForm((v) => !v)}
         >
-          + Pair worker
+          + Add Worker
         </Button>
       </div>
 
@@ -161,7 +161,7 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
         <div className="p-3 space-y-1.5 text-[11px] text-muted-foreground">
           <p>No workers paired yet.</p>
           <p className="text-[10px] leading-relaxed">
-            Use the setup command on the right, or click <strong>+ Pair worker</strong> above to
+            Use the setup command on the right, or click <strong>+ Add Worker</strong> above to
             connect a GPU machine.
           </p>
         </div>

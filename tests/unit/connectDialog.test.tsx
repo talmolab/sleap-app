@@ -141,7 +141,7 @@ describe("ConnectDialog", () => {
     render(<ConnectDialog open onOpenChange={() => {}} />);
 
     const expectedUrl = `${getDocsUrl()}guides/remote-compute/`;
-    expect(screen.getByText("Pair a worker to see its jobs here.")).toBeInTheDocument();
+    expect(screen.getByText("Add a worker to see its jobs here.")).toBeInTheDocument();
 
     const quickStart = screen.getByTestId("worker-quick-start");
     expect(within(quickStart).getByTestId("worker-uvx-command").textContent).toBe(
