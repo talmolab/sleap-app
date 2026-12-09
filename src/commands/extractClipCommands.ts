@@ -167,7 +167,9 @@ async function encodeRawClip(
     output,
     fps,
     video,
-    decodeFrame: (frameIdx) => decodeExportFrame(video, frameIdx),
+    // required: this clip becomes the new project's video, so a frame that
+    // won't decode fails the extract instead of writing a black frame into it.
+    decodeFrame: (frameIdx) => decodeExportFrame(video, frameIdx, { required: true }),
     overlayForFrame: () => [],
     encode: clipEncoderSettings("high", DEFAULT_CLIP_ENCODE_OPTIONS, output, fps, qp),
   });

@@ -194,7 +194,8 @@ export function ClipPreview({
       decodingRef.current = true;
       try {
         const { decodeExportFrame } = await import("@/lib/videoExportPipeline");
-        const frame = await decodeExportFrame(video, frameIdx);
+        // Unpinned: an interactive preview, only the newest frame matters.
+        const frame = await decodeExportFrame(video, frameIdx, { pinned: false });
         let raw = rawRef.current;
         if (!raw || raw.width !== out.width || raw.height !== out.height) {
           raw = new OffscreenCanvas(out.width, out.height);

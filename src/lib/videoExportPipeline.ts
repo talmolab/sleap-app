@@ -188,16 +188,25 @@ export async function decodeLastClipFrame(bytes: Uint8Array): Promise<ImageBitma
 /**
  * Decode whatever a video backend yields for a frame into an `OffscreenCanvas`
  * (a valid `CanvasImageSource` for `drawImage`). Browser/Tauri only. Returns
- * null when the frame can't be decoded (rendered as background).
+ * null when the frame can't be decoded (rendered as background), or throws
+ * instead when `opts.required` is set.
+ *
+ * The read is pinned by default. The mp4/AVI backends keep only the newest
+ * unpinned read, and the viewer keeps reading frames behind the export dialog
+ * while playback runs, so an unpinned export read would come back null and the
+ * clip would get a background-only frame. The interactive clip preview passes
+ * `pinned: false`: only its newest frame matters.
  */
 export async function decodeExportFrame(
   video: Video,
-  frameIdx: number
+  frameIdx: number,
+  opts: { pinned?: boolean; required?: boolean } = {}
 ): Promise<OffscreenCanvas | null> {
-  const frame = await (
-    video as unknown as {
-      getFrame: (i: number, o?: { prefetch?: boolean }) => Promise<unknown>;
-    }
-  ).getFrame(frameIdx, { prefetch: false });
-  return frameToCanvas(frame, video.shape);
+  const pinned = opts.pinned ?? true;
+  const frame = await video.getFrame(frameIdx, { prefetch: false, pinned });
+  const canvas = await frameToCanvas(frame, video.shape);
+  if (!canvas && opts.required) {
+    throw new Error(`Couldn't decode frame ${frameIdx} of the video.`);
+  }
+  return canvas;
 }
