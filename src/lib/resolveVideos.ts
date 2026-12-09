@@ -34,7 +34,7 @@ import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
 import { isTiffName, withoutUrlQuery } from "./mediaNames";
 import { useAppStore } from "@/stores/appStore";
-import { currentVideoBufferOptions } from "@/lib/videoBuffers";
+import { currentVideoBufferOptions, type VideoBufferOptions } from "@/lib/videoBuffers";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   ensureDecodablePath,
@@ -1431,7 +1431,10 @@ export async function createBackendForFile(
   file: File,
   grayscale?: boolean | null,
   hdf5?: Hdf5VideoHints,
-  tiff?: TiffVideoHints
+  tiff?: TiffVideoHints,
+  // Cache and look-ahead sizes: from Preferences (lib/videoBuffers.ts), unless
+  // the caller needs the built-in ones (a frame check's private reader).
+  buffers: VideoBufferOptions = currentVideoBufferOptions()
 ): Promise<VideoBackend> {
   // An HDF5 container (`.pkg.slp` / `.h5`) used AS a video: its frames live in
   // an embedded-image dataset, not in a media container, so it never reaches the
@@ -1440,8 +1443,6 @@ export async function createBackendForFile(
   if (isHdf5VideoPath(file.name)) {
     return createHdf5BackendForFile(file, hdf5, grayscale);
   }
-  // Cache and look-ahead sizes from Preferences (lib/videoBuffers.ts).
-  const buffers = currentVideoBufferOptions();
   const backend = await (async () => {
     switch (backendKindForFilename(file.name)) {
       case "mediabunny":

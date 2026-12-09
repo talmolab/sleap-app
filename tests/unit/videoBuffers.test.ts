@@ -7,6 +7,7 @@
  */
 import { describe, it, expect, beforeEach } from "../bun-test";
 import {
+  DEFAULT_VIDEO_BUFFERS,
   VIDEO_BUFFER_LIMITS,
   currentVideoBufferOptions,
   frameCacheMegabytes,
@@ -35,7 +36,10 @@ describe("videoBufferOptions", () => {
   });
 
   it("hands each reader the saved sizes", () => {
+    const builtIn = currentVideoBufferOptions();
     useAppStore.setState({ videoFrameCacheSize: 200, videoDecodeLookahead: 30, tiffCacheMb: 64 });
+    // A private reader (frame check, re-encode) keeps the built-in ones.
+    expect(DEFAULT_VIDEO_BUFFERS).toEqual(builtIn);
     expect(currentVideoBufferOptions()).toEqual({
       mp4: { cacheSize: 200, lookahead: 30 },
       frameCache: { cacheSize: 200 },

@@ -44,15 +44,18 @@ export function maxUsefulLookahead(cacheSize: number): number {
   return Math.max(0, cacheSize - Math.floor(cacheSize / 4) - 1);
 }
 
-/** The sizes to hand each kind of reader. Pure: a saved value out of range is clamped. */
-export function videoBufferOptions(prefs: VideoBufferPrefs): {
+/** The sizes each kind of reader is built with. */
+export interface VideoBufferOptions {
   /** `Mp4BoxVideoBackend` / `WorkerMp4BoxBackend`. */
   mp4: { cacheSize: number; lookahead: number };
   /** `MediaBunnyVideoBackend` / `AviVideoBackend` (a frame cache, no lookahead option). */
   frameCache: { cacheSize: number };
   /** `TiffVideoBackend`. */
   tiff: { cacheBytes: number };
-} {
+}
+
+/** The sizes to hand each kind of reader. Pure: a saved value out of range is clamped. */
+export function videoBufferOptions(prefs: VideoBufferPrefs): VideoBufferOptions {
   const cacheSize = clampInt(prefs.videoFrameCacheSize, VIDEO_BUFFER_LIMITS.frameCacheSize, 120);
   const lookahead = Math.min(
     clampInt(prefs.videoDecodeLookahead, VIDEO_BUFFER_LIMITS.decodeLookahead, 60),
@@ -67,9 +70,20 @@ export function videoBufferOptions(prefs: VideoBufferPrefs): {
 }
 
 /** The sizes for a reader being built now, from the saved preferences. */
-export function currentVideoBufferOptions() {
+export function currentVideoBufferOptions(): VideoBufferOptions {
   return videoBufferOptions(useAppStore.getState());
 }
+
+/**
+ * sleap-io.js's own sizes, for a reader that must not follow Preferences: the
+ * frame check and re-encode read a video through a private reader whose
+ * batching is tuned to them.
+ */
+export const DEFAULT_VIDEO_BUFFERS: VideoBufferOptions = videoBufferOptions({
+  videoFrameCacheSize: 120,
+  videoDecodeLookahead: 60,
+  tiffCacheMb: 256,
+});
 
 /** Memory `frames` decoded frames of a `width` x `height` video take, in MB. */
 export function frameCacheMegabytes(frames: number, width: number, height: number): number {
