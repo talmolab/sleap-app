@@ -210,12 +210,26 @@ export type ModelType =
   /** A box detector alone (sleap-nn `bbox_centernet` / `bbox_ssd`): boxes, no poses. */
   | "bbox"
   /** sleap-nn's `topdown_bbox_*`: a box detector, then a centered-instance model on each box. */
-  | "top_down_bbox";
+  | "top_down_bbox"
+  /** A box detector, then a multi-class top-down (poses + identity) model on each box. */
+  | "top_down_bbox_id";
 
 /** The model types that train a box detector (and so need sleap-nn >= 0.3.5). */
 export function isBboxModelType(modelType: ModelType): boolean {
-  return modelType === "bbox" || modelType === "top_down_bbox";
+  return modelType === "bbox" || isBoxPairModelType(modelType);
 }
+
+/**
+ * The two-stage box pipelines: a box detector, then a crop model (slot
+ * "centered_instance": a centered-instance model, or a multi-class top-down
+ * one for `top_down_bbox_id`) on each detected box.
+ */
+export function isBoxPairModelType(modelType: ModelType): boolean {
+  return modelType === "top_down_bbox" || modelType === "top_down_bbox_id";
+}
+
+/** How a top-down crop model centers its training crops (`confmaps.centroid_method`). */
+export type CentroidMethod = "center_of_mass" | "bbox_center" | "geometric_median" | "anchor";
 
 /** Where box models read their ground-truth boxes (`data_config.bbox_source`). */
 export type BboxSource = "auto" | "bboxes" | "instances" | "masks";
@@ -344,6 +358,13 @@ export interface ConfigHyperparams {
   // Model — head
   outputStride: number;
   anchorPart: string | null;
+  /**
+   * `confmaps.centroid_method`: what a crop model's training crops are
+   * centered on (`null` = sleap-nn's default: the anchor part if set, else the
+   * center of mass). A box pair's crop model always uses `bbox_center`, the
+   * center inference crops around (see `syncBoxPairCrops`).
+   */
+  centroidMethod: CentroidMethod | null;
   // Loss weights (per sub-head, only used by multi-head model types)
   confmapsLossWeight: number;
   pafsLossWeight: number;
@@ -491,6 +512,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   pretrainedWeights: true,
   outputStride: 2,
   anchorPart: null,
+  centroidMethod: null,
   confmapsLossWeight: 1.0,
   pafsLossWeight: 1.0,
   classLossWeight: 1.0,
@@ -910,6 +932,7 @@ export function getConfigSlots(modelType: ModelType): string[] {
     case "top_down_id":
       return ["centroid", "centered_instance"];
     case "top_down_bbox":
+    case "top_down_bbox_id":
       return ["bbox", "centered_instance"];
     case "bbox":
       return ["bbox"];
@@ -923,7 +946,9 @@ export function getSlotLabel(slot: string, modelType?: ModelType): string {
   switch (slot) {
     case "centroid": return "Centroid Config";
     case "centered_instance":
-      return modelType === "top_down_id" ? "Multi-Class Top-Down Config" : "Centered Instance Config";
+      return modelType === "top_down_id" || modelType === "top_down_bbox_id"
+        ? "Multi-Class Top-Down Config"
+        : "Centered Instance Config";
     case "bbox": return "Box Detector Config";
     default: return "Config";
   }
@@ -1092,6 +1117,7 @@ export function buildPostTrainingInferenceConfig(opts: {
     bottom_up_id: "bottom-up-id",
     bbox: "bbox",
     top_down_bbox: "top-down-bbox",
+    top_down_bbox_id: "top-down-bbox-id",
   };
   return {
     pipeline: pipelineMap[opts.modelType] || "top-down",
@@ -1107,6 +1133,8 @@ export function buildPostTrainingInferenceConfig(opts: {
     runtime: opts.runtime ?? "auto",
     maxInstances: post.maxInstances,
     peakThreshold: 0.2,
+    // The model's own box NMS default (0.45 for SSD, off for CenterNet).
+    bboxNmsIou: null,
     integralRefinement: "auto",
     integralPatchSize: 5,
     nPoints: 10,
@@ -1217,6 +1245,30 @@ export function syncTopDownAnchor(configs: ConfigFile[], preferSlot?: string): C
   return configs.map((c) =>
     c === ci || c === ce ? { ...c, hyperparams: { ...c.hyperparams, anchorPart: anchor } } : c,
   );
+}
+
+/**
+ * Keep a box pair's crop model centered the way inference crops: on each
+ * detected box's center. sleap-nn's box-topdown guide: a crop model behind a
+ * detector is trained with `centroid_method: bbox_center` and no
+ * `anchor_part` (with fixed crops, any other centroid trains on crops
+ * centered somewhere else than the ones inference feeds it; `predict` warns).
+ * Returns `configs` itself when there's nothing to change. Pure.
+ */
+export function syncBoxPairCrops(modelType: ModelType, configs: ConfigFile[]): ConfigFile[] {
+  if (!isBoxPairModelType(modelType)) return configs;
+  const ci = configs.find((c) => c.slot === "centered_instance");
+  if (!ci || (ci.hyperparams.centroidMethod === "bbox_center" && ci.hyperparams.anchorPart === null)) {
+    return configs;
+  }
+  return configs.map((c) =>
+    c === ci ? { ...c, hyperparams: { ...c.hyperparams, centroidMethod: "bbox_center", anchorPart: null } } : c,
+  );
+}
+
+/** The pair invariants every edit of a pipeline's configs goes through. */
+function syncPair(modelType: ModelType, configs: ConfigFile[], preferSlot?: string): ConfigFile[] {
+  return syncBoxPairCrops(modelType, applyReusePins(modelType, syncTopDownAnchor(configs, preferSlot)));
 }
 
 /** Smallest `output_stride` across every sub-head (confmaps, pafs, class
@@ -1564,6 +1616,10 @@ export function applyHyperparamsToYaml(
         confmaps.output_stride = hp.outputStride;
         if (hp.anchorPart !== null || "anchor_part" in confmaps) {
           confmaps.anchor_part = hp.anchorPart;
+        }
+        // Like anchor_part: a null method clears a key the file has, never adds one.
+        if (hp.centroidMethod !== null || "centroid_method" in confmaps) {
+          confmaps.centroid_method = hp.centroidMethod;
         }
       } else {
         head.output_stride = hp.outputStride;
@@ -1993,8 +2049,12 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       config: {
         ...state.config,
         [key]: key === "configs"
-          ? applyReusePins(state.config.modelType, syncTopDownAnchor(value as ConfigFile[]))
+          ? syncPair(state.config.modelType, value as ConfigFile[])
           : value,
+        // A new pipeline type may add pair rules to the configs it keeps.
+        ...(key === "modelType"
+          ? { configs: syncBoxPairCrops(value as ModelType, state.config.configs) }
+          : {}),
       },
     })),
 
@@ -2002,7 +2062,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     set((state) => {
       // A top-down-box pair shares its box settings: carry them to the other config.
       const shared: Partial<ConfigHyperparams> = {};
-      if (state.config.modelType === "top_down_bbox") {
+      if (isBoxPairModelType(state.config.modelType)) {
         for (const key of SHARED_BBOX_HYPERPARAMS) {
           if (key in updates) Object.assign(shared, { [key]: updates[key] });
         }
@@ -2012,7 +2072,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         config: {
           ...state.config,
           // A reused model's anchor / box settings win over an edit (see applyReusePins).
-          configs: applyReusePins(state.config.modelType, syncTopDownAnchor(
+          configs: syncPair(
+            state.config.modelType,
             state.config.configs.map((c) =>
               c.slot === slot
                 ? { ...c, hyperparams: { ...c.hyperparams, ...updates } }
@@ -2021,7 +2082,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
                   : c,
             ),
             "anchorPart" in updates ? slot : undefined,
-          )),
+          ),
         },
       };
     }),
@@ -2030,13 +2091,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     set((state) => ({
       config: {
         ...state.config,
-        configs: applyReusePins(state.config.modelType, syncTopDownAnchor(
+        configs: syncPair(
+          state.config.modelType,
           state.config.configs.map((c) =>
             c.slot === slot
               ? { ...c, hyperparams: { ...c.originalHyperparams } }
               : c,
           ),
-        )),
+        ),
       },
     })),
 
@@ -2055,7 +2117,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       config: {
         ...state.config,
         // Picking a reused model pins its anchor / box settings on the pair.
-        configs: applyReusePins(
+        configs: syncPair(
           state.config.modelType,
           state.config.configs.map((c) => (c.slot === slot ? { ...c, reuse } : c)),
         ),
@@ -2072,12 +2134,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       return {
         config: {
           ...state.config,
-          configs: applyReusePins(state.config.modelType, syncTopDownAnchor(
+          configs: syncPair(
+            state.config.modelType,
             [...state.config.configs.filter((c) => c.slot !== file.slot), incoming],
             // A newly loaded config that names an anchor sets it for the pair;
             // one without (a stock profile) adopts the partner's.
             file.hyperparams.anchorPart !== null ? file.slot : undefined,
-          )),
+          ),
         },
       };
     }),
@@ -2236,6 +2299,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // Extract output_stride and anchor_part from head configs
       let outputStride = 2;
       let anchorPart: string | null = null;
+      let centroidMethod: CentroidMethod | null = null;
       for (const [headName, headVal] of Object.entries(headConfigs)) {
         if (headVal && typeof headVal === "object") {
           const head = headVal as Record<string, unknown>;
@@ -2253,6 +2317,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           if (confmaps) {
             if (typeof confmaps.output_stride === "number") outputStride = confmaps.output_stride;
             if (typeof confmaps.anchor_part === "string") anchorPart = confmaps.anchor_part;
+            const method = confmaps.centroid_method;
+            if (method === "center_of_mass" || method === "bbox_center" || method === "geometric_median" || method === "anchor") {
+              centroidMethod = method;
+            }
           }
         }
       }
@@ -2366,6 +2434,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           : true,
         outputStride,
         anchorPart,
+        centroidMethod,
         confmapsLossWeight,
         pafsLossWeight,
         classLossWeight,

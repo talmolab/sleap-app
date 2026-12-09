@@ -74,6 +74,7 @@ export interface TrackJobSpec {
   upload_batches?: boolean;
   flip_test?: boolean;
   rescore?: boolean;
+  /** Box pipelines: sleap-nn's `--bbox_nms_iou` (omitted = the model's default). */
   bbox_nms_iou?: number;
   bbox_vis_beta?: number;
   probpose_threshold?: number;

@@ -23,7 +23,7 @@ import {
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
-import { getSlotLabel, getConfigSlots, useTrainingStore, BACKBONE_SIZES, resolveBackboneSize } from "@/stores/trainingStore";
+import { getSlotLabel, getConfigSlots, useTrainingStore, isBboxModelType, BACKBONE_SIZES, resolveBackboneSize } from "@/stores/trainingStore";
 import { checkWandbAuth, detectGpu, type WandbAuth } from "@/platform/backend";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { useAppStore } from "@/stores/appStore";
@@ -136,6 +136,7 @@ const MODEL_TYPE_LABELS: Record<ModelType, string> = {
   bottom_up_id: "Bottom-Up + ID",
   bbox: "Box Detector",
   top_down_bbox: "Top-Down (Box Crops)",
+  top_down_bbox_id: "Top-Down + ID (Box Crops)",
 };
 
 const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
@@ -146,6 +147,7 @@ const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
   bottom_up_id: 'This pipeline uses a single "bottom-up identity" model that predicts confidence maps, part affinity fields for grouping, and identity classification maps.',
   bbox: 'This pipeline uses a single "box detector" model that predicts a bounding box around each animal in the frame, with a score; it predicts no poses. Its training boxes are the boxes drawn in the project, or boxes around the labeled poses. Pick CenterNet or SSD with the config preset. Needs sleap-nn 0.3.5 or newer.',
   top_down_bbox: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "centered-instance confidence map" model that predicts node locations inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs sleap-nn 0.3.5 or newer.',
+  top_down_bbox_id: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "top-down identity" model that predicts node locations and classifies identity inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs tracks (identities) on the labeled animals, and sleap-nn 0.3.5 or newer.',
 };
 
 const PIPELINE_NAV = [
@@ -1718,7 +1720,7 @@ export function TrainingConfigDialog({
                       </div>
                     </div>
                   )}
-                  {(modelType === "bbox" || modelType === "top_down_bbox") && (
+                  {isBboxModelType(modelType) && (
                     <div className="max-w-md pt-1">
                       <BboxTrainingFields
                         modelType={modelType}

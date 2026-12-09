@@ -25,7 +25,7 @@ import {
   type IntegralRefinementMethod,
   type PipelineType,
 } from "@/stores/inferenceStore";
-import { DEFAULT_POSE_NMS_BOX_IOU } from "@/platform/inferenceArgs";
+import { DEFAULT_POSE_NMS_BOX_IOU, isBoxPipeline } from "@/platform/inferenceArgs";
 import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
 import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
@@ -117,6 +117,7 @@ const PIPELINE_OPTIONS: { value: PipelineType; label: string; desc: string }[] =
     { value: "bottom-up-id", label: "Bottom-Up + ID", desc: "Bottom-up with identity classification." },
     { value: "bbox", label: "Box Detector", desc: "One box-detector model: a box around each animal, no poses. Needs sleap-nn 0.3.5+." },
     { value: "top-down-bbox", label: "Top-Down (Box Crops)", desc: "Two models: box detector + centered instance. Needs sleap-nn 0.3.5+." },
+    { value: "top-down-bbox-id", label: "Top-Down + ID (Box Crops)", desc: "Two models: box detector + multi-class top-down (poses and identity). Needs sleap-nn 0.3.5+." },
     { value: "centroid", label: "Centroid Only", desc: "One centroid model: one point per animal. On a 1-node skeleton that's the whole pose; on a larger skeleton the points are shown as centroids. Needs sleap-nn 0.3.5+." },
   ];
 
@@ -1000,7 +1001,7 @@ function InferencePanelContent() {
           workerFeatures: remoteEnabled ? workerFeatures : undefined,
         })
       : !multiSkeleton && !trackOnly && remoteEnabled && activeWorkerInfo &&
-          (pipeline === "bbox" || pipeline === "top-down-bbox")
+          isBoxPipeline(pipeline)
         ? (bboxRemoteProblem(activeWorkerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerFeatures))
         : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
@@ -1032,7 +1033,7 @@ function InferencePanelContent() {
       ? null
       : pipelineModelsProblem(pipeline, activeModelPaths.map((p) => (remoteEnabled ? null : (modelHeads[p] ?? null))));
   const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && !predictOptionsV3Problem && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
-  const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox";
+  const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
   // sleap-nn tracks poses and masks only, not a detector's boxes.
   // A Centroid Only run on a multi-node skeleton writes centroids, which
   // sleap-nn doesn't track (on a 1-node skeleton it writes instances).
@@ -1413,6 +1414,8 @@ function InferencePanelContent() {
                     ? "Add model directories — at least one per skeleton you want to predict."
                     : pipeline === "top-down-bbox"
                     ? "Add two directories (box detector + centered-instance)."
+                    : pipeline === "top-down-bbox-id"
+                    ? "Add two directories (box detector + multi-class top-down)."
                     : isTopDown ? "Add two directories (centroid + centered-instance)." : "Add a model directory."}
                 </p>
               ) : (
@@ -1626,6 +1629,18 @@ function InferencePanelContent() {
                 <>
                   <NumField label="Peak threshold" value={peakThreshold} onChange={setPeakThreshold}
                     min={0} max={1} step={0.05} disabled={isRunning} />
+
+                  {isBoxPipeline(pipeline) && !trackOnly && (
+                    <NullableNumField
+                      label="Box overlap (NMS IoU)"
+                      hint="Two detected boxes that overlap by more than this IoU are merged into the higher-scoring one. Lower merges more; 1 never merges, so touching animals keep separate boxes. Empty (Auto) keeps the model's default: 0.45 for SSD, off for CenterNet."
+                      value={bboxNmsIou}
+                      onChange={setBboxNmsIou}
+                      min={0} max={1} step={0.05}
+                      placeholder="Auto"
+                      disabled={isRunning}
+                    />
+                  )}
 
                   <div className="space-y-1">
                     <NumField label="Max instances" value={maxInstances ?? 0}

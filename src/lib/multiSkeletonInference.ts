@@ -20,7 +20,7 @@ import {
   type PredictedInstance,
   type Skeleton,
 } from "@talmolab/sleap-io.js";
-import { cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
+import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
 import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
 import { PIPELINE_HEADS } from "./modelDiscovery";
 import { sameSkeletonStructure, structuralGroups } from "./skeletonStructure";
@@ -35,6 +35,7 @@ export interface ModelInfo {
   /** Active head (`centroid`, `centered_instance`, …), or null when unreadable. */
   headKey: string | null;
   cropMode?: CropMode | null;
+  centroidMethod?: string | null;
   /** Node names of the skeleton the model was trained on; null when unreadable. */
   nodeNames: string[] | null;
 }
@@ -43,12 +44,15 @@ export interface ModelInfo {
 export function parseModelInfo(path: string, yamlText: string): ModelInfo {
   const cfg = parseTrainingConfig(yamlText);
   let cropMode: CropMode | null = null;
+  let centroidMethod: string | null = null;
   try {
-    cropMode = cropModeOf(yaml.load(yamlText));
+    const doc = yaml.load(yamlText);
+    cropMode = cropModeOf(doc);
+    centroidMethod = centroidMethodOf(doc);
   } catch {
     // Unknown crop mode is fine.
   }
-  return { path, headKey: cfg.headKey, cropMode, nodeNames: cfg.nodeNames };
+  return { path, headKey: cfg.headKey, cropMode, centroidMethod, nodeNames: cfg.nodeNames };
 }
 
 /** Join a model directory and a filename using the directory's separator. */
@@ -218,6 +222,7 @@ export const SKELETON_PIPELINE_LABELS: Record<SkeletonPipeline, string> = {
   "bottom-up-id": "Bottom-Up + ID",
   bbox: "Box Detector",
   "top-down-bbox": "Top-Down (Box Crops)",
+  "top-down-bbox-id": "Top-Down + ID (Box Crops)",
   "centroid-only": "Centroid only",
 };
 
@@ -225,6 +230,7 @@ const PIPELINE_ORDER: SkeletonPipeline[] = [
   "top-down",
   "top-down-bbox",
   "top-down-id",
+  "top-down-bbox-id",
   "bottom-up",
   "bottom-up-id",
   "single-animal",
@@ -243,7 +249,7 @@ function headsFor(pipeline: SkeletonPipeline): string[] {
  * — the whole pose for a 1-node skeleton like a pellet).
  */
 export function pipelineForModels(
-  models: readonly Pick<ModelInfo, "headKey" | "cropMode">[],
+  models: readonly Pick<ModelInfo, "headKey" | "cropMode" | "centroidMethod">[],
 ): SkeletonPipeline | null {
   if (models.length === 0 || models.some((m) => !m.headKey)) return null;
   for (const pipeline of PIPELINE_ORDER) {

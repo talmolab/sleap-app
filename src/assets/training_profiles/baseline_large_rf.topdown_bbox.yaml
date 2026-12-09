@@ -81,6 +81,7 @@ model_config:
       confmaps:
         part_names: null
         anchor_part: null
+        centroid_method: bbox_center
         sigma: 2.5
         output_stride: 4
         loss_weight: 1

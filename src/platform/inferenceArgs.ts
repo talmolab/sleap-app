@@ -13,8 +13,13 @@
  * only argv change is the subcommand name.
  */
 
-import type { InferenceConfig } from "@/stores/inferenceStore";
+import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { comparePep440Versions } from "@/lib/sleapNnVersion";
+
+/** Whether a pipeline's first (or only) stage is a box detector (sleap-nn >= 0.3.5). */
+export function isBoxPipeline(pipeline: PipelineType | null | undefined): boolean {
+  return pipeline === "bbox" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
+}
 
 export type IntegralRefinementMethod = "auto" | "dark" | "integral" | "local" | "none";
 export type InferencePrecision = "32" | "bf16-encoder" | "bf16" | "fp16";
@@ -373,7 +378,9 @@ export function buildInferenceArgs(
     if (config.rescore) {
       args.push("--rescore");
     }
-    if (config.bboxNmsIou != null) {
+    // Box detectors' IoU-NMS (box pipelines only). Unset keeps the model's
+    // own default: 0.45 for SSD, off for CenterNet.
+    if (isBoxPipeline(config.pipeline) && config.bboxNmsIou != null) {
       args.push("--bbox_nms_iou", String(config.bboxNmsIou));
     }
     // sleap-nn 0.4.0a2 predict_options_v3 — emitted only when non-default so

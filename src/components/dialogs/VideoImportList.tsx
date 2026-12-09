@@ -145,7 +145,9 @@ export function VideoImportList({
   const bulkButton = "h-7 px-2.5 text-sm text-muted-foreground";
 
   return (
-    <div className="flex flex-col gap-1.5">
+    // min-w-0: in a dialog's grid, a long unbroken filename would otherwise
+    // widen the column (and the footer with it) past the dialog's edge.
+    <div className="flex min-w-0 flex-col gap-1.5">
       {/* PyQt shows the bulk buttons whenever a file of that kind is staged,
           even a single one. */}
       {(anyMedia || anyHdf5) && (
@@ -207,7 +209,7 @@ export function VideoImportList({
             className="flex flex-col gap-1.5 rounded bg-muted/40 px-2.5 py-1.5 text-sm"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 flex-1 truncate">{v.file.name}</span>
+              <span className="min-w-0 flex-1 truncate" title={v.file.name}>{v.file.name}</span>
               {!v.hdf5 && (
                 <label className="flex shrink-0 items-center gap-2 font-medium">
                   <Checkbox
