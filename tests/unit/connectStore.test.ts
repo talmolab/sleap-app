@@ -581,7 +581,7 @@ describe("connectStore", () => {
       });
 
       await expect(useConnectStore.getState().pairWithTicket(code)).rejects.toThrow(
-        /This pairing code expired at .*run `sleap-connect pair` again/,
+        /This code expired. Get a fresh one from the worker./,
       );
       // Never got as far as opening a connection.
       expect(FakeWorkerClient.instances).toHaveLength(0);
@@ -598,7 +598,7 @@ describe("connectStore", () => {
       const mistyped = mistypeCode(code);
 
       await expect(useConnectStore.getState().pairWithTicket(mistyped)).rejects.toThrow(
-        /incomplete or mistyped/,
+        /looks incomplete/,
       );
       expect(FakeWorkerClient.instances).toHaveLength(0);
     });

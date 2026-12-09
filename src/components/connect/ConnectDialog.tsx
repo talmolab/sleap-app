@@ -13,7 +13,7 @@ import { isTauri } from "@/platform/index";
 import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
-import { remoteComputeDocsUrl, WorkerQuickStart } from "./PairWorkerForm";
+import { PairWorkerForm, remoteComputeDocsUrl } from "./PairWorkerForm";
 import { ShareComputerSection } from "./ShareComputerSection";
 import { WorkerList } from "./WorkerList";
 import { WorkerJobs } from "./WorkerJobs";
@@ -322,9 +322,11 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
                 <p className="text-xs text-muted-foreground">
-                  Pair a worker to see its jobs here.
+                  Add a worker to see its jobs here.
                 </p>
-                <WorkerQuickStart enableInvite className="w-full max-w-md" />
+                <div className="w-full max-w-md text-left">
+                  <PairWorkerForm showCancel={false} />
+                </div>
               </div>
             )}
           </div>
