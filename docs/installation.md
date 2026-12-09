@@ -160,8 +160,12 @@ never touch conda, pip, or a shell:
    collide with anything else on your system.
 
 You do not need to pick a Python interpreter — `uv` resolves a suitable one on its own
-and downloads a managed Python if it needs to. Each piece shows as detected /
-not detected, with a button to fix it.
+and downloads a managed Python if it needs to. Each piece — SLEAP itself, `uv`,
+`sleap-nn` and `sleap-connect` — shows its version with a badge beside it
+(**up to date**, **↑ v…** when a newer version is out, **not installed**), and an **Install** or
+**Update** button appears only when there is something to do. The channels and
+the interpreter are changed in Preferences: the panel's **Preferences** button
+opens it.
 
 The **Advanced** options are there if you want to override that: choose a
 specific interpreter that `uv` found, or install a particular Python version for
@@ -183,7 +187,8 @@ be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GP
 ### Keeping sleap-nn up to date
 
 The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
-version), links to release notes, and offers **Update** or **Force reinstall**.
+version), links to release notes, and offers **Update** when a newer version is
+out, and **Reinstall** at any time.
 Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
 releases `<0.5`), **Latest** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for
 native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
@@ -226,6 +231,13 @@ Environment panel's **AI apps** section and pick the app. Each has a one-click s
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in
 `~/.sleap/app/bin`, so the setup holds no password or token.
+
+**Copy prompt to connect**, next to it, copies a message to paste into any AI
+app instead: it gives the app that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the app can add SLEAP itself or tell
+you where to. It also tells the app that a [remote worker](guides/remote-compute.md)'s
+pairing invite comes from SLEAP's **Connect** window, so it asks you for one
+rather than making one up.
 
 The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
 is the one the app gives itself, which SLEAP can't check, so allow it only if you

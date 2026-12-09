@@ -136,7 +136,7 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
 
     expect(baseElement.textContent).toContain("v0.4.0a0");
     expect(screen.getAllByText("Pre-release").length).toBeGreaterThanOrEqual(2);
-    expect(baseElement.textContent).toContain("v0.3.5 (switch)");
+    expect(baseElement.textContent).toContain("↓ v0.3.5");
 
     const switchBtn = screen.getByRole("button", { name: /^Switch$/i });
     fireEvent.click(switchBtn);
@@ -166,11 +166,46 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
 
     const { baseElement } = render(<EnvironmentPanel />);
     expect(baseElement.textContent).toContain("v0.10.0a0");
-    expect(baseElement.textContent).toContain("→ v0.10.0a1");
+    expect(baseElement.textContent).toContain("↑ v0.10.0a1");
 
     const updateBtn = screen.getByTitle("Upgrade sleap-io to v0.10.0a1");
     expect(updateBtn).not.toBeDisabled();
     fireEvent.click(updateBtn);
     expect(upgradeCalls).toEqual(["sleap-nn"]);
+  });
+
+  it("shows Update only when there is something to update to, with the same badge for every tool", async () => {
+    const { EnvironmentPanel } = await import(
+      "@/components/panels/EnvironmentPanel"
+    );
+    const { useEnvironmentStore } = await import("@/stores/environmentStore");
+    const connect = makeTool({ name: "sleap-connect", version: "0.1.0", latestVersion: "0.1.0", commands: ["sleap-connect"] });
+    act(() => {
+      useEnvironmentStore.setState({ tools: [makeTool(), connect], rawTools: [makeTool(), connect] });
+    });
+
+    const { unmount } = render(<EnvironmentPanel />);
+    // uv, sleap-nn and sleap-connect are all current: a badge each, no Update anywhere.
+    expect(screen.getAllByText("up to date").length).toBeGreaterThanOrEqual(3);
+    expect(screen.queryByRole("button", { name: /^Update$/ })).toBeNull();
+    // Reinstall is still there for both uv tools; it isn't an update.
+    expect(screen.getAllByRole("button", { name: /Reinstall/ })).toHaveLength(2);
+    // The worker's guide is a visible link, not only a tooltip.
+    expect(screen.getByTestId("sleap-connect-section").textContent).toContain("Docs");
+    unmount();
+
+    act(() => {
+      useEnvironmentStore.setState({
+        uv: { ...useEnvironmentStore.getState().uv!, updateAvailable: true, latestVersion: "0.14.0" },
+        tools: [makeTool(), { ...connect, updateAvailable: true, latestVersion: "0.1.1" }],
+      });
+    });
+    render(<EnvironmentPanel />);
+    expect(screen.getByText("↑ v0.14.0")).toBeInTheDocument();
+    expect(screen.getByText("↑ v0.1.1")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^Update$/ })).toHaveLength(2);
+    expect(screen.getByTitle("Update to v0.14.0")).not.toBeDisabled();
+    fireEvent.click(screen.getByTitle("Upgrade to v0.1.1"));
+    expect(upgradeCalls).toEqual(["sleap-connect"]);
   });
 });

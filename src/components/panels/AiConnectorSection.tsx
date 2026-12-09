@@ -1,12 +1,15 @@
 /**
  * Environment panel section: whether AI apps may control SLEAP (switched in
- * Preferences ▸ Privacy & integrations), the "Connect an AI app" button, and
- * the AI apps the user allowed or denied (revocable).
- * Desktop only.
+ * Preferences ▸ Privacy & integrations), the "Connect an AI app" and "Copy
+ * prompt" buttons, what AI apps may do, and the AI apps the user allowed or
+ * denied (revocable). Desktop only.
+ *
+ * Laid out on the panel's shared label column (environmentLayout.tsx), so it
+ * lines up with the sections above it, with the permission levels side by side
+ * rather than one per row.
  */
-import { useEffect, type ReactNode } from "react";
-import { Info, Loader2 } from "lucide-react";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { useEffect, useState } from "react";
+import { Check, Copy, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiConnectorStore";
@@ -16,9 +19,22 @@ import { useAppStore } from "@/stores/appStore";
 import { openAiSuggestions, undecidedCount } from "@/lib/proposalReview";
 import { enabledLevels, LEVELS } from "@/automation/levels";
 import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
+import { connectPrompt } from "@/lib/aiAppSetup";
+import { getDocsUrl, useDocsUrl } from "@/lib/docsUrl";
+import { MIN_SLEAP_CONNECT_VERSION } from "@/lib/workerCommand";
+import { toast } from "@/lib/notify";
+import { Detail, ExternalLinkButton, Field, Hint, Section } from "./environmentLayout";
 
 /** How often the panel re-reads the endpoint's state while shown. */
 const REFRESH_MS = 5000;
+
+/** The guide's "AI apps" section, for the running build's docs channel. */
+export function aiAppsDocsUrl(docsBaseUrl: string): string {
+  const base = docsBaseUrl.endsWith("/") ? docsBaseUrl : `${docsBaseUrl}/`;
+  return `${base}installation/#ai-apps`;
+}
+
+const BTN = "h-5 gap-1 px-1.5 text-[10px] has-[>svg]:px-1.5";
 
 export function AiConnectorSection() {
   const enabled = useAiConnectorStore((s) => s.enabled);
@@ -28,6 +44,7 @@ export function AiConnectorSection() {
   const error = useAiConnectorStore((s) => s.error);
   const portInUse = useAiConnectorStore((s) => s.portInUse);
   const setEnabled = useAiConnectorStore((s) => s.setEnabled);
+  const docsUrl = useDocsUrl();
 
   useEffect(() => {
     const refresh = () => void useAiConnectorStore.getState().refresh();
@@ -38,162 +55,238 @@ export function AiConnectorSection() {
 
   const mine = ownsConnector({ status, windowLabel });
   const elsewhere = !!status?.running && !mine;
+  const on = !!status?.running || (enabled && busy);
 
   return (
-    <section data-testid="ai-connector">
-      <div className="mb-1 flex items-center gap-2">
-        <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">AI apps</h4>
-        {busy && <Loader2 className="ml-auto h-3 w-3 animate-spin text-muted-foreground" />}
-      </div>
+    <Section
+      title="AI apps"
+      testId="ai-connector"
+      aside={
+        <>
+          {busy && <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />}
+          <ExternalLinkButton
+            url={aiAppsDocsUrl(docsUrl)}
+            title="AI apps guide: connecting an app, permission levels and approvals"
+          >
+            Docs
+          </ExternalLinkButton>
+        </>
+      }
+    >
       {/* The switch itself is in Preferences ▸ Privacy & integrations (one
           place to change it, with its consequence spelled out); this shows
           its state and keeps the connection controls that follow from it. */}
-      <div className="flex items-center gap-2 text-xs" data-testid="ai-connector-state">
-        <span>
-          Allow AI apps to control SLEAP:{" "}
-          <span className="font-medium">{status?.running || (enabled && busy) ? "On" : "Off"}</span>
-        </span>
-        <AboutAiApps />
-        <button
-          type="button"
-          className="ml-auto shrink-0 text-[10px] text-primary underline-offset-2 hover:underline disabled:opacity-50"
-          disabled={busy}
-          onClick={() => openPreferences({ id: "privacy.aiConnector" })}
-        >
-          Change in Preferences
-        </button>
-      </div>
+      <Field label="Access" align={on ? "center" : "start"}>
+        <div className="flex min-w-0 items-center gap-1.5" data-testid="ai-connector-state">
+          <span className="font-medium">{on ? "On" : "Off"}</span>
+          <Hint label="About AI apps">{AI_ACCESS_ABOUT}</Hint>
+        </div>
+        {!on && (
+          <div className="text-[10px] text-muted-foreground">
+            <button
+              type="button"
+              className="text-primary underline-offset-2 hover:underline disabled:opacity-50"
+              disabled={busy}
+              onClick={() => openPreferences({ id: "privacy.aiConnector" })}
+            >
+              Turn on in Preferences
+            </button>{" "}
+            to connect an AI app.
+          </div>
+        )}
+      </Field>
 
-      {error && (
-        <p className="mt-1 text-[10px] text-red-400" data-testid="ai-connector-error">
-          {error}
-        </p>
+      {(error || portInUse || status?.error) && (
+        <Field>
+          {error && (
+            <p className="text-[10px] text-red-400" data-testid="ai-connector-error">
+              {error}
+            </p>
+          )}
+          {status?.error && <p className="text-[10px] text-red-400">{status.error}</p>}
+          {portInUse && (
+            <Button
+              size="sm"
+              variant="outline"
+              className={`mt-1 ${BTN}`}
+              disabled={busy}
+              onClick={() => void setEnabled(true, { newPort: true })}
+            >
+              Use a new port
+            </Button>
+          )}
+        </Field>
       )}
-      {portInUse && (
-        <Button
-          size="sm"
-          variant="outline"
-          className="mt-1 h-6 text-[11px]"
-          disabled={busy}
-          onClick={() => void setEnabled(true, { newPort: true })}
-        >
-          Use a new port
-        </Button>
-      )}
-      {status?.error && <p className="mt-1 text-[10px] text-red-400">{status.error}</p>}
 
       {elsewhere && (
-        <div className="mt-2 space-y-1 text-[10px] text-muted-foreground" data-testid="ai-connector-elsewhere">
-          <p>
-            {status!.owner_alive
-              ? "AI apps are connected through another SLEAP window."
-              : "The SLEAP window AI apps were connected through was closed."}
-          </p>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-6 text-[11px]"
-            disabled={busy}
-            onClick={() => void setEnabled(true)}
-          >
-            Connect AI apps to this window
-          </Button>
-        </div>
+        <Field align="start">
+          <div className="space-y-1" data-testid="ai-connector-elsewhere">
+            <Detail>
+              {status!.owner_alive
+                ? "AI apps are connected through another SLEAP window."
+                : "The SLEAP window AI apps were connected through was closed."}
+            </Detail>
+            <Button
+              size="sm"
+              variant="outline"
+              className={BTN}
+              disabled={busy}
+              onClick={() => void setEnabled(true)}
+            >
+              Connect AI apps to this window
+            </Button>
+          </div>
+        </Field>
       )}
 
+      {/* The full width rather than the value column: the two buttons don't
+          fit side by side in the value column at the panel's ~320px. */}
       {mine && (
-        <div className="mt-2 space-y-1">
-          <Button
-            size="sm"
-            className="h-6 text-[11px]"
-            data-testid="ai-connect-app"
-            onClick={() => useAiConnectorStore.getState().setConnectOpen(true)}
-          >
-            Connect an AI app…
-          </Button>
-          {status?.shim_error && <p className="text-[10px] text-red-400">{status.shim_error}</p>}
+        <div className="py-[3px]">
+          <div className="flex flex-wrap gap-1">
+            <Button
+              size="sm"
+              className={BTN}
+              data-testid="ai-connect-app"
+              onClick={() => useAiConnectorStore.getState().setConnectOpen(true)}
+            >
+              Connect an AI app…
+            </Button>
+            <CopyPromptButton shimPath={status?.shim_path ?? null} />
+          </div>
+          {status?.shim_error && <p className="mt-0.5 text-[10px] text-red-400">{status.shim_error}</p>}
         </div>
       )}
 
       <LevelSwitches />
-      <ReviewSuggestionsButton />
-      <ReviewChangesButton />
       <AiAppList />
-    </section>
+      <ReviewButtons />
+    </Section>
+  );
+}
+
+/**
+ * Copies {@link connectPrompt}: paste it into any AI app and it sets SLEAP up
+ * itself (or says where). Needs the helper's path, which exists once access
+ * is on in this window.
+ */
+function CopyPromptButton({ shimPath }: { shimPath: string | null }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(t);
+  }, [copied]);
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className={BTN}
+      data-testid="ai-copy-prompt"
+      disabled={!shimPath}
+      title={
+        shimPath
+          ? "Copy a message to paste into your AI app (Claude, Codex, Cursor, …): it tells the app how to connect to SLEAP"
+          : "SLEAP couldn't set up its AI helper, so there is nothing to connect to yet"
+      }
+      onClick={async () => {
+        if (!shimPath) return;
+        const text = connectPrompt({
+          shimPath,
+          docsUrl: getDocsUrl(),
+          minSleapConnect: MIN_SLEAP_CONNECT_VERSION,
+        });
+        try {
+          await navigator.clipboard.writeText(text);
+          setCopied(true);
+          toast.success("Prompt copied. Paste it into your AI app.");
+        } catch (e) {
+          toast.error(`Couldn't copy the prompt: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }}
+    >
+      {copied ? <Check className="size-3 text-green-500" /> : <Copy className="size-3" />}
+      Copy prompt to connect
+    </Button>
   );
 }
 
 /** What turning AI access on means, behind an info icon. */
 export const AI_ACCESS_ABOUT =
   "AI apps on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project and suggest fixes. " +
-  "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, unless you turn on Edit or Run jobs below.";
+  "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, unless you turn on Edit or Run jobs below. " +
+  "Turned on and off in Preferences ▸ Privacy & integrations.";
 
-function InfoTip({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Info className="h-3 w-3 shrink-0 cursor-help text-muted-foreground" aria-label={label} />
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-64 text-left">
-          {children}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-}
-
-function AboutAiApps() {
-  return <InfoTip label="About AI apps">{AI_ACCESS_ABOUT}</InfoTip>;
-}
-
-/** What AI apps may do: one checkbox per permission level. */
+/** What AI apps may do: one checkbox per permission level, side by side. */
 function LevelSwitches() {
   const saved = useAiConnectorStore((s) => s.levels);
   const setLevel = useAiConnectorStore((s) => s.setLevel);
   const on = enabledLevels(saved);
   return (
-    <div className="mt-2 space-y-1" data-testid="ai-levels">
-      <p className="text-[10px] text-muted-foreground">AI apps may:</p>
-      {LEVELS.filter((l) => l.ready).map((l) => (
-        <label key={l.id} className="flex cursor-pointer items-center gap-2 text-[11px]">
-          <Checkbox
-            checked={on.has(l.id)}
-            disabled={l.locked}
-            onCheckedChange={(v) => setLevel(l.id, v === true)}
-            aria-label={l.label}
-          />
-          <span>{l.label}</span>
-          <InfoTip label={`About ${l.label}`}>{l.description}</InfoTip>
-        </label>
-      ))}
-      <p className="text-[10px] text-muted-foreground">
-        After changing these, start a new chat in your AI app so it sees the change.
-      </p>
-    </div>
+    <Field label="May" align="start">
+      <div data-testid="ai-levels">
+        <div className="grid grid-cols-2 gap-x-2 gap-y-1">
+          {LEVELS.filter((l) => l.ready).map((l) => (
+            <label key={l.id} className="flex min-w-0 cursor-pointer items-center gap-1.5 text-[11px]">
+              <Checkbox
+                className="h-3.5 w-3.5"
+                checked={on.has(l.id)}
+                disabled={l.locked}
+                onCheckedChange={(v) => setLevel(l.id, v === true)}
+                aria-label={l.label}
+              />
+              <span className="truncate">{l.label}</span>
+              <Hint label={`About ${l.label}`}>{l.description}</Hint>
+            </label>
+          ))}
+        </div>
+        <Detail>Takes effect in a new chat in your AI app.</Detail>
+      </div>
+    </Field>
   );
 }
 
-/** Opens "AI suggested changes" (new instances, track fixes, …), while there are any. */
-function ReviewChangesButton() {
+/** "Review AI corrections" / "Review AI changes", side by side, while there are any. */
+function ReviewButtons() {
+  const proposals = useProposalStore((s) => s.proposals);
   const changes = useAiChangeStore((s) => s.changes);
+  // An edit can make a suggestion outdated (no longer to decide).
   useAppStore((s) => s.editSeq);
-  if (changes.length === 0) return null;
-  const n = changes.filter((c) => changeState(c) === "pending").length;
+  const corrections = proposals.filter((p) => p.kind === "correct");
+  if (corrections.length === 0 && changes.length === 0) return null;
+  const nCorrections = undecidedCount(corrections);
+  const nChanges = changes.filter((c) => changeState(c) === "pending").length;
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="mt-2 h-6 text-[11px]"
-      onClick={() => useAiChangeStore.getState().setOpen(true)}
-      data-testid="ai-review-changes"
-    >
-      Review AI changes{n > 0 ? ` (${n} to decide)` : ""}
-    </Button>
+    <Field label="Review" align="start">
+      <div className="flex flex-wrap gap-1">
+        {corrections.length > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            className={BTN}
+            onClick={() => openAiSuggestions()}
+            data-testid="ai-review-suggestions"
+          >
+            Review AI corrections{nCorrections > 0 ? ` (${nCorrections} to decide)` : ""}
+          </Button>
+        )}
+        {changes.length > 0 && (
+          <Button
+            size="sm"
+            variant="outline"
+            className={BTN}
+            onClick={() => useAiChangeStore.getState().setOpen(true)}
+            data-testid="ai-review-changes"
+          >
+            Review AI changes{nChanges > 0 ? ` (${nChanges} to decide)` : ""}
+          </Button>
+        )}
+      </div>
+    </Field>
   );
 }
 
-/** The AI apps the user decided on, with Allow / Revoke. */
+/** The AI apps the user decided on, one line each, with Revoke / Forget. */
 function AiAppList() {
   const clients = useAiConnectorStore((s) => s.clients);
   const activity = useAiConnectorStore((s) => s.activity);
@@ -201,49 +294,39 @@ function AiAppList() {
   if (list.length === 0) return null;
   const active = new Set(activeClients(activity).map((c) => c.name));
   return (
-    <div className="mt-2 space-y-1" data-testid="ai-app-list">
-      <p className="text-[10px] text-muted-foreground">AI apps you answered:</p>
-      {list.map((c) => (
-        <div key={c.name} className="flex items-center gap-1.5 text-[11px]">
-          <span className="min-w-0 flex-1 truncate" title={c.name}>
-            {c.label}
-            {active.has(c.name) && <span className="ml-1 text-emerald-500">● connected</span>}
-          </span>
-          <span className={c.decision === "allowed" ? "text-muted-foreground" : "text-amber-500"}>
-            {c.decision === "allowed" ? "allowed" : "not allowed"}
-          </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-5 px-1.5 text-[10px]"
-            title={c.decision === "allowed" ? `${c.label} must ask again before its next use` : `Let ${c.label} ask again`}
-            onClick={() => useAiConnectorStore.getState().revoke(c.name)}
-          >
-            {c.decision === "allowed" ? "Revoke" : "Forget"}
-          </Button>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** Opens Compare Models' Review disagreements window on AI-corrected predictions, while there are any. */
-function ReviewSuggestionsButton() {
-  const proposals = useProposalStore((s) => s.proposals);
-  // An edit can make a suggestion outdated (no longer to decide).
-  useAppStore((s) => s.editSeq);
-  const corrections = proposals.filter((p) => p.kind === "correct");
-  if (corrections.length === 0) return null;
-  const n = undecidedCount(corrections);
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="mt-2 h-6 text-[11px]"
-      onClick={() => openAiSuggestions()}
-      data-testid="ai-review-suggestions"
-    >
-      Review AI corrections{n > 0 ? ` (${n} to decide)` : ""}
-    </Button>
+    <Field label="Apps" align="start">
+      <div data-testid="ai-app-list">
+        {list.map((c) => (
+          <div key={c.name} className="flex items-center gap-1.5 text-[11px]">
+            <span className="min-w-0 flex-1 truncate" title={c.name}>
+              {c.label}
+              {active.has(c.name) && (
+                <span className="ml-1 text-[10px] text-emerald-500" title="Connected">
+                  ●
+                </span>
+              )}
+            </span>
+            <span
+              className={
+                c.decision === "allowed"
+                  ? "text-[10px] text-muted-foreground"
+                  : "text-[10px] text-amber-500"
+              }
+            >
+              {c.decision === "allowed" ? "allowed" : "not allowed"}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-5 px-1.5 text-[10px]"
+              title={c.decision === "allowed" ? `${c.label} must ask again before its next use` : `Let ${c.label} ask again`}
+              onClick={() => useAiConnectorStore.getState().revoke(c.name)}
+            >
+              {c.decision === "allowed" ? "Revoke" : "Forget"}
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Field>
   );
 }
