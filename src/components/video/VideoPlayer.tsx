@@ -3146,7 +3146,8 @@ export function VideoPlayer() {
       // View only: nothing scales (as with dragging a node).
       if (isViewOnlyLabels(useAppStore.getState().labels)) return null;
       const instances = renderedInstancesRef.current;
-      const instanceIdx = instances.findIndex((i) => i.isSelected && !i.isPredicted);
+      // A hidden instance (Instances panel) can stay selected: it isn't drawn, so it can't be scaled.
+      const instanceIdx = instances.findIndex((i) => i.isSelected && !i.isPredicted && i.visible);
       if (instanceIdx < 0) return null;
       const z = baseScale * zoom;
       const inst = instances[instanceIdx];

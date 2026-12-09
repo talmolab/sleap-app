@@ -24,7 +24,9 @@ import {
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
+  type PipelineType,
 } from "@/stores/inferenceStore";
+import { isBoxPipeline } from "@/platform/inferenceArgs";
 
 export interface InferenceConfigValues {
   peakThreshold: number;
@@ -862,22 +864,25 @@ export function InferenceConfigDialog({
                 checked={v.rescore}
                 onChange={(val) => onUpdate({ rescore: val })}
               />
-              <Field
-                label="BBox NMS IoU"
-                id="field-bboxnmsi"
-                hint="Class-wise IoU NMS threshold for bounding-box detectors (--bbox_nms_iou). Leave empty to use the model's default (0.45 for SSD, off for CenterNet/DETR)."
-              >
-                <NumberInput
-                  nullable
-                  value={v.bboxNmsIou}
-                  onCommit={(n) => onUpdate({ bboxNmsIou: n })}
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  placeholder="Model default"
-                  className="h-9 text-sm"
-                />
-              </Field>
+              {/* Box detectors only: the value isn't sent for other pipelines. */}
+              {isBoxPipeline(pipeline as PipelineType) && (
+                <Field
+                  label="BBox NMS IoU"
+                  id="field-bboxnmsi"
+                  hint="Class-wise IoU NMS threshold for bounding-box detectors (--bbox_nms_iou). Leave empty to use the model's default (0.45 for SSD, off for CenterNet/DETR)."
+                >
+                  <NumberInput
+                    nullable
+                    value={v.bboxNmsIou}
+                    onCommit={(n) => onUpdate({ bboxNmsIou: n })}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    placeholder="Model default"
+                    className="h-9 text-sm"
+                  />
+                </Field>
+              )}
               <Field
                 label="BBox Visibility Beta"
                 id="field-bboxvisbeta"

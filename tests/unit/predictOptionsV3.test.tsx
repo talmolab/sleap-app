@@ -365,6 +365,33 @@ describe("InferenceConfigDialog — predict_options_v3 controls", () => {
     fireEvent.change(searchInput, { target: { value: "Chirality" } });
     expect(screen.getByRole("button", { name: /Chirality View/ })).toBeTruthy();
   });
+
+  // --bbox_nms_iou is sent for box pipelines only (see bboxPairs.test.ts), so
+  // the field is offered only there.
+  it("offers BBox NMS IoU for box pipelines only", () => {
+    const fieldFor = (pipeline: string) => {
+      const { unmount } = render(
+        <InferenceConfigDialog
+          open={true}
+          onClose={() => {}}
+          values={defaultValues}
+          onUpdate={() => {}}
+          pipeline={pipeline}
+          tracking={false}
+          onTrackingChange={() => {}}
+          skeletonNodes={["head", "tail"]}
+        />,
+      );
+      const found = document.querySelector("#field-bboxnmsi") !== null;
+      unmount();
+      return found;
+    };
+    expect(fieldFor("top-down-bbox")).toBe(true);
+    expect(fieldFor("top-down-bbox-id")).toBe(true);
+    expect(fieldFor("bbox")).toBe(true);
+    expect(fieldFor("top-down")).toBe(false);
+    expect(fieldFor("bottom-up")).toBe(false);
+  });
 });
 
 describe("InferencePanel — predict_options_v3 UI, reset, and version/capability guards", () => {
