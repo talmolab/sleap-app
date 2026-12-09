@@ -44,6 +44,7 @@ import {
   DeletePredictedBboxes,
   SetBboxGeometry,
 } from "@/commands/bboxCommands";
+import { MasksFromPoses } from "@/commands/maskCommands";
 import {
   DeleteAllTracks,
   DeleteInstanceAndTrack,
@@ -320,6 +321,7 @@ describe("undo/redo round-trips every annotation type (#487)", () => {
     ["Accept all predicted boxes", AcceptAllBboxes, () => ({ minScore: 0 })],
     ["Delete predicted boxes", DeletePredictedBboxes, () => undefined],
     ["Boxes from Poses (project)", BboxesFromPoses, () => ({ scope: "project", padding: 2 })],
+    ["Masks from Poses (project)", MasksFromPoses, () => ({ scope: "project", settings: { nodeRadius: 3, edgeRadius: 2 } })],
     ["Delete Track", DeleteTrack, () => ({ trackIdx: 1 })],
     ["Delete All Tracks", DeleteAllTracks, () => undefined],
     [

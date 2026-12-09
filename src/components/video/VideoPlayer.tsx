@@ -120,6 +120,7 @@ import {
 import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import { categoryColor, hexToRgb, ignoreCategory } from "@/lib/boxCategories";
 import { derivePoseBboxes, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
+import { derivePoseMasks, maskGridFor } from "@/lib/poseMasks";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import {
   commandContext,
@@ -445,6 +446,8 @@ export function VideoPlayer() {
   const roiWholeVideo = useAppStore((s) => s.roiWholeVideo);
   const bboxPosePreviewPadding = useAppStore((s) => s.bboxPosePreviewPadding);
   const bboxPosePreviewIncludePredicted = useAppStore((s) => s.bboxPosePreviewIncludePredicted);
+  const maskPosePreview = useAppStore((s) => s.maskPosePreview);
+  const maskPosePreviewIncludePredicted = useAppStore((s) => s.maskPosePreviewIncludePredicted);
   const showCrosshair = useAppStore((s) => s.showCrosshair);
   // Image-features ROI crop tool (shared with the Suggestions panel).
   const imageFeatureRoiDrawActive = useAppStore((s) => s.imageFeatureRoiDrawActive);
@@ -2322,6 +2325,57 @@ export function VideoPlayer() {
   ]);
   renderedMasksRef.current = renderedMasks;
 
+  // Masks from Poses dialog: the masks it would add on this frame, in their
+  // instance's color, dashed. Recomputed as its sliders move.
+  const renderedPoseMaskPreview = useMemo<RenderedMask[]>(() => {
+    if (!maskPosePreview || !labeledFrame || !video || !showInstances) return [];
+    const grid = maskGridFor(video, frameDims);
+    if (!grid) return [];
+    const made = derivePoseMasks(labeledFrame, maskPosePreview, grid, {
+      includePredicted: maskPosePreviewIncludePredicted,
+    });
+    if (made.length === 0) return [];
+    const instanceColor = new Map<unknown, RGB>();
+    labeledFrame.instances.forEach((inst, i) => {
+      const ri = renderedInstances[i];
+      if (ri) instanceColor.set(inst, ri.color);
+    });
+    return buildRenderedMasks(
+      made.map((m) => m.mask),
+      {
+        toImage: (x, y) => toImageCoords(video, x, y),
+        // The color the mask will have once added (linked instance, else track, else position).
+        colorFor: (mask, idx) =>
+          maskColor({
+            index: (labeledFrame.masks?.length ?? 0) + idx,
+            isPredicted: mask instanceof PredictedSegmentationMask,
+            colorPredicted,
+            colorTarget: resolveColorTarget(distinctlyColor, projectHasTracks),
+            linkedInstanceColor: mask.instance ? instanceColor.get(mask.instance) ?? null : null,
+            track: mask.track ?? mask.instance?.track ?? null,
+            tracks: labels?.tracks ?? [],
+            palette,
+            trackColorOverrides,
+          }),
+      },
+    ).map((m) => ({ ...m, isPreview: true }));
+  }, [
+    maskPosePreview,
+    maskPosePreviewIncludePredicted,
+    labeledFrame,
+    video,
+    showInstances,
+    frameDims,
+    renderedInstances,
+    labels,
+    palette,
+    distinctlyColor,
+    colorPredicted,
+    projectHasTracks,
+    trackColorOverrides,
+    overlayVersion,
+  ]);
+
   // Vector ROIs: the video's static ROIs (on every frame, as in labelroi) and
   // this frame's own, colored like masks (linked instance, else track, else
   // position). Drawn on frames with no labels too, and kept when instances
@@ -2962,6 +3016,14 @@ export function VideoPlayer() {
       showLabels,
     });
 
+    // Masks from Poses dialog: preview the masks it would add.
+    renderMasks(ctx, renderedPoseMaskPreview, {
+      zoom: baseScale * zoom,
+      fillOpacity: maskOpacity / 100,
+      outlineOpacity: poseOpacity / 100,
+      showLabels: false,
+    });
+
     // ROIs over the masks (an ROI can become a mask), behind boxes and poses.
     paintRois();
 
@@ -3115,6 +3177,7 @@ export function VideoPlayer() {
     renderedBboxes,
     renderedCentroids,
     renderedMasks,
+    renderedPoseMaskPreview,
     maskOpacity,
     maskPolygon,
     polygonCursor,

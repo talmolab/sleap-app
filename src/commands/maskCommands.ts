@@ -35,6 +35,13 @@ import {
   type MaskGrid,
   type Pt,
 } from "@/lib/maskPolygon";
+import {
+  derivePoseMasks,
+  maskGridFor,
+  normalizePoseMaskSettings,
+  poseMaskSettingsProblem,
+  type PoseMaskSettings,
+} from "@/lib/poseMasks";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -191,5 +198,82 @@ export const AddMaskTrack: Command = {
     labels.tracks.push(track);
     t.mask.track = track;
     touched(ctx, t.lf);
+  },
+};
+
+/**
+ * Masks from Poses: a mask around every pose instance that has no mask yet,
+ * grown from its keypoints as Python sleap-io's `Instance.to_mask` does (see
+ * poseMasks.ts), on the current frame (`scope: "frame"`, default) or every
+ * frame (`scope: "project"`). One undo step.
+ *
+ * Params: `settings` (`PoseMaskSettings`: method, node / edge / hull radius,
+ * quadSegs), `scope`, `includePredicted` (also predicted instances, as
+ * predicted masks with the pose's score; default false). Each video's masks
+ * cover its displayed frame (a cropped video's crop window); a video whose
+ * size isn't known yet uses `frameSize` (`[width, height]` of the frame on
+ * screen) when it's the current video, and is skipped otherwise.
+ *
+ * Like BboxesFromPoses: the current frame takes a single-frame snapshot (a
+ * frame-level edit for the autosave), the whole project an all-frames one
+ * (structural).
+ */
+export const MasksFromPoses: Command = {
+  name: "MasksFromPoses",
+  topics: TOPICS,
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels, video } = ctx.state;
+    if (!labels) return;
+    const settings = normalizePoseMaskSettings(params?.settings as Partial<PoseMaskSettings> | undefined);
+    const problem = poseMaskSettingsProblem(settings);
+    if (problem) {
+      toast.info(problem);
+      return;
+    }
+    const includePredicted = params?.includePredicted === true;
+    const project = params?.scope === "project";
+    const fs = params?.frameSize as [number, number] | undefined;
+    const fallback = fs && Number.isFinite(fs[0]) && Number.isFinite(fs[1]) ? fs : null;
+    const frames = project ? labels.labeledFrames : [currentFrame(ctx)].filter((f): f is LabeledFrame => !!f);
+
+    // Work out the masks first, so nothing is snapshotted when there are none.
+    const grids = new Map<unknown, ReturnType<typeof maskGridFor>>();
+    const gridOfVideo = (v: LabeledFrame["video"]) => {
+      if (!grids.has(v)) grids.set(v, maskGridFor(v, v === video ? fallback : null));
+      return grids.get(v) ?? null;
+    };
+    const adds: Array<{ lf: LabeledFrame; masks: SegmentationMask[] }> = [];
+    let n = 0;
+    let unsized = 0;
+    for (const lf of frames) {
+      const grid = gridOfVideo(lf.video);
+      if (!grid) {
+        unsized++;
+        continue;
+      }
+      const made = derivePoseMasks(lf, settings, grid, { includePredicted });
+      if (made.length === 0) continue;
+      adds.push({ lf, masks: made.map((m) => m.mask) });
+      n += made.length;
+    }
+    if (n === 0) {
+      toast.info(
+        unsized > 0
+          ? "No masks added: the frame size of these videos isn't known yet. Open one of their frames first."
+          : includePredicted
+            ? "Every instance already has a mask."
+            : "Every user instance already has a mask.",
+      );
+      return;
+    }
+    const snapshot = project
+      ? ctx.takeAllFramesSnapshot("MasksFromPoses")
+      : ctx.takeSnapshot("MasksFromPoses");
+    for (const { lf, masks } of adds) lf.masks.push(...masks);
+    ctx.pushUndoSnapshot(snapshot);
+    ctx.state.set("selectedMaskIdx", null);
+    touched(ctx, ctx.state.labeledFrame ?? currentFrame(ctx));
+    toast.success(`Added ${n} mask${n === 1 ? "" : "s"} from poses`);
   },
 };

@@ -41,6 +41,8 @@ export interface RenderedMask {
   isSelected: boolean;
   /** Under the pointer in the Masks list. */
   isHovered: boolean;
+  /** Not on the frame yet (the Masks from Poses dialog's preview): dashed, no caption. */
+  isPreview?: boolean;
 }
 
 export interface BuildMaskOptions {
@@ -294,11 +296,11 @@ export function renderMasks(
     ctx.lineWidth = (emphasized ? 3 : 1.5) * px;
     ctx.lineJoin = "round";
     ctx.strokeStyle = css(m.color);
-    ctx.setLineDash(m.isPredicted ? [6 * px, 4 * px] : []);
+    ctx.setLineDash(m.isPreview ? [3 * px, 3 * px] : m.isPredicted ? [6 * px, 4 * px] : []);
     ctx.stroke(raster.outline);
     ctx.restore();
 
-    const caption = opts.showLabels ? maskCaption(m) : null;
+    const caption = opts.showLabels && !m.isPreview ? maskCaption(m) : null;
     if (caption) {
       // Anchor above the mask's top-left, in image coordinates.
       const x = ox + raster.bounds[0] * pw;
