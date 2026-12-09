@@ -60,7 +60,12 @@ import {
   FS_FORBIDDEN,
   AUTH_UNTRUSTED,
 } from "@/lib/protocolV1/errors";
-import { decodePairCode, isPairCode, PairCodeError } from "@/lib/protocolV1/pairCode";
+import {
+  decodePairCode,
+  isPairCode,
+  MSG_EXPIRED_WORKER_CODE,
+  PairCodeError,
+} from "@/lib/protocolV1/pairCode";
 import type {
   PairInviteAcceptedWorker,
   PairInvitePendingOffer,
@@ -1810,10 +1815,7 @@ export const useConnectStore = create<ConnectState>()(
             throw new Error(err instanceof PairCodeError ? err.message : String(err));
           }
           if (ticket.expires_at !== undefined && ticket.expires_at * 1000 < Date.now()) {
-            throw new Error(
-              `This pairing code expired at ${new Date(ticket.expires_at * 1000).toLocaleString()}; ` +
-                "run `sleap-connect pair` again.",
-            );
+            throw new Error(MSG_EXPIRED_WORKER_CODE);
           }
         } else {
           try {
