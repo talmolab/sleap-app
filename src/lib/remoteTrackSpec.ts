@@ -12,6 +12,7 @@ import {
   hasNonDefaultPoseNmsBoxIou,
   hasNonDefaultPoseNmsOksThreshold,
   hasNonDefaultProbposeThreshold,
+  isBoxPipeline,
   normalizeIntegralRefinement,
 } from "@/platform/inferenceArgs";
 
@@ -83,7 +84,7 @@ function trackOptionFields(config: InferenceConfig) {
     upload_batches: config.uploadBatches || undefined,
     flip_test: config.flipTest || undefined,
     rescore: config.rescore || undefined,
-    bbox_nms_iou: config.bboxNmsIou ?? undefined,
+    bbox_nms_iou: isBoxPipeline(config.pipeline) && config.bboxNmsIou != null ? config.bboxNmsIou : undefined,
     ...(hasNonDefaultBboxVisBeta(config.bboxVisBeta)
       ? { bbox_vis_beta: config.bboxVisBeta }
       : {}),

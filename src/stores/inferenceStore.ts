@@ -40,6 +40,8 @@ export type PipelineType =
   | "bbox"
   /** Box detector + centered-instance model: poses, cropped to each predicted box. */
   | "top-down-bbox"
+  /** Box detector + multi-class top-down model: poses and identities, cropped to each predicted box. */
+  | "top-down-bbox-id"
   /**
    * A centroid model alone (sleap-nn >= 0.3.5): one point per animal. On a
    * 1-node skeleton that point is the whole pose (a predicted instance); on a

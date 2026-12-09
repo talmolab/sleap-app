@@ -119,7 +119,8 @@ export function remoteTrainingVersionProblem(opts: {
   /** Optional message returned while `workerInfo` is still loading for a bbox job. */
   pendingMessage?: string | null;
 }): string | null {
-  const isBbox = opts.modelType === "bbox" || opts.modelType === "top_down_bbox";
+  const isBbox =
+    opts.modelType === "bbox" || opts.modelType === "top_down_bbox" || opts.modelType === "top_down_bbox_id";
   const info = opts.workerInfo;
 
   if (!info) {
