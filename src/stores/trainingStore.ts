@@ -56,6 +56,7 @@ import {
   writeInstancePrompts,
   type PromptSettings,
 } from "@/lib/spatialPrompts";
+import { DEFAULT_QAT_SETTINGS, readQatSettings, writeQatSettings, type QatSettings } from "@/lib/qat";
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
@@ -366,6 +367,8 @@ export interface ConfigHyperparams {
    *  DETR detector's keypoints that feed them (sleap-nn >= 0.4.0a3; see
    *  lib/spatialPrompts.ts). Shared by a top-down-box pair. */
   prompts: PromptSettings;
+  /** NVFP4 quantization-aware training, `trainer_config.qat` (sleap-nn >= 0.4.0a3; lib/qat.ts). */
+  qat: QatSettings;
   // Model — head
   outputStride: number;
   anchorPart: string | null;
@@ -516,6 +519,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   pretrainedWeights: true,
   vit: DEFAULT_VIT_SETTINGS,
   prompts: DEFAULT_PROMPT_SETTINGS,
+  qat: DEFAULT_QAT_SETTINGS,
   outputStride: 2,
   anchorPart: null,
   confmapsLossWeight: 1.0,
@@ -1335,6 +1339,7 @@ export function applyHyperparamsToYaml(
 
   // Basic training params
   trainer.max_epochs = hp.maxEpochs;
+  writeQatSettings(trainer, hp.qat ?? DEFAULT_QAT_SETTINGS);
 
   // Checkpoint saving. save_top_k is a count (0 = off, -1 = keep all, N =
   // keep best N); saveTopKCount only takes effect while saveBestModel is on.
@@ -2435,6 +2440,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           : true,
         vit: readVitSettings(backboneConfig, optimizer),
         prompts: readPromptSettings(preprocessing, headConfigs),
+        qat: readQatSettings(trainer),
         outputStride,
         anchorPart,
         confmapsLossWeight,
