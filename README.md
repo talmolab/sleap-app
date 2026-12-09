@@ -180,7 +180,8 @@ release build, the signing step regressed; see
 | Undo / Redo | `Ctrl+Z` / `Ctrl+Shift+Z` |
 | Next / prev frame | `Right` / `Left` |
 | Next / prev labeled frame | `Alt+Right` / `Alt+Left` |
-| Next / prev suggestion | `Space` / `Shift+Space` |
+| Play / pause | `Space` (a quick tap; hold to pan) |
+| Next / prev suggestion | `]` / `[` |
 | Go to frame | `Ctrl+J` |
 | Add / delete instance | `Ctrl+I` / `Ctrl+Backspace` |
 | Select next instance | `` ` `` |

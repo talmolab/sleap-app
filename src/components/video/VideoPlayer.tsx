@@ -163,6 +163,7 @@ import { predictionsInArea } from "@/lib/predictionDeletion";
 import { hintIfPredictionsRemain, hintIfFirstNodeConfirm } from "@/lib/labelingHints";
 import { setLabelsAutosaveInteracting } from "@/lib/labelsAutosave";
 import { spacePanState } from "@/lib/spacePanTracking";
+import { classifySpacePress } from "@/lib/spaceTap";
 import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "@/lib/viewZoom";
 import { useFollowSelection } from "@/hooks/useFollowSelection";
 import { getPlatform, isTauri } from "@/platform/index";
@@ -532,8 +533,7 @@ export function VideoPlayer() {
   // Track whether an undo snapshot has been taken for the current rotation gesture
   const rotationSnapshotTaken = useRef(false);
 
-  // Double-tap spacebar zoom cycle
-  const lastSpaceDownTime = useRef(0);
+  // Double-tap spacebar zoom cycle (double taps: classifySpacePress)
   const zoomMode = useRef<"free" | "fit-content" | "fit-frame">("free");
   const savedFreeView = useRef({ zoom: 1, panX: 0, panY: 0 });
 
@@ -661,11 +661,11 @@ export function VideoPlayer() {
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         e.preventDefault();
 
-        const now = performance.now();
-        const elapsed = now - lastSpaceDownTime.current;
-        lastSpaceDownTime.current = now;
-
-        if (elapsed < 300) {
+        // One classifier (lib/spaceTap.ts) decides double taps for both this
+        // zoom cycle and the Space Play/Pause tap, so one gesture never gets
+        // a zoom from one and a play toggle from the other. Only a plain Space
+        // outside dialogs/menus counts; anything else still pans when held.
+        if (classifySpacePress(e) === "double") {
           // Double-tap detected: cycle zoom modes
           const currentMode = zoomMode.current;
 
