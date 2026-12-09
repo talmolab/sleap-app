@@ -749,6 +749,8 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
             run: () => store().toggle("roiWholeVideo"),
           },
           SEP,
+          { kind: "item", id: "labels.masks.fromPoses", label: "Masks from Poses...", enabled: loaded, run: () => store().set("maskFromPosesOpen", true) },
+          SEP,
           {
             kind: "item",
             id: "labels.rois.delete",

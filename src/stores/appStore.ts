@@ -40,6 +40,7 @@ import type { CropRect } from "@/lib/imageFeaturesCore";
 import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
 import type { PixelDtype } from "@talmolab/sleap-io.js";
 import type { RoiKey, RoiShape } from "@/lib/roiGeometry";
+import type { PoseMaskSettings } from "@/lib/poseMasks";
 import {
   mergeVideoPrefixSwap,
   type VideoPrefixSwap,
@@ -304,6 +305,8 @@ export interface AppState {
   poseBboxIncludePredicted: boolean;
   /** Draw segmentation masks (`LabeledFrame.masks`) on the canvas. Persisted. */
   showMasks: boolean;
+  /** The Masks from Poses dialog's last settings (method, radii, smoothness). Persisted. */
+  poseMaskSettings: PoseMaskSettings;
   showNonVisibleNodes: boolean;
   /**
    * Currently-visible portion of the video frame, in frame/scene pixel
@@ -897,6 +900,12 @@ export interface AppState {
   bboxPosePreviewPadding: number | null;
   /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
   bboxPosePreviewIncludePredicted: boolean;
+  /** Labels › Masks › Masks from Poses dialog. */
+  maskFromPosesOpen: boolean;
+  /** While that dialog is open: the settings to preview on the canvas, else null. */
+  maskPosePreview: PoseMaskSettings | null;
+  /** With `maskPosePreview`: the dialog also makes masks for predicted instances. */
+  maskPosePreviewIncludePredicted: boolean;
 
   // === Debug ===
   debugMode: boolean;
@@ -1137,6 +1146,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "poseBboxPadding",
   "poseBboxIncludePredicted",
   "showMasks",
+  "poseMaskSettings",
   "showRois",
   "showNonVisibleNodes",
   "showCrosshair",
@@ -1296,6 +1306,8 @@ export const useAppStore = create<AppState>()(
       poseBboxPadding: 0,
       poseBboxIncludePredicted: false,
       showMasks: true,
+      // DEFAULT_POSE_MASK_SETTINGS (poseMasks.ts), inlined to keep sleap-io.js out of the store's imports.
+      poseMaskSettings: { method: "shapes", nodeRadius: 10, edgeRadius: 6, hullRadius: 10, quadSegs: 8 },
       showRois: true,
       showNonVisibleNodes: true,
       visibleSceneRect: null,
@@ -1511,6 +1523,9 @@ export const useAppStore = create<AppState>()(
       bboxFromPosesOpen: false,
       bboxPosePreviewPadding: null,
       bboxPosePreviewIncludePredicted: false,
+      maskFromPosesOpen: false,
+      maskPosePreview: null,
+      maskPosePreviewIncludePredicted: false,
 
       // Debug
       debugMode: false,
