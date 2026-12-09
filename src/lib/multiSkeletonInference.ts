@@ -20,7 +20,7 @@ import {
   type PredictedInstance,
   type Skeleton,
 } from "@talmolab/sleap-io.js";
-import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
+import { centroidMethodOf, cropModeOf, headTypeMatches, isBboxHeadKey, type CropMode } from "./bboxModels";
 import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
 import { PIPELINE_HEADS } from "./modelDiscovery";
 import { sameSkeletonStructure, structuralGroups } from "./skeletonStructure";
@@ -234,6 +234,7 @@ export const SKELETON_PIPELINE_LABELS: Record<SkeletonPipeline, string> = {
   bbox: "Box Detector",
   "top-down-bbox": "Top-Down (Box Crops)",
   "top-down-bbox-id": "Top-Down + ID (Box Crops)",
+  "pose-from-boxes": "Poses on Boxes",
   "centroid-only": "Centroid only",
 };
 
@@ -293,13 +294,23 @@ export function pickModelsForSkeletons(
   inUse?: readonly Skeleton[],
 ): string[] {
   const bySkeleton = new Map<Skeleton, ModelInfo[]>();
+  const detectors: ModelInfo[] = [];
   for (const m of models) {
     if (!m.headKey) continue;
+    if (isSkeletonlessDetector(m)) {
+      detectors.push(m);
+      continue;
+    }
     const match = matchModelSkeleton(m.nodeNames, skeletons, inUse);
     if (!match.ok) continue;
     const list = bySkeleton.get(match.skeleton) ?? [];
     list.push(m);
     bySkeleton.set(match.skeleton, list);
+  }
+  // A box detector has no skeleton (sleap-nn 0.4 saves `skeletons: []`): offer
+  // it to every skeleton that has a box-crop pose model to pair it with.
+  for (const [, list] of bySkeleton) {
+    if (list.some(isBoxCropModel)) list.push(...detectors);
   }
   const picked: string[] = [];
   for (const skeleton of distinctProjectSkeletons(skeletons, inUse)) {
@@ -375,6 +386,16 @@ export interface MultiSkeletonPlan {
   problem: string | null;
 }
 
+/** A box detector whose config names no skeleton (sleap-nn 0.4 saves detectors with `skeletons: []`). */
+function isSkeletonlessDetector(m: Pick<ModelInfo, "headKey" | "nodeNames">): boolean {
+  return isBboxHeadKey(m.headKey) && !(m.nodeNames && m.nodeNames.length > 0);
+}
+
+/** A crop model that can follow a box detector. */
+function isBoxCropModel(m: Pick<ModelInfo, "headKey" | "cropMode" | "centroidMethod">): boolean {
+  return headTypeMatches("centered_instance_bbox", m) || headTypeMatches("multi_class_topdown_bbox", m);
+}
+
 function headLabel(m: Pick<ModelInfo, "headKey">): string {
   return m.headKey ? (MODEL_TYPE_LABELS[m.headKey] ?? m.headKey) : "unknown";
 }
@@ -388,7 +409,12 @@ export function planMultiSkeletonInference(
 ): MultiSkeletonPlan {
   const verdicts: ModelVerdict[] = [];
   const bySkeleton = new Map<Skeleton, ModelInfo[]>();
+  const detectors: ModelInfo[] = [];
   for (const m of models) {
+    if (isSkeletonlessDetector(m)) {
+      detectors.push(m);
+      continue;
+    }
     const match = matchModelSkeleton(m.nodeNames, skeletons, inUse);
     if (!match.ok) {
       verdicts.push({ path: m.path, skeletonName: null, reason: match.reason });
@@ -402,6 +428,25 @@ export function planMultiSkeletonInference(
     const list = bySkeleton.get(match.skeleton) ?? [];
     list.push(m);
     bySkeleton.set(match.skeleton, list);
+  }
+
+  // Box detectors have no skeleton (#659): each joins every skeleton's run
+  // that has a box-crop pose model (and no detector of its own).
+  for (const d of detectors) {
+    const joined: string[] = [];
+    for (const [skeleton, group] of bySkeleton) {
+      if (group.some(isBoxCropModel) && !group.some((m) => isBboxHeadKey(m.headKey))) {
+        group.unshift(d);
+        joined.push(skeletonLabel(skeleton, skeletons));
+      }
+    }
+    verdicts.splice(models.indexOf(d), 0, joined.length > 0
+      ? { path: d.path, skeletonName: joined.join(", "), reason: null }
+      : {
+          path: d.path,
+          skeletonName: null,
+          reason: "A box detector has no skeleton: add a box-crop pose model of one of the skeletons to run it with (Top-Down (Box Crops)).",
+        });
   }
 
   const runs: SkeletonRunPlan[] = [];
