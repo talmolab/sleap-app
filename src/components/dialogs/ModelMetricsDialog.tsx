@@ -244,8 +244,8 @@ export function ModelMetricsDialog({
           app.setFrameIdx(frame);
           app.setInstance(null);
         },
-        hasOverlay: (source, video) =>
-          useModelOverlayStore.getState().models.some((m) => m.source === source && m.video === video),
+        overlayFrames: (source, video) =>
+          useModelOverlayStore.getState().models.find((m) => m.source === source && m.video === video)?.frames ?? null,
         addOverlay: (labels, m) => useModelOverlayStore.getState().addModels(labels, [m]),
       },
       deps,

@@ -1,6 +1,8 @@
 import { describe, it, expect } from "../bun-test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PoseFrames } from "@/lib/modelOverlay/poseStore";
+import { normalizeMetrics } from "@/lib/metrics/loadModelMetrics";
 import { Instance, LabeledFrame, Labels, PredictedInstance, Skeleton, Video, loadSlp } from "@talmolab/sleap-io.js";
 import {
   frameCoverage,
@@ -16,6 +18,7 @@ import {
 // drops some animals entirely, model B predicts every labeled one.
 const RUN_A = join(import.meta.dir, "../fixtures/metrics/eval_model_a");
 const RUN_B = join(import.meta.dir, "../fixtures/metrics/eval_model_b");
+const metricsOf = (run: string) => normalizeMetrics(JSON.parse(readFileSync(join(run, "metrics.train.0.json"), "utf8")), "train");
 const NODES = ["nose", "chin", "rf paw", "lf paw", "rr paw", "lr paw", "tail base"];
 
 const diskDeps: RunFileDeps = {
@@ -93,7 +96,8 @@ describe("showOnVideo", () => {
       labels,
       nodeNames: NODES,
       goTo: (v, f) => calls.goTo.push([v, f]),
-      hasOverlay: (source, v) => calls.added.some((m) => m.source === source && m.video === v),
+      overlayFrames: (source, v) =>
+        (calls.added.find((m) => m.source === source && m.video === v)?.frames as PoseFrames | undefined) ?? null,
       addOverlay: (_l, m) => calls.added.push(m as (typeof calls.added)[number]),
     };
     return { t, calls };
@@ -134,6 +138,21 @@ describe("showOnVideo", () => {
     expect(calls.added).toHaveLength(2);
   });
 
+  it("names a compared model that has no prediction on the opened frame", async () => {
+    // A frame model A was evaluated on but model B wasn't: B's labels_pr has nothing there.
+    const bFrames = new Set((await diskDeps.loadPath(runSplitFiles(RUN_B, "train").pr)).labeledFrames.map((lf) => lf.frameIdx));
+    const frame = metricsOf(RUN_A).distance!.frame_idxs.find((f) => !bFrames.has(f))!;
+    expect(frame).toBeDefined();
+    const labels = project();
+    const { t, calls } = target(labels);
+    const r = await showOnVideo({ runs: [runA, runB], metricsVideoPath: "20260226_04.MP4", frameIdx: frame }, t, diskDeps);
+    expect(r.message).toBe(
+      `Frame ${frame} of 20260226_04.MP4, with model A's predictions. model B has no prediction on this frame: its labels_pr only covers the frames it was evaluated on.`,
+    );
+    // Both are still in the overlay, for the frames they do cover.
+    expect(calls.added).toHaveLength(2);
+  });
+
   it("opens the frame for a centroid model and says why its predictions aren't drawn", async () => {
     const labels = project();
     const { t, calls } = target(labels);
@@ -154,13 +173,13 @@ describe("showOnVideo", () => {
     const labels = project();
     const { t, calls } = target(labels);
     const r = await showOnVideo(
-      { runs: [{ runDir: "/nowhere", split: "val", modelName: "m" }, runA], metricsVideoPath: "20260226_04.MP4", frameIdx: 3 },
+      { runs: [{ runDir: "/nowhere", split: "val", modelName: "m" }, runA], metricsVideoPath: "20260226_04.MP4", frameIdx: 2888 },
       t,
       diskDeps,
     );
     expect(r).toEqual({
       ok: true,
-      message: "Frame 3 of 20260226_04.MP4, with model A's predictions. labels_pr.val.0.slp isn't in m's run folder, so its predictions can't be shown.",
+      message: "Frame 2888 of 20260226_04.MP4, with model A's predictions. labels_pr.val.0.slp isn't in m's run folder, so its predictions can't be shown.",
     });
     expect(calls.goTo).toHaveLength(1);
     expect(calls.added.map((m) => m.source)).toEqual([runSplitFiles(RUN_A, "train").pr]);

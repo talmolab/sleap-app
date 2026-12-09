@@ -11,7 +11,7 @@ import { PredictedInstance, type Labels, type Video } from "@talmolab/sleap-io.j
 import { joinPath } from "./loadModelMetrics";
 import { normalizePath, pathBaseName, targetFromVideo, videoPath } from "@/lib/modelOverlay/core";
 import { loadAndAnalyze, type LoadDeps } from "@/lib/modelOverlay/load";
-import type { PoseFrames } from "@/lib/modelOverlay/poseStore";
+import { poseCountOn, type PoseFrames } from "@/lib/modelOverlay/poseStore";
 
 /** The ground-truth and prediction files for one evaluated split of a run. */
 export function runSplitFiles(runDir: string, split: string, idx = 0): { gt: string; pr: string } {
@@ -153,8 +153,8 @@ export interface ShowOnVideoTarget {
   /** The project skeleton's node names (the overlay draws in this order). */
   nodeNames: string[];
   goTo: (video: Video, frameIdx: number) => void;
-  /** Whether the overlay already has this file's poses for this video. */
-  hasOverlay: (source: string, video: Video) => boolean;
+  /** This file's poses for this video when the overlay already has them, else null. */
+  overlayFrames: (source: string, video: Video) => PoseFrames | null;
   addOverlay: (labels: Labels, model: { name: string; source: string; video: Video; frames: PoseFrames }) => void;
 }
 
@@ -179,7 +179,7 @@ function possessives(names: readonly string[]): string {
 
 /**
  * Add one run's predictions for `video` to the overlay (once per run and
- * video). Returns null when they're drawn, else why not.
+ * video). Returns its poses for the video, or why they can't be drawn.
  */
 async function drawRun(
   run: RunOnVideo,
@@ -187,21 +187,22 @@ async function drawRun(
   labels: Labels,
   target: ShowOnVideoTarget,
   deps: RunFileDeps,
-): Promise<string | null> {
-  if (run.centroid) return `${run.modelName} predicts centroids, which can't be drawn over the poses.`;
+): Promise<{ frames: PoseFrames } | { why: string }> {
+  if (run.centroid) return { why: `${run.modelName} predicts centroids, which can't be drawn over the poses.` };
   const { pr } = runSplitFiles(run.runDir, run.split);
-  if (target.hasOverlay(pr, video)) return null;
+  const existing = target.overlayFrames(pr, video);
+  if (existing) return { frames: existing };
   try {
     if (!(await deps.exists(pr))) {
-      return `${pathBaseName(pr)} isn't in ${run.modelName}'s run folder, so its predictions can't be shown.`;
+      return { why: `${pathBaseName(pr)} isn't in ${run.modelName}'s run folder, so its predictions can't be shown.` };
     }
   } catch {
     // Can't check (no filesystem): try to read it anyway.
   }
   const a = await loadAndAnalyze(pr, targetFromVideo(video), target.nodeNames, deps);
-  if (!a.ok) return `${run.modelName}'s predictions can't be shown: ${a.reason}.`;
+  if (!a.ok) return { why: `${run.modelName}'s predictions can't be shown: ${a.reason}.` };
   target.addOverlay(labels, { name: run.modelName, source: pr, video, frames: a.frames });
-  return null;
+  return { frames: a.frames };
 }
 
 /**
@@ -224,11 +225,21 @@ export async function showOnVideo(
   target.goTo(video, opts.frameIdx);
 
   const drawn: string[] = [];
+  const notHere: string[] = [];
   const notes: string[] = [];
   for (const run of opts.runs) {
-    const why = await drawRun(run, video, labels, target, deps);
-    if (why === null) drawn.push(run.modelName);
-    else notes.push(why);
+    const r = await drawRun(run, video, labels, target, deps);
+    if ("why" in r) notes.push(r.why);
+    // A run's labels_pr only covers the frames it was evaluated on: models
+    // evaluated on different frames often have nothing on each other's.
+    else if (poseCountOn(r.frames, opts.frameIdx) > 0) drawn.push(run.modelName);
+    else notHere.push(run.modelName);
+  }
+  if (notHere.length > 0) {
+    const one = notHere.length === 1;
+    notes.unshift(
+      `${notHere.join(" and ")} ${one ? "has" : "have"} no prediction on this frame: ${one ? "its" : "their"} labels_pr only covers the frames ${one ? "it was" : "they were"} evaluated on.`,
+    );
   }
   const head = `Frame ${opts.frameIdx} of ${name}${drawn.length > 0 ? `, with ${possessives(drawn)} predictions` : ""}.`;
   return { ok: true, message: [head, ...notes].join(" ") };
