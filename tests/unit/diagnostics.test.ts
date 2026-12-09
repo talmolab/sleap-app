@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { sessionLogsToPrune } from "@/lib/diagnostics/sessionLog";
+import {
+  priorCrashFromSentinel,
+  sessionLogsToPrune,
+} from "@/lib/diagnostics/sessionLog";
 import {
   assembleDiagnosticsBundle,
   inferTutorialStage,
@@ -40,6 +43,42 @@ describe("sessionLogsToPrune — retention policy", () => {
     const pruned = sessionLogsToPrune(files, 0);
     expect(pruned).not.toContain("not-a-session.txt");
     expect(pruned).not.toContain("draft-manifest.json");
+  });
+});
+
+describe("priorCrashFromSentinel — unclean-shutdown detection", () => {
+  const sentinel = {
+    sessionId: "aaaa-1111",
+    bootTimestamp: 1700000000000,
+    logName: "session-1700000000000-aaaa.log",
+    processId: "4242-100",
+  };
+
+  test("a sentinel left by another app process is a prior crash", () => {
+    expect(priorCrashFromSentinel(sentinel, "5151-200")).toEqual({
+      sessionId: "aaaa-1111",
+      bootTimestamp: 1700000000000,
+      logName: "session-1700000000000-aaaa.log",
+    });
+  });
+
+  test("this process's own sentinel (page reloaded while the app ran) is not", () => {
+    expect(priorCrashFromSentinel(sentinel, "4242-100")).toBeNull();
+  });
+
+  test("a sentinel with no process id (written by an older version) is not", () => {
+    const old = { ...sentinel, processId: undefined };
+    expect(priorCrashFromSentinel(old, "5151-200")).toBeNull();
+  });
+
+  test("no verdict when this process's id is unknown", () => {
+    expect(priorCrashFromSentinel(sentinel, "")).toBeNull();
+  });
+
+  test("malformed sentinels are not crashes", () => {
+    expect(priorCrashFromSentinel(null, "5151-200")).toBeNull();
+    expect(priorCrashFromSentinel("junk", "5151-200")).toBeNull();
+    expect(priorCrashFromSentinel({ processId: "4242-100" }, "5151-200")).toBeNull();
   });
 });
 
