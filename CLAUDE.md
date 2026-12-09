@@ -106,6 +106,7 @@ The app reports feature usage and errors to `analytics.sleap.ai` (Help ▸ Share
 - On GitHub Release (full release or pre-release), **after `build.yml` succeeds** — not when the release is published:
   - Deployed to its own permanent path, never touched again: `https://app.sleap.ai/<tag>/` (e.g. `/v0.1.2-1/`).
   - A full (non-prerelease) release also becomes: `https://app.sleap.ai` (stable/root).
+  - "Full" vs. "pre-release" is the checkbox on the GitHub release, not the version. `build.yml`'s `validate` job fails a `-N` tag whose release is not marked as a pre-release, so it cannot reach the stable channel or the stable site; tick the box and re-run.
   - If it's genuinely the highest known version (release or pre-release), also becomes: `https://app.sleap.ai/latest/`.
   - Tauri installer is built and attached to the release.
   - The web deploy is deliberately gated on the desktop build *succeeding*: a release is atomic, so if any platform's installer fails to build, app.sleap.ai must not start serving that version either. Re-running the failed platform leg re-fires the deploy on success — there is no manual deploy step. (`/latest/` also requires the release's `latest.json` asset, which only exists once `build.yml` has finished; checking for it on `release: published` could never pass, which is why `/latest/` was never deployed before this was wired up.)
