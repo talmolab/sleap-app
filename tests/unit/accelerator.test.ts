@@ -1,5 +1,5 @@
 import { describe, it, expect } from "../bun-test";
-import { summarizeAccelerator } from "@/lib/accelerator";
+import { macFolderAccessHint, summarizeAccelerator } from "@/lib/accelerator";
 import type { AcceleratorInfo } from "@/platform/backend";
 
 function info(overrides: Partial<AcceleratorInfo> = {}): AcceleratorInfo {
@@ -136,6 +136,27 @@ describe("summarizeAccelerator", () => {
     expect(s.level).toBe("unknown");
     expect(s.label).toBe("Unknown");
     expect(s.hint).toBe("sleap-nn environment not found");
+  });
+
+  // An editable sleap-nn in ~/Desktop can't be imported until macOS lets SLEAP
+  // read the Desktop folder: say how to allow it, keeping Python's error too.
+  it("explains a macOS folder-permission error", () => {
+    const error =
+      "PermissionError: [Errno 1] Operation not permitted: '/Users/me/Desktop/talmolab/sleap-nn/sleap_nn/__init__.py'";
+    const s = summarizeAccelerator(info({ accelerator: null, error, os: "macos" }));
+    expect(s.level).toBe("unknown");
+    expect(s.hint).toContain('"Desktop Folder"');
+    expect(s.hint).toContain("Privacy & Security");
+    expect(s.hint).toContain(error);
+  });
+
+  it("leaves other permission errors, and other systems, as they are", () => {
+    const elsewhere = "PermissionError: [Errno 1] Operation not permitted: '/opt/env/lib/x.py'";
+    expect(macFolderAccessHint(elsewhere, "macos")).toBeNull();
+    const desktop = "PermissionError: [Errno 1] Operation not permitted: '/Users/me/Desktop/x.py'";
+    expect(macFolderAccessHint(desktop, "linux")).toBeNull();
+    expect(macFolderAccessHint("boom", "macos")).toBeNull();
+    expect(macFolderAccessHint(desktop.replace("Desktop", "Documents"), "macos")).toContain('"Documents Folder"');
   });
 
   it("treats a missing accelerator with no error as unknown too", () => {
