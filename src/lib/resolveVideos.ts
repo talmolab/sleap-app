@@ -2261,8 +2261,16 @@ export function frameReadFailure(err: unknown): { title: string; detail: string 
  * grayscale-wrapped) backend, so the frozen `video.shape` override reflects the
  * forced channel count from the start (setting grayscale via a later
  * `Video.grayscale` setter call would NOT correct an already-frozen shape).
+ *
+ * The probe read is `pinned`. `video.backend` is visible before the probe
+ * settles, so the viewer can read the same backend meanwhile, and the mp4/AVI
+ * backends keep only the newest unpinned read: an unpinned probe would come
+ * back null the moment the viewer asked for a frame, and a working video would
+ * fail to open as "could not decode the first video frame".
+ *
+ * Exported for tests.
  */
-async function probeAndAssignBackend(
+export async function probeAndAssignBackend(
   video: Video,
   create: () => Promise<VideoBackend>,
   name: string,
@@ -2272,7 +2280,7 @@ async function probeAndAssignBackend(
     const backend = await create();
     video.backend = backend;
     const probeIdx = await firstProbeIndex(backend);
-    const frame = await backend.getFrame(probeIdx);
+    const frame = await backend.getFrame(probeIdx, { pinned: true });
     if (!frame) {
       throw new Error(
         probeIdx === 0

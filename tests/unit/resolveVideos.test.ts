@@ -39,6 +39,7 @@ import {
   isSupportedVideoUrl,
   resolveScrubProxyOpenPath,
   openViaProxyOrNull,
+  probeAndAssignBackend,
   type ScrubProxyDeps,
   type ProxyOpenDeps,
 } from "@/lib/resolveVideos";
@@ -1497,5 +1498,72 @@ describe("openViaProxyOrNull (DRY proxy step for decodable open branches)", () =
       await openViaProxyOrNull("/Volumes/nas/als2h.mp4", "als2h.mp4", deps)
     ).toBeNull();
     expect(useTranscodeStore.getState().job).toBeNull();
+  });
+});
+
+describe("probeAndAssignBackend (first-frame probe vs a concurrent viewer read)", () => {
+  /**
+   * A backend with the mp4 decoder's latest-wins rule: reads queue until
+   * `flush()`, and an unpinned read drops every still-queued unpinned read
+   * (resolving it null). A pinned read neither drops nor is dropped.
+   */
+  function latestWinsBackend() {
+    const queue: { idx: number; pinned: boolean; resolve: (f: unknown) => void }[] = [];
+    const backend = {
+      filename: "clip.mp4",
+      shape: [10, 4, 4, 1] as [number, number, number, number],
+      fps: 30,
+      dataset: null,
+      getFrame(idx: number, opts?: { pinned?: boolean }) {
+        const pinned = opts?.pinned === true;
+        if (!pinned) {
+          for (let i = queue.length - 1; i >= 0; i--) {
+            if (!queue[i].pinned) queue.splice(i, 1)[0].resolve(null);
+          }
+        }
+        return new Promise((resolve) => queue.push({ idx, pinned, resolve }));
+      },
+      close() {},
+    };
+    return {
+      backend: backend as unknown as VideoBackend,
+      queued: () => queue.length,
+      flush: () => {
+        for (const r of queue.splice(0)) r.resolve({ frame: r.idx });
+      },
+    };
+  }
+
+  async function until(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 100 && !cond(); i++) await Promise.resolve();
+    expect(cond()).toBe(true);
+  }
+
+  it("survives a viewer read that arrives while the probe is queued", async () => {
+    const fake = latestWinsBackend();
+    const video = new Video({ filename: "clip.mp4", openBackend: false });
+    const opened = probeAndAssignBackend(video, async () => fake.backend, "clip.mp4", {
+      silent: true,
+    });
+    // The backend is visible to the viewer before the probe settles...
+    await until(() => video.backend === fake.backend && fake.queued() === 1);
+    // ...and the viewer's frame-read effect reads it, unpinned.
+    const viewerRead = video.backend!.getFrame(3);
+    fake.flush();
+
+    expect(await opened).toBe(true);
+    expect((await viewerRead) as unknown).toEqual({ frame: 3 });
+    expect(video.backend).toBe(fake.backend);
+    expect(video.backendError).toBeNull();
+    expect(video.shape).toEqual([10, 4, 4, 1]);
+  });
+
+  it("the fake really drops an unpinned queued read (control)", async () => {
+    const fake = latestWinsBackend();
+    const first = fake.backend.getFrame(0);
+    const second = fake.backend.getFrame(3);
+    fake.flush();
+    expect((await first) as unknown).toBeNull();
+    expect((await second) as unknown).toEqual({ frame: 3 });
   });
 });
