@@ -66,6 +66,7 @@ import {
 } from "@/components/dialogs/condensed/ConfigViewToggle";
 import { TRAINING_HEAD_LAYOUT, TRAINING_PIPELINE_LAYOUT } from "@/components/dialogs/condensed/layouts";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
+import { SpatialPromptFields } from "@/components/dialogs/SpatialPromptFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
 import { parseDeviceIndices } from "@/lib/computeDefaults";
@@ -192,6 +193,11 @@ const BACKBONE_OPTIONS: { value: Backbone; label: string }[] = [
   { value: "swint", label: "Swin Transformer" },
   { value: "pretrained", label: "Pretrained ViT / HuggingFace" },
 ];
+
+/** A config whose `bbox_detr` head is set (a DETR box detector). */
+function isDetrConfig(cf: ConfigFile): boolean {
+  return /^\s*bbox_detr\s*:/m.test(cf.content) && !/^\s*bbox_detr\s*:\s*(?:null|~)\s*(?:#.*)?$/m.test(cf.content);
+}
 
 /** Shown in the model picker for "type another HuggingFace / timm id". */
 const CUSTOM_MODEL = "__custom__";
@@ -328,6 +334,15 @@ const HEAD_FIELD_DEFS = {
   vitGradCkpt: { id: "field-vit-gradckpt", label: "Gradient Checkpointing", hint: "Recompute encoder activations in the backward pass: less GPU memory, slower steps.", keywords: "vit gradient checkpointing memory", conditional: true },
   encoderLrScale: { id: "field-vit-encoderlrscale", label: "Encoder LR Scale", hint: "Learning-rate multiplier for the pretrained encoder (e.g. 0.1 moves it more slowly than the new neck and decoder). Empty = 1.", keywords: "vit encoder learning rate scale fine-tune optimizer", conditional: true },
   layerDecay: { id: "field-vit-layerdecay", label: "Layer Decay", hint: "Layer-wise learning-rate decay for plain-ViT blocks: earlier blocks train more slowly (0.65-0.9 is common). Empty = off.", keywords: "vit layer decay learning rate optimizer", conditional: true },
+  // Spatial keypoint prompts (sleap-nn >= 0.4.0a3, lib/spatialPrompts.ts).
+  promptsEnabled: { id: "field-prompts-enable", label: "Spatial Prompts (experimental)", hint: "Draw the box detector's keypoints for each animal into its crop as extra input, so the model knows which animal in a crowded crop to pose. Works on UNet and Pretrained backbones (sleap-nn 0.4.0a3+), with box crops. At inference sleap-nn draws them from the detector's predicted keypoints, matched by node name; without them the model runs prompt-free.", keywords: "prompt prompts spatial keypoint hint conditioning crowded overlap hierarchical", conditional: true },
+  promptMode: { id: "field-prompts-mode", label: "Prompt", hint: "Draw this animal's prompt nodes only, or also the same nodes of the other animals overlapping the crop (twice the channels).", keywords: "prompt mode neighbours neighbors overlapping", conditional: true },
+  promptNodes: { id: "field-prompts-nodes", label: "Prompt Nodes", hint: "The nodes drawn as prompts, one channel each (a Gaussian at the point). Pick a few distinctive ones the detector predicts well.", keywords: "prompt nodes keypoints channels", conditional: true },
+  promptEdges: { id: "field-prompts-edges", label: "Prompt Lines", hint: "Optional line channels between two prompt nodes (a soft ridge along the segment).", keywords: "prompt edges lines", conditional: true },
+  promptSigma: { id: "field-prompts-sigma", label: "Prompt Sigma", hint: "Width of each prompt Gaussian in crop pixels, in training and at inference.", keywords: "prompt sigma gaussian width", conditional: true },
+  promptVisPower: { id: "field-prompts-vispower", label: "Visibility Power", hint: "At inference, the detector's keypoint visibilities are raised to this power before drawing (higher fades uncertain points).", keywords: "prompt visibility power inference", conditional: true },
+  promptDetectorKeypoints: { id: "field-prompts-detectorkeypoints", label: "Detector Predicts Prompt Nodes", hint: "Also train the DETR box detector to predict the prompt nodes (detr.keypoints). sleap-nn draws its predictions as the prompts at inference. A DETR detector with keypoints can't be exported to ONNX / TensorRT.", keywords: "prompt detr detector keypoints", conditional: true },
+  promptCorruption: { id: "field-prompts-corruption", label: "Prompt Corruption (training)", hint: "Training draws prompts from the labels and corrupts them like detector output, so the model doesn't trust them blindly: dropped prompts, dropped points, jitter, a swapped or misplaced point. sleap-nn's defaults are a good start.", keywords: "prompt dropout jitter corruption augmentation neighbours", conditional: true },
   windowedSize: { id: "field-windowed-size", label: "DINOv2 Size", hint: "Size of RF-DETR's windowed DINOv2 encoder and the DINOv2 checkpoint it starts from.", keywords: "dinov2 windowed rf-detr detr size vit small base", conditional: true },
   numWindows: { id: "field-windowed-numwindows", label: "Attention Windows", hint: "Attention windows per side in the blocks between taps (1 = global attention everywhere). Input sides are padded to a multiple of 16 x this.", keywords: "dinov2 windowed rf-detr detr attention windows", conditional: true },
   stemStride: { id: "field-stemstride", label: "Stem Stride", keywords: "downsampling stride" },
@@ -743,7 +758,9 @@ function HeadTabContent({
   configActions,
   mode = "project",
   skeletonNodes = [],
+  pairHasDetrDetector = false,
 }: {
+  pairHasDetrDetector?: boolean;
   slot: string;
   modelType: ModelType;
   configFile: ConfigFile | undefined;
@@ -768,7 +785,8 @@ function HeadTabContent({
   const labels = labelsOverride ?? storeLabels;
   const sizeStats = useMemo(() => computeInstanceSizeStats(labels), [labels]);
   const isPretrainedBackbone = !!hp.backbone && hp.backbone !== "unet";
-  const isDetrHead = headType === "bbox" && /^\s*bbox_detr\s*:\s*(?!null|~)\S/m.test(configFile?.content ?? "");
+  const isDetrHead = headType === "bbox" && !!configFile && isDetrConfig(configFile);
+  const showPrompts = headType === "centered_instance" || headType === "centered_instance_bbox";
   const recommendedMaxStride = isPretrainedBackbone
     ? 32
     : sizeStats
@@ -1736,6 +1754,22 @@ function HeadTabContent({
             <Field {...HEAD_FIELD_DEFS.classMapsOutputStride}>
               <StrideSelect value={hp.classMapsOutputStride} onChange={(v) => onUpdate({ classMapsOutputStride: v })} />
             </Field>
+          </>
+        )}
+        {showPrompts && (
+          <>
+            <Separator className="my-3" />
+            <SpatialPromptFields
+              prompts={hp.prompts}
+              onChange={(prompts) => onUpdate({ prompts })}
+              backbone={hp.backbone || "unet"}
+              cropMode={hp.cropMode}
+              skeletonNodes={skeletonNodes}
+              detrDetector={pairHasDetrDetector}
+              defs={HEAD_FIELD_DEFS}
+              Row={FieldRow}
+              ToggleRow={ToggleRow}
+            />
           </>
         )}
       </div>
@@ -2804,6 +2838,7 @@ export function TrainingConfigDialog({
                   configActions={configActions}
                   mode={mode}
                   skeletonNodes={skeletonNodes}
+                  pairHasDetrDetector={sortedConfigs.some((c) => c.slot === "bbox" && isDetrConfig(c))}
                 />
               </TabsContent>
             ))}

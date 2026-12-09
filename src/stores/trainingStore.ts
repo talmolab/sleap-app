@@ -49,6 +49,13 @@ import {
   writeWindowedBlock,
   type VitSettings,
 } from "@/lib/vitBackbone";
+import {
+  DEFAULT_PROMPT_SETTINGS,
+  readPromptSettings,
+  writeDetectorPromptKeypoints,
+  writeInstancePrompts,
+  type PromptSettings,
+} from "@/lib/spatialPrompts";
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
@@ -240,7 +247,7 @@ export type CropBboxAspect = "square" | "letterbox" | "stretch";
  * values (see `crop_mode` in sleap_nn/config/data_config.py). Editing one in
  * a top-down-box pipeline sets it on both configs.
  */
-export const SHARED_BBOX_HYPERPARAMS = ["bboxSource", "bboxPadding"] as const;
+export const SHARED_BBOX_HYPERPARAMS = ["bboxSource", "bboxPadding", "prompts"] as const;
 
 export type Backbone = "unet" | "convnext" | "swint" | "pretrained" | "dinov2_windowed";
 
@@ -355,6 +362,10 @@ export interface ConfigHyperparams {
    *  >= 0.4: the `pretrained` / `dinov2_windowed` block and the encoder LR
    *  keys (see lib/vitBackbone.ts); ignored for the other backbones. */
   vit: VitSettings;
+  /** Spatial keypoint prompts of a box-crop centered-instance model, and the
+   *  DETR detector's keypoints that feed them (sleap-nn >= 0.4.0a3; see
+   *  lib/spatialPrompts.ts). Shared by a top-down-box pair. */
+  prompts: PromptSettings;
   // Model — head
   outputStride: number;
   anchorPart: string | null;
@@ -504,6 +515,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   backboneSize: "tiny",
   pretrainedWeights: true,
   vit: DEFAULT_VIT_SETTINGS,
+  prompts: DEFAULT_PROMPT_SETTINGS,
   outputStride: 2,
   anchorPart: null,
   confmapsLossWeight: 1.0,
@@ -1220,7 +1232,20 @@ export function planPostTrainingExports(
  * otherwise centered_instance's, falling back to centroid's. Returns `configs`
  * itself when there's no pair or it's already in sync. Pure.
  */
+/**
+ * A top-down-box pair's detector takes the crop model's prompt settings (the
+ * detector predicts the prompt nodes). Prompts are only edited on the crop
+ * model, so it always wins; `configs` itself when nothing changes.
+ */
+export function syncBboxPairPrompts(configs: ConfigFile[]): ConfigFile[] {
+  const ci = configs.find((c) => c.slot === "centered_instance");
+  const det = configs.find((c) => c.slot === "bbox");
+  if (!ci || !det || !ci.hyperparams.prompts || det.hyperparams.prompts === ci.hyperparams.prompts) return configs;
+  return configs.map((c) => (c === det ? { ...c, hyperparams: { ...c.hyperparams, prompts: ci.hyperparams.prompts } } : c));
+}
+
 export function syncTopDownAnchor(configs: ConfigFile[], preferSlot?: string): ConfigFile[] {
+  configs = syncBboxPairPrompts(configs);
   const ci = configs.find((c) => c.slot === "centered_instance");
   const ce = configs.find((c) => c.slot === "centroid");
   if (!ci || !ce) return configs;
@@ -1726,6 +1751,22 @@ export function applyHyperparamsToYaml(
   if (isDetector || (isCropHead && hp.cropMode === "bbox") || "bbox_source" in data) {
     data.bbox_source = hp.bboxSource;
     data.bbox_padding = hp.bboxPadding;
+  }
+
+  // Spatial prompts (sleap-nn >= 0.4.0a3): drawn into a centered-instance
+  // model's box crops, fed at inference by the DETR detector's keypoints.
+  const prompts = hp.prompts ?? DEFAULT_PROMPT_SETTINGS;
+  if (activeHeads.includes("centered_instance")) {
+    const bb = backboneConfig[activeBackbone];
+    const promptBlock =
+      (activeBackbone === "unet" || activeBackbone === "pretrained") && bb && typeof bb === "object"
+        ? (bb as Record<string, unknown>)
+        : null;
+    writeInstancePrompts(preprocessing, promptBlock, prompts);
+  }
+  const detrHead = headConfigs.bbox_detr as Record<string, unknown> | null | undefined;
+  if (detrHead && typeof detrHead.detr === "object" && detrHead.detr && prompts.enabled) {
+    writeDetectorPromptKeypoints(detrHead.detr as Record<string, unknown>, prompts);
   }
 
   // Augmentation — individual controls
@@ -2393,6 +2434,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           ? typeof unetConfig.pre_trained_weights === "string" && unetConfig.pre_trained_weights.length > 0
           : true,
         vit: readVitSettings(backboneConfig, optimizer),
+        prompts: readPromptSettings(preprocessing, headConfigs),
         outputStride,
         anchorPart,
         confmapsLossWeight,

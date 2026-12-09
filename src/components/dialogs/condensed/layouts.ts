@@ -165,6 +165,15 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
       },
     ],
   ],
+  // sleap-nn 0.4 settings with wide controls (lists, grids, notes).
+  otherWide: [
+    "field-vit-model",
+    "vit-problems",
+    "field-prompts-nodes",
+    "field-prompts-edges",
+    "field-prompts-corruption",
+    "prompt-problems",
+  ],
 };
 
 /** Per-model settings PyQt's dialog doesn't have: they land in "Other". */
@@ -204,6 +213,15 @@ export const APP_ONLY_HEAD = [
   "field-vit-gradckpt",
   "field-vit-encoderlrscale",
   "field-vit-layerdecay",
+  // Spatial prompts (sleap-nn 0.4.0a3)
+  "field-prompts-enable",
+  "field-prompts-mode",
+  "field-prompts-nodes",
+  "field-prompts-edges",
+  "field-prompts-sigma",
+  "field-prompts-vispower",
+  "field-prompts-detectorkeypoints",
+  "field-prompts-corruption",
   "field-windowed-size",
   "field-windowed-numwindows",
 ] as const;

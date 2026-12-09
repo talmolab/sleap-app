@@ -30,6 +30,13 @@ export const SLEAP_NN_VERSION_FLOOR = "0.4.0a0";
 export const MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION = "0.4.0a2";
 
 /** The first sleap-nn version the app does not install. */
+/**
+ * First sleap-nn with spatial prompts on UNet / CNN backbones
+ * (`backbone_config.unet.prompt_*`) and NVFP4 quantization-aware training
+ * (`trainer_config.qat`): 0.4.0a2 refuses configs that set them.
+ */
+export const MIN_SLEAP_NN_PROMPTS_QAT_VERSION = "0.4.0a3";
+
 export const SLEAP_NN_VERSION_CAP = "0.5";
 
 /** The PEP 440 specifier for the stable sleap-nn channel (`<0.5`). */
@@ -255,6 +262,11 @@ export function isSleapNnVersionBelowFloor(version: string | null | undefined): 
  * sleap-nn release supporting `predict_options_v3` inference flags).
  * Returns `false` when `version` is unknown/unparseable.
  */
+export function isSleapNnBelowPromptsQat(version: string | null | undefined): boolean {
+  const cmp = comparePep440Versions(version, MIN_SLEAP_NN_PROMPTS_QAT_VERSION);
+  return cmp !== null && cmp < 0;
+}
+
 export function isSleapNnBelowPredictOptionsV3(version: string | null | undefined): boolean {
   const cmp = comparePep440Versions(version, MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION);
   return cmp !== null && cmp < 0;
