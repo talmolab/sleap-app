@@ -39,7 +39,7 @@ import { NewProjectDialog } from "../dialogs/NewProjectDialog";
 import { TranscodeProgressDialog } from "../dialogs/TranscodeProgressDialog";
 import { TranscodeConfirmDialog } from "../dialogs/TranscodeConfirmDialog";
 import { VideoCheckDialog } from "../dialogs/VideoCheckDialog";
-import { useQuickVideoChecks } from "@/hooks/useQuickVideoChecks";
+import { QuickVideoChecks } from "@/hooks/useQuickVideoChecks";
 import { ConfirmDialog } from "../dialogs/ConfirmDialog";
 import { isTauri } from "../../lib/platform";
 import { AiApprovalDialog } from "../dialogs/AiApprovalDialog";
@@ -160,7 +160,6 @@ export function AppShell() {
   const loadingProgress = useAppStore((s) => s.loadingProgress);
   const loadingCancel = useAppStore((s) => s.loadingCancel);
   const sidebarSide = useAppStore((s) => s.sidebarSide);
-  useQuickVideoChecks();
 
   // Dialog state
   const deletePredictionsDialogOpen = useAppStore(
@@ -352,6 +351,8 @@ export function AppShell() {
       </ErrorBoundary>
 
       <StatusBar />
+
+      <QuickVideoChecks />
 
       {/* Global dialogs */}
       <NewProjectDialog />
