@@ -78,6 +78,24 @@ export function shouldDecodeAhead({
 }
 
 /**
+ * Whether a backend drops stale queued reads itself, so the viewer can let its
+ * reads overlap (lib/latestFrameLoader.ts "concurrent"): the mp4 backends,
+ * recognized by `decodeAhead` (as the Seekbar does). Looks through wrapper
+ * backends (grayscale, crop) that hand every read, options included, to their
+ * `inner` backend: a grayscale MP4 is still an MP4 underneath. Without that,
+ * a grayscale MP4 got one read at a time, which painted more often than base
+ * and cost ~3-4 fps of 1x playback on a 1280x1024 video.
+ */
+export function backendDropsStaleReads(backend: unknown): boolean {
+  let b = backend as { decodeAhead?: unknown; inner?: unknown } | null | undefined;
+  for (let depth = 0; b && depth < 4; depth++) {
+    if (typeof b.decodeAhead === "function") return true;
+    b = b.inner as typeof b;
+  }
+  return false;
+}
+
+/**
  * Per-tick cursor velocity (frames moved between consecutive scrub rAF ticks)
  * above which the scrub is "fast" and should snap to keyframe previews instead
  * of decoding exact frames (scrub-proxy v2 keyframe-preview). Tunable: lower =

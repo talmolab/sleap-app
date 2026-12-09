@@ -136,7 +136,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toImageCoords, toSourceCoords } from "@/lib/cropTransform";
 import { frameHasContent } from "@/lib/frameLabeling";
-import { shouldPrefetch, shouldDecodeAhead } from "@/lib/videoPrefetch";
+import { shouldPrefetch, shouldDecodeAhead, backendDropsStaleReads } from "@/lib/videoPrefetch";
 import { expandFrameBytesToRGBA, inferFrameChannels } from "@/lib/videoExport";
 import { frameToCanvas } from "@/lib/frameCanvas";
 import {
@@ -1420,9 +1420,9 @@ export function VideoPlayer() {
     // stale queued reads themselves and serve frames their running decode has
     // already produced from cache, so their reads overlap. The others (HDF5,
     // image sequences, TIFF) work through every read they're given, so they
-    // get one at a time, newest first.
-    const concurrent =
-      typeof (video.backend as { decodeAhead?: unknown } | null)?.decodeAhead === "function";
+    // get one at a time, newest first. Looks through the grayscale / crop
+    // wrappers (`inner`), which pass every read straight to the mp4 backend.
+    const concurrent = backendDropsStaleReads(video.backend);
     frameLoader.request({
       frame: frameIdx,
       preempt: isScrubbing,
