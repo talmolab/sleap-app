@@ -122,8 +122,8 @@ branch of their GitHub repository, so you can try a change before it's released.
 Set the channel to **Dev** in **Preferences ▸ Updates & environment** and a
 branch row appears under it. It starts on `main`.
 
-- **SLEAP** lists the branches that have a build. `main` is built nightly; the
-  developers build others when needed.
+- **SLEAP** lists the branches that have a build: `main`, built nightly, and
+  any release branches the developers have built.
 - **sleap-nn** and **sleap-connect** list every branch and install its newest
   commit. The **Environment** panel shows the commit you have, and offers
   **Update** when the branch has moved on.

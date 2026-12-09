@@ -7,12 +7,12 @@ name: Build Dev Channel
 # unsigned. Publishes to a single rolling `dev` pre-release instead of a
 # per-version tag -- see the `publish` job.
 #
-# The app's Dev channel can follow any branch. To give a branch a build, run
-# this workflow on it ("Run workflow" > "Use workflow from", or
-# `gh workflow run build-dev.yml --ref <branch>`). It publishes to its own rolling
-# `dev-<branch>` pre-release, which is what makes the branch appear in the app's
-# list (src-tauri/src/dev_branches.rs). Only `main` is built nightly. Delete the
-# release and its tag to take a branch off the list.
+# The app's Dev channel can also follow a `release/*` branch. Those are built
+# only by hand ("Run workflow" > "Use workflow from", or
+# `gh workflow run build-dev.yml --ref release/<x>`); any other branch is refused.
+# Each publishes to its own rolling `dev-release/<x>` pre-release, which is what
+# makes the branch appear in the app's list (src-tauri/src/dev_branches.rs).
+# Delete the release and its tag to take a branch off the list.
 #
 # Runs on a nightly schedule (not per-push -- a full 3-platform native build
 # on every merge is expensive, especially macOS runners' 10x-per-minute
@@ -51,9 +51,9 @@ jobs:
       should_build: ${{ steps.should_build.outputs.should_build }}
       release_tag: ${{ steps.release_tag.outputs.release_tag }}
     steps:
-      # `main` -> `dev`, any other branch -> `dev-<branch>`. Both the tag scheme
-      # and the accepted names must match src-tauri/src/dev_branches.rs. First, so
-      # a branch the app would refuse fails before the expensive jobs.
+      # `main` -> `dev`, `release/<x>` -> `dev-release/<x>`; nothing else gets a
+      # dev build. The tags must match src-tauri/src/dev_branches.rs. First, so a
+      # refused branch fails before the expensive jobs.
       - name: Choose the release to publish to
         id: release_tag
         env:
@@ -65,8 +65,8 @@ jobs:
             echo "::error::$REF is not a branch; run this workflow on a branch."
             exit 1
           fi
-          if [[ ! "$BRANCH" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$ || "$BRANCH" == *..* ]]; then
-            echo "::error::The app can't install from a branch named '$BRANCH': use only letters, digits, '.', '_', '-' and '/'."
+          if [[ ! "$BRANCH" =~ ^(main|release/[A-Za-z0-9_][A-Za-z0-9._-]*)$ || "$BRANCH" == *..* ]]; then
+            echo "::error::Only main and release/* branches get dev builds, not '$BRANCH'."
             exit 1
           fi
           if [ "$BRANCH" = "main" ]; then TAG=dev; else TAG="dev-$BRANCH"; fi
