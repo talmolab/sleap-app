@@ -500,7 +500,7 @@ describe("sleap-nn 0.4: bbox_detr, pretrained backbones, and per-stage export", 
       "onnx",
       "fp16",
     );
-    expect(bboxJobs).toEqual([
+    expect("jobs" in bboxJobs && bboxJobs.jobs).toEqual([
       { modelPaths: ["/m/det"], outputDir: "/m/exported/detector", format: "onnx", precision: "fp16" },
       { modelPaths: ["/m/pose"], outputDir: "/m/exported/pose", format: "onnx", precision: "fp16", networkOnly: true },
     ]);
@@ -512,8 +512,12 @@ describe("sleap-nn 0.4: bbox_detr, pretrained backbones, and per-stage export", 
       "tensorrt",
       "bf16",
     );
-    expect(classicJobs).toEqual([
+    expect("jobs" in classicJobs && classicJobs.jobs).toEqual([
       { modelPaths: ["/m/centroid", "/m/ci"], outputDir: "/m/exported", format: "tensorrt", precision: "bf16" },
     ]);
+
+    // A detector can't feed an exported multi-class top-down model yet.
+    const idJobs = planPostTrainingExports("top_down_bbox_id", ["/m/det", "/m/id"], "/m/exported", "onnx");
+    expect("problem" in idJobs && idJobs.problem).toMatch(/only a centered-instance model/);
   });
 });

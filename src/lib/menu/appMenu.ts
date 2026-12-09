@@ -809,6 +809,22 @@ function predictMenu(s: MenuSnapshot): TopMenu {
       { kind: "item", id: "predict.metrics", label: "Evaluation Metrics for Trained Models...", run: () => store().setModelMetricsDialogOpen(true) },
       {
         kind: "item",
+        id: "predict.evaluateBoxes",
+        label: "Evaluate Box Predictions...",
+        enabled: s.isTauri,
+        title: "Score predicted boxes against the labels with sleap-nn eval (desktop only)",
+        run: () => store().set("boxEvaluationOpen", true),
+      },
+      {
+        kind: "item",
+        id: "predict.detectBoxes",
+        label: "Detect Boxes...",
+        enabled: s.isTauri && s.projectLoaded,
+        title: "Run a trained box detector over the labeled frames with sleap-nn detect-boxes (desktop only)",
+        run: () => store().set("detectBoxesOpen", true),
+      },
+      {
+        kind: "item",
         id: "predict.overlayModels",
         label: "Set Overlay Models…",
         hint: s.overlayModelCount > 0 ? `${s.overlayModelCount} set` : undefined,

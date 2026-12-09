@@ -862,6 +862,10 @@ export interface AppState {
   selectedBboxIdx: number | null;
   /** Labels › Bounding Boxes › Boxes from Poses dialog. */
   bboxFromPosesOpen: boolean;
+  /** Predict › Evaluate Box Predictions dialog (sleap-nn eval --match_method bbox). */
+  boxEvaluationOpen: boolean;
+  /** Predict › Detect Boxes dialog (sleap-nn detect-boxes). */
+  detectBoxesOpen: boolean;
   /** While that dialog is open: the padding to preview on the canvas, else null. */
   bboxPosePreviewPadding: number | null;
   /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
@@ -1462,6 +1466,8 @@ export const useAppStore = create<AppState>()(
       bboxDrawMode: false,
       selectedBboxIdx: null,
       bboxFromPosesOpen: false,
+      boxEvaluationOpen: false,
+      detectBoxesOpen: false,
       bboxPosePreviewPadding: null,
       bboxPosePreviewIncludePredicted: false,
 
