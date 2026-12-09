@@ -9,6 +9,8 @@ import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { useManagedWorkerStore, type ManagedWorkerScope } from "@/stores/managedWorkerStore";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { AiAppsManager } from "@/components/panels/AiConnectorSection";
+import { AI_APPS_IN_ENVIRONMENT } from "@/automation/levels";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { LEVELS, enabledLevels, type Level } from "@/automation/levels";
 import { usageDataEnabled } from "@/lib/analytics/consent";
@@ -368,6 +370,7 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
     label: "Allow AI apps to control SLEAP",
     description: "Lets AI apps on this computer work with the open project, as far as the levels below allow.",
     docs: "installation#ai-apps",
+    alsoIn: AI_APPS_IN_ENVIRONMENT,
     aliases: ["claude", "mcp", "assistant", "connector", "ai apps"],
     platform: "desktop",
     control: { kind: "toggle" },
@@ -377,6 +380,17 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
         ? "AI apps on this computer will be able to see the open project (videos, labels, predictions, QC flags) and do what the levels below allow. Each app asks once before its first use."
         : null,
     ...storeSetting(useAiConnectorStore, "enabled", (v) => useAiConnectorStore.getState().setEnabled(v), "sleap-ai-connector"),
+  },
+  {
+    id: "privacy.aiApps",
+    page: "privacy",
+    label: "AI apps",
+    description: "Connect an AI app, review what it suggested, and revoke apps you allowed.",
+    docs: "installation#ai-apps",
+    alsoIn: AI_APPS_IN_ENVIRONMENT,
+    aliases: ["claude", "mcp", "connect an ai app", "allowed apps", "revoke", "cursor", "codex"],
+    platform: "desktop",
+    control: { kind: "custom", render: () => createElement(AiAppsManager) },
   },
   // What AI apps may do (automation/levels.ts). Look is always on, so it has
   // no row. Shown once AI apps are allowed.
@@ -388,7 +402,7 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
       label: l.label,
       description: AI_LEVEL_DESCRIPTIONS[l.id] ?? l.description,
       docs: "installation#ai-apps",
-      alsoIn: "Environment panel ▸ AI apps",
+      alsoIn: AI_APPS_IN_ENVIRONMENT,
       aliases: ["ai apps", "mcp", "claude", "permission", "level"],
       platform: "desktop",
       control: { kind: "toggle" },

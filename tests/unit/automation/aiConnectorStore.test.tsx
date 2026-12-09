@@ -1,6 +1,6 @@
 // Why: AI apps may only reach SLEAP while the user has the setting on, through one window, on the port they know, and only once the user allowed each app.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
 import {
   useAiConnectorStore,
   setConnectorBackend,
@@ -124,26 +124,53 @@ describe("AI connector setting", () => {
     expect(screen.getByTestId("ai-connect-app")).toBeTruthy();
   });
 
-  // Why: the switch lives in Preferences (one place to change it); the panel
-  // shows its state, links there, and once on offers "Connect an AI app"
-  // (no command with a token to paste).
-  it("the panel shows the switch, links to Preferences, and offers to connect an AI app", async () => {
-    fakeBackend("main");
-    const { usePreferencesStore } = await import("@/stores/preferencesStore");
-    usePreferencesStore.setState({ open: false, focusId: null });
+  // Why: the switch is in the panel as well as Preferences, through the same
+  // setting, so turning it on asks first here too; once on, the panel offers
+  // "Connect an AI app" (no command with a token to paste).
+  it("the panel's switch asks first, turns AI apps on, and offers to connect an AI app", async () => {
+    const b = fakeBackend("main");
     render(<AiConnectorSection />);
-    expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
-    expect(screen.queryByRole("checkbox", { name: "Allow AI apps to control SLEAP" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Change in Preferences" }));
-    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
+    const sw = screen.getByRole("switch", { name: "Allow AI apps to control SLEAP" });
+    expect(sw.getAttribute("data-state")).toBe("unchecked");
     expect(screen.queryByTestId("ai-connect-app")).toBeNull();
+    // Levels only show once AI apps are allowed, as in Preferences.
+    expect(screen.queryByTestId("ai-levels")).toBeNull();
     await act(async () => {
-      await useAiConnectorStore.getState().setEnabled(true);
+      fireEvent.click(sw);
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(screen.getByTestId("ai-connector-state").textContent).toContain("On");
+    expect(screen.getByTestId("ai-confirm-change").textContent).toContain("Each app asks once");
+    expect(b.calls).toEqual([]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(b.calls).toEqual(["start"]));
+    await waitFor(() => expect(screen.getByTestId("ai-connect-app")).toBeTruthy());
+    expect(screen.getByRole("switch", { name: "Allow AI apps to control SLEAP" }).getAttribute("data-state")).toBe(
+      "checked",
+    );
+    expect(screen.getByTestId("ai-levels")).toBeTruthy();
     fireEvent.click(screen.getByTestId("ai-connect-app"));
     expect(useAiConnectorStore.getState().connectOpen).toBe(true);
+  });
+
+  // Why: Preferences shows the same connection controls (its own row), so
+  // allowed apps can be managed from either place.
+  it("Preferences has an AI apps row drawing the same manager", async () => {
+    const { getSetting } = await import("@/lib/settings/registry");
+    const row = getSetting("privacy.aiApps");
+    expect(row?.page).toBe("privacy");
+    expect(row?.alsoIn).toBe("Environment panel ▸ AI apps");
+    expect(getSetting("privacy.aiConnector")?.alsoIn).toBe("Environment panel ▸ AI apps");
+    if (row?.control.kind !== "custom") throw new Error("expected a custom row");
+    useAiConnectorStore.setState({
+      clients: { "claude-ai": { name: "claude-ai", label: "Claude Desktop", decision: "allowed", decidedAt: 1 } },
+    });
+    fakeBackend("main");
+    render(<>{row.control.render()}</>);
+    expect(screen.getByTestId("ai-apps-manager")).toBeTruthy();
+    expect(screen.getByTestId("ai-app-list").textContent).toContain("Claude Desktop");
   });
 });
 
