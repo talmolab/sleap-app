@@ -19,7 +19,9 @@
  *   paints (it is newer than what is on screen, so playback keeps moving at the
  *   rate the backend can sustain), then the newest pending frame is read. Every
  *   frame asked for in between is skipped, never read. For backends that work
- *   through every read they are given (HDF5, image sequences, TIFF).
+ *   through every read they are given (HDF5, image sequences, TIFF). A read
+ *   still running `stallMs` after it started while a newer frame waits is
+ *   given up on, so one read that never returns can't freeze the background.
  * - **Concurrent:** the read starts at once and earlier ones keep running. For
  *   backends that drop stale reads themselves and fill a frame cache as they
  *   decode (the MP4 backends): an overlapping read of a frame the running
@@ -79,28 +81,59 @@ export interface FrameLoaderHooks<T> {
 /** Extra reads of the newest frame when one comes back empty. */
 export const DEFAULT_EMPTY_RETRIES = 2;
 
+/**
+ * Waiting mode: how long a read may run while a newer frame waits behind it
+ * before the loader gives up on it and reads the newer frame. Without this, one
+ * read that never returns (a stalled network mount) would freeze the background
+ * for good: nothing but a scrub could get past it.
+ */
+export const DEFAULT_STALL_MS = 4000;
+
+/** Time source; injectable so tests can drive the stall watchdog by hand. */
+export interface LoaderClock {
+  now: () => number;
+  setTimeout: (fn: () => void, ms: number) => unknown;
+  clearTimeout: (handle: unknown) => void;
+}
+
+const realClock: LoaderClock = {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 interface ActiveRead<T> {
   req: FrameLoadRequest<T>;
   /** Generation: higher is newer. */
   gen: number;
   controller: AbortController;
   attempt: number;
+  /** When this read started (clock.now()). */
+  startedAt: number;
 }
 
 export class LatestFrameLoader<T> {
   private readonly hooks: FrameLoaderHooks<T>;
   private readonly emptyRetries: number;
+  private readonly stallMs: number;
+  private readonly clock: LoaderClock;
   private readonly active = new Set<ActiveRead<T>>();
   private pending: { req: FrameLoadRequest<T>; gen: number } | null = null;
   private nextGen = 1;
   /** Generation of the newest request. */
   private latestGen = 0;
-  /** Generation of the result on screen. */
+  /** Generation of the result on screen (a painted frame or a shown failure). */
   private shownGen = 0;
+  private stallTimer: unknown = null;
 
-  constructor(hooks: FrameLoaderHooks<T>, opts?: { emptyRetries?: number }) {
+  constructor(
+    hooks: FrameLoaderHooks<T>,
+    opts?: { emptyRetries?: number; stallMs?: number; clock?: LoaderClock },
+  ) {
     this.hooks = hooks;
     this.emptyRetries = opts?.emptyRetries ?? DEFAULT_EMPTY_RETRIES;
+    this.stallMs = opts?.stallMs ?? DEFAULT_STALL_MS;
+    this.clock = opts?.clock ?? realClock;
   }
 
   /** Whether a read is in flight. */
@@ -115,8 +148,10 @@ export class LatestFrameLoader<T> {
     }
     const newest = this.newestActive();
     if (!req.force && newest && newest.req.frame === req.frame) {
-      // Already reading it: that read now stands for the newest request, and
-      // nothing older should run after it.
+      // Already reading it: that read now stands for the newest request, so
+      // it takes a new generation (a frame painted since it started must not
+      // outrank it), and nothing older should run after it.
+      newest.gen = this.nextGen++;
       this.latestGen = newest.gen;
       this.pending = null;
       return;
@@ -140,17 +175,57 @@ export class LatestFrameLoader<T> {
       return;
     }
     this.pending = { req, gen };
+    this.watchForStall();
   }
 
   /** Abort and forget everything (no video, unmount). */
   cancel(): void {
     this.discardActive();
     this.pending = null;
+    if (this.stallTimer !== null) {
+      this.clock.clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
+  }
+
+  /**
+   * Waiting mode, a newer frame is pending: if the read in flight is still
+   * running `stallMs` after it started, drop it and read the pending frame.
+   */
+  private watchForStall(): void {
+    if (this.stallTimer !== null) return;
+    const cur = this.newestActive();
+    if (!cur || !this.pending) return;
+    const wait = Math.max(0, cur.startedAt + this.stallMs - this.clock.now());
+    this.stallTimer = this.clock.setTimeout(() => {
+      this.stallTimer = null;
+      const running = this.newestActive();
+      if (!this.pending || !running) return;
+      if (this.clock.now() - running.startedAt < this.stallMs) {
+        // A newer read started since this timer was set: time that one.
+        this.watchForStall();
+        return;
+      }
+      this.discardActive();
+      const next = this.pending;
+      this.pending = null;
+      this.start(next.req, next.gen, 0);
+    }, wait);
   }
 
   private newestActive(): ActiveRead<T> | null {
     let newest: ActiveRead<T> | null = null;
     for (const r of this.active) if (!newest || r.gen > newest.gen) newest = r;
+    return newest;
+  }
+
+  /** The newest generation, from `gen` up, among the requests still out for `frame`. */
+  private newestGenFor(frame: number, gen: number): number {
+    let newest = gen;
+    for (const r of this.active) if (r.req.frame === frame && r.gen > newest) newest = r.gen;
+    if (this.pending && this.pending.req.frame === frame && this.pending.gen > newest) {
+      newest = this.pending.gen;
+    }
     return newest;
   }
 
@@ -161,7 +236,13 @@ export class LatestFrameLoader<T> {
   }
 
   private start(req: FrameLoadRequest<T>, gen: number, attempt: number): void {
-    const run: ActiveRead<T> = { req, gen, controller: new AbortController(), attempt };
+    const run: ActiveRead<T> = {
+      req,
+      gen,
+      controller: new AbortController(),
+      attempt,
+      startedAt: this.clock.now(),
+    };
     this.active.add(run);
     let promise: Promise<T | null>;
     try {
@@ -181,17 +262,26 @@ export class LatestFrameLoader<T> {
     const isLatest = run.gen === this.latestGen;
     let retry = false;
     if (failed) {
-      if (isLatest) this.hooks.fail(run.req.frame, error);
+      if (isLatest) {
+        // The failure is what's on screen now (blank + placeholder): an older
+        // read landing after it must not paint over it.
+        this.shownGen = Math.max(this.shownGen, run.gen);
+        this.hooks.fail(run.req.frame, error);
+      }
     } else if (value !== null && value !== undefined) {
       // Latest wins: never paint over a newer frame already on screen.
       if (run.gen > this.shownGen) {
-        this.shownGen = run.gen;
+        // A frame's image is the same whichever read produced it, so this
+        // paint also answers any newer request still out for the same frame:
+        // a frame requested between the two must not paint over it.
+        this.shownGen = this.newestGenFor(run.req.frame, run.gen);
         this.hooks.commit(run.req.frame, value);
       }
     } else {
       // The newest frame came back empty: read it again rather than leave an
-      // older frame on screen (unless something newer is already waiting).
-      retry = isLatest && run.attempt < this.emptyRetries;
+      // older frame on screen (unless something newer is already waiting, or
+      // another read of the same frame already painted it).
+      retry = isLatest && run.gen > this.shownGen && run.attempt < this.emptyRetries;
     }
     this.hooks.settled?.();
     if (retry && !this.pending && run.gen === this.latestGen) {
