@@ -10,9 +10,10 @@ import {
 import { getConfigSlots } from "@/stores/trainingStore";
 
 describe("trainingProfiles", () => {
-  it("has 15 baseline profiles", () => {
-    // 10 pose presets + 3 box detectors (CenterNet, SSD, DETR) + 2 box-crop centered instance.
-    expect(BASELINE_PROFILES).toHaveLength(15);
+  it("has 18 baseline profiles", () => {
+    // 10 pose presets + 3 box detectors (CenterNet, SSD, DETR) + 2 box-crop centered instance
+    // + 3 ViT (pretrained DINOv3) pose presets.
+    expect(BASELINE_PROFILES).toHaveLength(18);
   });
 
   it("returns correct profiles for centroid", () => {
@@ -43,17 +44,18 @@ describe("trainingProfiles", () => {
 
   it("returns correct profiles for centered_instance", () => {
     const profiles = getBaselineProfilesForHead("centered_instance");
-    expect(profiles).toHaveLength(2);
+    expect(profiles).toHaveLength(3);
     expect(profiles[0].filename).toContain("medium_rf");
     expect(profiles[1].filename).toContain("large_rf");
+    expect(profiles[2].filename).toBe("baseline_vit.topdown.yaml");
   });
 
   it("returns correct profiles for bottomup", () => {
-    expect(getBaselineProfilesForHead("bottomup")).toHaveLength(2);
+    expect(getBaselineProfilesForHead("bottomup")).toHaveLength(3);
   });
 
   it("returns correct profiles for single_instance", () => {
-    expect(getBaselineProfilesForHead("single_instance")).toHaveLength(2);
+    expect(getBaselineProfilesForHead("single_instance")).toHaveLength(3);
   });
 
   it("returns correct profiles for multi_class_bottomup", () => {
@@ -112,8 +114,11 @@ describe("trainingProfiles", () => {
 
   it("RF-tiered profiles' labels say which tier they are; single-profile heads' don't", () => {
     for (const p of BASELINE_PROFILES) {
-      // The box detector's two presets are styles (CenterNet / SSD), not RF tiers.
-      const isTiered = p.headType !== "bbox" && getBaselineProfilesForHead(p.headType).length > 1;
+      // The box detector's presets are styles (CenterNet / SSD / DETR), and the
+      // ViT presets a backbone, not RF tiers.
+      const isVit = p.filename.startsWith("baseline_vit.");
+      const isTiered =
+        p.headType !== "bbox" && !isVit && getBaselineProfilesForHead(p.headType).filter((q) => !q.filename.startsWith("baseline_vit.")).length > 1;
       expect(p.label.includes("RF)"), p.filename).toBe(isTiered);
     }
   });

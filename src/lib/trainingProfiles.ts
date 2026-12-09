@@ -13,6 +13,9 @@ import baselineBboxSsd from "@/assets/training_profiles/baseline.bbox_ssd.yaml?r
 import baselineBboxDetr from "@/assets/training_profiles/baseline.bbox_detr.yaml?raw";
 import baselineMediumRfTopdownBbox from "@/assets/training_profiles/baseline_medium_rf.topdown_bbox.yaml?raw";
 import baselineLargeRfTopdownBbox from "@/assets/training_profiles/baseline_large_rf.topdown_bbox.yaml?raw";
+import baselineVitTopdown from "@/assets/training_profiles/baseline_vit.topdown.yaml?raw";
+import baselineVitSingle from "@/assets/training_profiles/baseline_vit.single.yaml?raw";
+import baselineVitBottomup from "@/assets/training_profiles/baseline_vit.bottomup.yaml?raw";
 import type { ModelType } from "@/stores/trainingStore";
 import type { BackboneProfileRecommendation } from "@/lib/modelStats";
 
@@ -44,6 +47,11 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
   { filename: "baseline.bbox_detr.yaml", headType: "bbox", label: "Preset: Box Detector (DETR)", content: baselineBboxDetr, requiresBackbones: true },
   { filename: "baseline_medium_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Medium RF)", content: baselineMediumRfTopdownBbox },
   { filename: "baseline_large_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Large RF)", content: baselineLargeRfTopdownBbox },
+  // Plain ViT (DINOv3 ViT-S/16) backbones, sleap-nn >= 0.4. Listed after each
+  // head's UNet presets so they're never the default pick.
+  { filename: "baseline_vit.topdown.yaml", headType: "centered_instance", label: "Preset: Centered Instance (ViT, DINOv3-S)", content: baselineVitTopdown, requiresBackbones: true },
+  { filename: "baseline_vit.single.yaml", headType: "single_instance", label: "Preset: Single Instance (ViT, DINOv3-S)", content: baselineVitSingle, requiresBackbones: true },
+  { filename: "baseline_vit.bottomup.yaml", headType: "bottomup", label: "Preset: Bottom-Up (ViT, DINOv3-S)", content: baselineVitBottomup, requiresBackbones: true },
 ];
 
 /**

@@ -190,6 +190,22 @@ export const APP_ONLY_HEAD = [
   "field-lrscheduler-linear-endlr",
   "field-hardtoeasyratio",
   "field-lossscale",
+  // Pretrained ViT / HuggingFace and DINOv2 windowed backbones (sleap-nn 0.4)
+  "field-vit-model",
+  "field-vit-weights",
+  "field-vit-freeze",
+  "field-vit-tokenstride",
+  "field-vit-decoder",
+  "field-vit-neck",
+  "field-vit-decoderchannels",
+  "field-vit-detailstem",
+  "field-vit-stemchannels",
+  "field-vit-droppath",
+  "field-vit-gradckpt",
+  "field-vit-encoderlrscale",
+  "field-vit-layerdecay",
+  "field-windowed-size",
+  "field-windowed-numwindows",
 ] as const;
 
 /**
