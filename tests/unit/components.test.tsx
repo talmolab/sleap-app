@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
+import { fullText } from "./helpers/fullText";
 
 // Mock the useFileIO hook used by WelcomeScreen
 vi.mock("@/hooks/useFileIO", () => ({
@@ -144,7 +145,7 @@ describe("Component rendering", () => {
       );
       render(<StatusBar />);
       // StatusBar shows a 0-based frame counter: frameIdx 42 of 100 -> "Frame 42 / 99".
-      expect(screen.getByText(/Frame 42 \/ 99/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Frame 42 \/ 99/))).toBeInTheDocument();
     });
 
     it("shows user-labeled frame count", async () => {
@@ -182,7 +183,7 @@ describe("Component rendering", () => {
         "@/components/layout/StatusBar"
       );
       render(<StatusBar />);
-      expect(screen.getByText(/Labeled: 2/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Labeled: 2/))).toBeInTheDocument();
     });
 
     it("shows Video index out of total", async () => {
@@ -205,7 +206,7 @@ describe("Component rendering", () => {
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(/Video 2\s*\/\s*2/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Video 2\s*\/\s*2/))).toBeInTheDocument();
     });
 
     it("shows in-video / in-project labeled split with >1 video", async () => {
@@ -239,8 +240,8 @@ describe("Component rendering", () => {
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(/2 in video/)).toBeInTheDocument();
-      expect(screen.getByText(/3 in project/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/2 in video/))).toBeInTheDocument();
+      expect(screen.getByText(fullText(/3 in project/))).toBeInTheDocument();
     });
 
     it("shows predicted frames count and percentage when > 0", async () => {
@@ -364,7 +365,7 @@ describe("Component rendering", () => {
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(/Frames 4-9 selected/)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Frames 4-9 selected/))).toBeInTheDocument();
     });
   });
 

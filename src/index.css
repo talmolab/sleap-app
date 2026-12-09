@@ -236,6 +236,44 @@ body,
     ui-monospace, monospace;
 }
 
+/* Menus and popovers: a quick opacity-only fade, in and out.
+   The generated shadcn components (src/components/ui/) open these with
+   tw-animate's `animate-in` plus zoom-95 and a slide from the trigger side,
+   which reads as a bounce. Replacing `animation` here makes those zoom/slide
+   classes inert (they only set variables the `enter`/`exit` keyframes read).
+   This rule is unlayered, so it wins over Tailwind's utilities layer without
+   !important. Radix waits for `animationend` before unmounting a closing
+   menu, so the fade-out plays too. Dialogs and tooltips are left alone.
+   The hand-built canvas context menu (video/ContextMenu.tsx) reuses
+   `menu-fade-in` for its opening. */
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="context-menu-content"],
+[data-slot="context-menu-sub-content"],
+[data-slot="menubar-content"],
+[data-slot="menubar-sub-content"],
+[data-slot="select-content"],
+[data-slot="popover-content"] {
+  &[data-state="open"] {
+    animation: menu-fade-in 100ms ease-out;
+  }
+  &[data-state="closed"] {
+    animation: menu-fade-out 100ms ease-in forwards;
+  }
+}
+
+@keyframes menu-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes menu-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;

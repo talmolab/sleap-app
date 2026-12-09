@@ -3,7 +3,7 @@
  * Includes UI scale controls on the right side.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
 import { useSlpAccessNonce, useSlpFormatStore } from "@/stores/slpFormatStore";
@@ -48,6 +48,26 @@ export function formatManagedWorkerStatusPill(status: ManagedWorkerStatus): stri
   }
   if (status.network_scope === "remote") return "Sharing · Remote";
   return "Sharing · Idle";
+}
+
+/*
+ * Text tones in the status bar follow one rule:
+ *   - values (the project name, counts, frame numbers, track names, the zoom
+ *     percentage) are `text-foreground`;
+ *   - the words around them ("Video", "Frame", "Labeled:", "in video"),
+ *     neutral chips and icon controls are `text-muted-foreground`, brightening
+ *     on hover when they're clickable.
+ * Colour (amber, red, sky, emerald) is kept for state that needs attention.
+ *
+ * Everything uses the app's UI font. `.tabular-nums` is remapped to a
+ * monospace font in index.css, so fixed-width digits here use the bare
+ * `font-variant-numeric` property instead.
+ */
+const TABULAR = "[font-variant-numeric:tabular-nums]";
+
+/** A value inside a status-bar item (see the tone rule above). */
+function V({ children }: { children: ReactNode }) {
+  return <span className="text-foreground">{children}</span>;
 }
 
 export function StatusBar() {
@@ -119,6 +139,7 @@ export function StatusBar() {
   // Display string for the "show instances" shortcut, e.g. "KeyH" -> "H".
   const showInstancesKey = formatShortcut(useShortcut("show instances"));
   const goToFrameKey = formatShortcut(useShortcut("goto frame"));
+  const placeModeKey = formatShortcut(useShortcut("toggle place mode"));
 
   const adjustScale = (delta: number) => {
     const newScale = Math.max(0.75, Math.min(1.5, uiScale + delta));
@@ -149,8 +170,8 @@ export function StatusBar() {
             {stats.videoIndex >= 0 && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />
-                <span className="tabular-nums whitespace-nowrap">
-                  Video {stats.videoIndex + 1} / {stats.totalVideos}
+                <span className="whitespace-nowrap">
+                  Video <V>{stats.videoIndex + 1} / {stats.totalVideos}</V>
                 </span>
               </>
             )}
@@ -159,25 +180,35 @@ export function StatusBar() {
               type="button"
               title={goToFrameKey ? `Go to frame (${goToFrameKey})` : "Go to frame"}
               onClick={() => useAppStore.getState().setGoToFrameDialogOpen(true)}
-              className="tabular-nums whitespace-nowrap cursor-pointer select-none rounded-sm px-1 -mx-1 hover:text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="whitespace-nowrap cursor-pointer select-none rounded-sm px-1 -mx-1 hover:text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               {/* 0-based frame index (matches the seekbar/overlay convention). */}
-              Frame {frameIdx.toLocaleString()}
-              {totalFrames !== null ? ` / ${(totalFrames - 1).toLocaleString()}` : ""}
+              Frame{" "}
+              <span className={cn("text-foreground", TABULAR)}>
+                {frameIdx.toLocaleString()}
+                {totalFrames !== null ? ` / ${(totalFrames - 1).toLocaleString()}` : ""}
+              </span>
             </button>
             <Separator orientation="vertical" className="h-3.5" />
             <span className="whitespace-nowrap">
-              Labeled: {formatLabeledCount(stats.userInVideo, stats.negativeInVideo)}
-              {stats.totalVideos > 1
-                ? ` in video, ${formatLabeledCount(stats.userInProject, stats.negativeInProject)} in project`
-                : ""}
+              Labeled: <V>{formatLabeledCount(stats.userInVideo, stats.negativeInVideo)}</V>
+              {stats.totalVideos > 1 && (
+                <>
+                  {" in video, "}
+                  <V>{formatLabeledCount(stats.userInProject, stats.negativeInProject)}</V>
+                  {" in project"}
+                </>
+              )}
             </span>
             {stats.predictedInVideo > 0 && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />
                 <span className="whitespace-nowrap">
-                  Predicted: {stats.predictedInVideo.toLocaleString()} (
-                  {stats.predictedPct.toFixed(2)}%) in video
+                  Predicted:{" "}
+                  <V>
+                    {stats.predictedInVideo.toLocaleString()} ({stats.predictedPct.toFixed(2)}%)
+                  </V>{" "}
+                  in video
                 </span>
               </>
             )}
@@ -187,7 +218,9 @@ export function StatusBar() {
                 <span
                   className={`whitespace-nowrap${hidden ? " text-red-500" : ""}`}
                 >
-                  {instanceCount} instance{instanceCount !== 1 ? "s" : ""}
+                  {/* While hidden the whole item is red; don't override that. */}
+                  {hidden ? instanceCount : <V>{instanceCount}</V>} instance
+                  {instanceCount !== 1 ? "s" : ""}
                   {hidden
                     ? showInstancesKey
                       ? ` [Hidden] Press '${showInstancesKey}' to toggle.`
@@ -210,8 +243,11 @@ export function StatusBar() {
                 <span className="whitespace-nowrap">
                   {/* 0-based to stay consistent with the Frame counter above.
                       frameRange stores 0-based inclusive indices. */}
-                  Frames {frameRange[0].toLocaleString()}-
-                  {frameRange[1].toLocaleString()} selected
+                  Frames{" "}
+                  <V>
+                    {frameRange[0].toLocaleString()}-{frameRange[1].toLocaleString()}
+                  </V>{" "}
+                  selected
                 </span>
               </>
             )}
@@ -225,10 +261,17 @@ export function StatusBar() {
                   {isPredicted ? "Pred" : "User"}
                 </Badge>
                 <span className="whitespace-nowrap">
-                  {instance.track?.name ?? "[no track]"} ({instance.nVisible}/
-                  {instance.points.length} nodes)
-                  {isPredicted &&
-                    ` score=${instance.score.toFixed(3)}`}
+                  {instance.track ? <V>{instance.track.name}</V> : "[no track]"} (
+                  <V>
+                    {instance.nVisible}/{instance.points.length}
+                  </V>{" "}
+                  nodes)
+                  {isPredicted && (
+                    <>
+                      {" score "}
+                      <V>{instance.score.toFixed(3)}</V>
+                    </>
+                  )}
                 </span>
               </>
             )}
@@ -372,7 +415,7 @@ export function StatusBar() {
             <TooltipTrigger asChild>
               <Badge
                 variant="outline"
-                className="text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal cursor-default"
+                className="text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal cursor-default text-muted-foreground"
               >
                 {platformLabel}
               </Badge>
@@ -385,32 +428,48 @@ export function StatusBar() {
             <>
               <Separator orientation="vertical" className="h-3.5 mx-0.5" />
               <Tooltip>
+                {/* The span is the trigger: the button is disabled until an
+                    instance is selected, and a disabled button gets no
+                    pointer events, so it could never show its own tooltip. */}
                 <TooltipTrigger asChild>
-                  <Button
-                    variant={labelingMode === "place" ? "secondary" : "ghost"}
-                    size="icon"
-                    className="h-5 w-5"
-                    data-testid="status-labeling-mode-button"
-                    aria-label={labelingMode === "place" ? "Place mode" : "Select mode"}
-                    disabled={!instance}
-                    onClick={() => {
-                      const s = useAppStore.getState();
-                      if (s.labelingMode === "place") {
-                        s.exitPlacementMode();
-                      } else if (s.instance) {
-                        s.enterPlacementMode();
+                  <span className="inline-flex">
+                    <Button
+                      variant={labelingMode === "place" ? "secondary" : "ghost"}
+                      size="icon"
+                      className="h-5 w-5"
+                      data-testid="status-labeling-mode-button"
+                      aria-label={
+                        labelingMode === "place"
+                          ? "Leave node placement mode"
+                          : "Node placement mode"
                       }
-                    }}
-                  >
-                    {labelingMode === "place" ? (
-                      <Crosshair className="h-3 w-3" />
-                    ) : (
-                      <Pencil className="h-3 w-3" />
-                    )}
-                  </Button>
+                      aria-pressed={labelingMode === "place"}
+                      disabled={!instance}
+                      onClick={() => {
+                        const s = useAppStore.getState();
+                        if (s.labelingMode === "place") {
+                          s.exitPlacementMode();
+                        } else if (s.instance) {
+                          s.enterPlacementMode();
+                        }
+                      }}
+                    >
+                      {labelingMode === "place" ? (
+                        <Crosshair className="h-3 w-3" />
+                      ) : (
+                        <Pencil className="h-3 w-3" />
+                      )}
+                    </Button>
+                  </span>
                 </TooltipTrigger>
                 <TooltipContent side="top">
-                  <p>{labelingMode === "place" ? "Place mode (Shift+N to switch to Select)" : "Select mode (Shift+N to switch to Place)"}</p>
+                  <p>
+                    {labelingMode === "place"
+                      ? "Node placement mode is on: click to place each node. Click here or press Esc to leave."
+                      : instance
+                        ? `Node placement mode${placeModeKey ? ` (${placeModeKey})` : ""}: place the selected instance's nodes one click at a time`
+                        : `Node placement mode${placeModeKey ? ` (${placeModeKey})` : ""}: select an instance first`}
+                  </p>
                 </TooltipContent>
               </Tooltip>
             </>
@@ -434,7 +493,7 @@ export function StatusBar() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 text-[10px] tabular-nums"
+                className={cn("h-5 w-auto min-w-5 px-0.5 text-[10px] text-foreground", TABULAR)}
                 onClick={resetScale}
               >
                 {Math.round(uiScale * 100)}%

@@ -141,7 +141,7 @@ export function ContextMenu({
     <div
       ref={menuRef}
       data-tutorial-keep-clear
-      className="fixed z-50 min-w-[180px] bg-popover text-popover-foreground border border-border rounded-md shadow-md py-1"
+      className="fixed z-50 min-w-[180px] bg-popover text-popover-foreground border border-border rounded-md shadow-md py-1 animate-[menu-fade-in_100ms_ease-out]"
       style={{ left: clampedPos.left, top: clampedPos.top }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -432,7 +432,7 @@ function ContextMenuSubmenu({
       {open && (
         <div
           data-tutorial-keep-clear
-          className="absolute min-w-[160px] rounded-md border border-border bg-popover p-1 shadow-lg z-[100]"
+          className="absolute min-w-[160px] rounded-md border border-border bg-popover p-1 shadow-lg z-[100] animate-[menu-fade-in_100ms_ease-out]"
           style={position}
         >
           {children}
