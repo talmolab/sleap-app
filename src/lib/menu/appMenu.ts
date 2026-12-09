@@ -438,6 +438,15 @@ function viewMenu(s: MenuSnapshot): TopMenu {
           st.openPanel("view");
         },
       },
+      // Also under File ▸ Export: rendering the view to a video is a View task too.
+      {
+        kind: "item",
+        id: "view.renderClip",
+        label: "Render Labeled Clip...",
+        title: "Render a video with the poses drawn on (File ▸ Export ▸ Labeled Clip)",
+        enabled: s.projectLoaded,
+        run: () => store().setExportClipDialogOpen(true),
+      },
       SEP,
       { kind: "check", id: "view.sidePanel", label: "Side Panel", checked: !s.sidebarCollapsed, run: toggle("sidebarCollapsed") },
       panelsSubmenu(s),

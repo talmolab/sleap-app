@@ -73,6 +73,11 @@ import type { SlpVersion } from "@talmolab/sleap-io.js";
 import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import type { ClipQuality } from "@/lib/videoExport";
+import {
+  DEFAULT_CLIP_ENCODE_OPTIONS,
+  sanitizeClipEncodeOptions,
+  type ClipEncodeOptions,
+} from "@/lib/clipEncode";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 export type { NavigationDomain };
@@ -633,6 +638,8 @@ export interface AppState {
   exportPackageLevel: ExportPackageLevel;
   /** Export Clip's quality (bitrate) for all clips. */
   clipExportQuality: ClipQuality;
+  /** Render Clip ▸ Advanced encoding (rate control, key frames, encoder). */
+  clipEncodeOptions: ClipEncodeOptions;
   /** Export Clip: open the clip (or its folder) when done (desktop). */
   clipOpenWhenDone: boolean;
   /** Extract Clip: open the new project when done (desktop). */
@@ -1121,6 +1128,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "exportUnlabeledAs",
   "exportPackageLevel",
   "clipExportQuality",
+  "clipEncodeOptions",
   "clipOpenWhenDone",
   "extractClipOpenWhenDone",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
@@ -1332,6 +1340,7 @@ export const useAppStore = create<AppState>()(
       exportUnlabeledAs: "absent" as UnlabeledAs,
       exportPackageLevel: "training" as ExportPackageLevel,
       clipExportQuality: "high" as ClipQuality,
+      clipEncodeOptions: DEFAULT_CLIP_ENCODE_OPTIONS,
       clipOpenWhenDone: true,
       extractClipOpenWhenDone: true,
 
@@ -2542,6 +2551,7 @@ export const useAppStore = create<AppState>()(
           exportUnlabeledAs: oneOf(p.exportUnlabeledAs, UNLABELED_AS, current.exportUnlabeledAs),
           exportPackageLevel: oneOf(p.exportPackageLevel, PACKAGE_LEVELS, current.exportPackageLevel),
           clipExportQuality: oneOf(p.clipExportQuality, CLIP_QUALITIES, current.clipExportQuality),
+          clipEncodeOptions: sanitizeClipEncodeOptions(p.clipEncodeOptions ?? current.clipEncodeOptions),
           clipOpenWhenDone:
             typeof p.clipOpenWhenDone === "boolean" ? p.clipOpenWhenDone : current.clipOpenWhenDone,
           extractClipOpenWhenDone:
