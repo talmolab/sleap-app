@@ -12,7 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppStore } from "@/stores/appStore";
 import { commandContext } from "@/commands";
 import { BboxesFromPoses, posesToBboxes } from "@/commands/bboxCommands";
-import { normalizeBboxPadding } from "@/lib/poseBboxes";
+import { normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import {
   Dialog,
   DialogContent,
@@ -54,11 +54,11 @@ export function BboxesFromPosesDialog() {
   const counts = useMemo(() => {
     void overlayVersion;
     if (!open || !labels) return { frame: 0, project: 0, drawnBoxes: false };
-    const frame = labeledFrame ? posesToBboxes(labeledFrame, pad, includePredicted).length : 0;
+    const frame = labeledFrame ? posesToBboxes(labeledFrame, pad, includePredicted, poseBoxesUseLabeledPoints(labels)).length : 0;
     let project = 0;
     let drawnBoxes = false;
     for (const lf of labels.labeledFrames) {
-      project += posesToBboxes(lf, pad, includePredicted).length;
+      project += posesToBboxes(lf, pad, includePredicted, poseBoxesUseLabeledPoints(labels)).length;
       if (!drawnBoxes) drawnBoxes = lf.bboxes.some((b) => !b.isPredicted);
     }
     return { frame, project, drawnBoxes };

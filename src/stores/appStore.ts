@@ -887,6 +887,10 @@ export interface AppState extends PoseStyleState {
   selectedBboxIdx: number | null;
   /** Labels › Bounding Boxes › Boxes from Poses dialog. */
   bboxFromPosesOpen: boolean;
+  /** Category given to boxes drawn with the Box tool (#659); null = none. */
+  defaultBboxCategory: string | null;
+  /** Labels › Bounding Boxes › Box Categories dialog. */
+  boxCategoriesOpen: boolean;
   /** While that dialog is open: the padding to preview on the canvas, else null. */
   bboxPosePreviewPadding: number | null;
   /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
@@ -1524,6 +1528,8 @@ export const useAppStore = create<AppState>()(
       bboxDrawMode: false,
       selectedBboxIdx: null,
       bboxFromPosesOpen: false,
+      defaultBboxCategory: null,
+      boxCategoriesOpen: false,
       bboxPosePreviewPadding: null,
       bboxPosePreviewIncludePredicted: false,
 
