@@ -163,6 +163,7 @@ import { predictionsInArea } from "@/lib/predictionDeletion";
 import { hintIfPredictionsRemain, hintIfFirstNodeConfirm } from "@/lib/labelingHints";
 import { setLabelsAutosaveInteracting } from "@/lib/labelsAutosave";
 import { spacePanState } from "@/lib/spacePanTracking";
+import { SPACE_DOUBLE_TAP_MS } from "@/lib/spaceTap";
 import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "@/lib/viewZoom";
 import { useFollowSelection } from "@/hooks/useFollowSelection";
 import { getPlatform, isTauri } from "@/platform/index";
@@ -663,7 +664,7 @@ export function VideoPlayer() {
         const elapsed = now - lastSpaceDownTime.current;
         lastSpaceDownTime.current = now;
 
-        if (elapsed < 300) {
+        if (elapsed < SPACE_DOUBLE_TAP_MS) {
           // Double-tap detected: cycle zoom modes
           const currentMode = zoomMode.current;
 

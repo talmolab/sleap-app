@@ -81,6 +81,7 @@ How far the arrow keys jump, which frames they visit, and the seekbar. See [Navi
 | [**Medium step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS). | 10 frames | — | Right away. |  |
 | [**Large step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right. | 100 frames | — | Right away. |  |
 | [**Frames to step through**](../guides/navigation.md#navigation-scope) | Which frames the arrow keys visit. | All frames | Go ▸ Navigate … · the seekbar's scope button | Right away. |  |
+| [**Show seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic row above the seekbar. Hidden anyway while the video has no labels. | On | Tracks ▸ Seekbar Header ▸ Show Seekbar Graph · the graph picker's Hide Graph | Right away. |  |
 | [**Seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic drawn above the seekbar. | Instance Count | Tracks ▸ Seekbar Header · the seekbar's graph picker | Right away. |  |
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |
 | [**Playback speed**](../guides/navigation.md#the-seekbar) | How fast Play runs, relative to the frame rate below. | 1× | The seekbar's speed button | Right away. |  |

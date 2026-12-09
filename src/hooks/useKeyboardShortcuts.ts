@@ -20,6 +20,7 @@ import { openNewInstance } from "../lib/newInstance";
 import { dismiss, toast } from "../lib/notify";
 import { hintIfPredictionsRemain } from "../lib/labelingHints";
 import { spacePanState } from "../lib/spacePanTracking";
+import { createSpacePlayPause } from "../lib/spaceTap";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   commandContext,
@@ -113,6 +114,33 @@ function isTextInput(e: KeyboardEvent): boolean {
   const tag = (e.target as HTMLElement)?.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement)?.isContentEditable === true;
 }
+
+/**
+ * Focus is in a dialog or an open menu, where Space presses the focused button
+ * or item: Play/Pause leaves it alone there rather than starting playback
+ * behind the dialog.
+ */
+function isInDialogOrMenu(e: KeyboardEvent): boolean {
+  const el = e.target as Element | null;
+  return typeof el?.closest === "function" &&
+    el.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null;
+}
+
+/** Space-tap Play/Pause (lib/spaceTap.ts), on the app store. */
+const spacePlayPause = createSpacePlayPause({
+  now: () => performance.now(),
+  isPlaying: () => useAppStore.getState().isPlaying,
+  frameIdx: () => useAppStore.getState().frameIdx,
+  togglePlay: () => useAppStore.getState().togglePlay(),
+  restore: (playing, frameIdx) => {
+    const st = useAppStore.getState();
+    // setFrameIdx pauses (a seek stops playback), so seek first, then resume
+    // if the tap found it playing.
+    if (st.frameIdx !== frameIdx || st.isPlaying) st.setFrameIdx(frameIdx);
+    if (playing !== useAppStore.getState().isPlaying) useAppStore.getState().togglePlay();
+  },
+  draggedWhileHeld: () => spacePanState.draggedWhileHeld,
+});
 
 /**
  * Editable actions with no handler of their own here (e.g. Delete Predictions
@@ -233,6 +261,17 @@ export function useKeyboardShortcuts() {
       "goto prev labeled": (e) => {
         e.preventDefault();
         commandContext.execute(GoPrevLabeledFrame);
+      },
+
+      // Play/Pause. On Space (the default) it acts on release, and only for a
+      // quick tap — a hold pans the view (VideoPlayer) — so the press is only
+      // recorded here; see the keyup bindings below and lib/spaceTap.ts. Any
+      // other key the user gives it toggles at once.
+      "play/pause": (e) => {
+        if (isTextInput(e) || isInDialogOrMenu(e)) return;
+        e.preventDefault();
+        if (e.code !== "Space") store().togglePlay();
+        else if (!e.repeat) spacePlayPause.press();
       },
 
       // Suggestion navigation (Space / Shift+Space). Only preventDefault here
@@ -692,6 +731,12 @@ export function useKeyboardShortcuts() {
     const unsubscribeSuggestionNav = tinykeys(
       window,
       onlySpaceKeys(bindActions<(e: KeyboardEvent) => void>({
+        // Play/Pause on a quick tap of Space (lib/spaceTap.ts decides tap vs
+        // hold, and lets a double tap only zoom).
+        "play/pause": (e) => {
+          if (isTextInput(e) || isInDialogOrMenu(e)) return;
+          spacePlayPause.release();
+        },
         "goto next suggestion": (e) => {
           if (isTextInput(e)) return;
           if (spacePanState.draggedWhileHeld) return;

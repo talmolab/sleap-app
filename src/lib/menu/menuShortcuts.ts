@@ -27,6 +27,7 @@ export const MENU_SHORTCUT_ACTIONS: Record<string, string> = {
   "go.selectToFrame": "select to frame",
   "go.nextLabeled": "goto next labeled",
   "go.prevLabeled": "goto prev labeled",
+  "go.playPause": "play/pause",
   "go.nextSuggestion": "goto next suggestion",
   "go.prevSuggestion": "goto prev suggestion",
   "go.lastInteracted": "goto last interacted",

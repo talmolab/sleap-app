@@ -145,6 +145,7 @@ export interface MenuSnapshot {
   overlayModelOutputs: boolean;
   propagateTrackLabels: boolean;
   seekbarHeaderGraph: string;
+  showSeekbarHeader: boolean;
 }
 
 type Cmd = Parameters<typeof commandContext.execute>[0];
@@ -372,6 +373,9 @@ function goMenu(s: MenuSnapshot): TopMenu {
       // PyQt's "medium/large step size" prefs, now on Preferences ▸ Navigation.
       { kind: "item", id: "go.frameStepSizes", label: "Frame Step Sizes...", run: () => openPreferences({ id: "navigation.mediumStepSize" }) },
       SEP,
+      // Space: a quick tap toggles playback (holding Space pans the view).
+      go("playPause", "Play / Pause", () => store().togglePlay(), "Space"),
+      SEP,
       go("nextLabeled", "Next Labeled Frame", exec(GoNextLabeledFrame), "Alt+ArrowRight"),
       go("prevLabeled", "Previous Labeled Frame", exec(GoPrevLabeledFrame), "Alt+ArrowLeft"),
       radio(
@@ -387,8 +391,8 @@ function goMenu(s: MenuSnapshot): TopMenu {
         loaded,
       ),
       SEP,
-      go("nextSuggestion", "Next Suggestion", exec(GoNextSuggestion), "Space"),
-      go("prevSuggestion", "Previous Suggestion", exec(GoPrevSuggestion), "Shift+Space"),
+      go("nextSuggestion", "Next Suggestion", exec(GoNextSuggestion), "BracketRight"),
+      go("prevSuggestion", "Previous Suggestion", exec(GoPrevSuggestion), "BracketLeft"),
       SEP,
       go("lastInteracted", "Last Interacted Frame", exec(GoToLastInteracted), "$mod+KeyA"),
       go("nextUser", "Next User Labeled Frame", exec(GoNextUserFrame), "$mod+KeyU"),
@@ -926,6 +930,17 @@ function tracksMenu(s: MenuSnapshot): TopMenu {
       label: "Seekbar Header",
       enabled: s.projectLoaded,
       items: [
+        // Hide or show the whole graph row (the picker button lives in it, so
+        // this and Preferences are the ways back once it's hidden). It also
+        // stays hidden while the video has no labels to graph.
+        {
+          kind: "check",
+          id: "tracks.seekbarHeader.show",
+          label: "Show Seekbar Graph",
+          checked: s.showSeekbarHeader,
+          run: () => store().toggle("showSeekbarHeader"),
+        },
+        SEP,
         radio(
           "tracks.seekbarHeader.value",
           s.seekbarHeaderGraph,

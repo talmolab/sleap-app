@@ -474,6 +474,12 @@ export interface AppState {
    * count (see autoTracksHeight); a manual drag stores an explicit clamped height.
    */
   seekbarTracksHeight: number;
+  /**
+   * Show the seekbar header graph row (instance counts and the other
+   * statistics). Persisted. Even when on, the row stays hidden while the
+   * video has no labeled frames to graph (see showSeekbarHeaderRow).
+   */
+  showSeekbarHeader: boolean;
   /** Which frames stepping/playback/seekbar are confined to (#137). */
   navigationDomain: NavigationDomain;
   /**
@@ -1081,6 +1087,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "seekbarHeaderReduction",
   "seekbarHeaderHeight",
   "seekbarTracksHeight",
+  "showSeekbarHeader",
   "navigationDomain",
   "scrubProxyEnabled",
   "qcDisplayMode",
@@ -1262,6 +1269,7 @@ export const useAppStore = create<AppState>()(
       seekbarHeaderReduction: "sum" as Reduction,
       seekbarHeaderHeight: SEEKBAR_HEADER_DEFAULT_HEIGHT,
       seekbarTracksHeight: 0, // 0 = auto-size to track count
+      showSeekbarHeader: true,
       navigationDomain: "all" as NavigationDomain,
       scrubProxyEnabled: false,
 

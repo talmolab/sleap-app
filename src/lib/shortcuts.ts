@@ -23,6 +23,9 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "frame prev large step": "$mod+Shift+ArrowLeft",
   "goto start": "Home",
   "goto end": "End",
+  // A quick tap of Space plays/pauses; holding Space still pans the view
+  // (VideoPlayer) and a double tap still cycles the zoom (lib/spaceTap.ts).
+  "play/pause": "Space",
 
   // Navigation - labeled frames
   "goto next labeled": "Alt+ArrowRight",
@@ -30,8 +33,9 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "goto last interacted": "$mod+KeyA",
   "goto next user": "$mod+KeyU",
   "goto prev user": "$mod+Shift+KeyU",
-  "goto next suggestion": "Space",
-  "goto prev suggestion": "Shift+Space",
+  // Legacy SLEAP used Space / Shift+Space; Space is Play/Pause here.
+  "goto next suggestion": "BracketRight",
+  "goto prev suggestion": "BracketLeft",
   "goto next track spawn": "$mod+KeyE",
   "goto next qc flag": "KeyF",
   "goto prev qc flag": "Shift+KeyF",

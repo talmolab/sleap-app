@@ -31,7 +31,8 @@ undoing a move gives the key back to the action it came from.
   example ++t++ for node names and ++shift+m++ for Merge Instance).
 - Some keys can't be assigned: Undo/Redo, the text-size keys,
   ++cmd+1++–++cmd+9++ (set track), ++backspace++/++delete++ (delete selected
-  nodes) and ++space++ (hold to pan; only the suggestion keys may use it).
+  nodes) and ++space++ (hold to pan; only Play/Pause and the suggestion keys may
+  use it).
   Nor can keys the system or browser keep: ++cmd+tab++ and ++cmd+space++ on
   macOS; ++cmd+q++, ++cmd+h++, ++cmd+m++ and ++cmd+w++ in the macOS desktop
   app; and in a browser, its tab and window keys such as ++cmd+w++,
@@ -55,6 +56,7 @@ undoing a move gives the key back to the action it came from.
 
 | Action | Shortcut |
 |---|---|
+| Play / pause | ++space++ (a quick tap; holding it pans) |
 | Next / previous frame | ++right++ / ++left++ |
 | ± 10 frames | ++cmd+right++ / ++cmd+left++ |
 | ± 100 frames | ++cmd+shift+right++ / ++cmd+shift+left++, or SLEAP's ++cmd+alt+right++ / ++cmd+alt+left++ (desktop app only on macOS: browsers there use it to switch tabs) |
@@ -71,7 +73,7 @@ undoing a move gives the key back to the action it came from.
 |---|---|
 | Next / previous labeled frame | ++alt+right++ / ++alt+left++ |
 | Next / previous user-labeled frame | ++cmd+u++ / ++cmd+shift+u++ |
-| Next / previous suggestion | ++space++ / ++shift+space++ |
+| Next / previous suggestion | ++bracket-right++ / ++bracket-left++ |
 | Next track spawn frame | ++cmd+e++ |
 | Last interacted frame | ++cmd+a++ |
 
@@ -174,9 +176,11 @@ Hold ++ctrl++ to zoom instead. Here ++ctrl++ means ++ctrl++ on macOS as well
 (as it does for ++ctrl++ + drag to clone): ++cmd++ with the scroll wheel does not
 zoom. A trackpad pinch zooms in Chrome and Edge.
 
-++space++ does three things. A **tap** jumps to the next suggestion — it fires on
-release, and is skipped if you clicked or dragged while holding it. A **hold**
-pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes.
+++space++ does three things. A **tap** plays or pauses — it fires on release,
+and is skipped if you held it longer than a moment or dragged while holding it. A **hold**
+pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes
+(and leaves playback as it was). Next / previous suggestion, which were ++space++ /
+++shift+space++ in legacy SLEAP, are ++bracket-right++ / ++bracket-left++ here.
 
 ## Models
 
