@@ -199,6 +199,27 @@ describe("show an instance on the video", () => {
     expect(slpReads).toHaveLength(4);
   });
 
+  it("comparing models, an instance opens with every model's predictions drawn", async () => {
+    const [a, b] = await openEvaluation(["eval_model_a", "eval_model_b"]);
+    // Hidden from an earlier look: opening the frame shows it again.
+    useModelOverlayStore.getState().toggleHideModels();
+    openTab("Instances");
+    const list = await screen.findByRole("list", { name: "Worst instances" });
+    await act(async () => {
+      fireEvent.click(within(list).getAllByRole("button")[0]);
+    });
+    await waitFor(() => expect(toastInfo).toHaveBeenCalled());
+
+    const overlay = useModelOverlayStore.getState();
+    const sources = overlay.models.map((m) => m.source).sort();
+    expect(sources).toEqual([runSplitFiles(a.path, "train").pr, runSplitFiles(b.path, "train").pr].sort());
+    expect(overlay.models.every((m) => m.visible && m.video === projectVideo)).toBe(true);
+    expect(overlay.hideModels).toBe(false);
+    const [message] = toastInfo.mock.calls[0] as unknown as [string];
+    expect(message).toContain(`${a.runName}'s`);
+    expect(message).toContain(`${b.runName}'s`);
+  });
+
   it("explains when the project has no matching video", async () => {
     useAppStore
       .getState()

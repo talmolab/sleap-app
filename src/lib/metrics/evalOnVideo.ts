@@ -158,26 +158,61 @@ export interface ShowOnVideoTarget {
   addOverlay: (labels: Labels, model: { name: string; source: string; video: Video; frames: PoseFrames }) => void;
 }
 
+/** One evaluated run whose predictions can be drawn on the video. */
+export interface RunOnVideo {
+  runDir: string;
+  split: string;
+  modelName: string;
+  /**
+   * A centroid model: its predictions are single points on a one-node
+   * skeleton, which the predictions overlay (poses in the project
+   * skeleton's nodes) can't draw.
+   */
+  centroid?: boolean;
+}
+
+/** "A's", "A's and B's", "A's, B's and C's". */
+function possessives(names: readonly string[]): string {
+  const p = names.map((n) => `${n}'s`);
+  return p.length <= 1 ? (p[0] ?? "") : `${p.slice(0, -1).join(", ")} and ${p[p.length - 1]}`;
+}
+
+/**
+ * Add one run's predictions for `video` to the overlay (once per run and
+ * video). Returns null when they're drawn, else why not.
+ */
+async function drawRun(
+  run: RunOnVideo,
+  video: Video,
+  labels: Labels,
+  target: ShowOnVideoTarget,
+  deps: RunFileDeps,
+): Promise<string | null> {
+  if (run.centroid) return `${run.modelName} predicts centroids, which can't be drawn over the poses.`;
+  const { pr } = runSplitFiles(run.runDir, run.split);
+  if (target.hasOverlay(pr, video)) return null;
+  try {
+    if (!(await deps.exists(pr))) {
+      return `${pathBaseName(pr)} isn't in ${run.modelName}'s run folder, so its predictions can't be shown.`;
+    }
+  } catch {
+    // Can't check (no filesystem): try to read it anyway.
+  }
+  const a = await loadAndAnalyze(pr, targetFromVideo(video), target.nodeNames, deps);
+  if (!a.ok) return `${run.modelName}'s predictions can't be shown: ${a.reason}.`;
+  target.addOverlay(labels, { name: run.modelName, source: pr, video, frames: a.frames });
+  return null;
+}
+
 /**
  * Open `frameIdx` of the project video matching `metricsVideoPath`, and draw
- * the run's predictions for that video over it (once per run and video).
+ * every compared run's predictions for that video over it, so the models can
+ * be told apart on the frame (`runs[0]` is the one the instance came from).
  * Returns what to tell the user: the frame always opens when the video is
  * found; the predictions are best effort.
  */
 export async function showOnVideo(
-  opts: {
-    runDir: string;
-    split: string;
-    modelName: string;
-    metricsVideoPath: string;
-    frameIdx: number;
-    /**
-     * A centroid model: its predictions are single points on a one-node
-     * skeleton, which the predictions overlay (poses in the project
-     * skeleton's nodes) can't draw.
-     */
-    centroid?: boolean;
-  },
+  opts: { runs: readonly RunOnVideo[]; metricsVideoPath: string; frameIdx: number },
   target: ShowOnVideoTarget,
   deps: RunFileDeps,
 ): Promise<{ ok: boolean; message: string }> {
@@ -187,26 +222,14 @@ export async function showOnVideo(
   const video = projectVideoFor(opts.metricsVideoPath, labels.videos);
   if (!video) return { ok: false, message: `This project has no video matching ${name}.` };
   target.goTo(video, opts.frameIdx);
-  if (opts.centroid) {
-    return {
-      ok: true,
-      message: `Frame ${opts.frameIdx} of ${name}. ${opts.modelName} predicts centroids, which can't be drawn over the poses.`,
-    };
-  }
 
-  const { pr } = runSplitFiles(opts.runDir, opts.split);
-  if (target.hasOverlay(pr, video)) {
-    return { ok: true, message: `Frame ${opts.frameIdx} of ${name}, with ${opts.modelName}'s predictions.` };
+  const drawn: string[] = [];
+  const notes: string[] = [];
+  for (const run of opts.runs) {
+    const why = await drawRun(run, video, labels, target, deps);
+    if (why === null) drawn.push(run.modelName);
+    else notes.push(why);
   }
-  try {
-    if (!(await deps.exists(pr))) {
-      return { ok: true, message: `Frame ${opts.frameIdx} of ${name}. ${pathBaseName(pr)} isn't in the run folder, so its predictions can't be shown.` };
-    }
-  } catch {
-    // Can't check (no filesystem): try to read it anyway.
-  }
-  const a = await loadAndAnalyze(pr, targetFromVideo(video), target.nodeNames, deps);
-  if (!a.ok) return { ok: true, message: `Frame ${opts.frameIdx} of ${name}. Its predictions can't be shown: ${a.reason}.` };
-  target.addOverlay(labels, { name: opts.modelName, source: pr, video, frames: a.frames });
-  return { ok: true, message: `Frame ${opts.frameIdx} of ${name}, with ${opts.modelName}'s predictions.` };
+  const head = `Frame ${opts.frameIdx} of ${name}${drawn.length > 0 ? `, with ${possessives(drawn)} predictions` : ""}.`;
+  return { ok: true, message: [head, ...notes].join(" ") };
 }

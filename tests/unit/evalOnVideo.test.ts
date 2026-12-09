@@ -101,10 +101,13 @@ describe("showOnVideo", () => {
   const project = () =>
     new Labels({ videos: [video("/proj/videos/20260226_04.MP4")], skeletons: [new Skeleton({ nodes: NODES, name: "mouse" })] });
 
+  const runA = { runDir: RUN_A, split: "train", modelName: "model A" };
+  const runB = { runDir: RUN_B, split: "train", modelName: "model B" };
+
   it("opens the frame on the matching project video and draws the run's predictions once", async () => {
     const labels = project();
     const { t, calls } = target(labels);
-    const opts = { runDir: RUN_A, split: "train", modelName: "model A", metricsVideoPath: "20260226_04.MP4", frameIdx: 2888 };
+    const opts = { runs: [runA], metricsVideoPath: "20260226_04.MP4", frameIdx: 2888 };
     const r = await showOnVideo(opts, t, diskDeps);
     expect(r).toEqual({ ok: true, message: "Frame 2888 of 20260226_04.MP4, with model A's predictions." });
     expect(calls.goTo).toEqual([[labels.videos[0], 2888]]);
@@ -117,11 +120,25 @@ describe("showOnVideo", () => {
     expect(calls.added).toHaveLength(1);
   });
 
+  it("draws every compared model's predictions, once each", async () => {
+    const labels = project();
+    const { t, calls } = target(labels);
+    const opts = { runs: [runB, runA], metricsVideoPath: "20260226_04.MP4", frameIdx: 2888 };
+    const r = await showOnVideo(opts, t, diskDeps);
+    expect(r).toEqual({ ok: true, message: "Frame 2888 of 20260226_04.MP4, with model B's and model A's predictions." });
+    expect(calls.added.map((m) => m.source)).toEqual([runSplitFiles(RUN_B, "train").pr, runSplitFiles(RUN_A, "train").pr]);
+    expect(calls.added.every((m) => m.frames.get(2888))).toBe(true);
+
+    // Another frame, either model first: nothing added twice.
+    await showOnVideo({ ...opts, runs: [runA, runB], frameIdx: 181 }, t, diskDeps);
+    expect(calls.added).toHaveLength(2);
+  });
+
   it("opens the frame for a centroid model and says why its predictions aren't drawn", async () => {
     const labels = project();
     const { t, calls } = target(labels);
     const r = await showOnVideo(
-      { runDir: RUN_A, split: "train", modelName: "centroid run", metricsVideoPath: "20260226_04.MP4", frameIdx: 12, centroid: true },
+      { runs: [{ ...runA, modelName: "centroid run", centroid: true }], metricsVideoPath: "20260226_04.MP4", frameIdx: 12 },
       t,
       diskDeps,
     );
@@ -133,22 +150,24 @@ describe("showOnVideo", () => {
     expect(calls.added).toHaveLength(0);
   });
 
-  it("still opens the frame when the run has no prediction file", async () => {
+  it("still draws the other models when one can't be shown", async () => {
     const labels = project();
     const { t, calls } = target(labels);
     const r = await showOnVideo(
-      { runDir: "/nowhere", split: "val", modelName: "m", metricsVideoPath: "20260226_04.MP4", frameIdx: 3 },
+      { runs: [{ runDir: "/nowhere", split: "val", modelName: "m" }, runA], metricsVideoPath: "20260226_04.MP4", frameIdx: 3 },
       t,
       diskDeps,
     );
-    expect(r.ok).toBe(true);
-    expect(r.message).toContain("labels_pr.val.0.slp isn't in the run folder");
+    expect(r).toEqual({
+      ok: true,
+      message: "Frame 3 of 20260226_04.MP4, with model A's predictions. labels_pr.val.0.slp isn't in m's run folder, so its predictions can't be shown.",
+    });
     expect(calls.goTo).toHaveLength(1);
-    expect(calls.added).toHaveLength(0);
+    expect(calls.added.map((m) => m.source)).toEqual([runSplitFiles(RUN_A, "train").pr]);
   });
 
   it("explains when there's no project or no matching video", async () => {
-    const opts = { runDir: RUN_A, split: "train", modelName: "m", metricsVideoPath: "other.mp4", frameIdx: 1 };
+    const opts = { runs: [runA], metricsVideoPath: "other.mp4", frameIdx: 1 };
     expect((await showOnVideo(opts, target(null).t, diskDeps)).ok).toBe(false);
     const r = await showOnVideo(opts, target(project()).t, diskDeps);
     expect(r).toEqual({ ok: false, message: "This project has no video matching other.mp4." });

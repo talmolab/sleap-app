@@ -39,7 +39,7 @@ import type { ModelMetricsRow } from "@/lib/metrics/types";
 import { DetailedModelMetricsDialog } from "@/components/dialogs/DetailedModelMetricsDialog";
 import { ModelEvaluationDialog } from "@/components/dialogs/evaluation/ModelEvaluationDialog";
 import { Checkbox } from "@/components/ui/checkbox";
-import { hasInstanceErrors } from "@/lib/metrics/evaluation";
+import { evalModelsFrom, hasInstanceErrors } from "@/lib/metrics/evaluation";
 import { defaultRunFileDeps, runSplitFiles, showOnVideo, type RunFileDeps } from "@/lib/metrics/evalOnVideo";
 import type { ShowInstance } from "@/components/dialogs/evaluation/EvalInstances";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
@@ -209,22 +209,26 @@ export function ModelMetricsDialog({
 
   const evaluable = rows.filter((r) => hasInstanceErrors(r.metrics));
   const tickedRows = evaluable.filter((r) => ticked.has(r.path));
-  // Close both windows (they cover the video), open the frame, draw the run's
-  // predictions over it, and offer a way straight back.
+  // Close both windows (they cover the video), open the frame, draw every
+  // compared run's predictions over it, and offer a way straight back.
   const showInstance: ShowInstance = async (model, videoPath, frameIdx) => {
     setEvalOpen(false);
     onOpenChange(false);
     const app = useAppStore.getState();
-    const overlay = useModelOverlayStore.getState();
     const deps = runFileDeps ?? (await defaultRunFileDeps().catch(() => NO_FILES));
+    // The window's models, the one the instance came from first.
+    const compared = evalModelsFrom(tickedRows);
+    const models = [model, ...compared.filter((m) => m.key !== model.key)];
     const result = await showOnVideo(
       {
-        runDir: model.key,
-        split: model.metrics.split,
-        modelName: model.name,
+        runs: models.map((m) => ({
+          runDir: m.key,
+          split: m.metrics.split,
+          modelName: m.name,
+          centroid: m.metrics.mode === "centroid",
+        })),
         metricsVideoPath: videoPath,
         frameIdx,
-        centroid: model.metrics.mode === "centroid",
       },
       {
         labels: app.labels,
@@ -234,17 +238,19 @@ export function ModelMetricsDialog({
           app.setFrameIdx(frame);
           app.setInstance(null);
         },
-        hasOverlay: (source, video) => overlay.models.some((m) => m.source === source && m.video === video),
-        addOverlay: (labels, m) => overlay.addModels(labels, [m]),
+        hasOverlay: (source, video) =>
+          useModelOverlayStore.getState().models.some((m) => m.source === source && m.video === video),
+        addOverlay: (labels, m) => useModelOverlayStore.getState().addModels(labels, [m]),
       },
       deps,
     );
-    // An overlay added earlier may have been hidden since: show it again.
-    const pr = runSplitFiles(model.key, model.metrics.split).pr;
+    // An overlay added earlier may have been hidden since: show them again.
     const shown = useModelOverlayStore.getState();
-    const added = shown.models.find((m) => m.source === pr && m.video === useAppStore.getState().video);
-    if (added && !added.visible) shown.setVisible(added.id, true);
-    if (added && shown.hideModels) shown.toggleHideModels();
+    const video = useAppStore.getState().video;
+    const sources = new Set(models.map((m) => runSplitFiles(m.key, m.metrics.split).pr));
+    const added = shown.models.filter((m) => sources.has(m.source) && m.video === video);
+    for (const m of added) if (!m.visible) shown.setVisible(m.id, true);
+    if (added.length > 0 && useModelOverlayStore.getState().hideModels) shown.toggleHideModels();
     // Stays until used or dismissed: looking at the frame can take longer than
     // any timeout, and the toast is the only way back short of the menu. One id,
     // so opening another frame replaces it rather than stacking a second.
