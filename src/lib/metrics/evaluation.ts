@@ -468,14 +468,21 @@ export const SAME_FRAMES_OVERLAP = 0.95;
  * models' numbers can come from mostly different frames. Frames are keyed by
  * video file name and frame index (folders can differ between machines).
  */
+/** A frame's key across runs: video file name and frame index (folders can differ between machines). */
+export function frameKey(videoPath: string, frameIdx: number): string {
+  return `${videoName(videoPath)}\u0000${frameIdx}`;
+}
+
+/** The frames a model was evaluated on: those with a matched instance in its metrics. */
+export function evaluatedFrames(m: EvalModel): Set<string> {
+  const d = m.metrics.distance;
+  const out = new Set<string>();
+  (d?.frame_idxs ?? []).forEach((f, i) => out.add(frameKey(d?.video_paths[i] ?? "", f)));
+  return out;
+}
+
 export function frameOverlaps(models: readonly EvalModel[]): FrameOverlap[] {
-  const keys = (m: EvalModel) => {
-    const d = m.metrics.distance;
-    const out = new Set<string>();
-    (d?.frame_idxs ?? []).forEach((f, i) => out.add(`${videoName(d?.video_paths[i] ?? "")}\u0000${f}`));
-    return out;
-  };
-  const sets = models.map(keys);
+  const sets = models.map(evaluatedFrames);
   const base = sets[0] ?? new Set<string>();
   return models.slice(1).map((model, k) => {
     const s = sets[k + 1];

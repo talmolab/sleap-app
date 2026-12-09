@@ -4,6 +4,7 @@
  * (heatmap).
  */
 import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,8 @@ import {
   rankWorst,
   robustMax,
   videoName,
+  evaluatedFrames,
+  frameKey,
   type EvalModel,
   type InstanceMetric,
 } from "@/lib/metrics/evaluation";
@@ -100,6 +103,12 @@ export function EvalInstances({
   const sliderMax = lowerIsBetter(metric) ? Math.max(1, Math.ceil(Math.max(0, ...values))) : 1;
   const colorCap = lowerIsBetter(metric) ? Math.max(1, robustMax(values)) : 1;
   const dists = distsOf(model?.metrics);
+  // When comparing: the other models' evaluated frames, to mark the rows they
+  // have no prediction on (models evaluated on different validation splits).
+  const others = useMemo(
+    () => models.filter((m) => m !== model).map((m) => ({ model: m, frames: evaluatedFrames(m) })),
+    [models, model],
+  );
 
   // Timeline and heatmap show one video: by default the one with the most instances.
   const videos = useMemo(() => {
@@ -292,6 +301,28 @@ export function EvalInstances({
                   <span className="text-muted-foreground truncate max-w-[220px]" title={s.videoPath}>
                     {videoName(s.videoPath)}
                   </span>
+                  {(() => {
+                    const key = frameKey(s.videoPath, s.frameIdx);
+                    const missing = others.filter((o) => !o.frames.has(key)).map((o) => o.model);
+                    if (missing.length === 0) return null;
+                    const names = missing.map((m) => m.name).join(", ");
+                    return (
+                      <span
+                        className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-amber-600 dark:text-amber-400"
+                        title={`${names} ${missing.length === 1 ? "wasn't" : "weren't"} evaluated on this frame, so ${missing.length === 1 ? "it has" : "they have"} no prediction to compare here. The models were evaluated on different frames.`}
+                        data-testid="instance-not-in-other-models"
+                      >
+                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                        <span>not in</span>
+                        {missing.map((m) => (
+                          <span key={m.key} className="inline-flex min-w-0 items-center gap-1">
+                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: m.color }} />
+                            <span className="truncate max-w-[140px]">{m.name}</span>
+                          </span>
+                        ))}
+                      </span>
+                    );
+                  })()}
                   {s.worstNode !== null && (
                     <span className="text-muted-foreground ml-auto whitespace-nowrap">
                       worst: <span className="text-foreground">{model.nodes[s.worstNode]}</span>

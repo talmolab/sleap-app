@@ -235,6 +235,34 @@ describe("Models evaluated on different frames", () => {
     expect(alert.textContent).toContain(`${b.runName} shares 66 of its 73 frames with ${a.runName} (90% overlap).`);
   });
 
+  it("marks the instances whose frame another compared model wasn't evaluated on", async () => {
+    const a = await row("eval_model_a");
+    const b = await row("eval_model_b");
+    await renderTable([a, b]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByLabelText("Evaluate eval_model_b"));
+    fireEvent.click(screen.getByRole("button", { name: "Compare 2 Models…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Compare 2 Models" });
+    openTab("Instances");
+    const list = await within(dialog).findByRole("list", { name: "Worst instances" });
+    fireEvent.click(within(list).getByRole("button", { name: /Show 23 more/ }));
+
+    // The first model in the window is the table's first ticked row.
+    const first = [a, b].find((r) => list.textContent!.length > 0 && r.runName === within(dialog).getByRole("combobox", { name: "Model" }).textContent)!;
+    const other = first === a ? b : a;
+    const otherFrames = new Set(other.metrics!.distance!.frame_idxs);
+    const expected = first.metrics!.distance!.frame_idxs.filter((f) => !otherFrames.has(f)).length;
+    expect(expected).toBe(7);
+
+    const marked = within(list).getAllByTestId("instance-not-in-other-models");
+    expect(marked).toHaveLength(expected);
+    for (const m of marked) {
+      expect(m.textContent).toContain(`not in${other.runName}`);
+      const frame = Number(/frame (\d+)/.exec(m.closest("li")!.textContent!)![1]);
+      expect(otherFrames.has(frame)).toBe(false);
+    }
+  });
+
   it("no warning for a single model", async () => {
     const a = await row("eval_model_a");
     await renderTable([a]);
