@@ -140,6 +140,8 @@ export function StatusBar() {
   const showInstancesKey = formatShortcut(useShortcut("show instances"));
   const goToFrameKey = formatShortcut(useShortcut("goto frame"));
   const placeModeKey = formatShortcut(useShortcut("toggle place mode"));
+  // Leaving placement mode goes through the "clear selection" shortcut.
+  const clearSelectionKey = formatShortcut(useShortcut("clear selection"));
 
   const adjustScale = (delta: number) => {
     const newScale = Math.max(0.75, Math.min(1.5, uiScale + delta));
@@ -256,7 +258,12 @@ export function StatusBar() {
                 <Separator orientation="vertical" className="h-3.5" />
                 <Badge
                   variant={isPredicted ? "outline" : "default"}
-                  className="text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal"
+                  className={cn(
+                    "text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal",
+                    // Outline is a neutral chip (muted, like Browser/Desktop);
+                    // "User" keeps the primary colour as a state colour.
+                    isPredicted && "text-muted-foreground"
+                  )}
                 >
                   {isPredicted ? "Pred" : "User"}
                 </Badge>
@@ -438,11 +445,7 @@ export function StatusBar() {
                       size="icon"
                       className="h-5 w-5"
                       data-testid="status-labeling-mode-button"
-                      aria-label={
-                        labelingMode === "place"
-                          ? "Leave node placement mode"
-                          : "Node placement mode"
-                      }
+                      aria-label="Node placement mode"
                       aria-pressed={labelingMode === "place"}
                       disabled={!instance}
                       onClick={() => {
@@ -465,7 +468,7 @@ export function StatusBar() {
                 <TooltipContent side="top">
                   <p>
                     {labelingMode === "place"
-                      ? "Node placement mode is on: click to place each node. Click here or press Esc to leave."
+                      ? `Node placement mode is on: click to place each node. Click here${clearSelectionKey ? ` or press ${clearSelectionKey}` : ""} to leave.`
                       : instance
                         ? `Node placement mode${placeModeKey ? ` (${placeModeKey})` : ""}: place the selected instance's nodes one click at a time`
                         : `Node placement mode${placeModeKey ? ` (${placeModeKey})` : ""}: select an instance first`}

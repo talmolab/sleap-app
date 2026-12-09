@@ -588,6 +588,8 @@ export function VideoPlayer() {
     sceneLocation: [number, number];
     instanceIdx: number | null;
     nodeIdx: number | null;
+    /** Fading out: still mounted until ContextMenu reports `onClosed`. */
+    closing?: boolean;
   } | null>(null);
 
   // Rendered instances cache
@@ -4998,7 +5000,13 @@ export function VideoPlayer() {
               setSelectedNodes(new Set());
             }
           }}
-          onClose={() => setContextMenu(null)}
+          closing={contextMenu.closing}
+          onClose={() =>
+            setContextMenu((m) => (m && !m.closing ? { ...m, closing: true } : m))
+          }
+          // Only drop the menu that faded out: a right-click during the fade
+          // has already replaced it with a new, open one.
+          onClosed={() => setContextMenu((m) => (m?.closing ? null : m))}
         />
       )}
     </div>
