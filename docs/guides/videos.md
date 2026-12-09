@@ -265,7 +265,27 @@ any, the app confirms first.
 
 ## Exporting a labeled clip
 
-**File ▸ Export ▸ Labeled Clip (Video)…** renders a video with the pose overlay
-burned in — for talks, for figures, or for showing a collaborator what the data
-actually looks like. You choose the frame range, which videos to include, and the
-display settings, with a live preview before rendering.
+**File ▸ Export ▸ Labeled Clip (Video)…** (also **View ▸ Render Labeled
+Clip…**) renders a video with the pose overlay burned in — for talks, for
+figures, or for showing a collaborator what the data actually looks like. You
+choose the frame range, which videos to include, and the display settings, with
+a live preview before rendering.
+
+- **Preview.** Scroll to zoom, drag to pan, double-click to fit. The buttons
+  under it step one frame, jump to the previous/next labeled frame or to the
+  clip's start/end, and **Set start**/**Set end** trim the clip at the shown
+  frame (keyboard: ←/→, Shift for 10, Page Up/Down, Home/End). Drag the
+  dialog's corner to resize it, and the bar under the preview to give the
+  preview or the settings more room.
+- **Show encoded** runs each frame you stop on through the encoder with the
+  current settings and shows what the clip will look like, compression
+  artifacts included.
+- **Every frame is written** by default. Turn off **Include unlabeled frames
+  in range** to write only frames with instances, back to back, as older SLEAP
+  did.
+- **Quality** holds a constant quality where the encoder supports it (H.264
+  QP 30 / 25 / 20 / 15 for Low / Medium / High / Very high), so fast motion
+  stays sharp. Where it doesn't, Quality sets a bitrate from the clip's size
+  and frame rate. **Advanced encoding** sets a QP or a target bitrate
+  (variable or constant) directly, the key-frame interval, and whether to
+  prefer the GPU or software encoder.

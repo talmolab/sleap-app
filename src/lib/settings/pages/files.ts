@@ -157,7 +157,7 @@ export const FILES_SETTINGS: SettingDef[] = [
     page: "files",
     section: "Clips",
     label: "Clip quality",
-    description: "Bitrate of exported clips. Higher looks better and makes larger files.",
+    description: "Quality of exported clips. Higher looks better and makes larger files.",
     docs: "guides/videos#exporting-a-labeled-clip",
     alsoIn: "File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality",
     aliases: ["bitrate", "video export", "mp4", "export defaults"],
