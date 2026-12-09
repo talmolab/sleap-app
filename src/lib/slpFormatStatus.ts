@@ -72,6 +72,59 @@ export function isOccludedPoint(p: {
   return Number.isFinite(p.xy[0]) && Number.isFinite(p.xy[1]);
 }
 
+/** sleap-io.js's columnar point storage on an `Instance` (internal fields). */
+interface PointColumns {
+  _n: number;
+  _xy: Float64Array;
+  _visible: Uint8Array;
+  _labeled: Uint8Array | null;
+}
+
+/** The instance's point columns, if it stores its points that way. */
+export function pointColumnsOf(inst: unknown): PointColumns | null {
+  const c = inst as Partial<PointColumns> | null;
+  if (
+    !c ||
+    typeof c._n !== "number" ||
+    !(c._xy instanceof Float64Array) ||
+    !(c._visible instanceof Uint8Array) ||
+    !(c._labeled == null || c._labeled instanceof Uint8Array) ||
+    c._xy.length < 2 * c._n ||
+    c._visible.length < c._n
+  ) {
+    return null;
+  }
+  return c as PointColumns;
+}
+
+/**
+ * Count an instance's unlabeled and occluded points ({@link isUnlabeledPoint},
+ * {@link isOccludedPoint}). Reads sleap-io.js's point columns directly: its
+ * `points` getter builds a new view object per point on every read, which over
+ * a whole project (tens of thousands of instances) took seconds after every
+ * edit. Anything without those columns goes through `points`.
+ */
+export function countUnlabeledAndOccluded(inst: Instance): { unlabeled: number; occluded: number } {
+  let unlabeled = 0;
+  let occluded = 0;
+  const cols = pointColumnsOf(inst);
+  if (cols) {
+    const { _n: n, _xy: xy, _visible: visible, _labeled: labeled } = cols;
+    for (let i = 0; i < n; i += 1) {
+      if (visible[i]) continue;
+      if (labeled && !labeled[i]) unlabeled += 1;
+      else if (Number.isFinite(xy[2 * i]) && Number.isFinite(xy[2 * i + 1])) occluded += 1;
+    }
+    return { unlabeled, occluded };
+  }
+  const pts = Array.isArray(inst.points) ? inst.points : [];
+  for (const p of pts) {
+    if (isUnlabeledPoint(p)) unlabeled += 1;
+    else if (isOccludedPoint(p)) occluded += 1;
+  }
+  return { unlabeled, occluded };
+}
+
 function isPredictedInstance(inst: Instance): boolean {
   if (typeof sio.PredictedInstance === "function" && inst instanceof sio.PredictedInstance) {
     return true;
@@ -169,15 +222,12 @@ export function inspectProjectFormat(
     const instances = Array.isArray(lf.instances) ? lf.instances : [];
     for (const inst of instances) {
       const predicted = isPredictedInstance(inst);
-      const pts = Array.isArray(inst.points) ? inst.points : [];
-      for (const p of pts) {
-        if (isUnlabeledPoint(p)) {
-          if (predicted) unlabeledPredictedPoints += 1;
-          else unlabeledUserPoints += 1;
-        } else if (countOccluded && isOccludedPoint(p)) {
-          if (predicted) rawOccludedPredictedPoints += 1;
-          else rawOccludedUserPoints += 1;
-        }
+      const { unlabeled, occluded } = countUnlabeledAndOccluded(inst);
+      if (predicted) unlabeledPredictedPoints += unlabeled;
+      else unlabeledUserPoints += unlabeled;
+      if (countOccluded) {
+        if (predicted) rawOccludedPredictedPoints += occluded;
+        else rawOccludedUserPoints += occluded;
       }
       const iMeta = metadataOf(inst as { metadata?: RecordMetadata | null });
       if (iMeta) {

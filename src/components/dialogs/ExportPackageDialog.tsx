@@ -102,6 +102,21 @@ export function ExportPackageDialog({
     [open, labels, editSeq],
   );
 
+  // Each count walks every labeled frame; only count while the dialog is open
+  // (it stays mounted while closed and re-renders on every edit). Closed, it
+  // keeps the last counts so the closing animation doesn't show zeros.
+  const liveCounts = useMemo(
+    () =>
+      open && labels
+        ? new Map(OPTIONS.map((opt) => [opt.level, frameCountForLevel(labels, opt.level)]))
+        : null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open, labels, editSeq],
+  );
+  const [lastCounts, setLastCounts] = useState(liveCounts);
+  if (liveCounts && liveCounts !== lastCounts) setLastCounts(liveCounts);
+  const frameCounts = liveCounts ?? lastCounts;
+
   const handleExport = useCallback(async () => {
     if (!valid) return;
     remember();
@@ -140,7 +155,7 @@ export function ExportPackageDialog({
           className="py-2"
         >
           {OPTIONS.map((opt) => {
-            const count = frameCountForLevel(labels, opt.level);
+            const count = frameCounts?.get(opt.level) ?? 0;
             return (
               <label
                 key={opt.level}

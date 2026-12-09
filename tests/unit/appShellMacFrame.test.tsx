@@ -41,7 +41,7 @@ vi.mock("@/components/layout/UpdateIndicator", () => ({
 }));
 
 vi.mock("@/hooks/useQuickVideoChecks", () => ({
-  useQuickVideoChecks: () => {},
+  QuickVideoChecks: () => null,
 }));
 
 vi.mock("@/lib/diagnostics", () => ({
