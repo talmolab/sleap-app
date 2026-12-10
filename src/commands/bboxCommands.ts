@@ -25,9 +25,9 @@ import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
-import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import { baseName } from "@/lib/boxTools";
 import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories, newCategoryColor } from "@/lib/boxCategories";
+import { acceptPosesOfBoxes, toUserBbox } from "@/lib/acceptPredictions";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -154,42 +154,8 @@ export const SetBboxProps: Command = {
   },
 };
 
-/** A user box with everything a predicted box carries except its score. */
-export function toUserBbox(box: BoundingBox): UserBoundingBox {
-  const user = new UserBoundingBox({
-    x1: box.x1,
-    y1: box.y1,
-    x2: box.x2,
-    y2: box.y2,
-    angle: box.angle,
-    track: box.track,
-    trackingScore: box.trackingScore,
-    instance: box.instance,
-    category: box.category,
-    name: box.name,
-    source: box.source,
-  });
-  user.identity = box.identity ?? null;
-  user.identityScore = box.identityScore ?? null;
-  user.categoryScore = box.categoryScore ?? null;
-  const srcEmb = box as BoundingBox & {
-    identityEmbedding?: unknown;
-    categoryEmbedding?: unknown;
-  };
-  const dstEmb = user as UserBoundingBox & {
-    identityEmbedding?: unknown;
-    categoryEmbedding?: unknown;
-  };
-  if (srcEmb.identityEmbedding !== undefined) {
-    dstEmb.identityEmbedding = srcEmb.identityEmbedding;
-  }
-  if (srcEmb.categoryEmbedding !== undefined) {
-    dstEmb.categoryEmbedding = srcEmb.categoryEmbedding;
-  }
-  copyMetadata(box, user);
-  copySourceMark(box, user);
-  return user;
-}
+/** Re-exported: accepting predictions lives in lib/acceptPredictions.ts. */
+export { toUserBbox };
 
 /** Score of a predicted box, -Infinity for anything else. */
 const scoreOf = (b: BoundingBox) =>
@@ -200,14 +166,17 @@ const scoreOf = (b: BoundingBox) =>
  * Returns how many changed.
  */
 function acceptOnFrame(lf: LabeledFrame, minScore: number, onlyIndex?: number): number {
-  let n = 0;
+  const accepted: BoundingBox[] = [];
   lf.bboxes = lf.bboxes.map((b, i) => {
     if (!(b instanceof PredictedBoundingBox)) return b;
     if (onlyIndex !== undefined ? i !== onlyIndex : scoreOf(b) < minScore) return b;
-    n++;
-    return toUserBbox(b);
+    const user = toUserBbox(b);
+    accepted.push(user);
+    return user;
   });
-  return n;
+  // A box and the pose linked to it are one detection: accept the pose too.
+  acceptPosesOfBoxes(lf, accepted);
+  return accepted.length;
 }
 
 /** Accept one predicted box (it becomes a user box). Params: `index`. */

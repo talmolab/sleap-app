@@ -156,6 +156,13 @@ Predicted Instances** changes how). They are suggestions until you accept them.
 Accepting converts a `PredictedInstance` into a user-labeled `Instance` — which
 is what training actually consumes.
 
+A prediction and the predicted box linked to it (from a top-down box model)
+are one detection: accepting either accepts both. Accepting a pose turns its
+box into a user box, and accepting a box (✓ in the Boxes list, **Accept all**
+there, or **Labels ▸ Bounding Boxes ▸ Accept Predicted Boxes…**) turns its pose
+into a user pose. A predicted box on a pose you labeled yourself (from **Detect
+Boxes**) stays predicted until you accept the box.
+
 ## Negative frames
 
 **Labels ▸ Mark Frame as Negative** (++n++, or right-click the video) records

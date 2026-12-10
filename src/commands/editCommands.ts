@@ -8,6 +8,7 @@
 
 import { linkPosesToDrawnBoxes, restoreSeedBoxes, snapshotSeedBoxes } from "@/lib/boxInference";
 import { frameHasContent } from "@/lib/frameLabeling";
+import { acceptBoxesOfPoses } from "@/lib/acceptPredictions";
 import { relinkMergedAnnotations, repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
@@ -518,9 +519,11 @@ export const ConvertPredictionToInstance: Command = {
     }
     fillMissingPredictedNodes(userInstance);
 
-    // Replace the predicted instance with the user instance. A box linked to
-    // the prediction now belongs to the user instance.
+    // Replace the predicted instance with the user instance. A predicted box
+    // linked to the prediction is accepted with it and now belongs to the
+    // user instance.
     lf.instances.splice(instanceIdx, 1, userInstance);
+    acceptBoxesOfPoses(lf, new Set([predicted]));
     repairBboxLinks(lf);
 
     ctx.state.setLabeledFrame(lf);
@@ -748,6 +751,7 @@ export const AddInstancesFromAllPredictions: Command = {
     // Swap each predicted instance in place for a user Instance, keeping the
     // fromPredicted link (Python-parity provenance) and track.
     let firstConverted: Instance | null = null;
+    const accepted = new Set(lf.instances.filter((inst) => inst instanceof PredictedInstance));
     lf.instances = lf.instances.map((inst) => {
       if (!(inst instanceof PredictedInstance)) return inst;
       const userInstance = new Instance({
@@ -761,6 +765,8 @@ export const AddInstancesFromAllPredictions: Command = {
       if (!firstConverted) firstConverted = userInstance;
       return userInstance;
     });
+    // Their predicted boxes are accepted with them.
+    acceptBoxesOfPoses(lf, accepted);
     repairBboxLinks(lf);
 
     ctx.state.setLabeledFrame(lf);
@@ -808,6 +814,7 @@ export const AddInstancesFromAllPredictionsInProject: Command = {
 
     let totalAccepted = 0;
     for (const lf of framesWithPredictions) {
+      const accepted = new Set(lf.instances.filter((inst) => inst instanceof PredictedInstance));
       lf.instances = lf.instances.map((inst) => {
         if (!(inst instanceof PredictedInstance)) return inst;
         const userInstance = new Instance({
@@ -821,6 +828,8 @@ export const AddInstancesFromAllPredictionsInProject: Command = {
         totalAccepted++;
         return userInstance;
       });
+      // Their predicted boxes are accepted with them.
+      acceptBoxesOfPoses(lf, accepted);
       repairBboxLinks(lf);
     }
 
