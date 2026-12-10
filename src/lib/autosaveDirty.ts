@@ -106,6 +106,7 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   "DeleteMask",
   "SetMaskProps",
   "AcceptMask",
+  "SegmentBoxWithSAM",
   // MasksFromPoses, like BboxesFromPoses: the current frame takes a
   // single-frame snapshot; the whole project's all-frames one is structural.
   "MasksFromPoses",

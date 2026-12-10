@@ -38,6 +38,8 @@ const BASE: MenuSnapshot = {
   showTrackNames: true,
   showEdges: true,
   bboxDrawMode: false,
+  samForBoxes: false,
+  hasSelectedBbox: false,
   polygonToolMode: false,
   roiPolyline: false,
   roiWholeVideo: true,
