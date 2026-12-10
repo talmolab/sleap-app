@@ -71,8 +71,10 @@ function harness(opts?: { emptyRetries?: number; stallMs?: number; clock?: Loade
   const empties: number[] = [];
   const discards: string[] = [];
   let settledCount = 0;
-  // What the viewer would have up: a frame's image, or the missing-frame
-  // placeholder a failed / empty read raises.
+  // What the viewer would have up: a frame's image ("img4"); that image kept,
+  // washed out, as a stand-in for a frame whose read stayed empty
+  // ("stale:img4"); or the missing-frame placeholder ("missing5": a failed
+  // read, or an empty one with no image to keep).
   let screen = "nothing";
   const loader = new LatestFrameLoader<string>(
     {
@@ -87,7 +89,8 @@ function harness(opts?: { emptyRetries?: number; stallMs?: number; clock?: Loade
       },
       empty: (frame) => {
         empties.push(frame);
-        screen = `missing${frame}`;
+        const kept = /^(?:stale:)?(img\d+)$/.exec(screen)?.[1];
+        screen = kept ? `stale:${kept}` : `missing${frame}`;
       },
       settled: () => {
         settledCount += 1;
@@ -524,28 +527,28 @@ describe("LatestFrameLoader — the final frame is always shown", () => {
   });
 });
 
-describe("LatestFrameLoader — a frame with no image is not shown as another frame", () => {
+describe("LatestFrameLoader — a frame with no image is not passed off as another frame", () => {
   /** Resolve every read of `frame` empty until the loader stops re-reading it. */
   const exhaust = async (h: ReturnType<typeof harness>, frame: number) => {
     for (let i = 0; i <= DEFAULT_EMPTY_RETRIES; i++) await h.finish(frame, null);
   };
 
-  it("raises the missing state exactly once when the newest frame stays empty", async () => {
+  it("marks the image on screen stale exactly once when the newest frame stays empty", async () => {
     const h = harness();
     h.request(4);
     await h.finish(4);
     h.request(5);
-    // Still being re-read: frame 4 stays up, nothing is raised yet.
+    // Still being re-read: frame 4 stays up as it is, nothing is raised yet.
     for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) {
       await h.finish(5, null);
       expect(h.empties).toEqual([]);
       expect(h.screen()).toBe("img4");
       expect(h.loader.busy).toBe(true);
     }
-    // The last re-read is empty too: frame 4's image must come down.
+    // The last re-read is empty too: frame 4's image is no longer current.
     await h.finish(5, null);
     expect(h.empties).toEqual([5]);
-    expect(h.screen()).toBe("missing5");
+    expect(h.screen()).toBe("stale:img4");
     expect(h.readFrames()).toEqual([4, 5, 5, 5]);
     expect(h.loader.busy).toBe(false);
     expect(h.failures).toEqual([]);
@@ -563,11 +566,13 @@ describe("LatestFrameLoader — a frame with no image is not shown as another fr
     expect(h.screen()).toBe("img5");
   });
 
-  it("a later read of a newer frame clears the missing state", async () => {
+  it("a later read of a newer frame clears the stale state", async () => {
     const h = harness();
+    h.request(4);
+    await h.finish(4);
     h.request(5);
     await exhaust(h, 5);
-    expect(h.screen()).toBe("missing5");
+    expect(h.screen()).toBe("stale:img4");
     h.request(6);
     await h.finish(6);
     expect(h.screen()).toBe("img6");
@@ -579,10 +584,13 @@ describe("LatestFrameLoader — a frame with no image is not shown as another fr
     expect(h.empties).toEqual([5]);
   });
 
-  it("a forced re-read of the same frame clears the missing state", async () => {
+  it("a forced re-read of the same frame clears the stale state", async () => {
     const h = harness();
+    h.request(4);
+    await h.finish(4);
     h.request(5);
     await exhaust(h, 5);
+    expect(h.screen()).toBe("stale:img4");
     h.request(5, { force: true });
     await h.finish(5);
     expect(h.screen()).toBe("img5");
@@ -646,16 +654,19 @@ describe("LatestFrameLoader — a frame with no image is not shown as another fr
     expect(h.readFrames()).toEqual([7, 3, 7]);
   });
 
-  it("an older read landing after the missing state does not paint over it", async () => {
+  it("an older read landing after the stale state does not paint over it", async () => {
     const h = harness();
+    h.request(4, { concurrent: true });
+    await h.finish(4);
     h.request(5, { concurrent: true });
     h.request(6, { concurrent: true });
     await exhaust(h, 6);
-    expect(h.screen()).toBe("missing6");
-    // Frame 5's slow decode finishes now: showing it would be the wrong frame.
+    expect(h.screen()).toBe("stale:img4");
+    // Frame 5's slow decode finishes now: painted, it would look like the
+    // current frame's own image.
     await h.finish(5);
-    expect(h.screen()).toBe("missing6");
-    expect(h.commits).toEqual([]);
+    expect(h.screen()).toBe("stale:img4");
+    expect(h.commits).toEqual([4]);
     expect(h.discards).toEqual(["img5"]);
     expect(h.empties).toEqual([6]);
   });
@@ -670,8 +681,48 @@ describe("LatestFrameLoader — a frame with no image is not shown as another fr
     expect(h.screen()).toBe("img5");
     // ...until 6 turns out to have no image at all.
     for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) await h.finish(6, null);
-    expect(h.screen()).toBe("missing6");
+    expect(h.screen()).toBe("stale:img5");
     expect(h.empties).toEqual([6]);
+  });
+
+  it("keeps the same image stale across empty frames in a row", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    await exhaust(h, 5);
+    h.request(6);
+    // Nothing is painted in between, so nothing clears it while 6 is read.
+    for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) {
+      await h.finish(6, null);
+      expect(h.screen()).toBe("stale:img4");
+    }
+    await h.finish(6, null);
+    expect(h.screen()).toBe("stale:img4");
+    expect(h.empties).toEqual([5, 6]);
+    expect(h.commits).toEqual([4]);
+  });
+
+  it("raises the placeholder when there is no image on screen to keep", async () => {
+    const h = harness();
+    h.request(5);
+    await exhaust(h, 5);
+    expect(h.empties).toEqual([5]);
+    expect(h.screen()).toBe("missing5");
+  });
+
+  it("a failed read takes over from the stale image", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    await exhaust(h, 5);
+    expect(h.screen()).toBe("stale:img4");
+    h.request(6);
+    h.reads[h.reads.length - 1].reject(new Error("missing image"));
+    await flush();
+    expect(h.failures).toEqual([6]);
+    expect(h.screen()).toBe("missing6");
   });
 
   it("raises it on the first empty read when re-reads are turned off", async () => {
