@@ -7,7 +7,10 @@
  * peak threshold, the frame targets, skip user-labeled frames, the classic and
  * optical-flow trackers with their similarity / matching / window / robust /
  * max tracks / connect single breaks, and the color conversion. Everything
- * else in the panel runs with sleap-nn's default on a worker.
+ * else in the panel runs with sleap-nn's default on a worker: e.g. a MOT
+ * tracker (`tracker: "bytetrack"`) runs as the classic tracker, and its
+ * options, identity linking and the classic candidate / OKS / appearance
+ * options aren't applied.
  *
  * The app still sends every setting (named like sleap-nn's own CLI flags), so
  * a worker that learns them applies them. Such a worker advertises
@@ -17,6 +20,7 @@
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import { isBoxPipeline, normalizeIntegralRefinement } from "@/platform/inferenceArgs";
 import { INFERENCE_DEFAULTS as D } from "@/lib/inferenceDefaults";
+import { classicBlendsAppearance, isMotTracker, trackerLabel } from "@/lib/trackerOptions";
 
 /** `worker.info.features` entry for a worker that applies every inference field the app sends. */
 export const WORKER_ALL_TRACK_OPTIONS_FEATURE = "track_options_v2";
@@ -61,6 +65,15 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   if (c.runtime !== D.runtime) out.push("Runtime");
   if (c.tracking) {
     if (c.trackerMethod === "kalman") out.push("Kalman tracker (the worker runs the classic tracker)");
+    if (isMotTracker(c.trackerMethod)) {
+      out.push(`${trackerLabel(c.trackerMethod)} tracker and its settings (the worker runs the classic tracker)`);
+    }
+    if (c.linkTracklets) out.push("Identity linking");
+    if (!isMotTracker(c.trackerMethod)) {
+      if ((c.candidatesMethod ?? D.candidatesMethod) !== D.candidatesMethod) out.push("Candidates method");
+      if (c.similarityMethod === "oks" && c.oksStddev != null) out.push("OKS stddev");
+      if (classicBlendsAppearance(c)) out.push("Appearance weight");
+    }
     if (
       c.trackerMethod === "flow" &&
       (c.flowImgScale !== D.flowImgScale || c.flowWindowSize !== D.flowWindowSize || c.flowMaxLevels !== D.flowMaxLevels)

@@ -56,10 +56,29 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  CLASSIC_TRACKER_INFO,
+  CLASSIC_TRACKER_METHODS,
+  isAppearanceTracker,
+  isMotTracker,
+  MIN_SLEAP_NN_MOT_TRACKER_VERSION,
+  MOT_PRESET_KEYS,
+  MOT_TRACKER_INFO,
+  MOT_TRACKERS,
+  motSimilarityForNodeCount,
+  TRACKER_METHOD_HINT,
+  TRACKER_OPTION_DEFAULTS,
+  TRACKER_OPTION_KEYS,
+  type TrackerOptionKey,
+  type TrackerOptions,
+} from "@/lib/trackerOptions";
 import {
   Loader2,
   CheckCircle2,
@@ -88,6 +107,7 @@ import {
   remoteIgnoredRunSettings,
   remoteMixedFramesProblem,
   remoteMultiSkeletonTargetProblem,
+  localTrackingRunProblem,
   configDialogPipeline,
   runSpecsFromPlan,
   skeletonRunSettings,
@@ -274,6 +294,7 @@ function NullableNumField({
   step,
   placeholder = "Off",
   disabled,
+  integer,
 }: {
   label: string;
   hint?: string;
@@ -284,11 +305,13 @@ function NullableNumField({
   step?: number;
   placeholder?: string;
   disabled?: boolean;
+  /** Whole numbers only (a CLI int option). */
+  integer?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-2">
       <FieldLabel label={label} hint={hint} />
-      <NumberInput nullable
+      <NumberInput nullable integer={integer}
         value={value}
         onCommit={(n) => onChange(n)}
         min={min}
@@ -419,6 +442,14 @@ function TrackingFields({
   /** The Kalman "Tracked nodes" control. */
   kalmanNodes: React.ReactNode;
 }) {
+  const mot = isMotTracker(v.trackerMethod);
+  const motInfo = isMotTracker(v.trackerMethod) ? MOT_TRACKER_INFO[v.trackerMethod] : null;
+  const methodHint = motInfo?.hint ?? CLASSIC_TRACKER_INFO[v.trackerMethod as keyof typeof CLASSIC_TRACKER_INFO]?.hint;
+  // A MOT tracker with a known animal count links identities on its own.
+  const linkingImplied = mot && !v.noMaxTracks;
+  const motPresetSet = MOT_PRESET_KEYS.some((k) => v[k] != null);
+  const distanceSimilarity =
+    v.similarityMethod === "centroids" || v.similarityMethod === "euclidean_dist" || nodeCount === 1;
   return (
     <>
       <Check label="Enable tracking"
@@ -431,55 +462,165 @@ function TrackingFields({
       {(trackOnly || (v.tracking && !trackingUnavailable)) && (
         <>
           <div className="flex items-center justify-between gap-2">
-            <FieldLabel label="Method" hint="Simple matches instances by similarity alone. Optical Flow predicts motion from pixel displacement — best for fast-moving animals. Kalman Filter predicts motion from a per-track velocity model — best for a known, fixed number of animals whose motion helps disambiguate crossings or occlusions." />
+            <FieldLabel label="Method" hint={TRACKER_METHOD_HINT} />
             <Select value={v.trackerMethod} onValueChange={(x) => set({ trackerMethod: x as TrackingValues["trackerMethod"] })} disabled={disabled}>
-              <SelectTrigger className="h-6 text-[10px] w-28"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="h-6 text-[10px] w-28" data-testid="tracking-method"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="simple">Simple</SelectItem>
-                <SelectItem value="flow">Optical Flow</SelectItem>
-                <SelectItem value="kalman">Kalman Filter</SelectItem>
+                <SelectGroup>
+                  <SelectLabel className="text-[10px]">Classic tracker</SelectLabel>
+                  {CLASSIC_TRACKER_METHODS.map((m) => (
+                    <SelectItem key={m} value={m} title={CLASSIC_TRACKER_INFO[m].hint}>{CLASSIC_TRACKER_INFO[m].label}</SelectItem>
+                  ))}
+                </SelectGroup>
+                <SelectSeparator />
+                <SelectGroup>
+                  <SelectLabel className="text-[10px]">MOT trackers (sleap-nn ≥ {MIN_SLEAP_NN_MOT_TRACKER_VERSION})</SelectLabel>
+                  {MOT_TRACKERS.map((m) => (
+                    <SelectItem key={m} value={m} title={MOT_TRACKER_INFO[m].hint}>{MOT_TRACKER_INFO[m].label}</SelectItem>
+                  ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <FieldLabel label="Similarity" hint="Metric for comparing instances across frames. OKS uses keypoint positions, IoU uses bounding boxes, Centroids uses center distance." />
-            <Select value={similarityForNodeCount(v.similarityMethod, nodeCount)} onValueChange={(x) => set({ similarityMethod: x as TrackingValues["similarityMethod"] })} disabled={disabled}>
-              <SelectTrigger className="h-6 text-[10px] w-28" data-testid="tracking-similarity"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="oks" disabled={!similarityAllowed("oks", nodeCount)}>OKS</SelectItem>
-                <SelectItem value="iou" disabled={!similarityAllowed("iou", nodeCount)}>IoU</SelectItem>
-                <SelectItem value="centroids">Centroid dist.</SelectItem>
-                <SelectItem value="euclidean_dist">Euclidean dist.</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+          {methodHint && (
+            <p className="text-[10px] text-muted-foreground" data-testid="tracking-method-hint">{methodHint}</p>
+          )}
+          {mot ? (
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel label="Similarity" hint="Geometric similarity for matching detections to tracks. Preset: IoU of the pose boxes (centroid distance for a 1-node skeleton). OKS uses keypoint positions; IoU the pose bounding boxes; Centroid the distance between centers." />
+              <Select value={motSimilarityForNodeCount(v.motSimilarity, nodeCount)} onValueChange={(x) => set({ motSimilarity: x as TrackingValues["motSimilarity"] })} disabled={disabled}>
+                <SelectTrigger className="h-6 text-[10px] w-28" data-testid="tracking-mot-similarity"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Preset</SelectItem>
+                  <SelectItem value="oks" disabled={nodeCount === 1}>OKS</SelectItem>
+                  <SelectItem value="iou" disabled={nodeCount === 1}>IoU</SelectItem>
+                  <SelectItem value="centroid">Centroid dist.</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel label="Similarity" hint="Metric for comparing instances across frames. OKS uses keypoint positions, IoU uses bounding boxes, Centroids uses center distance." />
+              <Select value={similarityForNodeCount(v.similarityMethod, nodeCount)} onValueChange={(x) => set({ similarityMethod: x as TrackingValues["similarityMethod"] })} disabled={disabled}>
+                <SelectTrigger className="h-6 text-[10px] w-28" data-testid="tracking-similarity"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="oks" disabled={!similarityAllowed("oks", nodeCount)}>OKS</SelectItem>
+                  <SelectItem value="iou" disabled={!similarityAllowed("iou", nodeCount)}>IoU</SelectItem>
+                  <SelectItem value="centroids">Centroid dist.</SelectItem>
+                  <SelectItem value="euclidean_dist">Euclidean dist.</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {nodeCount === 1 && (
             <p className="text-[10px] text-muted-foreground" data-testid="single-point-similarity-note">
               {SINGLE_POINT_SIMILARITY_NOTE}
             </p>
           )}
-          <div className="flex items-center justify-between gap-2">
-            <FieldLabel label="Matching" hint="Algorithm for assigning detections to tracks. Hungarian finds the globally optimal assignment; Greedy is faster but may be suboptimal." />
-            <Select value={v.matchingMethod} onValueChange={(x) => set({ matchingMethod: x as TrackingValues["matchingMethod"] })} disabled={disabled}>
-              <SelectTrigger className="h-6 text-[10px] w-28"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="hungarian">Hungarian</SelectItem>
-                <SelectItem value="greedy">Greedy</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <NumField label="Window size" value={v.trackingWindowSize} onChange={(x) => set({ trackingWindowSize: x })}
-            hint="Number of past frames used as matching candidates. Fixed Window (default) uses the last N frames; Local Queues (used automatically when Max Tracks is set) keeps the last N instances per track ID instead — more robust to track breaks and occlusions."
-            min={1} max={100} disabled={disabled} />
+          {!mot && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <FieldLabel label="Matching" hint="Algorithm for assigning detections to tracks. Hungarian finds the globally optimal assignment; Greedy is faster but may be suboptimal." />
+                <Select value={v.matchingMethod} onValueChange={(x) => set({ matchingMethod: x as TrackingValues["matchingMethod"] })} disabled={disabled}>
+                  <SelectTrigger className="h-6 text-[10px] w-28"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="hungarian">Hungarian</SelectItem>
+                    <SelectItem value="greedy">Greedy</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <NumField label="Window size" value={v.trackingWindowSize} onChange={(x) => set({ trackingWindowSize: x })}
+                hint="Number of past frames used as matching candidates. Fixed Window (default) uses the last N frames; Local Queues (used automatically when Max Tracks is set) keeps the last N instances per track ID instead — more robust to track breaks and occlusions."
+                min={1} max={100} disabled={disabled} />
+            </>
+          )}
           <div className="space-y-1">
-            <NumField label="Max tracks" value={v.maxTracks ?? 0}
-              hint="Maximum number of simultaneous tracks. Leave empty for no limit; set to the number of animals if known. Setting this automatically switches matching to Local Queues, since Fixed Window ignores this cap."
+            <NumField label={mot ? "Animals (max tracks)" : "Max tracks"} value={v.maxTracks ?? 0}
+              hint={mot
+                ? "The known number of animals. Identity linking then runs at the end of each video and keeps at most this many tracks. Leave on No limit when the count varies."
+                : "Maximum number of simultaneous tracks. Leave empty for no limit; set to the number of animals if known. Setting this automatically switches matching to Local Queues, since Fixed Window ignores this cap."}
               onChange={(x) => set({ maxTracks: x })} min={1} max={100} disabled={disabled || v.noMaxTracks} />
             <Check label="No limit" checked={v.noMaxTracks}
               onChange={(x) => set(!x && v.maxTracks === null ? { noMaxTracks: x, maxTracks: 2 } : { noMaxTracks: x })}
               disabled={disabled} />
           </div>
+          <Check label="Identity linking" checked={v.linkTracklets || linkingImplied}
+            hint={linkingImplied
+              ? "On: a MOT tracker with a known number of animals (Max tracks) always links identities."
+              : "Runs at the end of each video: re-joins tracks broken by gaps or occlusions (by appearance where re-ID vectors allow, else by position) and fixes identity swaps at crossings. With Max tracks set, keeps at most that many tracks per video. Needs sleap-nn ≥ " + MIN_SLEAP_NN_MOT_TRACKER_VERSION + "."}
+            onChange={(x) => set({ linkTracklets: x })} disabled={disabled || linkingImplied} />
+          {mot && (
+            <Section title="Advanced">
+              {motInfo && (
+                <p className="text-[10px] text-muted-foreground">
+                  Empty fields use the {motInfo.label} preset (shown in grey).
+                </p>
+              )}
+              <NullableNumField label="Track buffer" value={v.trackBuffer} onChange={(x) => set({ trackBuffer: x })}
+                hint="Frames a lost track is kept for re-association."
+                integer min={0} step={1} placeholder={String(motInfo?.preset.trackBuffer ?? "")} disabled={disabled} />
+              <NullableNumField label="Min hits" value={v.minHits} onChange={(x) => set({ minHits: x })}
+                hint="Matches before a new track is confirmed; its earlier detections are then labeled too."
+                integer min={1} step={1} placeholder={String(motInfo?.preset.minHits ?? "")} disabled={disabled} />
+              <NullableNumField label="High score threshold" value={v.trackHighThreshold} onChange={(x) => set({ trackHighThreshold: x })}
+                hint="Detection score (mean point confidence) above which a detection is high-confidence, 0–1."
+                min={0} max={1} step={0.05} placeholder={String(motInfo?.preset.trackHighThreshold ?? "")} disabled={disabled} />
+              <NullableNumField label="Low score threshold" value={v.trackLowThreshold} onChange={(x) => set({ trackLowThreshold: x })}
+                hint="Detections scoring at or below this are ignored, 0–1. Must not be above the high score threshold."
+                min={0} max={1} step={0.05} placeholder={String(motInfo?.preset.trackLowThreshold ?? "")} disabled={disabled} />
+              <NullableNumField label="New-track threshold" value={v.newTrackThreshold} onChange={(x) => set({ newTrackThreshold: x })}
+                hint="Minimum score for an unmatched detection to start a track, 0–1."
+                min={0} max={1} step={0.05} placeholder={String(motInfo?.preset.newTrackThreshold ?? "")} disabled={disabled} />
+              <NullableNumField label="Min match similarity" value={v.minMatchSimilarity} onChange={(x) => set({ minMatchSimilarity: x })}
+                hint="Minimum geometric similarity (IoU / OKS / centroid, 0–1) for a first-stage match."
+                min={0} max={1} step={0.05} placeholder={String(motInfo?.preset.minMatchSimilarity ?? "")} disabled={disabled} />
+              {isAppearanceTracker(v.trackerMethod) && (
+                <NullableNumField label="Appearance threshold"
+                  value={typeof v.appearanceThreshold === "number" ? v.appearanceThreshold : null}
+                  onChange={(x) => set({ appearanceThreshold: x })}
+                  hint="Minimum cosine similarity (-1 to 1) for appearance to support a match. Empty: Auto, calibrated per video; appearance isn't used where it doesn't tell the animals apart."
+                  min={-1} max={1} step={0.05} placeholder="Auto" disabled={disabled} />
+              )}
+              {motSimilarityForNodeCount(v.motSimilarity, nodeCount) === "oks" && (
+                <NullableNumField label="OKS stddev" value={v.oksStddev} onChange={(x) => set({ oksStddev: x })}
+                  hint="Per-keypoint spread of the OKS score: larger tolerates more movement between frames. Empty: sleap-nn's default for the MOT trackers (0.1)."
+                  min={0} step={0.005} placeholder="0.1" disabled={disabled} />
+              )}
+              <button type="button" className="text-[10px] text-muted-foreground underline hover:text-foreground disabled:opacity-50 disabled:no-underline"
+                onClick={() => set(Object.fromEntries(MOT_PRESET_KEYS.map((k) => [k, null])) as Partial<TrackingValues>)}
+                disabled={disabled || !motPresetSet} data-testid="tracking-mot-reset">
+                Reset to {motInfo?.label ?? "tracker"} preset
+              </button>
+            </Section>
+          )}
+          {!mot && (
           <Section title="Advanced">
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel label="Candidates" hint="Which past instances are match candidates. Fixed window: those of the last Window size frames. Local queues: the last Window size instances of each track, more robust to track breaks and occlusions. Auto: Local queues when Max tracks is set, else Fixed window (with Max tracks set, sleap-nn always uses Local queues)." />
+              <Select value={v.candidatesMethod} onValueChange={(x) => set({ candidatesMethod: x as TrackingValues["candidatesMethod"] })} disabled={disabled}>
+                <SelectTrigger className="h-6 text-[10px] w-28" data-testid="tracking-candidates"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="auto">Auto</SelectItem>
+                  <SelectItem value="fixed_window">Fixed window</SelectItem>
+                  <SelectItem value="local_queues">Local queues</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            {similarityForNodeCount(v.similarityMethod, nodeCount) === "oks" && (
+              <NullableNumField label="OKS stddev" value={v.oksStddev} onChange={(x) => set({ oksStddev: x })}
+                hint="Per-keypoint spread of the OKS score: larger tolerates more movement between frames. Empty: sleap-nn's default for the classic tracker (0.025)."
+                min={0} step={0.005} placeholder="0.025" disabled={disabled} />
+            )}
+            {v.trackerMethod === "simple" && (
+              <NumField label="Appearance weight" value={v.appearanceWeight} onChange={(x) => set({ appearanceWeight: x })}
+                hint="Blends appearance (re-ID vector cosine similarity) into the similarity score: 0 is geometry only, 0.15–0.5 uses appearance as a complementary cue, 1 is appearance only. Needs re-ID vectors from an embedding model on the detections, so only Track only on predictions that carry them can use it. Simple method only (sleap-nn ≥ 0.3.4)."
+                min={0} max={1} step={0.05} disabled={disabled} />
+            )}
+            {v.trackerMethod === "simple" && v.appearanceWeight > 0 && v.similarityMethod !== "iou" && (
+              <NullableNumField label="Euclidean scale (px)" value={v.euclideanScale} onChange={(x) => set({ euclideanScale: x })}
+                hint="For the appearance blend on a distance similarity (Centroid / Euclidean, or a 1-node skeleton): the typical distance one animal moves between frames, in pixels. Required there; ignored by OKS."
+                min={0} step={1} placeholder={distanceSimilarity ? "Required" : "Unset"} disabled={disabled} />
+            )}
             <NumField label="Robust (quantile)" value={v.robust} onChange={(x) => set({ robust: x })}
               hint="If between 0 and 1 (exclusive), uses a robust quantile similarity score instead of the plain max across matched keypoints — 0.95 is a good starting value. Leave at 1 to use max similarity (non-robust)."
               min={0} max={1} step={0.05} disabled={disabled} />
@@ -523,6 +664,7 @@ function TrackingFields({
                 min={0} max={1} step={0.05} disabled={disabled} />
             )}
           </Section>
+          )}
 
           {v.trackerMethod === "flow" && (
             <>
@@ -714,6 +856,9 @@ function InferencePanelContent() {
   const [trackingPreCullIouThreshold, setTrackingPreCullIouThreshold] = useState(DEFAULTS.trackingPreCullIouThreshold);
   const [trackingCleanInstanceCount, setTrackingCleanInstanceCount] = useState<number | null>(DEFAULTS.trackingCleanInstanceCount);
   const [trackingCleanIouThreshold, setTrackingCleanIouThreshold] = useState(DEFAULTS.trackingCleanIouThreshold);
+  // MOT trackers, identity linking and the classic additions (lib/trackerOptions.ts), kept together.
+  const [trackerOptions, setTrackerOptions] = useState<TrackerOptions>({ ...TRACKER_OPTION_DEFAULTS });
+  const patchTrackerOptions = (patch: Partial<TrackerOptions>) => setTrackerOptions((prev) => ({ ...prev, ...patch }));
   const [flowImgScale, setFlowImgScale] = useState(DEFAULTS.flowImgScale);
   const [flowWindowSize, setFlowWindowSize] = useState(DEFAULTS.flowWindowSize);
   const [flowMaxLevels, setFlowMaxLevels] = useState(DEFAULTS.flowMaxLevels);
@@ -745,8 +890,9 @@ function InferencePanelContent() {
     scoringReduction, trackingTargetInstanceCount, trackingPreCullToTarget,
     trackingPreCullIouThreshold, trackingCleanInstanceCount, trackingCleanIouThreshold,
     flowImgScale, flowWindowSize, flowMaxLevels, kfTrackFeatures, kfInitFrameCount, kfResetGapSize,
+    ...trackerOptions,
   };
-  const singleTrackingSetters: { [K in keyof TrackingValues]: (v: TrackingValues[K]) => void } = {
+  const singleTrackingSetters: { [K in Exclude<keyof TrackingValues, TrackerOptionKey>]: (v: TrackingValues[K]) => void } = {
     tracking: setTracking, trackerMethod: setTrackerMethod, similarityMethod: setSimilarityMethod,
     matchingMethod: setMatchingMethod, trackingWindowSize: setTrackingWindowSize,
     maxTracks: setMaxTracks, noMaxTracks: setNoMaxTracks, connectSingleBreaks: setConnectSingleBreaks,
@@ -758,9 +904,15 @@ function InferencePanelContent() {
     kfTrackFeatures: setKfTrackFeatures, kfInitFrameCount: setKfInitFrameCount, kfResetGapSize: setKfResetGapSize,
   };
   const setSingleTracking = (patch: Partial<TrackingValues>) => {
+    const trackerPatch: Partial<TrackerOptions> = {};
     for (const k of Object.keys(patch) as (keyof TrackingValues)[]) {
-      (singleTrackingSetters[k] as (v: unknown) => void)(patch[k]);
+      if ((TRACKER_OPTION_KEYS as readonly string[]).includes(k)) {
+        (trackerPatch as Record<string, unknown>)[k] = patch[k];
+      } else {
+        (singleTrackingSetters[k as Exclude<keyof TrackingValues, TrackerOptionKey>] as (v: unknown) => void)(patch[k]);
+      }
     }
+    if (Object.keys(trackerPatch).length > 0) patchTrackerOptions(trackerPatch);
   };
 
   // Several skeletons: each skeleton's own Max instances / peak threshold /
@@ -1107,6 +1259,10 @@ function InferencePanelContent() {
         trackingPreCullIouThreshold: (v) => v != null && setTrackingPreCullIouThreshold(v),
         trackingCleanInstanceCount: (v) => setTrackingCleanInstanceCount(v ?? null),
         trackingCleanIouThreshold: (v) => v != null && setTrackingCleanIouThreshold(v),
+        // Null is a value here (the tracker's preset / unset); resolve filled in every key.
+        ...(Object.fromEntries(
+          TRACKER_OPTION_KEYS.map((k) => [k, (v: unknown) => patchTrackerOptions({ [k]: v ?? TRACKER_OPTION_DEFAULTS[k] } as Partial<TrackerOptions>)]),
+        ) as { [K in TrackerOptionKey]: (v: unknown) => void }),
         flowImgScale: (v) => v != null && setFlowImgScale(v),
         flowWindowSize: (v) => v != null && setFlowWindowSize(v),
         flowMaxLevels: (v) => v != null && setFlowMaxLevels(v),
@@ -1196,6 +1352,7 @@ function InferencePanelContent() {
       minMatchPoints, minNewTrackPoints, scoringReduction,
       trackingTargetInstanceCount, trackingPreCullToTarget, trackingPreCullIouThreshold,
       trackingCleanInstanceCount, trackingCleanIouThreshold,
+      ...trackerOptions,
       flowImgScale, flowWindowSize, flowMaxLevels,
       kfTrackFeatures, kfInitFrameCount, kfNodeIndices, kfResetGapSize,
       ensureChannels, filterOverlapping, filterMethod, filterThreshold,
@@ -1210,6 +1367,13 @@ function InferencePanelContent() {
     };
   };
 
+
+  // Tracking settings the local sleap-nn can't run (too old, or a combination
+  // it would refuse): shown under Full Configuration and blocks Run. A worker
+  // runs the classic tracker instead (listed with the settings it ignores).
+  const localTrackingProblem = remoteEnabled
+    ? null
+    : localTrackingRunProblem(buildInferenceConfig(), sleapNnVersion, skeleton?.nodes?.length);
 
   // Save on every change (after the restore above has run).
   const settingsJson = JSON.stringify(
@@ -1776,6 +1940,14 @@ function InferencePanelContent() {
             {localV3Problem}
           </div>
         )}
+        {localTrackingProblem && (
+          <div
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-700 dark:text-amber-400"
+            data-testid="local-tracking-warning"
+          >
+            {localTrackingProblem}
+          </div>
+        )}
         {remoteEnabled && (() => {
           const cfg = buildInferenceConfig();
           const ignored = remoteIgnoredRunSettings(cfg, workerFeatures);
@@ -1829,7 +2001,7 @@ function InferencePanelContent() {
         <Button
           className="w-full h-8 text-xs"
           onClick={handleRunInference}
-          disabled={!canRun || (!remoteEnabled && workerGpuBusy)}
+          disabled={!canRun || !!localTrackingProblem || (!remoteEnabled && workerGpuBusy)}
           data-tutorial="run-inference-button"
         >
           <Play className="h-3.5 w-3.5 mr-1.5" /> {remoteEnabled ? "Run Remote Inference" : "Run Inference"}
@@ -2051,6 +2223,7 @@ function InferencePanelContent() {
           setTrackingPreCullIouThreshold(DEFAULTS.trackingPreCullIouThreshold);
           setTrackingCleanInstanceCount(DEFAULTS.trackingCleanInstanceCount);
           setTrackingCleanIouThreshold(DEFAULTS.trackingCleanIouThreshold);
+          setTrackerOptions({ ...TRACKER_OPTION_DEFAULTS });
           setFlowImgScale(DEFAULTS.flowImgScale);
           setFlowWindowSize(DEFAULTS.flowWindowSize);
           setFlowMaxLevels(DEFAULTS.flowMaxLevels);
@@ -2080,6 +2253,7 @@ function InferencePanelContent() {
           minMatchPoints, minNewTrackPoints, scoringReduction,
           trackingTargetInstanceCount, trackingPreCullToTarget, trackingPreCullIouThreshold,
           trackingCleanInstanceCount, trackingCleanIouThreshold,
+          ...trackerOptions,
           flowImgScale, flowWindowSize, flowMaxLevels,
           kfTrackFeatures, kfInitFrameCount, kfNodeIndices, kfResetGapSize,
           ensureChannels, filterOverlapping, filterMethod, filterThreshold,
@@ -2091,6 +2265,7 @@ function InferencePanelContent() {
                 ...skeletonRunSettings(activeRunSettings),
                 // What the run will use (a 1-node skeleton can't use OKS/IoU).
                 similarityMethod: similarityForNodeCount(activeRunSettings.similarityMethod, activeRun.skeleton.nodeNames.length),
+                motSimilarity: motSimilarityForNodeCount(activeRunSettings.motSimilarity, activeRun.skeleton.nodeNames.length),
               }
             : {}),
         }}
@@ -2146,6 +2321,10 @@ function InferencePanelContent() {
           if ("trackingPreCullIouThreshold" in updates) setTrackingPreCullIouThreshold(updates.trackingPreCullIouThreshold!);
           if ("trackingCleanInstanceCount" in updates) setTrackingCleanInstanceCount(updates.trackingCleanInstanceCount!);
           if ("trackingCleanIouThreshold" in updates) setTrackingCleanIouThreshold(updates.trackingCleanIouThreshold!);
+          const trackerPatch = Object.fromEntries(
+            Object.entries(updates).filter(([k]) => (TRACKER_OPTION_KEYS as readonly string[]).includes(k)),
+          ) as Partial<TrackerOptions>;
+          if (Object.keys(trackerPatch).length > 0) patchTrackerOptions(trackerPatch);
           if ("flowImgScale" in updates) setFlowImgScale(updates.flowImgScale!);
           if ("flowWindowSize" in updates) setFlowWindowSize(updates.flowWindowSize!);
           if ("flowMaxLevels" in updates) setFlowMaxLevels(updates.flowMaxLevels!);

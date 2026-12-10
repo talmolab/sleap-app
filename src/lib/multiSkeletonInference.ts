@@ -28,6 +28,13 @@ import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { INFERENCE_DEFAULTS } from "./inferenceDefaults";
 import { remoteIgnoredSettings } from "./remoteInferenceSupport";
+import {
+  localTrackerOptionsProblem,
+  motSimilarityForNodeCount,
+  TRACKER_OPTION_KEYS,
+  TRACKER_VALUE_CHECKS,
+  trackingSettingsProblem,
+} from "./trackerOptions";
 
 /** What the app knows about one model directory (from its training_config.yaml). */
 export interface ModelInfo {
@@ -451,6 +458,8 @@ export const SKELETON_RUN_SETTING_KEYS = [
   "trackingPreCullIouThreshold",
   "trackingCleanInstanceCount",
   "trackingCleanIouThreshold",
+  // MOT trackers, identity linking and the classic additions (lib/trackerOptions.ts).
+  ...TRACKER_OPTION_KEYS,
   "flowImgScale",
   "flowWindowSize",
   "flowMaxLevels",
@@ -497,6 +506,14 @@ const NULLABLE_SETTINGS = new Set<keyof SkeletonInferenceSettings>([
   "maxTracks",
   "trackingTargetInstanceCount",
   "trackingCleanInstanceCount",
+  "trackBuffer",
+  "minHits",
+  "trackHighThreshold",
+  "trackLowThreshold",
+  "newTrackThreshold",
+  "minMatchSimilarity",
+  "oksStddev",
+  "euclideanScale",
 ]);
 
 /**
@@ -517,7 +534,9 @@ export function resolveSkeletonInferenceSettings(saved: unknown): SkeletonInfere
       if (Array.isArray(v) && v.every((i) => Number.isInteger(i) && i >= 0)) out.kfNodeIndices = [...v];
       continue;
     }
-    const ok = NULLABLE_SETTINGS.has(key)
+    const ok = key in TRACKER_VALUE_CHECKS
+      ? TRACKER_VALUE_CHECKS[key](v)
+      : NULLABLE_SETTINGS.has(key)
       ? v === null || (typeof v === "number" && Number.isFinite(v))
       : typeof v === typeof out[key] && (typeof v !== "number" || Number.isFinite(v));
     if (ok) target[key] = v;
@@ -625,9 +644,31 @@ export function configForSkeletonRun(config: InferenceConfig, run: SkeletonRunSp
     skeletonRuns: undefined,
   };
   cfg.similarityMethod = similarityForNodeCount(cfg.similarityMethod, run.nodeCount);
+  cfg.motSimilarity = motSimilarityForNodeCount(cfg.motSimilarity, run.nodeCount);
   // sleap-nn tracks poses, not a box detector's boxes.
   if (run.pipeline === "bbox") cfg.tracking = false;
   return cfg;
+}
+
+/**
+ * Why a LOCAL run's tracking settings can't run (sleap-nn too old for them,
+ * or a combination it would refuse), checked against each skeleton's own run;
+ * null when they can. `nodeCount`: the single skeleton's node count (several
+ * skeletons: each run carries its own).
+ */
+export function localTrackingRunProblem(
+  config: InferenceConfig,
+  sleapNnVersion: string | null | undefined,
+  nodeCount?: number,
+): string | null {
+  const runs = config.skeletonRuns?.length
+    ? config.skeletonRuns.map((run) => ({ cfg: configForSkeletonRun(config, run), nodeCount: run.nodeCount }))
+    : [{ cfg: config, nodeCount }];
+  return (
+    localTrackerOptionsProblem(runs.map((r) => r.cfg), sleapNnVersion) ??
+    runs.map((r) => trackingSettingsProblem(r.cfg, r.nodeCount)).find((p) => p !== null) ??
+    null
+  );
 }
 
 /**

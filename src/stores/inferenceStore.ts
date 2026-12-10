@@ -16,6 +16,7 @@ import {
   type SkeletonRunSpec,
 } from "@/lib/multiSkeletonInference";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
+import type { CandidatesMethod, MotSimilarity, TrackerMethod } from "@/lib/trackerOptions";
 import { toast } from "@/lib/notify";
 import { isTauri } from "@/platform/index";
 import { appendLogLine, lastErrorLine, subprocessFailureMessage } from "@/lib/processLog";
@@ -132,7 +133,11 @@ export interface InferenceConfig {
 
   // Tracking
   tracking: boolean;
-  trackerMethod: "simple" | "flow" | "kalman";
+  /**
+   * "simple" / "flow" / "kalman": the classic tracker. Any other value is a
+   * modern MOT tracker (`--tracker`, sleap-nn >= 0.3.5); see lib/trackerOptions.ts.
+   */
+  trackerMethod: TrackerMethod;
   similarityMethod: "oks" | "iou" | "centroids" | "euclidean_dist";
   matchingMethod: "hungarian" | "greedy";
   trackingWindowSize: number;
@@ -147,6 +152,30 @@ export interface InferenceConfig {
   trackingPreCullIouThreshold: number;
   trackingCleanInstanceCount: number | null;
   trackingCleanIouThreshold: number;
+
+  // MOT trackers (trackerMethod is a MOT tracker). Null = the tracker's preset.
+  /** Geometric similarity (`--scoring_method`); "auto" = the tracker's preset. */
+  motSimilarity: MotSimilarity;
+  trackBuffer: number | null;
+  minHits: number | null;
+  trackHighThreshold: number | null;
+  trackLowThreshold: number | null;
+  newTrackThreshold: number | null;
+  minMatchSimilarity: number | null;
+  /** Appearance trackers: a minimum cosine, "auto" (calibrated per video), or null (preset). */
+  appearanceThreshold: number | "auto" | null;
+  /** Identity linking at the end of each video (`--link_tracklets`), either tracker family. */
+  linkTracklets: boolean;
+
+  // Classic tracker additions
+  /** Candidate maker (`--candidates_method`); "auto" = sleap-nn's choice. */
+  candidatesMethod: CandidatesMethod;
+  /** OKS keypoint spread (`--oks_stddev`, OKS similarity only); null = sleap-nn's default. */
+  oksStddev: number | null;
+  /** Appearance blend weight (`--appearance_weight`, Simple tracker only); 0 = geometry only. */
+  appearanceWeight: number;
+  /** Distance scale in px for the appearance blend on a distance score (`--euclidean_scale`). */
+  euclideanScale: number | null;
 
   // Optical flow
   flowImgScale: number;
@@ -756,6 +785,29 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
             return;
           }
         }
+      }
+    }
+    // Tracker options (MOT trackers, identity linking, appearance blend): a
+    // local sleap-nn too old for them, or settings it would refuse, stop here
+    // instead of with a CLI usage error (or, for the appearance blend, after
+    // the whole inference). A Connect worker runs the classic tracker and
+    // doesn't apply them (the panel says so), so remote runs aren't stopped.
+    if (!remoteOpts?.remote) {
+      const [{ useEnvironmentStore }, { installedSleapNnVersion }, { localTrackingRunProblem }] =
+        await Promise.all([
+          import("@/stores/environmentStore"),
+          import("@/lib/sleapNnVersion"),
+          import("@/lib/multiSkeletonInference"),
+        ]);
+      const trackerProblem = localTrackingRunProblem(
+        config,
+        installedSleapNnVersion(useEnvironmentStore.getState()),
+        useAppStore.getState().skeleton?.nodes?.length,
+      );
+      if (trackerProblem) {
+        set({ status: "error", error: trackerProblem });
+        toast.error("Tracking settings can't run", { description: trackerProblem });
+        return;
       }
     }
     // The predictions come back into the project: a View only project asks

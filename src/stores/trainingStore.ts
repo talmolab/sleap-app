@@ -38,6 +38,7 @@ import {
   type RelayTransferDecision,
 } from "@/lib/protocolV1/relayGuard";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { isBboxHeadKey } from "@/lib/bboxModels";
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
@@ -1157,6 +1158,7 @@ export function buildPostTrainingInferenceConfig(opts: {
     trackingPreCullIouThreshold: 0,
     trackingCleanInstanceCount: null,
     trackingCleanIouThreshold: 0,
+    ...TRACKER_OPTION_DEFAULTS,
     flowImgScale: 1.0,
     flowWindowSize: 21,
     flowMaxLevels: 3,
