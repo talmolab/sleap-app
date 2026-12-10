@@ -9,6 +9,7 @@ import {
   pickInferenceSubcommand,
   MIN_SLEAP_NN_PREDICT_VERSION,
 } from "@/platform/inferenceArgs";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 
 /** A complete top-down, no-tracking, no-filter baseline config. */
 function baseConfig(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
@@ -65,6 +66,7 @@ function baseConfig(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
     filterMinMeanNodeScore: null,
     filterMinInstanceScore: null,
     filterMinCentroidDistance: null,
+    ...TRACKER_OPTION_DEFAULTS,
     ...overrides,
   };
 }
