@@ -385,6 +385,13 @@ export interface AppState {
   insetZoom: number;
   /** Show the zoomed-in magnifier while dragging/placing a node or holding Shift. Persisted. */
   showInset: boolean;
+  /**
+   * How the Full Configuration windows (Training, Inference, and the
+   * Preferences defaults editor) lay out their settings: "full" (one
+   * section per heading, with a jump list) or "condensed" (PyQt SLEAP's
+   * boxes and order). The last choice is kept. Persisted.
+   */
+  fullConfigView: "full" | "condensed";
   trailLength: number;
   trailShade: string;
   /** Frames moved by Ctrl+Left/Right (PyQt pref "medium step size"). Persisted. */
@@ -1092,6 +1099,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "insetSize",
   "insetZoom",
   "showInset",
+  "fullConfigView",
   "defaultToPan",
   "seekbarHeaderGraph",
   "seekbarHeaderReduction",
@@ -1248,6 +1256,7 @@ export const useAppStore = create<AppState>()(
       insetSize: 400,
       insetZoom: 2,
       showInset: true,
+      fullConfigView: "full",
       trailLength: 0,
       trailShade: "Normal",
       mediumStepSize: STEP_SIZES.medium,
