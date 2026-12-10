@@ -15,7 +15,6 @@ describe("staged image folders", () => {
   const folder = {
     path: "/d/frames",
     frames: pickedFromPaths(["/d/frames/a.png", "/d/frames/b.png"]),
-    skipped: ["notes.txt"],
     skippedCount: 1,
     subfolderCount: 0,
   };

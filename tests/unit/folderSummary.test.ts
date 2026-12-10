@@ -19,22 +19,21 @@ describe("folderSummary", () => {
     expect(imageCountText(12400)).toBe("12,400 images");
   });
 
-  it("names the first skipped files and counts the rest", () => {
-    expect(skippedText({ skipped: [], skippedCount: 0, subfolderCount: 0 })).toBe("");
-    expect(skippedText({ skipped: [], skippedCount: 0, subfolderCount: 2 })).toBe("Skipped 2 subfolders");
-    expect(
-      skippedText({ skipped: ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"], skippedCount: 8, subfolderCount: 1 })
-    ).toBe("Skipped 8 files (a.txt, b.txt, c.txt, d.txt, e.txt, +3 more) and 1 subfolder");
+  it("counts what is skipped, never naming it", () => {
+    expect(skippedText({ skippedCount: 0, subfolderCount: 0 })).toBe("");
+    expect(skippedText({ skippedCount: 0, subfolderCount: 2 })).toBe("Skipped 2 subfolders");
+    expect(skippedText({ skippedCount: 1, subfolderCount: 0 })).toBe("Skipped 1 file");
+    expect(skippedText({ skippedCount: 1200, subfolderCount: 1 })).toBe("Skipped 1,200 files and 1 subfolder");
   });
 
   it("writes one preview line per folder", () => {
-    const listing = { images: ["/f/a.png", "/f/b.png"], skipped: [], skippedCount: 0, subfolderCount: 0 };
+    const listing = { images: ["/f/a.png", "/f/b.png"], skippedCount: 0, subfolderCount: 0 };
     expect(folderPreviewLine("/f", listing)).toBe("f/: 2 images");
   });
 
   it("explains an image-less folder", () => {
     expect(noImagesText("/f", null)).toBe("No images in f/");
-    expect(noImagesText("/f", { images: [], skipped: [], skippedCount: 0, subfolderCount: 3 })).toBe(
+    expect(noImagesText("/f", { images: [], skippedCount: 0, subfolderCount: 3 })).toBe(
       "No images in f/ (only 3 subfolders)"
     );
   });

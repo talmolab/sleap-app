@@ -16,7 +16,7 @@ const mockChoice = vi.fn(async (req: { title: string; message: string }) => {
   choiceRequests.push(req);
   return choiceAnswer;
 });
-type Listing = { images: string[]; skipped: string[]; skippedCount: number; subfolderCount: number };
+type Listing = { images: string[]; skippedCount: number; subfolderCount: number };
 let listings: Record<string, Listing> = {};
 const mockInvoke = vi.fn(async (cmd: string, args: { path: string }) =>
   cmd.endsWith("list_image_files") ? (listings[args.path] ?? null) : null
@@ -33,7 +33,6 @@ const { routeDroppedPaths } = await import("@/lib/windowDrop");
 
 const FRAMES: Listing = {
   images: ["/d/frames/f10.png", "/d/frames/f2.png", "/d/frames/f1.png"],
-  skipped: ["a.txt", "b.yaml"],
   skippedCount: 2,
   subfolderCount: 1,
 };
@@ -53,7 +52,7 @@ describe("dropping an image folder on the Welcome screen", () => {
     expect(choiceRequests).toHaveLength(1);
     expect(choiceRequests[0]!.title).toBe("Open this image folder?");
     expect(choiceRequests[0]!.message).toBe(
-      "frames/: 3 images. Skipped 2 files (a.txt, b.yaml) and 1 subfolder"
+      "frames/: 3 images. Skipped 2 files and 1 subfolder"
     );
     expect(mockOpenOrFocusMedia).toHaveBeenCalledWith(["/d/frames/"]);
   });
@@ -70,11 +69,11 @@ describe("dropping an image folder on the Welcome screen", () => {
   });
 
   it("says a folder has no images, naming what it holds, without a dialog", async () => {
-    listings = { "/d/empty": { images: [], skipped: ["notes.txt"], skippedCount: 1, subfolderCount: 0 } };
+    listings = { "/d/empty": { images: [], skippedCount: 1, subfolderCount: 0 } };
     await routeDroppedPaths(["/d/empty"]);
     expect(mockChoice).not.toHaveBeenCalled();
     expect(mockToast).toHaveBeenCalledTimes(1);
-    expect(mockToast).toHaveBeenCalledWith("No images in empty/ (only 1 file (notes.txt))");
+    expect(mockToast).toHaveBeenCalledWith("No images in empty/ (only 1 file)");
   });
 
   it("opens a dropped video straight away, with no preview", async () => {
@@ -91,7 +90,7 @@ describe("dropping an image folder on a loaded project", () => {
     expect(choiceRequests).toHaveLength(1);
     const msg = choiceRequests[0]!.message;
     expect(msg).toContain("this folder's images");
-    expect(msg).toContain("frames/: 3 images. Skipped 2 files (a.txt, b.yaml) and 1 subfolder");
+    expect(msg).toContain("frames/: 3 images. Skipped 2 files and 1 subfolder");
     expect(msg).not.toContain("f10.png");
     expect(msg).not.toContain("these 3 files");
   });

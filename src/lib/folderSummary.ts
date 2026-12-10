@@ -1,15 +1,13 @@
 /**
  * What a dropped image folder will add, in words, for the preview before
- * anything is added: how many images, and what is left out (other files by
- * name, subfolders by count). Never lists the images themselves. Pure.
+ * anything is added: how many images, and how many other files and
+ * subfolders are left out. Counts only, never names: a list gets long. Pure.
  */
 
 /** A folder's directory read (native `list_image_files`). */
 export interface FolderListing {
   /** Image files directly inside, absolute paths, naturally sorted. */
   images: string[];
-  /** The first few other visible files' names. */
-  skipped: string[];
   /** How many visible non-image files there were in all. */
   skippedCount: number;
   /** Subfolders, never looked inside. */
@@ -33,17 +31,13 @@ export function imageCountText(count: number): string {
 
 /**
  * What the folder leaves out, or "" when nothing:
- * "Skipped 3 files (notes.txt, a.yaml, b.json) and 2 subfolders".
+ * "Skipped 3 files and 2 subfolders".
  */
 export function skippedText(
-  listing: Pick<FolderListing, "skipped" | "skippedCount" | "subfolderCount">
+  listing: Pick<FolderListing, "skippedCount" | "subfolderCount">
 ): string {
   const parts: string[] = [];
-  if (listing.skippedCount > 0) {
-    const more = listing.skippedCount - listing.skipped.length;
-    const names = listing.skipped.join(", ") + (more > 0 ? `, +${more.toLocaleString("en-US")} more` : "");
-    parts.push(`${plural(listing.skippedCount, "file")} (${names})`);
-  }
+  if (listing.skippedCount > 0) parts.push(plural(listing.skippedCount, "file"));
   if (listing.subfolderCount > 0) parts.push(plural(listing.subfolderCount, "subfolder"));
   return parts.length ? `Skipped ${parts.join(" and ")}` : "";
 }
@@ -54,7 +48,7 @@ export function folderPreviewLine(path: string, listing: FolderListing): string 
   return `${folderLabel(path)}: ${imageCountText(listing.images.length)}${skipped ? `. ${skipped}` : ""}`;
 }
 
-/** "No images in frames/" (plus what it does hold), for a folder with none. */
+/** "No images in frames/ (only 2 files)", for a folder with none. */
 export function noImagesText(path: string, listing: FolderListing | null): string {
   const skipped = listing ? skippedText(listing) : "";
   return `No images in ${folderLabel(path)}${skipped ? ` (${skipped.replace(/^Skipped /, "only ")})` : ""}`;

@@ -43,7 +43,12 @@ async function stageDroppedPaths(
       toast(noImagesText(p, listing));
       continue;
     }
-    folders.push({ path: p, ...listing, frames: pickedFromPaths(listing.images) });
+    folders.push({
+      path: p,
+      frames: pickedFromPaths(listing.images),
+      skippedCount: listing.skippedCount,
+      subfolderCount: listing.subfolderCount,
+    });
   }
   return { picked, folders, ignored };
 }
@@ -63,7 +68,6 @@ function stageDroppedFiles(files: File[]): { picked: PickedVideoFile[]; folders:
   const folders = [...byFolder.entries()].map(([id, frames]) => ({
     path: id.slice(id.indexOf(":") + 1),
     frames: pickedFromFiles(frames),
-    skipped: [],
     skippedCount: 0,
     subfolderCount: 0,
   }));

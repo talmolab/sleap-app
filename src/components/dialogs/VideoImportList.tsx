@@ -41,7 +41,6 @@ export interface StagedFolder {
   path: string;
   /** Its images, naturally sorted; they become one image-sequence video. */
   frames: PickedVideoFile[];
-  skipped: string[];
   skippedCount: number;
   subfolderCount: number;
 }
