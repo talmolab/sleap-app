@@ -1,9 +1,10 @@
 /**
  * Skeleton legend for projects that use several skeletons (e.g. mice +
  * pellets): one row per skeleton with its marker shape in its colour, its
- * name and how many of its instances are on this frame. A palette button
- * turns skeleton colours on/off (shapes stay); ✕ hides the legend (the
- * status bar's skeleton marker brings it back).
+ * name and how many of its instances are on this frame. Clicking a row picks
+ * that skeleton's colour and node shape (kept per project, not in the .slp).
+ * A palette button turns skeleton colours on/off (shapes stay); ✕ hides the
+ * legend (the status bar's skeleton marker brings it back).
  *
  * Where it sits is a hand-test choice (dev switch `?skeletonLegend=`):
  * `top-left` (default) or `top-right` on the video, or `status-bar` (drawn
@@ -12,11 +13,19 @@
  * Renders nothing on single-skeleton projects.
  */
 
-import { Palette, X } from "lucide-react";
+import { Palette, RotateCcw, X } from "lucide-react";
 import type { LabeledFrame, Skeleton } from "@talmolab/sleap-io.js";
 import type { MarkerShape } from "@/canvas/SkeletonRenderer";
-import { rgbToCSS } from "@/lib/colorPalettes";
-import { legendEntries, type SkeletonStyle } from "@/lib/skeletonStyle";
+import { rgbToCSS, rgbToHex } from "@/lib/colorPalettes";
+import {
+  legendEntries,
+  PICKABLE_SHAPES,
+  SKELETON_COLORS,
+  type SkeletonStyle,
+  type SkeletonStyleOverride,
+} from "@/lib/skeletonStyle";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useProjectKey } from "@/hooks/useSkeletonStyles";
 import { skeletonDisplayName } from "@/lib/multiSkeleton";
 import { devSwitch } from "@/lib/devSwitch";
 import { useSkeletonOverlayStore } from "@/stores/skeletonOverlayStore";
@@ -57,30 +66,152 @@ function frameCounts(
   return out;
 }
 
+const SHAPE_NAMES: Record<MarkerShape, string> = {
+  circle: "Circle",
+  square: "Square",
+  diamond: "Diamond",
+  triangle: "Triangle",
+  cross: "Cross",
+};
+
+/** Pick one skeleton's colour and node shape (opened from its legend row). */
+function SkeletonStylePicker({ style, name }: { style: SkeletonStyle; name: string }) {
+  const projectKey = useProjectKey();
+  const colorBySkeleton = useSkeletonOverlayStore((s) => s.colorBySkeleton);
+  const skeletonName = style.skeleton.name ?? "";
+  const pick = useSkeletonOverlayStore((s) => s.styleOverrides[projectKey]?.[skeletonName]);
+  const setPick = (patch: SkeletonStyleOverride | null) =>
+    useSkeletonOverlayStore.getState().setStyleOverride(projectKey, skeletonName, patch);
+  const current = style.color ? rgbToHex(style.color).toLowerCase() : "instance";
+  const swatch = "size-6 rounded-full border-2 outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  return (
+    <div className="space-y-3 text-sm" data-testid="skeleton-style-picker">
+      <div className="font-medium">{name}</div>
+      <div className="space-y-1.5">
+        <div className="text-xs text-muted-foreground">Colour</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className={cn("h-6 rounded-full border px-2 text-xs", current === "instance" ? "border-foreground" : "border-border")}
+            aria-pressed={current === "instance"}
+            onClick={() => setPick({ color: "instance" })}
+          >
+            Instance colours
+          </button>
+          {SKELETON_COLORS.map((c) => {
+            const hex = rgbToHex(c).toLowerCase();
+            return (
+              <button
+                key={hex}
+                type="button"
+                className={cn(swatch, current === hex ? "border-foreground" : "border-transparent")}
+                style={{ background: rgbToCSS(c) }}
+                aria-label={`Colour ${hex}`}
+                aria-pressed={current === hex}
+                onClick={() => setPick({ color: hex })}
+              />
+            );
+          })}
+          <label className="relative size-6 cursor-pointer" title="Any colour">
+            <input
+              type="color"
+              className="absolute inset-0 size-6 cursor-pointer rounded-full border-0 p-0 opacity-0"
+              value={current === "instance" ? "#ffffff" : current}
+              onChange={(e) => setPick({ color: e.target.value })}
+              aria-label="Any colour"
+            />
+            <span className="block size-6 rounded-full border border-border bg-[conic-gradient(red,yellow,lime,cyan,blue,magenta,red)]" />
+          </label>
+        </div>
+        {!colorBySkeleton && (
+          <p className="text-xs text-muted-foreground">Skeleton colours are off (palette button), so instances keep their usual colours.</p>
+        )}
+      </div>
+      <div className="space-y-1.5">
+        <div className="text-xs text-muted-foreground">Node shape</div>
+        <div className="flex gap-1.5">
+          {PICKABLE_SHAPES.map((sh) => (
+            <button
+              key={sh}
+              type="button"
+              className={cn(
+                "flex size-8 items-center justify-center rounded-md border",
+                style.shape === sh ? "border-foreground bg-accent" : "border-border hover:bg-accent/50",
+              )}
+              aria-label={SHAPE_NAMES[sh]}
+              title={SHAPE_NAMES[sh]}
+              aria-pressed={style.shape === sh}
+              onClick={() => setPick({ shape: sh })}
+            >
+              <ShapeIcon shape={sh} color={rgbToCSS(style.swatch)} />
+            </button>
+          ))}
+        </div>
+      </div>
+      {pick && (
+        <button
+          type="button"
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setPick(null)}
+        >
+          <RotateCcw className="size-3" /> Reset to automatic
+        </button>
+      )}
+    </div>
+  );
+}
+
 function LegendRows({
   entries,
   counts,
   skeletons,
   inline = false,
+  editable = false,
 }: {
   entries: SkeletonStyle[];
   counts: Map<SkeletonStyle, number>;
   skeletons: readonly Skeleton[];
   inline?: boolean;
+  /** Each row opens its colour / shape picker. */
+  editable?: boolean;
 }) {
   return (
     <>
-      {entries.map((e) => (
-        <span
-          key={skeletons.indexOf(e.skeleton)}
-          className={cn("flex items-center gap-1.5 whitespace-nowrap", inline ? "" : "leading-5")}
-          data-testid="skeleton-legend-row"
-        >
-          <ShapeIcon shape={e.shape} color={rgbToCSS(e.swatch)} />
-          <span>{skeletonDisplayName(e.skeleton, skeletons)}</span>
-          <span className="opacity-60 tabular-nums">{counts.get(e) ?? 0}</span>
-        </span>
-      ))}
+      {entries.map((e) => {
+        const name = skeletonDisplayName(e.skeleton, skeletons);
+        const row = (
+          <>
+            <ShapeIcon shape={e.shape} color={rgbToCSS(e.swatch)} />
+            <span>{name}</span>
+            <span className="opacity-60 tabular-nums">{counts.get(e) ?? 0}</span>
+          </>
+        );
+        const cls = cn("flex items-center gap-1.5 whitespace-nowrap", inline ? "" : "leading-5");
+        if (!editable) {
+          return (
+            <span key={skeletons.indexOf(e.skeleton)} className={cls} data-testid="skeleton-legend-row">
+              {row}
+            </span>
+          );
+        }
+        return (
+          <Popover key={skeletons.indexOf(e.skeleton)}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={cn(cls, "-mx-1 w-[calc(100%+0.5rem)] rounded px-1 text-left hover:bg-white/10")}
+                data-testid="skeleton-legend-row"
+                title={`Colour and shape of ${name}`}
+              >
+                {row}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" side="right" className="w-64">
+              <SkeletonStylePicker style={e} name={name} />
+            </PopoverContent>
+          </Popover>
+        );
+      })}
     </>
   );
 }
@@ -131,7 +262,7 @@ export function SkeletonLegend({
           <X className="size-3" />
         </button>
       </div>
-      <LegendRows entries={entries} counts={counts} skeletons={skeletons} />
+      <LegendRows entries={entries} counts={counts} skeletons={skeletons} editable />
     </div>
   );
 }

@@ -44,7 +44,7 @@ beforeAll(() => {
 beforeEach(() => {
   cleanup();
   useAppStore.setState(useAppStore.getInitialState());
-  useSkeletonOverlayStore.setState({ colorBySkeleton: true, showLegend: true });
+  useSkeletonOverlayStore.setState({ colorBySkeleton: true, showLegend: true, styleOverrides: {} });
   localStorage.removeItem("sleap.dev.skeletonLegend");
   localStorage.removeItem("sleap.dev.skeletonColors");
 });
@@ -211,5 +211,57 @@ describe("SkeletonLegend and the status-bar marker", () => {
     useAppStore.getState().setLabels(new Labels({ skeletons: [makeMouseSkeleton()] }), "one.slp");
     render(<SkeletonCountMarker />);
     expect(screen.queryByTestId("skeleton-count-marker")).toBeNull();
+  });
+});
+
+describe("picked colours and shapes", () => {
+  it("a picked colour and shape replace the automatic ones", () => {
+    const { labels, mouse, pellet } = makeTwoSkeletonProject();
+    const styles = skeletonStyles(labels, "others", { pellet: { color: "#ff0000", shape: "triangle" } });
+    expect(styles.get(pellet)).toMatchObject({ color: [255, 0, 0], shape: "triangle", swatch: [255, 0, 0] });
+    expect(styles.get(mouse)).toMatchObject({ color: null, shape: "circle" });
+  });
+
+  it("instance colours can be picked for a coloured skeleton, and a colour for the main one", () => {
+    const { labels, mouse, pellet } = makeTwoSkeletonProject();
+    const styles = skeletonStyles(labels, "others", { pellet: { color: "instance" }, mouse: { color: "#00ff00" } });
+    expect(styles.get(pellet)!.color).toBeNull();
+    expect(styles.get(mouse)!.color).toEqual([0, 255, 0]);
+  });
+
+  it("picking one skeleton's colour doesn't shift another's", () => {
+    const { labels, pellet } = makeTwoSkeletonProject();
+    const styles = skeletonStyles(labels, "all", { mouse: { color: "#123456" } });
+    expect(styles.get(pellet)!.color).toEqual(SKELETON_COLORS[1]);
+  });
+
+  it("with skeleton colours off, picked colours wait but picked shapes apply", () => {
+    const { labels, pellet } = makeTwoSkeletonProject();
+    const styles = skeletonStyles(labels, "shape", { pellet: { color: "#ff0000", shape: "cross" } });
+    expect(styles.get(pellet)).toMatchObject({ color: null, shape: "cross" });
+  });
+
+  it("the store keeps picks per project and resets them", () => {
+    const st = () => useSkeletonOverlayStore.getState();
+    st().setStyleOverride("a.slp", "pellet", { color: "#ff0000" });
+    st().setStyleOverride("a.slp", "pellet", { shape: "diamond" });
+    st().setStyleOverride("b.slp", "pellet", { shape: "cross" });
+    expect(st().styleOverrides["a.slp"]).toEqual({ pellet: { color: "#ff0000", shape: "diamond" } });
+    expect(st().styleOverrides["b.slp"]).toEqual({ pellet: { shape: "cross" } });
+    st().setStyleOverride("a.slp", "pellet", null);
+    expect(st().styleOverrides["a.slp"]).toBeUndefined();
+  });
+
+  it("clicking a legend row opens its picker, and a shape there is kept for this project", async () => {
+    const { labels, pellet } = makeTwoSkeletonProject();
+    useAppStore.setState({ labels, filename: "pellets.slp", projectPath: null } as never);
+    const styles = skeletonStyles(labels, "others");
+    render(<SkeletonLegend styles={styles} frame={labels.labeledFrames[0]} />);
+    const pelletRow = screen.getAllByTestId("skeleton-legend-row").find((r) => r.textContent?.startsWith("pellet"))!;
+    fireEvent.click(pelletRow);
+    const picker = await screen.findByTestId("skeleton-style-picker");
+    expect(picker.textContent).toContain("pellet");
+    fireEvent.click(screen.getByRole("button", { name: "Diamond" }));
+    expect(useSkeletonOverlayStore.getState().styleOverrides["pellets.slp"]).toEqual({ [pellet.name!]: { shape: "diamond" } });
   });
 });

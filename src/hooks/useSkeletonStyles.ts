@@ -6,7 +6,8 @@
 import { useMemo } from "react";
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
-import { useSkeletonOverlayStore } from "@/stores/skeletonOverlayStore";
+import { NO_STYLE_OVERRIDES, useSkeletonOverlayStore } from "@/stores/skeletonOverlayStore";
+import { resolveProjectKey } from "@/lib/trackColorOverrides";
 import {
   SKELETON_COLOR_MODES,
   skeletonStyles,
@@ -21,6 +22,13 @@ export function skeletonColorMode(colorBySkeleton: boolean): SkeletonColorMode {
   return devSwitch("skeletonColors", SKELETON_COLOR_MODES);
 }
 
+/** The open project's key for per-project picks (same as track colours'). */
+export function useProjectKey(): string {
+  const projectPath = useAppStore((s) => s.projectPath);
+  const filename = useAppStore((s) => s.filename);
+  return resolveProjectKey(projectPath, filename);
+}
+
 export function useSkeletonStyles(): Map<Skeleton, SkeletonStyle> {
   const labels = useAppStore((s) => s.labels);
   // Instances change on edits (editSeq) and undo (overlayVersion); the
@@ -29,13 +37,15 @@ export function useSkeletonStyles(): Map<Skeleton, SkeletonStyle> {
   const overlayVersion = useAppStore((s) => s.overlayVersion);
   const skeletonObjects = useAppStore((s) => s.labels?.skeletons.length ?? 0);
   const colorBySkeleton = useSkeletonOverlayStore((s) => s.colorBySkeleton);
+  const projectKey = useProjectKey();
+  const overrides = useSkeletonOverlayStore((s) => s.styleOverrides[projectKey] ?? NO_STYLE_OVERRIDES);
   return useMemo(
     () =>
       // One skeleton object: nothing to tell apart, skip the instance scan.
       skeletonObjects < 2
         ? new Map()
-        : skeletonStyles(labels, skeletonColorMode(colorBySkeleton)),
+        : skeletonStyles(labels, skeletonColorMode(colorBySkeleton), overrides),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [labels, editSeq, overlayVersion, skeletonObjects, colorBySkeleton],
+    [labels, editSeq, overlayVersion, skeletonObjects, colorBySkeleton, overrides],
   );
 }

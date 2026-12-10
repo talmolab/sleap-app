@@ -9,7 +9,7 @@
  */
 
 import type { Instance, Labels, Skeleton } from "@talmolab/sleap-io.js";
-import type { RGB } from "@/lib/colorPalettes";
+import { hexToRgb, type RGB } from "@/lib/colorPalettes";
 import type { MarkerShape } from "@/canvas/SkeletonRenderer";
 import { sameSkeletonStructure } from "@/lib/skeletonStructure";
 
@@ -28,6 +28,19 @@ export const SKELETON_COLORS: readonly RGB[] = [
 
 /** Node-marker shapes by skeleton position (the first keeps circles). */
 export const SKELETON_SHAPES: readonly MarkerShape[] = ["circle", "square", "diamond", "triangle"];
+
+/** Every shape a skeleton can pick in the legend. */
+export const PICKABLE_SHAPES: readonly MarkerShape[] = ["circle", "square", "diamond", "triangle", "cross"];
+
+/**
+ * A skeleton's look chosen by hand in the legend (a local, per-project viewing
+ * preference, never written to the .slp). `color` is a hex colour, or
+ * `"instance"` to keep the usual instance/track colours.
+ */
+export interface SkeletonStyleOverride {
+  color?: string;
+  shape?: MarkerShape;
+}
 
 /**
  * How skeleton colours apply (dev switch `skeletonColors` for the hand test):
@@ -90,6 +103,8 @@ const NEUTRAL_SWATCH: RGB = [220, 220, 220];
 export function skeletonStyles(
   labels: LabelsLike | null | undefined,
   mode: SkeletonColorMode,
+  /** Hand-picked looks by skeleton name (see {@link SkeletonStyleOverride}). */
+  overrides: Readonly<Record<string, SkeletonStyleOverride>> = {},
 ): Map<Skeleton, SkeletonStyle> {
   const out = new Map<Skeleton, SkeletonStyle>();
   // Identical copies (old files) are one skeleton to the user: one style.
@@ -112,11 +127,19 @@ export function skeletonStyles(
   let colorIdx = 0;
   ordered.forEach((g, i) => {
     const keepColors = mode === "shape" || (mode === "others" && g === primary);
-    const color = keepColors ? null : SKELETON_COLORS[colorIdx++ % SKELETON_COLORS.length];
+    // Every non-primary skeleton takes its palette slot, picked or not, so
+    // choosing one skeleton's colour never shifts the others'.
+    let color = keepColors ? null : SKELETON_COLORS[colorIdx++ % SKELETON_COLORS.length];
+    const pick = overrides[g.members[0].name ?? ""] ?? {};
+    // A picked colour applies while skeleton colours are on (palette button);
+    // with them off, every skeleton keeps the instance colours.
+    if (pick.color && mode !== "shape") {
+      color = pick.color === "instance" ? null : (hexToRgb(pick.color) ?? color);
+    }
     const style: SkeletonStyle = {
       skeleton: g.members[0],
       color,
-      shape: SKELETON_SHAPES[i % SKELETON_SHAPES.length],
+      shape: pick.shape ?? SKELETON_SHAPES[i % SKELETON_SHAPES.length],
       swatch: color ?? NEUTRAL_SWATCH,
       instances: g.instances,
     };
