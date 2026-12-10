@@ -37,25 +37,58 @@ function formatValue(metric: InstanceMetric, v: number | null): string {
   return metric === "distance" ? `${v.toFixed(1)} px` : metric === "pck" ? `${Math.round(v * 100)}%` : v.toFixed(3);
 }
 
-export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; pckThreshold: number }) {
-  const [modelIdx, setModelIdx] = useState(0);
-  const [metric, setMetric] = useState<InstanceMetric>("distance");
-  const [threshold, setThreshold] = useState<number | null>(null);
-  const [worstNode, setWorstNode] = useState<number | null>(null);
-  const [videoQuery, setVideoQuery] = useState("");
+/** The Instances tab's choices, kept by the window so they survive a trip to the video. */
+export interface InstancesView {
+  modelIdx: number;
+  metric: InstanceMetric;
+  threshold: number | null;
+  worstNode: number | null;
+  videoQuery: string;
+  timelineVideo: string | null;
+}
+
+export const DEFAULT_INSTANCES_VIEW: InstancesView = {
+  modelIdx: 0,
+  metric: "distance",
+  threshold: null,
+  worstNode: null,
+  videoQuery: "",
+  timelineVideo: null,
+};
+
+/** Called to open an instance's frame on the video, with that model's predictions. */
+export type ShowInstance = (model: EvalModel, videoPath: string, frameIdx: number) => void;
+
+export function EvalInstances({
+  models,
+  pckThreshold,
+  view,
+  onViewChange,
+  onShow,
+}: {
+  models: EvalModel[];
+  pckThreshold: number;
+  view: InstancesView;
+  onViewChange: (next: InstancesView) => void;
+  onShow?: ShowInstance;
+}) {
+  const { modelIdx, metric, threshold, worstNode, videoQuery, timelineVideo } = view;
+  const set = (patch: Partial<InstancesView>) => onViewChange({ ...view, ...patch });
+  // Filters are per model and metric: changing either starts them over.
+  const setModelIdx = (i: number) => set({ modelIdx: i, threshold: null, worstNode: null });
+  const setMetric = (m: InstanceMetric) => set({ metric: m, threshold: null, worstNode: null });
+  const setThreshold = (v: number | null) => set({ threshold: v });
+  const setWorstNode = (v: number | null) => set({ worstNode: v });
+  const setVideoQuery = (v: string) => set({ videoQuery: v });
+  const setTimelineVideo = (v: string) => set({ timelineVideo: v });
   const [limit, setLimit] = useState(PAGE);
   const model = models[Math.min(modelIdx, models.length - 1)];
   const oksAvailable = !!instanceOks(model?.metrics);
 
-  // Filters are per model and metric: start over when either changes.
+  useEffect(() => setLimit(PAGE), [modelIdx, metric]);
   useEffect(() => {
-    setThreshold(null);
-    setWorstNode(null);
-    setLimit(PAGE);
-  }, [modelIdx, metric]);
-  useEffect(() => {
-    if (metric === "oks" && !oksAvailable) setMetric("distance");
-  }, [metric, oksAvailable]);
+    if (metric === "oks" && !oksAvailable) onViewChange({ ...view, metric: "distance", threshold: null, worstNode: null });
+  }, [metric, oksAvailable, view, onViewChange]);
 
   const scores = useMemo(() => instanceScores(model?.metrics, metric, pckThreshold), [model, metric, pckThreshold]);
   const ranked = useMemo(() => rankWorst(scores, metric), [scores, metric]);
@@ -74,27 +107,48 @@ export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; p
     for (const s of scores) counts.set(s.videoPath, (counts.get(s.videoPath) ?? 0) + 1);
     return [...counts].sort((a, b) => b[1] - a[1]).map(([v]) => v);
   }, [scores]);
-  const [timelineVideo, setTimelineVideo] = useState<string | null>(null);
   const video = timelineVideo && videos.includes(timelineVideo) ? timelineVideo : (videos[0] ?? null);
 
   const timeline = useMemo(() => {
-    const series = models.flatMap((m) => {
+    const withPoints = models.flatMap((m) => {
       const pts = instanceScores(m.metrics, metric, pckThreshold)
         .filter((s) => s.videoPath === video && s.value !== null)
         .sort((a, b) => a.frameIdx - b.frameIdx);
-      return pts.length ? [{ label: m.name, color: m.color, x: pts.map((p) => p.frameIdx), y: pts.map((p) => p.value), dots: true }] : [];
+      return pts.length ? [{ model: m, pts }] : [];
     });
+    const series = withPoints.map(({ model: m, pts }) => ({
+      label: m.name,
+      color: m.color,
+      x: pts.map((p) => p.frameIdx),
+      y: pts.map((p) => p.value),
+      dots: true,
+    }));
     const top = lowerIsBetter(metric)
       ? Math.max(1, ...series.flatMap((s) => s.y.filter((v): v is number => v !== null)))
       : 1;
-    return { series, top };
+    return { series, models: withPoints.map((w) => w.model), top };
   }, [models, metric, pckThreshold, video]);
 
   const heatmap = useMemo(() => {
     const rows = scores.filter((s) => s.videoPath === video).map((s) => s.index);
     const hm = errorHeatmap(dists, model?.metrics.distance?.frame_idxs ?? [], rows);
-    return { hm, cap: Math.max(1, robustMax(hm.cells.flat())) };
+    return { hm, rows, cap: Math.max(1, robustMax(hm.cells.flat())) };
   }, [scores, video, dists, model]);
+
+  /** A heatmap cell opens the instance in its frame range with the largest error on its node. */
+  const showCell = (node: number, column: number) => {
+    if (!onShow || !model || video === null) return;
+    const [a, b] = heatmap.hm.columns[column];
+    const frames = model.metrics.distance?.frame_idxs ?? [];
+    let best: number | null = null;
+    for (const i of heatmap.rows) {
+      const f = frames[i];
+      const d = dists[i]?.[node];
+      if (f < a || f > b || typeof d !== "number") continue;
+      if (best === null || d > (dists[best][node] as number)) best = i;
+    }
+    if (best !== null) onShow(model, video, frames[best]);
+  };
 
   if (!model) return null;
   const unscored = scores.length - values.length;
@@ -207,8 +261,9 @@ export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; p
           <ol className="max-h-64 overflow-y-auto divide-y divide-border/30 select-text" aria-label="Worst instances">
             {shown.slice(0, limit).map((s, rank) => {
               const worstErr = s.worstNode !== null ? dists[s.index]?.[s.worstNode] : null;
-              return (
-                <li key={s.index} className="flex items-center gap-2 px-2 py-1 text-[11px]">
+              const rowClass = "flex w-full items-center gap-2 px-2 py-1 text-[11px] text-left";
+              const content = (
+                <>
                   <span className="w-6 text-right text-muted-foreground tabular-nums">{rank + 1}</span>
                   <span
                     className="inline-block min-w-[4.5rem] whitespace-nowrap rounded px-1 text-center font-mono tabular-nums text-white"
@@ -225,6 +280,22 @@ export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; p
                       worst: <span className="text-foreground">{model.nodes[s.worstNode]}</span>
                       {typeof worstErr === "number" ? ` (${worstErr.toFixed(1)} px)` : ""}
                     </span>
+                  )}
+                </>
+              );
+              return (
+                <li key={s.index}>
+                  {onShow ? (
+                    <button
+                      type="button"
+                      className={`${rowClass} hover:bg-muted/60 cursor-pointer`}
+                      title={`Show frame ${s.frameIdx} on the video, with this model's predictions`}
+                      onClick={() => onShow(model, s.videoPath, s.frameIdx)}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div className={rowClass}>{content}</div>
                   )}
                 </li>
               );
@@ -244,6 +315,7 @@ export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; p
         <>
           <div className="flex items-center gap-2 text-[11px]">
             <span className="font-semibold">Over time</span>
+            {onShow && <span className="text-muted-foreground">· click a point, cell or row above to see it on the video</span>}
             {videos.length > 1 ? (
               <Select value={video} onValueChange={setTimelineVideo}>
                 <SelectTrigger size="sm" className="h-7 w-64 text-[11px]" aria-label="Video">
@@ -274,6 +346,14 @@ export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; p
                 width={720}
                 height={180}
                 ariaLabel="Error by frame"
+                onPointClick={
+                  onShow && video !== null
+                    ? (si, x) => {
+                        const m = timeline.models[si];
+                        if (m) onShow(m, video, x);
+                      }
+                    : undefined
+                }
               />
             </div>
             <div className="rounded-md border border-border/50 p-2.5">
@@ -282,7 +362,13 @@ export function EvalInstances({ models, pckThreshold }: { models: EvalModel[]; p
                 <ErrorScaleLegend low="0 px" high={`≥ ${heatmap.cap.toFixed(1)} px`} />
               </div>
               {heatmap.hm.columns.length > 0 ? (
-                <ErrorHeatmapChart heatmap={heatmap.hm} nodes={model.nodes} cap={heatmap.cap} ariaLabel="Node error over time" />
+                <ErrorHeatmapChart
+                  heatmap={heatmap.hm}
+                  nodes={model.nodes}
+                  cap={heatmap.cap}
+                  ariaLabel="Node error over time"
+                  onCellClick={onShow ? showCell : undefined}
+                />
               ) : (
                 <p className="text-[11px] text-muted-foreground py-2">No instances in this video.</p>
               )}

@@ -7,7 +7,7 @@
  * each video's error, PCK and OKS. Instances: matched instances ranked by a
  * metric, with filters, a per-frame timeline and a node × frame heatmap.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -16,21 +16,52 @@ import { evalModelsFrom, pckThresholds } from "@/lib/metrics/evaluation";
 import type { ModelMetricsRow } from "@/lib/metrics/types";
 import { EvalOverview } from "./EvalOverview";
 import { EvalPerVideo } from "./EvalPerVideo";
-import { EvalInstances } from "./EvalInstances";
+import { DEFAULT_INSTANCES_VIEW, EvalInstances, type InstancesView, type ShowInstance } from "./EvalInstances";
+import { EvalCoverage, type CoverageResult } from "./EvalCoverage";
+import type { RunFileDeps } from "@/lib/metrics/evalOnVideo";
 
 export interface ModelEvaluationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rows: ModelMetricsRow[];
+  /** Open an instance's frame on the video (rows, timeline points, heatmap cells, coverage frames). */
+  onShow?: ShowInstance;
+  /** File access for the run folders' .slp files (defaults to the desktop filesystem). */
+  runFileDeps?: RunFileDeps;
 }
 
-export function ModelEvaluationDialog({ open, onOpenChange, rows }: ModelEvaluationDialogProps) {
+export function ModelEvaluationDialog({ open, onOpenChange, rows, onShow, runFileDeps }: ModelEvaluationDialogProps) {
   const models = useMemo(() => evalModelsFrom(rows), [rows]);
   const skipped = rows.length - models.length;
   const thresholds = useMemo(() => pckThresholds(models[0]?.metrics), [models]);
   const defaultThreshold = thresholds.includes(5) ? 5 : thresholds[Math.floor(thresholds.length / 2)];
   const [pckThreshold, setPckThreshold] = useState(defaultThreshold);
   useEffect(() => setPckThreshold(defaultThreshold), [defaultThreshold]);
+  // Kept here, outside the dialog's content, so closing it to look at a frame
+  // and coming back finds the same tab, ranking and filters.
+  const [tab, setTab] = useState("overview");
+  const [instancesView, setInstancesView] = useState<InstancesView>(DEFAULT_INSTANCES_VIEW);
+  const modelKeys = models.map((m) => m.key).join("\u0000");
+  useEffect(() => {
+    setTab("overview");
+    setInstancesView(DEFAULT_INSTANCES_VIEW);
+  }, [modelKeys]);
+  // Coverage read from the run folders, kept here too so switching tabs or
+  // coming back from a frame doesn't read the .slp files again. Tagged with the
+  // models it belongs to: a different set of models starts empty.
+  const [coverage, setCoverage] = useState<{ keys: string; results: Record<string, CoverageResult> }>({
+    keys: modelKeys,
+    results: {},
+  });
+  const coverageResults = coverage.keys === modelKeys ? coverage.results : {};
+  const onCoverageResult = useCallback(
+    (runDir: string, result: CoverageResult) =>
+      setCoverage((prev) => ({
+        keys: modelKeys,
+        results: { ...(prev.keys === modelKeys ? prev.results : {}), [runDir]: result },
+      })),
+    [modelKeys],
+  );
   const splits = Array.from(new Set(models.map((m) => m.metrics.split)));
 
   return (
@@ -60,12 +91,13 @@ export function ModelEvaluationDialog({ open, onOpenChange, rows }: ModelEvaluat
             model after training.
           </p>
         ) : (
-          <Tabs defaultValue="overview" className="gap-3">
+          <Tabs value={tab} onValueChange={setTab} className="gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <TabsList>
                 <TabsTrigger value="overview">Overview</TabsTrigger>
                 <TabsTrigger value="videos">Per video</TabsTrigger>
                 <TabsTrigger value="instances">Instances</TabsTrigger>
+                <TabsTrigger value="coverage">Coverage</TabsTrigger>
               </TabsList>
               <label className="flex items-center gap-1.5 text-[11px]">
                 <span className="text-muted-foreground">PCK threshold</span>
@@ -91,7 +123,22 @@ export function ModelEvaluationDialog({ open, onOpenChange, rows }: ModelEvaluat
                 <EvalPerVideo models={models} pckThreshold={pckThreshold} />
               </TabsContent>
               <TabsContent value="instances">
-                <EvalInstances models={models} pckThreshold={pckThreshold} />
+                <EvalInstances
+                  models={models}
+                  pckThreshold={pckThreshold}
+                  view={instancesView}
+                  onViewChange={setInstancesView}
+                  onShow={onShow}
+                />
+              </TabsContent>
+              <TabsContent value="coverage">
+                <EvalCoverage
+                  models={models}
+                  onShow={onShow}
+                  deps={runFileDeps}
+                  results={coverageResults}
+                  onResult={onCoverageResult}
+                />
               </TabsContent>
             </ScrollArea>
           </Tabs>

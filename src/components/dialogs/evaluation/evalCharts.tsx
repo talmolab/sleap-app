@@ -95,11 +95,14 @@ export function ErrorHeatmapChart({
   nodes,
   cap,
   ariaLabel,
+  onCellClick,
 }: {
   heatmap: ErrorHeatmap;
   nodes: string[];
   cap: number;
   ariaLabel: string;
+  /** Makes cells with data clickable. */
+  onCellClick?: (node: number, column: number) => void;
 }) {
   const labelW = 84;
   const width = 720;
@@ -127,6 +130,8 @@ export function ErrorHeatmapChart({
                 height={rowH - 1}
                 fill={v === null ? "currentColor" : errorColor(cap > 0 ? v / cap : 0)}
                 fillOpacity={v === null ? 0.08 : 1}
+                className={v !== null && onCellClick ? "cursor-pointer" : undefined}
+                onClick={v !== null && onCellClick ? () => onCellClick(j, c) : undefined}
               >
                 <title>{`${node} · frames ${a}–${b}: ${v === null ? "no data" : `${v.toFixed(1)} px`}`}</title>
               </rect>
