@@ -31,6 +31,7 @@ const { runSplitFiles } = await import("@/lib/metrics/evalOnVideo");
 const { instanceScores, rankWorst } = await import("@/lib/metrics/evaluation");
 const { useAppStore } = await import("@/stores/appStore");
 const { useModelOverlayStore } = await import("@/stores/modelOverlayStore");
+const { useEvalReturnStore } = await import("@/stores/evalReturnStore");
 import type { ModelMetricsRow } from "@/lib/metrics/types";
 import type { RunFileDeps } from "@/lib/metrics/evalOnVideo";
 
@@ -134,15 +135,18 @@ describe("show an instance on the video", () => {
     const [message, data] = toastInfo.mock.calls[0] as unknown as [string, ToastData];
     expect(message).toBe(`Frame ${worst.frameIdx} of 20260226_04.MP4, with ${a.runName}'s predictions.`);
     expect(data.action.label).toBe("Back to evaluation");
-    // Stays until used: looking at the frame can take any amount of time.
-    expect(data.duration).toBe(Infinity);
+    // Predictions are drawn, so the panel holds the way back and the toast closes on its own.
+    expect(data.duration).toBeUndefined();
+    const back = useEvalReturnStore.getState().returnToEvaluation;
+    expect(back).toBeTruthy();
     toastDismiss.mockClear();
 
-    act(() => data.action.onClick());
+    act(() => back!());
     const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
     expect(within(dialog).getByRole("tab", { name: "Instances" }).getAttribute("aria-selected")).toBe("true");
-    // Back in the window, the toast goes.
+    // Back in the window, the toast and the panel's button go.
     await waitFor(() => expect(toastDismiss).toHaveBeenCalledWith(data.id));
+    expect(useEvalReturnStore.getState().returnToEvaluation).toBeNull();
   });
 
   it("opening a second frame replaces the toast rather than adding another", async () => {
@@ -195,6 +199,66 @@ describe("show an instance on the video", () => {
     // Shown straight away, from what was read the first time.
     expect(within(dialog).getByText("7 missing")).toBeInTheDocument();
     expect(within(dialog).queryByText("Reading the run's files…")).toBeNull();
+    await act(async () => {});
+    expect(slpReads).toHaveLength(4);
+  });
+
+  it("comparing models, an instance opens with every model's predictions drawn", async () => {
+    const [a, b] = await openEvaluation(["eval_model_a", "eval_model_b"]);
+    // Hidden from an earlier look: opening the frame shows it again.
+    useModelOverlayStore.getState().toggleHideModels();
+    openTab("Instances");
+    const list = await screen.findByRole("list", { name: "Worst instances" });
+    await act(async () => {
+      fireEvent.click(within(list).getAllByRole("button")[0]);
+    });
+    await waitFor(() => expect(toastInfo).toHaveBeenCalled());
+
+    const overlay = useModelOverlayStore.getState();
+    const sources = overlay.models.map((m) => m.source).sort();
+    expect(sources).toEqual([runSplitFiles(a.path, "train").pr, runSplitFiles(b.path, "train").pr].sort());
+    expect(overlay.models.every((m) => m.visible && m.video === projectVideo)).toBe(true);
+    expect(overlay.hideModels).toBe(false);
+    const [message] = toastInfo.mock.calls[0] as unknown as [string];
+    expect(message).toContain(`${a.runName}'s`);
+    expect(message).toContain(`${b.runName}'s`);
+  });
+
+  it("with nothing drawn, the toast stays until used (the panel isn't shown)", async () => {
+    useAppStore
+      .getState()
+      .setLabels(new Labels({ videos: [new Video({ filename: "/other.mp4", openBackend: false })] }), "x.slp");
+    await openEvaluation(["eval_model_a"]);
+    openTab("Instances");
+    const list = await screen.findByRole("list", { name: "Worst instances" });
+    await act(async () => {
+      fireEvent.click(within(list).getAllByRole("button")[0]);
+    });
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    const [, data] = toastError.mock.calls[0] as unknown as [string, { duration?: number; action: { label: string } }];
+    expect(data.duration).toBe(Infinity);
+    expect(data.action.label).toBe("Back to evaluation");
+  });
+
+  it("Confidence shows each run's scores, reusing the files Coverage read", async () => {
+    await openEvaluation(["eval_model_a", "eval_model_b"]);
+    openTab("Coverage");
+    const dialog = screen.getByRole("dialog", { name: "Compare 2 Models" });
+    expect(await within(dialog).findByText("7 missing")).toBeInTheDocument();
+    await waitFor(() => expect(slpReads).toHaveLength(4));
+
+    openTab("Confidence");
+    // Model A's labels_pr differs from what its metrics scored on 12 rows: those stay unlinked.
+    expect(await within(dialog).findByText(/61 of 73 matched instances linked/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/73 of 73 matched instances linked/)).toBeInTheDocument();
+    for (const name of [
+      "Point score distribution",
+      "Mean point score by node",
+      "Node error by point score",
+      "Points kept by a score cutoff",
+    ]) {
+      expect(within(dialog).getByRole("img", { name })).toBeInTheDocument();
+    }
     await act(async () => {});
     expect(slpReads).toHaveLength(4);
   });

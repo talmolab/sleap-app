@@ -39,10 +39,11 @@ import type { ModelMetricsRow } from "@/lib/metrics/types";
 import { DetailedModelMetricsDialog } from "@/components/dialogs/DetailedModelMetricsDialog";
 import { ModelEvaluationDialog } from "@/components/dialogs/evaluation/ModelEvaluationDialog";
 import { Checkbox } from "@/components/ui/checkbox";
-import { hasInstanceErrors } from "@/lib/metrics/evaluation";
+import { evalModelsFrom, hasInstanceErrors } from "@/lib/metrics/evaluation";
 import { defaultRunFileDeps, runSplitFiles, showOnVideo, type RunFileDeps } from "@/lib/metrics/evalOnVideo";
 import type { ShowInstance } from "@/components/dialogs/evaluation/EvalInstances";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
+import { useEvalReturnStore } from "@/stores/evalReturnStore";
 import { toast } from "@/lib/notify";
 
 /** Used where run folders can't be read (the browser): the frame still opens, without predictions. */
@@ -65,7 +66,7 @@ function fmt(v: number | null | undefined, digits = 4): string {
   return typeof v === "number" && Number.isFinite(v) ? v.toFixed(digits) : "—";
 }
 
-const COLUMNS = [
+const KEYPOINT_COLUMNS = [
   "Path",
   "Timestamp",
   "Model Type",
@@ -73,10 +74,16 @@ const COLUMNS = [
   "OKS mAP",
   "Vis Precision",
   "Vis Recall",
-  "Dist 95%",
-  "Dist 75%",
-  "Dist Avg",
 ] as const;
+
+/**
+ * Shown when a model reports instance detection (a centroid model): the share
+ * of its predicted animals that are real, and of real animals it found. A
+ * centroid model has no OKS or node visibility, so this is its precision/recall.
+ */
+const DETECTION_COLUMNS = ["Det Precision", "Det Recall"] as const;
+
+const DISTANCE_COLUMNS = ["Dist 95%", "Dist 75%", "Dist Avg"] as const;
 
 /** Extra columns shown when a box detector is in the table. */
 const BBOX_COLUMNS = ["Box mAP", "Box AP50", "Box AP75", "Box IoU"] as const;
@@ -121,10 +128,15 @@ export function ModelMetricsDialog({
     }, 0);
     return () => clearTimeout(t);
   }, [open, reopenEval]);
-  // Back in the evaluation window, by the toast or the menu: the toast is done.
+  // Back in the evaluation window (by the panel's button, the toast or the
+  // menu): the toast and the panel's way back are done.
   useEffect(() => {
-    if (evalOpen) toast.dismiss(BACK_TO_EVALUATION_TOAST);
+    if (!evalOpen) return;
+    toast.dismiss(BACK_TO_EVALUATION_TOAST);
+    useEvalReturnStore.getState().setReturnToEvaluation(null);
   }, [evalOpen]);
+  // Nothing to go back to once this window is gone.
+  useEffect(() => () => useEvalReturnStore.getState().setReturnToEvaluation(null), []);
 
   // Reset the working dir set whenever the seed changes.
   useEffect(() => {
@@ -187,7 +199,14 @@ export function ModelMetricsDialog({
 
   // Box columns only when a box detector is listed.
   const showBbox = rows.some((r) => r.metrics?.mode === "bbox");
-  const columns: readonly string[] = showBbox ? [...COLUMNS, ...BBOX_COLUMNS] : COLUMNS;
+  // Detection columns only when a model reports detection (e.g. a centroid model).
+  const showDetection = rows.some((r) => r.metrics?.detection);
+  const columns: readonly string[] = [
+    ...KEYPOINT_COLUMNS,
+    ...(showDetection ? DETECTION_COLUMNS : []),
+    ...DISTANCE_COLUMNS,
+    ...(showBbox ? BBOX_COLUMNS : []),
+  ];
 
   const openDetail = (row: ModelMetricsRow) => {
     setSelected(row);
@@ -196,16 +215,27 @@ export function ModelMetricsDialog({
 
   const evaluable = rows.filter((r) => hasInstanceErrors(r.metrics));
   const tickedRows = evaluable.filter((r) => ticked.has(r.path));
-  // Close both windows (they cover the video), open the frame, draw the run's
-  // predictions over it, and offer a way straight back.
+  // Close both windows (they cover the video), open the frame, draw every
+  // compared run's predictions over it, and offer a way straight back.
   const showInstance: ShowInstance = async (model, videoPath, frameIdx) => {
     setEvalOpen(false);
     onOpenChange(false);
     const app = useAppStore.getState();
-    const overlay = useModelOverlayStore.getState();
     const deps = runFileDeps ?? (await defaultRunFileDeps().catch(() => NO_FILES));
+    // The window's models, the one the instance came from first.
+    const compared = evalModelsFrom(tickedRows);
+    const models = [model, ...compared.filter((m) => m.key !== model.key)];
     const result = await showOnVideo(
-      { runDir: model.key, split: model.metrics.split, modelName: model.name, metricsVideoPath: videoPath, frameIdx },
+      {
+        runs: models.map((m) => ({
+          runDir: m.key,
+          split: m.metrics.split,
+          modelName: m.name,
+          centroid: m.metrics.mode === "centroid",
+        })),
+        metricsVideoPath: videoPath,
+        frameIdx,
+      },
       {
         labels: app.labels,
         nodeNames: app.skeleton?.nodes.map((n) => n.name) ?? model.nodes,
@@ -214,30 +244,34 @@ export function ModelMetricsDialog({
           app.setFrameIdx(frame);
           app.setInstance(null);
         },
-        hasOverlay: (source, video) => overlay.models.some((m) => m.source === source && m.video === video),
-        addOverlay: (labels, m) => overlay.addModels(labels, [m]),
+        overlayFrames: (source, video) =>
+          useModelOverlayStore.getState().models.find((m) => m.source === source && m.video === video)?.frames ?? null,
+        addOverlay: (labels, m) => useModelOverlayStore.getState().addModels(labels, [m]),
       },
       deps,
     );
-    // An overlay added earlier may have been hidden since: show it again.
-    const pr = runSplitFiles(model.key, model.metrics.split).pr;
+    // An overlay added earlier may have been hidden since: show them again.
     const shown = useModelOverlayStore.getState();
-    const added = shown.models.find((m) => m.source === pr && m.video === useAppStore.getState().video);
-    if (added && !added.visible) shown.setVisible(added.id, true);
-    if (added && shown.hideModels) shown.toggleHideModels();
-    // Stays until used or dismissed: looking at the frame can take longer than
-    // any timeout, and the toast is the only way back short of the menu. One id,
-    // so opening another frame replaces it rather than stacking a second.
+    const video = useAppStore.getState().video;
+    const sources = new Set(models.map((m) => runSplitFiles(m.key, m.metrics.split).pr));
+    const added = shown.models.filter((m) => sources.has(m.source) && m.video === video);
+    for (const m of added) if (!m.visible) shown.setVisible(m.id, true);
+    if (added.length > 0 && useModelOverlayStore.getState().hideModels) shown.toggleHideModels();
+    // The way back: the Compare Model Predictions panel's "Back to evaluation"
+    // button, shown while this is set.
+    const backToEvaluation = () => {
+      setReopenEval(true);
+      onOpenChange(true);
+    };
+    useEvalReturnStore.getState().setReturnToEvaluation(backToEvaluation);
+    // The toast says what was drawn (or why not). With predictions drawn, the
+    // panel holds the way back, so the toast closes on its own; with none (a
+    // centroid model, a missing file, no matching video) the panel isn't shown,
+    // so the toast stays until used. One id: opening another frame replaces it.
     (result.ok ? toast.info : toast.error)(result.message, {
       id: BACK_TO_EVALUATION_TOAST,
-      duration: Infinity,
-      action: {
-        label: "Back to evaluation",
-        onClick: () => {
-          setReopenEval(true);
-          onOpenChange(true);
-        },
-      },
+      ...(added.length === 0 ? { duration: Infinity } : {}),
+      action: { label: "Back to evaluation", onClick: backToEvaluation },
     });
   };
 
@@ -261,7 +295,7 @@ export function ModelMetricsDialog({
             </DialogDescription>
           </DialogHeader>
 
-          {/* Both-axis scroll so the wide 10-column table stays inside the
+          {/* Both-axis scroll so the wide table stays inside the
               dialog instead of spilling past its right edge. */}
           {/* [&_[data-slot=table-container]]:overflow-visible neutralizes
               Table's own overflow-x-auto wrapper, which otherwise counts as
@@ -318,6 +352,12 @@ export function ModelMetricsDialog({
                       <TableCell className="font-mono tabular-nums">{fmt(s?.oksMAP)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.visPrecision)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.visRecall)}</TableCell>
+                      {showDetection && (
+                        <>
+                          <TableCell className="font-mono tabular-nums">{fmt(s?.detPrecision)}</TableCell>
+                          <TableCell className="font-mono tabular-nums">{fmt(s?.detRecall)}</TableCell>
+                        </>
+                      )}
                       <TableCell className="font-mono tabular-nums">{fmt(s?.distP95)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.distP75)}</TableCell>
                       <TableCell className="font-mono tabular-nums">{fmt(s?.distAvg)}</TableCell>

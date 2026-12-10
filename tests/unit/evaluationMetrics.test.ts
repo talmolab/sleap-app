@@ -11,9 +11,13 @@ import {
   errorColor,
   errorHeatmap,
   filterInstances,
+  frameOverlaps,
+  evalModelsFrom,
+  SAME_FRAMES_OVERLAP,
   histogram,
   instanceOks,
   instanceScores,
+  nodeMpck,
   nodeStats,
   oksCurves,
   pckAt,
@@ -64,6 +68,8 @@ describe("recomputed metrics match sleap-nn's stored values", () => {
         const mean = perNode.reduce((s, row) => s + row[j], 0) / thresholds.length;
         expect(mean).toBeCloseTo(p, 12);
       });
+      // …and the same values straight from nodeMpck (the "mPCK by node" chart).
+      nodeMpck(dists, thresholds).forEach((v, j) => expect(v as number).toBeCloseTo(parts[j], 12));
 
       const oks = instanceOks(m)!;
       expect(oks).toHaveLength(dists.length);
@@ -75,6 +81,14 @@ describe("recomputed metrics match sleap-nn's stored values", () => {
       expect(percentileSorted(flat, 95)).toBeCloseTo(m.distance!.p95 as number, 9);
     });
   }
+
+  it("node SD is the population SD of the measured errors (numpy nanstd)", () => {
+    const [a, b] = nodeStats([[2], [4], [null], [4], [4], [5], [5], [7], [9]], null, 5);
+    expect(b).toBeUndefined();
+    expect(a.mean).toBe(5);
+    expect(a.sd).toBe(2);
+    expect(nodeStats([[null]], null, 5)[0].sd).toBeNull();
+  });
 
   it("node stats use the run's node names and count missing nodes", () => {
     const m = fixture("a");
@@ -181,6 +195,19 @@ describe("histogram, heatmap and colours", () => {
     ]);
   });
 
+  it("PCK heatmap: the share of each node under the threshold, a missing node a miss", () => {
+    const dists = [
+      [1, 10],
+      [3, null],
+      [100, 2],
+    ];
+    const hm = errorHeatmap(dists, [0, 1, 9], [0, 1, 2], 2, 5);
+    expect(hm.cells).toEqual([
+      [1, 0],
+      [0, 1],
+    ]);
+  });
+
   it("heatmap of no instances is empty", () => {
     expect(errorHeatmap([[1, 2]], [0], []).columns).toEqual([]);
   });
@@ -212,5 +239,40 @@ describe("OKS curves", () => {
 
   it("is null without VOC data", () => {
     expect(oksCurves(synthetic([[1]], [0], ["v"]))).toBeNull();
+  });
+});
+
+describe("frame overlap between compared models", () => {
+  const model = (name: string, frames: number[], videos: string[]) =>
+    evalModelsFrom([{ path: `/runs/${name}`, runName: name, nodeNames: null, metrics: synthetic(frames.map(() => [1]), frames, videos) }])[0];
+
+  it("a model that missed some frames' animals still counts as the same frames", () => {
+    const a = model("a", [1, 2, 3, 4, 5], Array(5).fill("/x/v.mp4"));
+    // Same split, but no matched instance on frames 4 and 5.
+    const b = model("b", [1, 2, 3], Array(3).fill("/x/v.mp4"));
+    expect(frameOverlaps([a, b])[0]).toMatchObject({ shared: 3, overlap: 1 });
+    expect(frameOverlaps([b, a])[0].overlap).toBe(1);
+  });
+
+  it("the prototype's two sample runs were evaluated on 7 different frames each", () => {
+    const [o] = frameOverlaps(
+      evalModelsFrom([
+        { path: "/a", runName: "a", nodeNames: null, metrics: fixture("a") },
+        { path: "/b", runName: "b", nodeNames: null, metrics: fixture("b") },
+      ]),
+    );
+    expect(o).toMatchObject({ frames: 73, shared: 66 });
+    expect(o.overlap).toBeLessThan(SAME_FRAMES_OVERLAP);
+  });
+
+  it("counts shared frames by video name and frame, against the first model", () => {
+    const a = model("a", [1, 2, 3, 4], ["/x/v1.mp4", "/x/v1.mp4", "/x/v1.mp4", "/x/v2.mp4"]);
+    // Same video names in another folder; frame 4 is from v1 here, so it isn't shared.
+    const b = model("b", [1, 2, 4, 9], ["/y/v1.mp4", "/y/v1.mp4", "/y/v1.mp4", "/y/v1.mp4"]);
+    const c = model("c", [1, 2, 3, 4], ["/z/v1.mp4", "/z/v1.mp4", "/z/v1.mp4", "/z/v2.mp4"]);
+    const [ob, oc] = frameOverlaps([a, b, c]);
+    expect(ob).toMatchObject({ frames: 4, shared: 2, overlap: 0.5 });
+    expect(oc).toMatchObject({ frames: 4, shared: 4, overlap: 1 });
+    expect(frameOverlaps([a])).toEqual([]);
   });
 });

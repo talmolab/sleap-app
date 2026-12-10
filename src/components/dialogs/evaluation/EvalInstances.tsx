@@ -4,6 +4,7 @@
  * (heatmap).
  */
 import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,8 @@ import {
   rankWorst,
   robustMax,
   videoName,
+  evaluatedFrames,
+  frameKey,
   type EvalModel,
   type InstanceMetric,
 } from "@/lib/metrics/evaluation";
@@ -100,6 +103,12 @@ export function EvalInstances({
   const sliderMax = lowerIsBetter(metric) ? Math.max(1, Math.ceil(Math.max(0, ...values))) : 1;
   const colorCap = lowerIsBetter(metric) ? Math.max(1, robustMax(values)) : 1;
   const dists = distsOf(model?.metrics);
+  // When comparing: the other models' evaluated frames, to mark the rows they
+  // have no prediction on (models evaluated on different validation splits).
+  const others = useMemo(
+    () => models.filter((m) => m !== model).map((m) => ({ model: m, frames: evaluatedFrames(m) })),
+    [models, model],
+  );
 
   // Timeline and heatmap show one video: by default the one with the most instances.
   const videos = useMemo(() => {
@@ -129,25 +138,42 @@ export function EvalInstances({
     return { series, models: withPoints.map((w) => w.model), top };
   }, [models, metric, pckThreshold, video]);
 
+  // Ranking by PCK colours the heatmap by hit rate at the threshold; otherwise by mean error.
+  const heatmapHitRate = metric === "pck";
   const heatmap = useMemo(() => {
     const rows = scores.filter((s) => s.videoPath === video).map((s) => s.index);
-    const hm = errorHeatmap(dists, model?.metrics.distance?.frame_idxs ?? [], rows);
-    return { hm, rows, cap: Math.max(1, robustMax(hm.cells.flat())) };
-  }, [scores, video, dists, model]);
+    const hm = errorHeatmap(
+      dists,
+      model?.metrics.distance?.frame_idxs ?? [],
+      rows,
+      undefined,
+      heatmapHitRate ? pckThreshold : undefined,
+    );
+    return { hm, rows, cap: heatmapHitRate ? 1 : Math.max(1, robustMax(hm.cells.flat())) };
+  }, [scores, video, dists, model, heatmapHitRate, pckThreshold]);
 
-  /** A heatmap cell opens the instance in its frame range with the largest error on its node. */
+  /**
+   * A heatmap cell opens the instance in its frame range with the largest
+   * error on its node, or one where the node is missing when none was measured.
+   */
   const showCell = (node: number, column: number) => {
     if (!onShow || !model || video === null) return;
     const [a, b] = heatmap.hm.columns[column];
     const frames = model.metrics.distance?.frame_idxs ?? [];
     let best: number | null = null;
+    let missing: number | null = null;
     for (const i of heatmap.rows) {
       const f = frames[i];
+      if (f < a || f > b) continue;
       const d = dists[i]?.[node];
-      if (f < a || f > b || typeof d !== "number") continue;
+      if (typeof d !== "number") {
+        missing ??= i;
+        continue;
+      }
       if (best === null || d > (dists[best][node] as number)) best = i;
     }
-    if (best !== null) onShow(model, video, frames[best]);
+    const pick = best ?? missing;
+    if (pick !== null) onShow(model, video, frames[pick]);
   };
 
   if (!model) return null;
@@ -275,6 +301,28 @@ export function EvalInstances({
                   <span className="text-muted-foreground truncate max-w-[220px]" title={s.videoPath}>
                     {videoName(s.videoPath)}
                   </span>
+                  {(() => {
+                    const key = frameKey(s.videoPath, s.frameIdx);
+                    const missing = others.filter((o) => !o.frames.has(key)).map((o) => o.model);
+                    if (missing.length === 0) return null;
+                    const names = missing.map((m) => m.name).join(", ");
+                    return (
+                      <span
+                        className="inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-amber-600 dark:text-amber-400"
+                        title={`${names} ${missing.length === 1 ? "wasn't" : "weren't"} evaluated on this frame, so ${missing.length === 1 ? "it has" : "they have"} no prediction to compare here. The models were evaluated on different frames.`}
+                        data-testid="instance-not-in-other-models"
+                      >
+                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                        <span>not in</span>
+                        {missing.map((m) => (
+                          <span key={m.key} className="inline-flex min-w-0 items-center gap-1">
+                            <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: m.color }} />
+                            <span className="truncate max-w-[140px]">{m.name}</span>
+                          </span>
+                        ))}
+                      </span>
+                    );
+                  })()}
                   {s.worstNode !== null && (
                     <span className="text-muted-foreground ml-auto whitespace-nowrap">
                       worst: <span className="text-foreground">{model.nodes[s.worstNode]}</span>
@@ -358,15 +406,23 @@ export function EvalInstances({
             </div>
             <div className="rounded-md border border-border/50 p-2.5">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-semibold">Node error over time{models.length > 1 ? ` · ${model.name}` : ""}</span>
-                <ErrorScaleLegend low="0 px" high={`≥ ${heatmap.cap.toFixed(1)} px`} />
+                <span className="text-xs font-semibold">
+                  {heatmapHitRate ? `PCK@${pckThreshold} px by node over time` : "Node error over time"}
+                  {models.length > 1 ? ` · ${model.name}` : ""}
+                </span>
+                {heatmapHitRate ? (
+                  <ErrorScaleLegend low="100%" high="0% under the threshold" />
+                ) : (
+                  <ErrorScaleLegend low="0 px" high={`≥ ${heatmap.cap.toFixed(1)} px`} />
+                )}
               </div>
               {heatmap.hm.columns.length > 0 ? (
                 <ErrorHeatmapChart
                   heatmap={heatmap.hm}
                   nodes={model.nodes}
                   cap={heatmap.cap}
-                  ariaLabel="Node error over time"
+                  hitRate={heatmapHitRate}
+                  ariaLabel={heatmapHitRate ? "Node PCK over time" : "Node error over time"}
                   onCellClick={onShow ? showCell : undefined}
                 />
               ) : (

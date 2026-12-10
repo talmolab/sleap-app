@@ -11,7 +11,7 @@ import { PredictedInstance, type Labels, type Video } from "@talmolab/sleap-io.j
 import { joinPath } from "./loadModelMetrics";
 import { normalizePath, pathBaseName, targetFromVideo, videoPath } from "@/lib/modelOverlay/core";
 import { loadAndAnalyze, type LoadDeps } from "@/lib/modelOverlay/load";
-import type { PoseFrames } from "@/lib/modelOverlay/poseStore";
+import { poseCountOn, type PoseFrames } from "@/lib/modelOverlay/poseStore";
 
 /** The ground-truth and prediction files for one evaluated split of a run. */
 export function runSplitFiles(runDir: string, split: string, idx = 0): { gt: string; pr: string } {
@@ -130,22 +130,6 @@ export async function defaultRunFileDeps(): Promise<RunFileDeps> {
   };
 }
 
-/** Load a run's ground truth and predictions for a split; null (with why) when they're missing. */
-export async function loadRunCoverage(
-  runDir: string,
-  split: string,
-  deps: RunFileDeps,
-): Promise<{ ok: true; coverage: FrameCoverage } | { ok: false; reason: string }> {
-  const { gt, pr } = runSplitFiles(runDir, split);
-  try {
-    if (!(await deps.exists(gt))) return { ok: false, reason: `No ${pathBaseName(gt)} in the run folder` };
-    if (!(await deps.exists(pr))) return { ok: false, reason: `No ${pathBaseName(pr)} in the run folder` };
-    const [gtLabels, prLabels] = await Promise.all([deps.loadPath(gt), deps.loadPath(pr)]);
-    return { ok: true, coverage: frameCoverage(gtLabels, prLabels) };
-  } catch (e) {
-    return { ok: false, reason: `Couldn't read the run's files: ${e instanceof Error ? e.message : String(e)}` };
-  }
-}
 
 /** What the app needs to show an instance: the project and ways to move to it and draw over it. */
 export interface ShowOnVideoTarget {
@@ -153,19 +137,67 @@ export interface ShowOnVideoTarget {
   /** The project skeleton's node names (the overlay draws in this order). */
   nodeNames: string[];
   goTo: (video: Video, frameIdx: number) => void;
-  /** Whether the overlay already has this file's poses for this video. */
-  hasOverlay: (source: string, video: Video) => boolean;
+  /** This file's poses for this video when the overlay already has them, else null. */
+  overlayFrames: (source: string, video: Video) => PoseFrames | null;
   addOverlay: (labels: Labels, model: { name: string; source: string; video: Video; frames: PoseFrames }) => void;
+}
+
+/** One evaluated run whose predictions can be drawn on the video. */
+export interface RunOnVideo {
+  runDir: string;
+  split: string;
+  modelName: string;
+  /**
+   * A centroid model: its predictions are single points on a one-node
+   * skeleton, which the predictions overlay (poses in the project
+   * skeleton's nodes) can't draw.
+   */
+  centroid?: boolean;
+}
+
+/** "A's", "A's and B's", "A's, B's and C's". */
+function possessives(names: readonly string[]): string {
+  const p = names.map((n) => `${n}'s`);
+  return p.length <= 1 ? (p[0] ?? "") : `${p.slice(0, -1).join(", ")} and ${p[p.length - 1]}`;
+}
+
+/**
+ * Add one run's predictions for `video` to the overlay (once per run and
+ * video). Returns its poses for the video, or why they can't be drawn.
+ */
+async function drawRun(
+  run: RunOnVideo,
+  video: Video,
+  labels: Labels,
+  target: ShowOnVideoTarget,
+  deps: RunFileDeps,
+): Promise<{ frames: PoseFrames } | { why: string }> {
+  if (run.centroid) return { why: `${run.modelName} predicts centroids, which can't be drawn over the poses.` };
+  const { pr } = runSplitFiles(run.runDir, run.split);
+  const existing = target.overlayFrames(pr, video);
+  if (existing) return { frames: existing };
+  try {
+    if (!(await deps.exists(pr))) {
+      return { why: `${pathBaseName(pr)} isn't in ${run.modelName}'s run folder, so its predictions can't be shown.` };
+    }
+  } catch {
+    // Can't check (no filesystem): try to read it anyway.
+  }
+  const a = await loadAndAnalyze(pr, targetFromVideo(video), target.nodeNames, deps);
+  if (!a.ok) return { why: `${run.modelName}'s predictions can't be shown: ${a.reason}.` };
+  target.addOverlay(labels, { name: run.modelName, source: pr, video, frames: a.frames });
+  return { frames: a.frames };
 }
 
 /**
  * Open `frameIdx` of the project video matching `metricsVideoPath`, and draw
- * the run's predictions for that video over it (once per run and video).
+ * every compared run's predictions for that video over it, so the models can
+ * be told apart on the frame (`runs[0]` is the one the instance came from).
  * Returns what to tell the user: the frame always opens when the video is
  * found; the predictions are best effort.
  */
 export async function showOnVideo(
-  opts: { runDir: string; split: string; modelName: string; metricsVideoPath: string; frameIdx: number },
+  opts: { runs: readonly RunOnVideo[]; metricsVideoPath: string; frameIdx: number },
   target: ShowOnVideoTarget,
   deps: RunFileDeps,
 ): Promise<{ ok: boolean; message: string }> {
@@ -176,19 +208,23 @@ export async function showOnVideo(
   if (!video) return { ok: false, message: `This project has no video matching ${name}.` };
   target.goTo(video, opts.frameIdx);
 
-  const { pr } = runSplitFiles(opts.runDir, opts.split);
-  if (target.hasOverlay(pr, video)) {
-    return { ok: true, message: `Frame ${opts.frameIdx} of ${name}, with ${opts.modelName}'s predictions.` };
+  const drawn: string[] = [];
+  const notHere: string[] = [];
+  const notes: string[] = [];
+  for (const run of opts.runs) {
+    const r = await drawRun(run, video, labels, target, deps);
+    if ("why" in r) notes.push(r.why);
+    // A run's labels_pr only covers the frames it was evaluated on: models
+    // evaluated on different frames often have nothing on each other's.
+    else if (poseCountOn(r.frames, opts.frameIdx) > 0) drawn.push(run.modelName);
+    else notHere.push(run.modelName);
   }
-  try {
-    if (!(await deps.exists(pr))) {
-      return { ok: true, message: `Frame ${opts.frameIdx} of ${name}. ${pathBaseName(pr)} isn't in the run folder, so its predictions can't be shown.` };
-    }
-  } catch {
-    // Can't check (no filesystem): try to read it anyway.
+  if (notHere.length > 0) {
+    const one = notHere.length === 1;
+    notes.unshift(
+      `${notHere.join(" and ")} ${one ? "has" : "have"} no prediction on this frame: ${one ? "its" : "their"} labels_pr only covers the frames ${one ? "it was" : "they were"} evaluated on.`,
+    );
   }
-  const a = await loadAndAnalyze(pr, targetFromVideo(video), target.nodeNames, deps);
-  if (!a.ok) return { ok: true, message: `Frame ${opts.frameIdx} of ${name}. Its predictions can't be shown: ${a.reason}.` };
-  target.addOverlay(labels, { name: opts.modelName, source: pr, video, frames: a.frames });
-  return { ok: true, message: `Frame ${opts.frameIdx} of ${name}, with ${opts.modelName}'s predictions.` };
+  const head = `Frame ${opts.frameIdx} of ${name}${drawn.length > 0 ? `, with ${possessives(drawn)} predictions` : ""}.`;
+  return { ok: true, message: [head, ...notes].join(" ") };
 }
