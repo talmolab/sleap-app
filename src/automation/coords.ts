@@ -1,12 +1,12 @@
 /**
- * Coordinates for the pictures the Claude connector renders.
+ * Coordinates for the pictures the AI connector renders.
  *
  * Three spaces:
- *  - render: pixels in the PNG Claude sees (origin top-left);
+ *  - render: pixels in the PNG the AI app sees (origin top-left);
  *  - image: pixels in the decoded video frame (crop-local for a cropped video);
  *  - source: where instance points are stored (image + the video's crop offset).
  *
- * Claude only ever deals in render pixels; `renderToFrame` turns its answer
+ * the AI app only ever deals in render pixels; `renderToFrame` turns its answer
  * into source coordinates, so it never does any math itself.
  */
 
@@ -43,6 +43,9 @@ export function renderToFrame(t: RenderTransform, rx: number, ry: number): [numb
 export function frameToRender(t: RenderTransform, x: number, y: number): [number, number] {
   return [(x - t.offsetX - t.originX) * t.scale, (y - t.offsetY - t.originY) * t.scale];
 }
+
+/** A box `[x1, y1, x2, y2]`. */
+export type BBox = [number, number, number, number];
 
 /** Bounding box `[x1, y1, x2, y2]` of the placed, visible points; null if none. */
 export function instanceBBox(

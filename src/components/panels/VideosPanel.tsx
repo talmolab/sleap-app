@@ -44,9 +44,9 @@ import {
   resolveVideoPath,
   pickVideoFiles,
   buildStandaloneVideo,
-  addVideoFileToLabels,
   videoIssue,
 } from "../../lib/resolveVideos";
+import { addMediaGroupToLabels, groupPickedMedia } from "@/lib/imageSequence";
 import {
   VideoImportList,
   prepareVideoImportEntries,
@@ -55,6 +55,7 @@ import {
   type VideoImportEntry,
 } from "@/components/dialogs/VideoImportList";
 import { displayFrameCount } from "@/lib/videoFrameCount";
+import { displayedDtype, hyperstackNote } from "@/lib/videoPixelInfo";
 import { getPlatform, isTauri } from "../../platform/index";
 import {
   labeledFramesBeyond,
@@ -67,6 +68,7 @@ import {
   type VideoCheckEntry,
 } from "@/stores/videoCheckStore";
 import { frameCheckPassed } from "@/lib/videoCheck";
+import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 
 /** Truncate a filename/path from the left, keeping the rightmost characters. */
 function truncateLeft(path: string, maxLen: number): string {
@@ -217,6 +219,10 @@ function VideoDetailPanel({ video }: { video: Video }) {
   const width = shape?.[2] ?? null;
   const channels = shape?.[3] ?? null;
   const duration = frames != null && fps ? frames / fps : null;
+  // Deeper-than-8-bit sample type (e.g. a 16-bit TIFF stack), and a note when
+  // a TIFF hyperstack's Z/C planes are shown as consecutive frames.
+  const pixelType = displayedDtype(video);
+  const hyperstack = hyperstackNote(video);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(resolvedPath);
@@ -293,6 +299,17 @@ function VideoDetailPanel({ video }: { video: Video }) {
               {formatDuration(duration)}
             </div>
           )}
+          {pixelType && (
+            <div>
+              <span className="font-medium text-foreground">Pixel type: </span>
+              {pixelType}
+            </div>
+          )}
+        </div>
+      )}
+      {hyperstack && (
+        <div className="text-muted-foreground" data-testid="video-hyperstack-note">
+          {hyperstack}
         </div>
       )}
 
@@ -484,15 +501,20 @@ export function VideosPanel() {
   /** Add every staged video from the Import Videos dialog, with its chosen options. */
   const handleConfirmImport = async () => {
     if (!labels || !pendingImport) return;
+    // View only: no videos added (relinking a missing video is still allowed).
+    if (refuseEditIfViewOnly()) return;
     setImporting(true);
     try {
       const added: Video[] = [];
-      for (const pv of pendingImport) {
-        const video = await addVideoFileToLabels(
+      // Several still images become ONE image-sequence video (the first
+      // image's grayscale choice applies to it); everything else adds as is.
+      for (const group of await groupPickedMedia(pendingImport)) {
+        const entry = group.kind === "single" ? group.picked : group.items[0]!;
+        const video = await addMediaGroupToLabels(
           labels,
-          pv,
-          importGrayscale(pv),
-          hdf5ImportOptions(pv)
+          group,
+          importGrayscale(entry as VideoImportEntry),
+          group.kind === "single" ? hdf5ImportOptions(entry as VideoImportEntry) : undefined
         );
         if (video) added.push(video);
       }
@@ -558,6 +580,10 @@ export function VideosPanel() {
 
     const newCount = newVideo.shape?.[0] ?? Infinity;
     const orphans = labeledFramesBeyond(labels, currentVideo, newCount);
+    // A shorter video would delete labeled frames: not in View only.
+    // (Pointing the project at a video file without losing frames is allowed,
+    // so a missing or unreadable video can still be relinked to view it.)
+    if (orphans.length > 0 && refuseEditIfViewOnly()) return;
     if (orphans.length > 0) {
       setPendingReplace({
         oldVideo: currentVideo,
@@ -578,6 +604,7 @@ export function VideosPanel() {
    */
   const commitRemove = (video: Video) => {
     if (!labels) return;
+    if (refuseEditIfViewOnly()) return;
     const wasCurrent = video === currentVideo;
     const next = nextSelectedVideo(labels.videos, video);
     labels.removeVideo(video);

@@ -18,12 +18,32 @@ import {
 import { Search, ChevronDown, ChevronRight, Check, RotateCcw } from "lucide-react";
 import { HintBubble } from "@/components/HintBubble";
 import { confirmDialog } from "@/stores/confirmStore";
+import {
+  normalizeIntegralRefinement,
+  type ChiralityView,
+  type InferencePrecision,
+  type InferenceSlpVersion,
+  type IntegralRefinementMethod,
+  type PipelineType,
+} from "@/stores/inferenceStore";
+import { isBoxPipeline } from "@/platform/inferenceArgs";
 
 export interface InferenceConfigValues {
   peakThreshold: number;
   maxInstances: number | null;
-  integralRefinement: boolean;
+  integralRefinement: IntegralRefinementMethod;
   integralPatchSize: number;
+  precision: InferencePrecision;
+  uploadBatches: boolean;
+  flipTest: boolean;
+  rescore: boolean;
+  bboxNmsIou: number | null;
+  bboxVisBeta: number;
+  probposeThreshold: number;
+  chiralityView: ChiralityView;
+  poseNmsOksThreshold: number | null;
+  poseNmsBoxIou: number;
+  slpVersion: InferenceSlpVersion;
   nPoints: number;
   maxEdgeLengthRatio: number;
   distPenaltyWeight: number;
@@ -124,6 +144,15 @@ const SEARCHABLE_FIELDS = [
   { label: "Kalman Tracked Nodes", section: "kalman", fieldId: "field-kfnodeindices" },
   { label: "Integral Refinement", section: "advanced", fieldId: "field-integralrefinement" },
   { label: "Integral Patch Size", section: "advanced", fieldId: "field-integralpatch" },
+  { label: "Precision", section: "advanced", fieldId: "field-precision" },
+  { label: "Upload Batches to GPU", section: "advanced", fieldId: "field-uploadbatches" },
+  { label: "Flip Test", section: "advanced", fieldId: "field-fliptest" },
+  { label: "Rescore Instances", section: "advanced", fieldId: "field-rescore" },
+  { label: "BBox NMS IoU", section: "advanced", fieldId: "field-bboxnmsi" },
+  { label: "BBox Visibility Beta", section: "advanced", fieldId: "field-bboxvisbeta" },
+  { label: "ProbPose Threshold", section: "advanced", fieldId: "field-probposethreshold" },
+  { label: "Chirality View", section: "advanced", fieldId: "field-chiralityview" },
+  { label: "Output SLP Format", section: "advanced", fieldId: "field-slpversion" },
   { label: "Sample Points", section: "advanced", fieldId: "field-npoints" },
   { label: "Max Edge Ratio", section: "advanced", fieldId: "field-maxedgeratio" },
   { label: "Distance Penalty", section: "advanced", fieldId: "field-distpenalty" },
@@ -131,6 +160,8 @@ const SEARCHABLE_FIELDS = [
   { label: "Filter Overlapping", section: "postprocess", fieldId: "field-filteroverlapping" },
   { label: "Filter Method", section: "postprocess", fieldId: "field-filtermethod" },
   { label: "Filter Threshold", section: "postprocess", fieldId: "field-filterthreshold" },
+  { label: "Pose-NMS OKS Threshold", section: "postprocess", fieldId: "field-posenmsoksthreshold" },
+  { label: "Pose-NMS Box IoU", section: "postprocess", fieldId: "field-posenmsboxiou" },
   { label: "Min Visible Nodes", section: "postprocess", fieldId: "field-filterminvisiblenodes" },
   { label: "Min Visible Node Fraction", section: "postprocess", fieldId: "field-filterminvisiblenodefraction" },
   { label: "Min Mean Node Score", section: "postprocess", fieldId: "field-filterminmeannodescore" },
@@ -758,14 +789,29 @@ export function InferenceConfigDialog({
             {/* ── Advanced ── */}
             <SectionHeading id="advanced" label="Advanced" />
             <div className="space-y-2">
-              <Toggle
+              <Field
                 label="Integral Refinement"
                 id="field-integralrefinement"
-                hint="Use integral regression to refine keypoint locations to sub-pixel accuracy. Recommended for most pipelines."
-                checked={v.integralRefinement}
-                onChange={(val) => onUpdate({ integralRefinement: val })}
-              />
-              {v.integralRefinement && (
+                hint="Sub-pixel peak refinement method (sleap-nn 0.4). Auto uses DARK for top-down keypoints and integral regression for other models; None returns grid-aligned peaks."
+              >
+                <Select
+                  value={normalizeIntegralRefinement(v.integralRefinement)}
+                  onValueChange={(val) => onUpdate({ integralRefinement: val as IntegralRefinementMethod })}
+                >
+                  <SelectTrigger className="h-9 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (DARK for top-down)</SelectItem>
+                    <SelectItem value="dark">DARK</SelectItem>
+                    <SelectItem value="integral">Integral</SelectItem>
+                    <SelectItem value="local">Local</SelectItem>
+                    <SelectItem value="none">None (grid-aligned)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {(normalizeIntegralRefinement(v.integralRefinement) === "integral" ||
+                normalizeIntegralRefinement(v.integralRefinement) === "auto") && (
                 <Field label="Patch Size" id="field-integralpatch" hint="Size of the local patch around each peak used for integral regression refinement. Larger patches are more robust but slower.">
                   <NumberInput integer
                     value={v.integralPatchSize}
@@ -777,6 +823,131 @@ export function InferenceConfigDialog({
                   />
                 </Field>
               )}
+              <Field
+                label="Precision"
+                id="field-precision"
+                hint="Forward-pass autocast precision on CUDA GPUs (sleap-nn 0.4 checkpoints). bf16-encoder runs the encoder in bf16 while keeping decoders/heads in fp32."
+              >
+                <Select
+                  value={v.precision}
+                  onValueChange={(val) => onUpdate({ precision: val as InferencePrecision })}
+                >
+                  <SelectTrigger className="h-9 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="32">32 (fp32)</SelectItem>
+                    <SelectItem value="bf16-encoder">bf16-encoder</SelectItem>
+                    <SelectItem value="bf16">bf16</SelectItem>
+                    <SelectItem value="fp16">fp16</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Toggle
+                label="Upload Batches to GPU"
+                id="field-uploadbatches"
+                hint="Copy each batch of frames to CUDA before resizing and cropping (--upload_batches). Faster on NVIDIA GPUs; ignored on CPU/MPS."
+                checked={v.uploadBatches}
+                onChange={(val) => onUpdate({ uploadBatches: val })}
+              />
+              <Toggle
+                label="Flip Test"
+                id="field-fliptest"
+                hint="Top-down centered-instance test-time augmentation: average predictions on horizontally mirrored crops using skeleton symmetries (--flip_test)."
+                checked={v.flipTest}
+                onChange={(val) => onUpdate({ flipTest: val })}
+              />
+              <Toggle
+                label="Rescore Instances"
+                id="field-rescore"
+                hint="COCO/mmpose instance rescoring: multiply stage-1 score by mean visible keypoint score (--rescore)."
+                checked={v.rescore}
+                onChange={(val) => onUpdate({ rescore: val })}
+              />
+              {/* Box detectors only: the value isn't sent for other pipelines. */}
+              {isBoxPipeline(pipeline as PipelineType) && (
+                <Field
+                  label="BBox NMS IoU"
+                  id="field-bboxnmsi"
+                  hint="Class-wise IoU NMS threshold for bounding-box detectors (--bbox_nms_iou). Leave empty to use the model's default (0.45 for SSD, off for CenterNet/DETR)."
+                >
+                  <NumberInput
+                    nullable
+                    value={v.bboxNmsIou}
+                    onCommit={(n) => onUpdate({ bboxNmsIou: n })}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    placeholder="Model default"
+                    className="h-9 text-sm"
+                  />
+                </Field>
+              )}
+              <Field
+                label="BBox Visibility Beta"
+                id="field-bboxvisbeta"
+                hint="Visibility rescoring exponent for keypoint DETR detectors (--bbox_vis_beta, sleap-nn >= 0.4.0a2). Rescales detection scores by mean(kpt_vis) ** beta before thresholding and NMS. Leave at 0 to disable."
+              >
+                <NumberInput
+                  value={v.bboxVisBeta}
+                  onCommit={(n) => onUpdate({ bboxVisBeta: n })}
+                  min={0}
+                  step={0.1}
+                  className="h-9 text-sm"
+                />
+              </Field>
+              <Field
+                label="ProbPose Threshold"
+                id="field-probposethreshold"
+                hint="Minimum ProbPose in-crop probability to retain predicted keypoints (--probpose_threshold, sleap-nn >= 0.4.0a2). Leave at 0 to disable."
+              >
+                <NumberInput
+                  value={v.probposeThreshold}
+                  onCommit={(n) => onUpdate({ probposeThreshold: n })}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  className="h-9 text-sm"
+                />
+              </Field>
+              <Field
+                label="Chirality View"
+                id="field-chiralityview"
+                hint="Handedness prior for view-factored chirality pose models (--chirality_view, sleap-nn >= 0.4.0a2). Auto uses the model's predicted chirality; Positive or Negative fixes the view prior."
+              >
+                <Select
+                  value={v.chiralityView}
+                  onValueChange={(val) => onUpdate({ chiralityView: val as ChiralityView })}
+                >
+                  <SelectTrigger className="h-9 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto (predicted)</SelectItem>
+                    <SelectItem value="positive">Positive</SelectItem>
+                    <SelectItem value="negative">Negative</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field
+                label="Output SLP Format"
+                id="field-slpversion"
+                hint="Output .slp file layout written by sleap-nn (--slp_version). Auto uses 2.x when content fits and 3.0 when needed."
+              >
+                <Select
+                  value={v.slpVersion}
+                  onValueChange={(val) => onUpdate({ slpVersion: val as InferenceSlpVersion })}
+                >
+                  <SelectTrigger className="h-9 text-sm">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">Auto</SelectItem>
+                    <SelectItem value="v2">SLP 2.x (v2)</SelectItem>
+                    <SelectItem value="v3">SLP 3.0 (v3)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
               {isBottomUp && (
                 <>
                   <Separator className="my-4" />
@@ -864,6 +1035,39 @@ export function InferenceConfigDialog({
                   </Field>
                 </>
               )}
+
+              <Separator className="my-4" />
+
+              <Field
+                label="Pose-NMS OKS Threshold"
+                id="field-posenmsoksthreshold"
+                hint="Stage-2 Pose-OKS duplicate NMS threshold in [0, 1] for top-down inference (--pose_nms_oks_threshold, sleap-nn >= 0.4.0a2). Leave empty to disable."
+              >
+                <NumberInput
+                  nullable
+                  value={v.poseNmsOksThreshold}
+                  onCommit={(n) => onUpdate({ poseNmsOksThreshold: n })}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  placeholder="Off"
+                  className="h-9 text-sm"
+                />
+              </Field>
+              <Field
+                label="Pose-NMS Box IoU"
+                id="field-posenmsboxiou"
+                hint="Box-IoU threshold in [0, 1] for unconditional duplicate suppression when Pose-NMS is enabled (--pose_nms_box_iou, sleap-nn >= 0.4.0a2). Default: 0.6."
+              >
+                <NumberInput
+                  value={v.poseNmsBoxIou}
+                  onCommit={(n) => onUpdate({ poseNmsBoxIou: n })}
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  className="h-9 text-sm"
+                />
+              </Field>
 
               <Separator className="my-4" />
 

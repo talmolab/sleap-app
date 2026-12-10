@@ -66,9 +66,21 @@ const WS_OPEN = 1;
 const WS_CLOSING = 2;
 const WS_CLOSED = 3;
 
+export type IrohConnectionPath = "connecting" | "direct" | "relayed";
+
+export interface IrohPathUpdate {
+  path: IrohConnectionPath;
+  rttMs: number | null;
+  relayUrl: string | null;
+}
+
 type IrohClientEvent =
   | { kind: "message"; data: string }
-  | { kind: "closed" }
+  | { kind: "path_changed"; path: string; rtt_ms?: number | null; relay_url?: string | null }
+  // code/reason: the worker's QUIC APPLICATION_CLOSE, when it sent one
+  // (iroh_client.rs `peer_close_info`); WorkerClient reads them like a
+  // WebSocket CloseEvent's.
+  | { kind: "closed"; code?: number | null; reason?: string | null }
   | { kind: "error"; message: string };
 
 interface ChannelLike<T> {
@@ -108,9 +120,12 @@ class TauriIrohSocket implements WebSocketLike {
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: ((ev: unknown) => void) | null = null;
   onerror: ((ev: unknown) => void) | null = null;
+  onpathchange: ((info: IrohPathUpdate) => void) | null = null;
 
   /** This socket's connection in the Rust registry (`iroh_client.rs`), set once `iroh_connect` returns. */
   irohConnectionId: number | null = null;
+  /** Most recent path update received from `conn.paths_stream()`. */
+  lastPathInfo: IrohPathUpdate | null = null;
 
   private _ipc: TauriIpc | null = null;
   private _closedByUs = false;
@@ -185,6 +200,18 @@ class TauriIrohSocket implements WebSocketLike {
       case "message":
         this.onmessage?.({ data: event.data });
         break;
+      case "path_changed": {
+        const path: IrohConnectionPath =
+          event.path === "direct" || event.path === "relayed" ? event.path : "connecting";
+        const info: IrohPathUpdate = {
+          path,
+          rttMs: typeof event.rtt_ms === "number" ? event.rtt_ms : null,
+          relayUrl: typeof event.relay_url === "string" ? event.relay_url : null,
+        };
+        this.lastPathInfo = info;
+        this.onpathchange?.(info);
+        break;
+      }
       case "closed":
         if (this.readyState !== WS_CLOSED) {
           this.readyState = WS_CLOSED;

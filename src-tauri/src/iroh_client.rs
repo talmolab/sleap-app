@@ -1,71 +1,85 @@
-//! iroh QUIC transport for the desktop app's protocol-v1 client (item 2.3).
+//! iroh QUIC transport for the desktop app's protocol v2 client.
 //!
 //! This is the dial-only counterpart to sleap-connect's worker-side iroh
-//! endpoint (`sleap_rtc/protocol_v1/iroh_transport.py`, item 2.2): it never
-//! accepts connections, it only opens one bidirectional QUIC stream to a
-//! worker and forwards framed protocol-v1 envelope JSON to/from the
-//! frontend's `WorkerClient` (`src/lib/protocolV1/client.ts`) unchanged.
-//! Unlike `rtc.rs` (the legacy WebRTC role this replaces for iroh
-//! connections), this module is a dumb byte pipe, not a second protocol
-//! implementation: all hello/auth/job dispatch logic stays in TypeScript
-//! and is shared unchanged between the browser (raw `WebSocket`) and desktop
-//! (this module) transports, via `WorkerClient`'s injectable `createSocket`
-//! (built for exactly this purpose in item 1.7).
+//! endpoint (`sleap_connect/protocol_v1/iroh_transport.py`): it opens one
+//! bidirectional QUIC control stream to a worker and forwards length-prefixed
+//! UTF-8 JSON frames to/from the frontend's `WorkerClient` unchanged, plus a
+//! separate bidirectional stream for range-reading result blobs and an
+//! ephemeral reverse-bootstrap invite listener (`sleap2`).
 //!
-//! Wire framing must match `iroh_transport.py`'s `IrohStreamTransport`
-//! exactly: a 4-byte big-endian length prefix, then that many bytes of
-//! UTF-8 JSON, over a single `BiStream` for the connection's lifetime. The
-//! ALPN must match too — a mismatched ALPN is a different application
-//! entirely to iroh, not a malformed request.
-//!
-//! Identity: this endpoint intentionally does NOT reuse the app's
-//! protocol-v1 Ed25519 identity (`src/lib/protocolV1/identity.ts`, which
-//! also isn't guaranteed to be exportable out of the browser's IndexedDB/
-//! WebCrypto storage) as its iroh `SecretKey`. The worker does this pairing
-//! (item 2.2) because it's dialed *by* its `node_id`, so its transport-level
-//! and application-level identities need to be the same key. This side only
-//! ever dials out and is never addressed by its own iroh identity, so a
-//! fresh, ephemeral iroh identity per connection (iroh's own default when no
-//! `secret_key` is set) is simplest and correct — protocol-v1's own
-//! hello/pairing/auth re-authenticates independently at the application
-//! layer regardless of which transport carries it.
-//!
-//! Relay/discovery: uses iroh's own `N0` preset (n0's public relay +
-//! discovery), mirroring what the worker's `runner.py` uses today with no
-//! override (`iroh.EndpointOptions(secret_key=..., alpns=[ALPN])`, no custom
-//! relay config). Pointing both ends at a self-hosted relay/DNS server
-//! instead is item 2.5 (not started) — not bundled here.
+//! Security & relay configuration (Wave 1 hardening):
+//! - Uses `presets::Minimal` + explicit custom `RelayMap` pointing at
+//!   talmolab's Lightsail relays (`us.relay.sleap.ai`, `eu.relay.sleap.ai`)
+//!   with shared `auth_token` (zero `presets::N0` / `dns.iroh.link`).
+//! - Overridable via `SLEAP_CONNECT_RELAY_URL` / `SLEAP_CONNECT_RELAY_TOKEN`,
+//!   and kill-switchable via `SLEAP_CONNECT_DISABLE_RELAY=1` or
+//!   `/etc/sleap-connect/policy.toml`.
+//! - Enforces strict frame-size caps BEFORE allocation, bounds concurrent
+//!   invite handlers with a semaphore, caps blob range reads, validates custom
+//!   `relay_url`s (HTTPS-only, non-private/loopback), binds `conn.remote_id()`
+//!   onto `IrohPairInviteEvent::Offer`, and streams live QUIC path status
+//!   (`"direct"` vs `"relayed"` + RTT) via `conn.paths_stream()`.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use futures_util::StreamExt;
 use iroh::{
-    endpoint::{presets, Connection, RecvStream, SendStream},
-    Endpoint, EndpointAddr, PublicKey, RelayUrl,
+    endpoint::{presets, Connection, ConnectionError, PathList, RecvStream, SendStream},
+    Endpoint, EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayMode, RelayUrl, TransportAddr,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tauri::Emitter;
+use tokio::sync::{oneshot, Mutex, Semaphore};
+use tokio::task::JoinHandle;
 use tokio::time::{timeout, Duration};
 
-/// Must match the worker's `sleap_rtc/protocol_v1/iroh_transport.py::ALPN`
-/// byte-for-byte.
+/// Must match the worker's `sleap_connect/protocol_v1/iroh_transport.py::ALPN`
+/// byte-for-byte (kept at `protocol-v1` so old/new peers negotiate `hello`
+/// cleanly and display an upgrade prompt).
 const ALPN: &[u8] = b"sleap-connect/protocol-v1";
 
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Must match `sleap_connect/protocol_v1/pair_invite.py::PAIR_INVITE_ALPN`
+/// byte-for-byte.
+const PAIR_INVITE_ALPN: &[u8] = b"sleap-connect/pair-invite-v1";
 
-/// Everything needed to dial a worker over iroh. `node_id` is the same
-/// base64url (no padding) raw Ed25519 public key already used throughout
-/// protocol v1 (`hello.node_id`, `identity.ts`'s `ClientIdentity`) — item
-/// 2.2 confirmed the worker's iroh `EndpointId` and its `node_id` are
-/// byte-identical, so no separate iroh-specific ID encoding is needed here.
-///
-/// `relay_url`/`direct_addrs` are accepted as plain, explicit fields rather
-/// than a single opaque "ticket" string on purpose: item 2.1 (how a live
-/// worker's iroh reachability info gets embedded in a pairing ticket) is
-/// still unimplemented and its wire format undecided, so this command
-/// doesn't assume one. Whatever 2.1 eventually produces should be decoded
-/// into these same fields before calling `iroh_connect`.
+/// Default talmolab Lightsail iroh relays (must match Wave 1 wire contract).
+pub const DEFAULT_RELAY_URLS: &[&str] = &[
+    "https://us.relay.sleap.ai/",
+    "https://eu.relay.sleap.ai/",
+];
+
+/// Default shared access token for talmolab Lightsail relays (overridable via
+/// `SLEAP_CONNECT_RELAY_TOKEN`).
+pub const DEFAULT_RELAY_TOKEN: &str =
+    "slp-relay-v1-a01c7dd95d5605c8e5e7c1e628e97337b106e824db61978b";
+
+/// IT policy kill-switch path (matches `sleap-connect`).
+const SYSTEM_POLICY_PATH: &str = "/etc/sleap-connect/policy.toml";
+
+/// Max frame size on `PAIR_INVITE_ALPN` (64 KiB) — rejected BEFORE allocation.
+const MAX_INVITE_FRAME_BYTES: usize = 64 * 1024;
+/// Max frame size on control streams (64 MiB) — rejected BEFORE allocation.
+const MAX_CONTROL_FRAME_BYTES: usize = 64 * 1024 * 1024;
+/// Max JSON header frame size on blob streams (4 MiB).
+const MAX_BLOB_HEADER_BYTES: usize = 4 * 1024 * 1024;
+/// Max byte length for a single `iroh_blob_read_range` call (16 MiB).
+const MAX_BLOB_RANGE_BYTES: u64 = 16 * 1024 * 1024;
+/// Max concurrent incoming pairing invite tasks.
+const MAX_CONCURRENT_INVITE_HANDLERS: usize = 4;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const PRIMARY_CONNECT_TIMEOUT_WITH_FALLBACK: Duration = Duration::from_secs(12);
+const FALLBACK_CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
+const INVITE_ONLINE_TIMEOUT: Duration = Duration::from_secs(6);
+const INVITE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const INVITE_OFFER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// Wait up to 2 minutes for the user to click Approve/Decline on the pairing card.
+const INVITE_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
+const INVITE_ACK_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IrohDialTarget {
@@ -74,41 +88,57 @@ pub struct IrohDialTarget {
     direct_addrs: Option<Vec<String>>,
 }
 
-/// Pushed to the frontend over the `on_message` IPC channel. Mirrors what a
-/// real `WebSocket`'s `onmessage`/`onclose`/`onerror` callbacks distinguish
-/// — `tauriIrohSocket.ts` dispatches on `kind` to drive its
-/// `WebSocketLike` adapter.
+/// Pushed to the frontend over the `on_message` IPC channel.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IrohClientEvent {
-    Message { data: String },
-    Closed,
-    Error { message: String },
+    Message {
+        data: String,
+    },
+    PathChanged {
+        path: String,
+        rtt_ms: Option<u64>,
+        relay_url: Option<String>,
+    },
+    /// The control stream ended. `code`/`reason` are the worker's QUIC
+    /// `APPLICATION_CLOSE` (it closes with the same codes and reasons as over
+    /// WebSocket, e.g. 1002 "proto.mismatch"); both are `None` when the
+    /// connection ended any other way (our own close, a timeout, a reset).
+    Closed {
+        code: Option<u64>,
+        reason: Option<String>,
+    },
+    Error {
+        message: String,
+    },
 }
 
-/// Identifies one open connection. `iroh_connect` returns it, and every
-/// later command for that connection names it — so connections from
-/// different windows (each its own JS heap with its own `WorkerClient`s), or
-/// to different workers from one window, never share a stream.
+/// Global Tauri webview event payload for `"iroh-path-changed"`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IrohPathChangedPayload {
+    pub conn_id: ConnId,
+    pub path: String,
+    pub rtt_ms: Option<u64>,
+    pub relay_url: Option<String>,
+}
+
 pub type ConnId = u32;
 
-/// One worker connection: the endpoint it was dialed from, the control
-/// stream's send half, and its blob stream slot. The send half and blob slot
-/// each sit behind their own lock, so a slow write or blob read on one
-/// connection never stalls another, and a blob read never stalls `iroh_send`
-/// on its own connection.
 struct IrohConn {
-    /// Label of the webview that opened it — closed when that webview
-    /// reloads or its window is destroyed ([`IrohClients::close_owned_by`]).
     owner: String,
     endpoint: Endpoint,
     connection: Connection,
     send: Arc<Mutex<SendStream>>,
     blob: Arc<Mutex<IrohBlobState>>,
+    path_task: Option<JoinHandle<()>>,
 }
 
 impl IrohConn {
     async fn close(self) {
+        if let Some(task) = self.path_task {
+            task.abort();
+        }
         self.connection.close(0u32.into(), b"client disconnect");
         self.endpoint.close().await;
     }
@@ -120,9 +150,6 @@ struct Registry {
     conns: HashMap<ConnId, IrohConn>,
 }
 
-/// Every open iroh connection in the app, keyed by [`ConnId`]. Tauri-managed
-/// and shared by all windows; cheap to clone (the reader task holds a clone
-/// so it can drop its own connection when the stream ends).
 #[derive(Clone, Default)]
 pub struct IrohClients(Arc<Mutex<Registry>>);
 
@@ -133,9 +160,10 @@ impl IrohClients {
         endpoint: Endpoint,
         connection: Connection,
         send: SendStream,
+        path_task: Option<JoinHandle<()>>,
     ) -> ConnId {
         let mut r = self.0.lock().await;
-        r.next_id = r.next_id.wrapping_add(1);
+        r.next_id = r.next_id.wrapping_add(1).max(1);
         let id = r.next_id;
         r.conns.insert(
             id,
@@ -145,13 +173,23 @@ impl IrohClients {
                 connection,
                 send: Arc::new(Mutex::new(send)),
                 blob: Arc::new(Mutex::new(IrohBlobState::default())),
+                path_task,
             },
         );
         id
     }
 
-    /// Clones what `f` picks out of connection `id` while holding the
-    /// registry lock only that long.
+    async fn set_path_task(&self, id: ConnId, task: JoinHandle<()>) {
+        let mut r = self.0.lock().await;
+        if let Some(conn) = r.conns.get_mut(&id) {
+            if let Some(old) = conn.path_task.replace(task) {
+                old.abort();
+            }
+        } else {
+            task.abort();
+        }
+    }
+
     async fn with_conn<T>(&self, id: ConnId, f: impl FnOnce(&IrohConn) -> T) -> Result<T, String> {
         let r = self.0.lock().await;
         r.conns
@@ -166,7 +204,6 @@ impl IrohClients {
         write_frame(&mut send, msg).await
     }
 
-    /// Removes and closes connection `id`. A no-op if it's already gone.
     async fn close(&self, id: ConnId) {
         let conn = self.0.lock().await.conns.remove(&id);
         if let Some(conn) = conn {
@@ -174,8 +211,6 @@ impl IrohClients {
         }
     }
 
-    /// Closes every connection opened by webview `owner` — its JS side is
-    /// gone (reload or window closed), so nothing will ever disconnect them.
     pub async fn close_owned_by(&self, owner: &str) {
         let owned: Vec<IrohConn> = {
             let mut r = self.0.lock().await;
@@ -193,20 +228,203 @@ impl IrohClients {
     }
 }
 
-/// State for one connection's blob-reading stream (item 2.4), kept
-/// **separate** from the control stream behind its own lock — a blob read in
-/// progress (which can take a while over a slow/relayed path) must never
-/// block `iroh_send`/`iroh_disconnect`, or vice versa. One blob stream per
-/// connection: today's remote-merge flow fetches one job result at a time,
-/// sequentially, so a single slot matches actual usage. A second
-/// `iroh_blob_open` before `iroh_blob_close` replaces the slot outright,
-/// dropping whatever stream was open before.
 #[derive(Debug, Default)]
 pub struct IrohBlobState {
-    #[allow(dead_code)] // kept for debugging/future multi-slot support, not read today
+    #[allow(dead_code)]
     sha256: Option<String>,
     send: Option<SendStream>,
     recv: Option<RecvStream>,
+}
+
+// ── Relay Validation & Lightsail Relay Configuration ─────────────
+
+fn is_disallowed_ipv4(ip: Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        // Shared address space / CGNAT (100.64.0.0/10)
+        || (octets[0] == 100 && (octets[1] & 0b1100_0000) == 64)
+        // Current network (0.0.0.0/8)
+        || octets[0] == 0
+}
+
+fn is_disallowed_ipv6(ip: Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_disallowed_ipv4(v4);
+    }
+    let segs = ip.segments();
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        // Unique local (fc00::/7)
+        || (segs[0] & 0xfe00) == 0xfc00
+        // Link-local unicast (fe80::/10)
+        || (segs[0] & 0xffc0) == 0xfe80
+        // Site-local deprecated (fec0::/10)
+        || (segs[0] & 0xffc0) == 0xfec0
+}
+
+fn is_disallowed_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_disallowed_ipv4(v4),
+        IpAddr::V6(v6) => is_disallowed_ipv6(v6),
+    }
+}
+
+/// Validate a custom `relay_url` before dialing.
+/// Unless `allow_insecure_for_tests` is true, requires `https://`, forbids
+/// userinfo, and rejects localhost, loopback, private, link-local, and
+/// non-global IP literals.
+pub fn validate_relay_url(raw: &str, allow_insecure_for_tests: bool) -> Result<RelayUrl, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("relay_url cannot be empty".to_string());
+    }
+    let parsed =
+        url::Url::parse(trimmed).map_err(|e| format!("Invalid relay_url '{trimmed}': {e}"))?;
+
+    if !allow_insecure_for_tests {
+        if parsed.scheme() != "https" {
+            return Err(format!(
+                "relay_url must use https:// scheme (got '{}')",
+                parsed.scheme()
+            ));
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err("relay_url must not contain credentials/userinfo".to_string());
+        }
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| "relay_url is missing host".to_string())?;
+        let lower = host.trim_end_matches('.').to_ascii_lowercase();
+        if lower == "localhost"
+            || lower.ends_with(".localhost")
+            || lower.ends_with(".local")
+            || lower.ends_with(".internal")
+        {
+            return Err(format!(
+                "relay_url host '{host}' is local/internal and not allowed"
+            ));
+        }
+        match parsed.host() {
+            Some(url::Host::Ipv4(v4)) if is_disallowed_ipv4(v4) => {
+                return Err(format!(
+                    "relay_url IP '{v4}' is loopback/private/link-local and not allowed"
+                ));
+            }
+            Some(url::Host::Ipv6(v6)) if is_disallowed_ipv6(v6) => {
+                return Err(format!(
+                    "relay_url IP '{v6}' is loopback/private/link-local and not allowed"
+                ));
+            }
+            Some(url::Host::Domain(d)) => {
+                // Defensive check in case a bracketless IP literal slipped through.
+                if let Ok(ip) = d.parse::<IpAddr>() {
+                    if is_disallowed_ip(ip) {
+                        return Err(format!(
+                            "relay_url IP '{ip}' is loopback/private/link-local and not allowed"
+                        ));
+                    }
+                }
+            }
+            None => return Err("relay_url is missing host".to_string()),
+            _ => {}
+        }
+    }
+
+    trimmed
+        .parse::<RelayUrl>()
+        .map_err(|e| format!("Invalid relay_url '{trimmed}': {e}"))
+}
+
+fn policy_disables_relay(policy_path: &Path) -> bool {
+    let Ok(content) = std::fs::read_to_string(policy_path) else {
+        return false;
+    };
+    for raw_line in content.lines() {
+        let line = raw_line.split('#').next().unwrap_or("").trim();
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim() == "disable_relay" && v.trim().eq_ignore_ascii_case("true") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn env_is_truthy(val: Option<&str>) -> bool {
+    matches!(
+        val.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "true" | "yes" | "on")
+    )
+}
+
+/// Pure relay resolver (testable without mutating process env).
+fn resolve_relay_config_with(
+    disable_relay_env: Option<&str>,
+    relay_url_env: Option<&str>,
+    relay_token_env: Option<&str>,
+    allow_insecure_env: Option<&str>,
+    policy_path: &Path,
+) -> Result<(RelayMode, Vec<RelayUrl>), String> {
+    if env_is_truthy(disable_relay_env) || policy_disables_relay(policy_path) {
+        return Ok((RelayMode::Disabled, Vec::new()));
+    }
+
+    let allow_insecure = env_is_truthy(allow_insecure_env);
+
+    let raw_urls: Vec<String> = match relay_url_env.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(list) => list
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+            .collect(),
+        None => DEFAULT_RELAY_URLS.iter().map(|s| (*s).to_string()).collect(),
+    };
+
+    if raw_urls.is_empty() {
+        return Ok((RelayMode::Disabled, Vec::new()));
+    }
+
+    let mut urls = Vec::with_capacity(raw_urls.len());
+    for raw in &raw_urls {
+        urls.push(validate_relay_url(raw, allow_insecure)?);
+    }
+
+    let token: Option<String> = match relay_token_env {
+        Some(t) if t.trim().is_empty() => None,
+        Some(t) => Some(t.trim().to_string()),
+        None => Some(DEFAULT_RELAY_TOKEN.to_string()),
+    };
+
+    // Use `RelayConfig::from(url)` so QUIC Address Discovery (UDP 7842) stays
+    // enabled for NAT traversal / direct UDP hole-punching with our Lightsail relays.
+    let mut relay_map = RelayMap::from_iter(urls.iter().cloned().map(RelayConfig::from));
+    if let Some(tok) = token {
+        relay_map = relay_map.with_auth_token(tok);
+    }
+
+    Ok((RelayMode::Custom(relay_map), urls))
+}
+
+fn resolve_relay_config() -> Result<(RelayMode, Vec<RelayUrl>), String> {
+    let disable = std::env::var("SLEAP_CONNECT_DISABLE_RELAY").ok();
+    let urls = std::env::var("SLEAP_CONNECT_RELAY_URL").ok();
+    let token = std::env::var("SLEAP_CONNECT_RELAY_TOKEN").ok();
+    let allow_insecure = std::env::var("SLEAP_CONNECT_ALLOW_INSECURE_RELAY").ok();
+    resolve_relay_config_with(
+        disable.as_deref(),
+        urls.as_deref(),
+        token.as_deref(),
+        allow_insecure.as_deref(),
+        Path::new(SYSTEM_POLICY_PATH),
+    )
 }
 
 fn decode_node_id(node_id: &str) -> Result<PublicKey, String> {
@@ -219,13 +437,14 @@ fn decode_node_id(node_id: &str) -> Result<PublicKey, String> {
     PublicKey::from_bytes(&arr).map_err(|e| format!("Invalid node_id (not an Ed25519 key): {e}"))
 }
 
-fn build_endpoint_addr(target: &IrohDialTarget) -> Result<EndpointAddr, String> {
+fn build_endpoint_addr_with_policy(
+    target: &IrohDialTarget,
+    allow_insecure_relay: bool,
+) -> Result<EndpointAddr, String> {
     let id = decode_node_id(&target.node_id)?;
     let mut addr = EndpointAddr::new(id);
     if let Some(relay) = &target.relay_url {
-        let relay_url: RelayUrl = relay
-            .parse()
-            .map_err(|e| format!("Invalid relay_url '{relay}': {e}"))?;
+        let relay_url = validate_relay_url(relay, allow_insecure_relay)?;
         addr = addr.with_relay_url(relay_url);
     }
     for a in target.direct_addrs.iter().flatten() {
@@ -237,31 +456,182 @@ fn build_endpoint_addr(target: &IrohDialTarget) -> Result<EndpointAddr, String> 
     Ok(addr)
 }
 
+fn build_endpoint_addr(target: &IrohDialTarget) -> Result<EndpointAddr, String> {
+    let allow_insecure = env_is_truthy(
+        std::env::var("SLEAP_CONNECT_ALLOW_INSECURE_RELAY")
+            .ok()
+            .as_deref(),
+    );
+    build_endpoint_addr_with_policy(target, allow_insecure)
+}
+
+/// Builds the ordered list of `EndpointAddr` candidates to dial for a worker:
+/// 1. Primary address (using `target.relay_url` + `direct_addrs`, or direct-only).
+/// 2. Fallback addresses across configured Lightsail relays if the worker moved
+///    between regions (e.g., US <-> EU) or if no relay URL was embedded yet.
+fn build_dial_candidates(
+    primary: EndpointAddr,
+    configured_relays: &[RelayUrl],
+) -> Vec<EndpointAddr> {
+    let mut candidates = Vec::new();
+    let primary_relay = primary.relay_urls().next().cloned();
+    let direct_addrs: Vec<SocketAddr> = primary.ip_addrs().copied().collect();
+    let id = primary.id;
+
+    // If primary has at least a relay or direct addr, try it first.
+    if primary_relay.is_some() || !direct_addrs.is_empty() {
+        candidates.push(primary);
+    }
+
+    for relay in configured_relays {
+        if primary_relay.as_ref() == Some(relay) {
+            continue;
+        }
+        let mut alt = EndpointAddr::new(id).with_relay_url(relay.clone());
+        for sock in &direct_addrs {
+            alt = alt.with_ip_addr(*sock);
+        }
+        candidates.push(alt);
+    }
+
+    if candidates.is_empty() {
+        candidates.push(EndpointAddr::new(id));
+    }
+
+    candidates
+}
+
+// ── Live QUIC Path Classification ────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PathClassification {
+    path: &'static str,
+    rtt_ms: Option<u64>,
+    relay_url: Option<String>,
+}
+
+fn classify_paths(paths: &PathList<'_>) -> PathClassification {
+    // Prefer the actively selected transmission path when present.
+    if let Some(selected) = paths.iter().find(|p| p.is_selected()) {
+        let rtt_ms = Some(selected.rtt().as_millis() as u64);
+        if selected.is_ip() {
+            return PathClassification {
+                path: "direct",
+                rtt_ms,
+                relay_url: None,
+            };
+        }
+        if selected.is_relay() {
+            let relay_url = match selected.remote_addr() {
+                TransportAddr::Relay(url) => Some(url.to_string()),
+                _ => None,
+            };
+            return PathClassification {
+                path: "relayed",
+                rtt_ms,
+                relay_url,
+            };
+        }
+    }
+
+    // Fallback: inspect any open path if no selected path is flagged yet.
+    if let Some(direct) = paths.iter().find(|p| p.is_ip()) {
+        return PathClassification {
+            path: "direct",
+            rtt_ms: Some(direct.rtt().as_millis() as u64),
+            relay_url: None,
+        };
+    }
+    if let Some(relayed) = paths.iter().find(|p| p.is_relay()) {
+        let relay_url = match relayed.remote_addr() {
+            TransportAddr::Relay(url) => Some(url.to_string()),
+            _ => None,
+        };
+        return PathClassification {
+            path: "relayed",
+            rtt_ms: Some(relayed.rtt().as_millis() as u64),
+            relay_url,
+        };
+    }
+
+    PathClassification {
+        path: "connecting",
+        rtt_ms: None,
+        relay_url: None,
+    }
+}
+
+fn spawn_path_watcher<F>(connection: Connection, emit: F) -> JoinHandle<()>
+where
+    F: Fn(PathClassification) + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut last_path: Option<&'static str> = None;
+        let mut last_relay: Option<Option<String>> = None;
+        let mut last_rtt: Option<Option<u64>> = None;
+
+        let mut stream = connection.paths_stream();
+        while let Some(paths) = stream.next().await {
+            let next = classify_paths(&paths);
+            let path_changed = last_path != Some(next.path)
+                || last_relay.as_ref() != Some(&next.relay_url);
+            let rtt_changed = match (last_rtt.flatten(), next.rtt_ms) {
+                (None, Some(_)) | (Some(_), None) => true,
+                (Some(prev), Some(curr)) => prev.abs_diff(curr) >= 10,
+                (None, None) => false,
+            };
+            if path_changed || rtt_changed {
+                last_path = Some(next.path);
+                last_relay = Some(next.relay_url.clone());
+                last_rtt = Some(next.rtt_ms);
+                emit(next);
+            }
+        }
+    })
+}
+
 // ── Connect Command ──────────────────────────────────────────────
 
-/// Binds a fresh endpoint under `preset` and dials `endpoint_addr`, opening
-/// one bidirectional stream. Parameterized over the preset so tests can
-/// dial with `presets::Minimal` (no relay/DNS, no external network
-/// dependency) while the real command uses `presets::N0` — mirrors the
-/// worker's own `iroh_preset` test-override in `runner.py`.
-async fn dial(
-    endpoint_addr: EndpointAddr,
-    preset: impl iroh::endpoint::presets::Preset,
+async fn dial_with_mode(
+    candidates: Vec<EndpointAddr>,
+    relay_mode: RelayMode,
 ) -> Result<(Endpoint, Connection, SendStream, RecvStream), String> {
-    let endpoint = Endpoint::bind(preset)
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(relay_mode)
+        .bind()
         .await
         .map_err(|e| format!("Failed to bind iroh endpoint: {e}"))?;
 
-    let connection = match timeout(CONNECT_TIMEOUT, endpoint.connect(endpoint_addr, ALPN)).await {
-        Ok(Ok(conn)) => conn,
-        Ok(Err(e)) => {
-            endpoint.close().await;
-            return Err(format!("iroh connect failed: {e}"));
+    let has_fallbacks = candidates.len() > 1;
+    let mut last_err = "iroh connect failed: no dial candidates".to_string();
+    let mut connected: Option<Connection> = None;
+
+    for (idx, candidate) in candidates.into_iter().enumerate() {
+        let attempt_timeout = if !has_fallbacks {
+            CONNECT_TIMEOUT
+        } else if idx == 0 {
+            PRIMARY_CONNECT_TIMEOUT_WITH_FALLBACK
+        } else {
+            FALLBACK_CONNECT_TIMEOUT
+        };
+
+        match timeout(attempt_timeout, endpoint.connect(candidate, ALPN)).await {
+            Ok(Ok(conn)) => {
+                connected = Some(conn);
+                break;
+            }
+            Ok(Err(e)) => {
+                last_err = format!("iroh connect failed: {e}");
+            }
+            Err(_) => {
+                last_err = format!("iroh connect timed out ({}s)", attempt_timeout.as_secs());
+            }
         }
-        Err(_) => {
-            endpoint.close().await;
-            return Err("iroh connect timed out (20s)".to_string());
-        }
+    }
+
+    let Some(connection) = connected else {
+        endpoint.close().await;
+        return Err(last_err);
     };
 
     let (send, recv) = match connection.open_bi().await {
@@ -275,9 +645,6 @@ async fn dial(
     Ok((endpoint, connection, send, recv))
 }
 
-/// Dials a worker and returns the new connection's [`ConnId`], which the
-/// caller passes to every later command for it. Each call is its own
-/// connection — it never replaces another window's (or another worker's).
 #[tauri::command]
 pub async fn iroh_connect<R: tauri::Runtime>(
     target: IrohDialTarget,
@@ -285,24 +652,60 @@ pub async fn iroh_connect<R: tauri::Runtime>(
     webview: tauri::Webview<R>,
     clients: tauri::State<'_, IrohClients>,
 ) -> Result<ConnId, String> {
-    let endpoint_addr = build_endpoint_addr(&target)?;
-    let (endpoint, connection, send, recv) = dial(endpoint_addr, presets::N0).await?;
+    let primary_addr = build_endpoint_addr(&target)?;
+    let (relay_mode, configured_relays) = resolve_relay_config()?;
+    let candidates = build_dial_candidates(primary_addr, &configured_relays);
 
-    // Registered before the reader starts, so a stream that ends at once
-    // still finds (and drops) its own entry.
+    let (endpoint, connection, send, recv) = dial_with_mode(candidates, relay_mode).await?;
+
     let id = clients
-        .add(webview.label().to_string(), endpoint, connection, send)
+        .add(
+            webview.label().to_string(),
+            endpoint,
+            connection.clone(),
+            send,
+            None,
+        )
         .await;
-    spawn_reader(recv, on_message, clients.inner().clone(), id);
+
+    let reader_connection = connection.clone();
+    let path_channel = on_message.clone();
+    let path_webview = webview.clone();
+    let path_task = spawn_path_watcher(connection, move |info| {
+        let _ = path_channel.send(IrohClientEvent::PathChanged {
+            path: info.path.to_string(),
+            rtt_ms: info.rtt_ms,
+            relay_url: info.relay_url.clone(),
+        });
+        let _ = path_webview.emit(
+            "iroh-path-changed",
+            IrohPathChangedPayload {
+                conn_id: id,
+                path: info.path.to_string(),
+                rtt_ms: info.rtt_ms,
+                relay_url: info.relay_url,
+            },
+        );
+    });
+    clients.set_path_task(id, path_task).await;
+
+    spawn_reader(
+        recv,
+        reader_connection,
+        on_message,
+        clients.inner().clone(),
+        id,
+    );
     Ok(id)
 }
 
-/// Writes one length-prefixed frame: a 4-byte big-endian length, then that
-/// many UTF-8 bytes. Must match `iroh_transport.py`'s `IrohStreamTransport`
-/// exactly — shared by the real `iroh_send` command and tests.
 async fn write_frame(send: &mut SendStream, text: &str) -> Result<(), String> {
     let payload = text.as_bytes();
-    send.write_all(&(payload.len() as u32).to_be_bytes())
+    let len: u32 = payload
+        .len()
+        .try_into()
+        .map_err(|_| "Frame too large for 32-bit length prefix".to_string())?;
+    send.write_all(&len.to_be_bytes())
         .await
         .map_err(|e| format!("iroh send (length prefix) failed: {e}"))?;
     send.write_all(payload)
@@ -310,16 +713,20 @@ async fn write_frame(send: &mut SendStream, text: &str) -> Result<(), String> {
         .map_err(|e| format!("iroh send failed: {e}"))
 }
 
-/// Reads one length-prefixed frame (the read-side counterpart of
-/// [`write_frame`]). `Ok(None)` means the stream ended cleanly or abruptly —
-/// per `iroh_transport.py`'s doc comment, iroh doesn't reliably distinguish
-/// those and this protocol doesn't need to.
-async fn read_frame(recv: &mut RecvStream) -> Result<Option<String>, String> {
+/// Reads one length-prefixed UTF-8 frame, enforcing `max_bytes` BEFORE
+/// allocating the payload buffer so a hostile peer cannot trigger OOM with a
+/// forged 4-byte length prefix.
+async fn read_frame(recv: &mut RecvStream, max_bytes: usize) -> Result<Option<String>, String> {
     let mut header = [0u8; 4];
     if recv.read_exact(&mut header).await.is_err() {
         return Ok(None);
     }
     let len = u32::from_be_bytes(header) as usize;
+    if len > max_bytes {
+        return Err(format!(
+            "Incoming iroh frame length ({len} bytes) exceeds maximum allowed ({max_bytes} bytes)"
+        ));
+    }
     let mut payload = vec![0u8; len];
     if recv.read_exact(&mut payload).await.is_err() {
         return Ok(None);
@@ -329,18 +736,44 @@ async fn read_frame(recv: &mut RecvStream) -> Result<Option<String>, String> {
         .map_err(|e| format!("Received non-UTF-8 frame: {e}"))
 }
 
-/// Forwards frames to the frontend until the stream ends (or the frontend
-/// stops listening), then drops connection `id` so a worker-side close
-/// doesn't leave its endpoint open.
+/// How long the reader waits, after the control stream ends, for the
+/// connection-level close that says why (the stream can end a moment before
+/// the peer's `APPLICATION_CLOSE` is processed).
+const PEER_CLOSE_GRACE: Duration = Duration::from_millis(250);
+
+/// The worker's close code and reason, if `err` is its `APPLICATION_CLOSE`.
+/// The reason is decoded lossily and is untrusted text (the frontend
+/// sanitises and length-caps it before showing it).
+fn peer_close_info(err: Option<&ConnectionError>) -> (Option<u64>, Option<String>) {
+    match err {
+        Some(ConnectionError::ApplicationClosed(close)) => (
+            Some(close.error_code.into_inner()),
+            Some(String::from_utf8_lossy(&close.reason).into_owned()),
+        ),
+        _ => (None, None),
+    }
+}
+
+/// Why `connection` closed, waiting briefly if it hasn't yet. Must run
+/// before the registry closes the connection locally, which would otherwise
+/// record `LocallyClosed` instead of the peer's reason.
+async fn peer_close_reason(connection: &Connection) -> Option<ConnectionError> {
+    match connection.close_reason() {
+        Some(err) => Some(err),
+        None => timeout(PEER_CLOSE_GRACE, connection.closed()).await.ok(),
+    }
+}
+
 fn spawn_reader(
     mut recv: RecvStream,
+    connection: Connection,
     on_message: tauri::ipc::Channel<IrohClientEvent>,
     clients: IrohClients,
     id: ConnId,
 ) {
     tokio::spawn(async move {
         loop {
-            match read_frame(&mut recv).await {
+            match read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES).await {
                 Ok(Some(text)) => {
                     if on_message
                         .send(IrohClientEvent::Message { data: text })
@@ -356,12 +789,13 @@ fn spawn_reader(
                 }
             }
         }
+        let (code, reason) = peer_close_info(peer_close_reason(&connection).await.as_ref());
         clients.close(id).await;
-        let _ = on_message.send(IrohClientEvent::Closed);
+        let _ = on_message.send(IrohClientEvent::Closed { code, reason });
     });
 }
 
-// ── Send Command ─────────────────────────────────────────────────
+// ── Send & Disconnect Commands ───────────────────────────────────
 
 #[tauri::command]
 pub async fn iroh_send(
@@ -372,8 +806,6 @@ pub async fn iroh_send(
     clients.send(conn_id, &msg).await
 }
 
-// ── Disconnect Command ────────────────────────────────────────────
-
 #[tauri::command]
 pub async fn iroh_disconnect(
     conn_id: ConnId,
@@ -383,18 +815,8 @@ pub async fn iroh_disconnect(
     Ok(())
 }
 
-// ── Blob Commands (item 2.4) ────────────────────────────────────────
-//
-// A blob is a job-result file (today, only a track job's `predictions.slp`)
-// fetched by range — never the whole thing at once, see
-// `docs/plans/2026-09-30-item-2-4-blob-over-iroh-design.md`. This module
-// stays a dumb byte pipe here too: chunk-alignment and hash verification
-// belong to the TypeScript caller (`tauriIrohBlob.ts`), which knows about
-// `VERIFY_CHUNK_SIZE`/`chunkHashes` — these commands don't.
+// ── Blob Commands (item 2.4) ─────────────────────────────────────
 
-/// Shape of every `{ok, ...}` / `{ok:false, error}` JSON header the worker
-/// sends on the blob stream (open response and each read response) — see
-/// the design doc §6.1. Fields not present in a given response are `None`.
 #[derive(Deserialize)]
 struct BlobHeader {
     ok: bool,
@@ -415,9 +837,6 @@ pub struct IrohBlobOpenResult {
     chunk_hashes: Vec<String>,
 }
 
-/// Core of `iroh_blob_open`, taking a plain `Connection` handle instead of
-/// `tauri::State` — directly testable (mirrors [`dial`]'s role for
-/// `iroh_connect`).
 async fn open_blob_stream(
     connection: Connection,
     sha256: String,
@@ -428,7 +847,7 @@ async fn open_blob_stream(
         .map_err(|e| format!("Failed to open blob stream: {e}"))?;
 
     write_frame(&mut send, &serde_json::json!({ "sha256": sha256 }).to_string()).await?;
-    let header_text = read_frame(&mut recv)
+    let header_text = read_frame(&mut recv, MAX_BLOB_HEADER_BYTES)
         .await?
         .ok_or("Worker closed the blob stream before replying")?;
     let header: BlobHeader = serde_json::from_str(&header_text)
@@ -438,6 +857,9 @@ async fn open_blob_stream(
     }
     let size = header.size.ok_or("Response missing size")?;
     let chunk_size = header.chunk_size.ok_or("Response missing chunkSize")?;
+    if chunk_size == 0 {
+        return Err("Worker returned invalid chunkSize 0".to_string());
+    }
     let chunk_hashes = header.chunk_hashes.ok_or("Response missing chunkHashes")?;
 
     let result = IrohBlobOpenResult {
@@ -453,18 +875,12 @@ async fn open_blob_stream(
     Ok((result, state))
 }
 
-/// Opens a fresh stream on connection `conn_id` dedicated to reading one
-/// blob, and replaces whatever blob stream that connection previously had
-/// open (§1/§5 of the design doc scope this to one blob stream at a time).
 #[tauri::command]
 pub async fn iroh_blob_open(
     conn_id: ConnId,
     sha256: String,
     clients: tauri::State<'_, IrohClients>,
 ) -> Result<IrohBlobOpenResult, String> {
-    // Only clone the handles under the registry lock — opening the new
-    // stream and the read/write that follows must not hold it, or every
-    // other connection's iroh_send would stall for the whole round trip.
     let (connection, blob) = clients
         .with_conn(conn_id, |c| (c.connection.clone(), c.blob.clone()))
         .await?;
@@ -473,29 +889,34 @@ pub async fn iroh_blob_open(
     Ok(result)
 }
 
-/// Core of `iroh_blob_read_range`, taking a plain `&mut IrohBlobState`
-/// instead of `tauri::State` — directly testable.
 async fn read_blob_range(
     state: &mut IrohBlobState,
     offset: u64,
     length: u64,
 ) -> Result<Vec<u8>, String> {
-    // Destructure both fields out of the same `&mut IrohBlobState` at once —
-    // taking two sequential `.as_mut()` calls on a field borrows the whole
-    // struct twice, which the borrow checker rejects even though the two
-    // underlying fields never alias.
+    if length == 0 {
+        return Ok(Vec::new());
+    }
+    if length > MAX_BLOB_RANGE_BYTES {
+        return Err(format!(
+            "Requested blob range length ({length} bytes) exceeds maximum allowed ({MAX_BLOB_RANGE_BYTES} bytes)"
+        ));
+    }
+
     let IrohBlobState { send, recv, .. } = state;
     let send = send
         .as_mut()
         .ok_or("No blob stream open — call iroh_blob_open first")?;
-    let recv = recv.as_mut().ok_or("No blob stream open — call iroh_blob_open first")?;
+    let recv = recv
+        .as_mut()
+        .ok_or("No blob stream open — call iroh_blob_open first")?;
 
     write_frame(
         send,
         &serde_json::json!({ "offset": offset, "length": length }).to_string(),
     )
     .await?;
-    let header_text = read_frame(recv)
+    let header_text = read_frame(recv, MAX_BLOB_HEADER_BYTES)
         .await?
         .ok_or("Worker closed the blob stream mid-read")?;
     let header: BlobHeader = serde_json::from_str(&header_text)
@@ -503,18 +924,19 @@ async fn read_blob_range(
     if !header.ok {
         return Err(header.error.unwrap_or_else(|| "blob read failed".into()));
     }
-    let mut buf = vec![0u8; header.size.ok_or("Response missing size")? as usize];
+    let resp_size = header.size.ok_or("Response missing size")?;
+    if resp_size > length {
+        return Err(format!(
+            "Worker returned blob chunk size ({resp_size} bytes) exceeding requested length ({length} bytes)"
+        ));
+    }
+    let mut buf = vec![0u8; resp_size as usize];
     recv.read_exact(&mut buf)
         .await
         .map_err(|e| format!("Failed to read blob body: {e}"))?;
     Ok(buf)
 }
 
-/// Reads exactly `[offset, offset + length)` off the currently-open blob
-/// stream — a dumb pipe, same as [`iroh_send`]: it forwards whatever
-/// `offset`/`length` it's given verbatim and does no chunk-alignment or
-/// hash verification itself (see this section's own header comment). The
-/// caller is responsible for having called [`iroh_blob_open`] first.
 #[tauri::command]
 pub async fn iroh_blob_read_range(
     conn_id: ConnId,
@@ -527,9 +949,6 @@ pub async fn iroh_blob_read_range(
     read_blob_range(&mut b, offset, length).await
 }
 
-/// Ends connection `conn_id`'s open blob stream, if any. A no-op (not an
-/// error) if nothing was open or the connection is already gone — mirrors
-/// `dispose()`'s no-op-when-never-opened contract on the TypeScript side.
 #[tauri::command]
 pub async fn iroh_blob_close(
     conn_id: ConnId,
@@ -547,23 +966,365 @@ pub async fn iroh_blob_close(
     Ok(())
 }
 
+// ── Reverse-Bootstrap Pairing Invite Listener (`sleap2`) ───────────
+
+pub type InviteSessionId = u32;
+pub type InviteOfferId = u32;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IrohPairInviteStartResult {
+    pub session_id: InviteSessionId,
+    pub app_iroh_id: String,
+    pub relay_url: Option<String>,
+    pub direct_addrs: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IrohPairInviteEvent {
+    Offer {
+        offer_id: InviteOfferId,
+        /// Authenticated QUIC peer identity (`conn.remote_id()`, base64url 32-byte Ed25519 key).
+        /// Frontend MUST assert `remote_node_id === offer.worker_node_id`.
+        remote_node_id: String,
+        payload: String,
+    },
+    Ack {
+        offer_id: InviteOfferId,
+        payload: String,
+    },
+    Closed {
+        offer_id: InviteOfferId,
+    },
+    Error {
+        message: String,
+    },
+}
+
+struct InviteSession {
+    owner: String,
+    endpoint: Endpoint,
+    accept_task: JoinHandle<()>,
+    pending_offers: Arc<Mutex<HashMap<InviteOfferId, oneshot::Sender<String>>>>,
+}
+
+impl InviteSession {
+    async fn close(self) {
+        self.accept_task.abort();
+        self.pending_offers.lock().await.clear();
+        self.endpoint.close().await;
+    }
+}
+
+#[derive(Default)]
+struct InviteRegistry {
+    next_session_id: InviteSessionId,
+    sessions: HashMap<InviteSessionId, InviteSession>,
+}
+
+#[derive(Clone, Default)]
+pub struct IrohPairInvites(Arc<Mutex<InviteRegistry>>);
+
+impl IrohPairInvites {
+    async fn add(
+        &self,
+        owner: String,
+        endpoint: Endpoint,
+        accept_task: JoinHandle<()>,
+        pending_offers: Arc<Mutex<HashMap<InviteOfferId, oneshot::Sender<String>>>>,
+    ) -> InviteSessionId {
+        let mut r = self.0.lock().await;
+        r.next_session_id = r.next_session_id.wrapping_add(1).max(1);
+        let id = r.next_session_id;
+        r.sessions.insert(
+            id,
+            InviteSession {
+                owner,
+                endpoint,
+                accept_task,
+                pending_offers,
+            },
+        );
+        id
+    }
+
+    pub async fn reply(
+        &self,
+        session_id: InviteSessionId,
+        offer_id: InviteOfferId,
+        reply_json: String,
+    ) -> Result<(), String> {
+        let pending = {
+            let r = self.0.lock().await;
+            r.sessions
+                .get(&session_id)
+                .map(|s| s.pending_offers.clone())
+                .ok_or_else(|| "Pairing invite session is no longer active".to_string())?
+        };
+        let tx = pending
+            .lock()
+            .await
+            .remove(&offer_id)
+            .ok_or_else(|| "Pairing offer already completed or timed out".to_string())?;
+        tx.send(reply_json)
+            .map_err(|_| "Pairing connection closed before reply could be sent".to_string())
+    }
+
+    pub async fn cancel(&self, session_id: InviteSessionId) {
+        let session = self.0.lock().await.sessions.remove(&session_id);
+        if let Some(session) = session {
+            session.close().await;
+        }
+    }
+
+    pub async fn close_owned_by(&self, owner: &str) {
+        let owned: Vec<InviteSession> = {
+            let mut r = self.0.lock().await;
+            let ids: Vec<InviteSessionId> = r
+                .sessions
+                .iter()
+                .filter(|(_, s)| s.owner == owner)
+                .map(|(id, _)| *id)
+                .collect();
+            ids.iter().filter_map(|id| r.sessions.remove(id)).collect()
+        };
+        for session in owned {
+            session.close().await;
+        }
+    }
+}
+
+async fn start_invite_listener<F>(
+    invites: &IrohPairInvites,
+    owner: String,
+    relay_mode: RelayMode,
+    wait_online: bool,
+    emit: F,
+) -> Result<IrohPairInviteStartResult, String>
+where
+    F: Fn(IrohPairInviteEvent) + Send + Sync + 'static,
+{
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(relay_mode)
+        .alpns(vec![PAIR_INVITE_ALPN.to_vec()])
+        .bind()
+        .await
+        .map_err(|e| format!("Failed to bind iroh invite endpoint: {e}"))?;
+
+    if wait_online {
+        let _ = timeout(INVITE_ONLINE_TIMEOUT, endpoint.online()).await;
+    }
+
+    let addr = endpoint.addr();
+    let app_iroh_id = URL_SAFE_NO_PAD.encode(endpoint.id().as_bytes());
+    let relay_url = addr.relay_urls().next().map(|u| u.to_string());
+    let direct_addrs: Vec<String> = addr.ip_addrs().map(|a| a.to_string()).collect();
+
+    let pending_offers: Arc<Mutex<HashMap<InviteOfferId, oneshot::Sender<String>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let emit = Arc::new(emit);
+    let ep_clone = endpoint.clone();
+    let pending_clone = pending_offers.clone();
+    let concurrency_limit = Arc::new(Semaphore::new(MAX_CONCURRENT_INVITE_HANDLERS));
+
+    let accept_task = tokio::spawn(async move {
+        let mut next_offer_id: InviteOfferId = 0;
+        while let Some(incoming) = ep_clone.accept().await {
+            let Ok(permit) = concurrency_limit.clone().try_acquire_owned() else {
+                // Bounded concurrent invite tasks (max 4): drop excess connections
+                // immediately so slowloris or flood peers cannot exhaust resources.
+                drop(incoming);
+                continue;
+            };
+
+            next_offer_id = next_offer_id.wrapping_add(1).max(1);
+            let offer_id = next_offer_id;
+            let pending = pending_clone.clone();
+            let emit = emit.clone();
+
+            tokio::spawn(async move {
+                let _permit = permit;
+                let connecting = match incoming.accept() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        emit(IrohPairInviteEvent::Error {
+                            message: format!("Invite incoming accept failed: {e}"),
+                        });
+                        return;
+                    }
+                };
+                let conn = match timeout(INVITE_HANDSHAKE_TIMEOUT, connecting).await {
+                    Ok(Ok(c)) => c,
+                    Ok(Err(e)) => {
+                        emit(IrohPairInviteEvent::Error {
+                            message: format!("Invite QUIC handshake failed: {e}"),
+                        });
+                        return;
+                    }
+                    Err(_) => {
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                };
+                let remote_node_id = URL_SAFE_NO_PAD.encode(conn.remote_id().as_bytes());
+
+                let (mut send, mut recv) = match timeout(INVITE_HANDSHAKE_TIMEOUT, conn.accept_bi())
+                    .await
+                {
+                    Ok(Ok(s)) => s,
+                    Ok(Err(e)) => {
+                        emit(IrohPairInviteEvent::Error {
+                            message: format!("Invite stream accept failed: {e}"),
+                        });
+                        return;
+                    }
+                    Err(_) => {
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                };
+
+                let offer_payload = match timeout(
+                    INVITE_OFFER_READ_TIMEOUT,
+                    read_frame(&mut recv, MAX_INVITE_FRAME_BYTES),
+                )
+                .await
+                {
+                    Ok(Ok(Some(text))) => text,
+                    Ok(Ok(None)) => {
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                    Ok(Err(message)) => {
+                        emit(IrohPairInviteEvent::Error { message });
+                        return;
+                    }
+                    Err(_) => {
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                };
+
+                let (tx, rx) = oneshot::channel::<String>();
+                pending.lock().await.insert(offer_id, tx);
+                emit(IrohPairInviteEvent::Offer {
+                    offer_id,
+                    remote_node_id,
+                    payload: offer_payload,
+                });
+
+                let reply_json = match timeout(INVITE_REPLY_TIMEOUT, rx).await {
+                    Ok(Ok(r)) => r,
+                    _ => {
+                        pending.lock().await.remove(&offer_id);
+                        emit(IrohPairInviteEvent::Closed { offer_id });
+                        return;
+                    }
+                };
+
+                if let Err(message) = write_frame(&mut send, &reply_json).await {
+                    emit(IrohPairInviteEvent::Error { message });
+                    return;
+                }
+
+                let is_accept = serde_json::from_str::<serde_json::Value>(&reply_json)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("type")
+                            .and_then(|t| t.as_str())
+                            .map(|s| s == "invite.accept")
+                    })
+                    .unwrap_or(false);
+
+                if is_accept {
+                    match timeout(
+                        INVITE_ACK_TIMEOUT,
+                        read_frame(&mut recv, MAX_INVITE_FRAME_BYTES),
+                    )
+                    .await
+                    {
+                        Ok(Ok(Some(payload))) => {
+                            emit(IrohPairInviteEvent::Ack { offer_id, payload });
+                        }
+                        Ok(Ok(None)) | Err(_) => {
+                            emit(IrohPairInviteEvent::Closed { offer_id });
+                        }
+                        Ok(Err(message)) => {
+                            emit(IrohPairInviteEvent::Error { message });
+                        }
+                    }
+                    let _ = send.finish();
+                } else {
+                    let _ = send.finish();
+                    let _ = timeout(
+                        Duration::from_secs(2),
+                        read_frame(&mut recv, MAX_INVITE_FRAME_BYTES),
+                    )
+                    .await;
+                    emit(IrohPairInviteEvent::Closed { offer_id });
+                }
+            });
+        }
+    });
+
+    let session_id = invites
+        .add(owner, endpoint, accept_task, pending_offers)
+        .await;
+
+    Ok(IrohPairInviteStartResult {
+        session_id,
+        app_iroh_id,
+        relay_url,
+        direct_addrs,
+    })
+}
+
+#[tauri::command]
+pub async fn iroh_pair_invite_start<R: tauri::Runtime>(
+    on_event: tauri::ipc::Channel<IrohPairInviteEvent>,
+    webview: tauri::Webview<R>,
+    invites: tauri::State<'_, IrohPairInvites>,
+) -> Result<IrohPairInviteStartResult, String> {
+    let (relay_mode, _) = resolve_relay_config()?;
+    let wait_online = !matches!(relay_mode, RelayMode::Disabled);
+    start_invite_listener(
+        invites.inner(),
+        webview.label().to_string(),
+        relay_mode,
+        wait_online,
+        move |event| {
+            let _ = on_event.send(event);
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn iroh_pair_invite_reply(
+    session_id: InviteSessionId,
+    offer_id: InviteOfferId,
+    reply_json: String,
+    invites: tauri::State<'_, IrohPairInvites>,
+) -> Result<(), String> {
+    invites.reply(session_id, offer_id, reply_json).await
+}
+
+#[tauri::command]
+pub async fn iroh_pair_invite_cancel(
+    session_id: InviteSessionId,
+    invites: tauri::State<'_, IrohPairInvites>,
+) -> Result<(), String> {
+    invites.cancel(session_id).await;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    //! Real iroh endpoints, real QUIC streams, `presets::Minimal` (relay
-    //! disabled, direct addresses only) on both sides — no external network
-    //! dependency, mirroring `sleap-connect`'s own
-    //! `tests/protocol_v1/test_iroh_transport.py` (item 2.2). These exist to
-    //! hands-on-verify the exact Rust API (this crate renamed
-    //! Node*->Endpoint* vs. the Python bindings' node-language `iroh` 1.1.0
-    //! — a real API divergence between the two, not just cosmetic) and this
-    //! module's framing, not to re-test iroh itself.
     use super::*;
     use iroh::endpoint::presets::Minimal;
     use tokio::time::sleep;
 
-    /// Polls until `endpoint.addr()` reports a direct address. Stands in
-    /// for `online()`, which hangs forever with the relay disabled (it
-    /// specifically waits for a usable relay, which `Minimal` has none of).
     async fn wait_for_direct_address(endpoint: &Endpoint) -> EndpointAddr {
         loop {
             let addr = endpoint.addr();
@@ -574,9 +1335,6 @@ mod tests {
         }
     }
 
-    /// Spins up a fake worker: a real iroh endpoint that accepts one
-    /// connection, opens the same protocol-v1 ALPN, reads one framed
-    /// message, and echoes it back prefixed with `"echo:"`.
     async fn spawn_fake_worker() -> EndpointAddr {
         let endpoint = Endpoint::builder(Minimal)
             .alpns(vec![ALPN.to_vec()])
@@ -593,7 +1351,7 @@ mod tests {
             let conn = connecting.await.expect("connection handshake");
             let (mut send, mut recv) = conn.accept_bi().await.expect("accept_bi");
 
-            let text = read_frame(&mut recv)
+            let text = read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES)
                 .await
                 .expect("read_frame")
                 .expect("stream closed before a frame arrived");
@@ -601,8 +1359,6 @@ mod tests {
                 .await
                 .expect("write_frame");
 
-            // Keep the endpoint (and thus the connection) alive until the
-            // test's own client side has read the reply and torn down.
             sleep(Duration::from_millis(500)).await;
             endpoint.close().await;
         });
@@ -615,10 +1371,12 @@ mod tests {
         let worker_addr = spawn_fake_worker().await;
 
         let (client_endpoint, _connection, mut send, mut recv) =
-            dial(worker_addr, Minimal).await.expect("dial");
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
 
         write_frame(&mut send, "hello").await.expect("write_frame");
-        let reply = read_frame(&mut recv)
+        let reply = read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES)
             .await
             .expect("read_frame")
             .expect("worker closed without replying");
@@ -627,29 +1385,191 @@ mod tests {
         client_endpoint.close().await;
     }
 
-    /// Two windows (owners) each hold a connection to their own worker: each
-    /// connection's sends reach only its own worker, and closing one owner's
-    /// connections leaves the other's open — the bug this registry fixes was
-    /// a second `iroh_connect` closing the first window's connection.
+    #[tokio::test]
+    async fn path_watcher_reports_direct_path_on_local_quic_connection() {
+        let worker_addr = spawn_fake_worker().await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let watcher = spawn_path_watcher(connection, move |info| {
+            let _ = tx.send(info);
+        });
+
+        let first = timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .expect("path watcher timed out")
+            .expect("path channel closed");
+        assert_eq!(first.path, "direct");
+        assert!(first.rtt_ms.is_some());
+        assert_eq!(first.relay_url, None);
+
+        watcher.abort();
+        client_endpoint.close().await;
+    }
+
+    /// A fake worker that reads the client's first frame (QUIC opens the
+    /// stream lazily), then closes the connection the way a refusing
+    /// sleap-connect worker does (`IrohStreamTransport.close`).
+    async fn spawn_refusing_worker(code: u32, reason: &'static [u8]) -> EndpointAddr {
+        let endpoint = Endpoint::builder(Minimal)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .expect("refusing worker bind");
+        let addr = timeout(Duration::from_secs(5), wait_for_direct_address(&endpoint))
+            .await
+            .expect("refusing worker addr");
+        tokio::spawn(async move {
+            let incoming = endpoint.accept().await.expect("no incoming connection");
+            let conn = incoming.accept().unwrap().await.expect("handshake");
+            let (_send, mut recv) = conn.accept_bi().await.expect("accept_bi");
+            let _ = read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES).await;
+            conn.close(iroh::endpoint::VarInt::from_u32(code), reason);
+            sleep(Duration::from_millis(500)).await;
+            endpoint.close().await;
+        });
+        addr
+    }
+
+    #[tokio::test]
+    async fn reader_sees_the_workers_close_code_and_reason() {
+        let worker_addr = spawn_refusing_worker(1002, b"proto.mismatch").await;
+        let (client_endpoint, connection, mut send, mut recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+        write_frame(&mut send, "hello").await.expect("write_frame");
+
+        let frame = read_frame(&mut recv, MAX_CONTROL_FRAME_BYTES)
+            .await
+            .expect("read_frame");
+        assert_eq!(frame, None, "the worker closes without replying");
+
+        let reason = timeout(Duration::from_secs(3), peer_close_reason(&connection))
+            .await
+            .expect("peer_close_reason timed out");
+        assert_eq!(
+            peer_close_info(reason.as_ref()),
+            (Some(1002), Some("proto.mismatch".to_string()))
+        );
+        client_endpoint.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_close_reports_no_peer_reason() {
+        let worker_addr = spawn_fake_worker().await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+        connection.close(0u32.into(), b"client going away");
+        let reason = peer_close_reason(&connection).await;
+        assert_eq!(peer_close_info(reason.as_ref()), (None, None));
+        client_endpoint.close().await;
+    }
+
+    #[test]
+    fn closed_event_serializes_code_and_reason_for_the_frontend() {
+        let json = serde_json::to_value(IrohClientEvent::Closed {
+            code: Some(4001),
+            reason: Some("auth.untrusted".into()),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "closed", "code": 4001, "reason": "auth.untrusted"})
+        );
+        let json = serde_json::to_value(IrohClientEvent::Closed {
+            code: None,
+            reason: None,
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"kind": "closed", "code": null, "reason": null})
+        );
+    }
+
+    #[tokio::test]
+    async fn read_frame_rejects_oversized_length_before_allocating() {
+        let endpoint = Endpoint::builder(Minimal)
+            .alpns(vec![ALPN.to_vec()])
+            .bind()
+            .await
+            .expect("worker bind");
+        let addr = timeout(Duration::from_secs(5), wait_for_direct_address(&endpoint))
+            .await
+            .expect("worker addr");
+
+        let server = tokio::spawn(async move {
+            let incoming = endpoint.accept().await.unwrap();
+            let conn = incoming.accept().unwrap().await.unwrap();
+            let (mut send, mut recv) = conn.accept_bi().await.unwrap();
+            // Consume client's trigger frame (QUIC open_bi is lazy until first write).
+            let _ = read_frame(&mut recv, MAX_INVITE_FRAME_BYTES).await;
+            // Advertise a forged 1 GiB frame without ever sending payload bytes.
+            let huge: u32 = 1024 * 1024 * 1024;
+            send.write_all(&huge.to_be_bytes()).await.unwrap();
+            let _ = send.finish();
+            sleep(Duration::from_millis(200)).await;
+            endpoint.close().await;
+        });
+
+        let (client_ep, _conn, mut send, mut recv) =
+            dial_with_mode(vec![addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+        write_frame(&mut send, "ping").await.expect("trigger stream");
+
+        let err = read_frame(&mut recv, MAX_INVITE_FRAME_BYTES)
+            .await
+            .expect_err("must reject forged huge length prefix");
+        assert!(err.contains("exceeds maximum allowed"), "unexpected err: {err}");
+
+        client_ep.close().await;
+        let _ = server.await;
+    }
+
     #[tokio::test]
     async fn connections_from_two_owners_stay_independent() {
         let clients = IrohClients::default();
         let (ep_a, conn_a, send_a, mut recv_a) =
-            dial(spawn_fake_worker().await, Minimal).await.expect("dial a");
+            dial_with_mode(vec![spawn_fake_worker().await], RelayMode::Disabled)
+                .await
+                .expect("dial a");
         let (ep_b, conn_b, send_b, mut recv_b) =
-            dial(spawn_fake_worker().await, Minimal).await.expect("dial b");
-        let id_a = clients.add("main".into(), ep_a, conn_a, send_a).await;
-        let id_b = clients.add("window-2".into(), ep_b, conn_b, send_b).await;
+            dial_with_mode(vec![spawn_fake_worker().await], RelayMode::Disabled)
+                .await
+                .expect("dial b");
+        let id_a = clients.add("main".into(), ep_a, conn_a, send_a, None).await;
+        let id_b = clients
+            .add("window-2".into(), ep_b, conn_b, send_b, None)
+            .await;
         assert_ne!(id_a, id_b);
 
         clients.send(id_b, "from-b").await.expect("send b");
         clients.send(id_a, "from-a").await.expect("send a");
-        assert_eq!(read_frame(&mut recv_a).await.unwrap().unwrap(), "echo:from-a");
-        assert_eq!(read_frame(&mut recv_b).await.unwrap().unwrap(), "echo:from-b");
+        assert_eq!(
+            read_frame(&mut recv_a, MAX_CONTROL_FRAME_BYTES)
+                .await
+                .unwrap()
+                .unwrap(),
+            "echo:from-a"
+        );
+        assert_eq!(
+            read_frame(&mut recv_b, MAX_CONTROL_FRAME_BYTES)
+                .await
+                .unwrap()
+                .unwrap(),
+            "echo:from-b"
+        );
 
         clients.close_owned_by("main").await;
-        assert!(clients.send(id_a, "x").await.is_err(), "main's connection should be gone");
-        assert!(clients.with_conn(id_b, |_| ()).await.is_ok(), "window-2's connection should remain");
+        assert!(clients.send(id_a, "x").await.is_err());
+        assert!(clients.with_conn(id_b, |_| ()).await.is_ok());
 
         clients.close(id_b).await;
         assert!(clients.with_conn(id_b, |_| ()).await.is_err());
@@ -663,10 +1583,7 @@ mod tests {
             .expect("endpoint bind");
         let id = endpoint.id();
         let encoded = URL_SAFE_NO_PAD.encode(id.as_bytes());
-
-        let decoded = decode_node_id(&encoded).expect("decode_node_id");
-
-        assert_eq!(decoded, id);
+        assert_eq!(decode_node_id(&encoded).expect("decode_node_id"), id);
         endpoint.close().await;
     }
 
@@ -678,9 +1595,94 @@ mod tests {
     }
 
     #[test]
+    fn validate_relay_url_enforces_https_and_rejects_private_hosts() {
+        assert!(validate_relay_url("https://us.relay.sleap.ai/", false).is_ok());
+        assert!(validate_relay_url("https://eu.relay.sleap.ai/", false).is_ok());
+
+        // Plain HTTP, userinfo, localhost, private/loopback/link-local IPs all rejected.
+        for bad in [
+            "http://us.relay.sleap.ai/",
+            "https://user:pass@us.relay.sleap.ai/",
+            "https://localhost/",
+            "https://foo.localhost/",
+            "https://127.0.0.1/",
+            "https://10.0.0.1/",
+            "https://192.168.1.10/",
+            "https://172.16.0.1/",
+            "https://169.254.169.254/",
+            "https://100.64.0.1/",
+            "https://[::1]/",
+            "https://[fe80::1]/",
+            "https://[fc00::1]/",
+            "https://[::ffff:127.0.0.1]/",
+        ] {
+            assert!(
+                validate_relay_url(bad, false).is_err(),
+                "expected validate_relay_url to reject '{bad}'"
+            );
+        }
+
+        // In explicit test mode, loopback HTTP is permitted.
+        assert!(validate_relay_url("http://127.0.0.1:3340/", true).is_ok());
+    }
+
+    #[test]
+    fn resolve_relay_config_defaults_to_lightsail_relays_and_honors_overrides_and_kill_switch() {
+        let missing = Path::new("/nonexistent/sleap-connect-policy.toml");
+        let (mode, urls) = resolve_relay_config_with(None, None, None, None, missing).unwrap();
+        assert!(matches!(mode, RelayMode::Custom(_)));
+        let url_strs: Vec<String> = urls.iter().map(|u| u.to_string()).collect();
+        assert_eq!(
+            url_strs,
+            vec!["https://us.relay.sleap.ai/", "https://eu.relay.sleap.ai/"]
+        );
+
+        // Custom relay URL override.
+        let (custom_mode, custom_urls) = resolve_relay_config_with(
+            None,
+            Some("https://eu.relay.sleap.ai/, https://relay.example.org/"),
+            Some("custom-tok"),
+            None,
+            missing,
+        )
+        .unwrap();
+        assert!(matches!(custom_mode, RelayMode::Custom(_)));
+        assert_eq!(custom_urls.len(), 2);
+
+        // Kill-switch env var disables relay completely.
+        let (disabled_mode, disabled_urls) =
+            resolve_relay_config_with(Some("1"), None, None, None, missing).unwrap();
+        assert!(matches!(disabled_mode, RelayMode::Disabled));
+        assert!(disabled_urls.is_empty());
+    }
+
+    #[test]
+    fn build_dial_candidates_adds_fallback_relays_in_order() {
+        let node_id = URL_SAFE_NO_PAD.encode(iroh::SecretKey::generate().public().as_bytes());
+        let target = IrohDialTarget {
+            node_id,
+            relay_url: Some("https://us.relay.sleap.ai/".to_string()),
+            direct_addrs: Some(vec!["127.0.0.1:4000".to_string()]),
+        };
+        let primary = build_endpoint_addr_with_policy(&target, false).unwrap();
+        let configured: Vec<RelayUrl> = DEFAULT_RELAY_URLS
+            .iter()
+            .map(|u| u.parse().unwrap())
+            .collect();
+        let candidates = build_dial_candidates(primary, &configured);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(
+            candidates[0].relay_urls().next().unwrap().to_string(),
+            "https://us.relay.sleap.ai/"
+        );
+        assert_eq!(
+            candidates[1].relay_urls().next().unwrap().to_string(),
+            "https://eu.relay.sleap.ai/"
+        );
+    }
+
+    #[test]
     fn build_endpoint_addr_parses_relay_and_direct_addrs() {
-        // An arbitrary 32-byte pattern isn't necessarily a valid point on
-        // the curve `PublicKey` wraps — generate a real key instead.
         let node_id = URL_SAFE_NO_PAD.encode(iroh::SecretKey::generate().public().as_bytes());
         let target = IrohDialTarget {
             node_id,
@@ -688,28 +1690,15 @@ mod tests {
             direct_addrs: Some(vec!["127.0.0.1:4000".to_string()]),
         };
 
-        let addr = build_endpoint_addr(&target).expect("build_endpoint_addr");
-
+        let addr = build_endpoint_addr_with_policy(&target, false).expect("build_endpoint_addr");
         assert_eq!(addr.ip_addrs().count(), 1);
         assert_eq!(addr.relay_urls().count(), 1);
     }
 
-    // ── Blob commands (item 2.4) ─────────────────────────────────────
-    //
-    // A fake worker that serves each incoming `BiStream` as one blob-fetch
-    // session (open frame, then read frames until the client finishes its
-    // send side) against a single known file's bytes — enough to hands-on
-    // verify this module's own open/read logic without needing a real
-    // Python worker (that cross-language proof is a separate step, item
-    // 2.4's §11).
+    // ── Blob commands (item 2.4 + hardening) ─────────────────────────
 
-    const TEST_CHUNK_SIZE: u64 = 4; // tiny on purpose, to exercise multiple chunks
+    const TEST_CHUNK_SIZE: u64 = 4;
 
-    // A real sha256 isn't needed here — this module never verifies
-    // `chunkHashes` itself (that's TS-side, §8/§9 of the design doc); this
-    // test only needs a deterministic, chunk-unique stand-in to prove the
-    // field round-trips from the fake worker's open response through to the
-    // caller unchanged, without adding a new crate dependency just for that.
     fn test_chunk_hashes(bytes: &[u8]) -> Vec<String> {
         bytes
             .chunks(TEST_CHUNK_SIZE as usize)
@@ -717,7 +1706,7 @@ mod tests {
             .collect()
     }
 
-    async fn spawn_fake_blob_worker(bytes: &'static [u8]) -> EndpointAddr {
+    async fn spawn_fake_blob_worker(bytes: &'static [u8], forged_size: Option<u64>) -> EndpointAddr {
         let endpoint = Endpoint::builder(Minimal)
             .alpns(vec![ALPN.to_vec()])
             .bind()
@@ -735,11 +1724,11 @@ mod tests {
             loop {
                 let (mut send, mut recv) = match conn.accept_bi().await {
                     Ok(streams) => streams,
-                    Err(_) => break, // connection closed
+                    Err(_) => break,
                 };
                 let bytes = bytes;
                 tokio::spawn(async move {
-                    let open_req = match read_frame(&mut recv).await {
+                    let open_req = match read_frame(&mut recv, MAX_BLOB_HEADER_BYTES).await {
                         Ok(Some(t)) => t,
                         _ => return,
                     };
@@ -769,18 +1758,20 @@ mod tests {
                     .await;
 
                     loop {
-                        let req = match read_frame(&mut recv).await {
+                        let req = match read_frame(&mut recv, MAX_BLOB_HEADER_BYTES).await {
                             Ok(Some(t)) => t,
-                            _ => break, // client finished its send side
+                            _ => break,
                         };
-                        let r: serde_json::Value = serde_json::from_str(&req).expect("valid request json");
+                        let r: serde_json::Value =
+                            serde_json::from_str(&req).expect("valid request json");
                         let offset = r["offset"].as_u64().unwrap() as usize;
                         let length = r["length"].as_u64().unwrap() as usize;
                         let end = (offset + length).min(bytes.len());
                         let slice = &bytes[offset..end];
+                        let announced_size = forged_size.unwrap_or(slice.len() as u64);
                         let _ = write_frame(
                             &mut send,
-                            &serde_json::json!({"ok": true, "size": slice.len()}).to_string(),
+                            &serde_json::json!({"ok": true, "size": announced_size}).to_string(),
                         )
                         .await;
                         let _ = send.write_all(slice).await;
@@ -795,12 +1786,15 @@ mod tests {
         addr
     }
 
-    const TEST_BLOB_BYTES: &[u8] = b"0123456789abcdefghij"; // 20 bytes = 5 chunks of 4
+    const TEST_BLOB_BYTES: &[u8] = b"0123456789abcdefghij";
 
     #[tokio::test]
     async fn iroh_blob_open_and_multiple_range_reads_on_the_same_stream() {
-        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES).await;
-        let (client_endpoint, connection, _send, _recv) = dial(worker_addr, Minimal).await.expect("dial");
+        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES, None).await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
 
         let (opened, mut state) = open_blob_stream(connection, "knownblob".to_string())
             .await
@@ -809,26 +1803,51 @@ mod tests {
         assert_eq!(opened.chunk_size, TEST_CHUNK_SIZE);
         assert_eq!(opened.chunk_hashes, test_chunk_hashes(TEST_BLOB_BYTES));
 
-        // First read: entirely inside chunk 0.
         let a = read_blob_range(&mut state, 0, 4).await.expect("read a");
         assert_eq!(a, TEST_BLOB_BYTES[0..4]);
 
-        // Second read on the SAME stream/state, starting mid-file, spanning
-        // a chunk boundary — proves session reuse, not just one request.
         let b = read_blob_range(&mut state, 6, 8).await.expect("read b");
         assert_eq!(b, TEST_BLOB_BYTES[6..14]);
 
-        // Third read reaching past EOF — clamped, not an error.
         let c = read_blob_range(&mut state, 18, 10).await.expect("read c");
         assert_eq!(c, TEST_BLOB_BYTES[18..20]);
+
+        // Reject requests over the 16 MiB range cap before sending.
+        let cap_err = read_blob_range(&mut state, 0, MAX_BLOB_RANGE_BYTES + 1)
+            .await
+            .expect_err("must reject length > 16 MiB");
+        assert!(cap_err.contains("exceeds maximum allowed"));
+
+        client_endpoint.close().await;
+    }
+
+    #[tokio::test]
+    async fn read_blob_range_rejects_response_size_exceeding_requested_length() {
+        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES, Some(999_999)).await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
+
+        let (_opened, mut state) = open_blob_stream(connection, "knownblob".to_string())
+            .await
+            .expect("open_blob_stream");
+
+        let err = read_blob_range(&mut state, 0, 4)
+            .await
+            .expect_err("must reject forged header.size > requested length");
+        assert!(err.contains("exceeding requested length"), "err: {err}");
 
         client_endpoint.close().await;
     }
 
     #[tokio::test]
     async fn iroh_blob_open_reports_not_found_for_an_unknown_sha256() {
-        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES).await;
-        let (client_endpoint, connection, _send, _recv) = dial(worker_addr, Minimal).await.expect("dial");
+        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES, None).await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
 
         let err = open_blob_stream(connection, "nope".to_string())
             .await
@@ -840,23 +1859,155 @@ mod tests {
 
     #[tokio::test]
     async fn iroh_blob_open_replaces_a_previously_open_stream() {
-        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES).await;
-        let (client_endpoint, connection, _send, _recv) = dial(worker_addr, Minimal).await.expect("dial");
+        let worker_addr = spawn_fake_blob_worker(TEST_BLOB_BYTES, None).await;
+        let (client_endpoint, connection, _send, _recv) =
+            dial_with_mode(vec![worker_addr], RelayMode::Disabled)
+                .await
+                .expect("dial");
 
         let (_opened1, state1) = open_blob_stream(connection.clone(), "knownblob".to_string())
             .await
             .expect("first open_blob_stream");
-        // Re-open on the SAME connection before closing the first — this is
-        // exactly what the `iroh_blob_open` command does (assigns a fresh
-        // `IrohBlobState` into the same slot, dropping the old one).
         let (_opened2, mut state) = open_blob_stream(connection, "knownblob".to_string())
             .await
             .expect("second open_blob_stream");
-        drop(state1); // the slot this represented has been replaced
+        drop(state1);
 
-        let bytes = read_blob_range(&mut state, 0, 5).await.expect("read after replace");
+        let bytes = read_blob_range(&mut state, 0, 5)
+            .await
+            .expect("read after replace");
         assert_eq!(bytes, TEST_BLOB_BYTES[0..5]);
 
         client_endpoint.close().await;
+    }
+
+    #[tokio::test]
+    async fn pair_invite_listener_binds_remote_node_id_and_completes_roundtrip() {
+        let invites = IrohPairInvites::default();
+        let (event_tx, mut event_rx) =
+            tokio::sync::mpsc::unbounded_channel::<IrohPairInviteEvent>();
+
+        let started = start_invite_listener(
+            &invites,
+            "main".into(),
+            RelayMode::Disabled,
+            false,
+            move |ev| {
+                let _ = event_tx.send(ev);
+            },
+        )
+        .await
+        .expect("start_invite_listener");
+
+        let app_addr = {
+            let r = invites.0.lock().await;
+            let ep = r.sessions.get(&started.session_id).unwrap().endpoint.clone();
+            drop(r);
+            timeout(Duration::from_secs(5), wait_for_direct_address(&ep))
+                .await
+                .expect("invite listener never reported direct address")
+        };
+
+        let worker_ep = Endpoint::bind(Minimal).await.expect("worker bind");
+        let expected_remote_id = URL_SAFE_NO_PAD.encode(worker_ep.id().as_bytes());
+        let expected_for_worker = expected_remote_id.clone();
+
+        let worker_task = tokio::spawn(async move {
+            let conn = worker_ep
+                .connect(app_addr, PAIR_INVITE_ALPN)
+                .await
+                .expect("worker connect");
+            let (mut send, mut recv) = conn.open_bi().await.expect("open_bi");
+
+            write_frame(
+                &mut send,
+                &serde_json::json!({
+                    "v": 2,
+                    "type": "invite.offer",
+                    "secret": "test-secret",
+                    "worker_node_id": expected_for_worker,
+                })
+                .to_string(),
+            )
+            .await
+            .expect("send offer");
+
+            let reply = read_frame(&mut recv, MAX_INVITE_FRAME_BYTES)
+                .await
+                .expect("read accept")
+                .expect("stream closed before accept");
+            let parsed: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(parsed["type"], "invite.accept");
+            assert_eq!(parsed["client_node_id"], "client-1");
+
+            write_frame(
+                &mut send,
+                &serde_json::json!({ "v": 2, "type": "invite.ok" }).to_string(),
+            )
+            .await
+            .expect("send ok");
+            let _ = send.finish();
+            let _ = timeout(
+                Duration::from_secs(2),
+                read_frame(&mut recv, MAX_INVITE_FRAME_BYTES),
+            )
+            .await;
+            worker_ep.close().await;
+        });
+
+        let offer_id = match timeout(Duration::from_secs(5), event_rx.recv())
+            .await
+            .expect("offer timeout")
+            .expect("channel closed")
+        {
+            IrohPairInviteEvent::Offer {
+                offer_id,
+                remote_node_id,
+                payload,
+            } => {
+                assert_eq!(
+                    remote_node_id, expected_remote_id,
+                    "Offer event must bind authenticated QUIC conn.remote_id()"
+                );
+                let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+                assert_eq!(parsed["secret"], "test-secret");
+                offer_id
+            }
+            other => panic!("expected Offer event, got {other:?}"),
+        };
+
+        invites
+            .reply(
+                started.session_id,
+                offer_id,
+                serde_json::json!({
+                    "v": 2,
+                    "type": "invite.accept",
+                    "client_node_id": "client-1",
+                    "client_sig": "sig",
+                })
+                .to_string(),
+            )
+            .await
+            .expect("reply");
+
+        match timeout(Duration::from_secs(5), event_rx.recv())
+            .await
+            .expect("ack timeout")
+            .expect("channel closed")
+        {
+            IrohPairInviteEvent::Ack {
+                offer_id: ack_id,
+                payload,
+            } => {
+                assert_eq!(ack_id, offer_id);
+                let parsed: serde_json::Value = serde_json::from_str(&payload).unwrap();
+                assert_eq!(parsed["type"], "invite.ok");
+            }
+            other => panic!("expected Ack event, got {other:?}"),
+        }
+
+        worker_task.await.expect("worker task");
+        invites.cancel(started.session_id).await;
     }
 }

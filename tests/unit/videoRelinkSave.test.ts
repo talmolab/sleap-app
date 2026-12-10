@@ -1,8 +1,17 @@
-import { describe, it, expect } from "../bun-test";
+import { describe, it, expect, beforeEach } from "../bun-test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadSlp, saveSlpToBytes, Video, type Labels } from "@talmolab/sleap-io.js";
-import { resolveExternalVideos, setVideoPath } from "@/lib/resolveVideos";
+import {
+  loadSlp,
+  saveSlpToBytes,
+  Video,
+  type Format3Summary,
+  type Labels,
+  type SlpSourceFormat,
+} from "@talmolab/sleap-io.js";
+import { markVideoRelinked, resolveExternalVideos, setVideoPath } from "@/lib/resolveVideos";
+import { useAppStore } from "@/stores/appStore";
+import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 
 // A video found at a new location must be saved with that location. sleap-io.js
 // writes `backendMetadata.filename` (set in every SLEAP-written file) instead of
@@ -52,5 +61,54 @@ describe("relinked video paths are saved", () => {
     setVideoPath(video, "/b.mp4");
     expect(video.filename).toBe("/b.mp4");
     expect("filename" in video.backendMetadata).toBe(false);
+  });
+});
+
+const SUMMARY: Format3Summary = {
+  formatId: 3,
+  unlabeledPoints: 0,
+  unlabeledUserPoints: 0,
+  unlabeledPredictedPoints: 0,
+  metadataKeys: { instances: [], frames: [], bboxes: [] },
+  unknownColumns: [],
+  unreadTables: [],
+  lossless: false,
+};
+
+describe("markVideoRelinked View-only guard", () => {
+  beforeEach(() => {
+    useAppStore.setState(useAppStore.getInitialState());
+    dirtyFrameTracker.clear();
+  });
+
+  it("does not dirty the project when opened View-only", async () => {
+    const labels = await loadFixture();
+    const sf: SlpSourceFormat = Object.freeze({
+      formatId: 3,
+      access: "view",
+      summary: SUMMARY,
+      labelsPath: "/data/x.slp",
+    });
+    labels.sourceFormat = sf;
+    useAppStore.getState().setLabels(labels, "x.slp", "/data/x.slp");
+    expect(useAppStore.getState().hasChanges).toBe(false);
+
+    markVideoRelinked();
+
+    expect(useAppStore.getState().hasChanges).toBe(false);
+    expect(useAppStore.getState().editSeq).toBe(0);
+    expect(dirtyFrameTracker.needsFullSnapshot).toBe(false);
+  });
+
+  it("marks the project changed and structural when editable", async () => {
+    const labels = await loadFixture();
+    useAppStore.getState().setLabels(labels, "x.slp", "/data/x.slp");
+    expect(useAppStore.getState().hasChanges).toBe(false);
+
+    markVideoRelinked();
+
+    expect(useAppStore.getState().hasChanges).toBe(true);
+    expect(useAppStore.getState().editSeq).toBe(1);
+    expect(dirtyFrameTracker.needsFullSnapshot).toBe(true);
   });
 });

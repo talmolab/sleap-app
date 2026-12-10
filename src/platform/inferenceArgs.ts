@@ -14,10 +14,94 @@
  */
 
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
+import { comparePep440Versions } from "@/lib/sleapNnVersion";
 
 /** Whether a pipeline's first (or only) stage is a box detector (sleap-nn >= 0.3.5). */
 export function isBoxPipeline(pipeline: PipelineType | null | undefined): boolean {
   return pipeline === "bbox" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
+}
+
+export type IntegralRefinementMethod = "auto" | "dark" | "integral" | "local" | "none";
+export type InferencePrecision = "32" | "bf16-encoder" | "bf16" | "fp16";
+export type InferenceSlpVersion = "auto" | "v2" | "v3";
+export type ChiralityView = "auto" | "positive" | "negative";
+
+/** Default Stage-2 Pose-NMS box-IoU threshold in sleap-nn (`--pose_nms_box_iou`). */
+export const DEFAULT_POSE_NMS_BOX_IOU = 0.6;
+
+/** Subset of `InferenceConfig` carrying the `predict_options_v3` fields (sleap-nn >= 0.4.0a2). */
+export type PredictOptionsV3Config = Pick<
+  InferenceConfig,
+  | "bboxVisBeta"
+  | "probposeThreshold"
+  | "chiralityView"
+  | "poseNmsOksThreshold"
+  | "poseNmsBoxIou"
+>;
+
+/** Whether `bboxVisBeta` is set to a non-default value (`> 0`). */
+export function hasNonDefaultBboxVisBeta(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Whether `probposeThreshold` is set to a non-default value (`> 0`). */
+export function hasNonDefaultProbposeThreshold(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+/** Whether `chiralityView` is set to a non-default value (`"positive"` or `"negative"`). */
+export function hasNonDefaultChiralityView(
+  value: ChiralityView | null | undefined,
+): value is Exclude<ChiralityView, "auto"> {
+  return value === "positive" || value === "negative";
+}
+
+/** Whether `poseNmsOksThreshold` is set to a finite threshold in `[0, 1]`. */
+export function hasNonDefaultPoseNmsOksThreshold(
+  value: number | null | undefined,
+): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+/** Whether `poseNmsBoxIou` is set to a finite value in `[0, 1]` differing from default `0.6`. */
+export function hasNonDefaultPoseNmsBoxIou(value: number | null | undefined): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1 &&
+    value !== DEFAULT_POSE_NMS_BOX_IOU
+  );
+}
+
+/** Human-readable descriptions of any non-default `predict_options_v3` options set on `config`. */
+export function nonDefaultPredictOptionsV3(config: PredictOptionsV3Config): string[] {
+  const out: string[] = [];
+  if (hasNonDefaultBboxVisBeta(config.bboxVisBeta)) {
+    out.push(`BBox visibility beta (${config.bboxVisBeta})`);
+  }
+  if (hasNonDefaultProbposeThreshold(config.probposeThreshold)) {
+    out.push(`ProbPose threshold (${config.probposeThreshold})`);
+  }
+  if (hasNonDefaultChiralityView(config.chiralityView)) {
+    out.push(`Chirality view (${config.chiralityView})`);
+  }
+  if (hasNonDefaultPoseNmsOksThreshold(config.poseNmsOksThreshold)) {
+    out.push(`Pose-NMS OKS threshold (${config.poseNmsOksThreshold})`);
+  }
+  if (hasNonDefaultPoseNmsBoxIou(config.poseNmsBoxIou)) {
+    out.push(`Pose-NMS box IoU (${config.poseNmsBoxIou})`);
+  }
+  return out;
+}
+
+/** Normalize legacy boolean or string integralRefinement to a canonical method. */
+export function normalizeIntegralRefinement(
+  value: IntegralRefinementMethod | boolean | undefined,
+): IntegralRefinementMethod {
+  if (value === true || value === undefined) return "auto";
+  if (value === false) return "none";
+  return value;
 }
 
 /**
@@ -252,21 +336,73 @@ export function buildInferenceArgs(
     args.push("--max_instances", String(config.maxInstances));
   }
   args.push("--peak_threshold", String(config.peakThreshold));
-  // Box detectors' IoU-NMS (sleap-nn 0.3.5+, predict only; `track` refuses box
-  // models anyway). Unset keeps the model's own default: 0.45 for SSD, off for
-  // CenterNet.
-  if (isBoxPipeline(config.pipeline) && config.bboxNmsIou != null) {
-    args.push("--bbox_nms_iou", String(config.bboxNmsIou));
+
+  // Peak refinement. sleap-nn >= 0.4 defaults `predict` to `auto` (DARK for
+  // top-down, integral for other models), so leaving `--integral_refinement`
+  // unset for `auto` lets 0.4 use DARK while remaining compatible with 0.3.x.
+  // Explicit choices (`dark`/`integral`/`local`/`none`) are passed verbatim on
+  // `predict`; legacy `track` only understands `integral` or `none`.
+  const refinement = normalizeIntegralRefinement(config.integralRefinement);
+  if (subcommand === "track") {
+    if (refinement === "none") {
+      args.push("--integral_refinement", "none");
+    } else {
+      args.push("--integral_refinement", "integral");
+      args.push("--integral_patch_size", String(config.integralPatchSize));
+    }
+  } else {
+    if (refinement !== "auto") {
+      args.push("--integral_refinement", refinement);
+    }
+    if (
+      config.integralPatchSize != null &&
+      (refinement === "integral" ||
+        (refinement === "auto" && config.integralPatchSize !== 5))
+    ) {
+      args.push("--integral_patch_size", String(config.integralPatchSize));
+    }
   }
 
-  // Peak refinement. sleap-nn refines by default ("integral"), so turning it off
-  // has to be said: only the value "none" disables it (every version; 0.2.x only
-  // refines when the value is "integral").
-  if (config.integralRefinement) {
-    args.push("--integral_refinement", "integral");
-    args.push("--integral_patch_size", String(config.integralPatchSize));
-  } else {
-    args.push("--integral_refinement", "none");
+  // sleap-nn 0.4 predict options — only emitted when non-default so 0.3.x
+  // installs never see unknown flags when defaults are kept.
+  if (subcommand === "predict") {
+    if (config.precision && config.precision !== "32") {
+      args.push("--precision", config.precision);
+    }
+    if (config.uploadBatches) {
+      args.push("--upload_batches");
+    }
+    if (config.flipTest) {
+      args.push("--flip_test");
+    }
+    if (config.rescore) {
+      args.push("--rescore");
+    }
+    // Box detectors' IoU-NMS (box pipelines only). Unset keeps the model's
+    // own default: 0.45 for SSD, off for CenterNet.
+    if (isBoxPipeline(config.pipeline) && config.bboxNmsIou != null) {
+      args.push("--bbox_nms_iou", String(config.bboxNmsIou));
+    }
+    // sleap-nn 0.4.0a2 predict_options_v3 — emitted only when non-default so
+    // sleap-nn 0.4.0a1 and 0.3.x installs never see unknown flags at defaults.
+    if (hasNonDefaultBboxVisBeta(config.bboxVisBeta)) {
+      args.push("--bbox_vis_beta", String(config.bboxVisBeta));
+    }
+    if (hasNonDefaultProbposeThreshold(config.probposeThreshold)) {
+      args.push("--probpose_threshold", String(config.probposeThreshold));
+    }
+    if (hasNonDefaultChiralityView(config.chiralityView)) {
+      args.push("--chirality_view", config.chiralityView);
+    }
+    if (hasNonDefaultPoseNmsOksThreshold(config.poseNmsOksThreshold)) {
+      args.push("--pose_nms_oks_threshold", String(config.poseNmsOksThreshold));
+    }
+    if (hasNonDefaultPoseNmsBoxIou(config.poseNmsBoxIou)) {
+      args.push("--pose_nms_box_iou", String(config.poseNmsBoxIou));
+    }
+  }
+  if (config.slpVersion && config.slpVersion !== "auto") {
+    args.push("--slp_version", config.slpVersion);
   }
   if (config.pipeline === "bottom-up" || config.pipeline === "bottom-up-id") {
     args.push("--n_points", String(config.nPoints));
@@ -377,8 +513,10 @@ export function buildInferenceArgs(
   return args;
 }
 
-/** Compare dotted numeric version cores (e.g. "0.2.0"). Returns -1 | 0 | 1. */
+/** Compare PEP 440 / dotted numeric versions (e.g. "0.4.0a0" vs "0.3.4"). Returns -1 | 0 | 1. */
 export function compareVersions(a: string, b: string): number {
+  const pep = comparePep440Versions(a, b);
+  if (pep !== null) return pep;
   const pa = a.split(".").map((n) => parseInt(n, 10));
   const pb = b.split(".").map((n) => parseInt(n, 10));
   const len = Math.max(pa.length, pb.length);
@@ -394,7 +532,8 @@ export function compareVersions(a: string, b: string): number {
 /**
  * Whether the installed sleap-nn supports the `predict` subcommand. An
  * unknown/unparseable version returns `true` (don't block on uncertainty — a
- * doomed run will still surface a clear CLI error). A parseable version below
+ * doomed run will still surface a clear CLI error). A parseable PEP 440
+ * version (including pre-releases like `0.4.0a0` or `0.3.0a0`) below
  * {@link MIN_SLEAP_NN_PREDICT_VERSION} returns `false`.
  */
 export function isPredictSupported(
@@ -402,9 +541,9 @@ export function isPredictSupported(
   min: string = MIN_SLEAP_NN_PREDICT_VERSION
 ): boolean {
   if (!version) return true;
-  const core = version.trim().split(/[-+ ]/)[0];
-  if (!/^\d+(\.\d+)*$/.test(core)) return true;
-  return compareVersions(core, min) >= 0;
+  const cmp = comparePep440Versions(version, min);
+  if (cmp === null) return true;
+  return cmp >= 0;
 }
 
 /**

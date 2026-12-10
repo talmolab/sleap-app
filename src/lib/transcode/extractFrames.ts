@@ -11,6 +11,12 @@
  * settings below (2,560 color frames ≈ 23 s), the selected frames picked by
  * number.
  *
+ * Frames are extracted as PNG whatever format the package stores. For a JPEG
+ * package, sleap-io.js decodes each PNG and encodes the JPEG in its writer's
+ * worker, so the frames get libjpeg's tables and colours, as they do in the
+ * browser and in Python. (ffmpeg's own JPEG encoder has no libjpeg quality,
+ * and its colour conversion depends on the ffmpeg build.)
+ *
  * One ffmpeg run per video writes exactly the requested frames, in order, to
  * a temp folder under the app cache. The export reads each PNG once ffmpeg has
  * finished it (it's not the newest file, or ffmpeg has exited) and deletes it,
@@ -18,6 +24,7 @@
  * The folder is removed when the video is done, fails or is cancelled.
  */
 import { CropVideoBackend, type ExternalFrameReader, type Video } from "@talmolab/sleap-io.js";
+import { isContainerVideoName } from "../mediaNames";
 import { createTauriTranscodeDeps } from "./transcodeDepsTauri";
 import type { TranscodeDeps } from "./transcodeVideo";
 
@@ -104,13 +111,17 @@ export function buildExtractFramesArgs(options: {
 
 /**
  * The local file a video is read from, or null (image sequence, URL, embedded,
- * or cropped: ffmpeg would extract the whole frame).
+ * or cropped: ffmpeg would extract the whole frame). Only real container videos
+ * qualify ({@link isContainerVideoName}): ffmpeg reads just the first page of a
+ * multi-page TIFF, and can't read still images, `.seq` or HDF5 movies, so those
+ * are decoded in the app instead.
  */
 export function extractableVideoPath(video: Video): string | null {
   if (video.hasEmbeddedImages || typeof video.filename !== "string") return null;
   if (video.backend instanceof CropVideoBackend) return null;
   const path = video.filename;
   if (!path || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return null;
+  if (!isContainerVideoName(path)) return null;
   return path;
 }
 

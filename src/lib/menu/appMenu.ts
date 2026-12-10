@@ -9,15 +9,16 @@
 import type { NavigationDomain } from "@/stores/appStore";
 import { useAppStore } from "@/stores/appStore";
 import { useExportStore } from "@/stores/exportStore";
+import { useSlpFormatStore } from "@/stores/slpFormatStore";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { PANELS } from "@/components/layout/panelRegistry";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import { getDocsUrl } from "@/lib/docsUrl";
-import { PALETTES } from "@/lib/colorPalettes";
 import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { toast } from "@/lib/notify";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { confirmDialog } from "@/stores/confirmStore";
-import { confirmAndResetPreferences } from "@/lib/preferences";
+import { openPreferences } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
@@ -26,6 +27,7 @@ import {
   confirmDeleteUnusedTracks,
 } from "@/lib/trackDeleteConfirms";
 import { openNewInstance } from "@/lib/newInstance";
+import { openRecentProject, type RecentProject } from "@/lib/recentProjects";
 import { requestStartTutorial } from "@/lib/tutorial/startTutorial";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
 import { predictionsInClip } from "@/lib/predictionDeletion";
@@ -38,6 +40,8 @@ import {
 import {
   commandContext,
   OpenProjectCommand,
+  OpenVideoCommand,
+  OpenImageFolderCommand,
   ImportAnalysisH5Command,
   ImportNwbCommand,
   ImportCocoCommand,
@@ -88,7 +92,6 @@ import {
   cycleVideo,
   markFrame,
   openExternal,
-  openPreferencesDirectory,
   quit,
   replaceVideo,
   resetUiScale,
@@ -96,15 +99,20 @@ import {
   selectNextInstance,
   togglePlacementMode,
 } from "./menuActions";
-import type { AppMenu, MenuNode, MenuRadioNode, TopMenu } from "./types";
+import type { AppMenu, MenuNode, MenuRadioNode, TopAction, TopMenu } from "./types";
+import { countMenu } from "@/lib/analytics";
+import { usageDataEnabled } from "@/lib/analytics/consent";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { useCustomDeleteDialog } from "@/stores/customDeleteDialogStore";
 
 /** Everything that changes what the menus show. */
 export interface MenuSnapshot {
   isTauri: boolean;
+  /** Help ▸ Share Usage Data, as it takes effect (see `usageDataEnabled`). */
+  shareUsageData: boolean;
   projectLoaded: boolean;
   hasProjectPath: boolean;
+  recentProjects: RecentProject[];
   videoNames: string[];
   trackNames: string[];
   hasInstance: boolean;
@@ -114,8 +122,6 @@ export interface MenuSnapshot {
   redoLabel: string | null;
   navigationDomain: NavigationDomain;
   sidebarCollapsed: boolean;
-  sidebarSide: "left" | "right";
-  sidebarMultiPanel: boolean;
   fit: boolean;
   followSelection: boolean;
   actualSize: boolean;
@@ -126,35 +132,11 @@ export interface MenuSnapshot {
   qcDisplayMode: string;
   showLabels: boolean;
   showEdges: boolean;
-  showBboxes: boolean;
-  showCentroids: boolean;
-  showPoseBboxes: boolean;
   bboxDrawMode: boolean;
-  showCrosshair: boolean;
   showInset: boolean;
-  temporalLoupe: boolean;
-  edgeStyle: string;
-  markerSize: number;
-  poseOpacity: number;
-  nodeLabelSize: number;
-  trailLength: number;
-  /** `"centroid"` or a node name. */
-  trailNode: string;
-  /** Node names of the project skeleton, for View ▸ Trail Node. */
-  trailNodeOptions: string[];
-  trailAlpha: number;
-  trailFade: boolean;
-  trailWidth: number;
-  boldLines: boolean;
-  showMeanNodeScore: boolean;
-  palette: string;
-  distinctlyColor: string;
   colorPredicted: boolean;
-  showTrackScore: boolean;
-  scrubProxyEnabled: boolean;
   hiddenPanels: string[];
   instanceInitMethod: string;
-  showLabelingHints: boolean;
   frameIsNegative: boolean;
   hasFrameRange: boolean;
   totalLabeled: number;
@@ -163,6 +145,7 @@ export interface MenuSnapshot {
   overlayModelOutputs: boolean;
   propagateTrackLabels: boolean;
   seekbarHeaderGraph: string;
+  showSeekbarHeader: boolean;
 }
 
 type Cmd = Parameters<typeof commandContext.execute>[0];
@@ -189,11 +172,64 @@ function radio(
   };
 }
 
+function openRecentSubmenu(s: MenuSnapshot): MenuNode {
+  if (s.recentProjects.length === 0) {
+    return {
+      kind: "submenu",
+      id: "file.openRecent",
+      label: "Open Recent",
+      enabled: false,
+      items: [
+        {
+          kind: "item",
+          id: "file.openRecent.empty",
+          label: "No Recent Projects",
+          enabled: false,
+          run: () => {},
+        },
+      ],
+    };
+  }
+  return {
+    kind: "submenu",
+    id: "file.openRecent",
+    label: "Open Recent",
+    items: [
+      ...s.recentProjects.map((project, idx) => ({
+        kind: "item" as const,
+        id: `file.openRecent.${idx}`,
+        label: project.name,
+        title: project.path,
+        run: () => void openRecentProject(project.path),
+      })),
+      SEP,
+      {
+        kind: "item",
+        id: "file.openRecent.clear",
+        label: "Clear Recent Projects",
+        run: () => store().clearRecentProjects(),
+      },
+    ],
+  };
+}
+
 function fileMenu(s: MenuSnapshot): TopMenu {
   const loaded = s.projectLoaded;
   const items: MenuNode[] = [
     { kind: "item", id: "file.new", label: "New Project...", shortcut: "$mod+KeyN", run: () => void openNewInstance() },
     { kind: "item", id: "file.open", label: "Open Project...", shortcut: "$mod+KeyO", run: exec(OpenProjectCommand) },
+    ...(s.isTauri ? [openRecentSubmenu(s)] : []),
+    // A bare video (or several, a TIFF stack, or images) → an untitled
+    // project, straight into the viewer.
+    { kind: "item", id: "file.openVideo", label: "Open Video...", shortcut: "$mod+Shift+KeyO", run: exec(OpenVideoCommand) },
+    // A folder of images → one image-sequence video in an untitled project.
+    { kind: "item", id: "file.openImageFolder", label: "Open Image Folder...", run: exec(OpenImageFolderCommand) },
+    {
+      kind: "item",
+      id: "file.openFromShare",
+      label: "Open from SLEAP Share / URL...",
+      run: () => useSleapShareStore.getState().setOpenFromShareDialogOpen(true),
+    },
     {
       kind: "submenu",
       id: "file.import",
@@ -251,24 +287,32 @@ function fileMenu(s: MenuSnapshot): TopMenu {
           ],
         },
         { kind: "item", id: "file.export.nwb", label: "NWB (ndx-pose)...", run: exec(ExportNwbCommand) },
+        { kind: "item", id: "file.export.slpCopy", label: "SLP Copy...", run: () => useSlpFormatStore.getState().openSaveSlpCopyDialog() },
         { kind: "item", id: "file.export.pkg", label: "Labels Package (.pkg.slp)...", run: () => store().setExportPackageDialogOpen(true) },
         { kind: "item", id: "file.export.jsonPackage", label: "JSON Package...", run: exec(ExportPackageCommand) },
         { kind: "item", id: "file.export.clip", label: "Labeled Clip (Video)...", run: () => store().setExportClipDialogOpen(true) },
       ],
+    },
+    {
+      kind: "item",
+      id: "file.uploadToShare",
+      label: "Upload to SLEAP Share...",
+      enabled: loaded,
+      run: () => useSleapShareStore.getState().setUploadToShareDialogOpen(true),
     },
   ];
   items.push(SEP);
   if (s.isTauri) {
     items.push({ kind: "item", id: "file.reveal", label: "Reveal Project in File Manager", enabled: s.hasProjectPath, run: revealProjectInFileManager });
   }
-  // PyQt SLEAP: File ▸ "Reset preferences to defaults...", just above Open
-  // Preferences Directory. Asks first (Tauri-safe in-app confirm).
-  items.push({ kind: "item", id: "file.resetPreferences", label: "Reset Preferences to Defaults...", run: () => void confirmAndResetPreferences() });
+  // Every lasting, app-wide setting in one window (⌘, / Ctrl+,), including
+  // what PyQt kept here (Reset Preferences, Open Preferences Directory). On
+  // the macOS desktop app it is SLEAP ▸ Settings… instead (see nativeMenu.ts).
+  // Opens the window, or focuses it if it's open; only a key pressed in the
+  // window itself closes it.
+  items.push({ kind: "item", id: "file.preferences", label: "Preferences...", run: () => openPreferences() });
   if (s.isTauri) {
-    items.push(
-      { kind: "item", id: "file.preferencesDir", label: "Open Preferences Directory...", run: openPreferencesDirectory },
-      { kind: "item", id: "file.clearTranscodeCache", label: "Clear Video Transcode Cache...", run: clearVideoTranscodeCache },
-    );
+    items.push({ kind: "item", id: "file.clearTranscodeCache", label: "Clear Video Transcode Cache...", run: clearVideoTranscodeCache });
   }
   items.push(SEP, { kind: "item", id: "file.quit", label: "Quit", shortcut: "$mod+KeyQ", run: quit });
   return { kind: "menu", id: "file", label: "File", tutorialId: "file-menu-trigger", items };
@@ -326,8 +370,11 @@ function goMenu(s: MenuSnapshot): TopMenu {
     items: [
       go("toFrame", "Go to Frame...", () => store().setGoToFrameDialogOpen(true), "$mod+KeyJ"),
       go("selectToFrame", "Select to Frame...", () => store().setSelectToFrameDialogOpen(true), "$mod+Shift+KeyJ"),
-      // PyQt's "medium/large step size" prefs (preferences.yaml only there).
-      { kind: "item", id: "go.frameStepSizes", label: "Frame Step Sizes...", run: () => store().set("frameStepSizesDialogOpen", true) },
+      // PyQt's "medium/large step size" prefs, now on Preferences ▸ Navigation.
+      { kind: "item", id: "go.frameStepSizes", label: "Frame Step Sizes...", run: () => openPreferences({ id: "navigation.mediumStepSize" }) },
+      SEP,
+      // Space: a quick tap toggles playback (holding Space pans the view).
+      go("playPause", "Play / Pause", () => store().togglePlay(), "Space"),
       SEP,
       go("nextLabeled", "Next Labeled Frame", exec(GoNextLabeledFrame), "Alt+ArrowRight"),
       go("prevLabeled", "Previous Labeled Frame", exec(GoPrevLabeledFrame), "Alt+ArrowLeft"),
@@ -344,8 +391,8 @@ function goMenu(s: MenuSnapshot): TopMenu {
         loaded,
       ),
       SEP,
-      go("nextSuggestion", "Next Suggestion", exec(GoNextSuggestion), "Space"),
-      go("prevSuggestion", "Previous Suggestion", exec(GoPrevSuggestion), "Shift+Space"),
+      go("nextSuggestion", "Next Suggestion", exec(GoNextSuggestion), "BracketRight"),
+      go("prevSuggestion", "Previous Suggestion", exec(GoPrevSuggestion), "BracketLeft"),
       SEP,
       go("lastInteracted", "Last Interacted Frame", exec(GoToLastInteracted), "$mod+KeyA"),
       go("nextUser", "Next User Labeled Frame", exec(GoNextUserFrame), "$mod+KeyU"),
@@ -369,10 +416,6 @@ function goMenu(s: MenuSnapshot): TopMenu {
 
 function viewMenu(s: MenuSnapshot): TopMenu {
   const toggle = (key: Parameters<ReturnType<typeof store>["toggle"]>[0]) => () => store().toggle(key);
-  const set = <K extends Parameters<ReturnType<typeof store>["set"]>[0]>(key: K) =>
-    (v: string) => store().set(key, v as never);
-  const setNum = <K extends Parameters<ReturnType<typeof store>["set"]>[0]>(key: K) =>
-    (v: string) => store().set(key, Number(v) as never);
   const sub = (id: string, label: string, node: MenuNode): MenuNode => ({
     kind: "submenu",
     id: `view.${id}`,
@@ -383,23 +426,29 @@ function viewMenu(s: MenuSnapshot): TopMenu {
     kind: "menu",
     id: "view",
     label: "View",
-    scroll: true,
     items: [
+      {
+        kind: "item",
+        id: "view.openPanel",
+        label: "Open View Panel",
+        title: "Open the View panel for intensity, colormap, rotation and overlay settings",
+        run: () => {
+          const st = store();
+          if (st.hiddenPanels.includes("view")) st.togglePanelVisibility("view");
+          st.openPanel("view");
+        },
+      },
+      // Also under File ▸ Export: rendering the view to a video is a View task too.
+      {
+        kind: "item",
+        id: "view.renderClip",
+        label: "Render Labeled Clip...",
+        title: "Render a video with the poses drawn on (File ▸ Export ▸ Labeled Clip)",
+        enabled: s.projectLoaded,
+        run: () => store().setExportClipDialogOpen(true),
+      },
+      SEP,
       { kind: "check", id: "view.sidePanel", label: "Side Panel", checked: !s.sidebarCollapsed, run: toggle("sidebarCollapsed") },
-      {
-        kind: "check",
-        id: "view.sidebarLeft",
-        label: "Sidebar on Left",
-        checked: s.sidebarSide === "left",
-        run: () => store().set("sidebarSide", store().sidebarSide === "left" ? "right" : "left"),
-      },
-      {
-        kind: "check",
-        id: "view.multiPanel",
-        label: "Allow Multiple Panels",
-        checked: s.sidebarMultiPanel,
-        run: () => store().setSidebarMultiPanel(!store().sidebarMultiPanel),
-      },
       panelsSubmenu(s),
       SEP,
       // PyQt's three zoom modes; turning one on turns the others off.
@@ -446,6 +495,9 @@ function viewMenu(s: MenuSnapshot): TopMenu {
         checked: s.showNonVisibleNodes,
         run: toggle("showNonVisibleNodes"),
       },
+      { kind: "check", id: "view.showLabels", label: "Show Node Names", shortcut: DEFAULT_SHORTCUTS["show labels"], checked: s.showLabels, run: toggle("showLabels") },
+      { kind: "check", id: "view.showEdges", label: "Show Edges", checked: s.showEdges, run: toggle("showEdges") },
+      { kind: "check", id: "view.colorPredicted", label: "Color Predicted Instances", checked: s.colorPredicted, run: toggle("colorPredicted") },
       sub(
         "display",
         "Display",
@@ -456,135 +508,7 @@ function viewMenu(s: MenuSnapshot): TopMenu {
           (v) => store().setQcDisplayMode(v as Parameters<ReturnType<typeof store>["setQcDisplayMode"]>[0]),
         ),
       ),
-      { kind: "check", id: "view.showLabels", label: "Show Node Names", shortcut: DEFAULT_SHORTCUTS["show labels"], checked: s.showLabels, run: toggle("showLabels") },
-      { kind: "check", id: "view.showEdges", label: "Show Edges", checked: s.showEdges, run: toggle("showEdges") },
-      { kind: "check", id: "view.showMeanNodeScore", label: "Show Mean Node Score", checked: s.showMeanNodeScore, run: toggle("showMeanNodeScore") },
-      { kind: "check", id: "view.showBboxes", label: "Show Bounding Boxes", checked: s.showBboxes, run: toggle("showBboxes") },
-      { kind: "check", id: "view.showCentroids", label: "Show Centroids", checked: s.showCentroids, run: toggle("showCentroids") },
-      { kind: "check", id: "view.showPoseBboxes", label: "Show Boxes Around Poses", checked: s.showPoseBboxes, run: toggle("showPoseBboxes") },
-      { kind: "check", id: "view.crosshair", label: "Crosshair When Zoomed", checked: s.showCrosshair, run: toggle("showCrosshair") },
       { kind: "check", id: "view.magnifier", label: "Magnifier When Moving Nodes", checked: s.showInset, run: toggle("showInset") },
-      { kind: "check", id: "view.temporalLoupe", label: "Play Neighboring Frames in Magnifier", checked: s.temporalLoupe, run: toggle("temporalLoupe") },
-      SEP,
-      sub("edgeStyle", "Edge Style", radio("view.edgeStyle.value", s.edgeStyle, [["Line", "Line"], ["Wedge", "Wedge"]], set("edgeStyle"))),
-      // PyQt keeps this in preferences.yaml only ("bold lines").
-      { kind: "check", id: "view.boldLines", label: "Bold Lines", checked: s.boldLines, run: toggle("boldLines") },
-      SEP,
-      sub(
-        "markerSize",
-        "Node Marker Size",
-        radio(
-          "view.markerSize.value",
-          String(s.markerSize),
-          [["2", "Small (2)"], ["4", "Medium (4)"], ["6", "Large (6)"], ["8", "Extra Large (8)"]],
-          setNum("markerSize"),
-        ),
-      ),
-      sub(
-        "poseOpacity",
-        "Pose Opacity",
-        radio(
-          "view.poseOpacity.value",
-          String(s.poseOpacity),
-          [["100", "100%"], ["75", "75%"], ["50", "50%"], ["25", "25%"]],
-          setNum("poseOpacity"),
-        ),
-      ),
-      SEP,
-      sub(
-        "nodeLabelSize",
-        "Node Label Size",
-        radio(
-          "view.nodeLabelSize.value",
-          String(s.nodeLabelSize),
-          [["8", "Small (8)"], ["10", "Medium (10)"], ["12", "Large (12)"], ["14", "Extra Large (14)"]],
-          setNum("nodeLabelSize"),
-        ),
-      ),
-      SEP,
-      sub(
-        "trailLength",
-        "Trail Length",
-        radio(
-          "view.trailLength.value",
-          String(s.trailLength),
-          [
-            ["0", "Off"],
-            ["10", "Short (10)"],
-            ["50", "Medium (50)"],
-            ["100", "Long (100)"],
-            ["250", "Very Long (250)"],
-            ["500", "Maximum (500)"],
-          ],
-          setNum("trailLength"),
-        ),
-      ),
-      sub(
-        "trailNode",
-        "Trail Node",
-        radio(
-          "view.trailNode.value",
-          // A node missing from this skeleton falls back to the centroid.
-          s.trailNodeOptions.includes(s.trailNode) ? s.trailNode : "centroid",
-          [["centroid", "Centroid"], ...s.trailNodeOptions.map((n): [string, string] => [n, n])],
-          set("trailNode"),
-        ),
-      ),
-      { kind: "check", id: "view.trailFade", label: "Fade Older Trail Segments", checked: s.trailFade, run: toggle("trailFade") },
-      sub(
-        "trailAlpha",
-        "Trail Opacity",
-        radio(
-          "view.trailAlpha.value",
-          String(s.trailAlpha),
-          [["0.25", "25%"], ["0.5", "50%"], ["0.75", "75%"], ["1", "100%"]],
-          setNum("trailAlpha"),
-        ),
-      ),
-      // PyQt keeps this in preferences.yaml only ("trail width").
-      sub(
-        "trailWidth",
-        "Trail Width",
-        radio(
-          "view.trailWidth.value",
-          String(s.trailWidth),
-          [["1", "1 px"], ["2", "2 px"], ["3", "3 px"], ["4", "4 px"], ["6", "6 px"], ["8", "8 px"]],
-          setNum("trailWidth"),
-        ),
-      ),
-      SEP,
-      sub(
-        "palette",
-        "Color Palette",
-        radio("view.palette.value", s.palette, Object.keys(PALETTES).map((name) => [name, name]), set("palette")),
-      ),
-      SEP,
-      sub(
-        "distinctlyColor",
-        "Apply Distinct Colors To",
-        radio(
-          "view.distinctlyColor.value",
-          s.distinctlyColor,
-          [
-            ["auto", "Auto (Node / Track)"],
-            ["track", "Tracks"],
-            ["instance", "Instances"],
-            ["node", "Nodes"],
-            ["edge", "Edges"],
-          ],
-          set("distinctlyColor"),
-        ),
-      ),
-      { kind: "check", id: "view.colorPredicted", label: "Color Predicted Instances", checked: s.colorPredicted, run: toggle("colorPredicted") },
-      { kind: "check", id: "view.trackScores", label: "Show Track Scores", checked: s.showTrackScore, run: toggle("showTrackScore") },
-      SEP,
-      {
-        kind: "check",
-        id: "view.scrubProxies",
-        label: "Create Local Scrub Proxies for Network Videos (Desktop)",
-        checked: s.scrubProxyEnabled,
-        run: () => store().setScrubProxyEnabled(!store().scrubProxyEnabled),
-      },
     ],
   };
 }
@@ -610,7 +534,7 @@ function panelsSubmenu(s: MenuSnapshot): MenuNode {
         id: "view.panels.reset",
         label: "Reset to Defaults...",
         run: async () => {
-          if (await confirmDialog({ message: "Reset panels to their default order and visibility?" })) {
+          if (await confirmDialog({ message: "Reset panels to their default order, visibility and size?" })) {
             store().resetPanels();
           }
         },
@@ -649,7 +573,6 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
           ),
         ],
       },
-      { kind: "check", id: "labels.hints", label: "Show Hints During Labeling", checked: s.showLabelingHints, run: () => store().toggle("showLabelingHints") },
       {
         kind: "item",
         id: "labels.deleteInstance",
@@ -1016,6 +939,17 @@ function tracksMenu(s: MenuSnapshot): TopMenu {
       label: "Seekbar Header",
       enabled: s.projectLoaded,
       items: [
+        // Hide or show the whole graph row (the picker button lives in it, so
+        // this and Preferences are the ways back once it's hidden). It also
+        // stays hidden while the video has no labels to graph.
+        {
+          kind: "check",
+          id: "tracks.seekbarHeader.show",
+          label: "Show Seekbar Graph",
+          checked: s.showSeekbarHeader,
+          run: () => store().toggle("showSeekbarHeader"),
+        },
+        SEP,
         radio(
           "tracks.seekbarHeader.value",
           s.seekbarHeaderGraph,
@@ -1046,28 +980,83 @@ function analyzeMenu(s: MenuSnapshot): TopMenu {
   };
 }
 
-function helpMenu(): TopMenu {
+function helpMenu(s: MenuSnapshot): TopMenu {
   return {
     kind: "menu",
     id: "help",
     label: "Help",
     items: [
-      { kind: "item", id: "help.searchMenus", label: "Search Menus...", run: () => store().setMenuSearchDialogOpen(true) },
-      SEP,
-      { kind: "item", id: "help.shortcuts", label: "Keyboard Shortcuts...", run: () => store().setShortcutsDialogOpen(true) },
-      { kind: "item", id: "help.labelingTips", label: "Labeling Tips...", run: () => store().setLabelingTipsDialogOpen(true) },
       { kind: "item", id: "help.docs", label: "Documentation", run: () => openExternal(getDocsUrl()) },
+      { kind: "item", id: "help.tutorial", label: "Start Tutorial", run: () => void requestStartTutorial() },
+      { kind: "item", id: "help.labelingTips", label: "Labeling Tips...", run: () => store().setLabelingTipsDialogOpen(true) },
+      SEP,
+      { kind: "item", id: "help.searchMenus", label: "Search Menus...", run: () => store().setMenuSearchDialogOpen(true) },
+      { kind: "item", id: "help.shortcuts", label: "Keyboard Shortcuts...", run: () => openPreferences({ page: "shortcuts" }) },
+      SEP,
       { kind: "item", id: "help.whatsNew", label: "New in SLEAP App", run: () => openExternal(`${getDocsUrl()}whats-new/`) },
       { kind: "item", id: "help.reportIssue", label: "Report Issue", run: () => openExternal("https://github.com/talmolab/sleap-app/issues") },
       { kind: "item", id: "help.diagnostics", label: "Collect Diagnostics...", run: () => store().setDiagnosticsDialogOpen(true) },
       { kind: "item", id: "help.releases", label: "Releases", run: () => openExternal("https://github.com/talmolab/sleap-app/releases") },
+      SEP,
+      // PyQt SLEAP's Help ▸ "Share usage data" toggle. Choosing either way is
+      // an explicit choice, so it also retires the first-run notice.
+      {
+        kind: "check",
+        id: "help.shareUsageData",
+        label: "Share Usage Data",
+        title: "Send feature usage and error reports to the SLEAP team. Never videos, labels or file names.",
+        checked: s.shareUsageData,
+        run: () => {
+          store().set("shareUsageData", !usageDataEnabled(store().shareUsageData));
+          store().set("usageDataNoticeSeen", true);
+        },
+      },
+      { kind: "item", id: "help.usageData", label: "About Usage Data", run: () => openExternal(`${getDocsUrl()}usage-data/`) },
       SEP,
       { kind: "item", id: "help.about", label: "About SLEAP Label", run: () => store().setHelpDialogOpen(true) },
     ],
   };
 }
 
+/**
+ * Count each menu item as it runs. Done here, on the one definition, so the
+ * in-window bar, the native menu and Search Menus are all covered without any
+ * of them knowing; `countMenu` is a no-op unless usage sharing is on.
+ */
+function countingUsage<T extends MenuNode | TopAction>(node: T): T {
+  switch (node.kind) {
+    case "item":
+    case "check":
+    case "action":
+      return {
+        ...node,
+        run: () => {
+          countMenu(node.id);
+          return node.run();
+        },
+      };
+    case "radio":
+      return {
+        ...node,
+        select: (value: string) => {
+          countMenu(node.id);
+          node.select(value);
+        },
+      };
+    case "submenu":
+      return { ...node, items: node.items.map(countingUsage) };
+    default:
+      return node;
+  }
+}
+
 export function buildAppMenu(s: MenuSnapshot): AppMenu {
+  return menuDefinition(s).map((top) =>
+    top.kind === "menu" ? { ...top, items: top.items.map(countingUsage) } : countingUsage(top),
+  );
+}
+
+function menuDefinition(s: MenuSnapshot): AppMenu {
   return [
     // The order of PyQt SLEAP's menus.
     fileMenu(s),
@@ -1077,11 +1066,6 @@ export function buildAppMenu(s: MenuSnapshot): AppMenu {
     analyzeMenu(s),
     tracksMenu(s),
     predictMenu(s),
-    // Also a button in the in-window bar, like Start Tutorial: the Connect
-    // window works with or without a project, so it's kept in sight. (It's
-    // in Predict too, which is where Search Menus and the native menu list it.)
-    { kind: "action", id: "connect", label: "Connect", searchGroup: "Predict", run: () => store().setConnectWindowOpen(true) },
-    { kind: "action", id: "tutorial", label: "Start Tutorial", searchGroup: "Help", run: () => void requestStartTutorial() },
-    helpMenu(),
+    helpMenu(s),
   ];
 }

@@ -11,74 +11,61 @@ The machine doing the work is a **worker**: it runs
 account, login, or server in between. You pair the app with a worker once, using
 a one-line code, and after that the app connects to it directly.
 
-## Installing the worker
+## Starting and pairing a worker
 
-On the GPU machine, with [`uv`](https://docs.astral.sh/uv/getting-started/installation/) installed:
-
-```bash
-uv tool install --python 3.11 "sleap-connect[nn]" --torch-backend auto
-```
-
-This installs the `sleap-connect` command, plus sleap-nn to run the jobs
-(`--torch-backend auto` picks the PyTorch build for the machine's GPU). Run
-`sleap-connect doctor` to check the machine is ready: it shows the GPU and
-whether sleap-nn can start. To update later, run the same command with
-`--reinstall`.
-
-## Pairing a worker
-
-On the GPU machine, go to the folder with your data and start the worker there:
+In the **Connect** panel (or the **Connect** window), choose **Remote machine (anywhere)** (desktop) or **This computer / SSH tunnel**, then copy the one-liner and run it **inside your data folder** on the GPU machine (requires [`uv`](https://docs.astral.sh/uv/getting-started/installation/)):
 
 ```bash
 cd /path/to/your/data
-sleap-connect serve
+uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect serve --remote --pair sleap2...
 ```
 
-Once it's running, it prints a pairing code: one line that starts with `sleap1`.
+The command pins `sleap-connect[nn]>=0.1.0a0` (protocol v2, bundling `sleap-nn 0.4` with backbones and `sleap-io 0.10` for SLP 3.0) and ends in `--remote` (desktop app: reachable from anywhere over iroh) or `--local-only` (this computer or an SSH tunnel; always used in the browser). That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:
 
-The first time you start the worker in a folder, it asks whether to share that
-folder with the devices you pair. Answer **y**. Paired devices can then browse
-it, and their training and inference jobs can read and write inside it. The
-answer is remembered, so the next `serve` there doesn't ask again. Starting in
-your home folder works too, but the worker warns you: that shares everything in
-it.
+- **1-click pairing approval (`--pair sleap2...`):** The worker starts (or reuses an already-running worker on that machine) and dials back to SLEAP. An **Approve pairing request?** card appears in the Connect panel showing the worker's name, GPU summary, transport (`iroh (remote)` or `local / SSH`), and short key fingerprint — click **Approve** (or **Decline**) to finish pairing; nothing is auto-accepted without your click. Invite codes stay valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and cancel as soon as claimed or when the setup card closes.
+- **Automatic folder sharing:** The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read the worker's settings folder (`~/.sleap/connect`, formerly `~/.sleap-connect`).
+- **Foreground by default:** `serve` runs attached to the terminal until you press Ctrl-C, so closing the terminal stops the worker. That is also what you want inside **SLURM, PBS, LSF, SGE, Run:ai, or Kubernetes** jobs. To keep a worker running after you close the terminal, add `--background` (or `-d`). A background worker stops on its own once its jobs are done (`--until-jobs-done`) unless you pick another policy (`--idle-timeout 4h` or `--persistent`); `--max-lifetime 24h` adds a hard limit on top of either.
+- **Checking on or stopping a background worker:** Use the same `uvx` prefix you started it with, so the command runs the same sleap-connect release as the worker:
 
-You can also name the folder instead of `cd`-ing into it:
-`sleap-connect serve /path/to/your/data`.
+    ```bash
+    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect status
+    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect stop
+    ```
 
-`sleap-connect serve` starts the worker in the background (after asking about the
-folder): you get your prompt back, and it keeps running after you close the
-terminal or log out. `sleap-connect status` shows whether it's running, and
-`sleap-connect serve --stop` stops it. So you don't forget about it, new terminals
-on that machine show a one-line reminder while it runs (`sleap-connect shell-hook
-uninstall` removes the reminder). Add `--foreground` to keep the worker attached
-to the terminal instead; Ctrl-C stops it.
+    A bare `uvx sleap-connect ...` runs the newest *stable* sleap-connect on PyPI instead, which is an older 0.0.x (protocol v1) release that cannot connect to SLEAP 0.2. `serve --stop` is the same as `stop`; `stop --cancel-jobs` cancels running and queued jobs first, and `stop --all` stops every worker on the machine.
+- **Parallel multi-node SLURM jobs:** Pass `--ephemeral` (and optionally `--worker-name "GPU Node 1"`) to give each job an isolated runtime directory under `$SLURM_TMPDIR` while inheriting paired devices and shared folders from `~/.sleap/connect/protocol_v1`. You can also pass the invite via `SLEAP_CONNECT_PAIR=sleap2...` instead of `--pair` on shared multi-user clusters. Ephemeral workers show an **Ephemeral** badge in SLEAP and auto-prune once offline with no unmerged results.
+- **Optional persistent install:** If you prefer a permanent `sleap-connect` binary on `PATH`, run `uv tool install --python 3.11 "sleap-connect[nn]>=0.1.0a0" --torch-backend auto`. For an opt-in new-terminal reminder while a worker runs, run `sleap-connect shell-hook install`.
 
-The code works once and expires after 5 minutes. For another device, or if it
-expired, `sleap-connect pair` prints a new one. Run it while the worker is
-running: it warns you if the code can't be used to connect.
+!!! note "Upgrading from SLEAP 0.1.x / `sleap-connect 0.0.x` (protocol v1 → v2)"
+
+    SLEAP 0.2 uses **protocol v2** (`sleap-connect>=0.1.0a0`). Workers running older
+    `sleap-connect 0.0.x` (or `sleap-rtc`) releases cannot connect to SLEAP 0.2 —
+    stop the old worker, start it again with the `sleap-connect[nn]>=0.1.0a0`
+    command above, and re-pair if prompted.
+
+## Sharing this computer (desktop app)
+
+You can also turn the GPU machine running the SLEAP desktop app into a managed worker with no terminal commands:
+
+1. In the **Connect** panel, click **Share this computer…** (or open the **This Computer** tab in the Connect window).
+2. If `sleap-connect` is missing or older than `0.1.0a0`, click **Install sleap-connect** (or **Update sleap-connect**) to install `sleap-connect[nn]>=0.1.0a0` automatically.
+3. Choose the **folders to share** (paired devices can only read inside these folders) and pick who can reach this machine:
+   - **Local / SSH** (default) — loopback `127.0.0.1` only (local or via SSH tunnel).
+   - **Local network / VPN** — direct end-to-end encrypted QUIC on your LAN or VPN, with no relay server.
+   - **Remote (anywhere)** — direct P2P QUIC when possible, falling back to end-to-end encrypted relay via `us.relay.sleap.ai` / `eu.relay.sleap.ai`.
+4. Toggle **Share this computer** on, then click **Copy pairing code** and paste it in SLEAP on another device (or pair with a `sleap2` invite).
+
+- **Keep sharing in the tray:** Enable **Keep sharing in the system tray when closing the window** if you want the managed worker to keep running after closing the main window; you can stop sharing or quit from the tray icon at any time.
+- **Automatic GPU lock:** While a remote job is running on this computer, local training and inference are locked so jobs never collide for GPU memory (and vice versa while a local job runs).
+- **Safe stop and quit:** Stopping sharing or quitting SLEAP while a remote job is running asks whether to **Cancel running jobs and stop**, **Keep jobs running** (detach cleanly on macOS/Linux), or **Cancel** so work is never accidentally killed.
 
 ### Sharing more folders
 
-To share another folder, run `sleap-connect add-folder` with its path (relative paths
-are fine). `sleap-connect folders` lists what's shared, and `sleap-connect remove-folder`
-stops sharing one. A running worker picks up changes right away. The worker's
-own settings folder (`~/.sleap-connect`) is never shared.
+To share another root folder on a CLI worker, run `uvx --from "sleap-connect>=0.1.0a0" sleap-connect add-folder /path/to/folder` (or `sleap-connect add-folder /path/to/folder` if installed via `uv tool install`). `folders` lists what's shared and `remove-folder` stops sharing one; a running worker picks up changes right away.
 
-In the app:
+### Manual `sleap1` code fallback
 
-1. Open the **Connect** panel.
-2. Click **Pair a new worker**. (With no workers paired yet, the form is already
-   open.)
-3. Paste the code and click **Pair**.
-
-Fill in **Worker address** only if the code has none — for example
-`ws://192.168.1.42:9631`. Codes expire; if pairing says yours has, run
-`sleap-connect pair` again.
-
-Pairing connects you right away. The worker is remembered, so next time you just
-pick it — no new code needed. The trash button on a worker's card in the
-**Connect** panel forgets it.
+If you started a worker without `--pair`, `serve` prints a one-line `sleap1...` code (`sleap-connect pair` generates a fresh one). Expand **Paste a `sleap1` code instead** in the Connect panel, paste it (wrapped lines and extra spaces are tolerated), and click **Pair**.
 
 !!! note "Each device pairs on its own"
 
@@ -90,22 +77,15 @@ pick it — no new code needed. The trash button on a worker's card in the
 
 | Transport | Where | What it is |
 |---|---|---|
-| **WebSocket** | Browser and desktop | A `ws://` connection to the worker's address. The default. |
-| **iroh (direct)** | Desktop only | A QUIC connection to the worker's ID. Offered only when the pairing code includes iroh details. |
-
-When a code offers iroh, the desktop pairing form shows **Connect directly (iroh)
-— this code includes a direct address**, and the worker's card in the
-**Connect** panel offers both
-**Connect (WebSocket)** and **Connect directly (iroh)**. The browser always uses
-WebSocket. Wherever the app shows connection status it says which one is in use
-(`via WebSocket` or `via iroh (direct)`).
+| **iroh (direct or relay)** | Desktop app | Connects to remote GPU machines anywhere — direct QUIC when possible, end-to-end encrypted relay via `us.relay.sleap.ai` / `eu.relay.sleap.ai` otherwise. No VPN or port forwarding required. |
+| **WebSocket (`127.0.0.1:9631`)** | Browser and desktop | Reaches a worker on the same computer, or a remote worker forwarded over an SSH tunnel (`ssh -L 9631:127.0.0.1:9631 -L 9632:127.0.0.1:9632 <you>@<worker>` with `serve --local-only`). |
 
 !!! warning "Browser on app.sleap.ai"
 
-    app.sleap.ai is served over HTTPS, and browsers may block a secure page from
-    opening a plain `ws://` connection to another machine. If pairing or
-    connecting fails from the browser while the worker is running, use the
-    desktop app, which doesn't have this restriction.
+    app.sleap.ai is served over HTTPS, so browsers allow plain `ws://` only to
+    `127.0.0.1` (this computer or an SSH tunnel) and block `ws://` to remote IP
+    addresses. To connect directly to remote GPU machines across networks, use
+    the SLEAP desktop app.
 
 Every connection is checked both ways. The worker proves it holds the identity
 you paired with, and the app proves it is the device the worker paired. If the
@@ -166,17 +146,31 @@ can't see some of them, the summary says so (for example **Training only —
 videos not visible**). If you're predicting **Suggested frames**, the dialog
 offers to **Also embed** those frames so they can be predicted too.
 
-!!! warning "Upload size"
+!!! warning "Upload size and relayed connections"
 
-    Embedded frames add up. Above 10 MB the app asks before sending (**Large
-    upload** ▸ **Send anyway**). Above 150 MB it refuses: put the videos where
-    the worker can read them, or locate them on the worker, then try again.
+    - **Direct / local connections:** Embedded frames add up. Above 10 MB the app asks before sending (**Large upload** ▸ **Send anyway**). Above 150 MB it refuses: put the videos where the worker can read them, or locate them on the worker, then try again.
+    - **Relayed connections (`us.relay.sleap.ai` / `eu.relay.sleap.ai`):** Relay bandwidth is rate-limited, so bulk transfers over **5 MB** show a relay guard offering faster options — upload to **SLEAP Share (`slp.sh`)** (the worker downloads directly from `slp.sh`), use copies already on the worker, switch to an SSH tunnel (`--local-only`), or proceed slowly for 5–50 MB transfers. Transfers over **50 MB** are blocked over the relay.
 
 ### Inference
 
 Remote inference runs on files already on the worker. In the **Inference**
 panel, set **Data Path (on worker)** to a `.slp` or video on the worker and add
 model folders with **Browse Worker**.
+
+### Worker version requirements
+
+Starting the worker with `sleap-connect[nn]>=0.1.0a0` installs the latest
+`0.1.x` pre-release of `sleap-connect` along with `sleap-nn 0.4` and the
+pretrained backbones extra (`timm`, `transformers`). If you connect to a worker
+running an older environment, the app checks compatibility before starting a
+job:
+
+| Feature | Worker requirement |
+|---|---|
+| **Box Detector** (CenterNet / SSD) & **Top-Down (Box Crops)** training | `sleap-nn >= 0.3.5` |
+| **Box Detector** / **Top-Down (Box Crops)** inference (including post-training) | `sleap-nn >= 0.3.5` and `bbox_inference` or `track_options_v2` (`sleap-connect >= 0.1.0a0`) |
+| **DETR** (`bbox_detr`), pretrained backbones, **DARK**/**Local** refinement, non-fp32 **Precision**, and **SLP 3.0** worker-file labels / output | `sleap-nn >= 0.4.0a0` (plus the `backbones` extra for DETR and pretrained backbones) |
+| **BBox Visibility Beta**, **ProbPose Threshold**, **Chirality View**, and **Pose-NMS** (when non-default) | `sleap-nn >= 0.4.0a2` and a worker advertising `predict_options_v3` |
 
 ### While it runs
 

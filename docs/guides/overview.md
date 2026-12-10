@@ -111,6 +111,13 @@ the [Tutorial](../tutorial/index.md) instead. For how the pieces fit together
 
     How saving differs by runtime, and the crash-recovery draft system.
 
+-   ⚙️ **[Preferences](preferences.md)**
+
+    ---
+
+    The Preferences window: how changes save, undo and reset, and where
+    preferences are kept.
+
 </div>
 
 ## Analyze

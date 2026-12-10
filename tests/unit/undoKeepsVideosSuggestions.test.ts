@@ -13,6 +13,7 @@ import { CommandContext } from "@/commands/CommandContext";
 import { AddInstance, MergePredictions } from "@/commands/editCommands";
 import { installSkeletonUndoInterceptor } from "@/commands/skeletonCommands";
 import { useAppStore } from "@/stores/appStore";
+import { ApplyAiEdits, planEdits } from "@/automation/edits";
 
 const skeleton = new Skeleton({ nodes: ["a", "b"], edges: [["a", "b"]] });
 
@@ -68,6 +69,22 @@ describe("undo leaves videos and suggestions alone", () => {
     labels.suggestions = [];
     ctx.undo();
     expect(labels.suggestions).toEqual([]);
+  });
+
+  // AI edits are one undo step; one that adds suggestions records them.
+  it("undoing AI edits that added suggestions removes them, and keeps a video added after", async () => {
+    const plan = planEdits(labels, [{ op: "add_suggestions", video: 0, frames: [4, 9] }]);
+    expect(plan.changesSuggestions).toBe(true);
+    await ctx.execute(ApplyAiEdits, { plan, label: "AI: add suggestions" });
+    expect(labels.suggestions.map((s) => s.frameIdx)).toEqual([4, 9]);
+    const v2 = video("v2.mp4");
+    labels.addVideo(v2);
+
+    ctx.undo();
+    expect(labels.suggestions).toEqual([]);
+    expect(labels.videos).toEqual([v1, v2]);
+    ctx.redo();
+    expect(labels.suggestions.map((s) => s.frameIdx)).toEqual([4, 9]);
   });
 
   // A merge does change the lists, so its undo still removes what it added.

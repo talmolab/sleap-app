@@ -271,6 +271,13 @@ export async function loadWorkerLabels(
   });
   try {
     return await readSlpStreaming(source, {
+      // Read-only inspection on the worker (`userInstancesOnly: true` requires
+      // `format3: "view"` on SLP format 3.0 files). If the wizard later needs
+      // to send a re-pointed copy, `NewJobWizard` opts in explicitly on the
+      // throwaway copy built by `buildRemoteLabelsPayload`. A file the reader
+      // refuses is reported by the caller (the wizard shows the error).
+      format3: "view",
+      refusal: "throw",
       openVideos: false,
       // Only the labels: never download pred_points, which is most of a
       // predictions file and nothing the wizard uses.

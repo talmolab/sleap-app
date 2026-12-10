@@ -7,9 +7,14 @@
  *
  * Separate from {@link TranscodeProgressDialog}, which shows conversion PROGRESS
  * after the user accepts here.
+ *
+ * "Always do this" saves the answer (Preferences ▸ Files & export ▸ Legacy-codec
+ * videos), after which the store answers without showing this dialog.
  */
 
+import { useEffect, useState } from "react";
 import { useTranscodePromptStore } from "@/stores/transcodePromptStore";
+import { AlwaysDoThisCheckbox } from "./AlwaysDoThisCheckbox";
 import {
   Dialog,
   DialogContent,
@@ -40,6 +45,9 @@ function friendlyCodec(codec: string): string {
 export function TranscodeConfirmDialog() {
   const pending = useTranscodePromptStore((s) => s.pending);
   const respond = useTranscodePromptStore((s) => s.respond);
+  const [always, setAlways] = useState(false);
+  // Each prompt starts unticked.
+  useEffect(() => setAlways(false), [pending?.key]);
 
   return (
     <Dialog open={pending !== null}>
@@ -69,11 +77,12 @@ export function TranscodeConfirmDialog() {
               are not changed, and the copy is cached — reopening is instant, and you
               can clear it anytime from <em>File → Clear Video Transcode Cache</em>.
             </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="outline" size="sm" onClick={() => respond(false)}>
+            <div className="flex items-center justify-end gap-2">
+              <AlwaysDoThisCheckbox id="transcode-always" checked={always} onCheckedChange={setAlways} />
+              <Button variant="outline" size="sm" onClick={() => respond(false, always)}>
                 Skip
               </Button>
-              <Button size="sm" onClick={() => respond(true)}>
+              <Button size="sm" onClick={() => respond(true, always)}>
                 Convert (temporary)
               </Button>
             </div>

@@ -1,13 +1,13 @@
 /**
- * Where the user reviews Claude's proposals.
+ * Where the user reviews the AI app's proposals.
  *
  * - Fixes and ignores (QC flags on the user's own labels) show in the Label
- *   QC Review window, as a "Claude suggests" row for the instance on screen,
+ *   QC Review window, as a "the AI app suggests" row for the instance on screen,
  *   with its A / X keys (unchanged from phase 1). The proposal shown is the
  *   latest one for the selected instance on this frame; with none for it (or
  *   nothing selected), the first pending one on the frame.
  * - Corrections (predictions) show in Compare Models' "Review disagreements"
- *   window as a "Claude's suggestion" pane — next to the models' panes when
+ *   window as a "the AI app's suggestion" pane — next to the models' panes when
  *   the models disagree on that animal, else next to the project's own
  *   prediction (no models needed). The toast and the Environment panel's
  *   button open that window.
@@ -15,7 +15,8 @@
 import { useAppStore } from "@/stores/appStore";
 import { useQcStore } from "@/stores/qcStore";
 import { useCompareReviewStore } from "@/stores/compareReviewStore";
-import { canAccept, correctionResult, proposalInstance, proposalState, useProposalStore, type Proposal } from "@/stores/proposalStore";
+import { canAccept, correctionResult, proposalInstance, proposalState, proposalVideoIdx, useProposalStore, type Proposal } from "@/stores/proposalStore";
+import { selfNamed } from "@/automation/clients";
 import { AutomationError } from "@/automation/errors";
 import { toast } from "@/lib/notify";
 
@@ -25,9 +26,8 @@ export function currentProposal(): Proposal | null {
   const labels = app.labels;
   const proposals = useProposalStore.getState().proposals;
   if (!labels || !app.video || proposals.length === 0) return null;
-  const videoIdx = labels.videos.indexOf(app.video);
   // Corrections are reviewed in Compare Models' Review disagreements window.
-  const here = proposals.filter((p) => p.kind !== "correct" && p.videoIdx === videoIdx && p.frameIdx === app.frameIdx);
+  const here = proposals.filter((p) => p.kind !== "correct" && p.video === app.video && p.frameIdx === app.frameIdx);
   if (here.length === 0) return null;
   const lf = app.labeledFrame;
   const instIdx = app.instance && lf ? lf.userInstances.indexOf(app.instance) : -1;
@@ -42,7 +42,7 @@ export async function acceptProposal(id: string): Promise<boolean> {
     await useProposalStore.getState().accept(id);
     return true;
   } catch (e) {
-    toast.error(e instanceof AutomationError ? e.message : `Couldn't apply Claude's suggestion: ${String(e)}`);
+    toast.error(e instanceof AutomationError ? e.message : `Couldn't apply the AI suggestion: ${String(e)}`);
     return false;
   }
 }
@@ -61,7 +61,7 @@ export async function revertProposal(id: string): Promise<boolean> {
     await useProposalStore.getState().revert(id);
     return true;
   } catch (e) {
-    toast.error(e instanceof AutomationError ? e.message : `Couldn't revert Claude's suggestion: ${String(e)}`);
+    toast.error(e instanceof AutomationError ? e.message : `Couldn't revert the AI suggestion: ${String(e)}`);
     return false;
   }
 }
@@ -102,9 +102,9 @@ export const undecidedCount = (proposals: readonly Proposal[]) =>
   }).length;
 
 /** In frame order. */
-const byFrame = (a: Proposal, b: Proposal) => a.videoIdx - b.videoIdx || a.frameIdx - b.frameIdx;
+const byFrame = (a: Proposal, b: Proposal) => proposalVideoIdx(a) - proposalVideoIdx(b) || a.frameIdx - b.frameIdx;
 
-/** Claude's corrections of predictions, in frame order. */
+/** the AI app's corrections of predictions, in frame order. */
 const corrections = () =>
   useProposalStore
     .getState()
@@ -112,20 +112,19 @@ const corrections = () =>
     .sort(byFrame);
 
 /**
- * Open Compare Models' Review disagreements window on Claude's first
- * correction still to decide (or the first one). False (with a hint) when
- * Claude hasn't corrected any prediction.
+ * Open Compare Models' Review disagreements window on the first AI
+ * correction still to decide (or the first one). False (with a hint) when no
+ * AI app has corrected any prediction.
  */
-export function openClaudeSuggestions(): boolean {
+export function openAiSuggestions(): boolean {
   const app = useAppStore.getState();
   const list = corrections();
   if (!app.labels || list.length === 0) {
-    toast.info("Claude hasn't suggested any corrections yet.");
+    toast.info("No AI app has suggested any corrections yet.");
     return false;
   }
   const first = list.find((p) => canAccept(p)) ?? list[0];
-  const video = app.labels.videos[first.videoIdx];
-  if (video && app.video !== video) app.setVideo(video);
+  if (app.video !== first.video && proposalVideoIdx(first) >= 0) app.setVideo(first.video);
   const review = useCompareReviewStore.getState();
   review.setFocusProposal(first.id);
   review.setOpen(true);
@@ -133,10 +132,10 @@ export function openClaudeSuggestions(): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// "Claude suggested N changes" toast
+// "<AI app> suggested N changes" toast
 
-const TOAST_ID = "claude-suggestions";
-/** Wait for Claude to finish a batch before telling the user. */
+const TOAST_ID = "ai-suggestions";
+/** Wait for the AI app to finish a batch before telling the user. */
 const TOAST_DELAY_MS = 1500;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -144,13 +143,15 @@ function showSuggestionsToast(): void {
   toastTimer = null;
   // Already looking at them.
   if (useCompareReviewStore.getState().open) return;
-  const n = undecidedCount(corrections());
+  const list = corrections();
+  const n = undecidedCount(list);
   if (n === 0) return;
-  toast.info(`Claude suggested ${n} correction${n === 1 ? "" : "s"}`, {
+  const who = new Set(list.filter((p) => canAccept(p)).map((p) => selfNamed(p.client)));
+  toast.info(`${who.size === 1 ? [...who][0] : "AI apps"} suggested ${n} correction${n === 1 ? "" : "s"}`, {
     id: TOAST_ID,
     description: "Nothing changes until you accept them.",
     duration: 15_000,
-    action: { label: "Review", onClick: () => void openClaudeSuggestions() },
+    action: { label: "Review", onClick: () => void openAiSuggestions() },
   });
 }
 
@@ -164,7 +165,7 @@ useProposalStore.subscribe((s, prev) => {
 });
 
 /**
- * What Claude's proposal changes, naming the nodes, for the review windows:
+ * What the AI app's proposal changes, naming the nodes, for the review windows:
  * "Moves head, torso · hides tail_base". "Ignore this flag" for an ignore,
  * "Accepts the prediction as is" for a correction with no changes. Names come
  * from the instance's own skeleton (else `fallbackNames`, else "node k").

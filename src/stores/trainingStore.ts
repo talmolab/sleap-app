@@ -14,6 +14,8 @@ import {
 import { formatRunTimestamp } from "@/lib/timestamp";
 import { computeInstanceSizeStats, recommendMaxStride, detectVideoChannels, resolveInputChannels, formatBytes } from "@/lib/modelStats";
 import { confirmDialog } from "@/stores/confirmStore";
+import { useAppStore } from "@/stores/appStore";
+import { sanitizeModelExportDefaults, sanitizeTrainingDefaults, withTrainingDefaults } from "@/lib/computeDefaults";
 import type { Labels } from "@/types";
 import type { JobResult, TrainJobSpec } from "@/lib/sleapConnect";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
@@ -24,11 +26,19 @@ import {
   LABELS_EMBED_WARN_BYTES,
   LABELS_EMBED_HARD_CAP_BYTES,
 } from "@/lib/remoteLabelsPayload";
+import {
+  parseDownloadLogLine,
+  type RemoteDownloadProgress,
+} from "@/lib/remoteDownloadProgress";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
-import type { JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
+import { sanitizeWandbUrl, type JobTelemetry } from "@/lib/protocolV1/jobTelemetry";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
+import {
+  evaluateRelayTransferGuard,
+  type RelayTransferDecision,
+} from "@/lib/protocolV1/relayGuard";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
-import { bboxRemoteInferenceProblem, bboxRemoteProblem, isBboxHeadKey } from "@/lib/bboxModels";
+import { isBboxHeadKey } from "@/lib/bboxModels";
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
@@ -236,8 +246,7 @@ export type CropBboxAspect = "square" | "letterbox" | "stretch";
  */
 export const SHARED_BBOX_HYPERPARAMS = ["bboxSource", "bboxPadding"] as const;
 
-
-export type Backbone = "unet" | "convnext" | "swint";
+export type Backbone = "unet" | "convnext" | "swint" | "pretrained" | "dinov2_windowed";
 
 /** Size variant of a ConvNeXt/SwinT backbone — sleap-nn's `model_type`.
  *  ConvNeXt has all four; SwinT has no "large". */
@@ -642,6 +651,8 @@ export interface RemoteTrainingOptions {
   labelsSource: "window" | "worker-file";
   /** labelsSource: "worker-file" — the path on the worker. */
   workerLabelsPath?: string;
+  /** labelsSource: "worker-file" — true when the worker file is known to be SLP 3.0. */
+  isSlp3Labels?: boolean;
   /**
    * labelsSource: "window" — precomputed visibility (e.g. already known from
    * PR3b's data-summary UI). Computed on demand via `checkVideoVisibility`
@@ -660,6 +671,15 @@ export interface RemoteTrainingOptions {
   existingPredictions?: "clear_all" | "replace" | "keep";
   /** Max instances and overlap filtering for the post-training inference. */
   postInference?: PostTrainingInferenceSettings;
+  /** Explicit user override to allow a 5–50 MB inline upload over a relayed iroh path. */
+  allowRelayedOverride?: boolean;
+}
+
+export interface RelayBlockedUpload {
+  workerId: string;
+  workerLabel: string;
+  decision: Exclude<RelayTransferDecision, { kind: "allow" }>;
+  retryOpts: RemoteTrainingOptions;
 }
 
 /**
@@ -707,6 +727,14 @@ export interface LocalTrainingOptions {
   exportFormat?: "none" | "onnx" | "tensorrt";
   /** Run post-training inference on the exported model (falls back to the checkpoint on failure). */
   useExportedForInference?: boolean;
+  /** Max epochs for every model of THIS run only (an AI app's request); the saved configs keep theirs. */
+  maxEpochs?: number;
+}
+
+/** `config` with every model's max epochs set to `n`, for one run. */
+export function withRunMaxEpochs(config: TrainingConfig, n: number | undefined): TrainingConfig {
+  if (n === undefined) return config;
+  return { ...config, configs: config.configs.map((c) => ({ ...c, hyperparams: { ...c.hyperparams, maxEpochs: n } })) };
 }
 
 // Session guard: whether we've already confirmed sleap-nn's [export] extra
@@ -840,6 +868,10 @@ interface TrainingState {
   /** Where Export Model… writes that pipeline: this project's `models/exported` (a reused model may live in another project's folder). */
   pipelineExportDir: string | null;
   log: string[]; // single shared log for all models
+  /** Remote `labels_url` download progress on the worker before epochs begin. */
+  remoteDownload: RemoteDownloadProgress | null;
+  /** Set when a > 5 MB inline upload was blocked on a settled relayed iroh path. */
+  relayBlockedUpload: RelayBlockedUpload | null;
   /** Remote runs only; `null` when not requested / not reached. */
   postTrainingInference: PostTrainingInference | null;
 
@@ -867,6 +899,7 @@ interface TrainingState {
   removeConfigFile: (slot: string) => void;
   parseYamlConfig: (yamlText: string, filename: string, slot: string, checkpointPath?: string | null) => ConfigFile | null;
   reset: () => void;
+  clearRelayBlockedUpload: () => void;
   startTraining: (opts?: RemoteTrainingOptions | LocalTrainingOptions) => Promise<void>;
   stopTraining: () => Promise<void>;
   cancelTraining: () => Promise<void>;
@@ -1102,7 +1135,7 @@ export function buildPostTrainingInferenceConfig(opts: {
     peakThreshold: 0.2,
     // The model's own box NMS default (0.45 for SSD, off for CenterNet).
     bboxNmsIou: null,
-    integralRefinement: true,
+    integralRefinement: "auto",
     integralPatchSize: 5,
     nPoints: 10,
     maxEdgeLengthRatio: 0.25,
@@ -1141,6 +1174,49 @@ export function buildPostTrainingInferenceConfig(opts: {
     filterMinInstanceScore: null,
     filterMinCentroidDistance: null,
   };
+}
+
+/**
+ * Plan the `sleap-nn export` invocation(s) for a post-training export.
+ *
+ * In sleap-nn 0.4, a bounding-box detector + box-crop centered-instance pair
+ * (`top_down_bbox`) cannot be exported as one combined bundle — each stage
+ * must be exported separately (with `--network-only` on the centered-instance
+ * stage) and both exported directories passed to `sleap-nn predict`. Every
+ * other pipeline exports in a single call.
+ */
+export function planPostTrainingExports(
+  modelType: ModelType,
+  pipelinePaths: readonly string[],
+  baseOutputDir: string,
+  format: import("@/platform/exportArgs").ExportFormat,
+  precision: import("@/platform/exportArgs").ExportPrecision = "fp16",
+): import("@/platform/exportArgs").BuildExportArgsOptions[] {
+  if (modelType === "top_down_bbox" && pipelinePaths.length >= 2) {
+    return [
+      {
+        modelPaths: [pipelinePaths[0]],
+        outputDir: `${baseOutputDir}/detector`,
+        format,
+        precision,
+      },
+      {
+        modelPaths: [pipelinePaths[1]],
+        outputDir: `${baseOutputDir}/pose`,
+        format,
+        precision,
+        networkOnly: true,
+      },
+    ];
+  }
+  return [
+    {
+      modelPaths: [...pipelinePaths],
+      outputDir: baseOutputDir,
+      format,
+      precision,
+    },
+  ];
 }
 
 // ── YAML override helper ─────────────────────────────────────────
@@ -1521,11 +1597,13 @@ export function applyHyperparamsToYaml(
       if (isBboxHeadKey(headName)) {
         // A detector's stride lives on its sub-heads (CenterNet's center/size/
         // offset, which sleap-nn requires to share one stride; SSD's finest
-        // pyramid level). It has no anchor part, and a key written directly
-        // on the head would be rejected as unknown.
-        for (const leaf of Object.values(head)) {
-          if (leaf && typeof leaf === "object") {
-            (leaf as Record<string, unknown>).output_stride = hp.outputStride;
+        // pyramid level). bbox_detr's token stride is coupled to its backbone
+        // patch_size and preserved from the YAML preset. None have anchor_part.
+        if (headName !== "bbox_detr") {
+          for (const leaf of Object.values(head)) {
+            if (leaf && typeof leaf === "object") {
+              (leaf as Record<string, unknown>).output_stride = hp.outputStride;
+            }
           }
         }
         continue;
@@ -1552,18 +1630,23 @@ export function applyHyperparamsToYaml(
     }
   }
 
-  // Backbone. sleap-nn builds whichever `backbone_config` key is non-null, so
-  // the chosen backbone gets a full block and the other two are nulled —
-  // otherwise picking ConvNeXt/SwinT on a baseline profile (which ships
-  // `unet: {...}, convnext: null, swint: null`) silently trains a UNet.
+  // Backbone. sleap-nn's BackboneConfig is `@oneof` (only one key may be
+  // non-null): preserve `pretrained` / `dinov2_windowed` blocks verbatim when
+  // active, and null out every inactive backbone key (including `pretrained` /
+  // `dinov2_windowed` when present) so switching backbones never leaves two
+  // active backbones in the YAML.
   const backboneConfig = (model.backbone_config ?? {}) as Record<string, unknown>;
   const activeBackbone: Backbone = hp.backbone || "unet";
   const existingBlock = backboneConfig[activeBackbone];
   const block: Record<string, unknown> =
     existingBlock && typeof existingBlock === "object" ? (existingBlock as Record<string, unknown>) : {};
-  if (activeBackbone === "unet") {
+  if (activeBackbone === "pretrained" || activeBackbone === "dinov2_windowed") {
+    // External HuggingFace / timm / RF-DETR windowed DINOv2 backbones: keep
+    // all YAML fields (model_name, weights, vit_decoder, out_indices, etc.)
+    // intact rather than overwriting them with UNet/ConvNeXt defaults.
+  } else if (activeBackbone === "unet") {
     if (block !== existingBlock) {
-      // Switching back to UNet on a config that shipped as ConvNeXt/SwinT.
+      // Switching back to UNet on a config that shipped as another backbone.
       Object.assign(block, UNET_BLOCK_DEFAULTS, {
         output_stride: minHeadOutputStride(headConfigs) ?? hp.outputStride,
       });
@@ -1596,6 +1679,13 @@ export function applyHyperparamsToYaml(
   }
   for (const key of ["unet", "convnext", "swint"] as const) {
     backboneConfig[key] = key === activeBackbone ? block : null;
+  }
+  for (const key of ["pretrained", "dinov2_windowed"] as const) {
+    if (key === activeBackbone) {
+      backboneConfig[key] = block;
+    } else if (key in backboneConfig) {
+      backboneConfig[key] = null;
+    }
   }
   model.backbone_config = backboneConfig;
 
@@ -1942,6 +2032,8 @@ const initialState = {
   pipelineModelDirs: [] as string[],
   pipelineExportDir: null as string | null,
   log: [] as string[],
+  remoteDownload: null as RemoteDownloadProgress | null,
+  relayBlockedUpload: null as RelayBlockedUpload | null,
   postTrainingInference: null as PostTrainingInference | null,
   resetSeq: 0,
   dryRun: null as DryRunState | null,
@@ -2135,6 +2227,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         "unet": "unet",
         "convnext": "convnext",
         "swint": "swint",
+        "pretrained": "pretrained",
+        "dinov2_windowed": "dinov2_windowed",
       };
 
       // Extract early stopping config
@@ -2297,7 +2391,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const contrastP = typeof intCfg.contrast_p === "number" ? intCfg.contrast_p : 0;
       const brightnessP = typeof intCfg.brightness_p === "number" ? intCfg.brightness_p : 0;
 
-      const hyperparams: ConfigHyperparams = {
+      const parsedHyperparams: ConfigHyperparams = {
         backbone: backboneMap[activeBackbone.toLowerCase()] ?? "",
         maxEpochs: typeof trainer.max_epochs === "number" ? trainer.max_epochs : 100,
         batchSize: typeof trainLoader.batch_size === "number" ? trainLoader.batch_size
@@ -2405,7 +2499,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         linearEndLR: typeof linearLRCfg.end_lr === "number" ? linearLRCfg.end_lr : 0.0,
         trainingMode: detectedTrainingMode,
         // Performance/machine-specific settings — never taken from the
-        // uploaded file, always the app's own defaults. A profile trained on
+        // uploaded file, always this computer's training defaults
+        // (Preferences ▸ Compute; applied below by withTrainingDefaults,
+        // these are placeholders). A profile trained on
         // someone else's machine (e.g. `trainer_accelerator: mps` from a Mac,
         // or a data_pipeline_fw/num_workers tuned for a different machine's
         // RAM/disk/CPU) shouldn't silently populate these here (same
@@ -2466,6 +2562,12 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         cropBboxMinSize:
           typeof preprocessing.crop_bbox_min_size === "number" ? preprocessing.crop_bbox_min_size : null,
       };
+      // This computer's machine settings, and the default W&B entity/project
+      // where the config names none (Preferences ▸ Compute).
+      const hyperparams = withTrainingDefaults(
+        parsedHyperparams,
+        sanitizeTrainingDefaults(useAppStore.getState().trainingDefaults),
+      );
 
       // Deliberately NOT auto-filling trainingLabelsPath/validationLabelsPath
       // from the uploaded config's data_config.*_labels_path here — those are
@@ -2506,7 +2608,26 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // really uses several different skeletons (a worker-side file is its own).
     if (remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
     const localOpts = opts && !("remote" in opts) ? opts as LocalTrainingOptions : undefined;
-    let { config } = get();
+    let config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
+    // A job that uses the open project (its labels, or predictions merged back
+    // into it): a View only project asks to allow editing first (Cancel stops
+    // the job), and when the job reads a 2.x downgrade copy (remote worker, or
+    // local sleap-nn < 0.4.0a0 / unknown), nodes not labeled are announced as
+    // hidden. Local sleap-nn >= 0.4.0a0 reads SLP 3.0 natively (node_loss_mask).
+    if (remoteOpts?.labelsSource !== "worker-file") {
+      const [{ confirmJobFromProject }, { useAppStore }, { localSleapNnSupportsSlp3 }] =
+        await Promise.all([
+          import("@/lib/slpAccess"),
+          import("@/stores/appStore"),
+          import("@/lib/jobLabelsFile"),
+        ]);
+      const readsOpenProject = remoteOpts
+        ? true
+        : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
+      const buildsFromProject =
+        readsOpenProject && (Boolean(remoteOpts) || !(await localSleapNnSupportsSlp3()));
+      if (!(await confirmJobFromProject("training", { buildsFromProject }))) return;
+    }
 
     // Local sleap-nn reads the labels file from disk; don't let it silently
     // train on a stale project file while the window holds unsaved labels.
@@ -2550,9 +2671,49 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       pipelineModelDirs: [],
       pipelineExportDir: null,
       log: reusedLines,
+      remoteDownload: null,
+      relayBlockedUpload: null,
       postTrainingInference: null,
       dryRun: null,
     });
+
+    if (remoteOpts?.remote) {
+      const { useConnectStore } = await import("@/stores/connectStore");
+      const { remoteTrainingVersionProblem } = await import("@/lib/remoteVersionGuard");
+      let wInfo: WorkerInfo | undefined = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      if (isBboxModelType(config.modelType)) {
+        // Box models need a fresh `worker.info` (not the Connect window's
+        // cached one) so version, features, and backbones checks run against
+        // live worker state before anything is uploaded.
+        try {
+          const freshInfo = await (await useConnectStore.getState().clientFor(remoteOpts.workerId)).workerInfo();
+          useConnectStore.setState((st) => ({ workerInfo: { ...st.workerInfo, [remoteOpts.workerId]: freshInfo } }));
+          wInfo = freshInfo;
+        } catch (err) {
+          set({
+            status: "error",
+            error: `Couldn't ask the worker which sleap-nn it has: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          return;
+        }
+      } else if (!wInfo && useConnectStore.getState().connectionStatus === "connected") {
+        await useConnectStore.getState().refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+        wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+      }
+      const wantsInference = !!remoteOpts.inferenceTarget && remoteOpts.inferenceTarget !== "nothing";
+      const versionProblem = remoteTrainingVersionProblem({
+        modelType: config.modelType,
+        configs: config.configs,
+        workerInfo: wInfo,
+        postInference: wantsInference,
+        labelsSource: remoteOpts.labelsSource,
+        isSlp3Labels: remoteOpts.isSlp3Labels,
+      });
+      if (versionProblem) {
+        set({ status: "error", error: versionProblem });
+        return;
+      }
+    }
 
     const stageLabel = (slot: string) => getSlotLabel(slot, config.modelType).replace(" Config", "");
     const reuseProblem = reuseStartProblem(slots, config.configs, stageLabel, {
@@ -2569,7 +2730,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const pinned = applyReusePins(config.modelType, config.configs);
       if (pinned !== config.configs) {
         set((s) => ({ config: { ...s.config, configs: pinned } }));
-        config = get().config;
+        config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
       }
       // Re-check the picks now: a folder may have moved since, or the pick
       // may come from another project. Locally the folder is re-read; the
@@ -2594,34 +2755,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const { useConnectStore, pathRulesFor } = await import("@/stores/connectStore");
       const { submitJob, workerMounts: mounts, statWorkerPath } = useConnectStore.getState();
       const { toast } = await import("@/lib/notify");
-
-      // Box models need sleap-nn >= 0.3.5 on the worker, and a sleap-connect
-      // that runs their inference with `predict`: ask it now (a fresh
-      // `worker.info`, not the Connect window's cached one) and refuse before
-      // anything is uploaded.
-      if (isBboxModelType(config.modelType)) {
-        let info: WorkerInfo;
-        try {
-          info = await (await useConnectStore.getState().clientFor(remoteOpts.workerId)).workerInfo();
-          useConnectStore.setState((st) => ({ workerInfo: { ...st.workerInfo, [remoteOpts.workerId]: info } }));
-        } catch (err) {
-          set({
-            status: "error",
-            error: `Couldn't ask the worker which sleap-nn it has: ${err instanceof Error ? err.message : String(err)}`,
-          });
-          return;
-        }
-        // Post-training inference runs on the worker too: an older
-        // sleap-connect runs it as `sleap-nn track`, which refuses box models.
-        const wantsInference = !!remoteOpts.inferenceTarget && remoteOpts.inferenceTarget !== "nothing";
-        const problem =
-          bboxRemoteProblem(info.sleapNnVersion) ??
-          (wantsInference ? bboxRemoteInferenceProblem(info.features) : null);
-        if (problem) {
-          set({ status: "error", error: problem });
-          return;
-        }
-      }
       const workerLabel = () =>
         (useConnectStore.getState().pairedWorkers ?? []).find((w) => w.nodeId === remoteOpts.workerId)?.label ??
         remoteOpts.workerId;
@@ -2671,6 +2804,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       let allowedVideoIndices: number[] | undefined;
       let labelsPathField: string | undefined;
       let labelsContentField: string | null | undefined;
+      let labelsUrlField: string | undefined;
 
       if (remoteOpts.labelsSource === "worker-file") {
         // Pre-PR3 behavior, unchanged: a path the worker can already read
@@ -2678,31 +2812,77 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         labelsPathField = remoteOpts.workerLabelsPath;
       } else {
         // "window": send THIS window's own labels (unsaved edits included).
-        // A video the worker can already see is referenced by its worker
-        // path; one it can't is embedded (labeled frames only — never the
-        // full video) so training still has pixels to learn from. See
-        // remoteVisibility.ts / remoteLabelsPayload.ts for the mechanics.
+        // If this is an unmodified remote `.pkg.slp` (e.g. SLEAP Share) and
+        // the worker supports `labels_url`, let the worker stream & cache it
+        // directly instead of buffering gigabytes through the browser.
         if (!labels) {
           set({ status: "error", error: "No project loaded to train from" });
           return;
         }
 
-        const { projectVideoPaths, checkVideoVisibility } = await import("@/lib/remoteVisibility");
+        const {
+          projectEmbeddedIndices,
+          projectVideoPaths,
+          checkVideoVisibility,
+        } = await import("@/lib/remoteVisibility");
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
+        const { canUseRemoteLabelsUrl } = await import("@/lib/remoteLabelsUrl");
+        const { useSleapShareStore } = await import("@/stores/sleapShareStore");
 
         let visibility = remoteOpts.visibility;
         if (!visibility) {
           visibility = await checkVideoVisibility(projectVideoPaths(labels), {
             rules: pathRulesFor(remoteOpts.workerId),
             mounts: mounts.map((m) => m.path),
+            embeddedIndices: projectEmbeddedIndices(labels),
             stat: (p) => statWorkerPath(p),
           });
         }
 
+        let wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        if (!wInfo) {
+          await useConnectStore
+            .getState()
+            .refreshWorkerInfo?.(remoteOpts.workerId)
+            .catch(() => {});
+          wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        }
+
+        const { activeRemoteUrl, activeRemoteHeaders } = useSleapShareStore.getState();
+        const { hasChanges } = useAppStore.getState();
+        const urlDecision = canUseRemoteLabelsUrl({
+          activeRemoteUrl,
+          activeRemoteHeaders,
+          hasChanges,
+          workerFeatures: wInfo?.features,
+          visibility,
+        });
+
+        if (urlDecision.eligible) {
+          labelsUrlField = urlDecision.url;
+          set((s) => ({
+            remoteDownload: {
+              phase: "downloading",
+              source: urlDecision.displayLabel,
+              downloadedLabel: null,
+              totalLabel: null,
+              percent: null,
+            },
+            log: appendLog(
+              s.log,
+              `— Worker will download labels directly from ${urlDecision.displayLabel} (no browser upload)...`,
+            ),
+          }));
+        } else {
+        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
+        const targetSlpVersion = sleapNnSupportsSlp3(wInfo?.sleapNnVersion) ? "v3" : "v2";
         const embedFramesToPredict = !!remoteOpts.embedFramesToPredict;
         let payload: Awaited<ReturnType<typeof buildRemoteLabelsPayload>>;
         try {
-          payload = await buildRemoteLabelsPayload(labels, visibility, { embedFramesToPredict });
+          payload = await buildRemoteLabelsPayload(labels, visibility, {
+            embedFramesToPredict,
+            slpVersion: targetSlpVersion,
+          });
         } catch (err) {
           // A real decode+encode path (one getFrame+PNG-encode per labeled
           // frame of a hidden video — see collectEncodedFrames) with real
@@ -2718,14 +2898,45 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           return;
         }
 
+        const isPurePackage = visibility.length > 0 && visibility.every((v) => v.embedded);
+        // Relayed bulk-transfer guard: block > 5 MB inline uploads on settled relayed
+        // iroh links by default (with slow override up to 50 MB, hard-blocked > 50 MB).
+        const connectSnap = useConnectStore.getState();
+        const workerRoute =
+          connectSnap.connections?.[remoteOpts.workerId]?.route ?? connectSnap.activeTransport;
+        const workerPathInfo = connectSnap.connectionPaths?.[remoteOpts.workerId];
+        const relayDecision = evaluateRelayTransferGuard({
+          route: workerRoute,
+          pathInfo: workerPathInfo,
+          bytes: payload.bytes,
+        });
+        if (
+          relayDecision.kind === "block-hard" ||
+          (relayDecision.kind === "warn-overridable" && !remoteOpts.allowRelayedOverride)
+        ) {
+          set({
+            status: "idle",
+            relayBlockedUpload: {
+              workerId: remoteOpts.workerId,
+              workerLabel: workerLabel(),
+              decision: relayDecision,
+              retryOpts: remoteOpts,
+            },
+          });
+          return;
+        }
+
         if (payload.bytes > LABELS_EMBED_HARD_CAP_BYTES) {
           set({
             status: "error",
-            error:
-              `This project's labeled frames are too large to send inline ` +
-              `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap) ` +
-              `since the worker can't see one or more of the videos directly. Place them on storage the ` +
-              `worker can access, or locate them on the worker, then try again.`,
+            error: isPurePackage
+              ? `This package file is too large to upload inline ` +
+                `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap). ` +
+                `Copy the .pkg.slp to ${workerLabel()} and choose "Use copies on ${workerLabel()}" instead.`
+              : `This project's labeled frames are too large to send inline ` +
+                `(${formatBytes(payload.bytes)}, over the ${formatBytes(LABELS_EMBED_HARD_CAP_BYTES)} cap) ` +
+                `since the worker can't see one or more of the videos directly. Place them on storage the ` +
+                `worker can access, or locate them on the worker, then try again.`,
           });
           return;
         }
@@ -2734,11 +2945,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           const frameCount = countUserLabeledFrames(labels);
           const proceed = await confirmDialog({
             title: "Large upload",
-            message:
-              `Sending ${frameCount ?? "all"} labeled frames inline (~${formatBytes(payload.bytes)}), ` +
-              `since the worker can't see one or more of the videos directly. This may take a while.\n\n` +
-              `If the worker can reach these videos on shared storage instead, cancel and locate them ` +
-              `there for a faster, lighter submission.`,
+            message: isPurePackage
+              ? `Uploading this package inline (~${formatBytes(payload.bytes)}). This may take a while.\n\n` +
+                `If this package is already on ${workerLabel()}, cancel and choose "Use copies on ${workerLabel()}" ` +
+                `to train directly without uploading.`
+              : `Sending ${frameCount ?? "all"} labeled frames inline (~${formatBytes(payload.bytes)}), ` +
+                `since the worker can't see one or more of the videos directly. This may take a while.\n\n` +
+                `If the worker can reach these videos on shared storage instead, cancel and locate them ` +
+                `there for a faster, lighter submission.`,
             confirmLabel: "Send anyway",
             cancelLabel: "Cancel",
           });
@@ -2764,16 +2978,22 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
         labelsContentField = payload.labelsContent;
 
-        // Post-training inference coverage: every video visible, or
-        // embedding "frames to predict" for a suggestions-only run, means
-        // the worker ends up with pixels for every video — nothing to
-        // restrict. Otherwise only the videos the worker can actually see
-        // (not embedded) get inference.
-        const allVisible = visibility.every((v) => v.visible);
+        // Post-training inference coverage: every video visible or already
+        // embedded in a package, or embedding "frames to predict" for a
+        // suggestions-only run (or user-labeled frames, which are always
+        // embedded), means the worker has pixels for every video — nothing to
+        // restrict. Otherwise restrict to videos visible on disk or embedded.
+        const allCovered = visibility.every((v) => v.visible || v.embedded);
         const embedsEverythingForSuggestions =
           embedFramesToPredict && remoteOpts.inferenceTarget === "suggestions";
-        if (!allVisible && !embedsEverythingForSuggestions) {
-          allowedVideoIndices = visibility.filter((v) => v.visible).map((v) => v.index);
+        const embedsEverythingForUserLabeled =
+          remoteOpts.inferenceTarget === "user_labeled" &&
+          payload.unavailableVideos.length === 0;
+        if (!allCovered && !embedsEverythingForSuggestions && !embedsEverythingForUserLabeled) {
+          allowedVideoIndices = visibility
+            .filter((v) => v.visible || v.embedded)
+            .map((v) => v.index);
+        }
         }
       }
 
@@ -2814,6 +3034,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         model_types: orderedConfigs.map((c) => c.modelType),
         labels_path: labelsPathField,
         labels_content: labelsContentField,
+        ...(labelsUrlField ? { labels_url: labelsUrlField } : {}),
         val_labels_path: remoteOpts.valLabelsPath || undefined,
         project,
         ...(remoteOpts.labelsSource === "window" && remoteOpts.outputDir
@@ -2832,8 +3053,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const logFlusher = createLogFlusher(set, get);
       const onLogLine = (line: string, isProgress?: boolean) => {
         if (line.includes("wandb.ai/")) {
-          const urlMatch = line.match(/(https:\/\/wandb\.ai\/[^\s"}\]>)]+)/);
-          if (urlMatch && get().wandbUrl !== urlMatch[1]) set({ wandbUrl: urlMatch[1] });
+          const urlMatch = line.match(/(https:\/\/[^\s"}\]>)]+)/);
+          const safeUrl = sanitizeWandbUrl(urlMatch?.[1]);
+          if (safeUrl && get().wandbUrl !== safeUrl) set({ wandbUrl: safeUrl });
+        }
+        const prevDl = get().remoteDownload;
+        const nextDl = parseDownloadLogLine(line, prevDl);
+        if (nextDl !== prevDl) {
+          set({ remoteDownload: nextDl });
         }
         logFlusher.push(line, isProgress);
       };
@@ -3072,6 +3299,16 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         set({ status: "error", error: "Training requires the desktop app" });
         return;
       }
+      // "Share This Computer" running a remote job holds the GPU: refuse local
+      // training up front (Rust's run_python_command enforces it too).
+      {
+        const { localGpuBlockReason } = await import("@/stores/managedWorkerStore");
+        const blocked = await localGpuBlockReason("training");
+        if (blocked) {
+          set({ status: "error", error: blocked });
+          return;
+        }
+      }
 
       const { runTraining, startZmqRelay, stopZmqRelay, startProgressRelay, stopProgressRelay, listenTrainingProgress } = await import("@/platform/backend");
       const labelsPath = await localTrainingLabelsPath(config);
@@ -3082,6 +3319,25 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
       // Save models next to the labels file
       const modelDir = labelsPath.replace(/[/\\][^/\\]+$/, "") + "/models";
+      // What sleap-nn reads: the labels file, or the job's 2.x copy of the
+      // project when its file on disk is still in SLP format 3.0 (see
+      // jobLabelsFile.ts). One copy for the whole job (both heads and the
+      // inference afterwards), deleted when the job ends.
+      const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
+      const labelsCopy = createJobLabelsCopy("training", (line) =>
+        set((s) => ({ log: appendLog(s.log, line) })),
+      );
+      let dataLabelsPath: string;
+      try {
+        dataLabelsPath = await jobLabelsPath(labelsPath, labelsCopy);
+      } catch (err) {
+        await labelsCopy.release();
+        set({
+          status: "error",
+          error: `Couldn't write a 2.x copy of the project for training: ${err instanceof Error ? err.message : String(err)}`,
+        });
+        return;
+      }
       const trainedModelPaths: string[] = [];
       // One entry per trained stage (null when it reported no path), so the
       // reused stages can be slotted back in at their pipeline positions.
@@ -3178,7 +3434,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
               }
             }
           } else if (ev === "train_begin") {
-            if (data.wandb_url) set({ wandbUrl: data.wandb_url });
+            const safeUrl = sanitizeWandbUrl(data.wandb_url);
+            if (safeUrl) set({ wandbUrl: safeUrl });
           } else if (ev === "batch_end") {
             const logs = data.logs ?? {};
             // PyQt reads logs["loss"] for batch loss (falls back to train/loss).
@@ -3223,7 +3480,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const localSizeStats = computeInstanceSizeStats(localLabels);
       const cancelled = () => get().error === TRAINING_CANCELLED;
 
+      // Hold "Share This Computer"'s GPU lock for the whole run (every model
+      // plus the inference after), not just per sleap-nn call.
+      let gpuHold: import("@/lib/localGpuHold").LocalGpuHold | null = null;
       try {
+        gpuHold = await (await import("@/lib/localGpuHold")).beginLocalGpuHold("training");
         for (let i = 0; i < trainSlots.length; i++) {
           // A Cancel that lands between two models (top-down) has no process
           // to kill — don't start the next one.
@@ -3261,7 +3522,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             ),
           }));
 
-          const result = await runTraining(configYaml, labelsPath, runName, (event) => {
+          const result = await runTraining(configYaml, dataLabelsPath, runName, (event) => {
             const state = get();
             const idx = state.currentModelIndex;
 
@@ -3290,8 +3551,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
               // W&B URL detection (one-time side effect).
               if (line.includes("wandb.ai/")) {
-                const urlMatch = line.match(/(https:\/\/wandb\.ai\/[^\s"}\]>)]+)/);
-                if (urlMatch) set({ wandbUrl: urlMatch[1] });
+                const urlMatch = line.match(/(https:\/\/[^\s"}\]>)]+)/);
+                const safeUrl = sanitizeWandbUrl(urlMatch?.[1]);
+                if (safeUrl) set({ wandbUrl: safeUrl });
               }
 
               // Model output directory detection (best_ckpt path from sleap-nn).
@@ -3383,39 +3645,54 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         // ── Post-training model export (ONNX / TensorRT) ──────
         // Auto-export the trained model to a portable runtime when the user picked a
         // format in the Training config Output section. On failure we keep going with
-        // the PyTorch checkpoint (exportDir stays null → inference falls back to it).
+        // the PyTorch checkpoint (exportedModelPaths stays null → inference falls back to it).
         const exportFormat = localOpts?.exportFormat;
-        let exportDir: string | null = null;
+        let exportedModelPaths: string[] | null = null;
         if (exportFormat && exportFormat !== "none" && pipelinePaths.length > 0) {
           const { runExport } = await import("@/platform/backend");
           // This project's models/exported — not next to the first model,
           // which may be a reused one from another project's folder.
           const outputDir = `${modelDir}/exported`;
-          // List the run dirs being bundled so a top-down export reads clearly as
-          // both heads (e.g. "centroid.n=1 + centered_instance.n=1"), not centroid-only.
-          const exportRunNames = pipelinePaths
-            .map((d) => d.replace(/[/\\]+$/, "").split(/[/\\]/).pop())
-            .join(" + ");
-          set((s) => ({ log: appendLog(s.log, `— Exporting trained model to ${exportFormat.toUpperCase()} (${exportRunNames}) → ${outputDir}...`) }));
+          const exportJobs = planPostTrainingExports(
+            config.modelType,
+            pipelinePaths,
+            outputDir,
+            exportFormat,
+            // TensorRT precision: Preferences ▸ Compute (ONNX ignores it).
+            sanitizeModelExportDefaults(useAppStore.getState().modelExportDefaults).precision,
+          );
           const exportLogEvent = (event: import("@/platform/backend").ProcessEvent) => {
             if (event.event === "stdout" || event.event === "stderr") {
               const line = event.data.line;
               if (line.trim()) set((s) => ({ log: appendLog(s.log, line) }));
             }
           };
-          const exportResult = await runExport(
-            { modelPaths: pipelinePaths, outputDir, format: exportFormat, precision: "fp16" },
-            exportLogEvent,
-          );
-          if (exportResult.success) {
-            exportDir = outputDir;
-            set((s) => ({ log: appendLog(s.log, `— Export complete: ${outputDir}`) }));
+          let allExported = true;
+          for (const job of exportJobs) {
+            const exportRunNames = job.modelPaths
+              .map((d) => d.replace(/[/\\]+$/, "").split(/[/\\]/).pop())
+              .join(" + ");
+            set((s) => ({
+              log: appendLog(
+                s.log,
+                `— Exporting trained model to ${exportFormat.toUpperCase()} (${exportRunNames}) → ${job.outputDir}...`,
+              ),
+            }));
+            const exportResult = await runExport(job, exportLogEvent);
+            if (!exportResult.success) {
+              allExported = false;
+              break;
+            }
+          }
+          if (allExported) {
+            exportedModelPaths = exportJobs.map((j) => j.outputDir);
+            set((s) => ({ log: appendLog(s.log, `— Export complete: ${exportedModelPaths!.join(", ")}`) }));
           } else {
             set((s) => ({ log: appendLog(s.log, "— Export failed — continuing with the PyTorch model.") }));
           }
         }
-        // Whether post-training inference should target the exported model.
-        const useExported = !!exportDir && !!localOpts?.useExportedForInference;
+        // Whether post-training inference should target the exported model(s).
+        const useExported = !!exportedModelPaths && !!localOpts?.useExportedForInference;
         const exportRuntime: "onnx" | "tensorrt" = exportFormat === "tensorrt" ? "tensorrt" : "onnx";
         // Exported ONNX must NOT run on the CoreML EP — onnxruntime resolves "auto"
         // → mps → CoreML on macOS, which fails on these dynamic-shape models
@@ -3443,7 +3720,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         }
         if (inferenceTarget && resolvedTarget && !("skip" in resolvedTarget)) {
           set((s) => ({
-            log: appendLog(s.log, `— Running inference (${inferenceTarget}) with ${useExported ? `exported model: ${exportDir}` : `models: ${pipelinePaths.join(", ")}`}...`),
+            log: appendLog(s.log, `— Running inference (${inferenceTarget}) with ${useExported ? `exported model: ${exportedModelPaths!.join(", ")}` : `models: ${pipelinePaths.join(", ")}`}...`),
           }));
 
           const { runInference } = await import("@/platform/backend");
@@ -3455,7 +3732,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
           const inferenceConfig = buildPostTrainingInferenceConfig({
             modelType: config.modelType,
-            modelPaths: useExported ? [exportDir!] : pipelinePaths,
+            modelPaths: useExported ? exportedModelPaths! : pipelinePaths,
             inferenceTarget: resolvedTarget.frameRange,
             videoIndex: resolvedTarget.videoIndex,
             sampleCount: localOpts?.sampleCount,
@@ -3490,6 +3767,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
               const predictions = await loadSlp(bytes, {
                 openVideos: false,
                 h5: { filenameHint: outputPath },
+                // The training job's own predictions, merged into the project
+                // (the file itself is not written again): no question for a
+                // format 3.0 file; the project's 2.x saves drop any metadata
+                // they carry (see inferenceStore's loadAndMergePredictionBytes).
+                format3: "edit",
               });
               console.log("[training] Loaded predictions: %d videos, %d frames, %d tracks",
                 predictions.videos?.length ?? 0,
@@ -3502,10 +3784,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             // Run inference; if it targeted the exported model and failed, retry
             // once with the PyTorch checkpoint (runtime auto) as a fallback.
             const runInferenceWithFallback = async (cfg: typeof inferenceConfig) => {
-              let result = await runInference(cfg, projectPath, logEvent);
+              let result = await runInference(cfg, projectPath, logEvent, labelsCopy);
               if (!result.success && useExported) {
                 set((s) => ({ log: appendLog(s.log, "— Exported-model inference failed; retrying with the PyTorch checkpoint...") }));
-                result = await runInference({ ...cfg, modelPaths: pipelinePaths, runtime: "auto", device: "auto" }, projectPath, logEvent);
+                result = await runInference({ ...cfg, modelPaths: pipelinePaths, runtime: "auto", device: "auto" }, projectPath, logEvent, labelsCopy);
               }
               return result;
             };
@@ -3594,6 +3876,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         if (unlistenProgress) { unlistenProgress(); unlistenProgress = null; }
         try { await stopProgressRelay(); } catch { /* ignore */ }
         try { await stopZmqRelay(); } catch { /* ignore */ }
+        // The job is over (done, failed or cancelled): delete its copy.
+        await labelsCopy.release();
+        await gpuHold?.release();
       }
     }
   },
@@ -3648,6 +3933,22 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // A stage reusing a trained model isn't trained, so there's nothing to dry-run.
     const slots = slotsToTrain(getConfigSlots(config.modelType), config.configs);
     if (slots.length === 0) return;
+    // A dry run of a project whose file is still in SLP format 3.0 reads a
+    // 2.x copy only when local sleap-nn is < 0.4.0a0 (or unknown), which a
+    // View only project can't write until editing is allowed.
+    {
+      const { useAppStore } = await import("@/stores/appStore");
+      const { projectFileIsFormat3, localSleapNnSupportsSlp3 } = await import("@/lib/jobLabelsFile");
+      const { labels, projectPath } = useAppStore.getState();
+      if (
+        (await localTrainingLabelsPath(config)) === projectPath &&
+        projectFileIsFormat3(labels) &&
+        !(await localSleapNnSupportsSlp3())
+      ) {
+        const { ensureWritable } = await import("@/lib/slpAccess");
+        if (!(await ensureWritable(labels, "check"))) return;
+      }
+    }
     const id = ++dryRunSeq;
     set({
       dryRun: {
@@ -3691,6 +3992,21 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     const labelsPath = await localTrainingLabelsPath(config);
     const { useAppStore } = await import("@/stores/appStore");
     const labels = useAppStore.getState().labels;
+    // A project file still in SLP format 3.0 is read through a 2.x copy,
+    // deleted when the dry run ends.
+    const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
+    const labelsCopy = createJobLabelsCopy("training", (line) =>
+      update((d) => ({ log: appendLog(d.log, line) })),
+    );
+    let dataLabelsPath = labelsPath;
+    try {
+      dataLabelsPath = await jobLabelsPath(labelsPath, labelsCopy);
+    } catch (err) {
+      await labelsCopy.release();
+      update(() => ({ status: "failed", log: [`Couldn't write a 2.x copy of the project: ${err instanceof Error ? err.message : String(err)}`] }));
+      clearInterval(flushTimer);
+      return;
+    }
     const sizeStats = computeInstanceSizeStats(labels);
     const { runTraining } = await import("@/platform/backend");
     // Next to the labels file, as a real run: the summary's run folder shows it.
@@ -3727,7 +4043,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         try {
           ({ success } = await runTraining(
             configYaml,
-            labelsPath,
+            dataLabelsPath,
             runName,
             (event) => {
               if (event.event !== "stdout" && event.event !== "stderr") return;
@@ -3784,6 +4100,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     } finally {
       clearInterval(flushTimer);
       flush();
+      await labelsCopy.release();
     }
   },
 
@@ -3890,6 +4207,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
   applyRemoteTelemetry: (modelIndex, telemetry) => {
     const model = get().models[modelIndex];
     if (!model) return;
+    if (get().remoteDownload !== null) set({ remoteDownload: null });
     const patch = (fn: (m: ModelProgress) => ModelProgress) =>
       set((s) => ({ models: s.models.map((m, i) => (i === modelIndex ? fn(m) : m)) }));
 
@@ -3931,8 +4249,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     }
 
     // job.metric: only the fields the local monitor has a home for.
-    if (telemetry.wandbUrl && telemetry.wandbUrl !== get().wandbUrl) {
-      set({ wandbUrl: telemetry.wandbUrl });
+    const safeWandbUrl = sanitizeWandbUrl(telemetry.wandbUrl);
+    if (safeWandbUrl && safeWandbUrl !== get().wandbUrl) {
+      set({ wandbUrl: safeWandbUrl });
     }
     patch((m) => ({
       ...m,
@@ -3940,6 +4259,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       loss: telemetry.latestTrainLoss ?? m.loss,
     }));
   },
+
+  clearRelayBlockedUpload: () => set({ relayBlockedUpload: null }),
 
   fetchAndLoadPostTrainingPredictions: async () => {
     const pending = get().postTrainingInference?.pendingMerge;
@@ -3957,13 +4278,16 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         log: appendLog(s.log, "— Predictions merged into project."),
       }));
     } catch (e) {
-      // Retriable: the job itself succeeded, only the fetch failed — keep
-      // pendingMerge so Fetch & Load stays available (mirrors
-      // inferenceStore.mergePendingRemoteResults).
+      // Retriable: the job itself succeeded, only the fetch failed (or the
+      // user kept a View only project as is) — keep pendingMerge so Fetch &
+      // Load stays available (mirrors inferenceStore.mergePendingRemoteResults).
+      const notMerged = (e as Error)?.name === "PredictionsNotMerged";
       set((s) => ({
         postTrainingInference: s.postTrainingInference && {
           ...s.postTrainingInference,
-          message: `Failed to fetch/merge predictions: ${e instanceof Error ? e.message : String(e)}`,
+          message: notMerged
+            ? (e as Error).message
+            : `Failed to fetch/merge predictions: ${e instanceof Error ? e.message : String(e)}`,
         },
       }));
     }

@@ -27,12 +27,14 @@ import { getSlotLabel, getConfigSlots, useTrainingStore, isBboxModelType, BACKBO
 import { checkWandbAuth, detectGpu, type WandbAuth } from "@/platform/backend";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { useAppStore } from "@/stores/appStore";
+import { useEnvironmentStore } from "@/stores/environmentStore";
 import { ModelStatsPreview } from "@/components/dialogs/ModelStatsPreview";
 import type { PreviewFrame } from "@/lib/workerLabels";
 import { getBaselineProfilesForHead, getRecommendedProfileForHead, slotToHeadType } from "@/lib/trainingProfiles";
 import { computeInstanceSizeStats, recommendMaxStride, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, resolveInputChannels } from "@/lib/modelStats";
 import { computeNodeVisibility, visibilityTier, type NodeVisibility } from "@/lib/anchorVisibility";
 import { isTauri } from "@/lib/platform";
+import { openPreferences } from "@/stores/preferencesStore";
 import {
   copyTrainingConfigsToClipboard,
   exportTrainingJobPackage,
@@ -46,6 +48,7 @@ import { headTypeMatches } from "@/lib/bboxModels";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
+import { parseDeviceIndices } from "@/lib/computeDefaults";
 
 /** Tailwind text color per visibility tier, matching the Training panel's log coloring. */
 const VISIBILITY_COLOR: Record<ReturnType<typeof visibilityTier>, string> = {
@@ -400,13 +403,8 @@ function StrideSelect({ value, onChange }: { value: number; onChange: (v: number
   );
 }
 
-/** "0, 2" → [0, 2]; empty → null; anything else → undefined (invalid). */
-export function parseDeviceIndices(text: string): number[] | null | undefined {
-  const parts = text.split(/[\s,]+/).filter(Boolean);
-  if (parts.length === 0) return null;
-  if (!parts.every((p) => /^\d+$/.test(p))) return undefined;
-  return [...new Set(parts.map(Number))];
-}
+// Shared with Preferences ▸ Compute (lib/computeDefaults.ts).
+export { parseDeviceIndices };
 
 function DeviceIndicesInput({ value, onCommit }: { value: number[] | null; onCommit: (v: number[] | null) => void }) {
   const shown = value?.join(", ") ?? "";
@@ -524,6 +522,8 @@ function HeadTabContent({
 }) {
   const headType = slotToHeadType(modelType, slot);
   const baselineProfiles = getBaselineProfilesForHead(headType);
+  const sleapNnExtras = useEnvironmentStore((s) => s.extras);
+  const backbonesMissing = sleapNnExtras !== null && !sleapNnExtras.backbones;
   // Detectors and centroid models see the whole frame: no crop.
   const showCropSize = slot !== "centroid" && slot !== "bbox";
   const showNegativeFrames = usesNegativeFrames(headType);
@@ -585,7 +585,7 @@ function HeadTabContent({
 
   const handleBrowseCheckpoint = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({
         title: "Select Checkpoint File",
         filters: [
@@ -678,11 +678,19 @@ function HeadTabContent({
             <SelectValue placeholder="Select training config file..." />
           </SelectTrigger>
           <SelectContent>
-            {baselineProfiles.map((p) => (
-              <SelectItem key={p.filename} value={p.filename}>
-                {p.label}
-              </SelectItem>
-            ))}
+            {baselineProfiles.map((p) => {
+              const needsBackbones = Boolean(p.requiresBackbones) && backbonesMissing;
+              return (
+                <SelectItem
+                  key={p.filename}
+                  value={p.filename}
+                  disabled={needsBackbones && configFile?.filename !== p.filename}
+                >
+                  {p.label}
+                  {needsBackbones ? " (install Pretrained backbones extra)" : ""}
+                </SelectItem>
+              );
+            })}
             {configFile && !baselineProfiles.some((p) => p.filename === configFile.filename) && (
               <SelectItem value={configFile.filename}>
                 {(() => {
@@ -1211,9 +1219,22 @@ function HeadTabContent({
             <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="From config..." /></SelectTrigger>
             <SelectContent>
               {BACKBONE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+              {hp.backbone === "pretrained" && (
+                <SelectItem value="pretrained">Pretrained (HuggingFace / timm)</SelectItem>
+              )}
+              {hp.backbone === "dinov2_windowed" && (
+                <SelectItem value="dinov2_windowed">DINOv2 Windowed (RF-DETR)</SelectItem>
+              )}
             </SelectContent>
           </Select>
         </Field>
+        {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && (
+          <p className="text-[10px] text-muted-foreground pl-1">
+            <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
+            Backbone architecture and weights are preserved from the YAML config (requires the{" "}
+            <code className="font-mono">backbones</code> extra in Environment).
+          </p>
+        )}
         {(hp.backbone === "convnext" || hp.backbone === "swint") && (
           <>
             <Field {...HEAD_FIELD_DEFS.backboneSize}>
@@ -2049,6 +2070,15 @@ export function TrainingConfigDialog({
                       >
                         <RefreshCw className="w-3 h-3" />
                       </button>
+                      {isTauri && mode !== "worker-file" && (
+                        <button
+                          type="button"
+                          onClick={() => openPreferences({ id: "accounts.wandb" })}
+                          className="text-xs text-primary hover:underline"
+                        >
+                          {wandbAuth?.authenticated ? "Manage in Preferences…" : "Sign in in Preferences…"}
+                        </button>
+                      )}
                     </div>
                     <div className="flex items-center gap-4 flex-wrap">
                       <Toggle {...PIPELINE_FIELD_DEFS.wandbEnable} checked={firstHp.useWandb} onChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { useWandb: v }))} />

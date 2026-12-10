@@ -1,4 +1,5 @@
-import { useState, useMemo, useRef, useEffect } from "react";
+import { useMemo, useRef, useEffect } from "react";
+import { useAppStore } from "@/stores/appStore";
 import {
   Dialog,
   DialogContent,
@@ -30,9 +31,14 @@ export function LogTerminalDialog({
   log: string[];
   title?: string;
 }) {
-  const [errorsOnly, setErrorsOnly] = useState(false);
-  const [wrap, setWrap] = useState(true);
-  const [follow, setFollow] = useState(true);
+  // The toggles are saved preferences, shared by every log viewer.
+  const errorsOnly = useAppStore((s) => s.logViewerErrorsOnly);
+  const wrap = useAppStore((s) => s.logViewerWrap);
+  const follow = useAppStore((s) => s.logViewerFollow);
+  const setKey = useAppStore((s) => s.set);
+  const setErrorsOnly = (v: boolean) => setKey("logViewerErrorsOnly", v);
+  const setWrap = (v: boolean) => setKey("logViewerWrap", v);
+  const setFollow = (v: boolean) => setKey("logViewerFollow", v);
   const preRef = useRef<HTMLPreElement>(null);
 
   const lines = useMemo(

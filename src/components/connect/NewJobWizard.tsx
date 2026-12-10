@@ -54,7 +54,6 @@ import {
   useTrainingStore,
   getConfigSlots,
   buildPostTrainingInferenceConfig,
-  isBboxModelType,
   type ConfigFile,
   type ConfigHyperparams,
   type ModelType,
@@ -80,7 +79,10 @@ import { projectTag } from "@/lib/projectTag";
 import { timeAgo, modelRunTimestamp } from "@/lib/timestamp";
 import { TrainingConfigDialog, type TrainingConfigActions } from "@/components/dialogs/TrainingConfigDialog";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
-import { bboxRemoteInferenceProblem, bboxRemoteProblem, isBboxHeadKey } from "@/lib/bboxModels";
+import {
+  remoteTrainingVersionProblem,
+  remoteWorkerInferenceProblem,
+} from "@/lib/remoteVersionGuard";
 
 /** Last path segment of a worker path (handles both `/` and `\`). */
 function basename(p: string): string {
@@ -94,7 +96,7 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   { value: "bottom_up", label: "Bottom-Up" },
   { value: "top_down_id", label: "Top-Down + ID" },
   { value: "bottom_up_id", label: "Bottom-Up + ID" },
-  // Box models need sleap-nn >= 0.3.5 on the worker (checked below).
+  // Box models need sleap-nn >= 0.3.5 (CenterNet/SSD) or >= 0.4.0a0 + backbones (DETR).
   { value: "bbox", label: "Box Detector" },
   { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
   { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
@@ -398,8 +400,9 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   const [submitting, setSubmitting] = useState(false);
   const [justSubmitted, setJustSubmitted] = useState(false);
 
-  // The worker's sleap-nn version, for box models (they need 0.3.5+). The
-  // Connect window usually has it already; otherwise it's asked for once.
+  // Worker capabilities & sleap-nn version, for box models, 0.4 backbones, and
+  // SLP 3.0 worker-files. The Connect window usually has it already; otherwise
+  // ask once.
   const workerInfo = useConnectStore((s) => s.workerInfo[workerId]);
   const workerInfoError = useConnectStore((s) => s.workerErrors[workerId] ?? null);
   const refreshWorkerInfo = useConnectStore((s) => s.refreshWorkerInfo);
@@ -586,11 +589,13 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   const handleModelFolderPicked = (path: string) => {
     setModelDirs((prev) => (prev.includes(path) ? prev : [...prev, path]));
     setSelectedRunId(null);
+    setModelHeadTypes([]);
   };
 
   const removeModelDir = (path: string) => {
     setModelDirs((prev) => prev.filter((d) => d !== path));
     setSelectedRunId(null);
+    setModelHeadTypes([]);
   };
 
   const onUpdateSlot = (slot: string, updates: Partial<ConfigHyperparams>) =>
@@ -665,40 +670,45 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
   // lose its frames. Rare (a pkg.slp that also references external videos);
   // blocked rather than sent broken.
   const repointLosesEmbedded = needsRepoint && (videoCheck ?? []).some((v) => v.embedded);
-  // Box models: refused until the worker reports sleap-nn 0.3.5 or newer.
-  const bboxProblem = isBboxModelType(modelType)
-    ? workerInfo
-      ? (bboxRemoteProblem(workerInfo.sleapNnVersion) ??
-        (postInferenceEnabled ? bboxRemoteInferenceProblem(workerInfo.features) : null))
-      : workerInfoError
-        ? bboxRemoteProblem(null)
-        : "Checking the worker's sleap-nn version…"
-    : null;
+  const isSlp3Labels = (labels?.sourceFormat?.formatId ?? 0) >= 3;
+  // Split-policy version/capability guard (box models, bbox_detr, 0.4 backbones,
+  // SLP 3.0 worker-files, and box post-training inference).
+  const trainVersionProblem = remoteTrainingVersionProblem({
+    modelType,
+    configs,
+    workerInfo,
+    postInference: postInferenceEnabled,
+    labelsSource: "worker-file",
+    isSlp3Labels,
+    workerInfoError,
+    pendingMessage: "Checking the worker's sleap-nn version…",
+  });
   const canSubmit =
     !!labels &&
     !!labelsPath &&
     allVideosFound &&
     !repointLosesEmbedded &&
     configsReady &&
-    !bboxProblem &&
+    !trainVersionProblem &&
     !submitting;
   // Inference needs the videos too (it reads them, not just the .slp's
   // metadata) — same allVideosFound gate as Train. Unlike Train, a
   // TrackJobSpec has no labels_content concept at all (sleap-connect's
   // `_materialize_labels_content` is a no-op for it), so re-pointed videos
   // block Inference outright instead of being sent inline.
-  // Inference with box models (known from a picked run's head types).
-  const inferenceBboxProblem =
-    modelHeadTypes.some((h) => isBboxHeadKey(h)) && workerInfo
-      ? (bboxRemoteProblem(workerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerInfo.features))
-      : null;
+  // Inference version/capability guard (box models, bbox_detr, SLP 3.0 labels).
+  const inferenceVersionProblem = remoteWorkerInferenceProblem({
+    modelHeadTypes,
+    workerInfo,
+    isSlp3Labels,
+  });
   const canSubmitInference =
     !!labels &&
     !!labelsPath &&
     allVideosFound &&
     !needsRepoint &&
     modelDirs.length > 0 &&
-    !inferenceBboxProblem &&
+    !inferenceVersionProblem &&
     !submitting;
 
   const handleSubmit = async () => {
@@ -708,9 +718,22 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
     try {
       let labelsContent: string | null = null;
       if (needsRepoint && videoCheck) {
+        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
+        const wInfo = useConnectStore.getState().workerInfo[workerId];
+        const workerSupportsSlp3 = sleapNnSupportsSlp3(wInfo?.sleapNnVersion);
+        if (!workerSupportsSlp3) {
+          // Legacy worker gets a 2.x copy of the file: nodes not labeled train as
+          // hidden nodes. Say so once.
+          const { confirmUnlabeledAsHidden } = await import("@/lib/slpAccess");
+          if (!(await confirmUnlabeledAsHidden(labels, "training"))) return;
+        }
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
         const visibility = videoChecksToVisibility(videoCheck);
-        const payload = await buildRemoteLabelsPayload(labels, visibility, { embedFramesToPredict: false });
+        const payload = await buildRemoteLabelsPayload(labels, visibility, {
+          embedFramesToPredict: false,
+          allowViewOnlyCopy: true,
+          slpVersion: workerSupportsSlp3 ? "v3" : "v2",
+        });
         labelsContent = payload.labelsContent;
       }
       const postInference = postInferenceEnabled
@@ -953,9 +976,9 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
                       ))}
                     </SelectContent>
                   </Select>
-                  {bboxProblem && (
+                  {trainVersionProblem && (
                     <p className="text-[11px] text-amber-600 dark:text-amber-400" data-testid="wizard-bbox-problem">
-                      {bboxProblem}
+                      {trainVersionProblem}
                     </p>
                   )}
                 </div>
@@ -1101,9 +1124,9 @@ export function NewJobWizard({ workerId, workerLabel, seed, onClose, onSubmitted
                       Browse model folder on {workerLabel}…
                     </Button>
                   </div>
-                  {inferenceBboxProblem && (
+                  {inferenceVersionProblem && (
                     <p className="text-[11px] text-amber-600 dark:text-amber-400" data-testid="wizard-bbox-inference-problem">
-                      {inferenceBboxProblem}
+                      {inferenceVersionProblem}
                     </p>
                   )}
                   {modelDirs.length > 0 && (

@@ -1,6 +1,10 @@
 // Must stay the first import: fixes an invalid navigator.language ("C" under
 // LANG=C on Linux WebKitGTK) before uPlot reads it at module load. See the file.
 import "./lib/localeGuard";
+// Must come before anything that creates a store: on desktop, restores
+// preferences from ~/.sleap/app/preferences.json into a fresh origin before
+// the stores read localStorage. See the file.
+import "./lib/settings/restorePreferences";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -24,7 +28,7 @@ declare global {
       store: typeof useAppStore;
       commandContext: typeof commandContext;
       loadProjectFromFile: typeof loadProjectFromFile;
-      /** Claude connector tools (QC review): list them, or call one by name. */
+      /** AI connector tools (the MCP server's): list them, or call one by name. */
       automation: {
         tools: () => ToolInfo[];
         call: (name: string, args?: Record<string, unknown>) => Promise<ToolResult>;
@@ -53,9 +57,12 @@ const vizRunDir = vizParams.get("viz");
 // the viz window is a short-lived isolated heap. Best-effort; never blocks boot.
 if (!vizRunDir) {
   void initDiagnostics();
-  // "Allow Claude to control SLEAP" was left on: start the connector again.
+  // Usage analytics (Help ▸ Share Usage Data). Loaded off the boot path; it
+  // waits for diagnostics, which mints the install and session ids it uses.
+  void import("./lib/analytics/init").then((m) => m.initAnalytics());
+  // "Allow AI apps to control SLEAP" was left on: start the connector again.
   if (isTauri) {
-    void import("./stores/claudeConnectorStore").then((m) => m.useClaudeConnectorStore.getState().resume());
+    void import("./stores/aiConnectorStore").then((m) => m.useAiConnectorStore.getState().resume());
   }
 }
 

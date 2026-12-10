@@ -5,9 +5,19 @@
  * using the File System Access API when available, with anchor fallback.
  */
 
-import type { Labels } from "@talmolab/sleap-io.js";
+import type {
+  Labels,
+  SlpVersion,
+  SlpWriteOptions,
+} from "@talmolab/sleap-io.js";
+import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import { saveSlpToBytes } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../stores/appStore";
+import {
+  askSlpFormat,
+  useSlpAccessNonce,
+  useSlpFormatStore,
+} from "@/stores/slpFormatStore";
 import { toast } from "@/lib/notify";
 import type { PlatformAPI } from "../platform/index";
 import { getPlatform } from "../platform/index";
@@ -21,6 +31,7 @@ import {
   outOfTableFingerprint,
   recordOnDiskBaseline,
 } from "@/lib/inPlaceSaveGuard";
+import { ensureProjectPreviewFrame } from "@/lib/previewCapture";
 import {
   shouldStreamEmbeddedSave,
   decideBrowserSaveAction,
@@ -40,7 +51,26 @@ import {
 import { recordDraftSave, deleteDraftEntry } from "@/lib/draftManifest";
 import { removeTauriDraft } from "@/lib/tauriDraft";
 import { isSameSaveTarget } from "@/lib/saveTargetGuard";
+import { isRecordableRecentPath } from "@/lib/recentProjects";
 import { shouldOverwriteOpenedFile } from "@/lib/browserSaveTarget";
+import { markLabelsSavedToSource, markSavedInLegacyLayout } from "@/lib/slpFormat";
+import {
+  displayFileName,
+  ensureWritable,
+  handleViewOnlyWriteError,
+} from "@/lib/slpAccess";
+import {
+  deriveSlpCopyFilename,
+  inspectProjectFormat,
+  markFormat3UpgradeConfirmed,
+  needsFormat3UpgradeConfirm,
+} from "@/lib/slpFormatStatus";
+import {
+  assertRangeBackendsValid,
+  hasDiskRangeBackedVideos,
+  markRangeBackendsInvalidated,
+  retireDiskRangeBackends,
+} from "@/lib/rangeReadGuard";
 
 /**
  * Human-readable byte size for the save progress text (e.g. "3.8 GB", "742 MB").
@@ -88,6 +118,10 @@ async function saveBrowserInMemory(
   forceDialog: boolean
 ): Promise<InMemorySaveResult | null> {
   const store = useAppStore.getState();
+  await ensureProjectPreviewFrame(labels, {
+    currentVideo: store.video,
+    currentFrameIdx: store.frameIdx,
+  });
   const bytes = await saveSlpToBytes(labels);
   const blob = new Blob([bytes], { type: "application/octet-stream" });
 
@@ -229,6 +263,50 @@ export async function saveProjectAsSlp(
   forceDialog = false
 ): Promise<void> {
   const store = useAppStore.getState();
+  // A project opened View only is never written: ask to allow editing first
+  // (which lists what saving in the 2.x layout drops), else save nothing.
+  if (!(await ensureWritable(labels, "save"))) return;
+
+  const platform = await getPlatform();
+
+  // One-time confirmation before overwriting an existing on-disk SLP 2.x file
+  // with SLP 3.0 content (unlabeled nodes or metadata). Leaving the loading
+  // overlay off while prompting keeps the dialog interactive and clear.
+  const willOverwriteExisting =
+    !forceDialog &&
+    (platform.isTauri
+      ? !!store.projectPath
+      : !!store.projectFileHandle &&
+        "showSaveFilePicker" in window &&
+        decideBrowserSaveAction({
+          hasEmbeddedImages: labels.videos.some((v) => v.hasEmbeddedImages),
+          hasSource: !!(store.projectFileHandle ?? store.projectFile),
+          isOpfsSupported: isOpfsSaveSupported(),
+          estimatedOutputBytes: store.projectFile?.size ?? null,
+          forceDialog,
+        }) === "in-memory");
+
+  if (needsFormat3UpgradeConfirm(labels, willOverwriteExisting)) {
+    const status = inspectProjectFormat(labels);
+    if (status) {
+      const answer = await askSlpFormat({
+        kind: "upgrade-on-save",
+        fileName: displayFileName(store.projectPath ?? filename ?? store.filename),
+        summary: status.summary,
+      });
+      if (answer === null) return;
+      if (answer === "export-v2") {
+        useSlpFormatStore.getState().openSaveSlpCopyDialog("v2");
+        return;
+      }
+      if (answer === "save-as") {
+        forceDialog = true;
+      } else if (answer === "upgrade-v3") {
+        markFormat3UpgradeConfirmed(labels);
+      }
+    }
+  }
+
   store.setLoading(true, "Saving project...");
 
   const saveName = filename
@@ -236,11 +314,20 @@ export async function saveProjectAsSlp(
     : "labels.slp";
 
   let displayName = saveName;
+  let projectFileRewritten = false;
+  let activeLabels: Labels = labels;
 
   try {
-    const platform = await getPlatform();
+    // Block saving if a prior rewrite left this Labels with invalidated range
+    // handles (reload failed after overwriting the file on disk).
+    assertRangeBackendsValid(labels);
 
     if (platform.isTauri) {
+      const prevView = {
+        videoIdx: store.video ? labels.videos.indexOf(store.video) : -1,
+        frameIdx: store.frameIdx,
+        skeletonIdx: store.skeleton ? labels.skeletons.indexOf(store.skeleton) : -1,
+      };
       const existingPath = !forceDialog ? store.projectPath : null;
       // The currently-open project's on-disk path — the streaming writer reads
       // embedded images FROM here, regardless of whether we're saving in place
@@ -277,6 +364,97 @@ export async function saveProjectAsSlp(
         hasSourcePath: !!sourcePath,
         estimatedOutputBytes,
       });
+
+      let savedTauriPath: string | null = null;
+      // Capture any active crash-recovery draft path BEFORE reloadProjectFromPath
+      // runs (store.setLabels clears `labelsDraftPath` in state, so reading it
+      // only afterwards would leak the old draft file on disk).
+      const tauriDraftBeforeSave = store.labelsDraftPath;
+      // Clean up the Tauri crash-recovery draft and record in Recent Projects
+      // once the new file has durably landed on disk.
+      const finalizeDiskWrite = (destPath: string) => {
+        if (isRecordableRecentPath(destPath)) {
+          useAppStore.getState().addRecentProject(destPath);
+        }
+        const tauriDraft =
+          useAppStore.getState().labelsDraftPath ?? tauriDraftBeforeSave;
+        if (tauriDraft) {
+          void removeTauriDraft(tauriDraft);
+          useAppStore.getState().set("labelsDraftPath", null);
+        }
+      };
+
+      // After a full rewrite of a disk-range-backed `.pkg.slp`, live
+      // `StreamingHdf5VideoBackend` instances hold stale HDF5 byte offsets
+      // from the pre-rewrite layout. Reload cleanly from `destPath` so every
+      // video reader binds to the new offsets; if reload fails after
+      // overwriting the open source file, retire & invalidate the stale
+      // handles immediately so nothing can silently read or re-save garbage.
+      const reloadAfterDiskRangeRewrite = async (
+        destPath: string,
+        overwroteSource: boolean,
+      ): Promise<boolean> => {
+        store.setLoading(true, "Reloading saved file...");
+        if (overwroteSource) {
+          // The atomic rename already replaced `destPath` on disk: retire the
+          // old range readers BEFORE reloading so a concurrent render cannot
+          // read corrupt offsets from the overwritten file during reload.
+          await retireDiskRangeBackends(labels);
+        }
+        try {
+          const { reloadProjectFromPath } = await import("@/lib/loadProject");
+          const reloaded = await reloadProjectFromPath(destPath, {
+            preserveView: prevView,
+            readFile: platform.readFile,
+            exists: platform.exists,
+          });
+          if (!overwroteSource) {
+            await retireDiskRangeBackends(
+              labels,
+              "Project reloaded from newly written file.",
+            );
+          }
+          activeLabels = reloaded;
+          return true;
+        } catch (reloadErr) {
+          const reason =
+            reloadErr instanceof Error ? reloadErr.message : String(reloadErr);
+          if (overwroteSource) {
+            markRangeBackendsInvalidated(labels);
+            await retireDiskRangeBackends(labels);
+            store.bumpBackendSwapNonce();
+            store.clearChanges();
+            finalizeDiskWrite(destPath);
+            toast.error("Project saved, but reloading video frames failed", {
+              description:
+                `Saved to ${destPath}, but SLEAP could not reload its updated video offsets (${reason}). ` +
+                "Close and reopen the project before continuing to edit or save.",
+            });
+            console.error(
+              "[saveProjectAsSlp] Failed to reload range-backed project after overwrite:",
+              reloadErr,
+            );
+          } else {
+            // Save As wrote to a DIFFERENT path, so the original source file on
+            // disk was NOT overwritten and its live range handles remain valid.
+            // Keep `projectPath` pointing at the original file instead of
+            // switching it to a path whose handles couldn't be opened.
+            if (isRecordableRecentPath(destPath)) {
+              useAppStore.getState().addRecentProject(destPath);
+            }
+            toast.warning("Saved copy, but could not switch to the new file", {
+              description:
+                `Saved to ${destPath}, but reloading it failed (${reason}). ` +
+                "This window is still viewing the original file — reopen the new file to edit it.",
+            });
+            console.error(
+              "[saveProjectAsSlp] Failed to reload Save-As target for range-backed project:",
+              reloadErr,
+            );
+          }
+          return false;
+        }
+      };
 
       if (existingPath) {
         // FAST PATH: for an in-place re-save of an already-embedded pkg.slp, try
@@ -317,6 +495,10 @@ export async function saveProjectAsSlp(
           }
         }
         if (!savedInPlace) {
+          const overwroteDiskRangeSource = hasDiskRangeBackedVideos(
+            labels,
+            existingPath,
+          );
           // Full rewrite (streaming or in-memory) — distinct text from the
           // in-place path, with the file size when we have an estimate.
           store.setLoading(true, `Rewriting file${sizeSuffix(estimatedOutputBytes)}...`);
@@ -324,9 +506,17 @@ export async function saveProjectAsSlp(
             console.log(
               `[save] Saving via streaming embedded-pkg writer (Tauri, in-place, ~${estimatedOutputBytes} bytes): ${existingPath}`
             );
-            await saveEmbeddedPkgStreaming(labels, existingPath, sourcePath);
+            await saveEmbeddedPkgStreaming(labels, existingPath, sourcePath, {
+              savedToSource: true,
+            });
           } else {
             console.log(`[save] Saving via in-memory backend (Tauri, in-place): ${existingPath}`);
+            if (!hasEmbeddedImages) {
+              await ensureProjectPreviewFrame(labels, {
+                currentVideo: store.video,
+                currentFrameIdx: store.frameIdx,
+              });
+            }
             const bytes = await saveSlpToBytes(labels);
             if (hasEmbeddedImages) {
               // Never truncate the embedded original in place — write+rename atomically.
@@ -334,17 +524,35 @@ export async function saveProjectAsSlp(
             } else {
               await platform.writeFile(existingPath, bytes);
             }
+            markLabelsSavedToSource(labels);
+          }
+          if (overwroteDiskRangeSource) {
+            const reloadedOk = await reloadAfterDiskRangeRewrite(existingPath, true);
+            if (!reloadedOk) return;
           }
         }
         // The file now holds this out-of-table state (whichever path wrote it).
-        if (outOfTableFp !== null) recordOnDiskBaseline(labels, existingPath, outOfTableFp);
+        // When a disk-range rewrite reloaded `activeLabels`, `reloadProjectFromPath`
+        // already recorded the baseline on the freshly reloaded Labels.
+        if (outOfTableFp !== null && activeLabels === labels) {
+          recordOnDiskBaseline(labels, existingPath, outOfTableFp);
+        }
         displayName = existingPath;
+        savedTauriPath = existingPath;
       } else {
         const savePath = await platform.showSaveDialog({
           filters: [{ name: "SLEAP Labels", extensions: ["slp"] }],
           defaultName: saveName,
         });
         if (!savePath) return;
+
+        const overwroteDiskRangeSource = hasDiskRangeBackedVideos(labels, savePath);
+        const hadDiskRangeSource = hasDiskRangeBackedVideos(labels);
+        // Only mark `labels` saved-to-source when this write becomes/overwrites
+        // the live source without risking a failed Save-As reload that leaves
+        // the window viewing the untouched original disk-range-backed file.
+        const markSourceAfterWrite =
+          !hadDiskRangeSource || overwroteDiskRangeSource;
 
         // Save-As is always a full write to a new path; show it (with size when
         // known) so it reads consistently with the in-place vs rewrite text.
@@ -353,9 +561,20 @@ export async function saveProjectAsSlp(
           console.log(
             `[save] Saving via streaming embedded-pkg writer (Tauri, Save As, ~${estimatedOutputBytes} bytes): ${savePath}`
           );
-          await saveEmbeddedPkgStreaming(labels, savePath, sourcePath);
+          await saveEmbeddedPkgStreaming(
+            labels,
+            savePath,
+            sourcePath,
+            markSourceAfterWrite ? { savedToSource: true } : undefined,
+          );
         } else {
           console.log(`[save] Saving via in-memory backend (Tauri, Save As): ${savePath}`);
+          if (!hasEmbeddedImages) {
+            await ensureProjectPreviewFrame(labels, {
+              currentVideo: store.video,
+              currentFrameIdx: store.frameIdx,
+            });
+          }
           const bytes = await saveSlpToBytes(labels);
           if (hasEmbeddedImages) {
             // Never truncate an embedded destination in place — write+rename atomically.
@@ -363,26 +582,35 @@ export async function saveProjectAsSlp(
           } else {
             await platform.writeFile(savePath, bytes);
           }
+          if (markSourceAfterWrite) {
+            markLabelsSavedToSource(labels);
+          }
         }
-        store.set("projectPath", savePath);
-        // Track the newly-saved name (basename) so the window title updates and,
-        // for the .vNNN versioning, the NEXT Save As increments from the name we
-        // just wrote instead of the stale opened name. The browser Save-As path
-        // already does this via handle.name.
-        store.set("filename", savePath.split(/[/\\]/).pop() ?? savePath);
-        if (outOfTableFp !== null) recordOnDiskBaseline(labels, savePath, outOfTableFp);
+        if (overwroteDiskRangeSource || hadDiskRangeSource) {
+          const reloadedOk = await reloadAfterDiskRangeRewrite(
+            savePath,
+            overwroteDiskRangeSource,
+          );
+          if (!reloadedOk) return;
+        } else {
+          store.set("projectPath", savePath);
+          // Track the newly-saved name (basename) so the window title updates and,
+          // for the .vNNN versioning, the NEXT Save As increments from the name we
+          // just wrote instead of the stale opened name. The browser Save-As path
+          // already does this via handle.name.
+          store.set("filename", savePath.split(/[/\\]/).pop() ?? savePath);
+          if (outOfTableFp !== null) recordOnDiskBaseline(labels, savePath, outOfTableFp);
+        }
         displayName = savePath;
+        savedTauriPath = savePath;
       }
 
-      // A verified write to the real disk file makes the crash-recovery draft
-      // redundant — drop it + its manifest entry so it can't trigger a spurious
-      // "recover unsaved work?" prompt on the next launch. (A cancelled Save-As
-      // returned above, before reaching here, so the draft is kept in that case.)
-      const tauriDraft = store.labelsDraftPath;
-      if (tauriDraft) {
-        void removeTauriDraft(tauriDraft);
-        store.set("labelsDraftPath", null);
+      if (savedTauriPath) {
+        finalizeDiskWrite(savedTauriPath);
       }
+      // Mark rewritten so an explicit 2.x downgrade (`access === "edit"`) clears
+      // `sourceFormat`; native format 3.0 saves (`access === "keep"`) retain it.
+      projectFileRewritten = true;
     } else {
       // Browser save (EDL model): for a LARGE embedded pkg.slp the LABELS are the
       // working project and the images are a referenced, unchanging asset.
@@ -499,6 +727,8 @@ export async function saveProjectAsSlp(
         if (res === null) return; // user cancelled the save dialog
         displayName = res.name;
         if (res.durable) {
+          markLabelsSavedToSource(labels);
+          projectFileRewritten = true;
           // VERIFIED write to disk (in-place or Save-As) → the disk copy is now
           // current, so drop any crash-recovery draft + its manifest entry + the
           // pending-export flag (nothing left to recover). Auto-save re-creates a
@@ -528,12 +758,219 @@ export async function saveProjectAsSlp(
     // does set it) rather than actually reflecting the freshly-saved project.
     store.set("filename", displayName.split(/[\\/]/).pop() ?? displayName);
     store.clearChanges();
+    // If the user explicitly opened a format 3.0 file in 2.x downgrade mode
+    // (`access === "edit"`), clear `sourceFormat` now that the file is in 2.x.
+    // Native format 3.0 files (`access === "keep"`) retain `sourceFormat`.
+    if (projectFileRewritten) {
+      markSavedInLegacyLayout(activeLabels);
+      if (inspectProjectFormat(activeLabels)?.willWriteFormat3) {
+        markFormat3UpgradeConfirmed(activeLabels);
+      }
+      useSlpAccessNonce.getState().bump();
+    }
     toast.success("Project saved", { description: displayName });
   } catch (err) {
+    // sleap-io.js refused labels opened View only (nothing was written).
+    if (handleViewOnlyWriteError(err)) return;
     const msg = err instanceof Error ? err.message : String(err);
     toast.error("Failed to save project", { description: msg });
     console.error("[saveProjectAsSlp] Failed to save:", err);
   } finally {
+    store.setLoading(false);
+  }
+}
+
+export interface SaveSlpCopyOptions {
+  /** Target SLP layout (`"auto"`, `"v2"`, or `"v3"`). */
+  slpVersion: SlpVersion;
+  /** How unlabeled points are handled when `slpVersion === "v2"`. */
+  unlabeledAs?: UnlabeledAs;
+}
+
+/**
+ * Export a standalone `.slp` copy in an explicit SLP format (`auto` / `v2` / `v3`)
+ * without modifying the active project's path, filename, dirty flag, or
+ * remembered `_slpLayout`.
+ *
+ * Returns the written path / filename, or `null` if cancelled or refused as
+ * View only. Throws on writer errors (including `unlabeledAs: "error"`
+ * refusals) so callers such as `SaveSlpCopyDialog` can display them inline.
+ */
+export async function saveSlpCopy(
+  labels: Labels,
+  filename: string | null | undefined,
+  options: SaveSlpCopyOptions,
+): Promise<string | null> {
+  if (!(await ensureWritable(labels, "export"))) return null;
+  assertRangeBackendsValid(labels);
+
+  const status = inspectProjectFormat(labels);
+  const unlabeledAs: UnlabeledAs | undefined =
+    options.slpVersion === "v2" ? (options.unlabeledAs ?? "absent") : undefined;
+
+  // Fail fast before opening a save dialog when the user explicitly chose to
+  // refuse SLP 2.x export if unlabeled points exist.
+  if (
+    options.slpVersion === "v2" &&
+    unlabeledAs === "error" &&
+    (status?.summary.unlabeledPoints ?? 0) > 0
+  ) {
+    const n = status!.summary.unlabeledPoints;
+    throw new Error(
+      `Cannot export SLP 2.x copy: this project has ${n} unlabeled ${
+        n === 1 ? "node" : "nodes"
+      }. Choose "Save unlabeled as absent" or export as SLP 3.0.`,
+    );
+  }
+
+  const writeOpts: SlpWriteOptions = { slpVersion: options.slpVersion };
+  if (unlabeledAs) writeOpts.unlabeledAs = unlabeledAs;
+
+  const suggestedName = deriveSlpCopyFilename(
+    filename,
+    options.slpVersion,
+    status?.willWriteFormat3 ?? false,
+  );
+
+  const store = useAppStore.getState();
+  const labelsWithLayout = labels as unknown as { _slpLayout?: unknown };
+  const prevLayout = labelsWithLayout._slpLayout;
+
+  try {
+    const platform = await getPlatform();
+    const hasEmbeddedImages = labels.videos.some((v) => v.hasEmbeddedImages);
+
+    if (platform.isTauri) {
+      const savePath = await platform.showSaveDialog({
+        filters: [{ name: "SLEAP Labels", extensions: ["slp"] }],
+        defaultName: suggestedName,
+      });
+      if (!savePath) return null;
+      if (hasDiskRangeBackedVideos(labels, savePath)) {
+        throw new Error(
+          "Choose a different filename so the currently open project file is not overwritten.",
+        );
+      }
+
+      store.setLoading(true, "Exporting SLP copy...");
+      const sourcePath = store.projectPath;
+      let estimatedOutputBytes: number | null = null;
+      if (hasEmbeddedImages && sourcePath) {
+        try {
+          estimatedOutputBytes = await fileSize(sourcePath);
+        } catch {
+          estimatedOutputBytes = null;
+        }
+      }
+      const useStreaming = shouldStreamEmbeddedSave({
+        isTauri: true,
+        hasEmbeddedImages,
+        hasSourcePath: !!sourcePath,
+        estimatedOutputBytes,
+      });
+
+      if (useStreaming && sourcePath) {
+        await saveEmbeddedPkgStreaming(labels, savePath, sourcePath, {
+          slpVersion: options.slpVersion,
+          unlabeledAs,
+        });
+      } else {
+        if (!hasEmbeddedImages) {
+          await ensureProjectPreviewFrame(labels, {
+            currentVideo: store.video,
+            currentFrameIdx: store.frameIdx,
+          });
+        }
+        const bytes = await saveSlpToBytes(labels, writeOpts);
+        if (hasEmbeddedImages) {
+          await writeSlpBytesAtomic(platform, savePath, bytes);
+        } else {
+          await platform.writeFile(savePath, bytes);
+        }
+      }
+      return savePath;
+    }
+
+    // Browser path: OPFS streaming for large embedded packages, else in-memory.
+    const source = store.projectFileHandle ?? store.projectFile;
+    const estimatedOutputBytes = store.projectFile?.size ?? null;
+    const action = decideBrowserSaveAction({
+      hasEmbeddedImages,
+      hasSource: !!source,
+      isOpfsSupported: isOpfsSaveSupported(),
+      estimatedOutputBytes,
+      forceDialog: true,
+    });
+
+    if (action === "compile-export" && source) {
+      let destHandle: FileSystemFileHandle;
+      try {
+        destHandle = await pickSlpSaveDestination(suggestedName);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return null;
+        throw err;
+      }
+      if (await isSameSaveTarget(source, destHandle)) {
+        throw new Error(
+          "Choose a different filename so the currently open project file is not overwritten.",
+        );
+      }
+      store.setLoading(true, "Exporting SLP copy...");
+      return await saveEmbeddedPkgOpfs(
+        labels,
+        source,
+        destHandle,
+        undefined,
+        { slpVersion: options.slpVersion, unlabeledAs },
+      );
+    }
+
+    store.setLoading(true, "Exporting SLP copy...");
+    if (!hasEmbeddedImages) {
+      await ensureProjectPreviewFrame(labels, {
+        currentVideo: store.video,
+        currentFrameIdx: store.frameIdx,
+      });
+    }
+    const bytes = await saveSlpToBytes(labels, writeOpts);
+    const blob = new Blob([bytes], { type: "application/octet-stream" });
+
+    if ("showSaveFilePicker" in window) {
+      let handle: FileSystemFileHandle;
+      try {
+        handle = await (
+          window as unknown as {
+            showSaveFilePicker: (opts: unknown) => Promise<FileSystemFileHandle>;
+          }
+        ).showSaveFilePicker({
+          types: [
+            {
+              description: "SLEAP Labels",
+              accept: { "application/octet-stream": [".slp"] },
+            },
+          ],
+          suggestedName,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return null;
+        throw err;
+      }
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return handle.name;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = suggestedName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    return suggestedName;
+  } finally {
+    // Exporting a side copy must never change the open project's remembered layout.
+    labelsWithLayout._slpLayout = prevLayout;
     store.setLoading(false);
   }
 }

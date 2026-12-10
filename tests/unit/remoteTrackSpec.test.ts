@@ -117,3 +117,105 @@ describe("buildRemoteTrackSpecs — allowedVideoIndices (PR3a restricted-coverag
     expect(specs).toEqual([]);
   });
 });
+
+describe("buildRemoteTrackSpecs — sleap-nn 0.4 / track_options_v2 fields", () => {
+  it("preserves DARK refinement, precision, flip_test, rescore, slp_version, and centroid_only (bbox_nms_iou: box pipelines only)", () => {
+    const specs = buildRemoteTrackSpecs(
+      {
+        ...makeConfig("video", 0),
+        pipeline: "centroid",
+        centroidOutput: "centroid",
+        integralRefinement: "dark",
+        precision: "bf16",
+        uploadBatches: true,
+        flipTest: true,
+        rescore: true,
+        bboxNmsIou: 0.45,
+        slpVersion: "v3",
+        tracking: true,
+      },
+      makeCtx(),
+    );
+    expect(specs).toHaveLength(1);
+    expect(specs[0]).toMatchObject({
+      integral_refinement: "dark",
+      integral_patch_size: undefined,
+      precision: "bf16",
+      upload_batches: true,
+      flip_test: true,
+      rescore: true,
+      // A centroid model has no box stage (box pipelines: see bboxPairs.test.ts).
+      bbox_nms_iou: undefined,
+      slp_version: "v3",
+      centroid_only: true,
+      centroid_output: "centroid",
+      tracker: undefined,
+    });
+  });
+
+  it("omits all 5 predict_options_v3 fields when unset or at defaults", () => {
+    const v3Keys = [
+      "bbox_vis_beta",
+      "probpose_threshold",
+      "chirality_view",
+      "pose_nms_oks_threshold",
+      "pose_nms_box_iou",
+    ] as const;
+
+    const [unsetSpec] = buildRemoteTrackSpecs(makeConfig("video", 0), makeCtx());
+    for (const key of v3Keys) {
+      expect(key in unsetSpec).toBe(false);
+      expect(unsetSpec[key]).toBeUndefined();
+    }
+
+    const [defaultSpec] = buildRemoteTrackSpecs(
+      {
+        ...makeConfig("video", 0),
+        bboxVisBeta: 0,
+        probposeThreshold: 0,
+        chiralityView: "auto",
+        poseNmsOksThreshold: null,
+        poseNmsBoxIou: 0.6,
+      },
+      makeCtx(),
+    );
+    const wire = JSON.parse(JSON.stringify(defaultSpec)) as Record<string, unknown>;
+    for (const key of v3Keys) {
+      expect(key in defaultSpec).toBe(false);
+      expect(key in wire).toBe(false);
+    }
+  });
+
+  it("forwards exact snake_case predict_options_v3 fields only when non-default", () => {
+    const [spec] = buildRemoteTrackSpecs(
+      {
+        ...makeConfig("video", 0),
+        bboxVisBeta: 0.5,
+        probposeThreshold: 0.2,
+        chiralityView: "negative",
+        poseNmsOksThreshold: 0.7,
+        poseNmsBoxIou: 0.45,
+      },
+      makeCtx(),
+    );
+    expect(spec).toMatchObject({
+      bbox_vis_beta: 0.5,
+      probpose_threshold: 0.2,
+      chirality_view: "negative",
+      pose_nms_oks_threshold: 0.7,
+      pose_nms_box_iou: 0.45,
+    });
+
+    // poseNmsOksThreshold === 0 is valid and forwarded; poseNmsBoxIou === 0.6 stays omitted
+    const [zeroSpec] = buildRemoteTrackSpecs(
+      {
+        ...makeConfig("video", 0),
+        poseNmsOksThreshold: 0,
+        poseNmsBoxIou: 0.6,
+      },
+      makeCtx(),
+    );
+    expect(zeroSpec.pose_nms_oks_threshold).toBe(0);
+    expect("pose_nms_box_iou" in zeroSpec).toBe(false);
+  });
+});

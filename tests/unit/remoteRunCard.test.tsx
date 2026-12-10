@@ -44,12 +44,40 @@ describe("RemoteRunCard", () => {
         models={[model()]}
         currentModelIndex={0}
         postTrainingInference={null}
-        onWatchLive={() => {}}
+        onToggleExpanded={() => {}}
+        onOpenLossChart={() => {}}
         onOpenConnect={() => {}}
       />,
     );
     expect(screen.getByText("GPU Box")).toBeInTheDocument();
     expect(screen.getByText(/via local network/i)).toBeInTheDocument();
+  });
+
+  it("renders a live download progress bar when remoteDownload is active", () => {
+    render(
+      <RemoteRunCard
+        workerLabel="GPU Box"
+        connectionStatus="connected"
+        activeTransport="ws"
+        startedAt={Date.now()}
+        models={[model()]}
+        currentModelIndex={0}
+        remoteDownload={{
+          phase: "downloading",
+          source: "slp.sh/zxQpuC/labels.slp",
+          downloadedLabel: "1.20 GB",
+          totalLabel: "4.69 GB",
+          percent: 25,
+        }}
+        postTrainingInference={null}
+        onToggleExpanded={() => {}}
+        onOpenLossChart={() => {}}
+        onOpenConnect={() => {}}
+      />,
+    );
+    expect(screen.getByText(/Downloading slp\.sh\/zxQpuC\/labels\.slp to worker/)).toBeInTheDocument();
+    expect(screen.getByText("1.20 GB / 4.69 GB (25%)")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25");
   });
 
   it("shows Reconnecting… when the connection drops mid-run", () => {
@@ -62,7 +90,8 @@ describe("RemoteRunCard", () => {
         models={[model()]}
         currentModelIndex={0}
         postTrainingInference={null}
-        onWatchLive={() => {}}
+        onToggleExpanded={() => {}}
+        onOpenLossChart={() => {}}
         onOpenConnect={() => {}}
       />,
     );
@@ -82,7 +111,8 @@ describe("RemoteRunCard", () => {
         ]}
         currentModelIndex={1}
         postTrainingInference={null}
-        onWatchLive={() => {}}
+        onToggleExpanded={() => {}}
+        onOpenLossChart={() => {}}
         onOpenConnect={() => {}}
       />,
     );
@@ -109,7 +139,8 @@ describe("RemoteRunCard", () => {
         models={[model({ status: "completed" })]}
         currentModelIndex={1}
         postTrainingInference={pti}
-        onWatchLive={() => {}}
+        onToggleExpanded={() => {}}
+        onOpenLossChart={() => {}}
         onOpenConnect={() => {}}
       />,
     );
@@ -126,7 +157,8 @@ describe("RemoteRunCard", () => {
         models={[model()]}
         currentModelIndex={0}
         postTrainingInference={null}
-        onWatchLive={() => {}}
+        onToggleExpanded={() => {}}
+        onOpenLossChart={() => {}}
         onOpenConnect={() => {}}
       />,
     );
@@ -134,26 +166,9 @@ describe("RemoteRunCard", () => {
     expect(screen.getByText(/you'll be notified when it finishes/)).toBeInTheDocument();
   });
 
-  it("Watch Live calls onWatchLive", () => {
-    const onWatchLive = vi.fn();
-    render(
-      <RemoteRunCard
-        workerLabel="GPU Box"
-        connectionStatus="connected"
-        activeTransport="ws"
-        startedAt={Date.now()}
-        models={[model()]}
-        currentModelIndex={0}
-        postTrainingInference={null}
-        onWatchLive={onWatchLive}
-        onOpenConnect={() => {}}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: /Watch Live/ }));
-    expect(onWatchLive).toHaveBeenCalledTimes(1);
-  });
-
-  it("Open in Connect calls onOpenConnect", () => {
+  it("wires Show Logs & Progress, Loss Chart, and Connect Window actions", () => {
+    const onToggleExpanded = vi.fn();
+    const onOpenLossChart = vi.fn();
     const onOpenConnect = vi.fn();
     render(
       <RemoteRunCard
@@ -164,11 +179,16 @@ describe("RemoteRunCard", () => {
         models={[model()]}
         currentModelIndex={0}
         postTrainingInference={null}
-        onWatchLive={() => {}}
+        onToggleExpanded={onToggleExpanded}
+        onOpenLossChart={onOpenLossChart}
         onOpenConnect={onOpenConnect}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Open in Connect/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Show Logs & Progress/ }));
+    expect(onToggleExpanded).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Loss Chart/ }));
+    expect(onOpenLossChart).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /Connect Window/ }));
     expect(onOpenConnect).toHaveBeenCalledTimes(1);
   });
 });

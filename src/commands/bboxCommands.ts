@@ -22,6 +22,7 @@ import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding } from "@/lib/poseBboxes";
+import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -166,6 +167,22 @@ export function toUserBbox(box: BoundingBox): UserBoundingBox {
   user.identity = box.identity ?? null;
   user.identityScore = box.identityScore ?? null;
   user.categoryScore = box.categoryScore ?? null;
+  const srcEmb = box as BoundingBox & {
+    identityEmbedding?: unknown;
+    categoryEmbedding?: unknown;
+  };
+  const dstEmb = user as UserBoundingBox & {
+    identityEmbedding?: unknown;
+    categoryEmbedding?: unknown;
+  };
+  if (srcEmb.identityEmbedding !== undefined) {
+    dstEmb.identityEmbedding = srcEmb.identityEmbedding;
+  }
+  if (srcEmb.categoryEmbedding !== undefined) {
+    dstEmb.categoryEmbedding = srcEmb.categoryEmbedding;
+  }
+  copyMetadata(box, user);
+  copySourceMark(box, user);
   return user;
 }
 

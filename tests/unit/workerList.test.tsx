@@ -108,24 +108,40 @@ describe("workerSpecsLine (pure logic)", () => {
 });
 
 describe("WorkerList rendering", () => {
-  it("shows the empty state with the pairing commands when no workers are paired", () => {
+  it("shows a clean empty state without conflicting sleap1 instructions when no workers are paired", () => {
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
     expect(screen.getByText(/No workers paired yet/)).toBeInTheDocument();
-    expect(screen.getByText("sleap-connect serve")).toBeInTheDocument();
-    expect(screen.getByText("sleap-connect pair")).toBeInTheDocument();
+    expect(screen.queryByText("sleap-connect pair")).not.toBeInTheDocument();
   });
 
-  it("shows a card's label, status, specs line, and route", () => {
+  it("shows a card's label, status, specs line, and exposure/lifecycle badges", () => {
     useConnectStore.setState({
       pairedWorkers: [WORKER_A],
       connections: { "node-a": { status: "connected", route: "ws" } },
-      workerInfo: { "node-a": GPU_INFO },
+      workerInfo: {
+        "node-a": {
+          ...GPU_INFO,
+          lifecycle: {
+            mode: "background",
+            startedAt: 1764300000,
+            shutdownPolicy: "until_jobs_done",
+            idleTimeoutSecs: null,
+            idleShutdownAt: null,
+            maxLifetimeAt: null,
+            networkScope: "local",
+            relayHost: null,
+            activeClientsCount: 1,
+            remoteStopAllowed: true,
+          },
+        },
+      },
     });
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
     expect(screen.getByText("gpu-box")).toBeInTheDocument();
     expect(screen.getByText("Idle")).toBeInTheDocument();
     expect(screen.getByText("RTX 4090 · 24 GB ×1 · CUDA 12.4 · sleap-nn 0.3.1")).toBeInTheDocument();
-    expect(screen.getByText(/via local network/)).toBeInTheDocument();
+    expect(screen.getByText("Until jobs done")).toBeInTheDocument();
+    expect(screen.getByText("Local")).toBeInTheDocument();
   });
 
   it("selecting a card calls onSelect only — never touches connectStore.selectedWorkerId", () => {
@@ -205,8 +221,24 @@ describe("WorkerList rendering", () => {
   it("'+ Pair worker' opens an inline pairing form", () => {
     useConnectStore.setState({ pairedWorkers: [WORKER_A] });
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
-    expect(screen.queryByText("Pair with a worker")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Add a worker/i)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Pair worker" }));
-    expect(screen.getByText("Pair with a worker")).toBeInTheDocument();
+    expect(screen.getByText(/Add a worker/i)).toBeInTheDocument();
+  });
+
+  it("shows an Ephemeral badge and Clear offline action for offline ephemeral workers", () => {
+    useConnectStore.setState({
+      pairedWorkers: [
+        WORKER_A,
+        { ...WORKER_B, label: "gpu-node-4 (SLURM 99)", ephemeral: true },
+      ],
+      connections: { "node-a": { status: "connected", route: "ws" } },
+      trackedJobs: [],
+    });
+    render(<WorkerList selectedId={null} onSelect={() => {}} />);
+    expect(screen.getByText("Ephemeral")).toBeInTheDocument();
+    const clearBtn = screen.getByRole("button", { name: /Clear offline \(1\)/ });
+    fireEvent.click(clearBtn);
+    expect(useConnectStore.getState().pairedWorkers.map((w) => w.nodeId)).toEqual(["node-a"]);
   });
 });

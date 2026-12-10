@@ -8,8 +8,9 @@
  */
 
 import { useAppStore } from "@/stores/appStore";
-import { choiceDialog } from "@/stores/choiceStore";
+import { choiceDialogRemember } from "@/stores/choiceStore";
 import { toast } from "@/lib/notify";
+import { rememberAnswer } from "@/lib/settings/remember";
 import { ellipsizeMiddle } from "@/lib/ellipsize";
 import {
   focusWindow,
@@ -65,15 +66,24 @@ export async function routeSlpDrop(path: string): Promise<void> {
     case "confirmNewWindow": {
       // A different .slp dropped onto a loaded project: never clobber it — offer
       // to merge it into the current project (via the merge pipeline) or open it
-      // in a separate window.
-      const choice = await choiceDialog({
-        title: "Add this project?",
-        message: `"${name}" is a different SLEAP project.\nMerge it into your current project, or open it in a separate window.`,
-        options: [
-          { key: "merge", label: "Merge into project", primary: true },
-          { key: "newWindow", label: "Open in new window" },
-        ],
-      });
+      // in a separate window. A remembered answer ("Always do this", or
+      // Preferences ▸ Files & export) skips the question.
+      const remembered = useAppStore.getState().slpDropOnProject;
+      let choice: string | null = remembered === "ask" ? null : remembered;
+      if (choice === null) {
+        const reply = await choiceDialogRemember({
+          title: "Add this project?",
+          message: `"${name}" is a different SLEAP project.\nMerge it into your current project, or open it in a separate window.`,
+          options: [
+            { key: "merge", label: "Merge into project", primary: true },
+            { key: "newWindow", label: "Open in new window" },
+          ],
+        });
+        choice = reply.key;
+        if (reply.remember && (choice === "merge" || choice === "newWindow")) {
+          rememberAnswer("slpDropOnProject", choice);
+        }
+      }
       if (choice === "merge") {
         const st = useAppStore.getState();
         st.setMergeProjectSeedPath(path);

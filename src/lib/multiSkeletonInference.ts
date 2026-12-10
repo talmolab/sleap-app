@@ -24,6 +24,7 @@ import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./
 import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
 import { PIPELINE_HEADS } from "./modelDiscovery";
 import { sameSkeletonStructure, structuralGroups } from "./skeletonStructure";
+import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { INFERENCE_DEFAULTS } from "./inferenceDefaults";
 import { remoteIgnoredSettings } from "./remoteInferenceSupport";
@@ -714,14 +715,15 @@ export function labelsForSkeleton(labels: Labels, skeleton: Skeleton): Labels {
     );
     for (const inst of instances) used.add(inst.skeleton);
     if (instances.length === 0 && !lf.isNegative) continue;
-    frames.push(
-      new LabeledFrame({
-        video: lf.video,
-        frameIdx: lf.frameIdx,
-        instances,
-        isNegative: lf.isNegative,
-      }),
-    );
+    const frame = new LabeledFrame({
+      video: lf.video,
+      frameIdx: lf.frameIdx,
+      instances,
+      isNegative: lf.isNegative,
+    });
+    copyMetadata(lf, frame);
+    copySourceMark(lf, frame);
+    frames.push(frame);
   }
   return new Labels({
     videos: labels.videos,

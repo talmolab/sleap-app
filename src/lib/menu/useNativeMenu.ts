@@ -7,7 +7,7 @@
 import { useEffect } from "react";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { subscribeAppMenu } from "./useAppMenu";
-import { isOmittedFromNativeMenu, runNativeMenuItem, toAccelerator, toNativeSpec } from "./nativeMenu";
+import { isOmittedFromNativeMenu, runNativeMenuItem, settingsShortcut, toAccelerator, toNativeSpec } from "./nativeMenu";
 import { setNativeMenuShortcuts } from "./nativeMenuOwnership";
 import type { AppMenu, MenuNode } from "./types";
 import { NATIVE_MENU_BAR } from "./nativeMenuBar";
@@ -28,6 +28,9 @@ const REBUILD_DELAY_MS = 50;
  */
 export function ownedShortcuts(menu: AppMenu): string[] {
   const out = ["$mod+KeyQ"]; // SLEAP ▸ Quit, in the application menu
+  // SLEAP ▸ Settings…, also in the application menu (File ▸ Preferences…'s key).
+  const settings = settingsShortcut(menu);
+  if (toAccelerator(settings)) out.push(settings!);
   const walk = (nodes: MenuNode[]) => {
     for (const n of nodes) {
       if ((n.kind === "item" || n.kind === "check") && !isOmittedFromNativeMenu(n.id) && toAccelerator(n.shortcut)) {

@@ -16,6 +16,17 @@ import type { Video } from "@/types";
 /** Videos already warned about this session (a re-check doesn't toast again). */
 const warned = new WeakSet<Video>();
 
+/**
+ * {@link useQuickVideoChecks} in a component of its own that renders nothing.
+ * The hook follows `overlayVersion`, which ticks on every pointer move of a
+ * node drag; called in AppShell, it re-rendered the whole window (every panel
+ * and dialog) per tick, which on a large project took 100+ ms each.
+ */
+export function QuickVideoChecks(): null {
+  useQuickVideoChecks();
+  return null;
+}
+
 export function useQuickVideoChecks(): void {
   const labels = useAppStore((s) => s.labels);
   const current = useAppStore((s) => s.video);

@@ -203,7 +203,7 @@ describe("protocolV1 WorkerClient", () => {
   });
 
   describe("pairing and auth", () => {
-    it("pairClaim authenticates using a one-time secret", async () => {
+    it("pairClaim authenticates using a one-time secret and protocol v2 PoP signature", async () => {
       const identity = await freshIdentity();
       const socket = new FakeWorkerSocket();
       const client = await connected(identity, socket);
@@ -212,7 +212,8 @@ describe("protocolV1 WorkerClient", () => {
 
       expect(client.authenticated).toBe(true);
       const pairReq = socket.sent.find((f) => f.method === "pair.claim");
-      expect(pairReq?.params).toEqual({ secret: "the-secret", node_id: identity.nodeId });
+      expect(pairReq?.params).toMatchObject({ secret: "the-secret", node_id: identity.nodeId });
+      expect(typeof (pairReq?.params as Record<string, unknown>).sig).toBe("string");
     });
 
     it("authProve signs the worker's hello nonce with real Ed25519 and authenticates", async () => {
@@ -1131,14 +1132,16 @@ describe("protocolV1 WorkerClient", () => {
       expect(err.code).toBe(BLOB_UNKNOWN);
     });
 
-    it("fetches from http://<dialed host>:<blob_port>/blobs/<sha256>", async () => {
+    it("fetches from http://<dialed host>:<blob_port>/blobs/<sha256> with blobs.token Bearer header", async () => {
       const identity = await freshIdentity();
       const socket = new FakeWorkerSocket({ blobPort: 9632 });
       const content = new TextEncoder().encode("hello blob");
       const hash = await sha256Hex(content);
       let requestedUrl: string | undefined;
-      const fetchImpl = (async (input: RequestInfo | URL) => {
+      let authHeader: string | undefined;
+      const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
         requestedUrl = String(input);
+        authHeader = (init?.headers as Record<string, string> | undefined)?.Authorization;
         return new Response(content, { status: 200 });
       }) as unknown as typeof fetch;
       const client = await connected(identity, socket, { fetchImpl });
@@ -1146,6 +1149,7 @@ describe("protocolV1 WorkerClient", () => {
       const bytes = await client.fetchBlob(hash, content.byteLength);
 
       expect(requestedUrl).toBe(`http://fake-worker:9632/blobs/${hash}`);
+      expect(authHeader).toMatch(/^Bearer tok-/);
       expect(bytes).toEqual(content);
     });
 
@@ -1174,13 +1178,25 @@ describe("protocolV1 WorkerClient", () => {
       expect(requestedUrl).toBe(`https://fake-worker:9632/blobs/${hash}`);
     });
 
+    it("rejects malformed sha256 digests and out-of-range hello.blob_port", async () => {
+      const identity = await freshIdentity();
+      const badPortSocket = new FakeWorkerSocket({ blobPort: 70000 });
+      const badPortClient = await connected(identity, badPortSocket);
+      expect(badPortClient.peerBlobPort).toBeNull();
+
+      const socket = new FakeWorkerSocket({ blobPort: 9632 });
+      const client = await connected(identity, socket);
+      const err = await rejection(client.fetchBlob("../etc/passwd"));
+      expect(err.code).toBe(BLOB_UNKNOWN);
+    });
+
     it("throws blob.unknown on a non-ok HTTP response", async () => {
       const identity = await freshIdentity();
       const socket = new FakeWorkerSocket({ blobPort: 9632 });
       const fetchImpl = (async () => new Response(null, { status: 404 })) as unknown as typeof fetch;
       const client = await connected(identity, socket, { fetchImpl });
 
-      const err = await rejection(client.fetchBlob("abc123"));
+      const err = await rejection(client.fetchBlob("a".repeat(64)));
       expect(err.code).toBe(BLOB_UNKNOWN);
     });
 
@@ -1192,7 +1208,7 @@ describe("protocolV1 WorkerClient", () => {
       }) as unknown as typeof fetch;
       const client = await connected(identity, socket, { fetchImpl });
 
-      const err = await rejection(client.fetchBlob("abc123"));
+      const err = await rejection(client.fetchBlob("a".repeat(64)));
       expect(err.code).toBe(BLOB_UNKNOWN);
     });
 
@@ -1215,8 +1231,82 @@ describe("protocolV1 WorkerClient", () => {
       const fetchImpl = (async () => new Response(content, { status: 200 })) as unknown as typeof fetch;
       const client = await connected(identity, socket, { fetchImpl });
 
-      const err = await rejection(client.fetchBlob("not-the-real-hash", content.byteLength));
+      const err = await rejection(client.fetchBlob("0".repeat(64), content.byteLength));
       expect(err.code).toBe(BLOB_HASH_MISMATCH);
+    });
+
+    it("parses worker.info lifecycle and supports worker.shutdown RPC", async () => {
+      const identity = await freshIdentity();
+      const socket = new FakeWorkerSocket({
+        handleRequest: (method, params) => {
+          if (method === "pair.claim") return { result: {} };
+          if (method === "worker.info") {
+            return {
+              result: {
+                gpu_model: "RTX 4090",
+                gpu_memory_mb: 24576,
+                gpu_count: 1,
+                cuda_version: "12.4",
+                sleap_nn_version: "0.4.0a0",
+                busy: false,
+                features: ["labels_url"],
+                lifecycle: {
+                  mode: "background",
+                  started_at: 1764300000.0,
+                  shutdown_policy: "until_jobs_done",
+                  idle_timeout_secs: null,
+                  idle_shutdown_at: null,
+                  max_lifetime_at: null,
+                  network_scope: "remote",
+                  relay_host: "us.relay.sleap.ai",
+                  active_clients_count: 1,
+                  remote_stop_allowed: true,
+                },
+              },
+            };
+          }
+          if (method === "worker.shutdown") {
+            expect(params).toEqual({ cancel_jobs: false });
+            return { result: { stopping: true, surviving_jobs: 1 } };
+          }
+          return { error: { code: "proto.unknown_method", msg: "?" } };
+        },
+      });
+      const client = await connected(identity, socket);
+      await client.pairClaim("secret");
+
+      const info = await client.workerInfo();
+      expect(info.lifecycle).toEqual({
+        mode: "background",
+        startedAt: 1764300000.0,
+        shutdownPolicy: "until_jobs_done",
+        idleTimeoutSecs: null,
+        idleShutdownAt: null,
+        maxLifetimeAt: null,
+        networkScope: "remote",
+        relayHost: "us.relay.sleap.ai",
+        activeClientsCount: 1,
+        remoteStopAllowed: true,
+      });
+
+      const shutdown = await client.workerShutdown(false);
+      expect(shutdown).toEqual({ stopping: true, survivingJobs: 1 });
+    });
+
+    it("gives a clear upgrade message when a v1 worker connects to a v2 client", async () => {
+      const identity = await freshIdentity();
+      const socket = new FakeWorkerSocket({ protoMin: 1, protoMax: 1 });
+      const client = makeClient(identity, socket);
+
+      const connectPromise = client.connect();
+      socket.simulateOpen();
+      const err = await rejection(connectPromise);
+
+      expect(err.code).toBe(CLIENT_PROTO_MISMATCH);
+      // Same wording (and Pre-release command) as when the worker refuses
+      // our hello first — see connectCloseReason.test.ts.
+      expect(err.message).toMatch(/older sleap-connect \(protocol v1\)/i);
+      expect(err.message).toContain('sleap-connect[nn]>=0.1.0a0');
     });
 
   });

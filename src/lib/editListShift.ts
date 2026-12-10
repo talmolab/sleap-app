@@ -25,9 +25,20 @@
  * never offered again — not even when another video is still unanswered.
  */
 
-import { LabeledFrame, PredictedInstance, SuggestionFrame } from "@talmolab/sleap-io.js";
+import {
+  LabeledFrame,
+  PredictedInstance,
+  SuggestionFrame,
+  sourceMarkOf,
+} from "@talmolab/sleap-io.js";
 import type { VideoBackend } from "@talmolab/sleap-io.js";
 import type { Instance, Labels, Video } from "../types";
+import {
+  copySourceMark,
+  metadataOf,
+  setMetadata,
+  type RecordMetadata,
+} from "./slpFormat";
 
 /** sleap-io.js release that numbers frames like ffmpeg (talmolab/sleap-io.js#290). */
 export const FFMPEG_FRAME_INDEX_IO_VERSION = "0.5.18";
@@ -260,15 +271,22 @@ export function applyLabelShift(labels: Labels, video: Video, by: number): Label
 
   // Build this video's frames anew: what stays keeps its index, what moves goes
   // to index − by. Stayed content first, then moved, for a stable order.
-  const stays = new Map<number, FrameContents>();
-  const moves = new Map<number, { contents: FrameContents; isNegative: boolean }>();
+  const stays = new Map<number, { contents: FrameContents; source: LabeledFrame }>();
+  const moves = new Map<
+    number,
+    { contents: FrameContents; isNegative: boolean; source: LabeledFrame }
+  >();
   for (const lf of labels.labeledFrames) {
     if (lf.video !== video) continue;
     const { move, stay } = splitFrame(lf);
-    if (!isEmpty(stay)) stays.set(lf.frameIdx, stay);
+    const hasStay = !isEmpty(stay);
+    const hasMove = !isEmpty(move) || lf.isNegative;
+    if (hasStay || (!hasMove && metadataOf(lf) !== null)) {
+      stays.set(lf.frameIdx, { contents: stay, source: lf });
+    }
     const target = lf.frameIdx - by;
-    if (target >= 0 && (!isEmpty(move) || lf.isNegative)) {
-      moves.set(target, { contents: move, isNegative: lf.isNegative });
+    if (target >= 0 && hasMove) {
+      moves.set(target, { contents: move, isNegative: lf.isNegative, source: lf });
     }
   }
 
@@ -277,8 +295,8 @@ export function applyLabelShift(labels: Labels, video: Video, by: number): Label
     const stay = stays.get(frameIdx);
     const moved = moves.get(frameIdx);
     const join = <K extends keyof FrameContents>(key: K) =>
-      [...(stay?.[key] ?? []), ...(moved?.contents[key] ?? [])] as FrameContents[K];
-    return new LabeledFrame({
+      [...(stay?.contents[key] ?? []), ...(moved?.contents[key] ?? [])] as FrameContents[K];
+    const newFrame = new LabeledFrame({
       video,
       frameIdx,
       instances: join("instances"),
@@ -289,6 +307,26 @@ export function applyLabelShift(labels: Labels, video: Video, by: number): Label
       labelImages: join("labelImages"),
       rois: join("rois"),
     });
+    // Preserve/merge SLP 3.0 per-frame metadata (stayed keys kept, moved user-frame
+    // keys merged on top) and carry the format 3.0 source mark onto the rebuilt frame.
+    const stayMeta = metadataOf(stay?.source);
+    const movedMeta = metadataOf(moved?.source);
+    if (stayMeta || movedMeta) {
+      const merged: RecordMetadata = {
+        ...(stayMeta ?? {}),
+        ...(movedMeta ?? {}),
+      };
+      setMetadata(newFrame, merged);
+    }
+    if (stay?.source) copySourceMark(stay.source, newFrame);
+    if (moved?.source) {
+      const existingMark =
+        typeof sourceMarkOf === "function" ? sourceMarkOf(newFrame) : undefined;
+      if (existingMark?.access !== "view") {
+        copySourceMark(moved.source, newFrame);
+      }
+    }
+    return newFrame;
   });
 
   // Splice the new frames in where this video's frames first appeared, keeping

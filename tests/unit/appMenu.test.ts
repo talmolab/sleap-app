@@ -6,11 +6,15 @@ import { describe, it, expect } from "../bun-test";
 import { buildAppMenu, type MenuSnapshot } from "@/lib/menu/appMenu";
 import { searchableCommands } from "@/lib/menu/searchable";
 import type { AppMenu, MenuNode, TopMenu } from "@/lib/menu/types";
+import { menuUsageKey } from "@/lib/analytics";
+import { isValidKey } from "@/lib/analytics/protocol";
 
 const BASE: MenuSnapshot = {
   isTauri: true,
+  shareUsageData: true,
   projectLoaded: true,
   hasProjectPath: true,
+  recentProjects: [],
   videoNames: ["a.mp4", "b.mp4"],
   trackNames: ["mouse1", "mouse2"],
   hasInstance: true,
@@ -20,8 +24,6 @@ const BASE: MenuSnapshot = {
   redoLabel: null,
   navigationDomain: "all",
   sidebarCollapsed: false,
-  sidebarSide: "right",
-  sidebarMultiPanel: false,
   fit: false,
   followSelection: false,
   actualSize: false,
@@ -32,33 +34,11 @@ const BASE: MenuSnapshot = {
   qcDisplayMode: "all",
   showLabels: true,
   showEdges: true,
-  showBboxes: true,
-  showCentroids: true,
-  showPoseBboxes: false,
   bboxDrawMode: false,
-  showCrosshair: true,
   showInset: true,
-  temporalLoupe: false,
-  edgeStyle: "Line",
-  markerSize: 4,
-  poseOpacity: 100,
-  nodeLabelSize: 10,
-  trailLength: 0,
-  trailNode: "centroid",
-  trailNodeOptions: ["head", "tail"],
-  trailAlpha: 1,
-  trailFade: true,
-  trailWidth: 4,
-  boldLines: false,
-  showMeanNodeScore: false,
-  palette: "standard",
-  distinctlyColor: "auto",
   colorPredicted: false,
-  showTrackScore: false,
-  scrubProxyEnabled: false,
   hiddenPanels: [],
   instanceInitMethod: "best",
-  showLabelingHints: true,
   frameIsNegative: false,
   hasFrameRange: false,
   totalLabeled: 3,
@@ -67,6 +47,7 @@ const BASE: MenuSnapshot = {
   overlayModelOutputs: false,
   propagateTrackLabels: true,
   seekbarHeaderGraph: "none",
+  showSeekbarHeader: true,
 };
 
 function all(menu: AppMenu): MenuNode[] {
@@ -85,11 +66,98 @@ const find = (menu: AppMenu, id: string) => all(menu).find((n) => "id" in n && n
 const top = (menu: AppMenu, id: string) => menu.find((t) => t.id === id) as TopMenu;
 
 describe("buildAppMenu", () => {
-  it("has PyQt SLEAP's menus in its order, with Connect and Start Tutorial as buttons", () => {
+  it("has PyQt SLEAP's menus in order, without top-level Connect or Start Tutorial buttons", () => {
     expect(buildAppMenu(BASE).map((t) => t.label)).toEqual([
-      "File", "Go", "View", "Labels", "Analyze", "Tracks", "Predict",
-      "Connect", "Start Tutorial", "Help",
+      "File", "Go", "View", "Labels", "Analyze", "Tracks", "Predict", "Help",
     ]);
+    expect(buildAppMenu(BASE).every((t) => t.kind === "menu")).toBe(true);
+  });
+
+  it("puts Documentation at the top of Help, with Start Tutorial and Labeling Tips after it", () => {
+    const menu = buildAppMenu(BASE);
+    const helpItems = top(menu, "help").items;
+    const helpIds = helpItems.flatMap((n) => ("id" in n ? [n.id] : []));
+    expect(helpItems[0]).toMatchObject({ kind: "item", id: "help.docs", label: "Documentation" });
+    expect(helpIds.slice(0, 3)).toEqual(["help.docs", "help.tutorial", "help.labelingTips"]);
+    expect(find(menu, "help.tutorial")).toMatchObject({ kind: "item", label: "Start Tutorial" });
+    expect(find(menu, "labels.hints")).toBeUndefined();
+  });
+
+  // One place to change each setting: what moved to Preferences isn't also a
+  // menu toggle. The quick toggles stay.
+  it("leaves the settings that moved to Preferences out of the menus", () => {
+    for (const isTauri of [true, false]) {
+      const menu = buildAppMenu({ ...BASE, isTauri });
+      for (const id of [
+        "view.sidebarLeft",
+        "view.multiPanel",
+        "view.scrubProxies",
+        "help.hints",
+        "file.resetPreferences",
+        "file.preferencesDir",
+      ]) {
+        expect({ id, isTauri, found: !!find(menu, id) }).toEqual({ id, isTauri, found: false });
+      }
+      for (const id of [
+        "view.showEdges",
+        "view.display",
+        "view.textSize",
+        "go.navigationDomain",
+        "labels.placementMethod",
+        "tracks.propagate",
+        "tracks.seekbarHeader",
+        "help.shareUsageData",
+      ]) {
+        expect({ id, found: !!find(menu, id) }).toEqual({ id, found: true });
+      }
+    }
+  });
+
+  it("streamlines the View menu with an Open View Panel shortcut at the top", async () => {
+    const menu = buildAppMenu(BASE);
+    const viewItems = top(menu, "view").items;
+    expect(viewItems[0]).toMatchObject({
+      kind: "item",
+      id: "view.openPanel",
+      label: "Open View Panel",
+    });
+
+    // Heavy styling/color/trail controls live in Preferences ▸ Display, not the View menu.
+    for (const movedId of [
+      "view.edgeStyle",
+      "view.boldLines",
+      "view.markerSize",
+      "view.poseOpacity",
+      "view.nodeLabelSize",
+      "view.trailLength",
+      "view.trailNode",
+      "view.trailFade",
+      "view.trailAlpha",
+      "view.trailWidth",
+      "view.palette",
+      "view.distinctlyColor",
+      "view.trackScores",
+      "view.showMeanNodeScore",
+      "view.showBboxes",
+      "view.showCentroids",
+      "view.showPoseBboxes",
+      "view.crosshair",
+      "view.temporalLoupe",
+    ]) {
+      expect(find(menu, movedId)).toBeUndefined();
+    }
+
+    // Clicking Open View Panel opens (and unhides) the View sidebar panel.
+    const { useAppStore } = await import("@/stores/appStore");
+    useAppStore.setState({
+      sidebarCollapsed: true,
+      sidebarOpenPanels: ["videos"],
+      hiddenPanels: ["view"],
+    });
+    await (find(menu, "view.openPanel") as { run: () => void }).run();
+    expect(useAppStore.getState().sidebarCollapsed).toBe(false);
+    expect(useAppStore.getState().hiddenPanels).not.toContain("view");
+    expect(useAppStore.getState().sidebarOpenPanels).toContain("view");
   });
 
   it("imports predictions through File ▸ Merge into Project, as legacy SLEAP does (no Predict item)", () => {
@@ -121,7 +189,7 @@ describe("buildAppMenu", () => {
   });
 
   it("uses only shortcuts made of known tokens", () => {
-    const token = /^(\$mod|Shift|Alt|Control|Key[A-Z]|Digit\d|Arrow(Left|Right|Up|Down)|Backspace|Space|Backquote|Escape|Equal|Minus)$/;
+    const token = /^(\$mod|Shift|Alt|Control|Key[A-Z]|Digit\d|Arrow(Left|Right|Up|Down)|Bracket(Left|Right)|Backspace|Space|Backquote|Escape|Equal|Minus)$/;
     for (const n of all(buildAppMenu(BASE))) {
       if ((n.kind === "item" || n.kind === "check") && n.shortcut) {
         for (const t of n.shortcut.split("+")) expect(t).toMatch(token);
@@ -134,6 +202,12 @@ describe("buildAppMenu", () => {
     expect(find(menu, "file.save")).toMatchObject({ enabled: false });
     expect(find(menu, "go.nextLabeled")).toMatchObject({ enabled: false });
     expect(find(menu, "file.open")).not.toMatchObject({ enabled: false });
+    // Opening a bare video needs no project either.
+    expect(find(menu, "file.openVideo")).toMatchObject({
+      label: "Open Video...",
+      shortcut: "$mod+Shift+KeyO",
+    });
+    expect(find(menu, "file.openVideo")).not.toMatchObject({ enabled: false });
   });
 
   it("names undo after the command, and disables redo with nothing to redo", () => {
@@ -154,6 +228,76 @@ describe("buildAppMenu", () => {
   it("only offers the desktop file commands on desktop", () => {
     expect(find(buildAppMenu(BASE), "file.reveal")).toBeDefined();
     expect(find(buildAppMenu({ ...BASE, isTauri: false }), "file.reveal")).toBeUndefined();
+    expect(find(buildAppMenu(BASE), "file.openRecent")).toBeDefined();
+    expect(find(buildAppMenu({ ...BASE, isTauri: false }), "file.openRecent")).toBeUndefined();
+  });
+
+  it("places Open Recent right after Open Project on desktop and reflects empty vs populated lists", async () => {
+    const emptyMenu = buildAppMenu(BASE);
+    const fileIds = top(emptyMenu, "file").items.map((n) => ("id" in n ? n.id : n.kind));
+    expect(fileIds.indexOf("file.openRecent")).toBe(fileIds.indexOf("file.open") + 1);
+
+    const emptySub = find(emptyMenu, "file.openRecent");
+    expect(emptySub).toMatchObject({
+      kind: "submenu",
+      label: "Open Recent",
+      enabled: false,
+    });
+    expect(find(emptyMenu, "file.openRecent.empty")).toMatchObject({
+      kind: "item",
+      label: "No Recent Projects",
+      enabled: false,
+    });
+    expect(searchableCommands(emptyMenu).some((c) => c.id.startsWith("file.openRecent"))).toBe(false);
+
+    const populated = buildAppMenu({
+      ...BASE,
+      recentProjects: [
+        { path: "/Users/alice/exp1/labels.slp", name: "labels.slp", lastOpenedAt: 200 },
+        { path: "/Users/alice/exp2/session.pkg.slp", name: "session.pkg.slp", lastOpenedAt: 100 },
+      ],
+    });
+    const sub = find(populated, "file.openRecent");
+    expect(sub?.kind).toBe("submenu");
+    if (sub?.kind === "submenu") {
+      expect(sub.enabled).not.toBe(false);
+      expect(sub.items.map((n) => ("id" in n ? n.id : n.kind))).toEqual([
+        "file.openRecent.0",
+        "file.openRecent.1",
+        "separator",
+        "file.openRecent.clear",
+      ]);
+    }
+    expect(find(populated, "file.openRecent.0")).toMatchObject({
+      kind: "item",
+      label: "labels.slp",
+      title: "/Users/alice/exp1/labels.slp",
+    });
+    expect(find(populated, "file.openRecent.clear")).toMatchObject({
+      kind: "item",
+      label: "Clear Recent Projects",
+    });
+
+    // Analytics keys stay valid and never leak file names.
+    for (const node of all(populated)) {
+      if ("id" in node && node.kind !== "label") {
+        expect(isValidKey(menuUsageKey(node.id))).toBe(true);
+      }
+    }
+    expect(menuUsageKey("file.openRecent.0")).toBe("m:file.openRecent");
+
+    // Searchable commands include populated recent items and Clear.
+    const searchLabels = searchableCommands(populated).map((c) => `${c.group}: ${c.label}`);
+    expect(searchLabels).toContain("File: Open Recent › labels.slp");
+    expect(searchLabels).toContain("File: Open Recent › Clear Recent Projects");
+
+    // Clicking Clear Recent Projects empties the store.
+    const { useAppStore } = await import("@/stores/appStore");
+    useAppStore.setState({
+      recentProjects: [{ path: "/Users/alice/exp1/labels.slp", name: "labels.slp", lastOpenedAt: 200 }],
+    });
+    await (find(populated, "file.openRecent.clear") as { run: () => void }).run();
+    expect(useAppStore.getState().recentProjects).toEqual([]);
   });
 
   it("reflects checked state", () => {
@@ -186,20 +330,22 @@ describe("searchableCommands", () => {
   });
 
   it("lists each radio choice, marking the current one", () => {
-    const wedge = cmds.find((c) => c.label === "Edge Style: Wedge");
-    const line = cmds.find((c) => c.label === "Edge Style: Line");
-    expect(wedge?.checked).toBe(false);
-    expect(line?.checked).toBe(true);
+    const template = cmds.find((c) => c.label === "Instance Placement Method: Template");
+    const best = cmds.find((c) => c.label === "Instance Placement Method: Best");
+    expect(template?.checked).toBe(false);
+    expect(best?.checked).toBe(true);
   });
 
-  it("includes every menu, the top-level buttons, and the dynamic lists", () => {
+  it("includes every menu, Help items, View Panel shortcut, and the dynamic lists", () => {
     expect(new Set(cmds.map((c) => c.group))).toEqual(
       new Set(["File", "Go", "View", "Labels", "Analyze", "Tracks", "Predict", "Help"]),
     );
     expect(labels).toContain("Predict: Connect (Remote Training / Inference)");
-    // Listed once (the in-window Connect button isn't a second entry).
     expect(labels.filter((l) => l.startsWith("Predict: Connect"))).toHaveLength(1);
+    expect(labels).toContain("Help: Documentation");
     expect(labels).toContain("Help: Start Tutorial");
+    expect(labels).toContain("Help: Keyboard Shortcuts");
+    expect(labels).toContain("View: Open View Panel");
     expect(labels).toContain("Tracks: Delete Track › mouse2");
   });
 
@@ -229,36 +375,102 @@ describe("searchableCommands", () => {
   });
 });
 
-describe("Preferences parity (PyQt File ▸ Reset preferences to defaults…, step sizes)", () => {
-  // PyQt has the reset in File, just above Open Preferences Directory; the
-  // browser has no preferences folder but still needs the reset.
-  it("offers Reset Preferences to Defaults in the browser and on desktop", () => {
+describe("menu items that open Preferences", () => {
+  // File ▸ Preferences… holds what PyQt kept in File (Reset preferences,
+  // Open Preferences Directory), in the browser and on desktop.
+  it("has File ▸ Preferences… in the browser and on desktop", () => {
     for (const isTauri of [true, false]) {
-      const items = top(buildAppMenu({ ...BASE, isTauri }), "file").items;
-      const ids = items.map((n) => ("id" in n ? n.id : n.kind));
-      const reset = ids.indexOf("file.resetPreferences");
-      expect(reset).toBeGreaterThan(-1);
-      if (isTauri) expect(ids[reset + 1]).toBe("file.preferencesDir");
+      expect(find(buildAppMenu({ ...BASE, isTauri }), "file.preferences")).toMatchObject({ kind: "item", label: "Preferences..." });
     }
   });
 
-  // The reset must ask first, never reset straight from the menu click.
-  it("asks before resetting", async () => {
-    const { useConfirmStore } = await import("@/stores/confirmStore");
-    const item = find(buildAppMenu(BASE), "file.resetPreferences");
-    if (item?.kind !== "item") throw new Error("missing");
-    void item.run();
-    expect(useConfirmStore.getState().request?.title).toBe("Reset Preferences");
-    useConfirmStore.getState().respond(false);
-  });
-
-  // Step sizes are a preference, so the item works with no project open.
-  it("opens Go ▸ Frame Step Sizes… even with no project", async () => {
-    const { useAppStore } = await import("@/stores/appStore");
+  // Step sizes are a preference, so the item works with no project open, and
+  // lands on the setting itself.
+  it("opens Go ▸ Frame Step Sizes… at the step size setting, even with no project", async () => {
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
     const item = find(buildAppMenu({ ...BASE, projectLoaded: false }), "go.frameStepSizes");
     if (item?.kind !== "item") throw new Error("missing");
     expect(item.enabled ?? true).toBe(true);
     await item.run();
-    expect(useAppStore.getState().frameStepSizesDialogOpen).toBe(true);
+    const s = usePreferencesStore.getState();
+    expect(s.open).toBe(true);
+    expect(s.page).toBe("navigation");
+    expect(s.focusId).toBe("navigation.mediumStepSize");
+  });
+
+  it("opens Help ▸ Keyboard Shortcuts… at the shortcuts page", async () => {
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, page: "display" });
+    const item = find(buildAppMenu(BASE), "help.shortcuts");
+    if (item?.kind !== "item") throw new Error("missing");
+    await item.run();
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "shortcuts" });
+  });
+});
+
+describe("Help ▸ Share Usage Data (PyQt parity)", () => {
+  it("is a check item that reflects the setting, next to a link explaining it", () => {
+    const on = find(buildAppMenu(BASE), "help.shareUsageData");
+    expect(on).toMatchObject({ kind: "check", label: "Share Usage Data", checked: true });
+    const off = find(buildAppMenu({ ...BASE, shareUsageData: false }), "help.shareUsageData");
+    expect(off).toMatchObject({ checked: false });
+    expect(find(buildAppMenu(BASE), "help.usageData")).toMatchObject({ kind: "item", label: "About Usage Data" });
+  });
+
+  it("toggles an explicit choice and retires the first-run notice", async () => {
+    const { useAppStore } = await import("@/stores/appStore");
+    useAppStore.setState({ shareUsageData: null, usageDataNoticeSeen: false });
+    const item = () => find(buildAppMenu(BASE), "help.shareUsageData") as { run: () => void };
+
+    item().run(); // unset means on, so the first click turns it off
+    expect(useAppStore.getState().shareUsageData).toBe(false);
+    expect(useAppStore.getState().usageDataNoticeSeen).toBe(true);
+
+    item().run();
+    expect(useAppStore.getState().shareUsageData).toBe(true);
+  });
+});
+
+describe("menu usage counting", () => {
+  it("counts an item by its id when it runs, wherever it is rendered", async () => {
+    const { setAnalyticsClient } = await import("@/lib/analytics");
+    const counted: string[] = [];
+    setAnalyticsClient({ count: (key: string) => counted.push(key) } as never);
+    try {
+      const menu = buildAppMenu(BASE);
+      await (find(menu, "help.shortcuts") as { run: () => void }).run();
+      await (find(menu, "view.showLabels") as { run: () => void }).run();
+      // Search Menus runs the same nodes, so it is counted too.
+      await searchableCommands(menu).find((c) => c.id === "help.labelingTips")?.run();
+      await (find(menu, "view.openPanel") as { run: () => void }).run();
+      expect(counted).toEqual(["m:help.shortcuts", "m:view.showLabels", "m:help.labelingTips", "m:view.openPanel"]);
+    } finally {
+      setAnalyticsClient(null);
+    }
+  });
+
+  it("counts a radio by its id, never by the chosen value", async () => {
+    // Radio values can be user data (the trail node is a skeleton node name).
+    const { setAnalyticsClient } = await import("@/lib/analytics");
+    const counted: string[] = [];
+    setAnalyticsClient({ count: (key: string) => counted.push(key) } as never);
+    try {
+      const radios = all(buildAppMenu(BASE)).filter((n) => n.kind === "radio");
+      expect(radios.length).toBeGreaterThan(0);
+      for (const radio of radios) {
+        if (radio.kind === "radio") radio.select(radio.options[0].value);
+      }
+      expect(counted).toHaveLength(radios.length);
+      for (const key of counted) expect(key).toMatch(/^m:[A-Za-z][A-Za-z0-9_.-]*$/);
+    } finally {
+      setAnalyticsClient(null);
+    }
+  });
+
+  it("gives every countable node an id the service will keep as a key", () => {
+    for (const node of all(buildAppMenu(BASE))) {
+      if ("id" in node && node.kind !== "label") expect(isValidKey(menuUsageKey(node.id))).toBe(true);
+    }
   });
 });

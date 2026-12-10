@@ -6,9 +6,13 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   // File
   new: "$mod+KeyN",
   open: "$mod+KeyO",
+  // Not in SLEAP's shortcuts.yaml: File ▸ Open Video… (a video, no project).
+  "open video": "$mod+Shift+KeyO",
   save: "$mod+KeyS",
   "save as": "$mod+Shift+KeyS",
   close: "$mod+KeyQ",
+  // Opens and closes the Preferences window (the standard ⌘, / Ctrl+, key).
+  preferences: "$mod+Comma",
 
   // Navigation - frames
   "frame next": "ArrowRight",
@@ -19,6 +23,9 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "frame prev large step": "$mod+Shift+ArrowLeft",
   "goto start": "Home",
   "goto end": "End",
+  // A quick tap of Space plays/pauses; holding Space still pans the view
+  // (VideoPlayer) and a double tap still cycles the zoom (lib/spaceTap.ts).
+  "play/pause": "Space",
 
   // Navigation - labeled frames
   "goto next labeled": "Alt+ArrowRight",
@@ -26,8 +33,9 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "goto last interacted": "$mod+KeyA",
   "goto next user": "$mod+KeyU",
   "goto prev user": "$mod+Shift+KeyU",
-  "goto next suggestion": "Space",
-  "goto prev suggestion": "Shift+Space",
+  // Legacy SLEAP used Space / Shift+Space; Space is Play/Pause here.
+  "goto next suggestion": "BracketRight",
+  "goto prev suggestion": "BracketLeft",
   "goto next track spawn": "$mod+KeyE",
   "goto next qc flag": "KeyF",
   "goto prev qc flag": "Shift+KeyF",
@@ -71,6 +79,8 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   // Shift+V shows/hides non-visible nodes across the view, as in legacy SLEAP.
   // Both used to be plain V, so one press did both and the node vanished.
   "toggle node visibility": "KeyV",
+  "mark node unlabeled": "KeyU",
+  "mark node absent": "Shift+KeyU",
   "show non-visible nodes": "Shift+KeyV",
   "toggle pan mode": "KeyP",
   // B: box tool — drag on the canvas to draw a bounding box (Esc leaves it).
@@ -179,7 +189,7 @@ export function bindActions<T>(
 
 /**
  * Frame step sizes for keyboard navigation. Medium and large are only the
- * defaults: the user sets them in Go ▸ Frame Step Sizes… (appStore
+ * defaults: the user sets them in Preferences ▸ Navigation (appStore
  * `mediumStepSize` / `largeStepSize`, PyQt's "medium/large step size" prefs).
  */
 export const STEP_SIZES = {

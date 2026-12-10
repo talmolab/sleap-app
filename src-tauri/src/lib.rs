@@ -1,9 +1,19 @@
+mod analytics;
 mod app_menu;
 mod bundled_tools;
+mod connect_identity;
+mod credentials;
+mod dev_branches;
 mod environment;
+mod fs_grants;
 mod iroh_client;
+mod managed_worker;
 mod mcp_bridge;
-mod rtc;
+mod preferences_file;
+mod sleap_home;
+mod sleap_share;
+mod tray;
+pub mod mcp_shim;
 mod update_channels;
 
 use std::collections::HashMap;
@@ -37,6 +47,80 @@ fn get_initial_file(state: tauri::State<InitialFile>) -> Option<String> {
     state.0.lock().unwrap().take()
 }
 
+/// An id for this run of the app process, the same for every window and every
+/// page load in it. The diagnostics "running" sentinel records it, so a page that
+/// loads again inside the same process (a reload, or the main window recreated
+/// from the tray) recognizes its own sentinel instead of reporting a crash.
+#[tauri::command]
+fn process_instance_id() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("{}-{nanos}", std::process::id())
+    })
+    .clone()
+}
+
+/// File lists handed to a new window that are too long for its URL, by key.
+#[derive(Default)]
+struct OpenLists {
+    next: u64,
+    lists: HashMap<String, Vec<String>>,
+}
+
+impl OpenLists {
+    fn stash(&mut self, paths: Vec<String>) -> String {
+        self.next += 1;
+        let key = self.next.to_string();
+        self.lists.insert(key.clone(), paths);
+        key
+    }
+
+    fn take(&mut self, key: &str) -> Vec<String> {
+        self.lists.remove(key).unwrap_or_default()
+    }
+}
+
+struct PendingOpenLists(Mutex<OpenLists>);
+
+/// Keeps `paths` for a window about to open (`?openList=<key>`), and returns the key.
+#[tauri::command]
+fn stash_open_paths(state: tauri::State<PendingOpenLists>, paths: Vec<String>) -> String {
+    state.0.lock().unwrap().stash(paths)
+}
+
+/// Returns (and forgets) the paths kept under `key`; none if it was taken already.
+#[tauri::command]
+fn take_open_paths(state: tauri::State<PendingOpenLists>, key: String) -> Vec<String> {
+    state.0.lock().unwrap().take(&key)
+}
+
+/// Holds a `sleap://` deep-link URL passed on launch or while running, consumed once.
+struct InitialUrl(Mutex<Option<String>>);
+
+/// Returns (and consumes) the pending `sleap://` deep-link URL, if any.
+#[tauri::command]
+fn get_initial_url(state: tauri::State<InitialUrl>) -> Option<String> {
+    state.0.lock().unwrap().take()
+}
+
+fn is_sleap_deep_link(arg: &str) -> bool {
+    arg.len() >= 8 && arg[..8].eq_ignore_ascii_case("sleap://")
+}
+
+/// Grant runtime `tauri-plugin-fs` scope to a project file explicitly opened via
+/// OS file association (macOS Finder `RunEvent::Opened`), CLI argument, or
+/// Windows/Linux single-instance forwarding: the file plus its parent folder
+/// unless that is a root or home, and record it for Recent Projects re-grants.
+/// Same grant as dialog picks and drag-drop — see `fs_grants`. Any `deny` rules
+/// in `capabilities/default.json` still take precedence.
+fn allow_opened_file_in_fs_scope<R: tauri::Runtime>(app: &tauri::AppHandle<R>, path: &str) {
+    fs_grants::grant_user_opened_path(app, std::path::Path::new(path));
+}
+
 /// Read a file's raw bytes natively (`std::fs::read`), bypassing the fs plugin's
 /// per-call path scope-validation. On SMB/network mounts that validation adds
 /// multi-second cold-read latency (measured ~4 s/frame vs ~32 ms native), which
@@ -47,6 +131,17 @@ fn read_image_file(path: String) -> Result<tauri::ipc::Response, String> {
     std::fs::read(&path)
         .map(tauri::ipc::Response::new)
         .map_err(|e| format!("read_image_file({path}): {e}"))
+}
+
+/// Fast native path existence check (`std::path::Path::exists`) off the UI
+/// thread, bypassing `@tauri-apps/plugin-fs`'s per-call scope validation (which
+/// adds multi-second latency per probe on SMB/network mounts during video
+/// path resolution).
+#[tauri::command]
+async fn path_exists(path: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || std::path::Path::new(&path).exists())
+        .await
+        .unwrap_or(false)
 }
 
 /// Persistent read-handle cache: `path -> open File`. `read_range` used to
@@ -69,12 +164,60 @@ fn read_handles() -> &'static Mutex<HashMap<String, Arc<std::fs::File>>> {
 }
 
 /// Whether a path is safe to keep an open read handle for: video files only
-/// (never rewritten mid-session — see `READ_HANDLES`).
+/// (never rewritten mid-session — see `READ_HANDLES`). TIFF stacks count: the
+/// TIFF reader issues many small range reads (IFD walks, strips/tiles), which
+/// is exactly the open-per-read cost the cache removes on network mounts.
 fn is_cacheable_read_path(path: &str) -> bool {
     matches!(
         path.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref(),
-        Some("mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mpeg" | "mpg" | "ts" | "wmv")
+        Some(
+            "mp4" | "m4v" | "mov" | "avi" | "mkv" | "webm" | "mpeg" | "mpg" | "ts" | "wmv"
+                | "tif" | "tiff"
+        )
     )
+}
+
+/// Still-image extensions a folder opens as an image sequence (keep in sync with
+/// `IMAGE_FRAME_EXTS` in `src/lib/mediaNames.ts`).
+fn is_image_frame_name(name: &str) -> bool {
+    matches!(
+        name.rsplit('.').next().map(|e| e.to_ascii_lowercase()).as_deref(),
+        Some("png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff")
+    ) && name.contains('.')
+}
+
+/// The image files directly inside `path` (non-recursive) as absolute paths,
+/// or `None` when `path` is not a directory. Natively, off the UI thread, and
+/// without the fs plugin's scope check — the same trust model as
+/// `read_image_file` (the user dropped or picked this folder). Order is left to
+/// the frontend (natural sort).
+#[tauri::command]
+async fn list_image_files(path: String) -> Result<Option<Vec<String>>, String> {
+    tauri::async_runtime::spawn_blocking(move || list_image_files_impl(&path))
+        .await
+        .map_err(|e| format!("list_image_files: {e}"))?
+}
+
+fn list_image_files_impl(path: &str) -> Result<Option<Vec<String>>, String> {
+    let dir = std::path::Path::new(path);
+    if !dir.is_dir() {
+        return Ok(None);
+    }
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("list_image_files({path}): {e}"))?;
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Hidden files are never frames: a macOS AppleDouble stub
+        // (`._frame_001.png`) holds no image and would sort first (frame 0).
+        if !name.starts_with('.') && is_image_frame_name(&name) {
+            out.push(p.to_string_lossy().into_owned());
+        }
+    }
+    Ok(Some(out))
 }
 
 /// Fill `buf` from `file` starting at `offset` using POSITIONED reads, which
@@ -476,15 +619,11 @@ fn open_in_default_app(path: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Open the preferences directory (~/.sleap-app) in the OS file manager.
+/// Open the preferences directory (~/.sleap/app) in the OS file manager.
 #[tauri::command]
 fn open_preferences_directory() -> Result<(), String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    let prefs_dir = home.join(".sleap-app");
-
-    if !prefs_dir.exists() {
-        std::fs::create_dir_all(&prefs_dir).map_err(|e| e.to_string())?;
-    }
+    let prefs_dir = sleap_home::app_dir().ok_or("Could not determine home directory")?;
+    sleap_home::make_private_dir(&prefs_dir)?;
 
     let dir_str = prefs_dir.to_string_lossy().to_string();
 
@@ -546,6 +685,9 @@ struct WindowFiles(Mutex<HashMap<String, Option<String>>>);
 /// one key. Falls back to logical `normalize_path` when the file can't be
 /// canonicalized (e.g. it no longer exists), so a key is always produced.
 fn canonical_key(path: &str) -> String {
+    if path.starts_with("http://") || path.starts_with("https://") {
+        return path.to_string();
+    }
     let p = PathBuf::from(path);
     match std::fs::canonicalize(&p) {
         Ok(c) => c.to_string_lossy().into_owned(),
@@ -628,11 +770,83 @@ fn window_set_file(state: tauri::State<WindowFiles>, label: String, path: Option
     state.0.lock().unwrap().insert(label, key);
 }
 
-/// Closes the iroh connections webview `label` opened, in the background.
-fn close_iroh_connections(clients: &iroh_client::IrohClients, label: &str) {
+/// Closes the iroh connections and pair-invite listeners webview `label` opened, in the background.
+fn close_iroh_connections(
+    clients: &iroh_client::IrohClients,
+    invites: &iroh_client::IrohPairInvites,
+    label: &str,
+) {
     let clients = clients.clone();
+    let invites = invites.clone();
     let label = label.to_string();
-    tauri::async_runtime::spawn(async move { clients.close_owned_by(&label).await });
+    tauri::async_runtime::spawn(async move {
+        clients.close_owned_by(&label).await;
+        invites.close_owned_by(&label).await;
+    });
+}
+
+/// Tear down all managed sidecar processes (OverlayServe, ZmqRelay, ProgressRelay,
+/// RunningProcess) and clear the diagnostics `session.running` sentinel. Safe to
+/// call multiple times (idempotent).
+pub(crate) fn cleanup_all_sidecars_sync<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    if let Some(overlay) = app.try_state::<OverlayServe>() {
+        if let Ok(mut guard) = overlay.0.lock() {
+            for mut child in guard.drain(..) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(zmq) = app.try_state::<ZmqRelay>() {
+        if let Ok(mut guard) = zmq.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(progress) = app.try_state::<ProgressRelay>() {
+        if let Ok(mut guard) = progress.0.lock() {
+            if let Some(mut child) = guard.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    if let Some(running) = app.try_state::<RunningProcess>() {
+        if let Ok(mut guard) = running.0.lock() {
+            if let Some(child) = guard.take() {
+                let _ = child.kill();
+            }
+        }
+    }
+    if let Ok(dir) = app.path().app_local_data_dir() {
+        let _ = std::fs::remove_file(dir.join("sleap-logs").join("session.running"));
+    }
+}
+
+/// Cleanly stop the managed worker, remove the tray icon, tear down all sidecars,
+/// remove `session.running`, and exit the app process. Callers decide
+/// `cancel_worker_jobs` AFTER asking the user (frontend `quitApp`); this never
+/// prompts.
+pub(crate) async fn quit_app_clean_internal<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    cancel_worker_jobs: bool,
+) {
+    let _ = managed_worker::stop_managed_worker_internal(app, cancel_worker_jobs).await;
+    tray::remove_tray(app);
+    cleanup_all_sidecars_sync(app);
+    app.exit(0);
+}
+
+#[tauri::command]
+async fn app_quit_clean<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    cancel_worker_jobs: Option<bool>,
+) -> Result<(), String> {
+    quit_app_clean_internal(&app, cancel_worker_jobs.unwrap_or(false)).await;
+    Ok(())
 }
 
 /// SPIKE (spike/tauri-localhost-origin): the inlined "sleap" plugin bundling the range
@@ -656,19 +870,35 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             copy_file,
             remove_file,
             get_initial_file,
+            process_instance_id,
+            get_initial_url,
             resolve_open,
             window_set_file,
+            stash_open_paths,
+            take_open_paths,
             read_image_file,
+            list_image_files,
+            path_exists,
             reveal_in_file_manager,
             open_in_default_app,
             open_preferences_directory,
+            preferences_file::preferences_file_update,
             computer_name,
+            fs_grants::pick_open_paths,
+            fs_grants::pick_save_path,
+            fs_grants::regrant_trusted_project,
+            fs_grants::forget_trusted_projects,
             environment::detect_uv,
             environment::detect_gpu,
             environment::detect_accelerator,
             environment::detect_sleap_nn_extras,
+            environment::check_sleap_nn_versions,
             environment::gpu_stats,
             environment::check_wandb_auth,
+            credentials::credential_status,
+            credentials::credential_verify,
+            credentials::credential_sign_in,
+            credentials::credential_sign_out,
             environment::list_uv_tools,
             environment::list_python_interpreters,
             environment::list_downloadable_pythons,
@@ -689,23 +919,52 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             environment::stop_overlay_serve,
             environment::start_progress_relay,
             environment::stop_progress_relay,
-            rtc::rtc_join_room,
-            rtc::rtc_connect_worker,
-            rtc::rtc_send,
-            rtc::rtc_disconnect_worker,
-            rtc::rtc_leave_room,
             iroh_client::iroh_connect,
             iroh_client::iroh_send,
             iroh_client::iroh_disconnect,
             iroh_client::iroh_blob_open,
             iroh_client::iroh_blob_read_range,
             iroh_client::iroh_blob_close,
+            iroh_client::iroh_pair_invite_start,
+            iroh_client::iroh_pair_invite_reply,
+            iroh_client::iroh_pair_invite_cancel,
+            connect_identity::connect_identity_pubkey,
+            connect_identity::connect_identity_sign,
+            connect_identity::connect_identity_migrate,
+            connect_identity::read_legacy_path_mappings,
             update_channels::check_update,
-            update_channels::install_update,
+            update_channels::download_update,
+            update_channels::downloaded_update,
+            update_channels::install_downloaded_update,
+            dev_branches::list_dev_branches,
             mcp_bridge::mcp_start,
             mcp_bridge::mcp_stop,
             mcp_bridge::mcp_status,
             mcp_bridge::mcp_response,
+            analytics::analytics_post,
+            analytics::system_info,
+            sleap_share::sleap_share_load_credentials,
+            sleap_share::sleap_share_save_credentials,
+            sleap_share::sleap_share_clear_credentials,
+            sleap_share::sleap_share_temp_path,
+            sleap_share::sleap_share_upload_file,
+            sleap_share::sleap_share_cancel_upload,
+            managed_worker::managed_worker_status,
+            managed_worker::managed_worker_start,
+            managed_worker::managed_worker_stop,
+            managed_worker::managed_worker_pair_code,
+            managed_worker::managed_worker_revoke_client,
+            managed_worker::managed_worker_stop_external,
+            managed_worker::managed_worker_set_close_to_tray,
+            managed_worker::managed_worker_gpu_hold_begin,
+            managed_worker::managed_worker_gpu_hold_end,
+            tray::managed_worker_take_tray_action,
+            app_quit_clean,
+            mcp_bridge::mcp_open_install_link,
+            mcp_bridge::mcp_install_claude_extension,
+            mcp_bridge::mcp_write_tool_cache,
+            mcp_bridge::mcp_read_app_config,
+            mcp_bridge::mcp_write_app_config,
         ])
         .build()
 }
@@ -723,9 +982,9 @@ fn pick_localhost_port() -> u16 {
 }
 
 /// Path of the file that remembers the localhost port between launches
-/// (`~/.sleap-app/localhost-port`).
+/// (`~/.sleap/app/localhost-port`; resolved after `sleap_home::migrate_at_startup`).
 fn localhost_port_file() -> Option<PathBuf> {
-  dirs::home_dir().map(|h| h.join(".sleap-app").join("localhost-port"))
+  sleap_home::app_dir().map(|d| d.join("localhost-port"))
 }
 
 /// Can we currently bind `127.0.0.1:<port>` (i.e. is the port free)? There's an
@@ -740,7 +999,7 @@ fn port_is_free(port: u16) -> bool {
 /// WebKitGTK, and WebView2 all key `localStorage` + `IndexedDB` by origin *including the
 /// port*, so a fresh random port every launch would silently reset persisted UI prefs,
 /// the selected Python env, connect settings, and auth tokens. We remember the chosen
-/// port in `~/.sleap-app/localhost-port` and reuse it while it's still free; only if it's
+/// port in `~/.sleap/app/localhost-port` and reuse it while it's still free; only if it's
 /// taken (a second instance, some other process) do we pick a new free port and rewrite
 /// the file. File I/O is best-effort — any failure just falls through to a fresh pick.
 fn resolve_localhost_port() -> u16 {
@@ -760,12 +1019,37 @@ fn resolve_localhost_port() -> u16 {
   let port = pick_localhost_port();
   if let Some(path) = port_file {
     if let Some(parent) = path.parent() {
-      let _ = std::fs::create_dir_all(parent);
+      let _ = sleap_home::make_private_dir(parent);
     }
     let _ = std::fs::write(&path, port.to_string());
   }
   port
 }
+
+/// The `http://localhost` origin's port (0 when the app isn't served over it),
+/// chosen once at startup by `build_then`'s `prepare` in `run`.
+struct LocalhostPort(u16);
+
+/// Build the app, then run `prepare`: the startup steps that change state shared
+/// between launches (the settings folder, the saved port).
+///
+/// A second launch never gets to them. The single-instance plugin, registered
+/// first, hands off to the running app and exits while plugins are being set up,
+/// which happens inside `build`. The builder's own `setup` hook (the windows) runs
+/// later still, in `App::run`, so it can rely on what `prepare` did.
+fn build_then<R: tauri::Runtime>(
+  builder: tauri::Builder<R>,
+  context: tauri::Context<R>,
+  prepare: impl FnOnce(&tauri::App<R>) -> tauri::Result<()>,
+) -> tauri::Result<tauri::App<R>> {
+  let app = builder.build(context)?;
+  prepare(&app)?;
+  Ok(app)
+}
+
+/// Something about the settings folder the user has to know, if anything (see
+/// `sleap_home::migrate_at_startup`). Shown once the main window exists.
+struct StartupNotice(Option<String>);
 
 /// Runtime replacement for the old static `capabilities/localhost.json`: grants the
 /// main window's permission set to the `http://localhost:<port>` REMOTE origin for the
@@ -795,7 +1079,49 @@ fn localhost_capability(port: u16) -> String {
     "fs:allow-exists",
     "fs:allow-stat",
     "fs:allow-rename",
-    {{ "identifier": "fs:scope", "allow": [{{ "path": "**" }}, {{ "path": "$HOME/.sleap-connect/**" }}, {{ "path": "$HOME/.sleap-rtc/**" }}] }},
+    {{
+      "identifier": "fs:scope",
+      "allow": [
+        {{ "path": "$APPLOCALDATA/**" }},
+        {{ "path": "$APPCACHE/**" }},
+        {{ "path": "$APPDATA/**" }},
+        {{ "path": "$APPCONFIG/**" }},
+        {{ "path": "$APPLOG/**" }},
+        {{ "path": "$TEMP/**" }},
+        {{ "path": "$DESKTOP/**" }},
+        {{ "path": "$DOCUMENT/**" }},
+        {{ "path": "$DOWNLOAD/**" }},
+        {{ "path": "$VIDEO/**" }},
+        {{ "path": "$PICTURE/**" }},
+        {{ "path": "/Volumes/**" }},
+        {{ "path": "/mnt/**" }},
+        {{ "path": "/media/**" }}
+      ],
+      "deny": [
+        {{ "path": "$HOME/.sleap/app/**" }},
+        {{ "path": "$HOME/.sleap/connect/**" }},
+        {{ "path": "$HOME/.sleap-app/**" }},
+        {{ "path": "$HOME/.sleap-connect/**" }},
+        {{ "path": "$HOME/.sleap-rtc/**" }},
+        {{ "path": "$HOME/.ssh/**" }},
+        {{ "path": "$HOME/.aws/**" }},
+        {{ "path": "$HOME/.gnupg/**" }},
+        {{ "path": "$HOME/.kube/**" }},
+        {{ "path": "$HOME/.config/gh/**" }},
+        {{ "path": "$HOME/.config/gcloud/**" }},
+        {{ "path": "$HOME/.docker/**" }},
+        {{ "path": "$HOME/.netrc" }},
+        {{ "path": "$HOME/.npmrc" }},
+        {{ "path": "$HOME/.pypirc" }},
+        {{ "path": "$HOME/.git-credentials" }},
+        {{ "path": "$HOME/.bash_history" }},
+        {{ "path": "$HOME/.zsh_history" }},
+        {{ "path": "/etc/**" }},
+        {{ "path": "/private/etc/**" }},
+        {{ "path": "/proc/**" }},
+        {{ "path": "/sys/**" }}
+      ]
+    }},
     "dialog:default",
     "dialog:allow-open",
     "dialog:allow-save",
@@ -826,6 +1152,7 @@ fn localhost_capability(port: u16) -> String {
     "core:window:allow-set-title",
     "core:window:allow-set-focus",
     "core:window:allow-show",
+    "core:window:allow-hide",
     "core:window:allow-unminimize",
     "core:webview:allow-create-webview-window",
     "sleap:default"
@@ -872,12 +1199,12 @@ pub fn run() {
   // (impossible this early, but harmless either way) -- never a fatal state.
   let _ = rustls::crypto::ring::default_provider().install_default();
 
-  // Extract the first non-flag argument as a file path to open on launch.
-  // Resolve to absolute path so the frontend FS plugin can read it.
-  let file_arg = std::env::args()
-      .skip(1)
-      .find(|a| !a.starts_with('-'))
-      .map(|p| {
+  // Extract the first non-flag argument as either a `sleap://` deep link or a
+  // local file path to open on launch.
+  let first_arg = std::env::args().skip(1).find(|a| !a.starts_with('-'));
+  let (file_arg, url_arg) = match first_arg {
+      Some(arg) if is_sleap_deep_link(&arg) => (None, Some(arg)),
+      Some(p) => {
           let path = PathBuf::from(&p);
           let abs = if path.is_relative() {
               std::env::current_dir()
@@ -889,10 +1216,11 @@ pub fn run() {
           // Normalize to remove .. segments (Tauri FS plugin rejects them).
           // We use logical normalization instead of canonicalize() because
           // canonicalize() fails if the file doesn't exist.
-          normalize_path(abs)
-      })
-      .map(|p| p.to_string_lossy().into_owned());
-  println!("[sleap-label] file_arg: {:?}", file_arg);
+          (Some(normalize_path(abs).to_string_lossy().into_owned()), None)
+      }
+      None => (None, None),
+  };
+  println!("[sleap-label] file_arg: {:?}, url_arg: {:?}", file_arg, url_arg.as_deref().map(|_| "<sleap://...>"));
 
   // SPIKE (spike/tauri-localhost-origin): serve the frontend over http://localhost
   // for any BUNDLED build so WKWebView grants crossOriginIsolated (→ SharedArrayBuffer
@@ -910,23 +1238,63 @@ pub fn run() {
   // in our env before the first WebView spawns its WebKitWebProcess, which inherits it.
   #[cfg(target_os = "linux")]
   std::env::set_var("JSC_useSharedArrayBuffer", "1");
-  // Resolved once here (persisted port reused when free, else a fresh free pick), then
-  // reused for the localhost server, the window URL, and the runtime capability so all
-  // three always agree. A STABLE port keeps the origin stable across launches, which is
-  // what preserves origin-scoped localStorage/IndexedDB (prefs, Python env, auth). 0
-  // when unused (tauri:// / dev).
-  let localhost_port = if use_localhost { resolve_localhost_port() } else { 0 };
 
-  let mut builder = tauri::Builder::default()
+  let mut builder = tauri::Builder::default();
+
+  // Windows & Linux deliver `sleap://` deep links and file opens by launching a
+  // second process with the URL/path in argv. Forward them to the running
+  // instance via single-instance so an existing session handles routing cleanly.
+  // Keep it the FIRST plugin: the second process exits in its setup, before any
+  // other plugin starts and before `build_then` touches anything shared.
+  #[cfg(any(target_os = "windows", target_os = "linux"))]
+  {
+    use tauri::{Emitter, Manager};
+    builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+      if let Some(arg) = argv.into_iter().skip(1).find(|a| !a.starts_with('-')) {
+        if is_sleap_deep_link(&arg) {
+          *app.state::<InitialUrl>().0.lock().unwrap() = Some(arg);
+          let _ = app.emit("open-url", ());
+          return;
+        }
+        let path = PathBuf::from(&arg);
+        let abs = if path.is_relative() {
+          PathBuf::from(cwd).join(&path)
+        } else {
+          path
+        };
+        let normalized = normalize_path(abs).to_string_lossy().into_owned();
+        allow_opened_file_in_fs_scope(app, &normalized);
+        *app.state::<InitialFile>().0.lock().unwrap() = Some(normalized);
+        let _ = app.emit("open-file", ());
+        return;
+      }
+      if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+      }
+    }));
+  }
+
+  let initial_file_for_scope = file_arg.clone();
+  builder = builder
     .manage(InitialFile(Mutex::new(file_arg)))
+    .manage(InitialUrl(Mutex::new(url_arg)))
+    .manage(sleap_share::SleapShareUploads::default())
     .manage(RunningProcess(Mutex::new(None)))
     .manage(ZmqRelay(Mutex::new(None)))
     .manage(ProgressRelay(Mutex::new(None)))
     .manage(OverlayServe(Mutex::new(Vec::new())))
     .manage(WriteHandle(Mutex::new(None)))
     .manage(WindowFiles(Mutex::new(HashMap::new())))
-    .manage(tokio::sync::Mutex::new(rtc::RtcState::new()))
+    .manage(PendingOpenLists(Mutex::default()))
     .manage(iroh_client::IrohClients::default())
+    .manage(iroh_client::IrohPairInvites::default())
+    .manage(managed_worker::ManagedWorker::default())
+    .manage(managed_worker::GpuHolds::default())
+    .manage(managed_worker::OverlayGpuHold::default())
+    .manage(tray::PendingTrayActions::default())
+    .manage(update_channels::DownloadedUpdate::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
     // crashed) drop its claim so a later open can't be mis-routed to a dead
     // window. The frontend keeps the map otherwise (window_set_file).
@@ -936,21 +1304,61 @@ pub fn run() {
     .on_page_load(|webview, payload| {
       if payload.event() == tauri::webview::PageLoadEvent::Started {
         use tauri::Manager;
-        close_iroh_connections(webview.state::<iroh_client::IrohClients>().inner(), webview.label());
+        // A reload abandons the page's GPU holds (its finally{} never runs).
+        managed_worker::release_gpu_holds_for(webview.app_handle(), webview.label());
+        close_iroh_connections(
+          webview.state::<iroh_client::IrohClients>().inner(),
+          webview.state::<iroh_client::IrohPairInvites>().inner(),
+          webview.label(),
+        );
       }
     })
-    // Native menu bar clicks (macOS): the web app runs the item by its id.
-    .on_menu_event(|app, event| app_menu::forward_menu_event(app, event.id().as_ref()))
+    // Native menu bar clicks (macOS) + tray menu clicks (`tray.*` ids).
+    // Dispatched here once so recreating the tray icon across start/stop cycles
+    // never accumulates duplicate global menu event listeners.
+    .on_menu_event(|app, event| {
+      let id = event.id().as_ref();
+      if id.starts_with("tray.") {
+        tray::handle_tray_menu_event(app, id);
+      } else {
+        app_menu::forward_menu_event(app, id);
+      }
+    })
     .on_window_event(|window, event| {
-      if let tauri::WindowEvent::Destroyed = event {
-        use tauri::Manager;
-        window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());
-        close_iroh_connections(window.state::<iroh_client::IrohClients>().inner(), window.label());
-        // The diagnostics "running" sentinel is intentionally NOT cleared here:
-        // with multiple windows (File > New Project spawns a sibling) a per-window
-        // Destroyed would clear the SHARED sentinel while other windows are still
-        // alive. It means "the app is running" and is cleared once, on
-        // RunEvent::Exit (see app.run below) — reliable even for the macOS Cmd+Q.
+      // OS drag-and-drop onto a window: grant the dropped files/folders their fs
+      // scope from the native event (see fs_grants::grant_on_window_drop for why
+      // this is a WINDOW event and why the grant lands before the page's reads).
+      fs_grants::grant_on_window_drop(window, event);
+      use tauri::{Emitter, Manager};
+      match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+          // Close-to-tray (opt-in): ONLY when closing the last window, the
+          // managed worker is active, close_to_tray is explicitly enabled, AND a
+          // tray icon actually exists to bring the window back. Without an icon
+          // the close proceeds and the frontend's quit flow (with its running-
+          // job prompt) decides; it never hides into nothing.
+          let is_last = window.app_handle().webview_windows().len() <= 1;
+          if is_last && tray::can_hide_to_tray(window.app_handle()) {
+            api.prevent_close();
+            let _ = window.hide();
+            let _ = window.app_handle().emit("managed-worker-hidden-to-tray", ());
+          }
+        }
+        tauri::WindowEvent::Destroyed => {
+          managed_worker::release_gpu_holds_for(window.app_handle(), window.label());
+          window.state::<WindowFiles>().0.lock().unwrap().remove(window.label());
+          close_iroh_connections(
+            window.state::<iroh_client::IrohClients>().inner(),
+            window.state::<iroh_client::IrohPairInvites>().inner(),
+            window.label(),
+          );
+          // The diagnostics "running" sentinel is intentionally NOT cleared here:
+          // with multiple windows (File > New Project spawns a sibling) a per-window
+          // Destroyed would clear the SHARED sentinel while other windows are still
+          // alive. It means "the app is running" and is cleared once, on
+          // RunEvent::Exit (see app.run below) — reliable even for the macOS Cmd+Q.
+        }
+        _ => {}
       }
     })
     // All native commands live in the inlined `sleap` plugin (see sleap_plugin()) so they
@@ -961,31 +1369,41 @@ pub fn run() {
     .plugin(tauri_plugin_shell::init())
     .plugin(tauri_plugin_updater::Builder::new().build())
     .plugin(tauri_plugin_process::init())
+    .plugin(tauri_plugin_deep_link::init())
+    // Reopen the main window at the size, position and maximized/fullscreen
+    // state it was closed at (saved to the app config dir; 1280×800 below is
+    // only the first-launch size). Only "main": the extra `main-<time>` windows
+    // (⌘N, training visualizations; see newInstance.ts) have one-off labels
+    // that would pile up in the file.
+    // Visibility is not restored, so a window hidden to the tray still opens.
+    .plugin(
+      tauri_plugin_window_state::Builder::new()
+        .with_state_flags(
+          tauri_plugin_window_state::StateFlags::SIZE
+            | tauri_plugin_window_state::StateFlags::POSITION
+            | tauri_plugin_window_state::StateFlags::MAXIMIZED
+            | tauri_plugin_window_state::StateFlags::FULLSCREEN,
+        )
+        .with_filter(|label| label == "main")
+        .build(),
+    )
     // SPIKE (spike/tauri-localhost-origin): expose read_range + file_size as an INLINED
     // plugin so they're reachable from the http://localhost (remote) origin — bare custom
     // commands are blocked there (see build.rs). Command names become
     // `plugin:sleap|read_range` / `plugin:sleap|file_size` (see nativeRange.ts).
     .plugin(sleap_plugin());
 
-  // Register the localhost HTTP server only when we actually serve over it
-  // (bundled build + flag on). Inject COOP/COEP on every response — the plugin does
-  // NOT set them itself, and without them the http origin wouldn't be isolated either.
-  if use_localhost {
-    builder = builder.plugin(
-      tauri_plugin_localhost::Builder::new(localhost_port)
-        .host("localhost")
-        .on_request(|_req, resp| {
-          resp.add_header("Cross-Origin-Opener-Policy", "same-origin");
-          resp.add_header("Cross-Origin-Embedder-Policy", "require-corp");
-        })
-        .build(),
-    );
-  }
-
   let builder = builder.setup(move |app| {
     use tauri::Manager; // for add_capability (dynamic-acl)
+    // Keep the WebView out of the sensitive ~/.sleap folders wherever
+    // $SLEAP_HOME / $SLEAP_CONNECT_HOME put them (the static deny list only
+    // names $HOME/.sleap/...).
+    sleap_home::forbid_sensitive_dirs(app.handle());
     // Linux: where the bundled ffmpeg/ffprobe resources live (#507).
     bundled_tools::init(app.handle());
+    // Point an existing ~/.sleap/app/bin/sleap-mcp at this app (after an update
+    // or a move). Only if the user set up AI access before; off the main thread.
+    std::thread::spawn(mcp_bridge::refresh_launcher_at_startup);
     if cfg!(debug_assertions) {
       // iroh and its networking stack log every packet path at Info (e.g.
       // `poll_send; network_path=...` spans), which buried the app's own
@@ -1041,6 +1459,10 @@ pub fn run() {
       app.set_menu(menu)?;
     }
 
+    if let Some(ref initial_path) = initial_file_for_scope {
+      allow_opened_file_in_fs_scope(app.handle(), initial_path);
+    }
+
     // Build the main window here (removed from tauri.conf.json) so its URL can be
     // http://localhost:PORT in release. Dev / flag-off use WebviewUrl::App, which
     // resolves to the Vite devUrl (debug) or the tauri:// scheme (release).
@@ -1048,6 +1470,7 @@ pub fn run() {
     // build-time (local) capabilities don't apply — grant the same permission set to
     // the auto-picked origin at runtime (replaces the old static localhost.json, which
     // could only pin a fixed port). Must be added before the window's webview loads.
+    let localhost_port = app.state::<LocalhostPort>().0;
     if use_localhost {
       app.add_capability(localhost_capability(localhost_port))?;
     }
@@ -1061,12 +1484,30 @@ pub fn run() {
     } else {
       tauri::WebviewUrl::App("index.html".into())
     };
-    tauri::WebviewWindowBuilder::new(app, "main", url)
+    app.manage(tray::MainWindowUrl(url.clone()));
+    let mut main_window = tauri::WebviewWindowBuilder::new(app, "main", url)
       .title("SLEAP")
       .inner_size(1280.0, 800.0)
       .min_inner_size(800.0, 600.0)
-      .resizable(true)
-      .build()?;
+      .resizable(true);
+    // Hand ~/.sleap/app/preferences.json to the page before its scripts run, so
+    // a fresh origin (new localhost port, cleared WebView) can restore the
+    // preferences before any store reads localStorage (restorePreferences.ts).
+    if let Some(script) = preferences_file::restore_init_script() {
+      main_window = main_window.initialization_script(&script);
+    }
+    let main_window = main_window.build()?;
+
+    if let Some(text) = &app.state::<StartupNotice>().0 {
+      use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+      app
+        .dialog()
+        .message(text)
+        .title("SLEAP settings folder")
+        .kind(MessageDialogKind::Warning)
+        .parent(&main_window)
+        .show(|_| {});
+    }
 
     Ok(())
   });
@@ -1082,20 +1523,68 @@ pub fn run() {
   #[cfg(debug_assertions)]
   let builder = builder.plugin(tauri_plugin_pilot::init());
 
-  let app = builder
-    .build(tauri::generate_context!())
-    .expect("error while building tauri application");
-
-  app.run(|_app_handle, _event| {
+  let app = build_then(builder, tauri::generate_context!(), |app| {
     use tauri::Manager;
-    // Clear the diagnostics "running" sentinel exactly once, when the app is
-    // actually exiting. RunEvent::Exit fires on every quit path — including the
-    // macOS predefined Cmd+Q, which terminates the process without reliably running
-    // the per-window Destroyed handler — so a clean quit never leaves the sentinel
-    // behind (which would falsely re-trigger the crash-recovery prompt next launch).
-    if matches!(&_event, tauri::RunEvent::Exit) {
-      if let Ok(dir) = _app_handle.path().app_local_data_dir() {
-        let _ = std::fs::remove_file(dir.join("sleap-logs").join("session.running"));
+    // Import the old ~/.sleap-app into ~/.sleap/app (once) before anything below
+    // reads the app's folder (the connect key, the preferences backup, trusted
+    // projects, the AI-app bridge). See sleap_home.rs.
+    app.manage(StartupNotice(sleap_home::migrate_at_startup()));
+    // These two find the app's folder when they're made.
+    app.manage(fs_grants::TrustedProjects::default());
+    app.manage(connect_identity::ConnectIdentity::default());
+
+    // Resolved once here (persisted port reused when free, else a fresh free pick), then
+    // reused for the localhost server, the window URL, and the runtime capability so all
+    // three always agree. A STABLE port keeps the origin stable across launches, which is
+    // what preserves origin-scoped localStorage/IndexedDB (prefs, Python env, auth). 0
+    // when unused (tauri:// / dev).
+    let localhost_port = if use_localhost { resolve_localhost_port() } else { 0 };
+    app.manage(LocalhostPort(localhost_port));
+    // Register the localhost HTTP server only when we actually serve over it
+    // (bundled build + flag on). Inject COOP/COEP on every response — the plugin does
+    // NOT set them itself, and without them the http origin wouldn't be isolated either.
+    if use_localhost {
+      app.handle().plugin(
+        tauri_plugin_localhost::Builder::new(localhost_port)
+          .host("localhost")
+          .on_request(|_req, resp| {
+            resp.add_header("Cross-Origin-Opener-Policy", "same-origin");
+            resp.add_header("Cross-Origin-Embedder-Policy", "require-corp");
+          })
+          .build(),
+      )?;
+    }
+    Ok(())
+  })
+  .expect("error while building tauri application");
+
+  app.run(|app_handle, event| {
+    // Tear down ManagedWorker + all sidecars (OverlayServe, ZmqRelay, ProgressRelay,
+    // RunningProcess) and clear the diagnostics "running" sentinel on EVERY exit path
+    // — including macOS native Cmd+Q — so quitting never leaks child processes or
+    // falsely re-triggers crash-recovery on next launch.
+    //
+    // Exits that reach here without our quit prompt (Dock ▸ Quit and logout on
+    // macOS go straight to applicationWillTerminate, which can't be cancelled;
+    // OS shutdown elsewhere) take the safe choice: stop serving, leave any
+    // remote job running detached (teardown never cancels jobs). In-app quits
+    // (menu, window close, tray, update-and-relaunch) ask first in the frontend.
+    if let tauri::RunEvent::ExitRequested { code, .. } = &event {
+      update_channels::note_exit_requested(app_handle, *code);
+    }
+    if matches!(&event, tauri::RunEvent::Exit) {
+      managed_worker::teardown_sync(app_handle);
+      cleanup_all_sidecars_sync(app_handle);
+      // Last: a downloaded update goes in as SLEAP quits. On Windows the
+      // installer kills a SLEAP that's still running, so teardown goes first.
+      update_channels::install_on_exit(app_handle);
+    }
+    // macOS: clicking the Dock icon while hidden to tray (no visible windows) brings
+    // the main window back to the foreground.
+    #[cfg(target_os = "macos")]
+    if let tauri::RunEvent::Reopen { has_visible_windows, .. } = &event {
+      if !*has_visible_windows {
+        tray::show_or_recreate_main_window(app_handle);
       }
     }
     // macOS delivers files opened via Finder / a file association ("Open With",
@@ -1114,17 +1603,26 @@ pub fn run() {
     // they can't double-load the same file.
     #[cfg(target_os = "macos")]
     {
-      use tauri::Emitter;
-      if let tauri::RunEvent::Opened { urls } = _event {
-        if let Some(path) = urls
+      use tauri::{Emitter, Manager};
+      if let tauri::RunEvent::Opened { urls } = event {
+        if let Some(deep_link) = urls
+          .iter()
+          .find(|u| u.scheme().eq_ignore_ascii_case("sleap"))
+          .map(|u| u.as_str().to_string())
+        {
+          println!("[sleap-label] opened deep link (sleap://...)");
+          *app_handle.state::<InitialUrl>().0.lock().unwrap() = Some(deep_link);
+          let _ = app_handle.emit("open-url", ());
+        } else if let Some(path) = urls
           .iter()
           .filter_map(|u| u.to_file_path().ok())
           .next()
           .map(|p| p.to_string_lossy().into_owned())
         {
           println!("[sleap-label] opened file: {path}");
-          *_app_handle.state::<InitialFile>().0.lock().unwrap() = Some(path);
-          let _ = _app_handle.emit("open-file", ());
+          allow_opened_file_in_fs_scope(app_handle, &path);
+          *app_handle.state::<InitialFile>().0.lock().unwrap() = Some(path);
+          let _ = app_handle.emit("open-file", ());
         }
       }
     }
@@ -1135,11 +1633,110 @@ pub fn run() {
 mod tests {
     use super::*;
 
+    #[test]
+    fn open_lists_are_kept_apart_and_taken_once() {
+        let mut lists = OpenLists::default();
+        let a = lists.stash(vec!["/a.png".into(), "/b.png".into()]);
+        let b = lists.stash(vec!["/c.png".into()]);
+        assert_eq!(lists.take(&a), vec!["/a.png", "/b.png"]);
+        assert!(lists.take(&a).is_empty());
+        assert_eq!(lists.take(&b), vec!["/c.png"]);
+    }
+
+    #[test]
+    fn tiff_stacks_get_cached_read_handles() {
+        assert!(is_cacheable_read_path("/data/stack.tif"));
+        assert!(is_cacheable_read_path("C:\\data\\Stack.TIFF"));
+        assert!(is_cacheable_read_path("/data/clip.mp4"));
+        assert!(!is_cacheable_read_path("/data/labels.slp"));
+    }
+
+    #[test]
+    fn list_image_files_lists_only_visible_images_of_a_directory() {
+        let dir = std::env::temp_dir().join(format!("sleap-list-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for name in [
+            "frame_10.png",
+            "frame_2.PNG",
+            "a.tif",
+            "notes.txt",
+            "noext",
+            "._frame_2.PNG",
+            ".hidden.tif",
+            ".DS_Store",
+        ] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::write(dir.join("sub").join("deep.png"), b"x").unwrap();
+        let mut got: Vec<String> = list_image_files_impl(dir.to_str().unwrap())
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .map(|p| std::path::Path::new(&p).file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        got.sort();
+        assert_eq!(got, vec!["a.tif", "frame_10.png", "frame_2.PNG"]);
+        // A file (not a directory) is not a folder target.
+        assert_eq!(list_image_files_impl(dir.join("a.tif").to_str().unwrap()).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn map(entries: &[(&str, Option<&str>)]) -> HashMap<String, Option<String>> {
         entries
             .iter()
             .map(|(l, p)| (l.to_string(), p.map(|s| s.to_string())))
             .collect()
+    }
+
+    /// A second launch leaves while plugins are set up (the single-instance
+    /// plugin exits the process; here, the plugin fails). It must not have
+    /// touched the settings folder or the saved port by then.
+    #[test]
+    fn shared_state_is_untouched_until_every_plugin_is_set_up() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tauri::Manager;
+        let start = |second_launch: bool| {
+            let prepared = AtomicBool::new(false);
+            let plugin = tauri::plugin::Builder::<tauri::test::MockRuntime>::new("first")
+                .setup(move |app, _| {
+                    // Not there yet: `prepare` comes after the plugins.
+                    assert!(app.try_state::<LocalhostPort>().is_none());
+                    if second_launch { Err("handed off".into()) } else { Ok(()) }
+                })
+                .build();
+            let app = build_then(
+                tauri::test::mock_builder().plugin(plugin),
+                tauri::test::mock_context(tauri::test::noop_assets()),
+                |app| {
+                    prepared.store(true, Ordering::SeqCst);
+                    app.manage(LocalhostPort(1430));
+                    Ok(())
+                },
+            );
+            assert_eq!(app.is_ok(), !second_launch);
+            if let Ok(app) = app {
+                assert_eq!(app.state::<LocalhostPort>().0, 1430);
+            }
+            prepared.load(Ordering::SeqCst)
+        };
+        assert!(start(false));
+        assert!(!start(true));
+    }
+
+    /// `run` must do both shared steps in `build_then`'s `prepare`, nowhere else,
+    /// and register the single-instance plugin first.
+    #[test]
+    fn run_changes_shared_state_only_after_the_single_instance_check() {
+        let src = include_str!("lib.rs").replace("\r\n", "\n");
+        let run = &src[src.find("\npub fn run() {").unwrap()..src.find("\n#[cfg(test)]\nmod tests").unwrap()];
+        let prepare = run.find("build_then(").expect("run uses build_then");
+        for step in ["sleap_home::migrate_at_startup()", "resolve_localhost_port()"] {
+            assert_eq!(run.matches(step).count(), 1, "{step}");
+            assert!(run.find(step).unwrap() > prepare, "{step} must run inside build_then");
+        }
+        let first_plugin = run.find(".plugin(").unwrap();
+        assert!(run[first_plugin..].starts_with(".plugin(tauri_plugin_single_instance::init("));
     }
 
     #[test]
@@ -1244,7 +1841,9 @@ mod tests {
         // A non-existent path can't be canonicalized, so the logical-normalize
         // fallback collapses `..` (and keeps it absolute).
         let k = canonical_key("/tmp/sub/../does-not-exist-xyz.slp");
-        assert_eq!(k, "/tmp/does-not-exist-xyz.slp");
+        // (On Windows "/tmp" is on the current drive: C:	mp...)
+        let drive = if cfg!(windows) { &k[..2] } else { "" };
+        assert_eq!(PathBuf::from(&k), PathBuf::from(format!("{drive}/tmp/does-not-exist-xyz.slp")));
     }
 
     #[test]
@@ -1266,5 +1865,178 @@ mod tests {
             .into_owned();
         assert_eq!(canonical_key(&direct), canonical_key(&dotted));
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn canonical_key_preserves_http_urls() {
+        let u = "https://slp.sh/abc123/labels.slp";
+        assert_eq!(canonical_key(u), u);
+        let local = "http://127.0.0.1:8787/abc123/labels.slp";
+        assert_eq!(canonical_key(local), local);
+    }
+
+    #[test]
+    fn localhost_capability_narrows_fs_scope_and_denies_secrets() {
+        let raw = localhost_capability(1430);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).expect("localhost_capability must be valid JSON");
+        let perms = parsed["permissions"]
+            .as_array()
+            .expect("permissions must be an array");
+        let fs_scope = perms
+            .iter()
+            .find(|p| p.get("identifier").and_then(|i| i.as_str()) == Some("fs:scope"))
+            .expect("fs:scope permission must be present");
+
+        let allow_paths: Vec<&str> = fs_scope["allow"]
+            .as_array()
+            .expect("allow array")
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        assert!(
+            !allow_paths.contains(&"**"),
+            "fs:scope must not grant blanket ** wildcard access"
+        );
+        assert!(
+            !allow_paths.contains(&"$HOME/.sleap-connect/**"),
+            "fs:scope must not grant WebView access to ~/.sleap-connect"
+        );
+        assert!(
+            !allow_paths.contains(&"$HOME/.sleap-rtc/**"),
+            "fs:scope must not grant WebView access to ~/.sleap-rtc"
+        );
+
+        let deny_paths: Vec<&str> = fs_scope["deny"]
+            .as_array()
+            .expect("deny array")
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        assert!(deny_paths.contains(&"$HOME/.sleap/app/**"));
+        assert!(deny_paths.contains(&"$HOME/.sleap/connect/**"));
+        assert!(!deny_paths.contains(&"$HOME/.sleap/**"), "the model cache isn't secret");
+        assert!(deny_paths.contains(&"$HOME/.sleap-app/**"));
+        assert!(deny_paths.contains(&"$HOME/.sleap-connect/**"));
+        assert!(deny_paths.contains(&"$HOME/.sleap-rtc/**"));
+        assert!(deny_paths.contains(&"$HOME/.ssh/**"));
+        assert!(deny_paths.contains(&"$HOME/.aws/**"));
+        assert!(deny_paths.contains(&"/etc/**"));
+
+        // Also assert capabilities/default.json enforces the same fs:scope narrowing.
+        let default_cap: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json"))
+                .expect("default.json must be valid JSON");
+        let default_fs = default_cap["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p.get("identifier").and_then(|i| i.as_str()) == Some("fs:scope"))
+            .expect("default.json fs:scope");
+        let default_allow: Vec<&str> = default_fs["allow"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        let default_deny: Vec<&str> = default_fs["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e.get("path").and_then(|p| p.as_str()))
+            .collect();
+        assert!(!default_allow.contains(&"$HOME/.sleap-connect/**"));
+        assert!(!default_allow.contains(&"$HOME/.sleap-rtc/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap/app/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap/connect/**"));
+        assert!(!default_allow.iter().any(|p| p.contains(".sleap")));
+        assert!(default_deny.contains(&"$HOME/.sleap-connect/**"));
+        assert!(default_deny.contains(&"$HOME/.sleap-rtc/**"));
+    }
+
+    #[test]
+    fn build_rs_and_lib_rs_commands_stay_in_sync() {
+        use std::collections::BTreeSet;
+
+        // Parse commands(&[ ... ]) from build.rs.
+        let build_rs = include_str!("../build.rs");
+        let start = build_rs
+            .find(".commands(&[")
+            .expect("build.rs must contain .commands(&[");
+        let rest = &build_rs[start + ".commands(&[".len()..];
+        let end = rest.find("])").expect("closing ]) in build.rs commands");
+        let build_cmds: BTreeSet<String> = rest[..end]
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.split("//").next().unwrap_or("").trim().trim_end_matches(',');
+                if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+                    Some(trimmed[1..trimmed.len() - 1].to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        // Parse tauri::generate_handler![ ... ] inside sleap_plugin() in lib.rs.
+        let lib_rs = include_str!("lib.rs");
+        let fn_start = lib_rs
+            .find("fn sleap_plugin<")
+            .expect("lib.rs must contain fn sleap_plugin");
+        let after_fn = &lib_rs[fn_start..];
+        let h_start = after_fn
+            .find("tauri::generate_handler![")
+            .expect("sleap_plugin must contain tauri::generate_handler![");
+        let h_rest = &after_fn[h_start + "tauri::generate_handler![".len()..];
+        let h_end = h_rest.find("])").expect("closing ]) in generate_handler!");
+        let lib_cmds: BTreeSet<String> = h_rest[..h_end]
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.split("//").next().unwrap_or("").trim().trim_end_matches(',');
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.rsplit("::").next().unwrap().to_string())
+                }
+            })
+            .collect();
+
+        assert!(
+            !build_cmds.is_empty(),
+            "parsed zero commands from build.rs"
+        );
+        let missing_in_build: Vec<_> = lib_cmds.difference(&build_cmds).cloned().collect();
+        let missing_in_lib: Vec<_> = build_cmds.difference(&lib_cmds).cloned().collect();
+        assert_eq!(
+            (missing_in_build, missing_in_lib),
+            (Vec::<String>::new(), Vec::<String>::new()),
+            "build.rs InlinedPlugin::commands and lib.rs sleap_plugin() generate_handler! must match"
+        );
+    }
+
+    #[test]
+    fn tauri_conf_csp_allows_localhost_ws_and_removes_signaling() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json"))
+                .expect("tauri.conf.json must be valid JSON");
+        let csp = conf["app"]["security"]["csp"].as_str().expect("csp string");
+        let dev_csp = conf["app"]["security"]["devCsp"]
+            .as_str()
+            .expect("devCsp string");
+        assert!(
+            csp.contains("ws://127.0.0.1:*"),
+            "production csp must allow ws://127.0.0.1:*"
+        );
+        assert!(
+            csp.contains("ws://localhost:*"),
+            "production csp must allow ws://localhost:*"
+        );
+        assert!(
+            !csp.contains("signaling.sleap.ai"),
+            "production csp must not reference legacy signaling.sleap.ai"
+        );
+        assert!(
+            !dev_csp.contains("signaling.sleap.ai"),
+            "devCsp must not reference legacy signaling.sleap.ai"
+        );
     }
 }

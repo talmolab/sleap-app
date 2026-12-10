@@ -8,13 +8,14 @@
  * and the standalone-video pickers (#138 PR-A), so it adds little new logic.
  */
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
+import { useNewProjectSeedStore } from "@/stores/newProjectSeedStore";
 import { commandContext } from "../../commands/CommandContext";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { LoadSkeletonTemplateCommand } from "../../commands/skeletonCommands";
-import { addVideoFileToLabels } from "../../lib/resolveVideos";
+import { addMediaGroupToLabels, groupPickedMedia } from "../../lib/imageSequence";
 import {
   VideoImportList,
   toVideoImportEntries,
@@ -63,12 +64,40 @@ export function NewProjectDialog() {
     setCreating(false);
   }, []);
 
+  // Track open sessions so async video-staging resolutions can't leak into a
+  // closed/reopened dialog, and reset state cleanly whenever the dialog closes.
+  const sessionRef = useRef(0);
+  useEffect(() => {
+    if (!open) {
+      sessionRef.current += 1;
+      reset();
+    }
+  }, [open, reset]);
+
+  // Populate staged videos when seeded externally (e.g. dropping video(s) onto
+  // the Welcome screen). Consuming the store clears `pendingVideos`, so we
+  // guard async completion with `sessionRef` rather than an effect-cleanup
+  // flag (which would otherwise cancel when `pendingVideos` resets to []).
+  const pendingVideos = useNewProjectSeedStore((s) => s.pendingVideos);
+  useEffect(() => {
+    if (!open || pendingVideos.length === 0) return;
+    const pending = useNewProjectSeedStore.getState().consumePendingVideos();
+    if (pending.length === 0) return;
+    const session = sessionRef.current;
+    void prepareVideoImportEntries(toVideoImportEntries(pending)).then(
+      (staged) => {
+        if (sessionRef.current === session) {
+          setVideos((prev) => [...prev, ...staged]);
+        }
+      },
+    );
+  }, [open, pendingVideos]);
+
   const handleOpenChange = useCallback(
     (next: boolean) => {
-      if (next) reset();
       setOpen(next);
     },
-    [reset, setOpen]
+    [setOpen]
   );
 
   const removeVideo = useCallback((idx: number) => {
@@ -87,12 +116,15 @@ export function NewProjectDialog() {
       const labels = new Labels({ skeletons: [skeleton] });
 
       let addedAny = false;
-      for (const pv of videos) {
-        const v = await addVideoFileToLabels(
+      // Several still images become ONE image-sequence video (the first
+      // image's grayscale choice applies to it); everything else adds as is.
+      for (const group of await groupPickedMedia(videos)) {
+        const entry = group.kind === "single" ? group.picked : group.items[0]!;
+        const v = await addMediaGroupToLabels(
           labels,
-          pv,
-          importGrayscale(pv),
-          hdf5ImportOptions(pv)
+          group,
+          importGrayscale(entry as VideoImportEntry),
+          group.kind === "single" ? hdf5ImportOptions(entry as VideoImportEntry) : undefined
         );
         if (v) addedAny = true;
       }
