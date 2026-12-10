@@ -17,7 +17,8 @@ import {
 } from "@talmolab/sleap-io.js";
 import { buildInferenceArgs, givenBoxesArg } from "@/platform/inferenceArgs";
 import { buildPostTrainingInferenceConfig } from "@/stores/trainingStore";
-import { boxInferenceProblem, linkPosesToDrawnBoxes, projectWithSeedBoxes, seedBoxCount, seedEmbedPairs } from "@/lib/boxInference";
+import { boxInferenceProblem, linkPosesToDrawnBoxes, projectWithSeedBoxes, restoreSeedBoxes, seedBoxCount, seedEmbedPairs, snapshotSeedBoxes } from "@/lib/boxInference";
+import { relinkMergedAnnotations, repairAllBboxLinks } from "@/lib/bboxLinks";
 import { knownPredictionVideos } from "@/lib/predictionVideoMatch";
 import { headTypeMatches } from "@/lib/bboxModels";
 import { pipelineModelsProblem } from "@/lib/modelDiscovery";
@@ -118,6 +119,7 @@ describe("Poses on Boxes: seed boxes", () => {
   it("refuses what can't run", () => {
     expect(boxInferenceProblem({ pipeline: "pose-from-boxes", givenBoxes: "drawn" }, { remote: true, sleapNnVersion: "0.4.0a3" })).toMatch(/this computer/);
     expect(boxInferenceProblem({ pipeline: "pose-from-boxes", givenBoxes: "predicted" }, { remote: false, sleapNnVersion: "0.4.0a3", seedCount: 0 })).toMatch(/no predicted boxes/);
+    expect(boxInferenceProblem({ pipeline: "pose-from-boxes", givenBoxes: "gt" }, { remote: false, sleapNnVersion: "0.4.0a3", seedCount: 2, exportedModel: true })).toMatch(/exported/);
     expect(boxInferenceProblem({ pipeline: "top-down-bbox", trimInstances: false }, { remote: false, sleapNnVersion: "0.4.0a2" })).toMatch(/0\.4\.0a3/);
     expect(boxInferenceProblem({ pipeline: "top-down-bbox", trimInstances: false }, { remote: false, sleapNnVersion: "0.4.0a3" })).toBeNull();
   });
@@ -131,6 +133,57 @@ describe("Poses on Boxes: seed boxes", () => {
     expect(headTypeMatches("box_crop_model", fixed)).toBe(false);
     expect(pipelineModelsProblem("pose-from-boxes", [box])).toBeNull();
     expect(pipelineModelsProblem("pose-from-boxes", [fixed])).toMatch(/Missing: Box-crop pose model/);
+  });
+});
+
+describe("Merging box predictions", () => {
+  // The project has a detector's box; sleap-nn returns the box (bare: no
+  // source or category) linked to the pose it predicted in it.
+  function run() {
+    const sk = new Skeleton({ nodes: ["a", "b"], name: "s" });
+    const video = new Video({ filename: "/v/main.mp4", backendMetadata: { shape: [10, 480, 640, 1] }, openBackend: false });
+    const user = Instance.fromArray([[10, 10], [40, 30]], sk);
+    const lf = new LabeledFrame({ video, frameIdx: 0, instances: [user] });
+    lf.bboxes.push(new PredictedBoundingBox({ x1: 6, y1: 6, x2: 44, y2: 34, score: 0.8, source: "det.bbox", category: "mouse", instance: user, metadata: { match_iou: 0.7 } }));
+    const labels = new Labels({ skeletons: [sk], videos: [video], labeledFrames: [lf] });
+
+    const psk = new Skeleton({ nodes: ["a", "b"], name: "s" });
+    const pose = PredictedInstance.fromArray([[11, 11], [39, 29]], psk, 0.8);
+    const plf = new LabeledFrame({ video, frameIdx: 0, instances: [pose] });
+    plf.bboxes.push(new PredictedBoundingBox({ x1: 6, y1: 6, x2: 44, y2: 34, score: 0.8, instance: pose }));
+    const predictions = new Labels({ skeletons: [psk], videos: [video], labeledFrames: [plf] });
+    return { labels, predictions, lf };
+  }
+
+  async function merge(frame: "replace_predictions" | "keep_both") {
+    const { labels, predictions, lf } = run();
+    const seeds = snapshotSeedBoxes(labels);
+    await labels.merge(predictions, { track: "name", video: "basename", frame });
+    relinkMergedAnnotations(labels);
+    repairAllBboxLinks(labels);
+    restoreSeedBoxes(labels, seeds);
+    return lf;
+  }
+
+  it("keeps each merged box linked to its merged pose", async () => {
+    const lf = await merge("replace_predictions");
+    const box = lf.bboxes.find((b) => b.isPredicted)!;
+    expect(box.instance).toBeInstanceOf(PredictedInstance);
+    expect(lf.instances).toContain(box.instance!);
+  });
+
+  it("gives a replaced seed box's source, category and metadata back to its copy", async () => {
+    const lf = await merge("replace_predictions");
+    expect(lf.bboxes).toHaveLength(1);
+    expect(lf.bboxes[0].source).toBe("det.bbox");
+    expect(lf.bboxes[0].category).toBe("mouse");
+    expect(lf.bboxes[0].metadata).toEqual({ match_iou: 0.7 });
+  });
+
+  it("keeps the seed box, not a twin, when predictions are kept", async () => {
+    const lf = await merge("keep_both");
+    expect(lf.bboxes).toHaveLength(1);
+    expect(lf.bboxes[0].source).toBe("det.bbox");
   });
 });
 

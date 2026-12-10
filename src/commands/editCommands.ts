@@ -6,9 +6,9 @@
  * SetInstancePointLocations, DeleteFramePredictions, ConvertPredictionToInstance.
  */
 
-import { linkPosesToDrawnBoxes } from "@/lib/boxInference";
+import { linkPosesToDrawnBoxes, restoreSeedBoxes, snapshotSeedBoxes } from "@/lib/boxInference";
 import { frameHasContent } from "@/lib/frameLabeling";
-import { repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
+import { relinkMergedAnnotations, repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
@@ -1184,6 +1184,8 @@ export const MergePredictions: Command = {
     const frame = mode === "replace" ? "replace_predictions" : "keep_both";
 
     const snapshot = ctx.takeAllFramesSnapshot("MergePredictions", { projectLists: true });
+    // "Poses on Boxes" returns its seed boxes without their source/category.
+    const seedBoxes = snapshotSeedBoxes(labels);
 
     // Several skeletons (#99): the predictions belong to the project skeleton
     // with the same node names, and the mode only touches THAT skeleton's
@@ -1218,9 +1220,12 @@ export const MergePredictions: Command = {
         mode,
         predictionVideoMatcher(predictions, labels, videoTarget),
       );
-      // Replaced or cleared predictions may have had boxes linked to them.
+      // Merged-in boxes still point at the predictions file's poses: move them
+      // to the poses' copies first, then fix links to replaced or cleared ones.
+      relinkMergedAnnotations(labels);
       repairAllBboxLinks(labels);
       linkPosesToDrawnBoxes(labels);
+      restoreSeedBoxes(labels, seedBoxes);
       ctx.pushUndoSnapshot(snapshot);
       ctx.state.markChanged();
       ctx.state.bumpOverlayVersion();
@@ -1267,12 +1272,15 @@ export const MergePredictions: Command = {
       video: predictionVideoMatcher(predictions, labels, videoTarget),
       frame,
     });
-    // Replaced or cleared predictions may have had boxes linked to them.
+    // Merged-in boxes still point at the predictions file's poses: move them
+    // to the poses' copies first, then fix links to replaced or cleared ones.
+    relinkMergedAnnotations(labels);
     repairAllBboxLinks(labels);
     // A "Poses on Boxes" run on drawn boxes (#659) returns each drawn box as a
     // predicted copy linked to its pose: hand the pose to the drawn box and
     // drop the copy. Only those copies share a drawn box's exact corners.
     linkPosesToDrawnBoxes(labels);
+    restoreSeedBoxes(labels, seedBoxes);
     ctx.pushUndoSnapshot(snapshot);
     ctx.state.markChanged();
     // Merge mutates `labels` in place, so overlayVersion-gated consumers (the

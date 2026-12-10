@@ -1134,7 +1134,12 @@ function InferencePanelContent() {
         : !multiSkeleton && !trackOnly
           ? boxInferenceProblem(
               { pipeline, trimInstances, givenBoxes },
-              { remote: remoteEnabled, sleapNnVersion, seedCount: pipeline === "pose-from-boxes" ? seedCount : null },
+              {
+                remote: remoteEnabled,
+                sleapNnVersion,
+                seedCount: pipeline === "pose-from-boxes" ? seedCount : null,
+                exportedModel: !remoteEnabled && modelPaths.some((p) => modelHeads[p]?.exported),
+              },
             )
           : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
