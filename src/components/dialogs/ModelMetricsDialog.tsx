@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { FolderPlus, Loader2, AlertCircle } from "lucide-react";
+import { FolderPlus, Loader2, AlertCircle, BarChart3 } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -37,6 +37,9 @@ import { Button } from "@/components/ui/button";
 import { buildModelMetricsRow, runDirName } from "@/lib/metrics/loadModelMetrics";
 import type { ModelMetricsRow } from "@/lib/metrics/types";
 import { DetailedModelMetricsDialog } from "@/components/dialogs/DetailedModelMetricsDialog";
+import { ModelEvaluationDialog } from "@/components/dialogs/evaluation/ModelEvaluationDialog";
+import { Checkbox } from "@/components/ui/checkbox";
+import { hasInstanceErrors } from "@/lib/metrics/evaluation";
 import { findTrainedModels } from "@/lib/modelDiscovery";
 import { useAppStore } from "@/stores/appStore";
 
@@ -82,6 +85,9 @@ export function ModelMetricsDialog({
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<ModelMetricsRow | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  // Run dirs ticked for the evaluation window.
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const [evalOpen, setEvalOpen] = useState(false);
 
   // Reset the working dir set whenever the seed changes.
   useEffect(() => {
@@ -151,6 +157,16 @@ export function ModelMetricsDialog({
     setDetailOpen(true);
   };
 
+  const evaluable = rows.filter((r) => hasInstanceErrors(r.metrics));
+  const tickedRows = evaluable.filter((r) => ticked.has(r.path));
+  const toggleTick = (path: string, on: boolean) =>
+    setTicked((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
@@ -158,7 +174,8 @@ export function ModelMetricsDialog({
           <DialogHeader>
             <DialogTitle>Metrics for Trained Models</DialogTitle>
             <DialogDescription>
-              Evaluation metrics for trained models. Click a row for detailed metrics.
+              Evaluation metrics for trained models. Click a row for detailed metrics, or tick models and choose
+              Evaluate to compare them and find their worst predictions.
             </DialogDescription>
           </DialogHeader>
 
@@ -172,6 +189,9 @@ export function ModelMetricsDialog({
             <Table className="min-w-[860px] border-separate border-spacing-0">
               <TableHeader className="sticky top-0 z-10 bg-background">
                 <TableRow>
+                  <TableHead className="w-8 border-b">
+                    <span className="sr-only">Evaluate</span>
+                  </TableHead>
                   {columns.map((c) => (
                     <TableHead key={c} className="text-[11px] border-b">
                       {c}
@@ -182,7 +202,7 @@ export function ModelMetricsDialog({
               <TableBody className="select-text">
                 {rows.length === 0 && !loading && (
                   <TableRow>
-                    <TableCell colSpan={columns.length} className="text-center text-muted-foreground text-xs py-6">
+                    <TableCell colSpan={columns.length + 1} className="text-center text-muted-foreground text-xs py-6">
                       No trained models. Use “Add Trained Model(s)…” to add a run directory.
                     </TableCell>
                   </TableRow>
@@ -195,6 +215,15 @@ export function ModelMetricsDialog({
                       className="cursor-pointer text-[11px]"
                       onClick={() => openDetail(row)}
                     >
+                      <TableCell onClick={(e) => e.stopPropagation()}>
+                        {hasInstanceErrors(row.metrics) ? (
+                          <Checkbox
+                            checked={ticked.has(row.path)}
+                            onCheckedChange={(v) => toggleTick(row.path, v === true)}
+                            aria-label={`Evaluate ${runDirName(row.path)}`}
+                          />
+                        ) : null}
+                      </TableCell>
                       <TableCell className="font-mono max-w-[220px] truncate" title={row.path}>
                         {row.error && (
                           <AlertCircle className="inline h-3 w-3 mr-1 text-yellow-500 align-[-2px]" />
@@ -226,6 +255,7 @@ export function ModelMetricsDialog({
           </div>
 
           <DialogFooter className="sm:justify-between" showCloseButton>
+            <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={handleAddModels}>
               {loading ? (
                 <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />
@@ -234,11 +264,22 @@ export function ModelMetricsDialog({
               )}
               Add Trained Model(s)…
             </Button>
+            <Button
+              size="sm"
+              disabled={tickedRows.length === 0}
+              onClick={() => setEvalOpen(true)}
+              title={evaluable.length === 0 ? "No model here has per-instance keypoint metrics yet" : undefined}
+            >
+              <BarChart3 className="h-3.5 w-3.5 mr-1" />
+              {tickedRows.length > 1 ? `Compare ${tickedRows.length} Models…` : "Evaluate…"}
+            </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <DetailedModelMetricsDialog open={detailOpen} onOpenChange={setDetailOpen} row={selected} />
+      <ModelEvaluationDialog open={evalOpen} onOpenChange={setEvalOpen} rows={tickedRows} />
     </>
   );
 }

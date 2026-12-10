@@ -1,0 +1,117 @@
+/**
+ * The evaluation window opened from the Metrics table: tick models, choose
+ * Evaluate / Compare, and see the scoreboard, per-video table and worst
+ * instances. Rows come from the real loader against fixture run dirs holding
+ * real sleap-nn metrics.
+ */
+import { describe, it, expect, beforeAll, afterEach } from "../bun-test";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { ModelMetricsDialog } from "@/components/dialogs/ModelMetricsDialog";
+import { buildModelMetricsRow, type MetricsFsAccess } from "@/lib/metrics/loadModelMetrics";
+import { instanceScores, rankWorst } from "@/lib/metrics/evaluation";
+import type { ModelMetricsRow } from "@/lib/metrics/types";
+
+const FIXTURES = join(import.meta.dir, "../fixtures/metrics");
+const diskFs: MetricsFsAccess = {
+  readTextFile: async (path) => readFileSync(path, "utf-8"),
+  exists: async (path) => existsSync(path),
+};
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  proto.hasPointerCapture ??= () => false;
+  proto.scrollIntoView ??= () => {};
+});
+afterEach(() => cleanup());
+
+const row = (dir: string, split = "train") => buildModelMetricsRow(join(FIXTURES, dir), { fs: diskFs, split });
+
+async function renderTable(rows: ModelMetricsRow[]) {
+  const byPath = new Map(rows.map((r) => [r.path, r]));
+  render(
+    <ModelMetricsDialog
+      open
+      onOpenChange={() => {}}
+      runDirs={rows.map((r) => r.path)}
+      buildRow={async (p) => byPath.get(p)!}
+    />,
+  );
+  await screen.findByText("Metrics for Trained Models");
+}
+
+/** Radix tabs switch on pointer/mouse down; a plain click is a no-op in happy-dom. */
+function openTab(name: string) {
+  const tab = screen.getByRole("tab", { name });
+  fireEvent.pointerDown(tab, { button: 0 });
+  fireEvent.mouseDown(tab, { button: 0 });
+}
+
+describe("Evaluate from the Metrics table", () => {
+  it("only models with per-instance keypoint metrics can be ticked", async () => {
+    const a = await row("eval_model_a");
+    const box = await row("bbox_centernet", "val");
+    await renderTable([a, box]);
+    expect(await screen.findByLabelText("Evaluate eval_model_a")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Evaluate bbox_centernet")).toBeNull();
+    expect(screen.getByRole("button", { name: /Evaluate…/ })).toBeDisabled();
+  });
+
+  it("compares two models side by side and highlights the better value", async () => {
+    const a = await row("eval_model_a");
+    const b = await row("eval_model_b");
+    await renderTable([a, b]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByLabelText("Evaluate eval_model_b"));
+    fireEvent.click(screen.getByRole("button", { name: "Compare 2 Models…" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Compare 2 Models" });
+    const mOksRow = within(dialog).getByText("mOKS").closest("tr")!;
+    const cells = within(mOksRow).getAllByRole("cell").slice(1);
+    const [va, vb] = [a.metrics!.mOKS!, b.metrics!.mOKS!];
+    expect(cells.map((c) => c.textContent)).toEqual([va.toFixed(3), vb.toFixed(3)]);
+    const better = va >= vb ? 0 : 1;
+    expect(cells[better].className).toContain("font-semibold");
+    expect(cells[1 - better].className).not.toContain("font-semibold");
+
+    // Lower is better for error.
+    const errRow = within(dialog).getByText("Mean error (px)").closest("tr")!;
+    const errCells = within(errRow).getAllByRole("cell").slice(1);
+    const lower = a.metrics!.distance!.avg! <= b.metrics!.distance!.avg! ? 0 : 1;
+    expect(errCells[lower].className).toContain("font-semibold");
+
+    // Charts render for both models.
+    expect(within(dialog).getByRole("img", { name: "PCK vs threshold" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "PCK at 5 px by node" })).toBeInTheDocument();
+    expect(within(dialog).getAllByText("tail base").length).toBeGreaterThan(0);
+  });
+
+  it("shows each video's numbers and the worst instances", async () => {
+    const a = await row("eval_model_a");
+    await renderTable([a]);
+    fireEvent.click(await screen.findByLabelText("Evaluate eval_model_a"));
+    fireEvent.click(screen.getByRole("button", { name: "Evaluate…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Evaluate Model" });
+
+    openTab("Per video");
+    const videoCell = await within(dialog).findByText("20260226_04.MP4");
+    const cells = within(videoCell.closest("tr")!).getAllByRole("cell");
+    expect(cells[1].textContent).toBe("73");
+
+    openTab("Instances");
+    const list = await within(dialog).findByRole("list", { name: "Worst instances" });
+    const worst = rankWorst(instanceScores(a.metrics, "distance"), "distance");
+    const first = within(list).getAllByRole("listitem")[0];
+    expect(first.textContent).toContain(`frame ${worst[0].frameIdx}`);
+    expect(first.textContent).toContain(`${worst[0].value!.toFixed(1)} px`);
+    // 73 instances, 50 per page.
+    expect(within(list).getByRole("button", { name: "Show 23 more" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("img", { name: "Node error over time" })).toBeInTheDocument();
+  });
+});

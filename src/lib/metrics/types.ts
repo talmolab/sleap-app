@@ -32,6 +32,8 @@ export interface VocMetrics {
   "oks_voc.recalls"?: number[];
   "oks_voc.recall_thresholds"?: number[];
   "oks_voc.match_score_thresholds"?: number[];
+  /** OKS of each matched instance, in the same order as `distance_metrics.dists`. */
+  "oks_voc.match_scores"?: (number | null)[];
   "pck_voc.mAP"?: number | null;
   "pck_voc.mAR"?: number | null;
   "pck_voc.AP"?: number[];
