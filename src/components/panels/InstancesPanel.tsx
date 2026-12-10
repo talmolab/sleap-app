@@ -11,7 +11,7 @@
  */
 
 import { Fragment, useState, useRef, useCallback, useEffect, useMemo } from "react";
-import { Clipboard, Check, Crosshair, Search, Tag } from "lucide-react";
+import { Clipboard, Check, ChevronDown, ChevronRight, Crosshair, Search, Tag } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useSlpAccessNonce } from "@/stores/slpFormatStore";
 import {
@@ -816,9 +816,20 @@ export function InstancesPanel() {
     severalSkeletons && labels ? groupInstancesBySkeleton(instances, labels.skeletons) : null;
   const grouped = skeletonGroups !== null && grouping === "groups";
   const skeletonColumn = skeletonGroups !== null && grouping === "column";
-  // Rows as shown, so Shift+click selects what's between on screen.
+  // Skeleton groups folded shut (by name), kept while the panel is open, so
+  // stepping frames keeps e.g. pellets folded away.
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleGroup = (name: string) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  // Rows as shown, so Shift+click selects what's between on screen (never
+  // the rows of a folded group).
   const rowOrder = grouped
-    ? skeletonGroups.flatMap((g) => g.indices)
+    ? skeletonGroups.filter((g) => !collapsedGroups.has(g.name)).flatMap((g) => g.indices)
     : instances.map((_, i) => i);
 
   // Only surface the filter when there's enough to filter. When hidden its
@@ -1058,23 +1069,33 @@ export function InstancesPanel() {
                 return skeletonGroups.map((g) => {
                   const rows = g.indices.map((i) => renderRow(instances[i], i));
                   if (rows.every((r) => r === null)) return null;
+                  const collapsed = collapsedGroups.has(g.name);
+                  const selectedHere = g.indices.filter((i) => selectedIndices.has(i)).length;
                   return (
                     <Fragment key={`group-${g.name}-${g.indices[0]}`}>
                       <TableRow
                         className="hover:bg-transparent border-b-0"
                         data-testid="instance-skeleton-group"
+                        data-collapsed={collapsed || undefined}
                       >
-                        <TableCell
-                          colSpan={colCount}
-                          className="pt-1.5 pb-0.5 px-2 text-[10px] font-medium uppercase tracking-wide text-muted-foreground"
-                        >
-                          {g.name}{" "}
-                          <span className="font-normal normal-case">
-                            · {g.indices.length}
-                          </span>
+                        <TableCell colSpan={colCount} className="pt-1.5 pb-0.5 px-1">
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-1 rounded px-1 text-left text-[10px] font-medium uppercase tracking-wide text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                            aria-expanded={!collapsed}
+                            title={collapsed ? `Show ${g.name} instances` : `Hide ${g.name} instances`}
+                            onClick={() => toggleGroup(g.name)}
+                          >
+                            {collapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+                            {g.name}{" "}
+                            <span className="font-normal normal-case">
+                              · {g.indices.length}
+                              {collapsed && selectedHere > 0 ? ` (${selectedHere} selected)` : ""}
+                            </span>
+                          </button>
                         </TableCell>
                       </TableRow>
-                      {rows}
+                      {!collapsed && rows}
                     </Fragment>
                   );
                 });

@@ -4,7 +4,7 @@
  * flat list unchanged.
  */
 import { describe, it, expect, beforeEach, beforeAll, vi } from "../bun-test";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { act, render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
 import { Labels } from "@talmolab/sleap-io.js";
 import {
@@ -106,6 +106,20 @@ describe("Instances panel", () => {
     expect(screen.queryByTestId("instance-skeleton-group")).toBeNull();
     expect(screen.queryByText("Skeleton")).toBeNull();
     expect(screen.getAllByRole("row")).toHaveLength(1 + 2);
+  });
+
+  it("folds a skeleton's group shut and open, and the fold stays across frames", async () => {
+    const { labels, video } = makeTwoSkeletonProject();
+    await renderPanel(labels, video);
+    const header = () => screen.getByRole("button", { name: /pellet/i });
+    expect(header()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(header());
+    expect(header()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getAllByRole("row")).toHaveLength(1 + 2 + 2); // pellet row hidden
+    act(() => useAppStore.setState({ frameIdx: 0, editSeq: (useAppStore.getState().editSeq ?? 0) + 1 } as never));
+    expect(header()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(header());
+    expect(screen.getAllByRole("row")).toHaveLength(1 + 2 + 3);
   });
 
   // Shift+click selects what's between on screen, across a group header.
