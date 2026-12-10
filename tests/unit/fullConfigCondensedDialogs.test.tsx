@@ -144,6 +144,7 @@ describe("Training Full Configuration, Condensed", () => {
       "WandB",
       "Evaluation",
       "Output",
+      "Remote Training",
       "Other",
     ]);
     switchToTab(1);
@@ -152,6 +153,8 @@ describe("Training Full Configuration, Condensed", () => {
     const other = document.querySelector('[data-condensed-group="Other"]')!;
     expect(other.querySelector("#field-optimizer")).not.toBeNull();
     expect(other.querySelector("#field-flip")).not.toBeNull();
+    // ...under the Model column, not in a row below all the columns.
+    expect(other.closest("[data-condensed-column]")?.querySelector('[data-condensed-group="Model"]')).not.toBeNull();
   });
 
   it("edits the same values in Condensed", () => {

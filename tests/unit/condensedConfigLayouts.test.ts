@@ -32,6 +32,7 @@ describe("Condensed layouts follow PyQt", () => {
       "WandB",
       "Evaluation",
       "Output",
+      "Remote Training",
     ]);
   });
 
@@ -60,6 +61,19 @@ describe("Condensed layouts follow PyQt", () => {
     ]);
     const optimization = TRAINING_HEAD_LAYOUT.columns[1][2].items;
     expect(optimization.slice(0, 3)).toEqual(["field-batchsize", "field-maxepochs", "field-learningrate"]);
+  });
+});
+
+describe("boxes asked for in the hand test", () => {
+  it("Remote Training is a box of its own, not part of Other", () => {
+    const remote = TRAINING_PIPELINE_LAYOUT.columns.flat().find((g) => g.title === "Remote Training");
+    expect(remote?.items).toEqual([{ id: "pipeline-remote", wide: true }]);
+    expect(APP_ONLY_PIPELINE as readonly string[]).not.toContain("pipeline-remote");
+  });
+
+  it("a model tab's Other sits under the Model column", () => {
+    const col = TRAINING_HEAD_LAYOUT.otherColumn!;
+    expect(TRAINING_HEAD_LAYOUT.columns[col]!.map((g) => g.title)).toEqual(["Model", "Heads"]);
   });
 });
 

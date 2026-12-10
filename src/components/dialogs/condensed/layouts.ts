@@ -59,9 +59,12 @@ export const TRAINING_PIPELINE_LAYOUT: CondensedLayout = {
           { id: "output-empty", wide: true },
         ],
       },
+      // Not in PyQt (it trains on this computer only), but a box of its own:
+      // where the run happens is too important to sit in "Other".
+      { title: "Remote Training", items: [{ id: "pipeline-remote", wide: true }] },
     ],
   ],
-  otherWide: ["pipeline-bbox-fields", "wandb-offline-note", "pipeline-remote"],
+  otherWide: ["pipeline-bbox-fields", "wandb-offline-note"],
 };
 
 /** Pipeline-tab settings PyQt's dialog doesn't have: they land in "Other". */
@@ -79,7 +82,6 @@ export const APP_ONLY_PIPELINE = [
   "field-checkpoint-mode",
   "field-export-format",
   "field-use-exported-inference",
-  "pipeline-remote",
 ] as const;
 
 /**
@@ -165,6 +167,8 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
       },
     ],
   ],
+  // "Other" goes under Model and Heads, in that column.
+  otherColumn: 2,
 };
 
 /** Per-model settings PyQt's dialog doesn't have: they land in "Other". */

@@ -48,8 +48,6 @@ import { headTypeMatches } from "@/lib/bboxModels";
 import { CondensedScope, CondensedSlot, CondensedView, useInCondensedSlot } from "@/components/dialogs/condensed/CondensedConfig";
 import {
   ConfigViewToggle,
-  CondensedPrototypePicker,
-  useCondensedPrototype,
   useFullConfigView,
 } from "@/components/dialogs/condensed/ConfigViewToggle";
 import { TRAINING_HEAD_LAYOUT, TRAINING_PIPELINE_LAYOUT } from "@/components/dialogs/condensed/layouts";
@@ -590,7 +588,6 @@ function HeadTabContent({
   );
   const trainingMode = hp.trainingMode ?? "reuse_config";
   const [view] = useFullConfigView();
-  const { arrangement } = useCondensedPrototype();
   // "Use a trained model": this stage isn't trained, so none of its training
   // settings apply (PyQt disables every form in that mode).
   const reused = !!configFile?.reuse;
@@ -682,7 +679,7 @@ function HeadTabContent({
 
   return (
     <div ref={scrollRefCallback} className={`h-full overflow-y-auto bg-muted/20 ${view === "condensed" ? "px-5 py-4" : "px-8 py-6"}`}>
-      <CondensedView active={view === "condensed"} layout={TRAINING_HEAD_LAYOUT} arrangement={arrangement} testId={`training-head-condensed-${slot}`}>
+      <CondensedView active={view === "condensed"} layout={TRAINING_HEAD_LAYOUT} testId={`training-head-condensed-${slot}`}>
       {/* ── Config file selector (dropdown like PyQt) ── */}
       <CondensedSlot id="head-config-file">
         <div className="mb-5 pb-4 border-b">
@@ -1570,7 +1567,6 @@ export function TrainingConfigDialog({
   const [searchQuery, setSearchQuery] = useState("");
   const [view] = useFullConfigView();
   const condensed = view === "condensed";
-  const { placement, arrangement } = useCondensedPrototype();
   // TensorRT export is NVIDIA/CUDA-only — detect the GPU to gate the dropdown option.
   const [gpuBackend, setGpuBackend] = useState<string | null>(null);
   useEffect(() => {
@@ -1739,7 +1735,7 @@ export function TrainingConfigDialog({
               </TabsList>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              {placement === "header" && <ConfigViewToggle />}
+              <ConfigViewToggle />
               <span
                 className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
                 title="Edits are saved automatically as you type"
@@ -1795,7 +1791,7 @@ export function TrainingConfigDialog({
             {/* ── Training Pipeline tab ── */}
             <TabsContent value="pipeline" className="flex-1 min-h-0 mt-0 overflow-hidden">
               <div ref={pipelineScrollRef} className={`h-full overflow-y-auto bg-muted/20 ${condensed ? "px-5 py-4" : "px-8 py-6"}`}>
-                <CondensedView active={condensed} layout={TRAINING_PIPELINE_LAYOUT} arrangement={arrangement} testId="training-pipeline-condensed">
+                <CondensedView active={condensed} layout={TRAINING_PIPELINE_LAYOUT} testId="training-pipeline-condensed">
 
                 {/* 1. Pipeline Type */}
                 <SectionHeading {...PIPELINE_FIELD_DEFS.secType} />
@@ -2594,8 +2590,6 @@ export function TrainingConfigDialog({
           {/* Footer: reset (left) · PyQt's Copy / Save / Export package buttons · Done (right) */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-t shrink-0">
             <div className="flex items-center gap-4">
-              {placement === "footer" && <ConfigViewToggle />}
-              <CondensedPrototypePicker />
               <button
                 type="button"
                 onClick={handleResetDefaults}

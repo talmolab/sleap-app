@@ -44,14 +44,12 @@ export interface CondensedLayout {
   otherTitle?: string;
   /** Unplaced slots that take the "Other" box's full width (tall or wide ones). */
   otherWide?: string[];
+  /**
+   * Put the "Other" box at the bottom of this column (0-based) instead of in
+   * a full-width row under all the columns.
+   */
+  otherColumn?: number;
 }
-
-/**
- * How the boxes are laid out: PyQt's own columns, as many columns as
- * fit the window, or one column. (A dev prototype choice; see
- * useCondensedPrototype.)
- */
-export type CondensedArrangement = "pyqt" | "fit" | "single";
 
 export const OTHER_GROUP_TITLE = "Other";
 
@@ -155,25 +153,33 @@ export function CondensedScope({
   );
 }
 
-/** A box with a title, PyQt's QGroupBox. */
+/**
+ * A box with a title, PyQt's QGroupBox. A shade lighter than the window
+ * (`bg-card`) so each box reads as one block against the dark background.
+ */
 function GroupBox({ title, children, testId }: { title: string; children: React.ReactNode; testId?: string }) {
   return (
     <fieldset
-      className="min-w-0 rounded-md border border-border px-3 pb-2 pt-1 mb-3 break-inside-avoid"
+      className="min-w-0 rounded-md border border-border bg-card px-3 pb-2.5 pt-1 mb-3"
       data-testid={testId}
       data-condensed-group={title}
     >
-      {title && <legend className="px-1 text-sm font-medium">{title}</legend>}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-x-6 items-center">
+      {title && <legend className="rounded-sm bg-card px-1 text-sm font-medium">{title}</legend>}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(17rem,1fr))] gap-x-6 gap-y-2 items-center">
         {children}
       </div>
     </fieldset>
   );
 }
 
-/** Denser fields: smaller controls and padding than the Full view. */
+/**
+ * Denser fields: smaller controls and padding than the Full view. A field's
+ * label gets a minimum width, so the controls below one another line up in a
+ * column (PyQt's form layout) with room between label, control and any
+ * checkbox after it.
+ */
 const DENSE =
-  "text-sm [&_.h-9]:h-8 [&_.h-10]:h-8 [&_.py-2\\.5]:py-1 [&_.gap-6]:gap-3 [&_.space-y-2>*+*]:mt-1 [&_[data-slot=select-trigger]]:max-w-full [&_[data-slot=select-trigger]]:min-w-0";
+  "text-sm [&_.h-9]:h-8 [&_.h-10]:h-8 [&_.py-2\\.5]:py-1 [&_.gap-6]:gap-3 [&_.space-y-2>*+*]:mt-1 [&_[data-slot=select-trigger]]:max-w-full [&_[data-slot=select-trigger]]:min-w-0 [&_[data-search-field].gap-2]:gap-3 [&_[data-search-field]>span:first-child]:min-w-[7.5rem]";
 
 /**
  * Shows `children` (the Full layout, with slots) as boxes laid out by
@@ -182,21 +188,19 @@ const DENSE =
 export function CondensedView({
   active,
   layout,
-  arrangement = "pyqt",
   className = "",
   testId,
   children,
 }: {
   active: boolean;
   layout: CondensedLayout;
-  arrangement?: CondensedArrangement;
   className?: string;
   testId?: string;
   children: React.ReactNode;
 }) {
   if (!active) return <>{children}</>;
   return (
-    <ActiveCondensedView layout={layout} arrangement={arrangement} className={className} testId={testId}>
+    <ActiveCondensedView layout={layout} className={className} testId={testId}>
       {children}
     </ActiveCondensedView>
   );
@@ -204,13 +208,11 @@ export function CondensedView({
 
 function ActiveCondensedView({
   layout,
-  arrangement,
   className,
   testId,
   children,
 }: {
   layout: CondensedLayout;
-  arrangement: CondensedArrangement;
   className: string;
   testId?: string;
   children: React.ReactNode;
@@ -311,37 +313,27 @@ function ActiveCondensedView({
 
   const header = (layout.header ?? []).filter((it) => presentSet.has(itemId(it)));
   const columns = layout.columns;
-  let body: React.ReactNode;
-  if (arrangement === "pyqt") {
-    body = (
-      <>
-        <div className="flex flex-wrap items-start gap-4">
-          {columns.map((col, i) => (
-            <div key={i} className="min-w-[18rem] flex-1">{col.map(renderGroup)}</div>
-          ))}
-        </div>
-        {otherBox}
-      </>
-    );
-  } else if (arrangement === "fit") {
-    body = (
-      <div className="columns-[22rem] gap-4">
-        {columns.flat().map(renderGroup)}
-        {otherBox}
+  // PyQt's columns, side by side (wrapping when the window is narrow). The
+  // Other box sits under one of them, or in a row under all of them.
+  const otherColumn =
+    layout.otherColumn !== undefined && layout.otherColumn < columns.length ? layout.otherColumn : null;
+  const body = (
+    <>
+      <div className="flex flex-wrap items-start gap-4">
+        {columns.map((col, i) => (
+          <div key={i} className="min-w-[18rem] flex-1" data-condensed-column={i}>
+            {col.map(renderGroup)}
+            {i === otherColumn && otherBox}
+          </div>
+        ))}
       </div>
-    );
-  } else {
-    body = (
-      <div className="max-w-3xl">
-        {columns.flat().map(renderGroup)}
-        {otherBox}
-      </div>
-    );
-  }
+      {otherColumn === null && otherBox}
+    </>
+  );
 
   return (
     <HostCtx.Provider value={ctx}>
-      <div ref={rootRef} className={className} data-testid={testId} data-condensed-arrangement={arrangement}>
+      <div ref={rootRef} className={className} data-testid={testId}>
         {/* The Full layout stays mounted (hidden): its slots portal into the boxes. */}
         <div hidden data-condensed-source="">{children}</div>
         <div className={DENSE}>

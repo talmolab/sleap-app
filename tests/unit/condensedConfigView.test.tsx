@@ -131,12 +131,17 @@ describe("CondensedView", () => {
     expect(top.closest("[data-condensed-group]")).toBeNull();
   });
 
-  it("lays the boxes out by arrangement", () => {
-    for (const arrangement of ["pyqt", "fit", "single"] as const) {
-      render(<CondensedView active layout={LAYOUT} arrangement={arrangement} testId="v"><Full /></CondensedView>);
-      expect(screen.getByTestId("v").dataset.condensedArrangement).toBe(arrangement);
-      expect(groupTitles()).toEqual(["First", "Second", "Other"]);
-      cleanup();
-    }
+  it("puts Other in a row under the columns by default", () => {
+    render(<CondensedView active layout={LAYOUT}><Full /></CondensedView>);
+    expect(groupTitles()).toEqual(["First", "Second", "Other"]);
+    expect(group("Other").closest("[data-condensed-column]")).toBeNull();
+  });
+
+  it("puts Other at the bottom of the column the layout names", () => {
+    render(<CondensedView active layout={{ ...LAYOUT, otherColumn: 1 }}><Full /></CondensedView>);
+    const column = group("Other").closest<HTMLElement>("[data-condensed-column]");
+    expect(column?.dataset.condensedColumn).toBe("1");
+    expect(column?.lastElementChild).toBe(group("Other"));
+    expect(column?.contains(group("Second"))).toBe(true);
   });
 });

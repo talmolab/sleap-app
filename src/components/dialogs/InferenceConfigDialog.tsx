@@ -21,8 +21,6 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { CondensedSlot, CondensedView, useInCondensedSlot } from "@/components/dialogs/condensed/CondensedConfig";
 import {
   ConfigViewToggle,
-  CondensedPrototypePicker,
-  useCondensedPrototype,
   useFullConfigView,
 } from "@/components/dialogs/condensed/ConfigViewToggle";
 import { INFERENCE_LAYOUT } from "@/components/dialogs/condensed/layouts";
@@ -355,7 +353,6 @@ export function InferenceConfigDialog({
   const [showTrackingAdvanced, setShowTrackingAdvanced] = useState(false);
   const [view] = useFullConfigView();
   const condensed = view === "condensed";
-  const { placement, arrangement } = useCondensedPrototype();
   // Condensed shows every setting at once, as PyQt does: no Advanced fold.
   const showAdvanced = showTrackingAdvanced || condensed;
 
@@ -430,7 +427,7 @@ export function InferenceConfigDialog({
             )}
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            {placement === "header" && <ConfigViewToggle />}
+            <ConfigViewToggle />
             <span
               className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
               title="Edits are saved automatically as you type"
@@ -489,7 +486,7 @@ export function InferenceConfigDialog({
 
           {/* Scrollable content — all sections visible */}
           <div ref={scrollRef} className={`flex-1 overflow-y-auto ${condensed ? "px-5 py-4" : "px-8 py-6"}`}>
-            <CondensedView active={condensed} layout={INFERENCE_LAYOUT} arrangement={arrangement} testId="inference-condensed">
+            <CondensedView active={condensed} layout={INFERENCE_LAYOUT} testId="inference-condensed">
             {/* ── Inference ── */}
             <SectionHeading id="inference" label="Inference Parameters" />
             <div className="space-y-2">
@@ -1173,8 +1170,6 @@ export function InferenceConfigDialog({
         {/* Footer: reset (left) · Done (right) */}
         <div className="flex items-center justify-between gap-3 px-6 py-3 border-t shrink-0">
           <div className="flex items-center gap-4">
-          {placement === "footer" && <ConfigViewToggle />}
-          <CondensedPrototypePicker />
           {onResetDefaults ? (
             <button
               type="button"
