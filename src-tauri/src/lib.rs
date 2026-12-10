@@ -169,18 +169,13 @@ fn is_image_frame_name(name: &str) -> bool {
     ) && name.contains('.')
 }
 
-/// How many skipped names [`FolderListing`] keeps to show (the count is exact).
-const SKIPPED_NAMES_SHOWN: usize = 5;
-
 /// What a folder holds for opening as an image sequence.
 #[derive(serde::Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct FolderListing {
     /// The image files directly inside, as absolute paths (order: frontend).
     images: Vec<String>,
-    /// The first few other visible files' names (not images, so not added).
-    skipped: Vec<String>,
-    /// How many visible non-image files there were in all.
+    /// How many visible non-image files there were (counted, not named).
     skipped_count: usize,
     /// Subfolders, which are never looked inside.
     subfolder_count: usize,
@@ -206,7 +201,6 @@ fn list_image_files_impl(path: &str) -> Result<Option<FolderListing>, String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("list_image_files({path}): {e}"))?;
     let mut listing = FolderListing {
         images: Vec::new(),
-        skipped: Vec::new(),
         skipped_count: 0,
         subfolder_count: 0,
     };
@@ -228,12 +222,8 @@ fn list_image_files_impl(path: &str) -> Result<Option<FolderListing>, String> {
             listing.subfolder_count += 1;
         } else {
             listing.skipped_count += 1;
-            if listing.skipped.len() < SKIPPED_NAMES_SHOWN {
-                listing.skipped.push(name);
-            }
         }
     }
-    listing.skipped.sort();
     Ok(Some(listing))
 }
 
@@ -1684,27 +1674,11 @@ mod tests {
             .collect();
         got.sort();
         assert_eq!(got, vec!["a.tif", "frame_10.png", "frame_2.PNG"]);
-        // Visible non-images are named; hidden files are not counted at all.
-        assert_eq!(listing.skipped, vec!["noext", "notes.txt"]);
+        // Visible non-images are counted; hidden files are not counted at all.
         assert_eq!(listing.skipped_count, 2);
         assert_eq!(listing.subfolder_count, 1);
         // A file (not a directory) is not a folder target.
         assert_eq!(list_image_files_impl(dir.join("a.tif").to_str().unwrap()).unwrap(), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn list_image_files_names_only_the_first_few_skipped_files() {
-        let dir = std::env::temp_dir().join(format!("sleap-list-skipped-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for i in 0..8 {
-            std::fs::write(dir.join(format!("notes_{i}.txt")), b"x").unwrap();
-        }
-        let listing = list_image_files_impl(dir.to_str().unwrap()).unwrap().unwrap();
-        assert!(listing.images.is_empty());
-        assert_eq!(listing.skipped_count, 8);
-        assert_eq!(listing.skipped.len(), SKIPPED_NAMES_SHOWN);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
