@@ -36,11 +36,14 @@ export function useTauriFileDrop(
 /**
  * Desktop-only: fire `onPaths` with every path (file or folder) dropped OVER
  * the given element, unfiltered. `useTauriFileDrop` narrows this to videos.
+ * `accepts` (judged once, from the paths as the drag enters) keeps the box
+ * from lighting up for a drag it can't use.
  */
 export function useTauriPathDrop(
   ref: React.RefObject<HTMLElement | null>,
   onPaths: (paths: string[]) => void,
   onDragState?: (over: boolean) => void,
+  accepts?: (paths: string[]) => boolean,
 ): void {
   // Keep the latest callbacks in refs so the (async) listener is registered once,
   // not re-subscribed on every render of a parent passing inline functions.
@@ -48,11 +51,15 @@ export function useTauriPathDrop(
   pathsRef.current = onPaths;
   const stateRef = useRef(onDragState);
   stateRef.current = onDragState;
+  const acceptsRef = useRef(accepts);
+  acceptsRef.current = accepts;
 
   useEffect(() => {
     if (!isTauri) return;
     let active = true;
     let unlisten: (() => void) | undefined;
+    // Whether this drag is one the box takes (Tauri sends paths on enter only).
+    let accepted = true;
 
     const overBox = (pos: { x: number; y: number }): boolean => {
       const el = ref.current;
@@ -68,8 +75,9 @@ export function useTauriPathDrop(
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
       const fn = await getCurrentWebview().onDragDropEvent((event) => {
         const p = event.payload;
+        if (p.type === "enter") accepted = acceptsRef.current?.(p.paths) ?? true;
         if (p.type === "enter" || p.type === "over") {
-          stateRef.current?.(overBox(p.position));
+          stateRef.current?.(accepted && overBox(p.position));
           return;
         }
         if (p.type === "leave") {

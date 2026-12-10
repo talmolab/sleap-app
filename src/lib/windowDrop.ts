@@ -33,6 +33,7 @@ import {
 } from "@/lib/resolveVideos";
 import { inspectRawMovieDatasets } from "@/lib/hdf5VideoSource";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
+import type { FolderListing } from "@/lib/folderSummary";
 
 /** Last path segment (handles both `/` and `\`). */
 function basename(p: string): string {
@@ -96,11 +97,20 @@ export async function addVideosToProject(picked: PickedVideoFile[]): Promise<num
 
 async function promptAddVideos(
   videos: PickedVideoFile[],
-  openPaths?: string[]
+  openPaths?: string[],
+  folderLines: string[] = []
 ): Promise<void> {
   const first = videos[0];
   const name = ellipsizeMiddle(basename(first.absPath ?? first.file.name));
-  const label = videos.length > 1 ? `these ${videos.length} files` : `"${name}"`;
+  // A dropped folder is named as the folder with its image count (below),
+  // never as "these 1240 files".
+  const label = folderLines.length
+    ? (openPaths?.length ?? 0) > 1
+      ? "these"
+      : "this folder's images"
+    : videos.length > 1
+      ? `these ${videos.length} files`
+      : `"${name}"`;
   // Desktop drops carry paths, which a new window can open by itself
   // (`?openFile=`). A browser File can't be handed to another tab. A dropped
   // folder is handed over as the folder (`openPaths`), not its frames.
@@ -109,9 +119,11 @@ async function promptAddVideos(
     paths.length > 0 && (openPaths !== undefined || paths.length === videos.length);
   const choice = await choiceDialog({
     title: "Add video to project?",
-    message: canOpenNewWindow
-      ? `Add ${label} to the current project, or open ${videos.length > 1 ? "them" : "it"} on its own in a new window?`
-      : `Add ${label} to the current project?`,
+    message:
+      (canOpenNewWindow
+        ? `Add ${label} to the current project, or open ${videos.length > 1 ? "them" : "it"} on its own in a new window?`
+        : `Add ${label} to the current project?`) +
+      (folderLines.length ? `\n\n${folderLines.join("\n")}` : ""),
     options: [
       { key: "add", label: "Add to project", primary: true },
       ...(canOpenNewWindow ? [{ key: "newWindow", label: "Open in new window" }] : []),
@@ -153,32 +165,60 @@ export async function routeDroppedPaths(paths: string[]): Promise<void> {
   }
   // A dropped folder opens the images directly inside it as one sequence:
   // mark it (trailing separator) so routing keeps it a single short target.
-  const { markFolderPaths, isFolderTarget, listFolderImages } = await import("./imageSequence");
-  const marked = await markFolderPaths(paths);
-  const isMedia = (p: string) => isFolderTarget(p) || pickedFromPaths([p]).length > 0;
+  // Each folder is read once (natively, off the UI thread); the same listing
+  // gives the preview (image count, what's skipped) and the images to add.
+  const { markFolderPaths, isFolderTarget, asFolderTarget, listFolderMedia } = await import(
+    "./imageSequence"
+  );
+  const { folderPreviewLine, noImagesText } = await import("./folderSummary");
+  const listings = new Map<string, FolderListing | null>();
+  const marked = await markFolderPaths(paths, async (p) => {
+    const listing = await listFolderMedia(p);
+    listings.set(asFolderTarget(p), listing);
+    return listing !== null;
+  });
+  const imagesOf = (p: string) => listings.get(p)?.images ?? [];
+  const empty = marked.filter((p) => isFolderTarget(p) && imagesOf(p).length === 0);
+  for (const p of empty) toast(noImagesText(p, listings.get(p) ?? null));
+  const isMedia = (p: string) =>
+    isFolderTarget(p) ? imagesOf(p).length > 0 : pickedFromPaths([p]).length > 0;
   const media = marked.filter(isMedia);
+  const folderLines = media
+    .filter(isFolderTarget)
+    .map((p) => folderPreviewLine(p, listings.get(p)!));
   if (!useAppStore.getState().projectLoaded) {
     if (media.length) {
-      const others = marked.filter((p) => !isMedia(p));
+      const others = marked.filter((p) => !isMedia(p) && !empty.includes(p));
       if (others.length) {
         toast(`Skipped ${others.map((p) => ellipsizeMiddle(basename(p))).join(", ")} (not a video or image).`);
       }
+      // A folder is previewed first: how many images, and what is left out.
+      if (folderLines.length && !(await confirmOpenFolders(folderLines))) return;
       // Through the window gate: a video already showing in another window is
       // focused; otherwise this (empty) window opens it.
       const { openOrFocusMediaPaths } = await import("./windowRouting");
       await openOrFocusMediaPaths(media);
       return;
     }
-    rejectUnsupportedWelcomeDrop(paths);
+    if (empty.length === 0) rejectUnsupportedWelcomeDrop(paths);
     return;
   }
   const videos: PickedVideoFile[] = [];
   for (const p of media) {
-    const files = isFolderTarget(p) ? (await listFolderImages(p)) ?? [] : [p];
-    for (const picked of pickedFromPaths(files)) videos.push(picked);
+    for (const picked of pickedFromPaths(isFolderTarget(p) ? imagesOf(p) : [p])) videos.push(picked);
   }
-  if (videos.length) return promptAddVideos(videos, media);
-  rejectUnsupported(paths);
+  if (videos.length) return promptAddVideos(videos, media, folderLines);
+  if (empty.length === 0) rejectUnsupported(paths);
+}
+
+/** Preview a dropped folder before opening it on the Welcome screen. */
+async function confirmOpenFolders(folderLines: string[]): Promise<boolean> {
+  const choice = await choiceDialog({
+    title: folderLines.length > 1 ? "Open these image folders?" : "Open this image folder?",
+    message: folderLines.join("\n"),
+    options: [{ key: "open", label: "Open", primary: true }],
+  });
+  return choice === "open";
 }
 
 /** Browser: route dropped `File`s (video-add / Welcome fallback; `.slp` is handled in App.tsx / WelcomeScreen). */
