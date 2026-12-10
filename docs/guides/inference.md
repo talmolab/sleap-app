@@ -214,6 +214,24 @@ Under **Advanced**:
 - **Target instance count**, **Pre-cull to target** and **Clean-up instance
   count** drop extra detections above a per-frame count, before or after
   tracking, each with its own IoU threshold.
+- **Candidates** picks where candidates come from: **Fixed window** (the last
+  **Window size** frames) or **Local queues** (the last **Window size**
+  instances of each track, which holds up better through breaks). **Auto** uses
+  Local queues when **Max tracks** is set, and Fixed window otherwise.
+- **OKS stddev** (with OKS similarity) sets how much each keypoint may move and
+  still count as close. Leave it empty for sleap-nn's default.
+- **Appearance weight** (Simple only) mixes appearance into the similarity: 0
+  is position only, 1 is appearance only. It needs re-ID vectors from an
+  embedding model on the instances, so it only works with **Track only** on
+  predictions that carry them. With **Centroid dist.** or **Euclidean dist.**
+  it also needs a **Euclidean scale**: roughly how many pixels an animal moves
+  between frames.
+
+**Identity linking** runs once at the end of each video, after either kind of
+tracker. It re-joins tracks broken by gaps or occlusions (by appearance where
+re-ID vectors allow, by position otherwise) and fixes identities swapped where
+animals cross. With **Max tracks** set, it keeps at most that many tracks per
+video.
 
 With **Optical Flow**: **Image scale** (lower is faster but less precise),
 **Flow window size** (larger handles faster motion but is slower), and
@@ -224,6 +242,45 @@ stable, or **Keypoints**), **Init frame count** (frames tracked normally before
 the motion model starts), **Reset gap size** (missed frames before a track's
 model resets), and **Tracked nodes** to use only a stable subset, such as the
 spine.
+
+### MOT trackers
+
+Below the three methods above, **Method** also lists the MOT trackers from
+multi-object tracking research. Each predicts every track's motion and matches
+detections to the predictions; they need `sleap-nn >= 0.3.5`.
+
+| Tracker | Matches by | Use it for |
+|---|---|---|
+| **SORT** | Motion and box overlap | The simplest and fastest |
+| **ByteTrack** | Same, plus a second pass for low-score detections | Detections that flicker or overlap |
+| **OC-SORT** | Motion, corrected after occlusions | Non-linear motion, animals that disappear briefly |
+| **DeepSORT**, **StrongSORT**, **BoT-SORT**, **Deep OC-SORT** | Motion and appearance | Look-alike positions told apart by appearance |
+
+The last four need re-ID vectors from an embedding model on every detection.
+Pose models don't produce them, so these trackers only work with **Track only**
+on predictions that already carry them.
+
+A MOT tracker doesn't use **Matching**, **Window size**, or the classic
+**Advanced** options, so the panel hides them. Its **Max tracks** is the known
+number of animals: setting it also turns on **Identity linking**. Its own
+settings, under **Advanced** (in **Full Configuration…**, under **MOT
+Tracker**), are each left empty to use the tracker's preset, shown in grey:
+
+- **Track buffer**: frames a lost track is kept for matching again.
+- **Min hits**: matches before a new track is confirmed.
+- **High** / **Low score threshold**: detections above the high threshold are
+  matched first; those at or below the low threshold are ignored.
+- **New-track threshold**: the score a detection needs to start a track.
+- **Min match similarity**: how similar a detection must be to a track to match.
+- **Appearance threshold** (appearance trackers): how similar two animals must
+  look for appearance to support a match. Empty is **Auto**, set per video.
+
+**Similarity** for a MOT tracker is **Preset** (box overlap, or center distance
+for a 1-node skeleton), **OKS**, **IoU** or **Centroid dist.**
+
+A Connect worker runs the classic tracker in place of a MOT tracker, and doesn't
+apply the MOT settings, Identity linking, Candidates, OKS stddev or Appearance
+weight. The panel lists what it won't apply.
 
 ### Starting points
 
