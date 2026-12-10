@@ -15,7 +15,13 @@
 
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { comparePep440Versions } from "@/lib/sleapNnVersion";
-import { classicTrackingExtraArgs, isMotTracker, motTrackingArgs, runTracks } from "@/lib/trackerOptions";
+import {
+  classicTrackingExtraArgs,
+  isMotTracker,
+  legacyTrackCommandProblem,
+  motTrackingArgs,
+  runTracks,
+} from "@/lib/trackerOptions";
 
 /** Whether a pipeline's first (or only) stage is a box detector (sleap-nn >= 0.3.5). */
 export function isBoxPipeline(pipeline: PipelineType | null | undefined): boolean {
@@ -248,6 +254,14 @@ export function buildInferenceArgs(
     subcommand = "predict",
     frames,
   } = opts;
+
+  // The legacy `track` command (sleap-nn < 0.3.2) has no MOT trackers, identity
+  // linking or appearance blend. The run guard stops such a run first; never
+  // build one that would fail with a usage error, or run a different tracker.
+  if (subcommand === "track") {
+    const problem = legacyTrackCommandProblem(config);
+    if (problem) throw new Error(problem);
+  }
 
   const args = [subcommand, "--gui"];
 

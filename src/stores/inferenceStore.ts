@@ -16,7 +16,7 @@ import {
   type SkeletonRunSpec,
 } from "@/lib/multiSkeletonInference";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
-import type { CandidatesMethod, MotSimilarity, TrackerMethod } from "@/lib/trackerOptions";
+import { configForNodeCount, type CandidatesMethod, type MotSimilarity, type TrackerMethod } from "@/lib/trackerOptions";
 import { toast } from "@/lib/notify";
 import { isTauri } from "@/platform/index";
 import { appendLogLine, lastErrorLine, subprocessFailureMessage } from "@/lib/processLog";
@@ -162,6 +162,13 @@ export interface InferenceConfig {
   trackLowThreshold: number | null;
   newTrackThreshold: number | null;
   minMatchSimilarity: number | null;
+  /**
+   * OKS keypoint spread for a MOT tracker (`--oks_stddev`, MOT OKS similarity
+   * only); null = sleap-nn's MOT default (0.1). Kept apart from the classic
+   * tracker's `oksStddev`, whose default (0.025) is 4x smaller, so a value
+   * tuned for one family never carries over to the other.
+   */
+  motOksStddev: number | null;
   /** Appearance trackers: a minimum cosine, "auto" (calibrated per video), or null (preset). */
   appearanceThreshold: number | "auto" | null;
   /** Identity linking at the end of each video (`--link_tracklets`), either tracker family. */
@@ -170,7 +177,7 @@ export interface InferenceConfig {
   // Classic tracker additions
   /** Candidate maker (`--candidates_method`); "auto" = sleap-nn's choice. */
   candidatesMethod: CandidatesMethod;
-  /** OKS keypoint spread (`--oks_stddev`, OKS similarity only); null = sleap-nn's default. */
+  /** OKS keypoint spread for the classic tracker (`--oks_stddev`, OKS similarity only); null = sleap-nn's default (0.025). */
   oksStddev: number | null;
   /** Appearance blend weight (`--appearance_weight`, Simple tracker only); 0 = geometry only. */
   appearanceWeight: number;
@@ -726,7 +733,13 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     set({ status: "cancelled" });
   },
 
-  startInference: async (config: InferenceConfig, remoteOpts?: RemoteInferenceOptions) => {
+  startInference: async (requested: InferenceConfig, remoteOpts?: RemoteInferenceOptions) => {
+    // One skeleton of 1 node (several skeletons: configForSkeletonRun does it
+    // per run): OKS / IoU can't score a single point (sleap-nn fails), so the
+    // run uses point distance, which is what the panel shows for it.
+    const config: InferenceConfig = requested.skeletonRuns?.length
+      ? requested
+      : configForNodeCount(requested, useAppStore.getState().skeleton?.nodes?.length);
     // Several skeletons (#99): one run per skeleton (config.skeletonRuns),
     // each merged under its own skeleton. Refuse what can't run that way.
     const multiSkeleton = (() => {
@@ -788,22 +801,39 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       }
     }
     // Tracker options (MOT trackers, identity linking, appearance blend): a
-    // local sleap-nn too old for them, or settings it would refuse, stop here
+    // sleap-nn too old for them, or settings it would refuse, stop here
     // instead of with a CLI usage error (or, for the appearance blend, after
-    // the whole inference). A Connect worker runs the classic tracker and
-    // doesn't apply them (the panel says so), so remote runs aren't stopped.
-    if (!remoteOpts?.remote) {
-      const [{ useEnvironmentStore }, { installedSleapNnVersion }, { localTrackingRunProblem }] =
-        await Promise.all([
-          import("@/stores/environmentStore"),
-          import("@/lib/sleapNnVersion"),
+    // the whole inference). Remote: only a worker that applies them
+    // ("track_options_v3") is checked; any other runs the classic tracker
+    // without them (the panel lists them as not applied).
+    {
+      const nodeCount = useAppStore.getState().skeleton?.nodes?.length;
+      let trackerProblem: string | null;
+      if (remoteOpts?.remote) {
+        const [{ useConnectStore }, { remoteTrackingRunProblem }] = await Promise.all([
+          import("@/stores/connectStore"),
           import("@/lib/multiSkeletonInference"),
         ]);
-      const trackerProblem = localTrackingRunProblem(
-        config,
-        installedSleapNnVersion(useEnvironmentStore.getState()),
-        useAppStore.getState().skeleton?.nodes?.length,
-      );
+        const connectState = useConnectStore.getState();
+        let wInfo = connectState.workerInfo?.[remoteOpts.workerId];
+        if (!wInfo && connectState.connectionStatus === "connected") {
+          await connectState.refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+          wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        }
+        trackerProblem = remoteTrackingRunProblem(config, wInfo, nodeCount);
+      } else {
+        const [{ useEnvironmentStore }, { installedSleapNnVersion }, { localTrackingRunProblem }] =
+          await Promise.all([
+            import("@/stores/environmentStore"),
+            import("@/lib/sleapNnVersion"),
+            import("@/lib/multiSkeletonInference"),
+          ]);
+        trackerProblem = localTrackingRunProblem(
+          config,
+          installedSleapNnVersion(useEnvironmentStore.getState()),
+          nodeCount,
+        );
+      }
       if (trackerProblem) {
         set({ status: "error", error: trackerProblem });
         toast.error("Tracking settings can't run", { description: trackerProblem });
