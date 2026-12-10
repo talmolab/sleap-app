@@ -287,11 +287,22 @@ describe("remoteVersionGuard", () => {
       remoteTrainingVersionProblem({
         modelType: "single_animal",
         configs: [{}],
-        workerInfo: WORKER_04,
+        workerInfo: { ...WORKER_04, sleapNnVersion: "0.4.0a4" },
         labelsSource: "worker-file",
         isSlp3Labels: true,
       }),
-    ).toBeNull();
+    ).toMatch(/has 0\.4\.0a4.*Update sleap-nn to 0\.4\.0a5 or newer/);
+    for (const sleapNnVersion of ["0.4.0a5", "unknown"]) {
+      expect(
+        remoteTrainingVersionProblem({
+          modelType: "single_animal",
+          configs: [{}],
+          workerInfo: { ...WORKER_04, sleapNnVersion },
+          labelsSource: "worker-file",
+          isSlp3Labels: true,
+        }),
+      ).toBeNull();
+    }
     expect(
       remoteTrainingVersionProblem({
         modelType: "single_animal",

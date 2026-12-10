@@ -26,6 +26,7 @@ import { askSlpFormat, askSlpFormatRemember, useSlpAccessNonce } from "@/stores/
 import { rememberAnswer, toastUsedDefault } from "@/lib/settings/remember";
 import { REMEMBERED_ANSWER_SETTING } from "@/lib/promptDefaults";
 import { toast } from "@/lib/notify";
+import { UPDATE_SLEAP_NN_FOR_SLP3 } from "@/lib/sleapNnVersion";
 import { confirmDialog } from "@/stores/confirmStore";
 import {
   isSlpFormat3ChoiceError,
@@ -519,8 +520,9 @@ export function countUnlabeledNodes(labels: Labels | null | undefined): number {
  * Before a training or inference job is built from the open project: if it
  * holds nodes marked as not labelled (an SLP format 3.0 file opened for
  * editing, or merged in), say once that the job sees them as hidden nodes and
- * ask to continue. Job inputs are written in the 2.x layout (the sleap-nn the
- * app runs reads no other), which cannot store the mark. True to go on.
+ * ask to continue. Ask only when the job's input is written in the 2.x layout,
+ * which cannot store the mark: its sleap-nn is too old to read the app's 3.0
+ * files (or of unknown version). True to go on.
  */
 export async function confirmUnlabeledAsHidden(
   labels: Labels | null | undefined,
@@ -537,7 +539,8 @@ export async function confirmUnlabeledAsHidden(
       "the project in the older 2.x layout, which can't store that mark, so " +
       (job === "training"
         ? `the model trains on ${them} (annotated as not visible).`
-        : `it sees ${them} (annotated as not visible).`),
+        : `it sees ${them} (annotated as not visible).`) +
+      ` ${UPDATE_SLEAP_NN_FOR_SLP3} to keep the mark.`,
     confirmLabel: "Continue",
     cancelLabel: "Cancel",
   });
