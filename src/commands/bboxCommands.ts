@@ -27,7 +27,7 @@ import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import { baseName } from "@/lib/boxTools";
-import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, newCategoryColor } from "@/lib/boxCategories";
+import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories, newCategoryColor } from "@/lib/boxCategories";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -486,6 +486,7 @@ export const AddBoxCategory: Command = {
     const name = String(params?.name ?? "").trim();
     if (!labels || !name || labels.categories.some((c) => c.name === name)) return;
     const snapshot = ctx.takeSnapshot("AddBoxCategory");
+    collapseRepeatedCategories(labels);
     const entry = ensureCategory(labels, name);
     if (typeof params?.color === "string") entry.metadata = { ...entry.metadata, [CATEGORY_COLOR_KEY]: params.color };
     ctx.pushUndoSnapshot(snapshot);
@@ -508,6 +509,7 @@ export const RenameBoxCategory: Command = {
     const to = String(params?.to ?? "").trim();
     if (!labels || !from || !to || from === to) return;
     const snapshot = ctx.takeAllFramesSnapshot("RenameBoxCategory");
+    collapseRepeatedCategories(labels);
     const merging = labels.categories.some((c) => c.name === to) && labels.categories.some((c) => c.name === from);
     let n = 0;
     for (const lf of labels.labeledFrames) {
@@ -542,6 +544,7 @@ export const SetBoxCategoryColor: Command = {
     const color = String(params?.color ?? "");
     if (!labels || !name || !/^#[0-9a-f]{6}$/i.test(color)) return;
     const snapshot = ctx.takeSnapshot("SetBoxCategoryColor");
+    collapseRepeatedCategories(labels);
     const entry = ensureCategory(labels, name);
     entry.metadata = { ...entry.metadata, [CATEGORY_COLOR_KEY]: color };
     ctx.pushUndoSnapshot(snapshot);
@@ -562,6 +565,7 @@ export const SetIgnoreBoxCategory: Command = {
     if (!labels) return;
     const name = typeof params?.name === "string" && params.name ? params.name : null;
     const snapshot = ctx.takeSnapshot("SetIgnoreBoxCategory");
+    collapseRepeatedCategories(labels);
     if (name) ensureCategory(labels, name);
     for (const c of labels.categories) {
       const { [CATEGORY_IGNORE_KEY]: _drop, ...rest } = c.metadata ?? {};
@@ -586,6 +590,7 @@ export const RemoveBoxCategory: Command = {
     const name = String(params?.name ?? "");
     if (!labels || !name) return;
     const snapshot = ctx.takeAllFramesSnapshot("RemoveBoxCategory");
+    collapseRepeatedCategories(labels);
     labels.categories = labels.categories.filter((c) => c.name !== name);
     if (params?.clearBoxes === true) {
       for (const lf of labels.labeledFrames) for (const b of lf.bboxes) if (b.category === name) b.category = "";

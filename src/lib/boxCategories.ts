@@ -12,7 +12,7 @@
  *
  * Pure (no store / Tauri imports).
  */
-import type { BoundingBox, Labels } from "@talmolab/sleap-io.js";
+import type { BoundingBox, Category, Labels } from "@talmolab/sleap-io.js";
 
 export const CATEGORY_COLOR_KEY = "color";
 export const CATEGORY_IGNORE_KEY = "ignore";
@@ -60,6 +60,29 @@ export function categoryCounts(labels: Labels | null): Map<string, { user: numbe
     }
   }
   return out;
+}
+
+/**
+ * Keep one catalog entry per category name. Files written by Python sleap-io
+ * can list a name once per box (each box carries its own Category); the first
+ * entry stays, taking any metadata (color, ignore) only a later copy has.
+ * Returns how many entries were dropped.
+ */
+export function collapseRepeatedCategories(labels: Labels): number {
+  const kept = new Map<string, Category>();
+  for (const c of labels.categories) {
+    const first = kept.get(c.name);
+    if (!first) {
+      kept.set(c.name, c);
+      continue;
+    }
+    for (const [k, v] of Object.entries(c.metadata ?? {})) {
+      if (first.metadata[k] === undefined) first.metadata[k] = v;
+    }
+  }
+  const dropped = labels.categories.length - kept.size;
+  if (dropped > 0) labels.categories = [...kept.values()];
+  return dropped;
 }
 
 /** A category's stored catalog color, or null. */

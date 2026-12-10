@@ -116,6 +116,19 @@ describe("category commands", () => {
     return p;
   }
 
+  it("renames a name the catalog lists several times (Python-written files) everywhere", async () => {
+    const { labels } = setup();
+    labels.categories = [
+      new Category({ name: "mouse", metadata: { color: "#ff8800" } }),
+      new Category({ name: "mouse" }),
+      new Category({ name: "mouse" }),
+    ];
+    await ctx.execute(RenameBoxCategory, { from: "mouse", to: "rat" });
+    expect(labels.categories.map((c) => c.name)).toEqual(["rat"]);
+    expect(projectCategories(labels)).not.toContain("mouse");
+    expect(categoryColor(labels, "rat")).toBe("#ff8800");
+  });
+
   it("gives each added category a color no other category shows", async () => {
     const { labels } = setup();
     for (const name of ["pup", "fly", "rat"]) await ctx.execute(AddBoxCategory, { name });
