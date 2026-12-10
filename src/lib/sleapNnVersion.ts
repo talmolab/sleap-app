@@ -4,7 +4,7 @@
  * release filtering, and uv install argument helpers.
  *
  * - `stable`: full releases `<0.5` (currently 0.3.x, or 0.4.0+ once final ships).
- * - `prerelease`: pre-releases and full releases `>=0.4.0a0,<0.5` alongside
+ * - `prerelease`: pre-releases and full releases `>=0.4.0a4,<0.5` alongside
  *   `sleap-io>=0.10.0a0,<0.11.0` for native SLP 3.0, DARK refinement, and `bbox_detr`.
  *   Shown as "Latest", like the app's own channel.
  * - `dev`: the newest commit of a branch, whatever its version (see `devBranch.ts`).
@@ -52,8 +52,16 @@ export const SLEAP_NN_VERSION_CAP = "0.5";
 /** The PEP 440 specifier for the stable sleap-nn channel (`<0.5`). */
 export const SLEAP_NN_STABLE_SPECIFIER = `<${SLEAP_NN_VERSION_CAP}`;
 
-/** The PEP 440 specifier for the pre-release sleap-nn channel (`>=0.4.0a0,<0.5`). */
-export const SLEAP_NN_VERSION_SPECIFIER = `>=${SLEAP_NN_VERSION_FLOOR},<${SLEAP_NN_VERSION_CAP}`;
+/**
+ * The oldest sleap-nn the pre-release channel installs or keeps without
+ * offering an update: the release this build is tested against. Version
+ * checks for features (and for Connect workers) still use
+ * {@link SLEAP_NN_VERSION_FLOOR}.
+ */
+export const SLEAP_NN_INSTALL_FLOOR = "0.4.0a4";
+
+/** The PEP 440 specifier for the pre-release sleap-nn channel (`>=0.4.0a4,<0.5`). */
+export const SLEAP_NN_VERSION_SPECIFIER = `>=${SLEAP_NN_INSTALL_FLOOR},<${SLEAP_NN_VERSION_CAP}`;
 
 /** The first sleap-io 0.10 pre-release compatible with SLP 3.0. */
 export const SLEAP_IO_VERSION_FLOOR = "0.10.0a0";
@@ -87,7 +95,7 @@ export function sleapNnVersionSpecifier(
 
 /**
  * The requirement handed to `uv tool install`, for example
- * `sleap-nn[torch-cpu]>=0.4.0a0,<0.5` (pre-release channel) or
+ * `sleap-nn[torch-cpu]>=0.4.0a4,<0.5` (pre-release channel) or
  * `sleap-nn[torch-cpu]<0.5` (stable channel).
  *
  * `uv` records the specifier with the tool, so a later `uv tool upgrade` also
@@ -267,6 +275,12 @@ export function isSleapNnVersionBelowFloor(version: string | null | undefined): 
   return cmp !== null && cmp < 0;
 }
 
+/** Whether a local `version` is below {@link SLEAP_NN_INSTALL_FLOOR} (e.g. `0.3.5` or `0.4.0a3`). */
+function isBelowInstallFloor(version: string): boolean {
+  const cmp = comparePep440Versions(version, SLEAP_NN_INSTALL_FLOOR);
+  return cmp !== null && cmp < 0;
+}
+
 /**
  * Whether `version` is parseable and strictly below `0.4.0a2` (the first
  * sleap-nn release supporting `predict_options_v3` inference flags).
@@ -437,19 +451,19 @@ export function capSleapNnUpdate(
     return { ...tool, updateAvailable: null, latestVersion: null };
   }
 
-  if (tool.version && isSleapNnVersionBelowFloor(tool.version)) {
+  if (tool.version && isBelowInstallFloor(tool.version)) {
     if (
       tool.updateAvailable === true &&
       tool.latestVersion &&
       isSleapNnVersionBelowCap(tool.latestVersion) &&
-      !isSleapNnVersionBelowFloor(tool.latestVersion)
+      !isBelowInstallFloor(tool.latestVersion)
     ) {
       return tool;
     }
     return {
       ...tool,
       updateAvailable: true,
-      latestVersion: SLEAP_NN_VERSION_FLOOR,
+      latestVersion: SLEAP_NN_INSTALL_FLOOR,
     };
   }
 
@@ -583,7 +597,7 @@ export function resolveSleapNnStatus(input: {
     (tool?.updateAvailable && tool.latestVersion
       ? tool.latestVersion
       : channel === "prerelease"
-        ? SLEAP_NN_VERSION_FLOOR
+        ? SLEAP_NN_INSTALL_FLOOR
         : null);
 
   let sleapNnUpdateAvailable = false;
