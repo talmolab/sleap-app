@@ -2477,7 +2477,8 @@ undoing a move gives the key back to the action it came from.</p>
   example <span class="keys"><kbd class="key-t">T</kbd></span> for node names and <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-m">M</kbd></span> for Merge Instance).</li>
 <li>Some keys can't be assigned: Undo/Redo, the text-size keys,
   <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-1">1</kbd></span>–<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-9">9</kbd></span> (set track), <span class="keys"><kbd class="key-backspace">Backspace</kbd></span>/<span class="keys"><kbd class="key-delete">Del</kbd></span> (delete selected
-  nodes) and <span class="keys"><kbd class="key-space">Space</kbd></span> (hold to pan; only the suggestion keys may use it).
+  nodes) and <span class="keys"><kbd class="key-space">Space</kbd></span> (hold to pan; only Play/Pause and the suggestion keys may
+  use it).
   Nor can keys the system or browser keep: <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span> and <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-space">Space</kbd></span> on
   macOS; <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-q">Q</kbd></span>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-h">H</kbd></span>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-m">M</kbd></span> and <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-w">W</kbd></span> in the macOS desktop
   app; and in a browser, its tab and window keys such as <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-w">W</kbd></span>,
@@ -2534,6 +2535,10 @@ undoing a move gives the key back to the action it came from.</p>
 </thead>
 <tbody>
 <tr>
+<td>Play / pause</td>
+<td><span class="keys"><kbd class="key-space">Space</kbd></span> (a quick tap; holding it pans)</td>
+</tr>
+<tr>
 <td>Next / previous frame</td>
 <td><span class="keys"><kbd class="key-arrow-right">Right</kbd></span> / <span class="keys"><kbd class="key-arrow-left">Left</kbd></span></td>
 </tr>
@@ -2569,6 +2574,10 @@ undoing a move gives the key back to the action it came from.</p>
 <td>Go to marked frame</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-m">M</kbd></span></td>
 </tr>
+<tr>
+<td>Extend the seekbar selection</td>
+<td>Hold <span class="keys"><kbd class="key-shift">Shift</kbd></span> with any key above that moves the frame (<span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-arrow-right">Right</kbd></span>, <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-home">Home</kbd></span>, …), as in SLEAP. Where <span class="keys"><kbd class="key-shift">Shift</kbd></span> already makes another shortcut (<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-arrow-right">Right</kbd></span> is ± 100 frames), that one wins.</td>
+</tr>
 </tbody>
 </table>
 <h2 id="labeled-frame-navigation">Labeled-frame navigation<a class="headerlink" href="#labeled-frame-navigation" title="Permanent link">&para;</a></h2>
@@ -2590,7 +2599,7 @@ undoing a move gives the key back to the action it came from.</p>
 </tr>
 <tr>
 <td>Next / previous suggestion</td>
-<td><span class="keys"><kbd class="key-space">Space</kbd></span> / <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span></td>
+<td><span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span></td>
 </tr>
 <tr>
 <td>Next track spawn frame</td>
@@ -2633,6 +2642,10 @@ undoing a move gives the key back to the action it came from.</p>
 <tr>
 <td>Select next instance</td>
 <td><span class="keys"><kbd class="key-grave">`</kbd></span></td>
+</tr>
+<tr>
+<td>Select the 1<sup>st</sup>–9<sup>th</sup> instance on the frame</td>
+<td><span class="keys"><kbd class="key-1">1</kbd></span>–<span class="keys"><kbd class="key-9">9</kbd></span>. With Label QC results, <span class="keys"><kbd class="key-3">3</kbd></span> still ignores the flag when the selected instance (or a box) on this frame is flagged. A digit you give to another action goes to that action instead.</td>
 </tr>
 <tr>
 <td>Select next instance and zoom</td>
@@ -2876,6 +2889,10 @@ undoing a move gives the key back to the action it came from.</p>
 <td>Rotate the selected instance</td>
 </tr>
 <tr>
+<td>Drag a corner of the selected user instance's box</td>
+<td>Stretch or shrink the whole instance, anchored at the opposite corner and kept inside the frame (as in SLEAP)</td>
+</tr>
+<tr>
 <td>Right-click a node</td>
 <td>Flip it between visible and non-visible</td>
 </tr>
@@ -2918,9 +2935,11 @@ two-finger swipe behave identically without the app guessing which one you have.
 Hold <span class="keys"><kbd class="key-control">Ctrl</kbd></span> to zoom instead. Here <span class="keys"><kbd class="key-control">Ctrl</kbd></span> means <span class="keys"><kbd class="key-control">Ctrl</kbd></span> on macOS as well
 (as it does for <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + drag to clone): <span class="keys"><kbd class="key-command">Cmd</kbd></span> with the scroll wheel does not
 zoom. A trackpad pinch zooms in Chrome and Edge.</p>
-<p><span class="keys"><kbd class="key-space">Space</kbd></span> does three things. A <strong>tap</strong> jumps to the next suggestion — it fires on
-release, and is skipped if you clicked or dragged while holding it. A <strong>hold</strong>
-pans (in pan mode, it selects instead). A <strong>double-tap</strong> cycles the zoom modes.</p>
+<p><span class="keys"><kbd class="key-space">Space</kbd></span> does three things. A <strong>tap</strong> plays or pauses — it fires on release,
+and is skipped if you held it longer than a moment or dragged while holding it. A <strong>hold</strong>
+pans (in pan mode, it selects instead). A <strong>double-tap</strong> cycles the zoom modes
+(and leaves playback as it was). Next / previous suggestion, which were <span class="keys"><kbd class="key-space">Space</kbd></span> /
+<span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span> in legacy SLEAP, are <span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span> here.</p>
 <h2 id="models">Models<a class="headerlink" href="#models" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

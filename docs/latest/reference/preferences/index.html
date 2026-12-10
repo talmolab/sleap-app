@@ -2838,7 +2838,7 @@ window works — saving, undo, resetting, badges — is in the
 </tbody>
 </table>
 <h2 id="navigation-playback">Navigation &amp; playback<a class="headerlink" href="#navigation-playback" title="Permanent link">&para;</a></h2>
-<p>How far the arrow keys jump, which frames they visit, and the seekbar. See <a href="../../guides/navigation/">Navigation</a>.</p>
+<p>How far the arrow keys jump, which frames they visit, the seekbar, and how much video is kept in memory. See <a href="../../guides/navigation/">Navigation</a>.</p>
 <table>
 <thead>
 <tr>
@@ -2876,6 +2876,14 @@ window works — saving, undo, resetting, badges — is in the
 <td></td>
 </tr>
 <tr>
+<td><a href="../../guides/navigation/#statistic-graphs"><strong>Show seekbar graph</strong></a></td>
+<td>The statistic row above the seekbar. Hidden anyway while the video has no labels.</td>
+<td>On</td>
+<td>Tracks ▸ Seekbar Header ▸ Show Seekbar Graph · the graph picker's Hide Graph</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
 <td><a href="../../guides/navigation/#statistic-graphs"><strong>Seekbar graph</strong></a></td>
 <td>The statistic drawn above the seekbar.</td>
 <td>Instance Count</td>
@@ -2905,6 +2913,46 @@ window works — saving, undo, resetting, badges — is in the
 <td>Video's own frame rate</td>
 <td>—</td>
 <td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#memory-and-read-ahead"><strong>Frames kept in memory</strong></a></td>
+<td>Decoded frames each open video keeps for instant stepping. Fewer uses less memory.</td>
+<td>120 frames</td>
+<td>—</td>
+<td><strong>From now on</strong> — For videos opened from now on.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#memory-and-read-ahead"><strong>Frames decoded ahead</strong></a></td>
+<td>Frames an MP4 decodes past the one you jump to, ready for stepping forward.</td>
+<td>60 frames</td>
+<td>—</td>
+<td><strong>From now on</strong> — For videos opened from now on.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#memory-and-read-ahead"><strong>Decode ahead while playing</strong></a></td>
+<td>Keeps decoding ahead of the playhead so playback doesn't pause to catch up.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#memory-and-read-ahead"><strong>Read ahead in image sequences</strong></a></td>
+<td>Reads the next few images before you reach them while stepping or playing.</td>
+<td>On</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/videos/#memory-and-read-ahead"><strong>TIFF stack memory</strong></a></td>
+<td>Memory each open TIFF stack may use for decoded pages.</td>
+<td>256 MB</td>
+<td>—</td>
+<td><strong>From now on</strong> — For stacks opened from now on.</td>
 <td></td>
 </tr>
 </tbody>
@@ -3053,7 +3101,7 @@ window works — saving, undo, resetting, badges — is in the
 </tr>
 <tr>
 <td><a href="../../guides/videos/#exporting-a-labeled-clip"><strong>Clip quality</strong></a></td>
-<td>Bitrate of exported clips. Higher looks better and makes larger files.</td>
+<td>Quality of exported clips. Higher looks better and makes larger files.</td>
 <td>High</td>
 <td>File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality</td>
 <td>Right away.</td>
@@ -3365,16 +3413,56 @@ window works — saving, undo, resetting, badges — is in the
 <tbody>
 <tr>
 <td><a href="../../installation/#release-channels"><strong>Update channel</strong></a></td>
-<td>Which SLEAP releases are offered as updates. Help links follow it too. Reset leaves it alone.</td>
+<td>Which SLEAP builds are offered as updates. Help links follow it too. Reset leaves it alone.</td>
 <td>Stable</td>
 <td>—</td>
 <td><strong>Next update check</strong> — At the next update check.</td>
 <td>Yes</td>
 </tr>
 <tr>
+<td><a href="../../installation/#dev-branches"><strong>Dev branch</strong></a></td>
+<td>The branch Dev updates come from. Lists the branches that have a build. Reset leaves it alone.</td>
+<td>main</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#updating"><strong>Auto-update</strong></a></td>
+<td>Download new versions in the background and install them when you quit. Never while SLEAP is open.</td>
+<td>Off — just tell me</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
 <td><a href="../../installation/#keeping-sleap-nn-up-to-date"><strong>sleap-nn channel</strong></a></td>
-<td>Which sleap-nn releases are offered when you install or update it.</td>
-<td>Pre-release</td>
+<td>Which sleap-nn is offered when you install or update it.</td>
+<td>Latest (includes pre-releases)</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#dev-branches"><strong>sleap-nn branch</strong></a></td>
+<td>The branch sleap-nn is installed from on its Dev channel.</td>
+<td>main</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#keeping-sleap-nn-up-to-date"><strong>sleap-connect channel</strong></a></td>
+<td>Which sleap-connect is offered when you install or update it on this computer.</td>
+<td>Latest (includes pre-releases)</td>
+<td>—</td>
+<td><strong>Next update check</strong> — At the next update check.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#dev-branches"><strong>sleap-connect branch</strong></a></td>
+<td>The branch sleap-connect is installed from on its Dev channel.</td>
+<td>main</td>
 <td>—</td>
 <td><strong>Next update check</strong> — At the next update check.</td>
 <td>Yes</td>

@@ -2440,7 +2440,7 @@ straight to the frames you care about:</p>
 </tr>
 <tr>
 <td>Next / previous <strong>suggestion</strong></td>
-<td><span class="keys"><kbd class="key-space">Space</kbd></span> / <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span></td>
+<td><span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span></td>
 </tr>
 <tr>
 <td>Next <strong>track spawn</strong> frame</td>
@@ -2477,6 +2477,7 @@ with <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd cla
 <li><strong>Select a range</strong>: <span class="keys"><kbd class="key-shift">Shift</kbd></span> + drag from the current frame. Several commands
   act on the selected range, such as Propagate Track Labels and
   <strong>Labels ▸ Extract Clip and Labels…</strong></li>
+<li><strong>Play / pause</strong> with <span class="keys"><kbd class="key-space">Space</kbd></span> (a quick tap: holding <span class="keys"><kbd class="key-space">Space</kbd></span> still pans the view)</li>
 <li><strong>Playback speed</strong> from 0.25× to 8×</li>
 </ul>
 <h3 id="statistic-graphs">Statistic graphs<a class="headerlink" href="#statistic-graphs" title="Permanent link">&para;</a></h3>
@@ -2526,6 +2527,11 @@ you can <em>see</em> where a video gets hard:</p>
 </table>
 <p>Where several of these have a <strong>reduction</strong> (sum, mean, max, min), the app keeps
 your choice when you switch graphs if the new graph supports it.</p>
+<p>The graph row hides itself while the video has no labels to graph (a new
+project with an empty video). To hide it yourself, use <strong>Hide Graph</strong> at
+the bottom of the graph picker, <strong>Tracks ▸ Seekbar Header ▸ Show Seekbar
+Graph</strong>, or <strong>Preferences ▸ Navigation &amp; playback ▸ Show seekbar graph</strong> (the
+last two bring it back).</p>
 <p>Spikes in point displacement and dips in min centroid proximity are where
 tracking breaks — jump there and check.</p>
 <h2 id="multiple-videos">Multiple videos<a class="headerlink" href="#multiple-videos" title="Permanent link">&para;</a></h2>

@@ -565,6 +565,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Updating">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dev-branches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dev branches
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2426,6 +2443,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Updating">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dev-branches" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dev branches
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2726,11 +2760,18 @@ reports is always the version it actually is.
 <hr />
 <h2 id="updating">Updating<a class="headerlink" href="#updating" title="Permanent link">&para;</a></h2>
 <p>Open the <strong>Environment</strong> panel and click <strong>Update</strong>. The app downloads the new
-version, swaps it in, and relaunches.</p>
+version while you keep working (its badge then reads <strong>v… ready</strong>), and installs
+it when you quit SLEAP. To install it now, click <strong>Restart now</strong>; it asks first
+if you have unsaved changes. An update never closes SLEAP on its own.</p>
 <ul>
-<li><strong>Channel</strong> — the panel's dropdown (<em>Stable</em>, <em>Latest</em>, <em>Dev (main)</em>) picks
-  which builds you get. Installed from <code>/latest/</code>? Switch it to <strong>Latest</strong>; the
-  app starts on Stable.</li>
+<li><strong>Channel</strong> — <strong>Preferences ▸ Updates &amp; environment</strong> picks which builds you
+  get: <em>Stable</em>, <em>Latest</em> or <em>Dev</em>. Installed from <code>/latest/</code>? Switch it to
+  <strong>Latest</strong>; the app starts on Stable. On <strong>Dev</strong> you can also
+  <a href="#dev-branches">pick a branch</a>.</li>
+<li><strong>Auto-update</strong> — on the same page. <em>Off — just tell me</em> (the default)
+  shows a notice once per new version on your channel, with a <strong>Download</strong>
+  button. <em>Install when I quit</em> downloads it in the background
+  and installs it the next time you quit.</li>
 <li><strong>Update badge</strong> — a pulsing orange dot on the <strong>Environment</strong> button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.</li>
@@ -2738,6 +2779,25 @@ version, swaps it in, and relaunches.</p>
   <code>.AppImage</code> updates in place.</li>
 </ul>
 <p>The browser app has nothing to update — reload the page.</p>
+<h3 id="dev-branches">Dev branches<a class="headerlink" href="#dev-branches" title="Permanent link">&para;</a></h3>
+<p>On the <strong>Dev</strong> channel, SLEAP, <code>sleap-nn</code> and <code>sleap-connect</code> each follow a
+branch of their GitHub repository, so you can try a change before it's released.
+Set the channel to <strong>Dev</strong> in <strong>Preferences ▸ Updates &amp; environment</strong> and a
+branch row appears under it. It starts on <code>main</code>.</p>
+<ul>
+<li><strong>SLEAP</strong> lists the branches that have a build: <code>main</code>, built nightly, and
+  any release branches the developers have built.</li>
+<li><strong>sleap-nn</strong> and <strong>sleap-connect</strong> list every branch and install its newest
+  commit. The <strong>Environment</strong> panel shows the commit you have, and offers
+  <strong>Update</strong> when the branch has moved on.</li>
+</ul>
+<p>To go back, choose another channel, then click <strong>Update</strong> or <strong>Switch</strong> in the
+<strong>Environment</strong> panel.</p>
+<div class="admonition warning">
+<p class="admonition-title">Branches can be out of step</p>
+<p>A branch may be older than this version of SLEAP expects, or unfinished.
+Use <strong>Stable</strong> or <strong>Latest</strong> for everyday work.</p>
+</div>
 <hr />
 <h2 id="environment-setup">Environment setup<a class="headerlink" href="#environment-setup" title="Permanent link">&para;</a></h2>
 <p>Labeling needs nothing installed. <strong>Training and inference</strong> need
@@ -2758,8 +2818,12 @@ never touch conda, pip, or a shell:</p>
    collide with anything else on your system.</li>
 </ol>
 <p>You do not need to pick a Python interpreter — <code>uv</code> resolves a suitable one on its own
-and downloads a managed Python if it needs to. Each piece shows as detected /
-not detected, with a button to fix it.</p>
+and downloads a managed Python if it needs to. Each piece — SLEAP itself, <code>uv</code>,
+<code>sleap-nn</code> and <code>sleap-connect</code> — shows its version with a badge beside it
+(<strong>up to date</strong>, <strong>↑ v…</strong> when a newer version is out, <strong>not installed</strong>), and an <strong>Install</strong> or
+<strong>Update</strong> button appears only when there is something to do. The channels and
+the interpreter are changed in Preferences: the panel's <strong>Preferences</strong> button
+opens it.</p>
 <p>The <strong>Advanced</strong> options are there if you want to override that: choose a
 specific interpreter that <code>uv</code> found, or install a particular Python version for
 it to use.</p>
@@ -2775,11 +2839,14 @@ backbones</strong> (<code>timm</code>, <code>transformers</code>), then click <s
 be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.</p>
 <h3 id="keeping-sleap-nn-up-to-date">Keeping sleap-nn up to date<a class="headerlink" href="#keeping-sleap-nn-up-to-date" title="Permanent link">&para;</a></h3>
 <p>The panel reports the installed <code>sleap-nn</code> version (and its companion <code>sleap-io</code>
-version), links to release notes, and offers <strong>Update</strong> or <strong>Force reinstall</strong>.
-The <strong>Channel</strong> selector chooses between <strong>Stable</strong> (full releases <code>&lt;0.5</code>) and
-<strong>Pre-release</strong> (<code>&gt;=0.4.0a0,&lt;0.5</code> with <code>sleap-io &gt;=0.10.0a0</code>, for native SLP
-3.0, <code>bbox_detr</code>, ViT backbones, and <code>0.4.0a2</code> inference options). <code>uv</code> itself
-and <code>sleap-connect</code> can be updated from the same panel.</p>
+version), links to release notes, and offers <strong>Update</strong> when a newer version is
+out, and <strong>Reinstall</strong> at any time.
+Its channel, in <strong>Preferences ▸ Updates &amp; environment</strong>, is <strong>Stable</strong> (full
+releases <code>&lt;0.5</code>), <strong>Latest</strong> (<code>&gt;=0.4.0a0,&lt;0.5</code> with <code>sleap-io &gt;=0.10.0a0</code>, for
+native SLP 3.0, <code>bbox_detr</code>, ViT backbones, and <code>0.4.0a2</code> inference options) or
+<strong>Dev</strong> (<a href="#dev-branches">a branch</a>). <code>uv</code> itself and <code>sleap-connect</code> can be
+updated from the same panel; <code>sleap-connect</code> has its own channel, <strong>Latest</strong> or
+<strong>Dev</strong>.</p>
 <div class="admonition tip">
 <p class="admonition-title">No GPU? No problem</p>
 <p><strong>Train on CPU</strong> — fine for a tiny sanity-check run, painful for anything
@@ -2839,6 +2906,12 @@ Environment panel's <strong>AI apps</strong> section and pick the app. Each has 
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in
 <code>~/.sleap/app/bin</code>, so the setup holds no password or token.</p>
+<p><strong>Copy prompt to connect</strong>, next to it, copies a message to paste into any AI
+app instead: it gives the app that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the app can add SLEAP itself or tell
+you where to. It also tells the app that a <a href="../guides/remote-compute/">remote worker</a>'s
+pairing invite comes from SLEAP's <strong>Connect</strong> window, so it asks you for one
+rather than making one up.</p>
 <p>The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
 is the one the app gives itself, which SLEAP can't check, so allow it only if you
 just asked that app to use SLEAP. Your answer is remembered per app; the <strong>AI
