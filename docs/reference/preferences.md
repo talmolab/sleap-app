@@ -47,6 +47,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Show bounding boxes**](../guides/view.md#what-gets-drawn) | Boxes you drew or a model predicted. | On | — | Right away. |  |
 | [**Show centroids**](../guides/view.md#what-gets-drawn) | Drawn or predicted centroid points. | On | — | Right away. |  |
 | [**Show masks**](../guides/view.md#what-gets-drawn) | Drawn or predicted segmentation masks. | On | — | Right away. |  |
+| [**Show ROIs**](../guides/view.md#what-gets-drawn) | Regions of interest: polygons and polylines, on a frame or the whole video. | On | — | Right away. |  |
 | [**Show track scores**](../guides/tracks.md#seeing-tracks) | Adds the tracking score after each track name. | Off | — | Right away. |  |
 | [**Mean node score column**](../guides/view.md#what-gets-drawn) | Adds a mean node score column to the Instances panel. | Off | — | Right away. |  |
 | [**Boxes around poses**](../guides/view.md#what-gets-drawn) | Outlines each pose's points. Display only; nothing is added to the project. | Off | — | Right away. |  |

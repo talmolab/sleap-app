@@ -22,6 +22,7 @@ import { openPreferences } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { DeleteMask } from "@/commands/maskCommands";
+import { DeleteRoi } from "@/commands/roiCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
 import {
   confirmDeleteInstanceAndTrack,
@@ -134,7 +135,13 @@ export interface MenuSnapshot {
   showLabels: boolean;
   showEdges: boolean;
   bboxDrawMode: boolean;
-  maskPolygonMode: boolean;
+  polygonToolMode: boolean;
+  /** The polygon tool draws polylines (else polygons). */
+  roiPolyline: boolean;
+  /** New ROIs go on the whole video (else on the current frame). */
+  roiWholeVideo: boolean;
+  /** An ROI is selected. */
+  hasSelectedRoi: boolean;
   /** A mask on the current frame is selected. */
   hasSelectedMask: boolean;
   showInset: boolean;
@@ -724,9 +731,34 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
       {
         kind: "submenu",
         id: "labels.masks",
-        label: "Masks",
+        label: "ROIs and Masks",
         items: [
-          { kind: "check", id: "labels.masks.polygon", label: "Polygon Tool", shortcut: "KeyL", checked: s.maskPolygonMode, enabled: loaded, run: () => store().toggle("maskPolygonMode") },
+          { kind: "check", id: "labels.masks.polygon", label: "Polygon Tool", shortcut: "KeyL", checked: s.polygonToolMode, enabled: loaded, run: () => store().toggle("polygonToolMode") },
+          {
+            kind: "check",
+            id: "labels.rois.polyline",
+            label: "Draw Polylines",
+            checked: s.roiPolyline,
+            run: () => store().set("roiShape", s.roiPolyline ? "polygon" : "polyline"),
+          },
+          {
+            kind: "check",
+            id: "labels.rois.wholeVideo",
+            label: "New ROIs on Whole Video",
+            checked: s.roiWholeVideo,
+            run: () => store().toggle("roiWholeVideo"),
+          },
+          SEP,
+          {
+            kind: "item",
+            id: "labels.rois.delete",
+            label: "Delete Selected ROI",
+            enabled: s.hasSelectedRoi,
+            run: () => {
+              const key = store().selectedRoiKey;
+              if (key !== null) commandContext.execute(DeleteRoi, { key });
+            },
+          },
           {
             kind: "item",
             id: "labels.masks.delete",

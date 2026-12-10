@@ -11,8 +11,8 @@
  * the fidelity the app's own undo system preserves (mirrors CommandContext's
  * `cloneInstances`: skeleton, points {xy, visible, complete, name, score,
  * labeled}, track, predicted + score, isNegative, and the instance, frame and
- * box metadata of SLP format 3.0), plus the frame's bounding boxes, centroids
- * and segmentation masks. A recovered edited frame therefore
+ * box metadata of SLP format 3.0), plus the frame's bounding boxes, centroids,
+ * segmentation masks and ROIs. A recovered edited frame therefore
  * matches what an undo would have produced. Instances reference the base's
  * videos/tracks/skeletons BY INDEX — valid because any structural change (new/
  * removed/renamed track, skeleton edit, new video, merge) rewrites the base and
@@ -33,6 +33,10 @@ import {
   PredictedCentroid,
   UserSegmentationMask,
   PredictedSegmentationMask,
+  UserROI,
+  PredictedROI,
+  type Geometry,
+  type ROI,
   type BoundingBox,
   type SegmentationMask,
   type Labels,
@@ -161,6 +165,31 @@ export interface MaskDelta {
   fp: number;
 }
 
+/**
+ * One frame ROI's state (vector geometry). Identity and category scores /
+ * embeddings are not recorded: a frame carrying them escalates to a full
+ * snapshot instead. Static (whole-video) ROIs aren't frame state; editing them
+ * rewrites the base.
+ */
+export interface RoiDelta {
+  /** GeoJSON-style geometry, source coordinates. */
+  g: Geometry;
+  /** Predicted ROI? */
+  p: boolean;
+  /** Score (predicted only); null otherwise. */
+  s: number | null;
+  /** Index into base.tracks, or -1 if untracked. */
+  t: number;
+  /** Tracking score; null if unrecorded. */
+  ts: number | null;
+  /** Index of the linked instance in this frame's `ins`, or -1. */
+  i: number;
+  /** Category, name, source. */
+  c: string;
+  n: string;
+  src: string;
+}
+
 /** One frame's full imageless state. */
 export interface FrameDelta {
   /** Index into base.videos. */
@@ -187,6 +216,11 @@ export interface FrameDelta {
    * replay then leaves the base frame's masks as they are.
    */
   mk?: MaskDelta[];
+  /**
+   * Frame ROIs. Absent in journals written before ROIs were recorded; replay
+   * then leaves the base frame's ROIs as they are.
+   */
+  ro?: RoiDelta[];
   /**
    * The frame no longer exists (deleted, or its creation undone); replay
    * removes it. Absent in journals written before deletions were recorded.
@@ -242,10 +276,26 @@ export function encodeFrameDelta(frame: LabeledFrame, index: BaseIndex): FrameDe
       src: c.source ?? "",
     })),
     mk: (frame.masks ?? []).map((mask) => encodeMask(mask, frame, index)),
+    ro: (frame.rois ?? []).map((roi) => encodeRoi(roi, frame, index)),
   };
   const md = metadataOf(frame);
   if (md) delta.md = { ...md };
   return delta;
+}
+
+function encodeRoi(roi: ROI, frame: LabeledFrame, index: BaseIndex): RoiDelta {
+  const predicted = roi instanceof PredictedROI;
+  return {
+    g: roi.geometry,
+    p: predicted,
+    s: predicted ? (roi as PredictedROI).score ?? null : null,
+    t: roi.track ? index.tracks.get(roi.track) ?? -1 : -1,
+    ts: roi.trackingScore ?? null,
+    i: roi.instance ? frame.instances.indexOf(roi.instance) : -1,
+    c: roi.category ?? "",
+    n: roi.name ?? "",
+    src: roi.source ?? "",
+  };
 }
 
 function encodeMask(mask: SegmentationMask, frame: LabeledFrame, index: BaseIndex): MaskDelta {
@@ -429,12 +479,14 @@ export function applyDeltas(base: Labels, deltas: FrameDelta[]): void {
       });
     }
     if (delta.mk) lf.masks = rebuildMasks(delta.mk, base, slots);
+    if (delta.ro) lf.rois = delta.ro.map((r) => rebuildRoi(r, base, slots));
     // Rebuilt records belong to the frame they replay into: they take its
     // open-time format 3.0 choice, if the base was read from such a file.
     for (const inst of lf.instances) copySourceMark(lf, inst);
     for (const box of lf.bboxes) copySourceMark(lf, box);
     for (const centroid of lf.centroids ?? []) copySourceMark(lf, centroid);
     for (const mask of lf.masks ?? []) copySourceMark(lf, mask);
+    for (const roi of lf.rois ?? []) copySourceMark(lf, roi);
   }
   if (removed.size > 0) {
     base.labeledFrames = base.labeledFrames.filter((lf) => !removed.has(lf));
@@ -468,6 +520,19 @@ function rebuildBbox(
     : new UserBoundingBox(opts);
   setMetadata(box, b.md);
   return box;
+}
+
+function rebuildRoi(r: RoiDelta, base: Labels, instances: (Instance | null)[]): ROI {
+  const opts = {
+    geometry: r.g,
+    track: r.t >= 0 ? base.tracks[r.t] ?? null : null,
+    trackingScore: r.ts,
+    instance: r.i >= 0 ? instances[r.i] ?? null : null,
+    category: r.c,
+    name: r.n,
+    source: r.src,
+  };
+  return r.p ? new PredictedROI({ ...opts, score: r.s ?? 0 }) : new UserROI(opts);
 }
 
 function rebuildMasks(

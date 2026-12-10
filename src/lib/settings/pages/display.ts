@@ -219,6 +219,18 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     ...appSetting("showMasks", draw),
   },
   {
+    id: "display.showRois",
+    page: "display",
+    section: "What's drawn",
+    label: "Show ROIs",
+    description: "Regions of interest: polygons and polylines, on a frame or the whole video.",
+    docs: "guides/view#what-gets-drawn",
+    aliases: ["regions of interest", "polygons", "polylines"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("showRois", draw),
+  },
+  {
     id: "display.showTrackScore",
     page: "display",
     section: "What's drawn",
