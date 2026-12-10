@@ -2259,6 +2259,17 @@ export function frameReadFailure(err: unknown): { title: string; detail: string 
 }
 
 /**
+ * What the viewer says about a frame whose read gave no image and no error,
+ * even after its re-reads (a decoder that produced nothing for it). The view
+ * is blanked so the previous frame's image is not taken for this one.
+ */
+export const EMPTY_FRAME_READ: { title: string; detail: string } = {
+  title: "No image for this frame",
+  detail:
+    "The video returned no image for this frame, so the view is blank rather than showing a different frame.",
+};
+
+/**
  * Attach a freshly-built backend to a Video, probing a frame to validate decode
  * and capture shape/fps (see {@link firstProbeIndex} for which frame). Shared by
  * the File and native-path entry points.

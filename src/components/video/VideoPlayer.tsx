@@ -158,6 +158,7 @@ import {
   ensureVideoBackend,
   relocateMissingImageFrames,
   frameReadFailure,
+  EMPTY_FRAME_READ,
 } from "../../lib/resolveVideos";
 import { useVideoCheckStore } from "@/stores/videoCheckStore";
 import { toast } from "@/lib/notify";
@@ -1139,6 +1140,29 @@ export function VideoPlayer() {
     releaseCanvas(prev);
   };
 
+  // The current frame has no image to show (its read threw, or came back empty
+  // on every attempt). Blank the canvas — don't leave the previously-viewed
+  // frame up, which reads as "nothing happened" — and flag the per-frame
+  // placeholder with what went wrong.
+  const showFrameImageMissing = (idx: number, failure: { title: string; detail: string }) => {
+    dropShownFrame(null);
+    frameBitmapIdxRef.current = null;
+    // Keep the video's frame size when it is known rather than collapse it to
+    // 0x0: with no size the overlays are drawn unscaled from the corner, so
+    // this frame's poses would jump away from where they sit on every other
+    // frame.
+    const shape = lastVideoRef.current?.shape;
+    const w = shape?.[2] ?? 0;
+    const h = shape?.[1] ?? 0;
+    setFrameDims((prev) => (prev[0] === w && prev[1] === h ? prev : [w, h]));
+    setBitmapVersion((v) => v + 1);
+    setFrameFailure(failure);
+    setFrameImageMissing(true);
+    // Remember this frame so a later "Locate Image…" can relocate it (and
+    // any other frames found missing) without re-probing the whole list.
+    missingFramesRef.current.add(idx);
+  };
+
   // Frame reads, latest frame wins (see lib/latestFrameLoader.ts). A read per
   // frameIdx change that ran to completion let reads pile up behind a slow
   // backend: the background froze while the overlays kept moving, and the
@@ -1146,7 +1170,8 @@ export function VideoPlayer() {
   // finished. The loader never paints an older frame over a newer one, skips
   // frames asked for while a non-mp4 read is busy, aborts a scrub read the
   // moment a newer position supersedes it, and re-reads the final frame if its
-  // read comes back empty, so the frame shown always ends up matching frameIdx.
+  // read comes back empty, so the frame shown always ends up matching frameIdx
+  // (or, when every re-read is empty too, the view is blanked: see `empty`).
   const [frameLoader] = useState(
     () =>
       new LatestFrameLoader<LoadedFrame>({
@@ -1217,20 +1242,19 @@ export function VideoPlayer() {
         fail: (idx, err) => {
           console.error("Failed to render frame:", err);
           // A resolved backend whose individual frame file can't be read (e.g. one
-          // missing image in an otherwise-located sequence). Blank the canvas —
-          // don't leave the previously-viewed frame up, which reads as "nothing
-          // happened" — and flag the per-frame placeholder. This is the lazy,
+          // missing image in an otherwise-located sequence). This is the lazy,
           // at-view-time discovery that replaces the old eager load-time per-frame
           // existence sweep.
-          dropShownFrame(null);
-          frameBitmapIdxRef.current = null;
-          setFrameDims((prev) => (prev[0] === 0 && prev[1] === 0 ? prev : [0, 0]));
-          setBitmapVersion((v) => v + 1);
-          setFrameFailure(frameReadFailure(err));
-          setFrameImageMissing(true);
-          // Remember this frame so a later "Locate Image…" can relocate it (and
-          // any other frames found missing) without re-probing the whole list.
-          missingFramesRef.current.add(idx);
+          showFrameImageMissing(idx, frameReadFailure(err));
+        },
+        // The read of the frame the viewer is on gave no image, even after the
+        // loader's re-reads (a decoder that produces nothing for this frame).
+        // The image on screen belongs to another frame while the overlays,
+        // seekbar and status bar already show this one: labels drawn over it
+        // would be placed against the wrong picture.
+        empty: (idx) => {
+          console.warn(`[video] frame ${idx}: the read returned no image; blanking the view`);
+          showFrameImageMissing(idx, EMPTY_FRAME_READ);
         },
         // Release the scrub serialization gate so the seekbar drag loop can
         // issue the next frame. The gated (non-mp4) scrub loop only issues
@@ -5093,7 +5117,10 @@ export function VideoPlayer() {
             surgical per-frame "Locate…" action is a follow-up. */}
         {video && !isVideoMissing(video) && frameImageMissing && (
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10">
-            <div className="flex flex-col items-center gap-2 max-w-md px-4 text-center pointer-events-auto">
+            {/* Backed by the view's own colour: invisible on an empty view, and
+                keeps the notice readable over this frame's poses, which stay
+                drawn in place. */}
+            <div className="flex flex-col items-center gap-2 max-w-md rounded-lg bg-background/85 px-5 py-4 text-center pointer-events-auto">
               <ImageOff className="h-10 w-10 text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">
                 {frameFailure.title}
