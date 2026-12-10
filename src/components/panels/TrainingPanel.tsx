@@ -8,7 +8,6 @@
  */
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { createPortal } from "react-dom";
 import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
@@ -34,6 +33,7 @@ import { LogTerminalDialog } from "@/components/monitors/LogTerminalDialog";
 import { ErrorOutput } from "@/components/monitors/ErrorOutput";
 import { DryRunResult } from "@/components/panels/DryRunResult";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
+import { HelpTooltip, PanelBanner, PanelSection } from "@/components/panels/PanelSection";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 import { isTauri } from "@/platform/index";
@@ -63,8 +63,6 @@ import {
   AlertTriangle,
   Upload,
   X,
-  ChevronDown,
-  ChevronRight,
   ExternalLink,
   FlaskConical,
   Folder,
@@ -75,7 +73,6 @@ import {
   Copy,
   Maximize2,
   Crosshair,
-  HelpCircle,
   Eye,
   EyeOff,
   Download,
@@ -299,34 +296,6 @@ export function recommendPipeline(labels: LabelsLike | null): PipelineRecommenda
 
 // ── Reusable widgets ─────────────────────────────────────────────────────────
 
-function Section({
-  title,
-  defaultOpen = false,
-  children,
-}: {
-  title: string;
-  defaultOpen?: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div>
-      <button
-        className="flex items-center gap-1 w-full text-left py-1"
-        onClick={() => setOpen((v) => !v)}
-      >
-        {open ? (
-          <ChevronDown className="h-3 w-3 text-muted-foreground" />
-        ) : (
-          <ChevronRight className="h-3 w-3 text-muted-foreground" />
-        )}
-        <span className="text-xs font-medium">{title}</span>
-      </button>
-      {open && <div className="pl-4 space-y-2 pb-1">{children}</div>}
-    </div>
-  );
-}
-
 // ── Config upload slot ───────────────────────────────────────────────────────
 
 /** True if `checkpointPath` lives inside `runPath` (either / or \ separator, and not equal to it). */
@@ -495,37 +464,6 @@ const VISIBILITY_COLOR: Record<ReturnType<typeof visibilityTier>, string> = {
   medium: "text-yellow-400",
   low: "text-destructive",
 };
-
-/**
- * Hover-help icon with a floating tooltip, portaled to `document.body`.
- * A plain `title` attribute doesn't reliably render in the Tauri desktop
- * WebView, so this mirrors TrainingConfigDialog's working `HintBubble`
- * instead of relying on the native tooltip.
- */
-function HelpTooltip({ text }: { text: string }) {
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
-  return (
-    <span
-      className="cursor-help"
-      onMouseEnter={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        setPos({ x: rect.left + rect.width / 2, y: rect.top });
-      }}
-      onMouseLeave={() => setPos(null)}
-    >
-      <HelpCircle className="h-3 w-3 text-muted-foreground/50 hover:text-muted-foreground" />
-      {pos && createPortal(
-        <span
-          className="fixed z-[9999] px-2.5 py-1.5 text-[10px] bg-popover border rounded-md shadow-lg w-56 text-foreground leading-relaxed"
-          style={{ left: pos.x, top: pos.y - 6, transform: "translate(-50%, -100%)" }}
-        >
-          {text}
-        </span>,
-        document.body,
-      )}
-    </span>
-  );
-}
 
 /**
  * Anchor-part picker, shared across the top-down pipeline's centroid /
@@ -1468,9 +1406,8 @@ function TrainingPanelContent() {
   return (
     <div className="flex flex-col gap-0 -m-2">
       {noLabeledData && (
-        <div className="mx-3 mt-2 flex items-start gap-2 rounded-md border border-yellow-500/50 bg-yellow-500/10 px-2 py-1.5">
-          <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-yellow-500" />
-          <p className="text-xs text-yellow-500">
+        <PanelBanner icon={<AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-yellow-500" />}>
+          <p>
             {boxesOnlyForPoseModel ? (
               <>
                 This project has bounding boxes but no pose labels. To train on
@@ -1485,12 +1422,12 @@ function TrainingPanelContent() {
               </>
             )}
           </p>
-        </div>
+        </PanelBanner>
       )}
       {/* ── Configuration ──────────────────────────────────────────── */}
       <div className="px-3 py-2 space-y-1">
         {/* ── Model Type & Configs ─────────────────────────────────── */}
-        <Section title="Model Type & Configs" defaultOpen={true}>
+        <PanelSection title="Model Type & Configs" defaultOpen={true}>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
               Model Type
@@ -1572,12 +1509,12 @@ function TrainingPanelContent() {
               Auto-filled from config files. All fields are editable.
             </div>
           )}
-        </Section>
+        </PanelSection>
 
         <Separator />
 
         {/* ── Data ─────────────────────────────────────────────────── */}
-        <Section title="Data" defaultOpen={true}>
+        <PanelSection title="Data" defaultOpen={true}>
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
               {remoteEnabled ? "Training Data" : "Training Labels"}
@@ -1796,12 +1733,12 @@ function TrainingPanelContent() {
               </div>
             )}
           </div>
-        </Section>
+        </PanelSection>
 
         <Separator />
 
         {/* ── Hyperparameters (per-config tabs) ─────────────────── */}
-        <Section title="Hyperparameters" defaultOpen={true}>
+        <PanelSection title="Hyperparameters" defaultOpen={true}>
           {config.configs.length === 0 ? (
             <p className="text-[10px] text-muted-foreground">
               Upload config file(s) above to see hyperparameters.
@@ -1872,20 +1809,20 @@ function TrainingPanelContent() {
               )}
             </>
           )}
-        </Section>
+        </PanelSection>
 
         {isTauri && (
           <>
             <Separator />
 
             {/* ── Remote (desktop only — web is always remote) ──────── */}
-            <Section title="Remote" defaultOpen={false}>
+            <PanelSection title="Remote" defaultOpen={false}>
               <BackendPicker
                 jobLabel="training job"
                 remoteEnabled={remoteEnabled}
                 onRemoteEnabledChange={setRemoteEnabled}
               />
-            </Section>
+            </PanelSection>
           </>
         )}
 
@@ -1921,7 +1858,7 @@ function TrainingPanelContent() {
           </Button>
         )}
         {memoryEstimates.length > 0 && (
-          <Section title="Estimated Memory Usage">
+          <PanelSection title="Estimated Memory Usage">
             <div className="space-y-3">
               {memoryEstimates.map(({ slot, gpu, cache }) => (
                 <div key={slot} className="space-y-1">
@@ -1962,7 +1899,7 @@ function TrainingPanelContent() {
                 </div>
               ))}
             </div>
-          </Section>
+          </PanelSection>
         )}
         {status === "idle" && (
           <>

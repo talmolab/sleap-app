@@ -66,7 +66,7 @@ function connectWorker() {
 async function addWorkerModels(paths = ["/w/mouse_centroid", "/w/mouse_ci", "/w/pellet_centroid"]) {
   for (const path of paths) {
     pickQueue.push(path);
-    fireEvent.click(screen.getByText("Browse Worker"));
+    fireEvent.click(screen.getByTestId("model-dropzone"));
     fireEvent.click(screen.getByTestId("mock-pick"));
   }
   await screen.findByTestId("skeleton-tabs");
@@ -101,6 +101,21 @@ describe("Inference panel with several skeletons", () => {
   it("keeps the pipeline picker on a single-skeleton project", () => {
     renderWith(new Labels({ skeletons: [makeMouseSkeleton()] }));
     expect(screen.queryByTestId("multi-skeleton-pipeline-note")).toBeNull();
+  });
+});
+
+describe("Models drop box", () => {
+  // Why: the add-model button became a drop box; on a worker, a dropped path
+  // (as text) goes into the same list the browser fills, once.
+  it("adds a worker model path dropped as text, without repeats", async () => {
+    connectWorker();
+    renderWith(new Labels({ skeletons: [makeMouseSkeleton()] }));
+    const box = screen.getByTestId("model-dropzone");
+    const drop = () =>
+      fireEvent.drop(box, { dataTransfer: { getData: () => "/w/mouse_bu", files: [] } });
+    drop();
+    drop();
+    await waitFor(() => expect(screen.getAllByTitle("/w/mouse_bu")).toHaveLength(1));
   });
 });
 
