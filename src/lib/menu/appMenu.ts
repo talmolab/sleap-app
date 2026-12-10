@@ -21,6 +21,7 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { openPreferences } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
+import { segmentSelectedBoxWithSam } from "@/lib/sam/segmentBox";
 import { DeleteMask } from "@/commands/maskCommands";
 import { DeleteRoi } from "@/commands/roiCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
@@ -135,6 +136,10 @@ export interface MenuSnapshot {
   showLabels: boolean;
   showEdges: boolean;
   bboxDrawMode: boolean;
+  /** The box tool segments each new box with SAM. */
+  samForBoxes: boolean;
+  /** A box on the current frame is selected. */
+  hasSelectedBbox: boolean;
   polygonToolMode: boolean;
   /** The polygon tool draws polylines (else polygons). */
   roiPolyline: boolean;
@@ -687,6 +692,9 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         items: [
           { kind: "check", id: "labels.bboxes.tool", label: "Box Tool", shortcut: "KeyB", checked: s.bboxDrawMode, enabled: loaded, run: () => store().toggle("bboxDrawMode") },
           { kind: "item", id: "labels.bboxes.fromPoses", label: "Boxes from Poses...", enabled: loaded, run: () => store().set("bboxFromPosesOpen", true) },
+          SEP,
+          { kind: "check", id: "labels.bboxes.samNew", label: "Segment New Boxes with SAM", checked: s.samForBoxes, run: () => store().toggle("samForBoxes") },
+          { kind: "item", id: "labels.bboxes.samSelected", label: "Segment Selected Box with SAM", enabled: s.hasSelectedBbox, run: () => segmentSelectedBoxWithSam() },
           SEP,
           {
             kind: "item",

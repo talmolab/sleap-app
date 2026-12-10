@@ -74,11 +74,14 @@ export default defineConfig({
     },
   },
 
-  // When sleap-io.js is linked for local development, exclude it from
-  // pre-bundling so Vite serves the linked dist files directly.
-  ...(isLinkedSleapIo && {
-    optimizeDeps: { exclude: ["@talmolab/sleap-io.js"] },
-  }),
+  optimizeDeps: {
+    // Transformers.js (SAM) is first imported by a worker, which would make
+    // the dev server re-optimize and reload the page mid-session.
+    include: ["@huggingface/transformers"],
+    // When sleap-io.js is linked for local development, exclude it from
+    // pre-bundling so Vite serves the linked dist files directly.
+    ...(isLinkedSleapIo && { exclude: ["@talmolab/sleap-io.js"] }),
+  },
 
   build: {
     chunkSizeWarningLimit: 5000, // h5wasm WASM module is ~4MB

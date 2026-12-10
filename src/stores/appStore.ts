@@ -861,6 +861,8 @@ export interface AppState {
   bboxDrawMode: boolean;
   /** Index into the current frame's `bboxes` of the selected box, or null. */
   selectedBboxIdx: number | null;
+  /** Box tool: segment each new box with SAM and add the mask. Persisted. */
+  samForBoxes: boolean;
 
   // === Segmentation masks ===
   /** Polygon tool: clicks on the canvas outline a polygon that becomes, or edits, a mask. */
@@ -1132,6 +1134,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "maskOpacity",
   "roiShape",
   "roiWholeVideo",
+  "samForBoxes",
   "nodeLabelSize",
   "showLabels",
   "showEdges",
@@ -1510,6 +1513,7 @@ export const useAppStore = create<AppState>()(
       areaDeleteMode: false,
       bboxDrawMode: false,
       selectedBboxIdx: null,
+      samForBoxes: false,
       polygonToolMode: false,
       selectedMaskIdx: null,
       hoveredMaskIdx: null,

@@ -19,6 +19,7 @@ import {
   PredictedSegmentationMask,
   Track,
   encodeRle,
+  type BoundingBox,
   type Instance,
   type SegmentationMask,
 } from "@talmolab/sleap-io.js";
@@ -179,6 +180,56 @@ export const AcceptMask: Command = {
     if (!t || !(t.mask instanceof PredictedSegmentationMask)) return;
     t.lf.masks[t.index] = t.mask.toUser(false);
     touched(ctx, t.lf);
+  },
+};
+
+/**
+ * Add the mask SAM segmented inside a box on the current frame, as a
+ * predicted mask carrying SAM's score. Params: `box` (the box object, which
+ * must still be on the current frame), `raster` (binary, `height` x `width`,
+ * the displayed frame's grid), `offset` (source position of the grid's
+ * top-left, e.g. a crop's origin) and `score`.
+ *
+ * The mask takes the box's instance, track, category and name, so the box
+ * and its mask stay paired (there is no direct box-mask link in SLP). It is
+ * selected, so Shift / Alt polygons refine it straight away, and the Masks
+ * list's ✓ turns it into a user mask.
+ */
+export const SegmentBoxWithSAM: Command = {
+  name: "SegmentBoxWithSAM",
+  topics: TOPICS,
+  execute(ctx, params) {
+    const lf = currentFrame(ctx);
+    const box = params?.box as BoundingBox | undefined;
+    const raster = params?.raster;
+    const height = Math.round(Number(params?.height));
+    const width = Math.round(Number(params?.width));
+    if (!lf || !box || !lf.bboxes.includes(box)) return;
+    if (!(raster instanceof Uint8Array) || !(height > 0) || !(width > 0) || raster.length !== height * width) return;
+    if (isEmptyRaster(raster)) {
+      toast.info("SAM found nothing inside that box.");
+      return;
+    }
+    const off = params?.offset as [number, number] | undefined;
+    const offset: [number, number] =
+      off && Number.isFinite(off[0]) && Number.isFinite(off[1]) ? [off[0], off[1]] : [0, 0];
+    const score = Number(params?.score);
+    lf.masks.push(
+      new PredictedSegmentationMask({
+        rleCounts: encodeRle(raster, height, width),
+        height,
+        width,
+        offset,
+        score: Number.isFinite(score) ? score : 0,
+        instance: box.instance && lf.instances.includes(box.instance) ? box.instance : null,
+        track: box.track ?? null,
+        category: box.category ?? "",
+        name: box.name ?? "",
+        source: "sam3",
+      }),
+    );
+    ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
+    touched(ctx, lf);
   },
 };
 
