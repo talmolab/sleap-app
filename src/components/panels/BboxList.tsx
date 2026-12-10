@@ -130,10 +130,12 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
       <datalist id={CATEGORY_OPTIONS_ID}>
         {categories.map((c) => <option key={c} value={c} />)}
       </datalist>
-      <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
-        <span>Boxes ({boxes.length})</span>
-        {bboxDrawMode && <span className="text-[11px]">Box tool on: drag on the frame</span>}
-        <span className="ml-auto flex items-center gap-1">
+      {/* Wraps in a narrow panel instead of clipping: the controls move under the
+          count, and the Box tool hint takes its own line. */}
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
+        <span className="whitespace-nowrap">Boxes ({boxes.length})</span>
+        {bboxDrawMode && <span className="order-last basis-full text-[11px]">Box tool on: drag on the frame</span>}
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
           {sources.length > 0 && (
             <select
               aria-label="Show boxes from"

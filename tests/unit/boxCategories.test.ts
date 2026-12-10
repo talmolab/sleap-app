@@ -63,7 +63,14 @@ describe("project categories", () => {
     labels.categories = [new Category({ name: "pup", metadata: { color: "#123456" } })];
     expect(projectCategories(labels)).toEqual(["pup", "mouse", "cage"]);
     expect(categoryColor(labels, "pup")).toBe("#123456");
-    expect(categoryColor(labels, "cage")).toBe(CATEGORY_PALETTE[2]);
+    expect(CATEGORY_PALETTE).toContain(categoryColor(labels, "cage"));
+  });
+
+  it("keeps an unstored category's color when the list changes", () => {
+    const { labels } = project();
+    const before = categoryColor(labels, "cage");
+    labels.categories = [new Category({ name: "pup" }), new Category({ name: "fly" })];
+    expect(categoryColor(labels, "cage")).toBe(before);
   });
 
   it("derives a detector's classes from the drawn boxes, without the ignore category", () => {
@@ -108,6 +115,13 @@ describe("category commands", () => {
     store.setLabeledFrame(p.lf);
     return p;
   }
+
+  it("gives each added category a color no other category shows", async () => {
+    const { labels } = setup();
+    for (const name of ["pup", "fly", "rat"]) await ctx.execute(AddBoxCategory, { name });
+    const colors = projectCategories(labels).map((c) => categoryColor(labels, c));
+    expect(new Set(colors).size).toBe(colors.length);
+  });
 
   it("adds, recolors and marks ignore, each undoable", async () => {
     const { labels } = setup();

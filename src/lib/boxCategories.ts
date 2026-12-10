@@ -62,13 +62,31 @@ export function categoryCounts(labels: Labels | null): Map<string, { user: numbe
   return out;
 }
 
-/** A category's color: its catalog color, else the palette color for its position. */
+/** A category's stored catalog color, or null. */
+function storedColor(labels: Labels | null, name: string): string | null {
+  const own = labels?.categories?.find((c) => c.name === name)?.metadata?.[CATEGORY_COLOR_KEY];
+  return own && /^#[0-9a-f]{6}$/i.test(own) ? own : null;
+}
+
+/** A palette color picked by the name alone, so it doesn't move when other categories come and go. */
+function hashedColor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return CATEGORY_PALETTE[h % CATEGORY_PALETTE.length];
+}
+
+/** A category's color: its catalog color, else a palette color picked by its name. */
 export function categoryColor(labels: Labels | null, name: string): string {
-  const entry = labels?.categories?.find((c) => c.name === name);
-  const own = entry?.metadata?.[CATEGORY_COLOR_KEY];
-  if (own && /^#[0-9a-f]{6}$/i.test(own)) return own;
-  const idx = Math.max(0, projectCategories(labels).indexOf(name));
-  return CATEGORY_PALETTE[idx % CATEGORY_PALETTE.length];
+  return storedColor(labels, name) ?? hashedColor(name);
+}
+
+/**
+ * The color for a category being added to the catalog: the first palette
+ * color no other category shows, else (every one taken) its name's color.
+ */
+export function newCategoryColor(labels: Labels | null, name: string): string {
+  const used = new Set(projectCategories(labels).filter((c) => c !== name).map((c) => categoryColor(labels, c).toLowerCase()));
+  return CATEGORY_PALETTE.find((c) => !used.has(c.toLowerCase())) ?? hashedColor(name);
 }
 
 /** The category marked as ignore regions, or null. */

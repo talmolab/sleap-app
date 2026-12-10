@@ -27,7 +27,7 @@ import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import { baseName } from "@/lib/boxTools";
-import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, categoryColor } from "@/lib/boxCategories";
+import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, newCategoryColor } from "@/lib/boxCategories";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -465,7 +465,7 @@ export const AddDetectedBboxes: Command = {
 function ensureCategory(labels: Labels, name: string): Category {
   const found = labels.categories.find((c) => c.name === name);
   if (found) return found;
-  const entry = new Category({ name, metadata: { [CATEGORY_COLOR_KEY]: categoryColor(labels, name) } });
+  const entry = new Category({ name, metadata: { [CATEGORY_COLOR_KEY]: newCategoryColor(labels, name) } });
   labels.categories = [...labels.categories, entry];
   return entry;
 }
