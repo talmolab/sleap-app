@@ -813,3 +813,34 @@ describe("remote run guard", () => {
     expect(remoteTrackingRunProblem(bytetrack, { features: v3.features })).toBeNull();
   });
 });
+
+describe("Connect worker's validation (sleap-connect #150)", () => {
+  // What a track_options_v3 worker rejects outside of. The app's inputs, its
+  // remembered settings and the settings import all use these table ranges,
+  // so nothing outside them reaches a job spec.
+  it("the field table's ranges sit inside what the worker accepts", () => {
+    const r = TRACKER_NUMBER_RANGES;
+    expect(r.trackBuffer).toEqual({ min: 0, max: Infinity, int: true });
+    expect(r.minHits).toEqual({ min: 1, max: Infinity, int: true });
+    for (const k of ["trackHighThreshold", "trackLowThreshold", "newTrackThreshold", "minMatchSimilarity", "appearanceWeight"] as const) {
+      expect(r[k]).toEqual({ min: 0, max: 1 });
+    }
+    expect(r.appearanceThreshold).toEqual({ min: -1, max: 1 });
+    for (const k of ["oksStddev", "motOksStddev", "euclideanScale"] as const) expect(r[k].min).toBeGreaterThan(0);
+    expect(sanitizeSavedInferenceSettings({ appearanceWeight: 1.2 }).appearanceWeight).toBeUndefined();
+  });
+
+  it("sends only tracker names and similarity values the worker knows", () => {
+    const ctx = { dataPath: "/w/l.slp", pathMappings: {}, videoFrameCounts: [10], currentFrameIdx: 0, activeVideoFrameCount: 10 };
+    for (const m of [...MOT_TRACKERS, "simple", "flow", "kalman"] as const) {
+      const s = buildRemoteTrackSpecs(config({ tracking: true, trackerMethod: m }), ctx)[0];
+      expect(s.tracker).toBe(m);
+    }
+    const sims = (["oks", "iou", "centroid"] as const).map(
+      (motSimilarity) => buildRemoteTrackSpecs(config({ tracking: true, trackerMethod: "sort", motSimilarity }), ctx)[0].similarity,
+    );
+    expect(sims).toEqual(["oks", "iou", "euclidean_dist"]);
+    // "auto" (the default) sends no candidates_method; only the two named makers are ever sent.
+    expect(buildRemoteTrackSpecs(config({ tracking: true }), ctx)[0].candidates_method).toBeUndefined();
+  });
+});
