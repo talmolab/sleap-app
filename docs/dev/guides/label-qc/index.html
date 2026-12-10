@@ -1501,6 +1501,33 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2018,6 +2045,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../reference/formats/" class="md-nav__link">
         
   
@@ -2080,6 +2134,33 @@
     
   
   Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
 
     
   </span>
@@ -2646,7 +2727,7 @@ put them ahead of the anomaly flags.</p>
 and <strong>Details</strong>. Click a row to jump to it and fix it.</p>
 <p><strong>Add flagged frames to Suggestions</strong> pushes every flagged frame on the tab
 into the <a href="../suggestions/">Suggestions</a> list, so you can work through them with
-<span class="keys"><kbd class="key-space">Space</kbd></span> like any other labeling pass. Rule checks you switched off or issue
+<span class="keys"><kbd class="key-bracket-right">]</kbd></span> like any other labeling pass. Rule checks you switched off or issue
 types you hid are left out.</p>
 <h2 id="the-label-qc-panel">The Label QC panel<a class="headerlink" href="#the-label-qc-panel" title="Permanent link">&para;</a></h2>
 <p>The <strong>Label QC</strong> panel in the right sidebar (the shield icon) is for working
@@ -2839,9 +2920,30 @@ thresholds, if any:</p>
 <td><strong>nodes &lt;</strong>: fewer visible nodes than this</td>
 <td>2</td>
 </tr>
+<tr>
+<td><strong>Pose outside box</strong> <em>(projects with drawn boxes)</em></td>
+<td><strong>margin &gt;</strong>: how far outside, as a share of the box's longer side</td>
+<td>0.1</td>
+</tr>
+<tr>
+<td><strong>Duplicate box</strong> <em>(projects with drawn boxes)</em></td>
+<td><strong>IoU ≥</strong>: how much two drawn boxes of the same category must overlap</td>
+<td>0.8</td>
+</tr>
+<tr>
+<td><strong>Box size outlier</strong> <em>(projects with drawn boxes)</em></td>
+<td><strong>z ≥</strong>: robust z-score on box area (needs at least 6 boxes)</td>
+<td>3.5</td>
+</tr>
+<tr>
+<td><strong>Box without pose</strong>, <strong>Zero-size box</strong> <em>(projects with drawn boxes)</em></td>
+<td>none</td>
+<td></td>
+</tr>
 </tbody>
 </table>
-<p>All checks start on.</p>
+<p>All checks start on. The drawn-box checks appear in Detector Settings only when
+the project contains drawn boxes.</p>
 <ul>
 <li><strong>Checkboxes and the anomaly score apply right away</strong>: unticking a check
   hides its flags everywhere, without running QC again. Tick it to get them

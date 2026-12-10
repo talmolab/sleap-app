@@ -1431,6 +1431,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Inference settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#advanced-full-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Advanced (Full Configuration…)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1693,6 +1710,33 @@
     
   
   Saving & Recovery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
 
     
   </span>
@@ -1973,6 +2017,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../reference/preferences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Preferences
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../reference/formats/" class="md-nav__link">
         
   
@@ -2035,6 +2106,33 @@
     
   
   Browser vs Desktop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../usage-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Usage Data
 
     
   </span>
@@ -2317,6 +2415,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Inference settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#advanced-full-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Advanced (Full Configuration…)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2465,11 +2580,30 @@ Prediction…</strong>.</p>
 <td><strong>Bottom-Up + ID</strong></td>
 <td>Bottom-up with identity classification</td>
 </tr>
+<tr>
+<td><strong>Box Detector</strong></td>
+<td>One box-detector model (CenterNet, SSD, or DETR) — boxes only, no poses (<code>sleap-nn &gt;= 0.3.5</code>; DETR requires <code>&gt;= 0.4.0a0</code> + backbones extra)</td>
+</tr>
+<tr>
+<td><strong>Top-Down (Box Crops)</strong></td>
+<td>Two — box detector and centered-instance using box-scaled crops (<code>sleap-nn &gt;= 0.3.5</code>)</td>
+</tr>
+<tr>
+<td><strong>Centroid Only</strong></td>
+<td>One centroid model — one point per animal (<code>sleap-nn &gt;= 0.3.5</code>)</td>
+</tr>
 </tbody>
 </table>
 <p>On the desktop app, the most recently trained models in the project's <code>models/</code>
 folder are picked for you. Click <strong>Add</strong> to choose a directory yourself, or
 <strong>Browse Worker</strong> for one on a <a href="../remote-compute/">remote worker</a>.</p>
+<p>In projects with <strong>multiple skeletons</strong>, the Inference panel and its <strong>Full
+Configuration…</strong> dialog show a tab per skeleton: each skeleton uses its own
+matched models (with its pipeline inferred from the model types) and its own
+<strong>Peak threshold</strong>, <strong>Max instances</strong>, and <strong>Tracking</strong> settings (including
+<strong>Kalman Tracked Nodes</strong>). Bottom-up <strong>PAF Matching</strong> options appear in <strong>Full
+Configuration…</strong> when the active skeleton runs a bottom-up pipeline and are
+shared across bottom-up skeletons.</p>
 <h3 id="whats-in-a-model-folder">What's in a model folder<a class="headerlink" href="#whats-in-a-model-folder" title="Permanent link">&para;</a></h3>
 <p>Each trained model is a folder, named after its run (for example
 <code>251109_130412.centroid.n=8</code>). The two files inference needs are:</p>
@@ -2554,16 +2688,57 @@ project:</p>
 <li><strong>Peak threshold</strong> — minimum confidence for a detected point</li>
 <li><strong>Max instances</strong> — cap per frame, or check <strong>No limit</strong></li>
 </ul>
+<h3 id="advanced-full-configuration">Advanced (Full Configuration…)<a class="headerlink" href="#advanced-full-configuration" title="Permanent link">&para;</a></h3>
+<p>Click <strong>Full Configuration…</strong> at the bottom of the Inference panel for
+additional decoding, precision, and model-specific options:</p>
+<ul>
+<li><strong>Integral Refinement</strong> — sub-pixel peak refinement (<strong>Auto</strong>, <strong>DARK</strong>,
+  <strong>Integral</strong>, <strong>Local</strong>, or <strong>None</strong>; DARK and Local require
+  <code>sleap-nn &gt;= 0.4.0a0</code>)</li>
+<li><strong>Precision</strong> — forward-pass autocast precision on CUDA GPUs (<strong>32 (fp32)</strong>,
+  <strong>bf16-encoder</strong>, <strong>bf16</strong>, or <strong>fp16</strong>; non-fp32 requires
+  <code>sleap-nn &gt;= 0.4.0a0</code>)</li>
+<li><strong>Upload Batches to GPU</strong> — copy batches to CUDA before resizing and cropping</li>
+<li><strong>Flip Test</strong> — top-down test-time augmentation averaging horizontally
+  mirrored crops using skeleton symmetries</li>
+<li><strong>Rescore Instances</strong> — multiply stage-1 scores by mean visible keypoint score</li>
+<li><strong>BBox NMS IoU</strong> — class-wise IoU NMS threshold for box detectors</li>
+<li><strong>BBox Visibility Beta</strong> (<code>sleap-nn &gt;= 0.4.0a2</code>) — visibility rescoring
+  exponent for keypoint DETR detectors (<code>mean(kpt_vis) ** beta</code> before
+  thresholding and NMS; leave at <code>0</code> to disable)</li>
+<li><strong>ProbPose Threshold</strong> (<code>sleap-nn &gt;= 0.4.0a2</code>) — minimum ProbPose in-crop
+  probability to retain predicted keypoints (leave at <code>0</code> to disable)</li>
+<li><strong>Chirality View</strong> (<code>sleap-nn &gt;= 0.4.0a2</code>) — handedness prior for
+  view-factored chirality pose models (<strong>Auto (predicted)</strong>, <strong>Positive</strong>, or
+  <strong>Negative</strong>)</li>
+<li><strong>Output SLP Format</strong> — <strong>Auto</strong>, <strong>SLP 2.x (v2)</strong>, or <strong>SLP 3.0 (v3)</strong>
+  (<code>v3</code> requires <code>sleap-nn &gt;= 0.4.0a0</code>)</li>
+<li><strong>PAF Matching</strong> (bottom-up pipelines) — <strong>Sample Points</strong>, <strong>Max Edge
+  Ratio</strong>, <strong>Distance Penalty</strong>, and <strong>Min Line Scores</strong></li>
+</ul>
 <h2 id="post-processing">Post-processing<a class="headerlink" href="#post-processing" title="Permanent link">&para;</a></h2>
 <p>Filters that clean up predictions before they land in the project:</p>
 <ul>
 <li><strong>Filter overlapping instances</strong>, with a <strong>Method</strong> (IoU or OKS) and
   <strong>Threshold</strong></li>
+<li><strong>Pose-NMS OKS threshold</strong> and <strong>Pose-NMS box IoU</strong> (<code>sleap-nn &gt;= 0.4.0a2</code>) —
+  stage-2 Pose-OKS duplicate NMS for top-down inference (leave OKS threshold
+  empty / <strong>Off</strong> to disable; <strong>Pose-NMS box IoU</strong> defaults to <code>0.6</code> for
+  unconditional duplicate suppression when Pose-NMS is enabled)</li>
 <li><strong>Min visible nodes</strong> / <strong>Min visible node fraction</strong></li>
 <li><strong>Min mean node score</strong>, <strong>Min instance score</strong></li>
 <li><strong>Min centroid distance</strong></li>
 </ul>
 <p>These are much cheaper than deleting bad instances by hand afterwards.</p>
+<div class="admonition note">
+<p class="admonition-title"><code>sleap-nn &gt;= 0.4.0a2</code> inference options</p>
+<p><strong>BBox Visibility Beta</strong>, <strong>ProbPose Threshold</strong>, <strong>Chirality View</strong>,
+<strong>Pose-NMS OKS threshold</strong>, and <strong>Pose-NMS box IoU</strong> are only forwarded when
+changed from their defaults, so older <code>sleap-nn</code> installs and workers keep
+working unchanged. When any of these five options is non-default, local runs
+require <code>sleap-nn &gt;= 0.4.0a2</code> and remote runs require <code>sleap-nn &gt;= 0.4.0a2</code>
+on a <code>sleap-connect</code> worker advertising <code>predict_options_v3</code>.</p>
+</div>
 <h2 id="tracking">Tracking<a class="headerlink" href="#tracking" title="Permanent link">&para;</a></h2>
 <p>Check <strong>Enable tracking</strong> to assign identities across frames as part of the same
 run.</p>
