@@ -94,16 +94,22 @@ export function BoxEvaluationDialog() {
   const run = async () => {
     if (!groundTruth || !predicted) return;
     const metricsPath = boxEvalMetricsPath(predicted);
+    // Ground truth from the open project: sleap-nn < 0.4.0a5 can't read the
+    // app's SLP 3.0 files, so it reads the job's 2.x copy of the project.
+    const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
+    const addLog = (line: string) => setLog((l) => [...l.slice(-200), line]);
+    const labelsCopy = createJobLabelsCopy("inference", addLog);
     setRunning(true);
     setError(null);
     setLog([]);
     try {
       const { runPythonCommand } = await import("@/platform/backend");
+      const groundTruthPath = await jobLabelsPath(groundTruth, labelsCopy);
       const ok = await runPythonCommand(
         "sleap-nn",
-        buildBoxEvalArgs({ groundTruthPath: groundTruth, predictedPath: predicted, metricsPath, bboxSource, bboxPadding }),
+        buildBoxEvalArgs({ groundTruthPath, predictedPath: predicted, metricsPath, bboxSource, bboxPadding }),
         (e) => {
-          if (e.event === "stdout" || e.event === "stderr") setLog((l) => [...l.slice(-200), e.data.line]);
+          if (e.event === "stdout" || e.event === "stderr") addLog(e.data.line);
         },
       );
       if (!ok) {
@@ -117,6 +123,7 @@ export function BoxEvaluationDialog() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      await labelsCopy.release();
       setRunning(false);
     }
   };

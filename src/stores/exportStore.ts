@@ -11,6 +11,8 @@ import { runExport } from "@/platform/backend";
 import type { ExportFormat, ExportPrecision, QuantizedExportOptions } from "@/platform/exportArgs";
 import { planModelExports, type DetectorExportOptions, type ExportPlan } from "@/lib/exportPlan";
 
+type ExportJobs = Extract<ExportPlan, { jobs: unknown }>["jobs"];
+
 /** What one Export press asks for, beyond the model folders. */
 export interface ExportRequest {
   format: ExportFormat;
@@ -125,23 +127,49 @@ export const useExportStore = create<ExportState>((set, get) => ({
     }
     set({ status: "exporting", log: [], outputDir, outputDirs: plan.jobs.map((j) => j.outputDir) });
 
-    // One job at a time; a box pair's pose export only runs once the detector's worked.
-    for (const job of plan.jobs) {
-      if (plan.jobs.length > 1) set((s) => ({ log: [...s.log, `— Exporting ${job.modelPaths.join(", ")} → ${job.outputDir}`] }));
-      let finished: boolean | null = null;
-      const result = await runExport(job, (event) => {
-        if (event.event === "stdout" || event.event === "stderr") {
-          set((s) => ({ log: [...s.log, event.data.line] }));
-        } else if (event.event === "finished") {
-          finished = event.data.success;
+    // nvfp4 calibration files: when one is the open project, sleap-nn < 0.4.0a5
+    // can't read it if it's an SLP 3.0 file, so it reads the job's 2.x copy.
+    const needsLabels = plan.jobs.some((j) => (j.quant?.calibration ?? []).length > 0);
+    const { createJobLabelsCopy, jobLabelsPath } = needsLabels
+      ? await import("@/lib/jobLabelsFile")
+      : { createJobLabelsCopy: null, jobLabelsPath: null };
+    const labelsCopy = createJobLabelsCopy?.("inference", (line) => set((s) => ({ log: [...s.log, line] })));
+    try {
+      if (labelsCopy && jobLabelsPath) {
+        for (const job of plan.jobs) {
+          if (!job.quant?.calibration?.length) continue;
+          const calibration = await Promise.all(job.quant.calibration.map((p) => jobLabelsPath(p, labelsCopy)));
+          job.quant = { ...job.quant, calibration };
         }
-      });
-      // Guard against a missing `finished` event (or the non-Tauri no-op path).
-      if (!(finished ?? result.success)) {
-        set({ status: "error" });
-        return;
       }
+      await runJobs(plan.jobs);
+    } catch (e) {
+      set((s) => ({ status: "error", log: [...s.log, e instanceof Error ? e.message : String(e)] }));
+    } finally {
+      await labelsCopy?.release();
     }
-    set({ status: "done" });
   },
 }));
+
+/** Run export jobs one at a time (see startExport). */
+async function runJobs(jobs: ExportJobs): Promise<void> {
+  const set = useExportStore.setState;
+  // One job at a time; a box pair's pose export only runs once the detector's worked.
+  for (const job of jobs) {
+    if (jobs.length > 1) set((s) => ({ log: [...s.log, `— Exporting ${job.modelPaths.join(", ")} → ${job.outputDir}`] }));
+    let finished: boolean | null = null;
+    const result = await runExport(job, (event) => {
+      if (event.event === "stdout" || event.event === "stderr") {
+        set((s) => ({ log: [...s.log, event.data.line] }));
+      } else if (event.event === "finished") {
+        finished = event.data.success;
+      }
+    });
+    // Guard against a missing `finished` event (or the non-Tauri no-op path).
+    if (!(finished ?? result.success)) {
+      set({ status: "error" });
+      return;
+    }
+  }
+  set({ status: "done" });
+}

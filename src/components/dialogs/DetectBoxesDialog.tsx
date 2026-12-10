@@ -129,15 +129,26 @@ export function DetectBoxesDialog() {
   const run = async () => {
     if (!projectPath || !model) return;
     const outputPath = detectBoxesOutputPath(projectPath, model);
+    // The boxes come back into the project (a View only project asks to allow
+    // editing first). sleap-nn < 0.4.0a5 can't read the app's SLP 3.0 files:
+    // it reads the job's 2.x copy of the project, as training and inference do.
+    const [{ confirmJobFromProject }, { createJobLabelsCopy, jobLabelsPath, localSleapNnSupportsSlp3 }] = await Promise.all([
+      import("@/lib/slpAccess"),
+      import("@/lib/jobLabelsFile"),
+    ]);
+    if (!(await confirmJobFromProject("inference", { buildsFromProject: !(await localSleapNnSupportsSlp3()) }))) return;
+    const addLog = (line: string) => setLog((l) => [...l.slice(-200), line]);
+    const labelsCopy = createJobLabelsCopy("inference", addLog);
     setRunning(true);
     setError(null);
     setStats(null);
     setLog([]);
     try {
       const { runPythonCommand } = await import("@/platform/backend");
+      const labelsPath = await jobLabelsPath(projectPath, labelsCopy);
       const ok = await runPythonCommand(
         "sleap-nn",
-        buildDetectBoxesArgs({ labelsPath: projectPath, modelPath: model, outputPath, scoreThreshold, minIou, category, replacePredicted, tileWidth }),
+        buildDetectBoxesArgs({ labelsPath, modelPath: model, outputPath, scoreThreshold, minIou, category, replacePredicted, tileWidth }),
         (e) => {
           if (e.event === "stdout" || e.event === "stderr") setLog((l) => [...l.slice(-200), e.data.line]);
         },
@@ -159,6 +170,7 @@ export function DetectBoxesDialog() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
+      await labelsCopy.release();
       setRunning(false);
     }
   };
