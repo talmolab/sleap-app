@@ -424,6 +424,10 @@ export function mergeDetectedBboxes(
     if (instance) linked++;
   }
   labels.labeledFrames = labels.labeledFrames.filter(frameHasContent);
+  // The detector's class joins the project's categories (Labels ▸ Box Categories).
+  for (const name of new Set(newBoxes.map(({ b }) => b.category).filter((c) => !!c))) {
+    if (!labels.categories.some((c) => c.name === name)) labels.categories = [...labels.categories, new Category({ name })];
+  }
   return { added, linked, removed };
 }
 
