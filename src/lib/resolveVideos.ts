@@ -2260,13 +2260,14 @@ export function frameReadFailure(err: unknown): { title: string; detail: string 
 
 /**
  * What the viewer says about a frame whose read gave no image and no error,
- * even after its re-reads (a decoder that produced nothing for it). The view
- * is blanked so the previous frame's image is not taken for this one.
+ * even after its re-reads (a decoder that produced nothing for it), when it
+ * has no earlier frame of the same video on screen to keep, washed out, in its
+ * place: the view is blank, and this explains why.
  */
 export const EMPTY_FRAME_READ: { title: string; detail: string } = {
   title: "No image for this frame",
   detail:
-    "The video returned no image for this frame, so the view is blank rather than showing a different frame.",
+    "The video returned no image for this frame, so the view is blank.",
 };
 
 /**
