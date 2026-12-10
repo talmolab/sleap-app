@@ -178,6 +178,8 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       showLabels: true,
       showEdges: true,
       bboxDrawMode: false,
+      samForBoxes: false,
+      hasSelectedBbox: false,
       polygonToolMode: false,
       roiPolyline: false,
       roiWholeVideo: true,

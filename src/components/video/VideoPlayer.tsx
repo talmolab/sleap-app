@@ -200,7 +200,8 @@ import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "
 import { useFollowSelection } from "@/hooks/useFollowSelection";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Film, Frame, Hand, ImageOff, MousePointer2, Pentagon, SquareDashed, Tag, ZoomIn } from "lucide-react";
+import { Film, Frame, Hand, ImageOff, MousePointer2, Pentagon, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
@@ -402,6 +403,7 @@ export function VideoPlayer() {
   const userViewNonce = useAppStore((s) => s.userViewNonce);
   const areaDeleteMode = useAppStore((s) => s.areaDeleteMode);
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
+  const samForBoxes = useAppStore((s) => s.samForBoxes);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
@@ -733,6 +735,17 @@ export function VideoPlayer() {
   // Video that frame belongs to: another video's image is never kept as a
   // stand-in for a frame of this one.
   const frameBitmapVideoRef = useRef<unknown>(null);
+  // SAM (lib/sam) reads the shown frame's pixels through this.
+  useEffect(
+    () =>
+      setDisplayedFrameSource(() => {
+        const image = frameBitmapRef.current;
+        const frameIdx = frameBitmapIdxRef.current;
+        const video = frameBitmapVideoRef.current as Video | null;
+        return image && frameIdx !== null && video ? { image, video, frameIdx } : null;
+      }),
+    [],
+  );
   // Intensity display (lib/intensity.ts). The shown frame's native pixels (deep
   // videos only), the backend's ImageData when it gave one (8-bit pixels with
   // no canvas readback), and a version that changes with every new frame: the
@@ -4671,10 +4684,20 @@ export function VideoPlayer() {
         const inside = (st.labeledFrame?.instances ?? []).filter((inst) =>
           instanceInsideRect(inst, { x1: sx1, y1: sy1, x2: sx2, y2: sy2 })
         );
-        commandContext.execute(AddBbox, {
+        const added = commandContext.execute(AddBbox, {
           x1: sx1, y1: sy1, x2: sx2, y2: sy2,
           instance: inside.length === 1 ? inside[0] : null,
         });
+        // "Segment New Boxes with SAM": the new box (AddBbox selects it) gets
+        // SAM's mask once the model answers.
+        if (st.samForBoxes) {
+          void added.then(() => {
+            const now = useAppStore.getState();
+            const idx = now.selectedBboxIdx;
+            const box = idx !== null ? now.labeledFrame?.bboxes[idx] : undefined;
+            if (box) void segmentBoxWithSam(box);
+          });
+        }
         return;
       }
       const box = st.labeledFrame?.bboxes[boxGesture.index];
@@ -5556,6 +5579,29 @@ export function VideoPlayer() {
                 <p>{bboxDrawMode ? "Box tool on: drag to draw a box (B or Esc to stop)" : "Draw bounding boxes (B)"}</p>
               </TooltipContent>
             </Tooltip>
+            {/* SAM: with the box tool, each new box also gets SAM's mask. */}
+            {bboxDrawMode && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="icon-xs"
+                    className={cn(
+                      "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
+                      samForBoxes ? "text-white ring-1 ring-white/70" : "text-white/40",
+                    )}
+                    aria-label="Segment new boxes with SAM"
+                    aria-pressed={samForBoxes}
+                    onClick={() => useAppStore.getState().toggle("samForBoxes")}
+                  >
+                    <WandSparkles />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  <p>{samForBoxes ? "SAM on: each new box also gets a mask" : "Segment new boxes with SAM"}</p>
+                </TooltipContent>
+              </Tooltip>
+            )}
             {/* Polygon tool (L): click points to draw a vector ROI (polygon or polyline). */}
             <Tooltip>
               <TooltipTrigger asChild>

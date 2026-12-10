@@ -26,6 +26,7 @@
     "fetch:ffmpeg": "bash scripts/fetch-ffmpeg.sh"
   },
   "dependencies": {
+    "@huggingface/transformers": "4.3.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@talmolab/sleap-io.js": "0.6.0-alpha.4",
     "@tanstack/react-table": "^8.21.0",
@@ -44,6 +45,7 @@
     "lucide-react": "^0.575.0",
     "mediabunny": "^1.40.0",
     "ml-matrix": "^6.14.0",
+    "onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
     "radix-ui": "^1.4.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
