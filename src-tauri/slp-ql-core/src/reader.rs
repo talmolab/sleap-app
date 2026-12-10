@@ -880,6 +880,7 @@ fn read_skeletons_dataset(file: &Hdf5File) -> Result<Vec<SkeletonInfo>, String> 
 }
 
 fn parse_skeletons_json(text: &str) -> Result<Vec<SkeletonInfo>, String> {
+    // An in-place save may leave the value longer than its JSON, padded with NULs.
     let entries: Vec<SkeletonJsonEntry> = serde_json::from_str(text.trim_end_matches('\0'))
         .map_err(|e| format!("Invalid /skeletons_json: {e}"))?;
     Ok(entries
@@ -2196,10 +2197,16 @@ mod tests {
     }
 
     /// `/skeletons_json` written by h5py (ASCII cset, null padding) and by h5wasm
-    /// (UTF-8 cset, space padding); neither file has skeletons in its metadata JSON.
+    /// (UTF-8 cset, space padding), plus an h5wasm value longer than its JSON and
+    /// ending in NULs, as an in-place save leaves it. None of the files has
+    /// skeletons in its metadata JSON.
     #[test]
     fn reads_skeletons_json_dataset() {
-        for name in ["skeletons_json.slp", "skeletons_json_h5wasm.slp"] {
+        for name in [
+            "skeletons_json.slp",
+            "skeletons_json_h5wasm.slp",
+            "skeletons_json_h5wasm_nulpad.slp",
+        ] {
             let doc = SlpDocument::open(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(
                 as_json(&doc.summary().skeletons),
@@ -2248,6 +2255,10 @@ mod tests {
             ])
         );
         assert!(parse_skeletons_json("[]").unwrap().is_empty());
+        assert_eq!(
+            as_json(&parse_skeletons_json("[{\"name\":\"a\",\"nodes\":[\"b\"]}]\0\0\0").unwrap()),
+            as_json(&[skel("a", &["b"], &[], &[])])
+        );
         assert!(parse_skeletons_json("{\"nodes\":[]}").is_err());
         assert!(parse_skeletons_json("not json").is_err());
     }

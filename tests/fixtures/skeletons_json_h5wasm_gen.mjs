@@ -4,13 +4,16 @@
 // UTF-8 and space-padded, where h5py marks it ASCII and null-padded; the
 // `slp-ql-core` tests read both.
 //
+// Also writes `skeletons_json_h5wasm_nulpad.slp`, whose dataset is 32 bytes longer
+// than the JSON and ends in NUL bytes: what sleap-io.js leaves after an in-place save
+// overwrites the value with shorter JSON (h5wasm cannot delete the dataset). Readers
+// strip trailing NULs; space-padding removal alone would leave them.
+//
 // Regenerate from the repo root with:  bun tests/fixtures/skeletons_json_h5wasm_gen.mjs
 import { fileURLToPath } from "node:url";
 import h5wasm from "h5wasm/node";
 
 await h5wasm.ready;
-
-const out = fileURLToPath(new URL("./skeletons_json_h5wasm.slp", import.meta.url));
 
 const skeletons = [
   { name: "fly", nodes: ["head", "thorax", "wingL", "wingR"], edges: [[1, 0], [1, 2], [1, 3]], symmetries: [[2, 3]] },
@@ -19,14 +22,20 @@ const skeletons = [
 ];
 const metadata = { version: "2.0.0", videos: [], tracks: [], suggestions: [], negative_anchors: {}, provenance: {} };
 
-const f = new h5wasm.File(out, "w");
-f.create_group("metadata");
-const md = f.get("metadata");
-md.create_attribute("format_id", 3.0, null, "<d");
-md.create_attribute("json", JSON.stringify(metadata));
-md.create_attribute("required_features", ["skeletons_json"], [1], "S14");
-const blob = JSON.stringify(skeletons);
-const byteLength = new TextEncoder().encode(blob).length;
-f.create_dataset({ name: "skeletons_json", data: blob, shape: [], dtype: `S${byteLength}` });
-f.close();
-console.log(`wrote ${out} (${byteLength} JSON bytes)`);
+function write(name, nulPadding) {
+  const out = fileURLToPath(new URL(`./${name}`, import.meta.url));
+  const f = new h5wasm.File(out, "w");
+  f.create_group("metadata");
+  const md = f.get("metadata");
+  md.create_attribute("format_id", 3.0, null, "<d");
+  md.create_attribute("json", JSON.stringify(metadata));
+  md.create_attribute("required_features", ["skeletons_json"], [1], "S14");
+  const blob = JSON.stringify(skeletons) + "\0".repeat(nulPadding);
+  const byteLength = new TextEncoder().encode(blob).length;
+  f.create_dataset({ name: "skeletons_json", data: blob, shape: [], dtype: `S${byteLength}` });
+  f.close();
+  console.log(`wrote ${out} (S${byteLength})`);
+}
+
+write("skeletons_json_h5wasm.slp", 0);
+write("skeletons_json_h5wasm_nulpad.slp", 32);
