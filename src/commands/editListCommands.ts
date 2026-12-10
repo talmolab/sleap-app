@@ -74,7 +74,7 @@ export const ShiftVideoLabelsCommand: Command = {
     if (!labels || !video || !labels.videos.includes(video)) return;
     if (!Number.isInteger(by) || by <= 0) return;
 
-    const snapshot = ctx.takeAllFramesSnapshot(SHIFT_VIDEO_LABELS_COMMAND_NAME);
+    const snapshot = ctx.takeAllFramesSnapshot(SHIFT_VIDEO_LABELS_COMMAND_NAME, { projectLists: true });
     const result = applyLabelShift(labels, video, by);
     if (!planHasChanges(result)) return;
     const label = shiftUndoLabel(video, by);
