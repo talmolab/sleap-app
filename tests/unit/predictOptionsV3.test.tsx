@@ -12,6 +12,7 @@ import {
 } from "@/lib/remoteVersionGuard";
 import { WORKER_PREDICT_OPTIONS_V3_FEATURE } from "@/lib/remoteInferenceSupport";
 import { INFERENCE_DEFAULTS } from "@/lib/inferenceDefaults";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { DEFAULT_POSE_NMS_BOX_IOU } from "@/platform/inferenceArgs";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import type { InferenceConfig } from "@/stores/inferenceStore";
@@ -311,6 +312,7 @@ describe("InferenceConfigDialog — predict_options_v3 controls", () => {
     filterMinMeanNodeScore: INFERENCE_DEFAULTS.filterMinMeanNodeScore,
     filterMinInstanceScore: INFERENCE_DEFAULTS.filterMinInstanceScore,
     filterMinCentroidDistance: INFERENCE_DEFAULTS.filterMinCentroidDistance,
+    ...TRACKER_OPTION_DEFAULTS,
   };
 
   it("renders all 5 controls, commits edits via onUpdate, and supports search", async () => {
