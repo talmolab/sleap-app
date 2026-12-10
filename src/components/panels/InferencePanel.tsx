@@ -619,7 +619,7 @@ function TrackingFields({
             {v.trackerMethod === "simple" && v.appearanceWeight > 0 && v.similarityMethod !== "iou" && (
               <NullableNumField label="Euclidean scale (px)" value={v.euclideanScale} onChange={(x) => set({ euclideanScale: x })}
                 hint="For the appearance blend on a distance similarity (Centroid / Euclidean, or a 1-node skeleton): the typical distance one animal moves between frames, in pixels. Required there; ignored by OKS."
-                min={0} step={1} placeholder={distanceSimilarity ? "Required" : "Unset"} disabled={disabled} />
+                min={0} step={1} placeholder={distanceSimilarity ? "Needed" : "Unset"} disabled={disabled} />
             )}
             <NumField label="Robust (quantile)" value={v.robust} onChange={(x) => set({ robust: x })}
               hint="If between 0 and 1 (exclusive), uses a robust quantile similarity score instead of the plain max across matched keypoints — 0.95 is a good starting value. Leave at 1 to use max similarity (non-robust)."
