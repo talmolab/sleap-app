@@ -1990,6 +1990,15 @@ async function localTrainingLabelsPath(config: TrainingConfig): Promise<string> 
   );
 }
 
+/** Whether a worker's sleap-nn reads the app's SLP 3.0 files (false while its version is unknown). */
+async function workerReadsSlp3(workerId: string): Promise<boolean> {
+  const [{ useConnectStore }, { sleapNnSupportsSlp3 }] = await Promise.all([
+    import("@/stores/connectStore"),
+    import("@/lib/sleapNnVersion"),
+  ]);
+  return sleapNnSupportsSlp3(useConnectStore.getState().workerInfo?.[workerId]?.sleapNnVersion);
+}
+
 let dryRunSeq = 0;
 
 /** One model's result in a dry run (`sleap-nn train --dry-run`). */
@@ -2623,9 +2632,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     let config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
     // A job that uses the open project (its labels, or predictions merged back
     // into it): a View only project asks to allow editing first (Cancel stops
-    // the job), and when the job reads a 2.x downgrade copy (remote worker, or
-    // local sleap-nn < 0.4.0a0 / unknown), nodes not labeled are announced as
-    // hidden. Local sleap-nn >= 0.4.0a0 reads SLP 3.0 natively (node_loss_mask).
+    // the job), and when the job reads a 2.x downgrade copy (sleap-nn < 0.4.0a5 /
+    // unknown, here or on the worker), nodes not labeled are announced as
+    // hidden. sleap-nn >= 0.4.0a5 reads the app's SLP 3.0 files (node_loss_mask).
     if (remoteOpts?.labelsSource !== "worker-file") {
       const [{ confirmJobFromProject }, { useAppStore }, { localSleapNnSupportsSlp3 }] =
         await Promise.all([
@@ -2636,8 +2645,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const readsOpenProject = remoteOpts
         ? true
         : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
-      const buildsFromProject =
-        readsOpenProject && (Boolean(remoteOpts) || !(await localSleapNnSupportsSlp3()));
+      const readsSlp3 = remoteOpts
+        ? await workerReadsSlp3(remoteOpts.workerId)
+        : await localSleapNnSupportsSlp3();
+      const buildsFromProject = readsOpenProject && !readsSlp3;
       if (!(await confirmJobFromProject("training", { buildsFromProject }))) return;
     }
 
@@ -2839,6 +2850,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         } = await import("@/lib/remoteVisibility");
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
         const { canUseRemoteLabelsUrl } = await import("@/lib/remoteLabelsUrl");
+        const { projectFileIsFormat3 } = await import("@/lib/jobLabelsFile");
+        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
         const { useSleapShareStore } = await import("@/stores/sleapShareStore");
 
         let visibility = remoteOpts.visibility;
@@ -2868,6 +2881,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           hasChanges,
           workerFeatures: wInfo?.features,
           visibility,
+          workerCantReadSlp3: projectFileIsFormat3(labels) && !sleapNnSupportsSlp3(wInfo?.sleapNnVersion),
         });
 
         if (urlDecision.eligible) {
@@ -2886,7 +2900,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             ),
           }));
         } else {
-        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
         const targetSlpVersion = sleapNnSupportsSlp3(wInfo?.sleapNnVersion) ? "v3" : "v2";
         const embedFramesToPredict = !!remoteOpts.embedFramesToPredict;
         let payload: Awaited<ReturnType<typeof buildRemoteLabelsPayload>>;
@@ -3946,7 +3959,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     const slots = slotsToTrain(getConfigSlots(config.modelType), config.configs);
     if (slots.length === 0) return;
     // A dry run of a project whose file is still in SLP format 3.0 reads a
-    // 2.x copy only when local sleap-nn is < 0.4.0a0 (or unknown), which a
+    // 2.x copy only when local sleap-nn is < 0.4.0a5 (or unknown), which a
     // View only project can't write until editing is allowed.
     {
       const { useAppStore } = await import("@/stores/appStore");

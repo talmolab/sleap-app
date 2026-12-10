@@ -3,7 +3,8 @@
  *
  * Re-save an existing embedded `.pkg.slp` by patching ONLY its small label
  * tables (frames/instances/points/pred_points/negative_frames) + the `/metadata`
- * `json` attribute, NEVER reading or re-copying the multi-GB embedded
+ * `json` attribute (+ the `/skeletons_json` dataset of a format 3.0 file, when
+ * the skeletons still fit it), NEVER reading or re-copying the multi-GB embedded
  * `video{i}/video` groups. On a network share this is ~100x faster than a full
  * re-save (which round-trips every embedded image byte just to change a few
  * point coordinates). Companion to `saveEmbeddedPkgStreaming.ts` (the full
@@ -42,6 +43,7 @@ import {
   buildLabelTableUpdate,
   buildExpectedSidecars,
   buildMetadataJson,
+  buildSkeletonsJson,
   buildVideoSignatures,
   checkInPlaceWritable,
   onDiskColumnTableFromMeta,
@@ -144,6 +146,73 @@ async function readJsonStringDataset(
   if (!reader.keys().includes(name)) return null;
   const { value } = await reader.getDatasetValue(name);
   return toJsonStringArray(value);
+}
+
+/** The `/skeletons_json` dataset, where SLP format 3.0 keeps its skeletons. */
+const SKELETONS_JSON_DATASET = "skeletons_json";
+
+/**
+ * Undo h5wasm's decoding of an ASCII-charset string (as Python writes the
+ * `/skeletons_json` dataset): h5wasm decodes each byte on its own, so the UTF-8
+ * bytes of a non-ASCII node name arrive as several characters. Re-encode them
+ * as the bytes they came from and decode those as UTF-8; text that is already
+ * ASCII, or that does not round-trip, is returned unchanged. Mirrors io
+ * `recodeAsciiCharset` (not exported).
+ */
+let asciiDecoderBytes: Map<string, number> | null = null;
+function recodeAsciiCharset(text: string): string {
+  // eslint-disable-next-line no-control-regex -- any non-ASCII character
+  if (!/[^\u0000-\u007f]/.test(text)) return text;
+  if (!asciiDecoderBytes) {
+    const decoder = new TextDecoder("ascii");
+    asciiDecoderBytes = new Map();
+    for (let b = 0; b < 256; b++) {
+      asciiDecoderBytes.set(decoder.decode(Uint8Array.of(b)), b);
+    }
+  }
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) {
+    const b = asciiDecoderBytes.get(text[i]);
+    if (b === undefined) return text;
+    bytes[i] = b;
+  }
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Read the `/skeletons_json` sidecar via the range reader: the dataset's text
+ * without its trailing padding, and its stored byte size (the `S<n>`, the most
+ * text an in-place save can write back into it). `{ skeletonsJson: null }` when
+ * the file has no such dataset, whose skeletons are then in the `/metadata`
+ * attribute. The streaming-reader equivalent of io `onDiskSkeletonsJson`.
+ *
+ * An in-place save that wrote shorter skeletons leaves NUL bytes after the
+ * JSON, and h5wasm declares its own string datasets space-padded, so any mix
+ * of NULs and whitespace after the JSON is dropped.
+ */
+async function readSkeletonsJsonSidecar(
+  reader: StreamingH5File
+): Promise<{ skeletonsJson: string | null; skeletonsJsonBytes?: number }> {
+  if (!reader.keys().includes(SKELETONS_JSON_DATASET)) return { skeletonsJson: null };
+  const meta = await reader.getDatasetMeta(SKELETONS_JSON_DATASET);
+  const md = meta.metadata as { cset?: number; size?: number } | undefined;
+  const { value } = await reader.getDatasetValue(SKELETONS_JSON_DATASET);
+  const raw = decodeH5String(Array.isArray(value) ? value[0] : value);
+  if (raw === undefined) {
+    throw new Error(`/${SKELETONS_JSON_DATASET} could not be read as text`);
+  }
+  // cset 0 is H5T_CSET_ASCII (Python's np.bytes_), which h5wasm misdecodes.
+  const text = (md?.cset === 0 ? recodeAsciiCharset(raw) : raw)
+    // eslint-disable-next-line no-control-regex -- NUL padding
+    .replace(/[\s\u0000]+$/, "");
+  const size = Number(md?.size);
+  return Number.isFinite(size) && size > 0
+    ? { skeletonsJson: text, skeletonsJsonBytes: size }
+    : { skeletonsJson: text };
 }
 
 /**
@@ -336,10 +405,15 @@ async function probeOnDisk(path: string): Promise<OnDiskProbe> {
       metadataJson = null; // missing/corrupt metadata group — treated as changed
     }
 
+    // Format 3.0 keeps its skeletons in the /skeletons_json dataset; the
+    // attribute then holds the rest of the metadata.
+    const skeletons = await readSkeletonsJsonSidecar(reader);
+
     const sidecars: OnDiskSidecars = {
       tracksJson,
       suggestionsJson,
       metadataJson,
+      ...skeletons,
       videos: buildOnDiskVideoSignatures(videosJson, path),
     };
     return { tables, sidecars, size };
@@ -486,6 +560,18 @@ async function verifyInPlace(
       );
     }
 
+    // 2b. The skeletons dataset (format 3.0) reads back as written: the new
+    // skeletons when the update carried them, else exactly what was probed.
+    if (typeof preWrite.skeletonsJson === "string") {
+      const want = update.skeletonsJson ?? preWrite.skeletonsJson;
+      const { skeletonsJson: got } = await readSkeletonsJsonSidecar(reader);
+      if (got !== want) {
+        throw new Error(
+          `in-place verify: /skeletons_json ${got === null ? "is missing" : "does not read back as written"} after write — save may be inconsistent, reopen to check`
+        );
+      }
+    }
+
     // 3. Best-effort value spot-check: points row 0 reads back what we wrote.
     // Never false-fails — skips (logs) if the value shape can't be interpreted.
     const wantRow0 = update.points.rows[0];
@@ -606,15 +692,26 @@ export async function saveLabelsInPlace(
   // header's contract. buildLabelTableUpdate carries the /metadata json ONLY when
   // it actually changed, so a value-only pose edit leaves the attr untouched (and
   // the gate's metadata check passes either way).
+  //
+  // A file with the /skeletons_json dataset keeps its skeletons there and the
+  // rest of the metadata in the attribute: compare and carry the attribute
+  // without skeletons, and carry the skeletons separately when they changed.
+  // The gate refuses skeletons that outgrew the dataset (an in-place save
+  // cannot enlarge it), which falls back to a full re-save like any refusal.
   let update: LabelTableUpdate;
   let metadataChanged: boolean;
+  let skeletonsChanged = false;
   try {
-    const newMetadataJson = buildMetadataJson(labels);
+    const hasSkeletonsDataset = typeof probe.sidecars.skeletonsJson === "string";
+    const newMetadataJson = buildMetadataJson(labels, { omitSkeletons: hasSkeletonsDataset });
     metadataChanged = probe.sidecars.metadataJson !== newMetadataJson;
-    update = buildLabelTableUpdate(
-      labels,
-      metadataChanged ? { metadataJson: newMetadataJson } : {}
-    );
+    const newSkeletonsJson = hasSkeletonsDataset ? buildSkeletonsJson(labels) : undefined;
+    skeletonsChanged =
+      newSkeletonsJson !== undefined && newSkeletonsJson !== probe.sidecars.skeletonsJson;
+    update = buildLabelTableUpdate(labels, {
+      ...(metadataChanged ? { metadataJson: newMetadataJson } : {}),
+      ...(skeletonsChanged ? { skeletonsJson: newSkeletonsJson } : {}),
+    });
     const expected = buildExpectedSidecars(labels);
     const gate = checkInPlaceWritable(update, probe.tables, {
       onDisk: probe.sidecars,
@@ -654,10 +751,15 @@ export async function saveLabelsInPlace(
       await writer.openWrite(destSink, destPath, destSize, H5WASM_URL);
       const res = await writer.updateLabelsInPlace(update);
       if (res.success !== true) {
+        // The writer checks the /skeletons_json size and carriage before its
+        // first write in either layout (the gate refuses both first).
         if (
-          update.layout === "v3" &&
           typeof res.error === "string" &&
-          /^in-place save: .*re-save the whole file instead$/i.test(res.error)
+          ((update.layout === "v3" &&
+            /^in-place save: .*re-save the whole file instead$/i.test(res.error)) ||
+            /^in-place save: .*\/skeletons_json.*(re-save the whole file instead|nothing was written)$/i.test(
+              res.error
+            ))
         ) {
           preWriteRefusal = res.error;
           return;
@@ -679,7 +781,8 @@ export async function saveLabelsInPlace(
   }
   console.log(
     `[saveLabelsInPlace] patched label tables in place -> ${destPath}` +
-      (metadataChanged ? " (+ /metadata)" : "")
+      (metadataChanged ? " (+ /metadata)" : "") +
+      (skeletonsChanged ? " (+ /skeletons_json)" : "")
   );
 
   // 5. POST-WRITE VERIFY (required backstop; throws loud on any inconsistency).

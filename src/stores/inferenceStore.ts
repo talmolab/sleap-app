@@ -842,9 +842,9 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     }
     // The predictions come back into the project: a View only project asks
     // to allow editing first (Cancel stops the job). A local job reads a
-    // 2.x copy of the project only when sleap-nn is < 0.4.0a0 (or unknown),
+    // 2.x copy of the project only when sleap-nn is < 0.4.0a5 (or unknown),
     // in which case nodes not labeled are announced as hidden; local sleap-nn
-    // >= 0.4.0a0 reads SLP 3.0 natively, and a remote job reads its own file.
+    // >= 0.4.0a5 reads the app's SLP 3.0 files, and a remote job reads its own file.
     {
       const [{ confirmJobFromProject }, { localSleapNnSupportsSlp3 }] = await Promise.all([
         import("@/lib/slpAccess"),
