@@ -36,7 +36,9 @@
  * Whatever happens in between, once requests stop the newest request is read
  * last. If that read comes back empty (a backend can drop a read it considers
  * stale when another caller asks it for a frame), it is retried a bounded
- * number of times, so the frame you stop on always ends up shown.
+ * number of times, so the frame you stop on always ends up shown. If it is
+ * still empty after the last retry, the `empty` hook says so: the viewer must
+ * not leave another frame's image up under the new frame's overlays.
  *
  * Pure (no React, no video types) so the scheduling is unit-tested with fake
  * async loads; VideoPlayer supplies the actual read and paint.
@@ -74,6 +76,13 @@ export interface FrameLoaderHooks<T> {
   commit: (frame: number, result: T) => void;
   /** The read for the newest request threw. Errors from older reads are ignored. */
   fail: (frame: number, error: unknown) => void;
+  /**
+   * The newest request's read came back empty on every attempt, so there is no
+   * image for `frame`. Called once, after the last retry, and never for a read
+   * that was superseded, aborted or is still being retried. Whatever is on
+   * screen belongs to another frame: take it down.
+   */
+  empty?: (frame: number) => void;
   /** A read that was not discarded has finished, whatever its outcome. */
   settled?: () => void;
   /**
@@ -129,7 +138,7 @@ export class LatestFrameLoader<T> {
   private nextGen = 1;
   /** Generation of the newest request. */
   private latestGen = 0;
-  /** Generation of the result on screen (a painted frame or a shown failure). */
+  /** Generation of the result on screen (a painted frame, a shown failure or a shown empty read). */
   private shownGen = 0;
   private stallTimer: unknown = null;
 
@@ -293,7 +302,15 @@ export class LatestFrameLoader<T> {
       // The newest frame came back empty: read it again rather than leave an
       // older frame on screen (unless something newer is already waiting, or
       // another read of the same frame already painted it).
-      retry = isLatest && run.gen > this.shownGen && run.attempt < this.emptyRetries;
+      const unanswered = isLatest && run.gen > this.shownGen;
+      retry = unanswered && run.attempt < this.emptyRetries;
+      if (unanswered && !retry) {
+        // Out of retries: there is no image for the frame the viewer is on.
+        // That is what's on screen now (blank + placeholder), so an older read
+        // landing after it must not paint over it.
+        this.shownGen = run.gen;
+        this.hooks.empty?.(run.req.frame);
+      }
     }
     this.hooks.settled?.();
     if (retry && !this.pending && run.gen === this.latestGen) {
