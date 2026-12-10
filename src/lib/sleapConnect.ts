@@ -98,7 +98,18 @@ export interface TrackJobSpec {
   path_mappings?: Record<string, string>;
   robust?: number;
   ensure_channels?: "rgb" | "grayscale";
+  /**
+   * "simple" / "flow" / "kalman" (the classic tracker) or one of sleap-nn's
+   * MOT trackers ("sort", "bytetrack", ...). A worker without
+   * "track_options_v3" runs the classic tracker for a MOT name.
+   */
   tracker?: string;
+  /**
+   * Classic tracker: its similarity ("oks" | "iou" | "centroids" |
+   * "euclidean_dist"). MOT tracker: sleap-nn's `--scoring_method` ("oks" |
+   * "iou" | "euclidean_dist"), only when the user chose one (absent = the
+   * tracker's preset).
+   */
   similarity?: string;
   match?: string;
   track_window?: number;
@@ -120,6 +131,34 @@ export interface TrackJobSpec {
   of_img_scale?: number;
   of_window_size?: number;
   of_max_levels?: number;
+  /*
+   * The newer tracker options (worker feature "track_options_v3"), named like
+   * sleap-nn's flags; absent = the flag isn't passed. The MOT ones come only
+   * with a MOT `tracker`, which then sends none of the classic tracker's
+   * fields (`match`, `track_window`, `robust`, `min_match_points`,
+   * `min_new_track_points`, `scoring_reduction`, `connect_single_breaks`, the
+   * target / cull / clean, flow and Kalman fields): sleap-nn refuses them.
+   */
+  /** MOT: frames a lost track is kept. */
+  track_buffer?: number;
+  /** MOT: matches before a new track is confirmed. */
+  min_hits?: number;
+  track_high_threshold?: number;
+  track_low_threshold?: number;
+  new_track_threshold?: number;
+  min_match_similarity?: number;
+  /** Appearance MOT trackers only: a minimum cosine, or "auto". */
+  appearance_threshold?: number | "auto";
+  /** Identity linking at the end of each video (either family). */
+  link_tracklets?: boolean;
+  /** Classic tracker's candidate maker. */
+  candidates_method?: "fixed_window" | "local_queues";
+  /** OKS keypoint spread (OKS similarity only, either family). */
+  oks_stddev?: number;
+  /** Classic Simple tracker's appearance blend. */
+  appearance_weight?: number;
+  /** Pixels; with `appearance_weight` on a distance similarity. */
+  euclidean_scale?: number;
   filter_overlapping?: boolean;
   filter_overlapping_method?: string;
   filter_overlapping_threshold?: number;

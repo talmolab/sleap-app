@@ -945,7 +945,7 @@ function HeadTabContent({
           {/* Uniform Noise */}
           <label id={HEAD_FIELD_DEFS.uniformNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
             <input type="checkbox" checked={hp.uniformNoiseEnabled} onChange={(e) => onUpdate({ uniformNoiseEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.uniformNoise.label} <HintBubble text="Enable uniformly distributed noise augmentation." /></span>
+            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.uniformNoise.label} <HintBubble text="Add random noise, uniform between Min and Max, as a fraction of full brightness (0–1; 0.04 is about 10 gray levels)." /></span>
           </label>
           {hp.uniformNoiseEnabled && (
             <div className="flex items-center gap-4 pl-6">
@@ -963,7 +963,7 @@ function HeadTabContent({
           {/* Gaussian Noise */}
           <label id={HEAD_FIELD_DEFS.gaussianNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
             <input type="checkbox" checked={hp.gaussianNoiseEnabled} onChange={(e) => onUpdate({ gaussianNoiseEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.gaussianNoise.label} <HintBubble text="Enable normally distributed noise augmentation. This is applied independently to each pixel." /></span>
+            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.gaussianNoise.label} <HintBubble text="Add normally distributed noise to each pixel independently. Mean and Std are fractions of full brightness (0–1; Std 0.02 is about 5 gray levels)." /></span>
           </label>
           {hp.gaussianNoiseEnabled && (
             <div className="flex items-center gap-4 pl-6">
@@ -981,7 +981,7 @@ function HeadTabContent({
           {/* Contrast */}
           <label id={HEAD_FIELD_DEFS.contrast.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
             <input type="checkbox" checked={hp.contrastEnabled} onChange={(e) => onUpdate({ contrastEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.contrast.label} <HintBubble text="Enable gamma contrast adjustment. This scales all pixel values by x^gamma where x is in [0, 1]." /></span>
+            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.contrast.label} <HintBubble text="Stretch or flatten contrast around mid-gray by a random factor between Min and Max (1 = unchanged)." /></span>
           </label>
           {hp.contrastEnabled && (
             <div className="flex items-center gap-4 pl-6">
@@ -999,7 +999,7 @@ function HeadTabContent({
           {/* Brightness */}
           <label id={HEAD_FIELD_DEFS.brightness.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
             <input type="checkbox" checked={hp.brightnessEnabled} onChange={(e) => onUpdate({ brightnessEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.brightness.label} <HintBubble text="Enable brightness augmentation. This adds the same value to all pixels to simulate illumination change." /></span>
+            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.brightness.label} <HintBubble text="Multiply every pixel by a random factor between Min and Max (1 = unchanged), to simulate illumination changes." /></span>
           </label>
           {hp.brightnessEnabled && (
             <div className="flex items-center gap-4 pl-6">
