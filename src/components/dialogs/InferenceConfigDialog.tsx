@@ -24,6 +24,7 @@ import {
   useFullConfigView,
 } from "@/components/dialogs/condensed/ConfigViewToggle";
 import { INFERENCE_LAYOUT } from "@/components/dialogs/condensed/layouts";
+import { BackendPicker } from "@/components/common/BackendPicker";
 import {
   normalizeIntegralRefinement,
   type ChiralityView,
@@ -109,6 +110,13 @@ interface InferenceConfigDialogProps {
   /** The `skeletonTabs` value being edited. */
   activeSkeleton?: string;
   onSkeletonChange?: (value: string) => void;
+  /**
+   * Desktop: where inference runs (this machine or a worker), the same Backend
+   * picker as the panel's Remote section. Without it (Preferences' defaults,
+   * the web) there's no Remote Inference section.
+   */
+  remoteEnabled?: boolean;
+  onRemoteEnabledChange?: (enabled: boolean) => void;
 }
 
 const CATEGORIES = [
@@ -118,6 +126,7 @@ const CATEGORIES = [
   { id: "kalman", label: "Kalman Filter" },
   { id: "advanced", label: "Advanced" },
   { id: "postprocess", label: "Post-processing" },
+  { id: "remote", label: "Remote Inference" },
 ] as const;
 
 export const SEARCHABLE_FIELDS = [
@@ -347,6 +356,8 @@ export function InferenceConfigDialog({
   skeletonTabs,
   activeSkeleton,
   onSkeletonChange,
+  remoteEnabled = false,
+  onRemoteEnabledChange,
 }: InferenceConfigDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -471,7 +482,8 @@ export function InferenceConfigDialog({
             {CATEGORIES.filter(
               (cat) =>
                 (cat.id !== "flow" || v.trackerMethod === "flow") &&
-                (cat.id !== "kalman" || v.trackerMethod === "kalman")
+                (cat.id !== "kalman" || v.trackerMethod === "kalman") &&
+                (cat.id !== "remote" || !!onRemoteEnabledChange)
             ).map((cat) => (
               <button
                 key={cat.id}
@@ -1163,6 +1175,25 @@ export function InferenceConfigDialog({
                 step={1}
               />
             </div>
+
+            {onRemoteEnabledChange && (
+              <>
+                <Separator className="my-5" />
+
+                {/* ── Remote Inference (desktop) ── */}
+                <CondensedSlot id="inference-remote">
+                  {/* Condensed: the box's own title says it. */}
+                  {!condensed && <SectionHeading id="remote" label="Remote Inference" />}
+                  <div className="max-w-64">
+                    <BackendPicker
+                      jobLabel="inference job"
+                      remoteEnabled={remoteEnabled}
+                      onRemoteEnabledChange={onRemoteEnabledChange}
+                    />
+                  </div>
+                </CondensedSlot>
+              </>
+            )}
             </CondensedView>
           </div>
         </div>

@@ -44,8 +44,8 @@ describe("Condensed layouts follow PyQt", () => {
     ]);
   });
 
-  it("Inference: Preprocessing / Postprocessing, Tracker, Performance", () => {
-    expect(titles(INFERENCE_LAYOUT)).toEqual(["Preprocessing / Postprocessing", "Tracker", "Performance"]);
+  it("Inference: Preprocessing / Postprocessing, Tracker, Performance, then Remote Inference", () => {
+    expect(titles(INFERENCE_LAYOUT)).toEqual(["Preprocessing / Postprocessing", "Tracker", "Performance", "Remote Inference"]);
   });
 
   it("orders fields as PyQt does", () => {

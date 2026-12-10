@@ -147,6 +147,9 @@ describe("Training Full Configuration, Condensed", () => {
       "Remote Training",
       "Other",
     ]);
+    // Remote Training's box carries its one title (no repeated heading inside).
+    const remote = document.querySelector('[data-condensed-group="Remote Training"]')!;
+    expect(remote.querySelectorAll("h3")).toHaveLength(0);
     switchToTab(1);
     expect(groups()).toEqual(["Receptive Field", "Data", "Augmentation", "Optimization", "Model", "Heads", "Other"]);
     // App-only settings land in Other.
@@ -180,7 +183,11 @@ describe("Training Full Configuration, Condensed", () => {
 describe("Inference Full Configuration, Condensed", () => {
   const values = () => ({ ...fullConfigurationValues(SAVED_INFERENCE_DEFAULTS), trackerMethod: "kalman" as const });
 
-  function renderInference(onUpdate = vi.fn((_u: object) => {}), tracking = true) {
+  function renderInference(
+    onUpdate = vi.fn((_u: object) => {}),
+    tracking = true,
+    extra: { remoteEnabled?: boolean; onRemoteEnabledChange?: (v: boolean) => void } = {},
+  ) {
     render(
       <InferenceConfigDialog
         open
@@ -192,10 +199,38 @@ describe("Inference Full Configuration, Condensed", () => {
         onTrackingChange={noop}
         skeletonNodes={["head", "tail"]}
         onResetDefaults={noop}
+        {...extra}
       />,
     );
     return onUpdate;
   }
+
+  /** Visible elements whose own text is exactly `text`. */
+  const exactly = (text: string) =>
+    Array.from(document.querySelectorAll<HTMLElement>("h3, legend")).filter(
+      (el) => el.textContent?.trim() === text && !el.closest("[hidden]"),
+    );
+
+  it("has a Remote Inference section on desktop, as Training has Remote Training", () => {
+    setView("full");
+    renderInference(vi.fn((_u: object) => {}), true, { remoteEnabled: false, onRemoteEnabledChange: noop });
+    expect(exactly("Remote Inference")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Remote Inference" })).toBeTruthy(); // jump list
+    cleanup();
+    setView("condensed");
+    renderInference(vi.fn((_u: object) => {}), true, { remoteEnabled: false, onRemoteEnabledChange: noop });
+    expect(groups()).toEqual(["Preprocessing / Postprocessing", "Tracker", "Performance", "Remote Inference", "Other"]);
+    // One title: the box's, not the Full view's heading again inside it.
+    expect(exactly("Remote Inference")).toHaveLength(1);
+    expect(document.querySelector('[data-condensed-group="Remote Inference"]')!.textContent).toContain("Backend");
+  });
+
+  it("has no Remote Inference section without a backend to pick (Preferences, web)", () => {
+    setView("full");
+    renderInference();
+    expect(exactly("Remote Inference")).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Remote Inference" })).toBeNull();
+  });
 
   it("switching views changes no value, and is remembered", () => {
     const onUpdate = renderInference();

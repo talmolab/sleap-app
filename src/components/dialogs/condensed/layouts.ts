@@ -222,6 +222,8 @@ export const INFERENCE_LAYOUT: CondensedLayout = {
         ],
       },
       { title: "Performance", items: ["field-peakthreshold"] },
+      // Desktop only, as in Training: where the run happens gets its own box.
+      { title: "Remote Inference", items: [{ id: "inference-remote", wide: true }] },
     ],
   ],
 };

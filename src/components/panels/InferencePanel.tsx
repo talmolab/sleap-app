@@ -1996,6 +1996,9 @@ function InferencePanelContent() {
         skeletonTabs={activeRun ? skeletonRuns.map((r) => ({ value: String(r.skeletonIndex), label: r.skeletonName })) : undefined}
         activeSkeleton={activeRun ? String(activeRun.skeletonIndex) : undefined}
         onSkeletonChange={activeRun ? setActiveSkeletonTab : undefined}
+        // Desktop: the same Backend picker as the panel's Remote section.
+        remoteEnabled={remoteEnabled}
+        onRemoteEnabledChange={isTauri ? setRemoteEnabled : undefined}
         subtitle={activeRun
           ? `${activeRun.pipeline ? SKELETON_PIPELINE_LABELS[activeRun.pipeline] : "No pipeline"}. Peak threshold, Max instances and Tracking apply to ${activeRun.skeletonName} only. Other settings apply to every skeleton.`
           : undefined}

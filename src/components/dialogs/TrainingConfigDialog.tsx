@@ -2553,7 +2553,8 @@ export function TrainingConfigDialog({
 
                     {/* 8. Remote Training */}
                     <CondensedSlot id="pipeline-remote">
-                      <SectionHeading {...PIPELINE_FIELD_DEFS.secRemote} />
+                      {/* Condensed: the box's own title says it. */}
+                      {!condensed && <SectionHeading {...PIPELINE_FIELD_DEFS.secRemote} />}
                       <div className="max-w-64">
                         <BackendPicker
                           jobLabel="training job"
