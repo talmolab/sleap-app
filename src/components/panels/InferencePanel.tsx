@@ -1222,8 +1222,10 @@ function InferencePanelContent() {
   const handleAddModel = async () => {
     try {
       const { open: tauriOpen } = await import("@/lib/nativeDialog");
-      const selected = await tauriOpen({ directory: true, title: "Select Model Directory" });
-      if (selected) addModelPaths([selected as string]);
+      // Several model folders at once (⌘/Ctrl- or Shift-click in the picker).
+      const selected = await tauriOpen({ directory: true, multiple: true, title: "Select Model Folders" });
+      const paths = selected == null ? [] : Array.isArray(selected) ? selected : [selected];
+      if (paths.length) addModelPaths(paths as string[]);
     } catch { /* cancelled */ }
   };
 
