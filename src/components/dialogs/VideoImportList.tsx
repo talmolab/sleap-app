@@ -22,6 +22,7 @@ import type { Hdf5ImportOptions, PickedVideoFile } from "@/lib/resolveVideos";
 import { HDF5_MOVIE_IMPORT_EXTS } from "@/lib/resolveVideos";
 import { listRawMovieDatasets } from "@/lib/hdf5VideoSource";
 import { HDF5_INPUT_FORMATS, type Hdf5InputFormat } from "@/lib/rawHdf5Video";
+import { folderLabel, imageCountText, skippedText } from "@/lib/folderSummary";
 
 /** A raw HDF5 movie's import choices (PyQt's `dataset` + `input_format`). */
 export interface Hdf5ImportChoice {
@@ -31,11 +32,27 @@ export interface Hdf5ImportChoice {
   inputFormat: Hdf5InputFormat;
 }
 
+/**
+ * A dropped image folder, staged as ONE row (never a row per image): its
+ * images, and what it leaves out (other files, subfolders), for the preview.
+ */
+export interface StagedFolder {
+  /** The folder's path (desktop) or name (browser). */
+  path: string;
+  /** Its images, naturally sorted; they become one image-sequence video. */
+  frames: PickedVideoFile[];
+  skipped: string[];
+  skippedCount: number;
+  subfolderCount: number;
+}
+
 /** A staged video plus the grayscale choice for it (defaults to `false` — RGB). */
 export interface VideoImportEntry extends PickedVideoFile {
   grayscale: boolean;
   /** Set for a raw HDF5 movie: these replace the grayscale checkbox. */
   hdf5?: Hdf5ImportChoice;
+  /** Set for a dropped image folder: the row stands for all its images. */
+  folder?: StagedFolder;
 }
 
 /** Wrap freshly-picked files into staged entries, defaulting to RGB (unchecked). */
@@ -43,6 +60,26 @@ export function toVideoImportEntries(
   picked: PickedVideoFile[]
 ): VideoImportEntry[] {
   return picked.map((p) => ({ ...p, grayscale: false }));
+}
+
+/** Stage a dropped image folder as one row (RGB by default). */
+export function folderImportEntry(folder: StagedFolder): VideoImportEntry {
+  return { ...folder.frames[0]!, grayscale: false, folder };
+}
+
+/**
+ * The staged rows as the files to add: a folder row becomes its images (with
+ * the row's grayscale choice), which group into one sequence when added.
+ */
+export function expandImportEntries(entries: VideoImportEntry[]): VideoImportEntry[] {
+  return entries.flatMap((e) =>
+    e.folder ? e.folder.frames.map((f) => ({ ...f, grayscale: e.grayscale })) : [e]
+  );
+}
+
+/** A row's name: the file's, or a folder's as `frames/`. */
+export function importEntryName(entry: VideoImportEntry): string {
+  return entry.folder ? folderLabel(entry.folder.path) : entry.file.name;
 }
 
 /** Is this a raw HDF5 movie file (`.h5`/`.hdf5`)? */
@@ -207,7 +244,7 @@ export function VideoImportList({
             className="flex flex-col gap-1.5 rounded bg-muted/40 px-2.5 py-1.5 text-sm"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 flex-1 truncate">{v.file.name}</span>
+              <span className="min-w-0 flex-1 truncate">{importEntryName(v)}</span>
               {!v.hdf5 && (
                 <label className="flex shrink-0 items-center gap-2 font-medium">
                   <Checkbox
@@ -217,7 +254,7 @@ export function VideoImportList({
                       setGrayscale(i, checked === true)
                     }
                     disabled={disabled}
-                    aria-label={`Import ${v.file.name} as grayscale`}
+                    aria-label={`Import ${importEntryName(v)} as grayscale`}
                   />
                   Grayscale
                 </label>
@@ -225,12 +262,17 @@ export function VideoImportList({
               <button
                 onClick={() => onRemove(i)}
                 className="shrink-0 text-muted-foreground hover:text-foreground"
-                aria-label={`Remove ${v.file.name}`}
+                aria-label={`Remove ${importEntryName(v)}`}
                 disabled={disabled}
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
+            {v.folder && (
+              <p className="text-xs text-muted-foreground" data-testid="staged-folder-summary">
+                {[imageCountText(v.folder.frames.length), skippedText(v.folder)].filter(Boolean).join(" · ")}
+              </p>
+            )}
             {v.hdf5 && (
               <div className="flex flex-col gap-1">
                 <select

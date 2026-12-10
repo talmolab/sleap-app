@@ -169,38 +169,72 @@ fn is_image_frame_name(name: &str) -> bool {
     ) && name.contains('.')
 }
 
-/// The image files directly inside `path` (non-recursive) as absolute paths,
-/// or `None` when `path` is not a directory. Natively, off the UI thread, and
-/// without the fs plugin's scope check — the same trust model as
-/// `read_image_file` (the user dropped or picked this folder). Order is left to
-/// the frontend (natural sort).
+/// How many skipped names [`FolderListing`] keeps to show (the count is exact).
+const SKIPPED_NAMES_SHOWN: usize = 5;
+
+/// What a folder holds for opening as an image sequence.
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct FolderListing {
+    /// The image files directly inside, as absolute paths (order: frontend).
+    images: Vec<String>,
+    /// The first few other visible files' names (not images, so not added).
+    skipped: Vec<String>,
+    /// How many visible non-image files there were in all.
+    skipped_count: usize,
+    /// Subfolders, which are never looked inside.
+    subfolder_count: usize,
+}
+
+/// The image files directly inside `path` (non-recursive), plus what was left
+/// out, or `None` when `path` is not a directory. Natively, off the UI thread,
+/// in the one directory read adding the folder needs anyway, and without the fs
+/// plugin's scope check: the same trust model as `read_image_file` (the user
+/// dropped or picked this folder).
 #[tauri::command]
-async fn list_image_files(path: String) -> Result<Option<Vec<String>>, String> {
+async fn list_image_files(path: String) -> Result<Option<FolderListing>, String> {
     tauri::async_runtime::spawn_blocking(move || list_image_files_impl(&path))
         .await
         .map_err(|e| format!("list_image_files: {e}"))?
 }
 
-fn list_image_files_impl(path: &str) -> Result<Option<Vec<String>>, String> {
+fn list_image_files_impl(path: &str) -> Result<Option<FolderListing>, String> {
     let dir = std::path::Path::new(path);
     if !dir.is_dir() {
         return Ok(None);
     }
     let entries = std::fs::read_dir(dir).map_err(|e| format!("list_image_files({path}): {e}"))?;
-    let mut out = Vec::new();
+    let mut listing = FolderListing {
+        images: Vec::new(),
+        skipped: Vec::new(),
+        skipped_count: 0,
+        subfolder_count: 0,
+    };
     for entry in entries.flatten() {
-        let p = entry.path();
-        if !p.is_file() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Hidden files are never frames or worth naming: a macOS AppleDouble
+        // stub (`._frame_001.png`) holds no image and would sort first.
+        if name.starts_with('.') {
             continue;
         }
-        let name = entry.file_name().to_string_lossy().into_owned();
-        // Hidden files are never frames: a macOS AppleDouble stub
-        // (`._frame_001.png`) holds no image and would sort first (frame 0).
-        if !name.starts_with('.') && is_image_frame_name(&name) {
-            out.push(p.to_string_lossy().into_owned());
+        let p = entry.path();
+        if is_image_frame_name(&name) && p.is_file() {
+            listing.images.push(p.to_string_lossy().into_owned());
+            continue;
+        }
+        // `file_type` comes with the directory read on most systems: no extra
+        // round trip per entry on a network drive.
+        if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) || p.is_dir() {
+            listing.subfolder_count += 1;
+        } else {
+            listing.skipped_count += 1;
+            if listing.skipped.len() < SKIPPED_NAMES_SHOWN {
+                listing.skipped.push(name);
+            }
         }
     }
-    Ok(Some(out))
+    listing.skipped.sort();
+    Ok(Some(listing))
 }
 
 /// Fill `buf` from `file` starting at `offset` using POSITIONED reads, which
@@ -1642,16 +1676,35 @@ mod tests {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
         std::fs::write(dir.join("sub").join("deep.png"), b"x").unwrap();
-        let mut got: Vec<String> = list_image_files_impl(dir.to_str().unwrap())
-            .unwrap()
-            .unwrap()
-            .into_iter()
-            .map(|p| std::path::Path::new(&p).file_name().unwrap().to_string_lossy().into_owned())
+        let listing = list_image_files_impl(dir.to_str().unwrap()).unwrap().unwrap();
+        let mut got: Vec<String> = listing
+            .images
+            .iter()
+            .map(|p| std::path::Path::new(p).file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         got.sort();
         assert_eq!(got, vec!["a.tif", "frame_10.png", "frame_2.PNG"]);
+        // Visible non-images are named; hidden files are not counted at all.
+        assert_eq!(listing.skipped, vec!["noext", "notes.txt"]);
+        assert_eq!(listing.skipped_count, 2);
+        assert_eq!(listing.subfolder_count, 1);
         // A file (not a directory) is not a folder target.
         assert_eq!(list_image_files_impl(dir.join("a.tif").to_str().unwrap()).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_image_files_names_only_the_first_few_skipped_files() {
+        let dir = std::env::temp_dir().join(format!("sleap-list-skipped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..8 {
+            std::fs::write(dir.join(format!("notes_{i}.txt")), b"x").unwrap();
+        }
+        let listing = list_image_files_impl(dir.to_str().unwrap()).unwrap().unwrap();
+        assert!(listing.images.is_empty());
+        assert_eq!(listing.skipped_count, 8);
+        assert_eq!(listing.skipped.len(), SKIPPED_NAMES_SHOWN);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
