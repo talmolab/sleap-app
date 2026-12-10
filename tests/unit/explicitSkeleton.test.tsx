@@ -87,6 +87,11 @@ describe("exportableSkeletons / chooseExportSkeletons", () => {
       "pellet",
       "Each skeleton",
     ]);
+    // A stacked list with instance counts, not a row of wrapping buttons.
+    const req = useChoiceStore.getState().request!;
+    expect(req.layout).toBe("list");
+    expect(req.options.map((o) => o.detail)).toEqual(["3 instances", "2 instances", "2 files, one per skeleton"]);
+    expect(req.options.some((o) => o.primary)).toBe(false);
     useChoiceStore.getState().respond("1");
     expect(await pending).toEqual([pellet]);
 
@@ -196,5 +201,29 @@ describe("training gate", () => {
     const { labels, pellet } = makeTwoSkeletonProject();
     expect(skeletonCopyName("/data/arena.pkg.slp", pellet, labels.skeletons)).toBe("arena.pellet.slp");
     expect(skeletonCopyName(null, pellet, labels.skeletons)).toBe("labels.pellet.slp");
+  });
+});
+
+describe("ChoiceDialog list layout", () => {
+  it("stacks one full-width button per option, with Cancel below", async () => {
+    const { render, screen, fireEvent } = await import("@testing-library/react");
+    const { ChoiceDialog } = await import("@/components/dialogs/ChoiceDialog");
+    render(<ChoiceDialog />);
+    const { choiceDialog } = await import("@/stores/choiceStore");
+    const pending = choiceDialog({
+      title: "Which skeleton?",
+      message: "Pick one.",
+      layout: "list",
+      options: [
+        { key: "a", label: "mouse", detail: "3 instances" },
+        { key: "b", label: "pellet", detail: "2 instances" },
+      ],
+    });
+    const group = await screen.findByRole("group", { name: "Which skeleton?" });
+    expect(group.querySelectorAll("button")).toHaveLength(2);
+    expect(group.textContent).toContain("3 instances");
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /pellet/ }));
+    expect(await pending).toBe("b");
   });
 });

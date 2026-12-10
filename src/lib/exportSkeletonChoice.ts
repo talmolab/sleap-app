@@ -13,6 +13,7 @@ import {
   skeletonLabel,
   skeletonsInUse,
 } from "@/lib/multiSkeletonInference";
+import { sameSkeletonStructure } from "@/lib/skeletonStructure";
 
 /**
  * The skeletons instances use, one per structurally distinct skeleton (an
@@ -44,20 +45,38 @@ export async function chooseExportSkeletons(
     return labels.skeletons[0] === candidates[0] ? [] : candidates;
   }
   const names = candidates.map((sk) => skeletonLabel(sk, labels.skeletons));
+  const counts = instanceCounts(labels, candidates);
+  // A stacked list: a row of one button per skeleton wraps untidily past two.
   const key = await choiceDialog({
     title: "Which skeleton?",
-    message:
-      `This project has ${candidates.length} skeletons (${names.join(", ")}). ` +
-      `${what} holds one skeleton per file: export one, or each into its own file.`,
+    message: `${what} holds one skeleton per file. Export one skeleton, or each into its own file.`,
+    layout: "list",
     options: [
-      ...candidates.map((_, i) => ({ key: String(i), label: names[i], primary: i === 0 })),
-      { key: EACH_SKELETON, label: "Each skeleton" },
+      ...candidates.map((_, i) => ({
+        key: String(i),
+        label: names[i],
+        detail: `${counts[i].toLocaleString("en-US")} instance${counts[i] === 1 ? "" : "s"}`,
+      })),
+      { key: EACH_SKELETON, label: "Each skeleton", detail: `${candidates.length} files, one per skeleton` },
     ],
   });
   if (key === null) return null;
   if (key === EACH_SKELETON) return candidates;
   const picked = candidates[Number(key)];
   return picked ? [picked] : null;
+}
+
+/** Instances (user + predicted) of each skeleton; identical copies count with it. */
+function instanceCounts(labels: Pick<Labels, "labeledFrames" | "skeletons">, skeletons: Skeleton[]): number[] {
+  const counts = skeletons.map(() => 0);
+  for (const lf of labels.labeledFrames) {
+    for (const inst of lf.instances) {
+      let i = skeletons.indexOf(inst.skeleton);
+      if (i < 0) i = skeletons.findIndex((sk) => sameSkeletonStructure(sk, inst.skeleton));
+      if (i >= 0) counts[i]++;
+    }
+  }
+  return counts;
 }
 
 /** The labels to export for `skeleton` (null = the whole project). */
