@@ -1,14 +1,15 @@
 /**
- * Wire envelope for the sleap-connect protocol v1.
+ * Wire envelope for the sleap-connect protocol v2.
  *
- * Mirrors `sleap_rtc/protocol_v1/envelope.py` (sleap-connect worker repo) and
- * docs/plans/2026-09-26-sleap-connect-protocol-v1-spec.md §2: every message
- * on the wire is one JSON object shaped `{ v, type: "hello" | "req" | "res"
- * | "event", ... }`. This module only handles frame (de)serialization;
- * dispatch and transport live in `client.ts`.
+ * Mirrors `sleap_connect/protocol_v1/envelope.py`: every message on the wire is
+ * one JSON object shaped `{ v, type: "hello" | "req" | "res" | "event", ... }`.
+ * Protocol v2 is a clean breaking bump (`PROTO_MIN = PROTO_MAX = 2`), dropping
+ * legacy v1 auth completely.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTO_MIN = 2;
+export const PROTO_MAX = 2;
+export const PROTOCOL_VERSION = PROTO_MAX;
 
 export interface AgentInfo {
   name: string;
@@ -26,20 +27,13 @@ export interface HelloFrame {
   node_id: string;
   nonce: string;
   /**
-   * The worker's blob-serving HTTP port (spec §6.3), on the same host the
-   * client dialed for this WS connection. Additive per §2.4; only ever
-   * present on a worker's own hello (never the client's, and never on a
-   * worker not running the blob HTTP server).
+   * The worker's blob-serving HTTP port (loopback `127.0.0.1`), authenticated
+   * via `blobs.token` Bearer capability tokens in protocol v2.
    */
   blob_port?: number;
   /**
-   * Symmetric auth: the WORKER's signature over the CLIENT's own `nonce`
-   * (the one THIS side just sent in its own hello), proving the worker
-   * genuinely holds the private key for the `node_id` it claimed in this
-   * same frame. Verified in `WorkerClient._handleHello` before the
-   * connection is trusted with anything else. Only ever present on a
-   * worker's own hello (never the client's — see `client.ts`'s verification
-   * for why the reverse direction doesn't need this).
+   * Symmetric auth: worker Ed25519 signature over
+   * `"sleap-connect:v2:worker-hello:" + client_nonce`.
    */
   proof?: string;
 }
@@ -96,8 +90,8 @@ export function buildHello(params: {
     v: PROTOCOL_VERSION,
     type: "hello",
     proto: {
-      min: params.protoMin ?? PROTOCOL_VERSION,
-      max: params.protoMax ?? PROTOCOL_VERSION,
+      min: params.protoMin ?? PROTO_MIN,
+      max: params.protoMax ?? PROTO_MAX,
     },
     agent: params.agent,
     node_id: params.nodeId,
@@ -117,8 +111,7 @@ export function buildReq(
  * Parse a raw wire message into the appropriate frame type.
  *
  * Throws `EnvelopeError` if `raw` isn't valid JSON, has an unrecognized or
- * missing `type`, or is missing a field required for its type — matching
- * the Python `parse_envelope`'s error behavior exactly.
+ * missing `type`, or has missing/wrong-typed required fields.
  */
 export function parseEnvelope(raw: string): Envelope {
   let parsed: unknown;
@@ -136,48 +129,81 @@ export function parseEnvelope(raw: string): Envelope {
   const v = typeof frame.v === "number" ? frame.v : PROTOCOL_VERSION;
 
   switch (frame.type) {
-    case "hello":
+    case "hello": {
       requireFields(frame, ["proto", "agent", "node_id", "nonce"]);
+      const proto = frame.proto as Record<string, unknown> | null;
+      if (
+        !proto ||
+        typeof proto !== "object" ||
+        typeof proto.min !== "number" ||
+        typeof proto.max !== "number" ||
+        !Number.isInteger(proto.min) ||
+        !Number.isInteger(proto.max)
+      ) {
+        throw new EnvelopeError("Invalid 'proto' object in hello frame");
+      }
+      if (typeof frame.node_id !== "string" || typeof frame.nonce !== "string") {
+        throw new EnvelopeError("Invalid 'node_id' or 'nonce' in hello frame");
+      }
+      if (!frame.agent || typeof frame.agent !== "object" || Array.isArray(frame.agent)) {
+        throw new EnvelopeError("Invalid 'agent' object in hello frame");
+      }
       return {
         v,
         type: "hello",
-        proto: frame.proto as { min: number; max: number },
+        proto: { min: proto.min, max: proto.max },
         agent: frame.agent as AgentInfo,
-        node_id: frame.node_id as string,
-        nonce: frame.nonce as string,
-        blob_port: frame.blob_port as number | undefined,
-        proof: frame.proof as string | undefined,
+        node_id: frame.node_id,
+        nonce: frame.nonce,
+        blob_port: typeof frame.blob_port === "number" ? frame.blob_port : undefined,
+        proof: typeof frame.proof === "string" ? frame.proof : undefined,
       };
+    }
 
     case "req":
       requireFields(frame, ["id", "method"]);
+      if (typeof frame.id !== "number" || typeof frame.method !== "string") {
+        throw new EnvelopeError("Invalid 'id' or 'method' in req frame");
+      }
       return {
         v,
         type: "req",
-        id: frame.id as number,
-        method: frame.method as string,
-        params: (frame.params as Record<string, unknown>) ?? {},
+        id: frame.id,
+        method: frame.method,
+        params:
+          frame.params && typeof frame.params === "object" && !Array.isArray(frame.params)
+            ? (frame.params as Record<string, unknown>)
+            : {},
       };
 
     case "res":
       requireFields(frame, ["id"]);
+      if (typeof frame.id !== "number") {
+        throw new EnvelopeError("Invalid 'id' in res frame");
+      }
       return {
         v,
         type: "res",
-        id: frame.id as number,
+        id: frame.id,
         result: frame.result as Record<string, unknown> | undefined,
         error: frame.error as ResError | undefined,
       };
 
     case "event":
       requireFields(frame, ["topic", "seq"]);
+      if (typeof frame.topic !== "string" || typeof frame.seq !== "number") {
+        throw new EnvelopeError("Invalid 'topic' or 'seq' in event frame");
+      }
       return {
         v,
         type: "event",
-        topic: frame.topic as string,
-        seq: frame.seq as number,
-        data: (frame.data as Record<string, unknown>) ?? {},
-        job_id: frame.job_id as string | undefined,
+        topic: frame.topic,
+        seq: frame.seq,
+        data:
+          frame.data && typeof frame.data === "object" && !Array.isArray(frame.data)
+            ? (frame.data as Record<string, unknown>)
+            : {},
+        job_id: typeof frame.job_id === "string" ? frame.job_id : undefined,
       };
 
     default:

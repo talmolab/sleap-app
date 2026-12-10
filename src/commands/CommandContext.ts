@@ -14,6 +14,9 @@ import type { Command } from "./types";
 import { toast } from "@/lib/notify";
 import { humanizeCommandName } from "@/lib/humanizeCommand";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
+import { countCommand } from "@/lib/analytics";
+import { captureSourceMark, copySourceMark } from "@/lib/slpFormat";
+import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { frameTrackHolders, staticRoiHolders, type TrackHolder } from "@/lib/trackHolders";
 
 /** Record of an executed command for change tracking. */
@@ -30,6 +33,11 @@ export interface SingleFrameData {
   instances: Instance[];
   /** Negative (background) flag, so Mark-Frame-as-Negative is undoable. */
   isNegative: boolean;
+  /**
+   * The snapshotted frame's open-time format 3.0 choice (a token from
+   * `captureSourceMark`, not the frame itself), for a frame undo re-creates.
+   */
+  sourceMark?: object | null;
   /**
    * Every other list the frame carries — bounding boxes, centroids, masks,
    * label images, ROIs, and any list a newer sleap-io.js adds — keyed by its
@@ -92,12 +100,20 @@ interface TrackRefsData {
   staticRois: (Track | null)[];
 }
 
+/** One frame of an `editedFrames` snapshot. */
+interface EditedFrame {
+  videoRef: Video;
+  frameIdx: number;
+  /** The frame's contents, or null if it didn't exist. */
+  data: SingleFrameData | null;
+}
+
 /** Snapshot of frame state for undo/redo. */
 interface UndoSnapshot {
   commandName: string;
   /**
    * What the Edit menu and the ⌘Z toast call this step, when not the
-   * humanized command name (e.g. "Claude: nose was on the ear"). Autosave
+   * humanized command name (e.g. "the AI app: nose was on the ear"). Autosave
    * still classifies by `commandName`.
    */
   label?: string;
@@ -122,6 +138,15 @@ interface UndoSnapshot {
    * they had right after the command. Mutually exclusive with the above.
    */
   trackRefs?: TrackRefsData | null;
+  /**
+   * The frames one bulk edit touched, each as it was before (null: the frame
+   * didn't exist). For edits that may create or delete frames anywhere in the
+   * project (AI edits): restoring patches, re-creates or removes just these,
+   * instead of an `allFrames` copy of the whole project (#590 review: one AI
+   * call per instance on a big project would keep 100 full copies).
+   * Mutually exclusive with the above.
+   */
+  editedFrames?: EditedFrame[] | null;
   /** Tracks array snapshot (by reference, order matters). */
   tracks: Track[];
   /** Track names captured by value, so a rename (SetTrackName) is undoable. */
@@ -150,16 +175,17 @@ interface UndoSnapshot {
 
 /**
  * Copy one object (instance, box, centroid, mask, label image, ROI, ...)
- * keeping its class and EVERY own field — scores, tracking score, identity,
- * category, names, links — so nothing a newer sleap-io.js field holds is lost.
+ * keeping its class, WeakMap format-3.0 source mark, and EVERY own field —
+ * scores, tracking score, identity, category, names, metadata, links — so
+ * nothing a newer sleap-io.js field holds is lost.
  *
  * Small mutable containers are copied so a later edit of the live object never
- * leaks into the snapshot: plain arrays (`_names`, `scale`, `offset`), Maps
- * (a label image's `objects`, with each entry object copied), and — when
- * `copyTypedArrays` — typed arrays (an instance's point columns, which point
- * edits write in place). Annotation payloads (mask RLE, label-image pixels,
- * score maps, ROI geometry, embeddings) are shared: they're large and nothing
- * edits them in place.
+ * leaks into the snapshot: plain arrays (`_names`, `scale`, `offset`), plain
+ * objects (`metadata`), Maps (a label image's `objects`, with each entry object
+ * copied), and — when `copyTypedArrays` — typed arrays (an instance's point
+ * columns, including `_labeled`, which point edits write in place). Annotation
+ * payloads (mask RLE, label-image pixels, score maps, ROI geometry, embeddings)
+ * are shared: they're large and nothing edits them in place.
  */
 function cloneObject<T extends object>(src: T, copyTypedArrays: boolean): T {
   const copy = Object.create(Object.getPrototypeOf(src)) as Record<string, unknown>;
@@ -176,10 +202,13 @@ function cloneObject<T extends object>(src: T, copyTypedArrays: boolean): T {
       typeof (value as unknown as { slice?: unknown }).slice === "function"
     ) {
       copy[key] = (value as unknown as Uint8Array).slice();
+    } else if (isPlainObject(value)) {
+      copy[key] = { ...value };
     } else {
       copy[key] = value;
     }
   }
+  copySourceMark(src, copy);
   return copy as T;
 }
 
@@ -241,6 +270,7 @@ function captureFrames(frames: LabeledFrame[]): SingleFrameData[] {
     videoRef: lf.video,
     frameIdx: lf.frameIdx,
     isNegative: lf.isNegative,
+    sourceMark: captureSourceMark(lf),
     extras: frameExtras(lf),
     ...cloned[i],
   }));
@@ -256,12 +286,18 @@ function applyFrames(targets: [LabeledFrame, SingleFrameData][]): void {
     const frame = lf as unknown as Record<string, unknown>;
     lf.instances = cloned[i].instances;
     lf.isNegative = data.isNegative;
+    // A frame re-created by undo (it had been deleted) is the same content.
+    if (data.sourceMark) copySourceMark(data.sourceMark, lf);
     // Lists added since the snapshot (none today) are emptied, not kept.
     for (const key of Object.keys(annotationLists(lf))) {
       frame[key] = cloned[i].annotations[key] ?? [];
     }
     for (const [key, list] of Object.entries(cloned[i].annotations)) frame[key] = list;
-    for (const [key, value] of Object.entries(data.extras ?? {})) {
+    const savedExtras = data.extras ?? {};
+    for (const key of Object.keys(frameExtras(lf))) {
+      if (!(key in savedExtras)) delete frame[key];
+    }
+    for (const [key, value] of Object.entries(savedExtras)) {
       frame[key] = isPlainObject(value) ? { ...value } : value;
     }
   });
@@ -271,6 +307,12 @@ function applyFrames(targets: [LabeledFrame, SingleFrameData][]): void {
 type UpdateListener = (topics: UpdateTopic[]) => void;
 
 const MAX_UNDO_STACK = 100;
+
+/**
+ * Mutating commands that replace the project instead of editing it, which a
+ * View only project does not refuse.
+ */
+const PROJECT_REPLACING_COMMANDS: ReadonlySet<string> = new Set(["NewProject"]);
 
 /** Topics that only move the playhead/camera — never a data edit (#468). */
 const NAVIGATION_TOPICS: ReadonlySet<UpdateTopic> = new Set([
@@ -444,6 +486,54 @@ export class CommandContext {
   }
 
   /**
+   * Snapshot just the frames at `keys` (each as it is now, or null if it
+   * doesn't exist), for a bulk edit that only touches those frames but may
+   * create or delete some. See {@link UndoSnapshot.editedFrames}.
+   */
+  takeEditedFramesSnapshot(commandName: string, keys: { video: Video; frameIdx: number }[]): UndoSnapshot {
+    const { labels, video, frameIdx, instance } = this.state;
+    const seen = new Set<string>();
+    const unique: { video: Video; frameIdx: number }[] = [];
+    const videoIds = new Map<Video, number>();
+    for (const k of keys) {
+      if (!videoIds.has(k.video)) videoIds.set(k.video, videoIds.size);
+      const id = `${videoIds.get(k.video)}:${k.frameIdx}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      unique.push(k);
+    }
+    const live = unique.map((k) => (labels ? (labels.find({ video: k.video, frameIdx: k.frameIdx })[0] ?? null) : null));
+    const captured = captureFrames(live.filter((lf): lf is LabeledFrame => lf !== null));
+    let next = 0;
+    const editedFrames: EditedFrame[] = unique.map((k, i) => ({
+      videoRef: k.video,
+      frameIdx: k.frameIdx,
+      data: live[i] ? captured[next++] : null,
+    }));
+    let selectedIdx = -1;
+    if (labels && video && instance) {
+      const current = labels.find({ video, frameIdx })[0];
+      if (current) selectedIdx = current.instances.indexOf(instance);
+    }
+    return {
+      commandName,
+      frame: null,
+      allFrames: null,
+      scopedFrames: null,
+      trackRefs: null,
+      editedFrames,
+      tracks: labels ? [...labels.tracks] : [],
+      trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      videos: labels ? [...labels.videos] : [],
+      skeletons: labels ? [...labels.skeletons] : [],
+      suggestions: labels ? [...labels.suggestions] : [],
+      selectedIdx,
+      activeVideo: video,
+      activeFrameIdx: frameIdx,
+    };
+  }
+
+  /**
    * Take a track-assignments-only snapshot of `frames` (plus the project's
    * static ROIs), for a command that changes nothing but `.track` fields and
    * the track list — never creating, deleting or reordering anything. Stores
@@ -527,7 +617,7 @@ export class CommandContext {
     // snapshot below captures that frame rather than the one being viewed
     // (#487). Plain store navigation — no undo step, redo untouched. Multi-frame
     // snapshots (e.g. Delete Predictions) leave the view where it is.
-    if (!snapshot.allFrames && !snapshot.scopedFrames && !snapshot.trackRefs) {
+    if (!snapshot.allFrames && !snapshot.scopedFrames && !snapshot.trackRefs && !snapshot.editedFrames) {
       this.goToSnapshotFrame(snapshot);
     }
 
@@ -537,7 +627,12 @@ export class CommandContext {
     // never pays for a full-project clone/scan.
     let before: UndoSnapshot;
     const trackFrames = snapshot.trackRefs ? this.framesFor(snapshot.trackRefs.frames) : [];
-    if (snapshot.trackRefs) {
+    if (snapshot.editedFrames) {
+      before = this.takeEditedFramesSnapshot(
+        snapshot.commandName,
+        snapshot.editedFrames.map((f) => ({ video: f.videoRef, frameIdx: f.frameIdx })),
+      );
+    } else if (snapshot.trackRefs) {
       before = this.takeTrackSnapshot(
         snapshot.commandName,
         trackFrames.filter((lf): lf is LabeledFrame => lf !== null),
@@ -608,6 +703,41 @@ export class CommandContext {
         } else {
           this.state.setInstance(null);
         }
+      }
+    } else if (snapshot.editedFrames) {
+      // Edited-frames restore: put each listed frame back as it was —
+      // patched in place, re-created, or removed if it didn't exist. Every
+      // other frame is left alone.
+      const targets: [LabeledFrame, SingleFrameData][] = [];
+      const drop = new Set<LabeledFrame>();
+      for (const f of snapshot.editedFrames) {
+        const lf = labels.find({ video: f.videoRef, frameIdx: f.frameIdx })[0] ?? null;
+        if (!f.data) {
+          if (lf) drop.add(lf);
+        } else if (lf) {
+          targets.push([lf, f.data]);
+        } else {
+          const made = new LabeledFrame({ video: f.videoRef, frameIdx: f.frameIdx });
+          labels.labeledFrames.push(made);
+          targets.push([made, f.data]);
+        }
+      }
+      if (drop.size > 0) {
+        const kept = labels.labeledFrames.filter((lf) => !drop.has(lf));
+        labels.labeledFrames.length = 0;
+        labels.labeledFrames.push(...kept);
+      }
+      applyFrames(targets);
+      labels.reindex();
+
+      if (snapshot.activeVideo) {
+        const currentLf = labels.find({ video: snapshot.activeVideo, frameIdx: snapshot.activeFrameIdx })[0] ?? null;
+        this.state.setLabeledFrame(currentLf);
+        this.state.setInstance(
+          currentLf && snapshot.selectedIdx >= 0 && snapshot.selectedIdx < currentLf.instances.length
+            ? currentLf.instances[snapshot.selectedIdx]
+            : null,
+        );
       }
     } else if (snapshot.scopedFrames) {
       // Scoped multi-frame restore: patch only the (video, frameIdx) frames
@@ -732,6 +862,17 @@ export class CommandContext {
     params?: Record<string, unknown>,
     options?: { undoLabel?: string }
   ): Promise<void> {
+    // A project opened View only can't be edited: refuse any data change
+    // (the toast offers to allow editing). Opening or starting another
+    // project is not an edit of this one.
+    if (
+      (this.isMutating(command) || command.editsWithoutTopics) &&
+      !PROJECT_REPLACING_COMMANDS.has(command.name) &&
+      refuseEditIfViewOnly()
+    ) {
+      return;
+    }
+
     // Snapshot before mutating commands for undo
     // (commands with skipAutoSnapshot handle their own snapshots)
     let autoSnapshot: UndoSnapshot | null = null;
@@ -745,6 +886,10 @@ export class CommandContext {
       // Clear redo stack on new action
       this.redoStack.length = 0;
     }
+
+    // Feature usage (a no-op unless usage sharing is on). Counted before the
+    // command runs so that an error it throws is reported as following it.
+    countCommand(command.name);
 
     await command.execute(this, params);
 
@@ -850,7 +995,7 @@ export class CommandContext {
 
   /**
    * What the Edit menu calls the step ⌘Z would undo: its undo label as given
-   * (free text, e.g. Claude's reason — never re-cased), else the humanized
+   * (free text, e.g. the AI app's reason — never re-cased), else the humanized
    * command name.
    */
   get undoLabel(): string | null {

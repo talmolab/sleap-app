@@ -1,5 +1,5 @@
 /**
- * Predictions as the Claude connector sees them (prediction review): which
+ * Predictions as the AI connector sees them (prediction review): which
  * predicted instances are worth a look, and stable ids to point at them.
  *
  * A prediction is a candidate when the model was unsure of it — its instance
@@ -404,7 +404,7 @@ export function cachedCandidates(
 }
 
 /**
- * Every prediction worth Claude's look, unsorted. Disagreement only counts on
+ * Every prediction worth the AI app's look, unsorted. Disagreement only counts on
  * frames the scan has checked so far ({@link scanDisagreements}).
  */
 export function listPredictionCandidates(opts: CandidateOptions = {}): CandidateList {

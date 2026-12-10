@@ -1,7 +1,12 @@
 /**
  * Label QC "Detector Settings": turn each check on or off and set its
  * thresholds, with a short help for each (PyQt's collapsible group of the same
- * name, which starts collapsed). Saved per project on this computer.
+ * name, which starts collapsed). Saved per project on this computer; a
+ * project with none saved starts from the defaults for new projects, which
+ * "Save as default for new projects" sets from the open project's settings.
+ *
+ * With `mode="defaults"` the same rows edit those defaults instead
+ * (Preferences ▸ Labeling ▸ Label QC ▸ Edit defaults…).
  *
  * Toggles and the anomaly threshold change the current results right away;
  * the other thresholds change what a run finds, so they apply on the next
@@ -16,14 +21,18 @@ import { NumberInput } from "@/components/NumberInput";
 import { cn } from "@/lib/utils";
 import { useQcStore } from "@/stores/qcStore";
 import { useAppStore } from "@/stores/appStore";
+import { toast } from "@/lib/notify";
 import { BOX_QC_KINDS } from "@/lib/analyze/labelQc";
 import { makeQCConfig } from "@/lib/analyze/qc/config";
 import {
+  DEFAULT_QC_SETTINGS,
   QC_RUN_SETTINGS,
   QC_SETTING_RANGES,
   runSettingsDiffer,
+  sanitizeQcSettings,
   type QcDetectorId,
   type QcNumericSetting,
+  type QcSettings,
 } from "@/lib/analyze/qc/settings";
 
 interface DetectorRow {
@@ -100,7 +109,9 @@ export const QC_DETECTOR_ROWS: DetectorRow[] = [
   {
     id: "sparse_instance",
     name: "Sparse instance",
-    help: "Flags an instance with fewer visible nodes than this.",
+    help:
+      "Flags an instance with fewer visible nodes than this. Nodes that were never " +
+      "labeled count neither way.",
     thresholds: [{ key: "minVisibleNodes", label: "nodes <" }],
   },
   {
@@ -157,29 +168,59 @@ export const QC_DETECTOR_ROWS: DetectorRow[] = [
 
 const RUN_KEYS = new Set<QcNumericSetting>(QC_RUN_SETTINGS);
 
+type SettingsPatch = Partial<Omit<QcSettings, "enabled">> & { enabled?: Partial<QcSettings["enabled"]> };
+
+/** Write the defaults for new projects; the built-in values are stored as null. */
+export function writeQcDefaults(next: QcSettings | null): void {
+  const builtIn =
+    next === null || JSON.stringify(sanitizeQcSettings(next)) === JSON.stringify(sanitizeQcSettings(DEFAULT_QC_SETTINGS));
+  useAppStore.getState().set("qcDefaultSettings", builtIn ? null : sanitizeQcSettings(next));
+}
+
 export function QcDetectorSettings({
   className,
   defaultOpen = false,
+  mode = "project",
 }: {
   className?: string;
   defaultOpen?: boolean;
+  /** "project": the open project's settings. "defaults": the defaults for new projects. */
+  mode?: "project" | "defaults";
 }) {
+  const editingDefaults = mode === "defaults";
   const [open, setOpen] = useState(defaultOpen);
-  const settings = useQcStore((s) => s.settings);
+  const projectSettings = useQcStore((s) => s.settings);
+  const savedDefaults = useAppStore((s) => s.qcDefaultSettings);
+  const defaults = savedDefaults ? sanitizeQcSettings(savedDefaults) : DEFAULT_QC_SETTINGS;
+  const settings = editingDefaults ? defaults : projectSettings;
   const runSettings = useQcStore((s) => s.runSettings);
   const state = useQcStore((s) => s.state);
-  const setSettings = useQcStore((s) => s.setSettings);
-  const resetSettings = useQcStore((s) => s.resetSettings);
+  const setProjectSettings = useQcStore((s) => s.setSettings);
+  const resetProjectSettings = useQcStore((s) => s.resetSettings);
+  const setSettings = (patch: SettingsPatch) => {
+    if (!editingDefaults) return setProjectSettings(patch);
+    writeQcDefaults({ ...settings, ...patch, enabled: { ...settings.enabled, ...patch.enabled } } as QcSettings);
+  };
+  const resetSettings = editingDefaults ? () => writeQcDefaults(null) : resetProjectSettings;
+  const isProjectDefault =
+    !editingDefaults && JSON.stringify(sanitizeQcSettings(projectSettings)) === JSON.stringify(defaults);
+  const saveAsDefault = () => {
+    writeQcDefaults(projectSettings);
+    toast.success("Saved as the Label QC defaults for new projects.");
+  };
   const off = Object.values(settings.enabled).filter((on) => !on).length;
-  // The drawn-box checks are listed only in projects with drawn boxes.
+  // The drawn-box checks are listed only in projects with drawn boxes
+  // (always when editing the defaults: a new project may have them).
   const labels = useAppStore((s) => s.labels);
   // (Checked only while open, so it's current each time the section opens.)
   const hasDrawnBoxes =
-    open && !!labels?.labeledFrames.some((lf) => (lf.bboxes ?? []).some((b) => !b.isPredicted));
+    editingDefaults ||
+    (open && !!labels?.labeledFrames.some((lf) => (lf.bboxes ?? []).some((b) => !b.isPredicted)));
   const rows = hasDrawnBoxes
     ? QC_DETECTOR_ROWS
     : QC_DETECTOR_ROWS.filter((r) => !BOX_QC_KINDS.has(r.id as never));
-  const stale = state === "done" && runSettings !== null && runSettingsDiffer(settings, runSettings);
+  const stale =
+    !editingDefaults && state === "done" && runSettings !== null && runSettingsDiffer(settings, runSettings);
 
   return (
     <div className={cn("rounded-md border border-border/60", className)}>
@@ -259,21 +300,46 @@ export function QcDetectorSettings({
               );
             })}
           </TooltipProvider>
-          <p className="text-[10px] text-muted-foreground">
-            Checkboxes and the anomaly score apply right away. Other thresholds apply on the next
-            Run{stale ? ":" : "."}{" "}
-            {stale && <span className="text-amber-600">Rerun to apply the changed ones.</span>}
-          </p>
-          <p className="text-[10px] text-muted-foreground">
-            Saved for this project on this computer.
-          </p>
-          <div className="flex justify-end">
+          {editingDefaults ? (
+            <p className="text-[10px] text-muted-foreground">
+              Used by projects you haven&apos;t run Label QC in yet. The open project, and others
+              you&apos;ve run it in or changed the settings of, keep theirs.
+            </p>
+          ) : (
+            <>
+              <p className="text-[10px] text-muted-foreground">
+                Checkboxes and the anomaly score apply right away. Other thresholds apply on the next
+                Run{stale ? ":" : "."}{" "}
+                {stale && <span className="text-amber-600">Rerun to apply the changed ones.</span>}
+              </p>
+              <p className="text-[10px] text-muted-foreground">
+                Saved for this project on this computer.
+              </p>
+            </>
+          )}
+          <div className="flex flex-wrap justify-end gap-1">
+            {!editingDefaults && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 px-1.5 text-[10px]"
+                onClick={saveAsDefault}
+                disabled={isProjectDefault}
+                title="Projects you haven't run Label QC in yet start from these"
+              >
+                Save as default for new projects
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
               className="h-5 px-1.5 text-[10px]"
               onClick={resetSettings}
-              title="Put every detector setting back to its default"
+              title={
+                editingDefaults
+                  ? "Put every default back to SLEAP's built-in value"
+                  : "Put every detector setting back to the defaults for new projects"
+              }
             >
               Restore defaults
             </Button>

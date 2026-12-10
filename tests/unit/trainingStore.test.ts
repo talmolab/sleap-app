@@ -2455,5 +2455,20 @@ describe("sub-head, flip, optimizer, steps-per-epoch and GPU settings", () => {
     expect(auto.trainer_config.train_steps_per_epoch).toBeNull();
     expect(auto.trainer_config.trainer_device_indices).toBeNull();
   });
+
+  it("preserves AdamW, steps, GPU indices, and detr head on baseline.bbox_detr.yaml", () => {
+    const parsed = parse("baseline.bbox_detr.yaml", "bbox");
+    expect(parsed.hyperparams.optimizerName).toBe("AdamW");
+    expect(parsed.hyperparams.trainStepsPerEpoch).toBeNull();
+    expect(parsed.hyperparams.minTrainStepsPerEpoch).toBe(200);
+    expect(parsed.hyperparams.deviceIndices).toBeNull();
+
+    const out = apply("baseline.bbox_detr.yaml", { deviceIndices: [0, 2], flipEnabled: true, flipProbability: 0.5 }, "bbox");
+    expect(out.trainer_config.optimizer_name).toBe("AdamW");
+    expect(out.trainer_config.trainer_device_indices).toEqual([0, 2]);
+    expect(out.data_config.augmentation_config.geometric.flip_p).toBe(0.5);
+    expect(out.model_config.head_configs.bbox_detr.detr.hidden_dim).toBe(256);
+    expect(out.model_config.head_configs.bbox_detr.pafs).toBeUndefined();
+  });
 });
 

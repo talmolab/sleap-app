@@ -233,10 +233,23 @@ describe("appStore", () => {
     });
 
     it("togglePlay flips the flag", () => {
+      useAppStore.setState({ video: mockVideo({ shape: [100, 480, 640, 3] }) });
       expect(useAppStore.getState().isPlaying).toBe(false);
       useAppStore.getState().togglePlay();
       expect(useAppStore.getState().isPlaying).toBe(true);
       useAppStore.getState().togglePlay();
+      expect(useAppStore.getState().isPlaying).toBe(false);
+    });
+
+    it("togglePlay does nothing with no video (a Space tap on the Welcome screen)", () => {
+      useAppStore.setState({ video: null });
+      useAppStore.getState().togglePlay();
+      expect(useAppStore.getState().isPlaying).toBe(false);
+    });
+
+    it("loading a project stops playback", () => {
+      useAppStore.setState({ video: mockVideo({ shape: [100, 480, 640, 3] }), isPlaying: true });
+      useAppStore.getState().setLabels(mockLabels({ videos: [mockVideo()] }), "next.slp");
       expect(useAppStore.getState().isPlaying).toBe(false);
     });
 
@@ -450,7 +463,6 @@ describe("appStore", () => {
       expect(state.inferenceDialogOpen).toBe(false);
       expect(state.goToFrameDialogOpen).toBe(false);
       expect(state.deletePredictionsDialogOpen).toBe(false);
-      expect(state.shortcutsDialogOpen).toBe(false);
       expect(state.helpDialogOpen).toBe(false);
     });
 
@@ -485,14 +497,6 @@ describe("appStore", () => {
 
       useAppStore.getState().setDeletePredictionsDialogOpen(false);
       expect(useAppStore.getState().deletePredictionsDialogOpen).toBe(false);
-    });
-
-    it("opens and closes shortcuts dialog", () => {
-      useAppStore.getState().setShortcutsDialogOpen(true);
-      expect(useAppStore.getState().shortcutsDialogOpen).toBe(true);
-
-      useAppStore.getState().setShortcutsDialogOpen(false);
-      expect(useAppStore.getState().shortcutsDialogOpen).toBe(false);
     });
 
     it("opens and closes help dialog", () => {

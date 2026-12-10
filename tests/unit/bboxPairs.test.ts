@@ -251,9 +251,12 @@ describe("training package inference script", () => {
     return job.files.find((f) => f.name === "inference-script.sh")?.text ?? "";
   }
 
-  it("runs box models with predict (track refuses them), others with track", () => {
+  // release/0.2 runs every package script with `predict` (sleap-nn 0.4 parity),
+  // so box models — which `track` refuses — get it too.
+  it("runs box models with predict (track refuses them), like every other model", () => {
     expect(script("bbox")).toMatch(/sleap-nn predict /);
     expect(script("top_down_bbox_id")).toMatch(/sleap-nn predict /);
-    expect(script("top_down")).toMatch(/sleap-nn track /);
+    expect(script("top_down")).toMatch(/sleap-nn predict /);
+    expect(script("bbox")).not.toMatch(/sleap-nn track /);
   });
 });

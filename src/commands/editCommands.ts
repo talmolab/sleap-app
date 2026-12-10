@@ -11,11 +11,27 @@ import { repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
-import { UpdateTopic } from "../types";
+import { UpdateTopic, type InstancePlacementMethod } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { useAppStore } from "../stores/appStore";
 import { toast } from "@/lib/notify";
+import {
+  copyMetadata,
+  copyPoint,
+  copySourceMark,
+  isUnlabeledPoint,
+  markPointLabeled,
+  type RecordMetadata,
+} from "@/lib/slpFormat";
+import {
+  applyPointState,
+  getPointState,
+  hasPointCoords,
+  nextCyclePointState,
+  POINT_STATES,
+  type PointState,
+} from "@/lib/pointState";
 import {
   showLabelingHint,
   hintIfFirstInstance,
@@ -39,6 +55,9 @@ import {
  *     instance on (e.g. the right-click point that opened "Add Instance" in
  *     the context menu). When omitted (menu bar / hotkey invocation), the
  *     configured placement method's own default anchor is used unchanged.
+ *   method?: InstancePlacementMethod - place with this method instead of the
+ *     saved one, leaving the saved one alone (the canvas context menu's
+ *     "Add Instance ▸ <method>" items).
  */
 export const AddInstance: Command = {
   name: "AddInstance",
@@ -54,8 +73,9 @@ export const AddInstance: Command = {
       return;
     }
 
-    // Get the placement method from app settings
-    const method = useAppStore.getState().instanceInitMethod;
+    // The method passed in (context menu), else the saved preference.
+    const method =
+      (params?.method as InstancePlacementMethod | undefined) ?? useAppStore.getState().instanceInitMethod;
 
     // Get existing instances on the current frame
     const currentFrames = labels.find({ video, frameIdx });
@@ -227,6 +247,7 @@ export const DeleteSelectedInstance: Command = {
 export const SetPointLocation: Command = {
   name: "SetPointLocation",
   topics: [], // No redraw topics - canvas handles this directly for drag perf
+  editsWithoutTopics: true,
   execute(ctx: CommandContext, params?: Record<string, unknown>) {
     const { instance } = ctx.state;
     if (!instance) return;
@@ -244,6 +265,8 @@ export const SetPointLocation: Command = {
     instance.points[nodeIdx].xy = [x, y];
     instance.points[nodeIdx].visible = true;
     instance.points[nodeIdx].complete = true;
+    // Placing a node labels it (it may have been not labelled in the file).
+    markPointLabeled(instance.points[nodeIdx]);
 
     ctx.state.markChanged();
   },
@@ -251,7 +274,7 @@ export const SetPointLocation: Command = {
 
 /**
  * Batch node edit on the selected instance, as one undo step. Used to apply a
- * fix Claude proposed and the user accepted (QC review).
+ * fix the AI app proposed and the user accepted (QC review).
  *
  * Params:
  *   nodes: { [nodeIdx]: [x, y] | null } - source-frame coordinates; null marks
@@ -280,21 +303,19 @@ export const SetNodes: Command = {
       p.xy = [v[0], v[1]];
       p.visible = true;
       p.complete = true;
+      markPointLabeled(p);
     }
     ctx.state.markChanged();
     ctx.state.bumpOverlayVersion();
   },
 };
 
-/** Deep-copy a point array. */
+/**
+ * Deep-copy a point array, keeping each point's `labeled` flag (a node not
+ * labelled in an SLP format 3.0 file stays so in a copy).
+ */
 function clonePoints(points: Instance["points"]): Instance["points"] {
-  return points.map((p) => ({
-    xy: [p.xy[0], p.xy[1]] as [number, number],
-    visible: p.visible,
-    complete: p.complete,
-    name: p.name,
-    score: p.score,
-  }));
+  return points.map((p) => copyPoint(p));
 }
 
 /** Copy the selected instance's point data to the clipboard. */
@@ -310,6 +331,8 @@ export const CopyInstance: Command = {
       points: clonePoints(instance.points),
       track: instance.track,
     });
+    copyMetadata(instance, clone);
+    copySourceMark(instance, clone);
     ctx.setState({ clipboardInstance: clone });
   },
 };
@@ -349,6 +372,8 @@ export const PasteInstance: Command = {
       points: clonePoints(clipboardInstance.points),
       track: clipboardInstance.track,
     });
+    copyMetadata(clipboardInstance, newInstance);
+    copySourceMark(clipboardInstance, newInstance);
 
     // Find or create the LabeledFrame
     const frames = labels.find({ video, frameIdx });
@@ -391,6 +416,8 @@ export const DuplicateInstance: Command = {
       points: clonePoints(source.points),
       track: source.track,
     });
+    copyMetadata(source, newInstance);
+    copySourceMark(source, newInstance);
 
     const frames = labels.find({ video, frameIdx });
     let lf: LabeledFrame;
@@ -475,6 +502,8 @@ export const ConvertPredictionToInstance: Command = {
       track: predicted.track,
       fromPredicted: predicted,
     });
+    // The conversion keeps the content's source (its format 3.0 choice).
+    copySourceMark(predicted, userInstance);
     const hadMissingNodes = userInstance.points.some(
       (p) => isNaN(p.xy[0]) || isNaN(p.xy[1])
     );
@@ -589,6 +618,8 @@ export const MergeInstance: Command = {
         s.xy = [d.xy[0], d.xy[1]];
         s.visible = d.visible;
         s.complete = d.complete;
+        // The donor labelled this node; so does the survivor now.
+        markPointLabeled(s);
       }
     });
 
@@ -625,7 +656,7 @@ export const AddMissingInstanceNodes: Command = {
     const { labels, video, frameIdx } = ctx.state;
     const instance = (params?.instance as Instance | undefined) ?? ctx.state.instance;
     if (!labels || !video || !instance || !isUserInstance(instance)) return;
-    if (instance.points.every(hasPoint)) return;
+    if (instance.points.every((p) => hasPoint(p) || isUnlabeledPoint(p))) return;
 
     ctx.pushUndoSnapshot(ctx.takeSnapshot("AddMissingInstanceNodes"));
 
@@ -724,6 +755,7 @@ export const AddInstancesFromAllPredictions: Command = {
         track: inst.track,
         fromPredicted: inst,
       });
+      copySourceMark(inst, userInstance);
       fillMissingPredictedNodes(userInstance);
       if (!firstConverted) firstConverted = userInstance;
       return userInstance;
@@ -783,6 +815,7 @@ export const AddInstancesFromAllPredictionsInProject: Command = {
           track: inst.track,
           fromPredicted: inst,
         });
+        copySourceMark(inst, userInstance);
         fillMissingPredictedNodes(userInstance);
         totalAccepted++;
         return userInstance;
@@ -816,16 +849,21 @@ export const BeginEdit: Command = {
 };
 
 /**
- * Toggle node visibility on the current frame (V key, right-click, context
- * menu). Every toggle path goes through here so each one is undoable.
+ * Cycle node supervision state on the current frame (V key, right-click,
+ * context menu): `visible` (supervise present) → `occluded` (supervise absent)
+ * → `unlabeled` (don't supervise) → `visible`.
+ *
+ * Every toggle path goes through here so each one is undoable and keeps the
+ * incremental autosave's per-frame fast path.
  *
  * Params:
  *   nodes: { instanceIdx: number; nodeIdx: number }[] - indices into the
  *     current labeled frame's instances and that instance's points.
  *
- * A single node flips. Several nodes all move to one state — visible unless
- * more than half already are — so a mixed selection converges instead of
- * every node flipping independently.
+ * A single placed node (or a uniform multi-node selection) advances to the next
+ * state in the 3-state cycle. A mixed multi-node selection converges to a
+ * single state — `visible` unless more than half already are, otherwise
+ * `occluded` — so subsequent presses cycle them in lockstep.
  */
 export const ToggleNodeVisibility: Command = {
   name: "ToggleNodeVisibility",
@@ -836,13 +874,143 @@ export const ToggleNodeVisibility: Command = {
     if (!lf || !Array.isArray(nodes)) return;
 
     const points = (nodes as { instanceIdx: number; nodeIdx: number }[])
-      .map(({ instanceIdx, nodeIdx }) => lf.instances[instanceIdx]?.points[nodeIdx])
-      .filter((p) => p !== undefined);
+      .map(({ instanceIdx, nodeIdx }) => {
+        const inst = lf.instances[instanceIdx];
+        if (!inst || inst instanceof PredictedInstance) return undefined;
+        return inst.points[nodeIdx];
+      })
+      .filter((p): p is NonNullable<typeof p> => p !== undefined && hasPointCoords(p));
     if (points.length === 0) return;
 
-    const visibleCount = points.filter((p) => p.visible).length;
-    const makeVisible = visibleCount <= points.length / 2;
-    for (const point of points) point.visible = makeVisible;
+    const states = points.map(getPointState);
+    const firstState = states[0];
+    const allSame = states.every((s) => s === firstState);
+    let targetState: PointState;
+    if (allSame) {
+      targetState = nextCyclePointState(firstState);
+    } else {
+      const visibleCount = states.filter((s) => s === "visible").length;
+      targetState = visibleCount <= points.length / 2 ? "visible" : "occluded";
+    }
+
+    for (const point of points) {
+      applyPointState(point, targetState);
+    }
+
+    ctx.state.markChanged();
+    ctx.state.touchFrame();
+    ctx.state.bumpOverlayVersion();
+  },
+};
+
+/**
+ * Set one or more user keypoints on the current frame to an explicit SLP 3.0
+ * point state: `"visible"`, `"occluded"`, `"absent"`, or `"unlabeled"`.
+ *
+ * Params:
+ *   nodes: { instanceIdx: number; nodeIdx: number }[] - target nodes on the
+ *     current labeled frame (predicted instances are skipped).
+ *   state: PointState - target state. `"visible"` and `"occluded"` require
+ *     finite coordinates; `"absent"` clears coords with `labeled = true`;
+ *     `"unlabeled"` sets `labeled = false` while preserving finite coordinates
+ *     in memory so the node remains interactive on the canvas.
+ */
+export const SetPointState: Command = {
+  name: "SetPointState",
+  topics: [UpdateTopic.Frame, UpdateTopic.Instance],
+  execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    const lf = ctx.state.labeledFrame;
+    const nodes = params?.nodes;
+    const state = params?.state as PointState | undefined;
+    if (!lf || !Array.isArray(nodes) || !state || !POINT_STATES.includes(state)) return;
+
+    let applied = 0;
+    for (const entry of nodes as { instanceIdx: number; nodeIdx: number }[]) {
+      const inst = lf.instances[entry.instanceIdx];
+      if (!inst || inst instanceof PredictedInstance) continue;
+      const point = inst.points[entry.nodeIdx];
+      if (!point) continue;
+      if (applyPointState(point, state)) applied++;
+    }
+    if (applied === 0) return;
+
+    ctx.state.markChanged();
+    ctx.state.touchFrame();
+    ctx.state.bumpOverlayVersion();
+  },
+};
+
+/** Sanitize a record metadata dictionary to trimmed keys and valid scalar values. */
+function sanitizeMetadata(input: unknown): RecordMetadata {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return {};
+  const out: RecordMetadata = {};
+  for (const [rawKey, value] of Object.entries(input as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!key) continue;
+    if (
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value))
+    ) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Replace the SLP 3.0 scalar metadata dictionary on the current frame, an
+ * instance on the current frame, or a bounding box on the current frame.
+ *
+ * Params:
+ *   target: "frame" | "instance" | "bbox"
+ *   index?: number - required for "bbox"; optional for "instance" (defaults to
+ *     selected instance)
+ *   metadata: RecordMetadata | null - new key-value map (null/empty clears all)
+ */
+export const SetRecordMetadata: Command = {
+  name: "SetRecordMetadata",
+  topics: [UpdateTopic.Frame, UpdateTopic.Instance],
+  execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    const { labels, video, frameIdx } = ctx.state;
+    const target = params?.target;
+    if (!labels || !video) return;
+    if (target !== "frame" && target !== "instance" && target !== "bbox") return;
+
+    const nextMeta = sanitizeMetadata(params?.metadata);
+    const hasEntries = Object.keys(nextMeta).length > 0;
+    const frames = labels.find({ video, frameIdx });
+    let lf: LabeledFrame | null = frames[0] ?? null;
+
+    if (target === "frame") {
+      if (!lf) {
+        if (!hasEntries) return;
+        lf = new LabeledFrame({ video, frameIdx });
+        lf.metadata = nextMeta;
+        labels.append(lf);
+        ctx.state.setLabeledFrame(lf);
+      } else {
+        lf.metadata = nextMeta;
+        // Keep the frame object in labels.labeledFrames (matching DeleteBbox)
+        // so incremental autosave journals the clearing, while updating the
+        // store's labeledFrame view to reflect frameHasContent.
+        ctx.state.setLabeledFrame(frameHasContent(lf) ? lf : null);
+      }
+    } else if (target === "instance") {
+      if (!lf) return;
+      const idx = typeof params?.index === "number" ? params.index : undefined;
+      const inst =
+        idx !== undefined ? lf.instances[idx] : ctx.state.instance;
+      if (!inst || !lf.instances.includes(inst)) return;
+      inst.metadata = nextMeta;
+    } else {
+      if (!lf) return;
+      const idx = params?.index;
+      if (typeof idx !== "number" || !Number.isInteger(idx)) return;
+      const box = lf.bboxes[idx];
+      if (!box) return;
+      box.metadata = nextMeta;
+    }
 
     ctx.state.markChanged();
     ctx.state.touchFrame();
@@ -860,6 +1028,7 @@ export const ToggleNodeVisibility: Command = {
 export const MoveInstance: Command = {
   name: "MoveInstance",
   topics: [], // No redraw topics - caller handles re-render
+  editsWithoutTopics: true,
   execute(ctx: CommandContext, params?: Record<string, unknown>) {
     const { instance } = ctx.state;
     if (!instance) return;

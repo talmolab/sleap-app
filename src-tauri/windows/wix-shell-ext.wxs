@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <!-- Registers SLEAP's File Explorer Thumbnail Provider and Preview Handler
+         for .slp files during MSI installs (HKMU adapts automatically to
+         per-machine or per-user MSI install scope). -->
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="SlpShellExtRegistry" Guid="4B8F2C3E-7A1D-4E56-9F80-2C4B6E8D1A9F">
+        <!-- Thumbnail Provider CLSID -->
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A01}"
+                       Type="string"
+                       Value="SLEAP .slp Thumbnail Provider"
+                       KeyPath="yes" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A01}\InprocServer32"
+                       Type="string"
+                       Value="[INSTALLDIR]slp_shell_ext.dll" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A01}\InprocServer32"
+                       Name="ThreadingModel"
+                       Type="string"
+                       Value="Apartment" />
+
+        <!-- Preview Handler CLSID (isolated in 64-bit prevhost.exe) -->
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}"
+                       Type="string"
+                       Value="SLEAP .slp Preview Handler" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}"
+                       Name="DisplayName"
+                       Type="string"
+                       Value="SLEAP .slp Preview Handler" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}"
+                       Name="AppID"
+                       Type="string"
+                       Value="{6d2b5079-2f0b-48dd-ab7f-97cec514d30b}" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}\InprocServer32"
+                       Type="string"
+                       Value="[INSTALLDIR]slp_shell_ext.dll" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\CLSID\{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}\InprocServer32"
+                       Name="ThreadingModel"
+                       Type="string"
+                       Value="Apartment" />
+
+        <!-- PreviewHandlers registration -->
+        <RegistryValue Root="HKMU"
+                       Key="Software\Microsoft\Windows\CurrentVersion\PreviewHandlers"
+                       Name="{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}"
+                       Type="string"
+                       Value="SLEAP .slp Preview Handler" />
+
+        <!-- .slp ShellEx bindings -->
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\.slp\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}"
+                       Type="string"
+                       Value="{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A01}" />
+        <RegistryValue Root="HKMU"
+                       Key="Software\Classes\.slp\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}"
+                       Type="string"
+                       Value="{B7D9E4A1-6C3E-4F82-9A1B-5E8C3F2D4A02}" />
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

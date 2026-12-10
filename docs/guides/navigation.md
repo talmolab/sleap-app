@@ -12,7 +12,8 @@
 | Select to Frame… | ++cmd+shift+j++ / ++ctrl+shift+j++ |
 
 The ± 10 and ± 100 jumps are the default **medium** and **large** step sizes.
-Change them in **Go ▸ Frame Step Sizes…**.
+Change them in **Preferences ▸ Navigation & playback** (**Go ▸ Frame Step
+Sizes…** opens it there); a change applies at once.
 
 ## Jumping to frames that matter
 
@@ -23,7 +24,7 @@ straight to the frames you care about:
 |---|---|
 | Next / previous **labeled** frame | ++alt+right++ / ++alt+left++ |
 | Next / previous **user-labeled** frame | ++cmd+u++ / ++cmd+shift+u++ (++ctrl+u++ / ++ctrl+shift+u++) |
-| Next / previous **suggestion** | ++space++ / ++shift+space++ |
+| Next / previous **suggestion** | ++bracket-right++ / ++bracket-left++ |
 | Next **track spawn** frame | ++cmd+e++ / ++ctrl+e++ |
 | Last interacted frame | ++cmd+a++ / ++ctrl+a++ |
 
@@ -58,6 +59,7 @@ The bar under the video is more than a scrubber:
 - **Select a range**: ++shift++ + drag from the current frame. Several commands
   act on the selected range, such as Propagate Track Labels and
   **Labels ▸ Extract Clip and Labels…**
+- **Play / pause** with ++space++ (a quick tap: holding ++space++ still pans the view)
 - **Playback speed** from 0.25× to 8×
 
 ### Statistic graphs
@@ -78,6 +80,12 @@ you can *see* where a video gets hard:
 
 Where several of these have a **reduction** (sum, mean, max, min), the app keeps
 your choice when you switch graphs if the new graph supports it.
+
+The graph row hides itself while the video has no labels to graph (a new
+project with an empty video). To hide it yourself, use **Hide Graph** at
+the bottom of the graph picker, **Tracks ▸ Seekbar Header ▸ Show Seekbar
+Graph**, or **Preferences ▸ Navigation & playback ▸ Show seekbar graph** (the
+last two bring it back).
 
 Spikes in point displacement and dips in min centroid proximity are where
 tracking breaks — jump there and check.

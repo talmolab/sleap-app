@@ -1,5 +1,5 @@
 /**
- * The Claude connector's tool registry. Each tool is defined once — name,
+ * The AI connector's tool registry. Each tool is defined once — name,
  * description, JSON Schema input, MCP annotations, handler — and both
  * `window.sleap.automation` and the MCP server's tools/list + tools/call are
  * built from it, so the two can't drift.
@@ -9,6 +9,7 @@
  * those into `isError` results the model can read.
  */
 import { AutomationError } from "./errors";
+import { levelOffMessage, type Level } from "./levels";
 
 /** The subset of JSON Schema the tools use (validated by {@link validateArgs}). */
 export interface JsonSchema {
@@ -50,12 +51,22 @@ export interface ToolAnnotations {
   openWorldHint?: boolean;
 }
 
+/** Who is calling a tool. */
+export interface ToolContext {
+  /** The AI app's name as the user sees it ("Cursor", "Claude Desktop"), as the app itself says; unset for in-page automation. */
+  client?: string;
+  /** The levels the user turned on; unset = every tool may run (in-page automation, tests). */
+  levels?: ReadonlySet<Level>;
+}
+
 export interface Tool {
   name: string;
   description: string;
   inputSchema: ObjectSchema;
   annotations: ToolAnnotations;
-  handler(args: Record<string, unknown>): Promise<ToolResult>;
+  /** Which permission level the tool belongs to (see levels.ts). */
+  level: Level;
+  handler(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 }
 
 /** What tools/list shows: everything but the handler. */
@@ -146,34 +157,43 @@ export class ToolRegistry {
     this.tools.set(tool.name, tool);
   }
 
-  list(): ToolInfo[] {
-    return [...this.tools.values()].map(({ name, description, inputSchema, annotations }) => ({
-      name,
-      description,
-      inputSchema,
-      annotations,
-    }));
+  has(name: string): boolean {
+    return this.tools.has(name);
+  }
+
+  /** The tools, or only those of `levels`. */
+  list(levels?: ReadonlySet<Level>): ToolInfo[] {
+    return [...this.tools.values()]
+      .filter((t) => !levels || levels.has(t.level))
+      .map(({ name, description, inputSchema, annotations, level }) => ({
+        name,
+        description,
+        inputSchema,
+        annotations,
+        level,
+      }));
   }
 
   /** Validate and run a tool. Throws AutomationError on unknown tool, bad input, or a handler error. */
-  async call(name: string, args: unknown = {}): Promise<ToolResult> {
+  async call(name: string, args: unknown = {}, ctx: ToolContext = {}): Promise<ToolResult> {
     const tool = this.tools.get(name);
     if (!tool) {
       throw new AutomationError(
         "UNKNOWN_TOOL",
-        `No tool "${name}". Available: ${[...this.tools.keys()].join(", ")}.`,
+        `No tool "${name}". Available: ${this.list(ctx.levels).map((t) => t.name).join(", ")}.`,
       );
     }
+    if (ctx.levels && !ctx.levels.has(tool.level)) throw new AutomationError("LEVEL_OFF", levelOffMessage(name, tool.level));
     const a = args ?? {};
     const problem = validateArgs(tool.inputSchema, a);
     if (problem) throw new AutomationError("BAD_INPUT", `${name}: ${problem}.`);
-    return tool.handler(a as Record<string, unknown>);
+    return tool.handler(a as Record<string, unknown>, ctx);
   }
 
   /** Like call, but returns errors as an `isError` result (what MCP expects). */
-  async callSafe(name: string, args: unknown = {}): Promise<ToolResult> {
+  async callSafe(name: string, args: unknown = {}, ctx: ToolContext = {}): Promise<ToolResult> {
     try {
-      return await this.call(name, args);
+      return await this.call(name, args, ctx);
     } catch (e) {
       const msg =
         e instanceof AutomationError ? `${e.code}: ${e.message}` : `Unexpected error: ${(e as Error)?.message ?? e}`;

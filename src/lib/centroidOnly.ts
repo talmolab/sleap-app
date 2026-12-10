@@ -11,7 +11,8 @@
  *   skeleton, so the app asks for `--centroid-output centroid` and gets
  *   `PredictedCentroid`s in `LabeledFrame.centroids`, drawn on the canvas.
  */
-import { compareVersions } from "@/platform/inferenceArgs";
+import { comparePep440Versions } from "@/lib/sleapNnVersion";
+import { WORKER_ALL_TRACK_OPTIONS_FEATURE } from "@/lib/remoteInferenceSupport";
 
 /** First sleap-nn with `--centroid_only` / `--centroid-output`. */
 export const MIN_SLEAP_NN_CENTROID_ONLY_VERSION = "0.3.5";
@@ -19,17 +20,27 @@ export const MIN_SLEAP_NN_CENTROID_ONLY_VERSION = "0.3.5";
 /**
  * Why a Centroid Only run can't start, or null when it can. `sleapNnVersion`
  * is the installed version (null when unknown: then the run is allowed and a
- * too-old sleap-nn reports its own error).
+ * too-old sleap-nn reports its own error). On remote workers, requires a
+ * worker advertising `track_options_v2` (uses `sleap-nn predict`) and
+ * `sleap-nn >= 0.3.5`.
  */
 export function centroidOnlyProblem(opts: {
   remote: boolean;
   sleapNnVersion: string | null | undefined;
+  workerFeatures?: readonly string[];
 }): string | null {
   if (opts.remote) {
-    return "Centroid Only can't run on a worker yet: workers run `sleap-nn track`, which can't run a centroid model alone. Run it on this computer.";
+    if (!opts.workerFeatures?.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE)) {
+      return "Centroid Only needs an updated sleap-connect worker (>= 0.1.0a0, which runs `sleap-nn predict`). Update the worker or run on this computer.";
+    }
+    const cmp = comparePep440Versions(opts.sleapNnVersion, MIN_SLEAP_NN_CENTROID_ONLY_VERSION);
+    if (cmp !== null && cmp < 0) {
+      return `Centroid Only needs sleap-nn ${MIN_SLEAP_NN_CENTROID_ONLY_VERSION} or newer on the worker (installed: ${opts.sleapNnVersion}).`;
+    }
+    return null;
   }
-  const core = opts.sleapNnVersion?.trim().replace(/^v/i, "").split(/[-+ ]/)[0];
-  if (core && /^\d+(\.\d+)*$/.test(core) && compareVersions(core, MIN_SLEAP_NN_CENTROID_ONLY_VERSION) < 0) {
+  const cmp = comparePep440Versions(opts.sleapNnVersion, MIN_SLEAP_NN_CENTROID_ONLY_VERSION);
+  if (cmp !== null && cmp < 0) {
     return `Centroid Only needs sleap-nn ${MIN_SLEAP_NN_CENTROID_ONLY_VERSION} or newer (installed: ${opts.sleapNnVersion}). Update it in the Environment panel.`;
   }
   return null;

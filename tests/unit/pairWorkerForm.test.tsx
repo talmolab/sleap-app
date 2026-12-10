@@ -33,6 +33,17 @@ function paste(text: string) {
 }
 
 describe("PairWorkerForm", () => {
+  it("shows the primary Add a worker command always pinned to >=0.1.0a0 (no Stable 0.3 toggle) with --pair sleap2 invite", async () => {
+    render(<PairWorkerForm showCancel={false} />);
+    expect(screen.getByText(/Add a worker/i)).toBeInTheDocument();
+    expect(screen.getByText(/Run in your data folder/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("worker-uvx-command").textContent).toMatch(/--pair sleap2[a-z2-7]+/),
+    );
+    expect(screen.getByTestId("worker-uvx-command").textContent).toContain("sleap-connect[nn]>=0.1.0a0");
+    expect(screen.queryByRole("button", { name: "Stable (0.3)" })).not.toBeInTheDocument();
+  });
+
   it("pairs a code with a network address without asking for anything", async () => {
     const { fn: pairWithTicket, calls } = trackedPairWithTicket();
     useConnectStore.setState({ pairWithTicket });
@@ -43,7 +54,7 @@ describe("PairWorkerForm", () => {
       expiresAt: inAnHour(),
       addrs: [{ ip: [192, 168, 1, 42], port: 9631 }],
     });
-    render(<PairWorkerForm onPaired={onPaired} showCancel={false} />);
+    render(<PairWorkerForm onPaired={onPaired} showCancel={false} defaultPasteOpen />);
 
     paste(code);
     await waitFor(() =>
@@ -65,23 +76,24 @@ describe("PairWorkerForm", () => {
       expiresAt: inAnHour(),
       relay: { index: 1 },
     });
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
 
     paste(code);
-    await waitFor(() =>
-      expect(screen.getByText(/The web version can only reach workers on your network/)).toBeInTheDocument(),
+    await waitFor(
+      () => expect(screen.getByText(/The web version can only connect to workers on this computer/)).toBeInTheDocument(),
+      { timeout: 4000 },
     );
     const pair = screen.getByRole("button", { name: /^Pair$/ });
     expect(pair).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText(/Worker address/), {
-      target: { value: "ws://10.0.0.1:9631" },
+      target: { value: "ws://127.0.0.1:9631" },
     });
     await waitFor(() => expect(pair).not.toBeDisabled());
     fireEvent.click(pair);
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0]).toEqual([code, "ws://10.0.0.1:9631", { transport: "ws" }]);
+    expect(calls[0]).toEqual([code, "ws://127.0.0.1:9631", { transport: "ws" }]);
   });
 
   it("explains a code with no connection info at all (worker wasn't running)", async () => {
@@ -90,7 +102,7 @@ describe("PairWorkerForm", () => {
       secret: fakeBytes(16, 101),
       expiresAt: inAnHour(),
     });
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
 
     paste(code);
 
@@ -107,7 +119,7 @@ describe("PairWorkerForm", () => {
       expiresAt: Math.floor(Date.now() / 1000) - 600,
       addrs: [{ ip: [192, 168, 1, 42], port: 9631 }],
     });
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
 
     paste(expired);
     await waitFor(() => expect(screen.getByText(/This code expired 10 min ago/)).toBeInTheDocument());
@@ -123,7 +135,7 @@ describe("PairWorkerForm", () => {
   it("still takes a legacy JSON ticket", async () => {
     const { fn: pairWithTicket, calls } = trackedPairWithTicket();
     useConnectStore.setState({ pairWithTicket });
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
 
     paste('{"node_id":"n1","secret":"s","addrs":["ws://10.0.0.1:9631"]}');
     await waitFor(() => expect(screen.getByRole("button", { name: /^Pair$/ })).not.toBeDisabled());
@@ -137,7 +149,7 @@ describe("PairWorkerForm", () => {
     const { fn: pairWithTicket } = trackedPairWithTicket(new Error("bad ticket"));
     useConnectStore.setState({ pairWithTicket });
     const onPaired = vi.fn();
-    render(<PairWorkerForm onPaired={onPaired} showCancel={false} />);
+    render(<PairWorkerForm onPaired={onPaired} showCancel={false} defaultPasteOpen />);
 
     paste('{"node_id":"n1","secret":"s","addrs":["ws://10.0.0.1:9631"]}');
     await waitFor(() => expect(screen.getByRole("button", { name: /^Pair$/ })).not.toBeDisabled());
@@ -148,19 +160,19 @@ describe("PairWorkerForm", () => {
   });
 
   it("keeps the address box under Advanced until it's needed", async () => {
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
     expect(screen.queryByLabelText(/Worker address/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Advanced: connect by address/ }));
     expect(screen.getByLabelText(/Worker address/)).toBeInTheDocument();
   });
 
   it("disables Pair until a code is pasted", () => {
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
     expect(screen.getByRole("button", { name: /^Pair$/ })).toBeDisabled();
   });
 
   it("shows its one line of help, and never transport names", () => {
-    render(<PairWorkerForm showCancel={false} />);
+    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
     expect(screen.getByText("sleap-connect serve")).toBeInTheDocument();
     expect(screen.getByText("sleap-connect pair")).toBeInTheDocument();
     expect(screen.getByText(/printed on the worker/)).toBeInTheDocument();

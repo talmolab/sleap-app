@@ -39,6 +39,7 @@ import {
   isSupportedVideoUrl,
   resolveScrubProxyOpenPath,
   openViaProxyOrNull,
+  probeAndAssignBackend,
   type ScrubProxyDeps,
   type ProxyOpenDeps,
 } from "@/lib/resolveVideos";
@@ -302,8 +303,15 @@ describe("import-time grayscale (real .seq decode, no WebCodecs needed)", () => 
 describe("SUPPORTED_VIDEO_EXTS", () => {
   it("lists every decodable format, including .avi/.wmv", () => {
     expect([...SUPPORTED_VIDEO_EXTS].sort()).toEqual([
-      "avi", "mkv", "mov", "mp4", "mpeg", "mpg", "ogg", "ogv", "seq", "ts", "webm", "wmv",
+      "avi", "bmp", "jpeg", "jpg", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogg", "ogv",
+      "png", "seq", "tif", "tiff", "ts", "webm", "wmv",
     ]);
+    // A single .tif/.tiff is a TIFF stack; PNG/JPEG/BMP are still images.
+    expect(backendKindForFilename("stack.TIF")).toBe("tiff");
+    expect(backendKindForFilename("stack.tiff")).toBe("tiff");
+    expect(backendKindForFilename("frame.png")).toBe("image");
+    // `.m4v` is the mp4 container under Apple's name → the mp4 backend.
+    expect(backendKindForFilename("clip.M4V")).toBe("mp4box");
     // AVI/WMV/MPEG are now selectable + routed via the web-demuxer AviVideoBackend
     // (desktop transcodes undecodable payloads; browser shows the convert message).
     expect(SUPPORTED_VIDEO_EXTS).toContain("avi");
@@ -794,6 +802,55 @@ describe("getVideoPathCandidates (relative-path resolution, #188)", () => {
     const candidates = getVideoPathCandidates(video, "/data/proj/session.slp");
     expect(candidates).toContain("/data/proj/clip.mp4");
   });
+
+  it("finds videos in an ancestor directory when predictions live in a child output folder", () => {
+    const video = new Video({
+      filename: "/home/user/projects/experiment/session/00-56-24.mp4",
+      openBackend: false,
+    });
+    const candidates = getVideoPathCandidates(
+      video,
+      "/Volumes/share/projects/experiment/session/predictions_out/00-56-24.predictions.slp"
+    );
+    expect(candidates).toContain(
+      "/Volumes/share/projects/experiment/session/00-56-24.mp4"
+    );
+  });
+});
+
+describe("resolveExternalVideos (desktop local-path backend guard)", () => {
+  it("discards a hanging non-URL fetch backend on desktop instead of deadlocking", async () => {
+    const video = new Video({
+      filename: "/home/user/projects/proj/clip.mp4",
+      openBackend: false,
+    });
+    let closed = false;
+    // Simulates Mp4BoxVideoBackend stuck awaiting a bogus Vite dev-server fetch.
+    video.backend = {
+      filename: "/home/user/projects/proj/clip.mp4",
+      ready: new Promise(() => {
+        /* intentionally never settles */
+      }),
+      getFrame: async () => null,
+      close: () => {
+        closed = true;
+      },
+    } as unknown as VideoBackend;
+
+    const labels = new Labels();
+    labels.addVideo(video);
+
+    await resolveExternalVideos(labels, {
+      projectPath: "/Volumes/share/projects/proj/out/preds.slp",
+      exists: async (p) => p === "/Volumes/share/projects/proj/clip.mp4",
+      readFile: async () => new Uint8Array(),
+      lazy: true,
+    });
+
+    expect(closed).toBe(true);
+    expect(video.filename).toBe("/Volumes/share/projects/proj/clip.mp4");
+    expect(isVideoMissing(video)).toBe(false);
+  });
 });
 
 describe("computePrefixSwap (locate-one-relocate-siblings, #188)", () => {
@@ -1176,6 +1233,24 @@ describe("drag-and-drop video filtering (dropzone, #138)", () => {
     expect(pickedFromFiles([new File([], "x.slp")])).toEqual([]);
     expect(pickedFromPaths(["/a/y.json"])).toEqual([]);
   });
+
+  it("accepts raw HDF5 movies and .m4v on drop, like the Add Videos picker", () => {
+    expect(
+      pickedFromFiles([
+        new File([], "movie.h5"),
+        new File([], "movie2.HDF5"),
+        new File([], "clip.m4v"),
+      ]).map((p) => p.file.name),
+    ).toEqual(["movie.h5", "movie2.HDF5", "clip.m4v"]);
+    expect(pickedFromPaths(["C:\\data\\raw.h5"]).map((p) => p.absPath)).toEqual([
+      "C:\\data\\raw.h5",
+    ]);
+  });
+
+  it("leaves Analysis HDF5 exports (tracks, not pixels) out of the video drop", () => {
+    expect(pickedFromFiles([new File([], "preds.analysis.h5")])).toEqual([]);
+    expect(pickedFromPaths(["/d/preds.analysis.h5"])).toEqual([]);
+  });
 });
 
 describe("resolveScrubProxyOpenPath (scrub proxy on decodable video open)", () => {
@@ -1423,5 +1498,72 @@ describe("openViaProxyOrNull (DRY proxy step for decodable open branches)", () =
       await openViaProxyOrNull("/Volumes/nas/als2h.mp4", "als2h.mp4", deps)
     ).toBeNull();
     expect(useTranscodeStore.getState().job).toBeNull();
+  });
+});
+
+describe("probeAndAssignBackend (first-frame probe vs a concurrent viewer read)", () => {
+  /**
+   * A backend with the mp4 decoder's latest-wins rule: reads queue until
+   * `flush()`, and an unpinned read drops every still-queued unpinned read
+   * (resolving it null). A pinned read neither drops nor is dropped.
+   */
+  function latestWinsBackend() {
+    const queue: { idx: number; pinned: boolean; resolve: (f: unknown) => void }[] = [];
+    const backend = {
+      filename: "clip.mp4",
+      shape: [10, 4, 4, 1] as [number, number, number, number],
+      fps: 30,
+      dataset: null,
+      getFrame(idx: number, opts?: { pinned?: boolean }) {
+        const pinned = opts?.pinned === true;
+        if (!pinned) {
+          for (let i = queue.length - 1; i >= 0; i--) {
+            if (!queue[i].pinned) queue.splice(i, 1)[0].resolve(null);
+          }
+        }
+        return new Promise((resolve) => queue.push({ idx, pinned, resolve }));
+      },
+      close() {},
+    };
+    return {
+      backend: backend as unknown as VideoBackend,
+      queued: () => queue.length,
+      flush: () => {
+        for (const r of queue.splice(0)) r.resolve({ frame: r.idx });
+      },
+    };
+  }
+
+  async function until(cond: () => boolean): Promise<void> {
+    for (let i = 0; i < 100 && !cond(); i++) await Promise.resolve();
+    expect(cond()).toBe(true);
+  }
+
+  it("survives a viewer read that arrives while the probe is queued", async () => {
+    const fake = latestWinsBackend();
+    const video = new Video({ filename: "clip.mp4", openBackend: false });
+    const opened = probeAndAssignBackend(video, async () => fake.backend, "clip.mp4", {
+      silent: true,
+    });
+    // The backend is visible to the viewer before the probe settles...
+    await until(() => video.backend === fake.backend && fake.queued() === 1);
+    // ...and the viewer's frame-read effect reads it, unpinned.
+    const viewerRead = video.backend!.getFrame(3);
+    fake.flush();
+
+    expect(await opened).toBe(true);
+    expect((await viewerRead) as unknown).toEqual({ frame: 3 });
+    expect(video.backend).toBe(fake.backend);
+    expect(video.backendError).toBeNull();
+    expect(video.shape).toEqual([10, 4, 4, 1]);
+  });
+
+  it("the fake really drops an unpinned queued read (control)", async () => {
+    const fake = latestWinsBackend();
+    const first = fake.backend.getFrame(0);
+    const second = fake.backend.getFrame(3);
+    fake.flush();
+    expect((await first) as unknown).toBeNull();
+    expect((await second) as unknown).toEqual({ frame: 3 });
   });
 });

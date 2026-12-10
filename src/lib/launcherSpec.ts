@@ -156,10 +156,13 @@ const HEAD_TYPES_TO_MODEL_TYPE: Array<{ headTypes: string[]; modelType: ModelTyp
   // model after a detector always crops to boxes (it can't follow a centroid).
   { headTypes: ["bbox_centernet"], modelType: "bbox" },
   { headTypes: ["bbox_ssd"], modelType: "bbox" },
+  { headTypes: ["bbox_detr"], modelType: "bbox" },
   { headTypes: ["bbox_centernet", "centered_instance"], modelType: "top_down_bbox" },
   { headTypes: ["bbox_ssd", "centered_instance"], modelType: "top_down_bbox" },
+  { headTypes: ["bbox_detr", "centered_instance"], modelType: "top_down_bbox" },
   { headTypes: ["bbox_centernet", "multi_class_topdown"], modelType: "top_down_bbox_id" },
   { headTypes: ["bbox_ssd", "multi_class_topdown"], modelType: "top_down_bbox_id" },
+  { headTypes: ["bbox_detr", "multi_class_topdown"], modelType: "top_down_bbox_id" },
 ];
 
 /**

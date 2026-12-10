@@ -1,11 +1,34 @@
 /**
  * Typed parsers for a training job's structured telemetry events
- * (`job.epoch`, `job.curve`, `job.metric`) — the worker → app contract from
- * talmolab/sleap-connect's feat/remote-training-telemetry. Each returns
- * `null` for a payload that doesn't match, so a malformed or future-shaped
- * event is dropped instead of corrupting the training monitor.
+ * (`job.epoch`, `job.curve`, `job.metric`) — the worker → app contract.
+ * Each returns `null` for a payload that doesn't match, so a malformed or
+ * future-shaped event is dropped instead of corrupting the training monitor.
  */
 import type { WorkerEvent } from "./client";
+
+/**
+ * Strictly validate and sanitize a Weights & Biases run URL.
+ *
+ * Accepts ONLY `https://` URLs whose hostname is `wandb.ai` or `*.wandb.ai`
+ * with no embedded credentials (`user:pass@`). Rejects `javascript:`, `http://`,
+ * `data:`, and arbitrary phishing domains.
+ */
+export function sanitizeWandbUrl(url: unknown): string | null {
+  if (typeof url !== "string") return null;
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "wandb.ai" && !host.endsWith(".wandb.ai")) return null;
+  return parsed.toString();
+}
 
 /** One completed epoch — maps 1:1 to local training's ZMQ `epoch_end`. */
 export interface JobEpochTelemetry {
@@ -66,7 +89,7 @@ export function parseJobTelemetry(event: Pick<WorkerEvent, "topic" | "data">): J
         latestTrainLoss: num(d.latest_train_loss),
         latestValLoss: num(d.latest_val_loss),
         bestLoss: num(d.best_loss),
-        wandbUrl: typeof d.wandb_url === "string" && d.wandb_url ? d.wandb_url : null,
+        wandbUrl: sanitizeWandbUrl(d.wandb_url),
         etaSeconds: num(d.eta_seconds),
       };
     default:

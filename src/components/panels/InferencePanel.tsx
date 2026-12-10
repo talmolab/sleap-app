@@ -15,19 +15,37 @@ import {
   useInferenceStore,
   useSkeletonInferenceSettingsStore,
 } from "../../stores/inferenceStore";
-import { centroidOutputFor, type InferenceConfig, type PipelineType } from "@/stores/inferenceStore";
+import {
+  centroidOutputFor,
+  normalizeIntegralRefinement,
+  type ChiralityView,
+  type InferenceConfig,
+  type InferencePrecision,
+  type InferenceSlpVersion,
+  type IntegralRefinementMethod,
+  type PipelineType,
+} from "@/stores/inferenceStore";
+import { DEFAULT_POSE_NMS_BOX_IOU, isBoxPipeline } from "@/platform/inferenceArgs";
+import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
 import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
+import {
+  localPredictOptionsV3Problem,
+  remoteInferenceVersionWarning,
+  remotePredictOptionsV3Problem,
+} from "@/lib/remoteVersionGuard";
+import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
 import { describeClip, normalizeClip } from "@/lib/postTrainingTarget";
-import { sanitizeSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
+import { resolveSavedInferenceSettings, settingsToSave, type SavedInferenceSettings } from "@/lib/inferenceSettings";
+import { initialRemoteEnabled } from "@/lib/computeDefaults";
 import { useConnectStore } from "@/stores/connectStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { isTauri } from "../../platform/index";
 import { pipelineModelsProblem, readModelHead, type ModelHead } from "@/lib/modelDiscovery";
 import { detectGpu } from "../../platform/backend";
-import { isBoxPipeline } from "@/platform/inferenceArgs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/NumberInput";
@@ -47,6 +65,7 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
+  AlertTriangle,
   FolderOpen,
   Folder,
   Play,
@@ -611,6 +630,7 @@ function InferencePanelContent() {
   // skeleton's tab (and the Full Configuration window) lists its own nodes.
   const skeletonNodeNames = multiSkeleton ? [] : (skeleton?.nodes?.map((n) => n.name) ?? []);
   const tools = useEnvironmentStore((s) => s.tools);
+  const pythonCheck = useEnvironmentStore((s) => s.pythonCheck);
   const detectionStatus = useEnvironmentStore((s) => s.detectionStatus);
   const refresh = useEnvironmentStore((s) => s.refresh);
 
@@ -654,9 +674,25 @@ function InferencePanelContent() {
   const [maxInstances, setMaxInstances] = useState<number | null>(DEFAULTS.maxInstances);
   const [noMaxInstances, setNoMaxInstances] = useState(true);
   const [peakThreshold, setPeakThreshold] = useState(DEFAULTS.peakThreshold);
-  const [bboxNmsIou, setBboxNmsIou] = useState<number | null>(DEFAULTS.bboxNmsIou);
-  const [integralRefinement, setIntegralRefinement] = useState(DEFAULTS.integralRefinement);
+  const [integralRefinement, setIntegralRefinement] = useState<IntegralRefinementMethod>(
+    normalizeIntegralRefinement(DEFAULTS.integralRefinement),
+  );
   const [integralPatchSize, setIntegralPatchSize] = useState(DEFAULTS.integralPatchSize);
+  const [precision, setPrecision] = useState<InferencePrecision>(DEFAULTS.precision ?? "32");
+  const [uploadBatches, setUploadBatches] = useState(DEFAULTS.uploadBatches ?? false);
+  const [flipTest, setFlipTest] = useState(DEFAULTS.flipTest ?? false);
+  const [rescore, setRescore] = useState(DEFAULTS.rescore ?? false);
+  const [bboxNmsIou, setBboxNmsIou] = useState<number | null>(DEFAULTS.bboxNmsIou ?? null);
+  const [bboxVisBeta, setBboxVisBeta] = useState<number>(DEFAULTS.bboxVisBeta ?? 0);
+  const [probposeThreshold, setProbposeThreshold] = useState<number>(DEFAULTS.probposeThreshold ?? 0);
+  const [chiralityView, setChiralityView] = useState<ChiralityView>(DEFAULTS.chiralityView ?? "auto");
+  const [poseNmsOksThreshold, setPoseNmsOksThreshold] = useState<number | null>(
+    DEFAULTS.poseNmsOksThreshold ?? null,
+  );
+  const [poseNmsBoxIou, setPoseNmsBoxIou] = useState<number>(
+    DEFAULTS.poseNmsBoxIou ?? DEFAULT_POSE_NMS_BOX_IOU,
+  );
+  const [slpVersion, setSlpVersion] = useState<InferenceSlpVersion>(DEFAULTS.slpVersion ?? "auto");
   const [nPoints, setNPoints] = useState(DEFAULTS.nPoints);
   const [maxEdgeLengthRatio, setMaxEdgeLengthRatio] = useState(DEFAULTS.maxEdgeLengthRatio);
   const [distPenaltyWeight, setDistPenaltyWeight] = useState(DEFAULTS.distPenaltyWeight);
@@ -696,6 +732,11 @@ function InferencePanelContent() {
   const [filterMinCentroidDistance, setFilterMinCentroidDistance] = useState<number | null>(DEFAULTS.filterMinCentroidDistance);
   const [merging, setMerging] = useState(false);
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
+  const managedWorkerStatus = useManagedWorkerStore((s) => s.status);
+  const workerGpuBusy =
+    isTauri &&
+    isManagedWorkerActive(managedWorkerStatus) &&
+    (managedWorkerStatus?.running_jobs ?? 0) > 0;
 
   // The single-skeleton Tracking section's values, for TrackingFields.
   const singleTracking: TrackingValues = {
@@ -733,7 +774,10 @@ function InferencePanelContent() {
   const logRef = useRef<HTMLPreElement>(null);
 
   // Remote inference state
-  const [remoteEnabled, setRemoteEnabled] = useState(!isTauri);
+  // Where it starts: Preferences ▸ Compute ▸ Run jobs on (always a worker on the web).
+  const [remoteEnabled, setRemoteEnabled] = useState(() =>
+    initialRemoteEnabled(isTauri, useAppStore.getState().runJobsOn, useConnectStore.getState().selectedWorkerId),
+  );
   const [remoteDataPath, setRemoteDataPath] = useState("");
   const [remoteModelPaths, setRemoteModelPaths] = useState<string[]>([]);
   const [fileBrowserOpen, setFileBrowserOpen] = useState(false);
@@ -743,23 +787,18 @@ function InferencePanelContent() {
   const connectionStatus = useConnectStore((s) => s.connectionStatus);
   const selectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const clientFor = useConnectStore((s) => s.clientFor);
-  // What the selected worker supports (`worker.info.features`), to say which
-  // settings it won't apply (see remoteInferenceSupport.ts).
-  const [workerFeatures, setWorkerFeatures] = useState<string[]>([]);
-  // The worker's sleap-nn, once known (box pipelines need 0.3.5+ there).
-  const [workerSleapNn, setWorkerSleapNn] = useState<string | null>(null);
+  // What the selected worker supports (`worker.info`), to say which
+  // settings it won't apply (see remoteInferenceSupport.ts & centroidOnly.ts).
+  const [activeWorkerInfo, setActiveWorkerInfo] = useState<WorkerInfo | undefined>(undefined);
+  const workerFeatures = activeWorkerInfo?.features ?? [];
   useEffect(() => {
-    setWorkerFeatures([]);
-    setWorkerSleapNn(null);
+    setActiveWorkerInfo(undefined);
     if (!remoteEnabled || !selectedWorkerId || connectionStatus !== "connected") return;
     let cancelled = false;
     void (async () => {
       try {
         const info = await (await clientFor(selectedWorkerId)).workerInfo();
-        if (!cancelled) {
-          setWorkerFeatures(info.features);
-          setWorkerSleapNn(info.sleapNnVersion);
-        }
+        if (!cancelled) setActiveWorkerInfo(info);
       } catch {
         /* unknown: treat as a worker without extra features */
       }
@@ -937,15 +976,33 @@ function InferencePanelContent() {
     isNaN(Number(frameEnd))
   );
 
-  const sleapNnVersion = tools.find((t) => t.name === "sleap-nn")?.version ?? null;
+  const sleapNnVersion = installedSleapNnVersion({ tools, pythonCheck });
+  const predictV3Fields = {
+    bboxVisBeta,
+    probposeThreshold,
+    chiralityView,
+    poseNmsOksThreshold,
+    poseNmsBoxIou,
+  };
+  const localV3Problem = !remoteEnabled
+    ? localPredictOptionsV3Problem(predictV3Fields, sleapNnVersion)
+    : null;
+  const remoteV3Problem = remoteEnabled
+    ? remotePredictOptionsV3Problem(predictV3Fields, activeWorkerInfo)
+    : null;
+  const predictOptionsV3Problem = remoteEnabled ? remoteV3Problem : localV3Problem;
   // Shown under the pipeline as soon as it's picked, before any model is added.
   // (Several skeletons pick a pipeline per skeleton instead.)
   const pipelineProblem =
     !multiSkeleton && !trackOnly && pipeline === "centroid"
-      ? centroidOnlyProblem({ remote: remoteEnabled, sleapNnVersion })
-      : !multiSkeleton && !trackOnly && remoteEnabled && workerSleapNn !== null &&
+      ? centroidOnlyProblem({
+          remote: remoteEnabled,
+          sleapNnVersion: remoteEnabled ? activeWorkerInfo?.sleapNnVersion : sleapNnVersion,
+          workerFeatures: remoteEnabled ? workerFeatures : undefined,
+        })
+      : !multiSkeleton && !trackOnly && remoteEnabled && activeWorkerInfo &&
           isBoxPipeline(pipeline)
-        ? (bboxRemoteProblem(workerSleapNn) ?? bboxRemoteInferenceProblem(workerFeatures))
+        ? (bboxRemoteProblem(activeWorkerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerFeatures))
         : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
   // on frames mixing skeletons: refuse targets that read such frames. Random
@@ -975,7 +1032,7 @@ function InferencePanelContent() {
     : trackOnly
       ? null
       : pipelineModelsProblem(pipeline, activeModelPaths.map((p) => (remoteEnabled ? null : (modelHeads[p] ?? null))));
-  const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
+  const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && !predictOptionsV3Problem && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
   const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
   // sleap-nn tracks poses and masks only, not a detector's boxes.
   // A Centroid Only run on a multi-node skeleton writes centroids, which
@@ -986,75 +1043,102 @@ function InferencePanelContent() {
     !trackOnly && (pipeline === "bbox" || (pipeline === "centroid" && centroidOutput === "centroid"));
 
   // ── Remembered settings (lib/inferenceSettings.ts) ─────────────
-  // Restored once on mount, then saved whenever they change. `restored` keeps
-  // the first render's defaults from overwriting what was saved: it turns true
-  // in the same update as the restored values, so the first save has them.
+  // The panel follows `inferenceSettings` in the app store: restored on mount,
+  // saved whenever they change here, and applied again whenever they change
+  // anywhere else (Preferences ▸ Compute, its inference defaults editor, Reset
+  // Preferences), so those changes show here and stick instead of being
+  // overwritten by this panel's next save. `restored` keeps the first render's
+  // defaults from overwriting what was saved: it turns true in the same update
+  // as the restored values, so the first save has them. `lastSavedRef` is what
+  // this panel last saved, to tell its own saves from changes made elsewhere.
   const [restored, setRestored] = useState(false);
+  const lastSavedRef = useRef<string | null>(null);
   useEffect(() => {
-    const saved = sanitizeSavedInferenceSettings(useAppStore.getState().inferenceSettings);
-    const apply: { [K in keyof SavedInferenceSettings]-?: (v: NonNullable<SavedInferenceSettings[K]> | null) => void } = {
-      pipeline: (v) => v && setPipeline(v),
-      sampleCount: (v) => v != null && setSampleCount(v),
-      excludeUserLabeled: (v) => v != null && setExcludeUserLabeled(v),
-      existingPredictions: (v) => v && setExistingPredictions(v),
-      batchSize: (v) => v != null && setBatchSize(v),
-      device: (v) => v && setDevice(v),
-      runtime: (v) => v && setRuntime(v),
-      maxInstances: (v) => {
-        setNoMaxInstances(v == null);
-        if (v != null) setMaxInstances(v);
-      },
-      peakThreshold: (v) => v != null && setPeakThreshold(v),
-      bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
-      integralRefinement: (v) => v != null && setIntegralRefinement(v),
-      integralPatchSize: (v) => v != null && setIntegralPatchSize(v),
-      nPoints: (v) => v != null && setNPoints(v),
-      maxEdgeLengthRatio: (v) => v != null && setMaxEdgeLengthRatio(v),
-      distPenaltyWeight: (v) => v != null && setDistPenaltyWeight(v),
-      minLineScores: (v) => v != null && setMinLineScores(v),
-      tracking: (v) => v != null && setTracking(v),
-      trackerMethod: (v) => v && setTrackerMethod(v),
-      similarityMethod: (v) => v && setSimilarityMethod(v),
-      matchingMethod: (v) => v && setMatchingMethod(v),
-      trackingWindowSize: (v) => v != null && setTrackingWindowSize(v),
-      maxTracks: (v) => {
-        setNoMaxTracks(v == null);
-        if (v != null) setMaxTracks(v);
-      },
-      connectSingleBreaks: (v) => v != null && setConnectSingleBreaks(v),
-      robust: (v) => v != null && setRobust(v),
-      minMatchPoints: (v) => v != null && setMinMatchPoints(v),
-      minNewTrackPoints: (v) => v != null && setMinNewTrackPoints(v),
-      scoringReduction: (v) => v && setScoringReduction(v),
-      trackingTargetInstanceCount: (v) => setTrackingTargetInstanceCount(v ?? null),
-      trackingPreCullToTarget: (v) => v != null && setTrackingPreCullToTarget(v),
-      trackingPreCullIouThreshold: (v) => v != null && setTrackingPreCullIouThreshold(v),
-      trackingCleanInstanceCount: (v) => setTrackingCleanInstanceCount(v ?? null),
-      trackingCleanIouThreshold: (v) => v != null && setTrackingCleanIouThreshold(v),
-      flowImgScale: (v) => v != null && setFlowImgScale(v),
-      flowWindowSize: (v) => v != null && setFlowWindowSize(v),
-      flowMaxLevels: (v) => v != null && setFlowMaxLevels(v),
-      kfTrackFeatures: (v) => v && setKfTrackFeatures(v),
-      kfInitFrameCount: (v) => v != null && setKfInitFrameCount(v),
-      kfNodeIndices: (v) => v && setKfNodeIndices(v),
-      kfResetGapSize: (v) => v != null && setKfResetGapSize(v),
-      ensureChannels: (v) => v && setEnsureChannels(v),
-      filterOverlapping: (v) => v != null && setFilterOverlapping(v),
-      filterMethod: (v) => v && setFilterMethod(v),
-      filterThreshold: (v) => v != null && setFilterThreshold(v),
-      filterMinVisibleNodes: (v) => setFilterMinVisibleNodes(v ?? null),
-      filterMinVisibleNodeFraction: (v) => setFilterMinVisibleNodeFraction(v ?? null),
-      filterMinMeanNodeScore: (v) => setFilterMinMeanNodeScore(v ?? null),
-      filterMinInstanceScore: (v) => setFilterMinInstanceScore(v ?? null),
-      filterMinCentroidDistance: (v) => setFilterMinCentroidDistance(v ?? null),
-      target: (v) => v && setFrameRange(v as FrameRange),
-      customStart: (v) => v != null && setFrameStart(v),
-      customEnd: (v) => v != null && setFrameEnd(v),
+    // Every setting, saved or default: a key missing from the store (or the
+    // whole store value, after a reset) goes back to its default here too.
+    const applySaved = (raw: unknown) => {
+      const saved = resolveSavedInferenceSettings(raw);
+      const apply: { [K in keyof SavedInferenceSettings]-?: (v: NonNullable<SavedInferenceSettings[K]> | null) => void } = {
+        pipeline: (v) => v && setPipeline(v),
+        sampleCount: (v) => v != null && setSampleCount(v),
+        excludeUserLabeled: (v) => v != null && setExcludeUserLabeled(v),
+        existingPredictions: (v) => v && setExistingPredictions(v),
+        batchSize: (v) => v != null && setBatchSize(v),
+        device: (v) => v && setDevice(v),
+        runtime: (v) => v && setRuntime(v),
+        maxInstances: (v) => {
+          setNoMaxInstances(v == null);
+          if (v != null) setMaxInstances(v);
+        },
+        peakThreshold: (v) => v != null && setPeakThreshold(v),
+        integralRefinement: (v) => v != null && setIntegralRefinement(normalizeIntegralRefinement(v)),
+        integralPatchSize: (v) => v != null && setIntegralPatchSize(v),
+        precision: (v) => v && setPrecision(v),
+        uploadBatches: (v) => v != null && setUploadBatches(v),
+        flipTest: (v) => v != null && setFlipTest(v),
+        rescore: (v) => v != null && setRescore(v),
+        bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
+        bboxVisBeta: (v) => setBboxVisBeta(v ?? 0),
+        probposeThreshold: (v) => setProbposeThreshold(v ?? 0),
+        chiralityView: (v) => v && setChiralityView(v),
+        poseNmsOksThreshold: (v) => setPoseNmsOksThreshold(v ?? null),
+        poseNmsBoxIou: (v) => setPoseNmsBoxIou(v ?? DEFAULT_POSE_NMS_BOX_IOU),
+        slpVersion: (v) => v && setSlpVersion(v),
+        nPoints: (v) => v != null && setNPoints(v),
+        maxEdgeLengthRatio: (v) => v != null && setMaxEdgeLengthRatio(v),
+        distPenaltyWeight: (v) => v != null && setDistPenaltyWeight(v),
+        minLineScores: (v) => v != null && setMinLineScores(v),
+        tracking: (v) => v != null && setTracking(v),
+        trackerMethod: (v) => v && setTrackerMethod(v),
+        similarityMethod: (v) => v && setSimilarityMethod(v),
+        matchingMethod: (v) => v && setMatchingMethod(v),
+        trackingWindowSize: (v) => v != null && setTrackingWindowSize(v),
+        maxTracks: (v) => {
+          setNoMaxTracks(v == null);
+          if (v != null) setMaxTracks(v);
+        },
+        connectSingleBreaks: (v) => v != null && setConnectSingleBreaks(v),
+        robust: (v) => v != null && setRobust(v),
+        minMatchPoints: (v) => v != null && setMinMatchPoints(v),
+        minNewTrackPoints: (v) => v != null && setMinNewTrackPoints(v),
+        scoringReduction: (v) => v && setScoringReduction(v),
+        trackingTargetInstanceCount: (v) => setTrackingTargetInstanceCount(v ?? null),
+        trackingPreCullToTarget: (v) => v != null && setTrackingPreCullToTarget(v),
+        trackingPreCullIouThreshold: (v) => v != null && setTrackingPreCullIouThreshold(v),
+        trackingCleanInstanceCount: (v) => setTrackingCleanInstanceCount(v ?? null),
+        trackingCleanIouThreshold: (v) => v != null && setTrackingCleanIouThreshold(v),
+        flowImgScale: (v) => v != null && setFlowImgScale(v),
+        flowWindowSize: (v) => v != null && setFlowWindowSize(v),
+        flowMaxLevels: (v) => v != null && setFlowMaxLevels(v),
+        kfTrackFeatures: (v) => v && setKfTrackFeatures(v),
+        kfInitFrameCount: (v) => v != null && setKfInitFrameCount(v),
+        kfNodeIndices: (v) => v && setKfNodeIndices(v),
+        kfResetGapSize: (v) => v != null && setKfResetGapSize(v),
+        ensureChannels: (v) => v && setEnsureChannels(v),
+        filterOverlapping: (v) => v != null && setFilterOverlapping(v),
+        filterMethod: (v) => v && setFilterMethod(v),
+        filterThreshold: (v) => v != null && setFilterThreshold(v),
+        filterMinVisibleNodes: (v) => setFilterMinVisibleNodes(v ?? null),
+        filterMinVisibleNodeFraction: (v) => setFilterMinVisibleNodeFraction(v ?? null),
+        filterMinMeanNodeScore: (v) => setFilterMinMeanNodeScore(v ?? null),
+        filterMinInstanceScore: (v) => setFilterMinInstanceScore(v ?? null),
+        filterMinCentroidDistance: (v) => setFilterMinCentroidDistance(v ?? null),
+        target: (v) => v && setFrameRange(v as FrameRange),
+        customStart: (v) => v != null && setFrameStart(v),
+        customEnd: (v) => v != null && setFrameEnd(v),
+      };
+      for (const [k, v] of Object.entries(saved)) {
+        (apply as Record<string, (v: unknown) => void>)[k]?.(v);
+      }
     };
-    for (const [k, v] of Object.entries(saved)) {
-      (apply as Record<string, (v: unknown) => void>)[k]?.(v);
-    }
+    applySaved(useAppStore.getState().inferenceSettings);
     setRestored(true);
+    return useAppStore.subscribe(
+      (s) => s.inferenceSettings,
+      (next) => {
+        if (JSON.stringify(next) !== lastSavedRef.current) applySaved(next);
+      },
+    );
   }, []);
 
   // Several skeletons: one settings tab per skeleton that has models.
@@ -1098,8 +1182,10 @@ function InferencePanelContent() {
       existingPredictions, batchSize, device, runtime,
       maxInstances: noMaxInstances ? null : maxInstances,
       peakThreshold,
-      bboxNmsIou,
       integralRefinement, integralPatchSize,
+      precision, uploadBatches, flipTest, rescore, bboxNmsIou,
+      bboxVisBeta, probposeThreshold, chiralityView, poseNmsOksThreshold, poseNmsBoxIou,
+      slpVersion,
       nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
       // Track-only implies tracking is always on, regardless of the
       // (hidden, in this mode) "Enable tracking" checkbox's own state.
@@ -1131,6 +1217,7 @@ function InferencePanelContent() {
   );
   useEffect(() => {
     if (!restored) return;
+    lastSavedRef.current = settingsJson;
     useAppStore.getState().set("inferenceSettings", JSON.parse(settingsJson));
   }, [settingsJson, restored]);
 
@@ -1146,7 +1233,7 @@ function InferencePanelContent() {
 
   const handleAddModel = async () => {
     try {
-      const { open: tauriOpen } = await import("@tauri-apps/plugin-dialog");
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
       const selected = await tauriOpen({ directory: true, title: "Select Model Directory" });
       if (selected && !modelPaths.includes(selected as string)) {
         setModelPaths((prev) => [...prev, selected as string]);
@@ -1615,6 +1702,28 @@ function InferencePanelContent() {
             </>
           )}
           <Separator />
+          <NullableNumField
+            label="Pose-NMS OKS threshold"
+            value={poseNmsOksThreshold}
+            onChange={setPoseNmsOksThreshold}
+            hint="Stage-2 Pose-OKS duplicate NMS threshold in [0, 1] for top-down inference (--pose_nms_oks_threshold, sleap-nn >= 0.4.0a2). Leave empty to disable."
+            min={0}
+            max={1}
+            step={0.05}
+            placeholder="Off"
+            disabled={isRunning}
+          />
+          <NumField
+            label="Pose-NMS box IoU"
+            value={poseNmsBoxIou}
+            onChange={setPoseNmsBoxIou}
+            hint="Box-IoU threshold in [0, 1] for unconditional duplicate suppression when Pose-NMS is enabled (--pose_nms_box_iou, sleap-nn >= 0.4.0a2). Default: 0.6."
+            min={0}
+            max={1}
+            step={0.05}
+            disabled={isRunning}
+          />
+          <Separator />
           <ToggleNumField label="Min visible nodes" valueLabel="Minimum nodes" value={filterMinVisibleNodes}
             hint="Minimum number of visible (non-missing) keypoints an instance must have to be kept."
             onChange={setFilterMinVisibleNodes} defaultValue={1} min={0} disabled={isRunning} />
@@ -1659,20 +1768,68 @@ function InferencePanelContent() {
           <Settings2 className="h-3 w-3 mr-1.5" />
           Full Configuration...
         </Button>
+        {!remoteEnabled && localV3Problem && (
+          <div
+            className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-700 dark:text-amber-400"
+            data-testid="local-version-warning"
+          >
+            {localV3Problem}
+          </div>
+        )}
         {remoteEnabled && (() => {
-          const ignored = remoteIgnoredRunSettings(buildInferenceConfig(), workerFeatures);
-          return ignored.length > 0 ? (
-            <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-[10px] text-yellow-700 dark:text-yellow-400" data-testid="remote-ignored-settings">
-              <p className="font-medium">This worker won&apos;t apply these settings:</p>
-              <p className="mt-0.5">{ignored.join("; ")}.</p>
-              <p className="mt-0.5">It runs sleap-nn&apos;s defaults for them. Run on this computer to use them.</p>
-            </div>
-          ) : null;
+          const cfg = buildInferenceConfig();
+          const ignored = remoteIgnoredRunSettings(cfg, workerFeatures);
+          const versionWarn = remoteInferenceVersionWarning(cfg, activeWorkerInfo);
+          return (
+            <>
+              {versionWarn && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-700 dark:text-amber-400" data-testid="remote-version-warning">
+                  {versionWarn}
+                </div>
+              )}
+              {ignored.length > 0 && (
+                <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-[10px] text-yellow-700 dark:text-yellow-400" data-testid="remote-ignored-settings">
+                  <p className="font-medium">This worker won&apos;t apply these settings:</p>
+                  <p className="mt-0.5">{ignored.join("; ")}.</p>
+                  <p className="mt-0.5">It runs sleap-nn&apos;s defaults for them. Run on this computer to use them.</p>
+                </div>
+              )}
+            </>
+          );
         })()}
+        {!remoteEnabled && workerGpuBusy && managedWorkerStatus && (
+          <div
+            data-testid="inference-gpu-contention-warning"
+            className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] text-amber-200"
+          >
+            <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 flex-1 min-w-0">
+              <p>
+                This computer&apos;s GPU is currently running{" "}
+                <strong>
+                  {managedWorkerStatus.running_jobs} remote job
+                  {managedWorkerStatus.running_jobs === 1 ? "" : "s"}
+                </strong>{" "}
+                for SLEAP Connect, so local inference can&apos;t start until{" "}
+                {managedWorkerStatus.running_jobs === 1 ? "it finishes" : "they finish"} (both
+                would compete for the GPU). Run it on a worker instead, or stop sharing.
+              </p>
+              <button
+                type="button"
+                className="underline text-amber-300 hover:text-amber-100"
+                onClick={() =>
+                  useAppStore.getState().setConnectWindowOpen(true, "this-computer")
+                }
+              >
+                Manage sharing…
+              </button>
+            </div>
+          </div>
+        )}
         <Button
           className="w-full h-8 text-xs"
           onClick={handleRunInference}
-          disabled={!canRun}
+          disabled={!canRun || (!remoteEnabled && workerGpuBusy)}
           data-tutorial="run-inference-button"
         >
           <Play className="h-3.5 w-3.5 mr-1.5" /> {remoteEnabled ? "Run Remote Inference" : "Run Inference"}
@@ -1860,10 +2017,20 @@ function InferencePanelContent() {
         onResetDefaults={() => {
           if (activeRunKey) resetSkeletonSettings(activeRunKey);
           setPeakThreshold(DEFAULTS.peakThreshold);
-          setBboxNmsIou(DEFAULTS.bboxNmsIou);
           setMaxInstances(DEFAULTS.maxInstances); setNoMaxInstances(DEFAULTS.maxInstances === null);
-          setIntegralRefinement(DEFAULTS.integralRefinement);
+          setIntegralRefinement(normalizeIntegralRefinement(DEFAULTS.integralRefinement));
           setIntegralPatchSize(DEFAULTS.integralPatchSize);
+          setPrecision(DEFAULTS.precision ?? "32");
+          setUploadBatches(DEFAULTS.uploadBatches ?? false);
+          setFlipTest(DEFAULTS.flipTest ?? false);
+          setRescore(DEFAULTS.rescore ?? false);
+          setBboxNmsIou(DEFAULTS.bboxNmsIou ?? null);
+          setBboxVisBeta(DEFAULTS.bboxVisBeta ?? 0);
+          setProbposeThreshold(DEFAULTS.probposeThreshold ?? 0);
+          setChiralityView(DEFAULTS.chiralityView ?? "auto");
+          setPoseNmsOksThreshold(DEFAULTS.poseNmsOksThreshold ?? null);
+          setPoseNmsBoxIou(DEFAULTS.poseNmsBoxIou ?? DEFAULT_POSE_NMS_BOX_IOU);
+          setSlpVersion(DEFAULTS.slpVersion ?? "auto");
           setNPoints(DEFAULTS.nPoints);
           setMaxEdgeLengthRatio(DEFAULTS.maxEdgeLengthRatio);
           setDistPenaltyWeight(DEFAULTS.distPenaltyWeight);
@@ -1904,6 +2071,9 @@ function InferencePanelContent() {
         values={{
           peakThreshold, maxInstances: noMaxInstances ? null : maxInstances,
           integralRefinement, integralPatchSize,
+          precision, uploadBatches, flipTest, rescore, bboxNmsIou,
+          bboxVisBeta, probposeThreshold, chiralityView, poseNmsOksThreshold, poseNmsBoxIou,
+          slpVersion,
           nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
           trackerMethod, similarityMethod, matchingMethod,
           trackingWindowSize, maxTracks: noMaxTracks ? null : maxTracks, connectSingleBreaks, robust,
@@ -1946,6 +2116,17 @@ function InferencePanelContent() {
           if ("maxInstances" in updates) { setMaxInstances(updates.maxInstances!); setNoMaxInstances(updates.maxInstances === null); }
           if ("integralRefinement" in updates) setIntegralRefinement(updates.integralRefinement!);
           if ("integralPatchSize" in updates) setIntegralPatchSize(updates.integralPatchSize!);
+          if ("precision" in updates) setPrecision(updates.precision!);
+          if ("uploadBatches" in updates) setUploadBatches(updates.uploadBatches!);
+          if ("flipTest" in updates) setFlipTest(updates.flipTest!);
+          if ("rescore" in updates) setRescore(updates.rescore!);
+          if ("bboxNmsIou" in updates) setBboxNmsIou(updates.bboxNmsIou!);
+          if ("bboxVisBeta" in updates) setBboxVisBeta(updates.bboxVisBeta!);
+          if ("probposeThreshold" in updates) setProbposeThreshold(updates.probposeThreshold!);
+          if ("chiralityView" in updates) setChiralityView(updates.chiralityView!);
+          if ("poseNmsOksThreshold" in updates) setPoseNmsOksThreshold(updates.poseNmsOksThreshold!);
+          if ("poseNmsBoxIou" in updates) setPoseNmsBoxIou(updates.poseNmsBoxIou!);
+          if ("slpVersion" in updates) setSlpVersion(updates.slpVersion!);
           if ("nPoints" in updates) setNPoints(updates.nPoints!);
           if ("maxEdgeLengthRatio" in updates) setMaxEdgeLengthRatio(updates.maxEdgeLengthRatio!);
           if ("distPenaltyWeight" in updates) setDistPenaltyWeight(updates.distPenaltyWeight!);

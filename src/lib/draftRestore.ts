@@ -21,6 +21,8 @@ import { deleteDraftEntry, type DraftManifestEntry } from "@/lib/draftManifest";
 import { videoSignature, buildBackendGraftPlan } from "@/lib/videoGraft";
 import { isDraftStaleVsDisk, isSourceChanged } from "@/lib/draftStaleness";
 import { toast } from "@/lib/notify";
+import { toastLoadError } from "@/lib/slpAccess";
+import { restoreSourceFormat } from "@/lib/slpFormat";
 
 const H5WASM_URL =
   typeof location !== "undefined"
@@ -180,6 +182,10 @@ export async function restoreDraft(entry: DraftManifestEntry): Promise<boolean> 
     const loadDraftBase = async (
       opts: Parameters<typeof loadSlp>[1],
     ): Promise<Labels> => {
+      // The app writes drafts itself (preserving format 3.0 natively), so no
+      // format 3.0 choice prompt applies; `"keep"` keeps a restored format 3.0
+      // draft editable in native format 3.0.
+      opts = { ...opts, format3: "keep" };
       try {
         return await loadSlp(await readOpfsFile(entry.draftPath), opts);
       } catch (primaryErr) {
@@ -217,6 +223,9 @@ export async function restoreDraft(entry: DraftManifestEntry): Promise<boolean> 
         openVideos: true,
         h5: { h5wasmUrl: H5WASM_URL },
         onProgress: reportParseProgress,
+        // Read only to lend its video backends to the draft; never edited or
+        // written back, so an SLP format 3.0 original opens View only.
+        format3: "view",
       });
       const draftSigs =
         entry.videoSignatures?.length === draftLabels.videos.length
@@ -248,6 +257,7 @@ export async function restoreDraft(entry: DraftManifestEntry): Promise<boolean> 
         });
       }
       await resolveExternalVideos(draftLabels);
+      restoreSourceFormat(draftLabels, entry.sourceFormat, entry.displayName);
       expectEditListCheck(draftLabels); // #274: ask before stamping the frame-index marker
       store.setLabels(
         draftLabels,
@@ -276,6 +286,8 @@ export async function restoreDraft(entry: DraftManifestEntry): Promise<boolean> 
       // but only when the on-disk file hasn't diverged from this draft (else force
       // Save-As so we never silently overwrite newer on-disk edits).
       const writeHandle = await safeRestoreWriteHandle(entry);
+      // The original may still be in format 3.0 on disk: say so again.
+      restoreSourceFormat(draftLabels, entry.sourceFormat, entry.displayName);
       expectEditListCheck(draftLabels); // #274: ask before stamping the frame-index marker
       store.setLabels(
         draftLabels,
@@ -303,8 +315,7 @@ export async function restoreDraft(entry: DraftManifestEntry): Promise<boolean> 
       });
       return false;
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    toast.error("Couldn't restore unsaved work", { description: msg });
+    toastLoadError("Couldn't restore unsaved work", err);
     console.error("[restoreDraft] failed:", err);
     return false;
   } finally {

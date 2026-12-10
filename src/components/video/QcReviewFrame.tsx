@@ -6,8 +6,8 @@
  * frame, which only adds a header (position, score, ordering tabs) and a
  * footer (issue, Prev / Delete instance / Ignore / Next) while
  * `qcStore.reviewOpen`. So dragging nodes, V, ⌘Z and zoom all work as usual.
- * Claude's proposal for the instance on screen, if any, shows as a footer row
- * (ClaudeSuggestion) and a ghost pose on the canvas.
+ * the AI app's proposal for the instance on screen, if any, shows as a footer row
+ * (the AI appSuggestion) and a ghost pose on the canvas.
  * Scores shown are live: an instance edited here shows its re-score
  * (`qcStore.rescored`) in place of the run's, marked "re-scored".
  * The element tree stays the same open or closed, so the canvas never remounts.

@@ -1,15 +1,16 @@
 /**
- * Claude's proposals: a node fix or "ignore this flag" for one flagged user
+ * An AI app's proposals: a node fix or "ignore this flag" for one flagged user
  * instance (QC review), or a corrected pose for one predicted instance
- * (prediction review). Claude only proposes; nothing changes until the user
+ * (prediction review). The AI app only proposes; nothing changes until the user
  * accepts in the Review window. Accepting a fix runs `SetNodes` — one undo
- * step labeled "Claude: <reason>" — accepting an ignore marks the instance OK
+ * step labeled with the AI app and its reason — accepting an ignore marks the instance OK
  * (#470), as key 3 would, and accepting a correction runs
  * `AcceptCorrectedPrediction`, which turns the prediction into a user instance
- * with Claude's changes (one undo step, like double-clicking it).
+ * with the suggested changes (one undo step, like double-clicking it).
  *
  * A proposal remembers the instance's pose when it was made; if the pose has
- * changed since (the user edited it, or undid something), the proposal is
+ * changed since (the user edited it, or undid something), or its video was
+ * removed, the proposal is
  * outdated and can't be accepted. A correction is outdated once its prediction
  * is gone (accepted by hand, deleted, or replaced by a new inference run).
  * Proposals live in memory only and are dropped when another project loads.
@@ -20,10 +21,11 @@ import { useQcStore } from "@/stores/qcStore";
 import { SetNodes } from "@/commands/editCommands";
 import { AcceptCorrectedPrediction, RevertCorrectedPrediction } from "@/commands/proposalCommands";
 import type { CommandContext } from "@/commands/CommandContext";
+import { selfNamed } from "@/automation/clients";
 import { AutomationError } from "@/automation/errors";
 import { qcMarkKey } from "@/lib/qcReviewed";
 import { handledPredictions } from "@/lib/handledPredictions";
-import type { Instance, LabeledFrame, PredictedInstance } from "@/types";
+import type { Instance, LabeledFrame, PredictedInstance, Video } from "@/types";
 
 /** Node index → source-frame position, or null = not visible. */
 export type NodeEdits = Record<number, [number, number] | null>;
@@ -37,7 +39,8 @@ export interface Proposal {
   /** The flag id (fix, ignore) or prediction id (correct) it is about. */
   flagId: string;
   kind: ProposalKind;
-  videoIdx: number;
+  /** The video it is about. Its number can change (videos added, removed, reordered): {@link proposalVideoIdx}. */
+  video: Video;
   frameIdx: number;
   /**
    * Index into the frame's user instances (fix, ignore), or into its
@@ -55,6 +58,8 @@ export interface Proposal {
   status: ProposalStatus;
   /** Correction, after Accept: the user instance's pose (fingerprint), so Revert can tell whether it was edited since. */
   resultFingerprint?: string;
+  /** The AI app that proposed it ("Cursor"); unset = unknown. */
+  client?: string;
 }
 
 export interface ProposalTarget {
@@ -63,12 +68,17 @@ export interface ProposalTarget {
   frameIdx: number;
   instIdx: number;
   reason: string;
+  /** The AI app proposing it. */
+  client?: string;
 }
+
+/** Who suggested it, for labels: the AI app's name, or "AI". */
+export const proposer = (p: Pick<Proposal, "client">): string => p.client || "AI";
 
 interface ProposalState {
   proposals: Proposal[];
   /**
-   * `pose` is the pose Claude looked at (taken by render_flag). The proposal
+   * `pose` is the pose the AI app looked at (taken by render_flag). The proposal
    * is judged against it, so a node moved between the render and the
    * proposal makes the proposal outdated. Defaults to the pose now.
    */
@@ -76,7 +86,7 @@ interface ProposalState {
   addIgnore: (target: ProposalTarget) => Proposal;
   /**
    * A corrected pose for a predicted instance. `pose` is the prediction's
-   * pose Claude looked at (render_prediction); the proposal follows that
+   * pose the AI app looked at (render_prediction); the proposal follows that
    * prediction, and is outdated once no prediction on the frame has it.
    */
   addCorrection: (target: ProposalTarget, nodes: NodeEdits, opts: { pose: PoseSnapshot }) => Proposal;
@@ -100,14 +110,18 @@ const UNDO_REASON_MAX = 60;
 
 let seq = 0;
 
-type ProposalWhere = Pick<Proposal, "videoIdx" | "frameIdx" | "instIdx"> &
+type ProposalWhere = Pick<Proposal, "video" | "frameIdx" | "instIdx"> &
   Partial<Pick<Proposal, "kind" | "fingerprint">>;
 
-function proposalFrame(p: Pick<Proposal, "videoIdx" | "frameIdx">): LabeledFrame | null {
+/** The number of the proposal's video in the project now; -1 = no longer in it. */
+export function proposalVideoIdx(p: Pick<Proposal, "video">): number {
+  return useAppStore.getState().labels?.videos.indexOf(p.video) ?? -1;
+}
+
+function proposalFrame(p: Pick<Proposal, "video" | "frameIdx">): LabeledFrame | null {
   const labels = useAppStore.getState().labels;
-  const video = labels?.videos[p.videoIdx];
-  if (!labels || !video) return null;
-  return labels.find({ video, frameIdx: p.frameIdx })[0] ?? null;
+  if (!labels || !labels.videos.includes(p.video)) return null;
+  return labels.find({ video: p.video, frameIdx: p.frameIdx })[0] ?? null;
 }
 
 /** The prediction on `lf` with this pose fingerprint (the one at `hint` first, when two match). */
@@ -121,7 +135,7 @@ export function findPredictionByPose(lf: LabeledFrame | null, fingerprint: strin
 
 /**
  * The instance a proposal is about, if it still exists: the user instance for
- * a fix or ignore; for a correction, the prediction with the pose Claude saw —
+ * a fix or ignore; for a correction, the prediction with the pose the AI app saw —
  * unless the user has labeled that animal since (a user instance was made
  * from it or overlaps it), when accepting would label it twice.
  */
@@ -136,7 +150,7 @@ export function proposalInstance(p: ProposalWhere): Instance | null {
 
 /**
  * The user instance an accepted correction made: the one whose prediction
- * (fromPredicted) has the pose Claude saw. Null if there is none (yet).
+ * (fromPredicted) has the pose the AI app saw. Null if there is none (yet).
  */
 export function correctionResult(p: Proposal): Instance | null {
   if (p.kind !== "correct") return null;
@@ -164,12 +178,15 @@ export function isOutdated(p: Proposal): boolean {
   return !inst || poseFingerprint(inst) !== p.fingerprint;
 }
 
-/** Identifies what a proposal is about, so a newer one replaces a pending one. */
+/** Identifies what a proposal is about on its video (a flag id without the video's number, which can change). */
 function targetKey(p: Proposal): string {
   // A prediction id holds an index that shifts once another prediction on the
   // frame is accepted: go by the prediction's pose instead.
-  return p.kind === "correct" ? `c:${p.videoIdx}:${p.frameIdx}:${p.fingerprint}` : p.flagId;
+  return p.kind === "correct" ? `c:${p.frameIdx}:${p.fingerprint}` : p.flagId.replace(/^v\d+:/, "");
 }
+
+/** Whether two proposals are about the same thing, so a newer one replaces a pending one. */
+const sameTarget = (a: Proposal, b: Proposal) => a.video === b.video && targetKey(a) === targetKey(b);
 
 /**
  * Where a proposal stands now: its status, or "outdated" (pending, but the
@@ -201,7 +218,15 @@ export const canAccept = (p: Proposal) => {
   return st === "pending" || st === "undone";
 };
 
-function requireInstance(t: ProposalTarget): Instance {
+/** The proposal fields that say where: `t` with its video instead of the video's number. */
+function placed(t: ProposalTarget) {
+  const { videoIdx, ...rest } = t;
+  const video = useAppStore.getState().labels?.videos[videoIdx];
+  if (!video) throw new AutomationError("BAD_INPUT", `No video ${videoIdx}.`);
+  return { ...rest, video };
+}
+
+function requireInstance(t: ReturnType<typeof placed>): Instance {
   const inst = proposalInstance({ ...t, kind: "fix" });
   if (!inst) {
     throw new AutomationError("UNKNOWN_FLAG", `Flag "${t.flagId}" points at an instance that no longer exists.`);
@@ -209,9 +234,10 @@ function requireInstance(t: ProposalTarget): Instance {
   return inst;
 }
 
-function undoLabel(reason: string): string {
+/** `AI (says it's "<AI app>"): <reason>` for Edit ▸ Undo. */
+export function undoLabel(reason: string, client?: string): string {
   const r = reason.trim().replace(/\s+/g, " ");
-  return `Claude: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;
+  return `${selfNamed(client)}: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;
 }
 
 export const useProposalStore = create<ProposalState>((set, get) => {
@@ -222,7 +248,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
    */
   const add = (p: Proposal) => {
     const superseded = (x: Proposal) =>
-      targetKey(x) === targetKey(p) && (x.status === "pending" || proposalState(x) === "undone");
+      sameTarget(x, p) && (x.status === "pending" || proposalState(x) === "undone");
     set({ proposals: [...get().proposals.filter((x) => !superseded(x)), p] });
     return p;
   };
@@ -233,7 +259,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
   /** Go to the proposal's frame (the undo snapshot is of the frame on screen) and select `inst`. */
   const goTo = (p: Proposal, inst: Instance) => {
     const app = useAppStore.getState();
-    const video = app.labels!.videos[p.videoIdx];
+    const { video } = p;
     // setVideo jumps frames and setFrameIdx clears the selection, so this order matters.
     // setFrameIdx also sets the frame on screen (labeledFrame), which setVideo clears.
     if (app.video !== video) app.setVideo(video);
@@ -254,7 +280,8 @@ export const useProposalStore = create<ProposalState>((set, get) => {
   return {
     proposals: [],
 
-    addFix: (t, nodes, opts) => {
+    addFix: (target, nodes, opts) => {
+      const t = placed(target);
       const inst = requireInstance(t);
       const pose = opts?.pose ?? poseOf(inst);
       const before: NodeEdits = {};
@@ -273,7 +300,8 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       });
     },
 
-    addCorrection: (t, nodes, opts) => {
+    addCorrection: (target, nodes, opts) => {
+      const t = placed(target);
       const pose = opts.pose;
       const before: NodeEdits = {};
       for (const k of Object.keys(nodes)) {
@@ -291,7 +319,8 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       });
     },
 
-    addIgnore: (t) => {
+    addIgnore: (target) => {
+      const t = placed(target);
       const inst = requireInstance(t);
       return add({
         ...t,
@@ -314,16 +343,17 @@ export const useProposalStore = create<ProposalState>((set, get) => {
         throw new AutomationError(
           "OUTDATED",
           p.kind === "correct"
-            ? "This prediction changed, or that animal was labeled, after Claude's suggestion, so it can't be applied. Ask Claude to look again."
-            : "This instance changed after Claude's suggestion, so it can't be applied. Ask Claude to look again.",
+            ? `This prediction changed, or that animal was labeled, after ${proposer(p)}'s suggestion, so it can't be applied. Ask ${proposer(p)} to look again.`
+            : `This instance changed after ${proposer(p)}'s suggestion, so it can't be applied. Ask ${proposer(p)} to look again.`,
         );
       }
       if (p.kind === "ignore") {
         const inst = proposalInstance(p)!;
-        useQcStore.getState().markOk(p.videoIdx, p.frameIdx, p.instIdx);
+        const videoIdx = proposalVideoIdx(p);
+        useQcStore.getState().markOk(videoIdx, p.frameIdx, p.instIdx);
         // markOk does nothing when the project's marks aren't loaded (no
         // project key yet): don't claim the flag was ignored.
-        if (!useQcStore.getState().dismissed.has(qcMarkKey(p.videoIdx, p.frameIdx, p.instIdx, inst))) {
+        if (!useQcStore.getState().dismissed.has(qcMarkKey(videoIdx, p.frameIdx, p.instIdx, inst))) {
           throw new AutomationError(
             "IGNORE_FAILED",
             "SLEAP couldn't mark this instance OK because the project's Label QC marks aren't loaded yet. Try again in a moment.",
@@ -350,7 +380,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       const done = cc.execute(
         p.kind === "correct" ? AcceptCorrectedPrediction : SetNodes,
         { nodes: p.after, instance: inst },
-        { undoLabel: undoLabel(p.reason) },
+        { undoLabel: undoLabel(p.reason, p.client) },
       );
       setStatus(id, "accepted");
       await done;
@@ -369,7 +399,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       if (!canRevert(p)) {
         throw new AutomationError(
           "OUTDATED",
-          "This instance was changed after you accepted Claude's suggestion, so Revert would undo your edits too. Change it back by hand.",
+          "This instance was changed after you accepted the AI suggestion, so Revert would undo your edits too. Change it back by hand.",
         );
       }
       const cc = ctx ?? (await import("@/commands/CommandContext")).commandContext;
@@ -377,7 +407,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       if (!now || !canRevert(now)) throw new AutomationError("NOT_PENDING", `Proposal "${id}" can't be reverted any more.`);
       const inst = correctionResult(now)!;
       goTo(now, inst);
-      await cc.execute(RevertCorrectedPrediction, { instance: inst }, { undoLabel: `Revert ${undoLabel(now.reason)}` });
+      await cc.execute(RevertCorrectedPrediction, { instance: inst }, { undoLabel: `Revert ${undoLabel(now.reason, now.client)}` });
       // The proposal now reads "undone": the prediction is back as it was.
     },
 
@@ -391,7 +421,7 @@ export const useProposalStore = create<ProposalState>((set, get) => {
       if (p.status !== "rejected") throw new AutomationError("NOT_PENDING", `Proposal "${id}" isn't rejected.`);
       // Back to pending replaces a newer proposal for the same target the user could still accept.
       const superseded = (x: Proposal) =>
-        x.id !== id && targetKey(x) === targetKey(p) && (x.status === "pending" || proposalState(x) === "undone");
+        x.id !== id && sameTarget(x, p) && (x.status === "pending" || proposalState(x) === "undone");
       set({
         proposals: get()
           .proposals.filter((x) => !superseded(x))

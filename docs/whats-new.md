@@ -26,8 +26,8 @@ SLEAP v1.5 added an anomaly score. [Label Quality Check](guides/label-qc.md)
 goes further:
 
 - **[Structural and geometric checks](guides/label-qc.md#what-it-checks)** —
-  duplicate instances, left/right swaps, chains labeled out of order, one
-  animal split into two instances.
+  duplicate instances, drawn bounding boxes, left/right swaps, chains labeled
+  out of order, one animal split into two instances.
 - **[GMM score](guides/label-qc.md#the-gmm-score)** next to the anomaly score.
 - **[Flags on the video](guides/label-qc.md#the-label-qc-panel)** and a side
   panel to step through them frame by frame.
@@ -49,6 +49,11 @@ goes further:
   before you start.
 - **[ONNX and TensorRT](guides/inference.md#exporting-a-model)** — export a
   trained model for faster inference, and run it from the Inference panel.
+- **[Box detectors and multi-skeleton inference](guides/inference.md#models)** —
+  train and run **Box Detector** (CenterNet, SSD, DETR) and **Top-Down (Box
+  Crops)** pipelines locally or remotely, and run matched models per skeleton
+  with per-skeleton inference and tracking settings (including **Kalman Tracked
+  Nodes**) in multi-skeleton projects.
 
 ## Videos and saving
 
@@ -58,6 +63,30 @@ goes further:
   that won't decode or seek to the wrong place, and re-encode the video.
 - **[Scrub proxies](reference/browser-vs-desktop.md)** (desktop) — smooth
   scrubbing through videos stored on a network drive.
+- **[Open a video on its own](guides/videos.md#opening-a-video-on-its-own)** —
+  **File ▸ Open Video…** or a drop on the Welcome screen goes straight to the
+  viewer, no project needed.
+- **[TIFF stacks and image sequences](guides/videos.md#tiff-stacks)** — open
+  multi-page, 16-bit and float TIFFs (ImageJ/OME hyperstacks too), or a set or
+  folder of images as one video.
+- **[Intensity in real units](guides/view.md#intensity)** — the View panel's
+  histogram and min/max work on a 16-bit or float video's own values, with
+  **Auto**, **Gamma** and **Invert**, and stay smooth while you pan and zoom.
+- **[Playback at the video's own frame rate](reference/preferences.md#navigation-playback)** — Play
+  runs at the rate the video was recorded at, up to 60 fps. Earlier versions of
+  SLEAP App always played at 30 fps; **Preferences ▸ Navigation & playback ▸ Frame rate**
+  brings that back.
+- **[One settings folder](guides/saving.md#where-preferences-live)** (desktop) — the app
+  now keeps its files in `.sleap/app` in your home folder, next to the other
+  SLEAP tools' folders. What earlier versions kept in `.sleap-app` moves there by
+  itself the first time you start this version.
+
+## Working with AI apps
+
+- **[Connect an AI app](installation.md#ai-apps)** (desktop) — let Claude, Cursor,
+  VS Code, Codex or any other app that speaks MCP look at the project you have
+  open and suggest fixes for you to accept. Off until you turn it on; you choose
+  how much it may do, and SLEAP asks the first time each app connects.
 
 ## Getting started
 
@@ -70,3 +99,8 @@ goes further:
   video** in New Project, to try things out without your own data.
 - **[Search Menus](reference/menus.md#help)** — **Help ▸ Search Menus…** finds
   any command by name.
+- **[Preferences window](guides/preferences.md)** — every app-wide setting in
+  one window you can search and keep open beside your work. Changes apply and
+  save as you make them, with **Undo**, a mark on anything you've changed, and
+  reset for one setting or a whole page. Settings link to their section of these
+  docs, and the [full list](reference/preferences.md) is in the reference.

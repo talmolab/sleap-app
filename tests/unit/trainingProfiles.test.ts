@@ -10,10 +10,10 @@ import {
 import { getConfigSlots } from "@/stores/trainingStore";
 
 describe("trainingProfiles", () => {
-  it("has 15 baseline profiles", () => {
-    // 10 pose presets + 2 box detectors (CenterNet, SSD) + 2 box-crop centered
+  it("has 16 baseline profiles", () => {
+    // 10 pose presets + 3 box detectors (CenterNet, SSD, DETR) + 2 box-crop centered
     // instance + 1 box-crop multi-class top-down.
-    expect(BASELINE_PROFILES).toHaveLength(15);
+    expect(BASELINE_PROFILES).toHaveLength(16);
   });
 
   it("returns correct profiles for centroid", () => {

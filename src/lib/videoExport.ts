@@ -28,6 +28,7 @@ import type { TrailStyle } from "@/canvas/TrailRenderer";
 import { SLEAP_IO_DEFAULT_PALETTE, SLEAP_IO_PALETTES, sleapIoPaletteKey } from "@/lib/sleapIoPalettes";
 import { getInstanceColor, getPaletteColor, resolveColorTarget, type RGB } from "@/lib/colorPalettes";
 import { toImageCoords } from "@/lib/cropTransform";
+import { isUnlabeledPoint } from "@/lib/slpFormat";
 import type { ColorTarget, Instance, Labels, Track, Video } from "@/types";
 
 /** The codec used for clip export. `avc` is H.264 (universally playable mp4). */
@@ -145,8 +146,9 @@ export interface ClipConfig {
   background: ClipBackground;
   /**
    * Write every frame in the range (overlays where there are instances), not
-   * just the frames with labeled or predicted instances. Off by default, as
-   * PyQt SLEAP's "Include unlabeled frames in range".
+   * just the frames with labeled or predicted instances. On by default (PyQt
+   * SLEAP defaults it off): skipping frames with a missed detection makes the
+   * clip jump in time, which is rarely wanted.
    */
   includeUnlabeled: boolean;
 }
@@ -195,7 +197,7 @@ export function buildInitialClipConfigs(
       fps,
       scale: 1,
       background: "original" as ClipBackground,
-      includeUnlabeled: false,
+      includeUnlabeled: true,
     };
   });
   return { configs, focused: currentVideo ?? videos[0] ?? null };
@@ -557,7 +559,7 @@ export function labeledFramesInRange(
     .sort((a, b) => a - b);
 }
 
-/** Encode quality: mediabunny's bitrate presets (PyQt uses a CRF instead). */
+/** Encode quality preset: a bitrate per pixel per frame (PyQt uses a CRF instead). */
 export type ClipQuality = "low" | "medium" | "high" | "very-high";
 
 /**
@@ -825,7 +827,10 @@ export function buildExportRenderedInstances(
         : undefined;
 
     const nodes: RenderedNode[] = inst.points.map((point, nIdx) => {
-      const [nx, ny] = toImageCoords(opts.video, point.xy[0], point.xy[1]);
+      // Nodes not labelled are never drawn (see canvas/instanceGeometry.ts).
+      const [nx, ny] = isUnlabeledPoint(point)
+        ? [Number.NaN, Number.NaN]
+        : toImageCoords(opts.video, point.xy[0], point.xy[1]);
       return {
         x: nx,
         y: ny,

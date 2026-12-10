@@ -1,8 +1,9 @@
 // Why: Claude only proposes; nothing may change until the user accepts, and stale proposals must be refused.
 import { describe, it, expect, beforeEach } from "../../bun-test";
+import { Video } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { useQcStore } from "@/stores/qcStore";
-import { useProposalStore, isOutdated } from "@/stores/proposalStore";
+import { useProposalStore, isOutdated, proposalVideoIdx } from "@/stores/proposalStore";
 import { setQcReviewedBackend, memoryBackend } from "@/lib/qcReviewed";
 import { SetNodes } from "@/commands/editCommands";
 import type { CommandContext } from "@/commands/CommandContext";
@@ -46,6 +47,22 @@ describe("proposal store", () => {
     expect(ctx.canUndo).toBe(false);
   });
 
+  // Why: a proposal named its video by number; adding or removing a video in between moved it to another video.
+  it("follows its video when videos move, and is outdated once the video is gone", async () => {
+    const other = new Video({ filename: "other.mp4", openBackend: false });
+    const p = useProposalStore.getState().addFix(target, { 0: [5, 6] });
+    const q = useProposalStore.getState().addFix({ ...target, flagId: "v0:f20:i0:anomaly", instIdx: 0 }, { 0: [7, 8] });
+    project.labels.videos.unshift(other);
+    expect(isOutdated(p)).toBe(false);
+    expect(proposalVideoIdx(p)).toBe(1);
+    await useProposalStore.getState().accept(p.id, ctx);
+    expect(inst().points[0].xy).toEqual([5, 6]);
+    expect(useAppStore.getState().video).toBe(project.video);
+    project.labels.removeVideo(project.video);
+    expect(isOutdated(q)).toBe(true);
+    expect(await codeOf(() => useProposalStore.getState().accept(q.id, ctx))).toBe("OUTDATED");
+  });
+
   // Why: accepting applies the fix to the right instance, and one ⌘Z takes it back.
   it("accept applies the fix as one undo step labeled with the reason", async () => {
     const start = pose();
@@ -55,10 +72,18 @@ describe("proposal store", () => {
     expect(inst().points[2].visible).toBe(false);
     expect(useAppStore.getState().frameIdx).toBe(20);
     expect(useProposalStore.getState().proposals[0].status).toBe("accepted");
-    expect(ctx.undoCommandName).toBe("Claude: nose was on the ear");
+    expect(ctx.undoCommandName).toBe("AI: nose was on the ear");
     ctx.undo();
     expect(pose()).toEqual(start);
     expect(ctx.canUndo).toBe(false);
+  });
+
+  // Why: Edit ▸ Undo names the AI app that suggested the change.
+  it("names the proposing AI app in the undo label", async () => {
+    const p = useProposalStore.getState().addFix({ ...target, client: "Cursor" }, { 0: [5, 6] });
+    expect(p.client).toBe("Cursor");
+    await useProposalStore.getState().accept(p.id, ctx);
+    expect(ctx.undoCommandName).toBe('AI (says it\'s "Cursor"): nose was on the ear');
   });
 
   // Why: Accept must edit the proposal's instance, never whichever instance happens to be selected.

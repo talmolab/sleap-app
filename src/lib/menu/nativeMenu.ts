@@ -26,12 +26,20 @@ export type NativeNode =
 
 export interface NativeMenuSpec {
   menus: { id: string; label: string; items: NativeNode[] }[];
+  /** SLEAP ▸ Settings… in the application menu (runs File ▸ Preferences…). */
+  settings?: { label: string; accelerator?: string };
 }
+
+/** The menu item SLEAP ▸ Settings… runs; on macOS it lives only there. */
+export const SETTINGS_ITEM_ID = "file.preferences";
 
 /** Ids handled natively or that make no sense in the native menu. */
 const OMIT = new Set([
   // The app menu (SLEAP ▸ Quit, ⌘Q) runs it; see app_menu.rs.
   "file.quit",
+  // SLEAP ▸ Settings… (⌘,), the standard macOS place, opens Preferences; a
+  // second copy in File would put ⌘, on two items.
+  SETTINGS_ITEM_ID,
 ]);
 
 /** Whether an item is left out of the native menu (so it owns no key there). */
@@ -56,6 +64,7 @@ const KEY_NAMES: Record<string, string> = {
   ArrowDown: "Down",
   Backspace: "Backspace",
   Backquote: "`",
+  Comma: "Comma",
   Equal: "=",
   Minus: "-",
   Space: "Space",
@@ -152,18 +161,28 @@ function convert(nodes: MenuNode[]): NativeNode[] {
 }
 
 /**
- * The in-window bar's top-level buttons, as items in a menu (native only).
- * Connect has no entry: Predict ▸ Connect (Remote Training / Inference)… is
- * already in the menus.
+ * Optional mapping for any top-level `TopAction` buttons into a native menu.
+ * Currently unused: Start Tutorial lives directly in Help and Connect lives in
+ * Predict, so both appear in their native menus without extra injection.
  */
-const ACTION_HOMES: Record<string, { menu: string; position: "start" | "end" }> = {
-  tutorial: { menu: "help", position: "start" },
-};
+const ACTION_HOMES: Record<string, { menu: string; position: "start" | "end" }> = {};
+
+/** The binding of File ▸ Preferences… (the user's key, or none while one is being captured). */
+export function settingsShortcut(menu: AppMenu): string | undefined {
+  for (const top of menu) {
+    if (top.kind !== "menu") continue;
+    const node = findNode(top.items, SETTINGS_ITEM_ID);
+    if (node?.kind === "item") return node.shortcut;
+  }
+  return undefined;
+}
 
 export function toNativeSpec(menu: AppMenu): NativeMenuSpec {
   const tops = menu.filter((t): t is TopMenu => t.kind === "menu");
   const actions = menu.filter((t): t is TopAction => t.kind === "action");
+  const settingsKey = settingsShortcut(menu);
   return {
+    settings: { label: labelWithHint("Settings…", settingsKey), accelerator: toAccelerator(settingsKey) },
     menus: tops.map((top) => {
       const items = convert(top.items);
       for (const a of actions) {

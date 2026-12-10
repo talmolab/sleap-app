@@ -1,40 +1,32 @@
 /**
- * The Connect window (design §4.2, docs/plans/2026-10-04-connect-window-design.md)
- * — a full-window overlay listing every paired worker and the jobs on it,
- * opened from the Connect panel, a "Run again"/"Open in Connect" action on a
- * RemoteRunCard, or a job-finished toast's "Open" action.
- *
- * The worker picked here is LOCAL to this window: it never touches
- * `connectStore`'s `selectedWorkerId` (the app's actual training/inference
- * backend, owned by `BackendPicker`) — browsing another worker's jobs/info
- * must not change what a running Training/Inference panel talks to.
- *
- * On close, idle (non-selected, no-active-job) managed connections opened
- * just to populate this window are released (`releaseIdleConnections`) —
- * otherwise browsing every paired worker here would leave all of them
- * connected indefinitely.
- *
- * The header's Refresh re-fetches every worker's info and bumps
- * `refreshToken`, which the open tab watches to re-fetch its own data now
- * rather than on its next poll.
- *
- * The sidebar splits into Paired workers (top) and the picked worker's queue
- * (`SidebarQueue`), each scrolling on its own. A queue card's click switches
- * to the Jobs tab and scrolls to that run; a Stop Early / Cancel run from the
- * queue bumps `refreshToken` so the Jobs tab catches up right away.
+ * The Connect window (design §4.2) — a full-window overlay listing every
+ * paired worker and the jobs on it.
  */
 import { useEffect, useRef, useState } from "react";
-import { RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Laptop, Power, RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useDocsUrl } from "@/lib/docsUrl";
+import { openExternal } from "@/lib/openExternal";
+import { isTauri } from "@/platform/index";
+import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
+import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
+import { remoteComputeDocsUrl, WorkerQuickStart } from "./PairWorkerForm";
+import { ShareComputerSection } from "./ShareComputerSection";
 import { WorkerList } from "./WorkerList";
 import { WorkerJobs } from "./WorkerJobs";
 import { WorkerDataAccess } from "./WorkerDataAccess";
 import { SidebarQueue } from "./SidebarQueue";
 import { WorkerDevicesButton } from "./WorkerDevices";
-import { forgetWorkerWithConfirm } from "./forgetWorker";
+import { forgetWorkerWithConfirm, stopWorkerWithConfirm } from "./forgetWorker";
+import {
+  badgeClassName,
+  isIdleBackgroundNudgeDue,
+  workerExposureBadge,
+  workerLifecycleBadge,
+} from "./workerBadges";
 
 export interface ConnectDialogProps {
   open: boolean;
@@ -44,10 +36,23 @@ export interface ConnectDialogProps {
 type WorkerTab = "jobs" | "data";
 
 export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
+  const docsUrl = useDocsUrl();
+  const docsHref = remoteComputeDocsUrl(docsUrl);
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
+  const connections = useConnectStore((s) => s.connections);
+  const connectionPaths = useConnectStore((s) => s.connectionPaths);
+  const workerInfo = useConnectStore((s) => s.workerInfo);
+  const trackedJobs = useConnectStore((s) => s.trackedJobs);
   const activeSelectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
   const refreshWorkerInfo = useConnectStore((s) => s.refreshWorkerInfo);
   const releaseIdleConnections = useConnectStore((s) => s.releaseIdleConnections);
+  const pruneOfflineEphemeralWorkers = useConnectStore((s) => s.pruneOfflineEphemeralWorkers);
+
+  const connectWindowTab = useAppStore((s) => s.connectWindowTab);
+  const setConnectWindowTab = useAppStore((s) => s.setConnectWindowTab);
+  const managedStatus = useManagedWorkerStore((s) => s.status);
+  const managedActive = isManagedWorkerActive(managedStatus);
+  const showingThisComputer = isTauri && connectWindowTab === "this-computer";
 
   const [pickedWorkerId, setPickedWorkerId] = useState<string | null>(null);
   const [tab, setTab] = useState<WorkerTab>("jobs");
@@ -55,22 +60,14 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [focusRun, setFocusRun] = useState<{ key: string; nonce: number } | null>(null);
 
-  // Refresh every paired worker's info in parallel each time the window
-  // opens, so cards show live specs/busy state right away rather than only
-  // once each one is individually selected.
   useEffect(() => {
     if (!open) return;
-    for (const w of pairedWorkers) void refreshWorkerInfo(w.nodeId);
-    // Deliberately runs once per open, not on every pairedWorkers change —
-    // a worker paired WHILE the window is already open gets refreshed when
-    // its own card first renders (WorkerList selects it).
+    pruneOfflineEphemeralWorkers();
+    for (const w of useConnectStore.getState().pairedWorkers) void refreshWorkerInfo(w.nodeId);
+    if (isTauri) void useManagedWorkerStore.getState().refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Default to the app's current backend worker (the common case: opening
-  // from a running job's "Open in Connect"/finish toast) if it's paired,
-  // else the first paired worker — and re-pick if the current pick was
-  // forgotten while the window was open.
   useEffect(() => {
     if (!open) return;
     if (pickedWorkerId && pairedWorkers.some((w) => w.nodeId === pickedWorkerId)) return;
@@ -84,7 +81,10 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
     setRefreshing(true);
     setRefreshToken((t) => t + 1);
     try {
-      await Promise.all(pairedWorkers.map((w) => refreshWorkerInfo(w.nodeId)));
+      await Promise.all([
+        ...pairedWorkers.map((w) => refreshWorkerInfo(w.nodeId)),
+        ...(isTauri ? [useManagedWorkerStore.getState().refresh()] : []),
+      ]);
     } finally {
       setRefreshing(false);
     }
@@ -96,9 +96,28 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
   };
 
   const pickedWorker = pairedWorkers.find((w) => w.nodeId === pickedWorkerId) ?? null;
+  const pickedInfo = pickedWorker ? workerInfo[pickedWorker.nodeId] : undefined;
+  const pickedConn = pickedWorker ? connections[pickedWorker.nodeId] : undefined;
+  const pickedPath = pickedWorker ? connectionPaths[pickedWorker.nodeId] : undefined;
+  const pickedLifecycle = pickedWorker
+    ? workerLifecycleBadge(pickedInfo, pickedWorker.ephemeral)
+    : null;
+  const pickedExposure =
+    pickedWorker && pickedConn?.status === "connected"
+      ? workerExposureBadge(pickedInfo, pickedConn.route, pickedPath)
+      : null;
+  const canRemoteStop =
+    !!pickedWorker &&
+    !pickedWorker.unpairedAt &&
+    pickedInfo?.lifecycle?.remoteStopAllowed === true;
+  const pickedHasActiveJobs = pickedWorker
+    ? trackedJobs.some((j) => j.workerId === pickedWorker.nodeId && j.state === "active")
+    : false;
+  const showIdleNudge =
+    !!pickedWorker &&
+    pickedConn?.status === "connected" &&
+    isIdleBackgroundNudgeDue(pickedInfo, pickedHasActiveJobs);
 
-  // Re-pairing an unpaired worker: reload its panes now rather than leaving
-  // the "unpaired" errors up until the next poll.
   const pickedUnpairedAt = pickedWorker?.unpairedAt;
   const prevUnpairedAt = useRef(pickedUnpairedAt);
   useEffect(() => {
@@ -117,16 +136,60 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
           <DialogDescription className="text-xs text-muted-foreground mt-0">
             Your workers and the jobs on them
           </DialogDescription>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="ml-auto text-xs"
-            disabled={refreshing}
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCw className={refreshing ? "animate-spin" : undefined} />
-            Refresh
-          </Button>
+          {isTauri && (
+            <Tabs
+              value={connectWindowTab}
+              onValueChange={(v) => setConnectWindowTab(v as "workers" | "this-computer")}
+              className="ml-3"
+            >
+              <TabsList className="h-7">
+                <TabsTrigger value="workers" className="text-xs h-6 px-2.5">
+                  Paired workers
+                </TabsTrigger>
+                <TabsTrigger
+                  value="this-computer"
+                  data-testid="connect-tab-this-computer"
+                  className="text-xs h-6 px-2.5 gap-1.5"
+                >
+                  <Laptop className="h-3 w-3" />
+                  This Computer
+                  {managedActive && (
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                      aria-label="Sharing active"
+                    />
+                  )}
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+          <div className="ml-auto flex items-center gap-1">
+            <Button variant="ghost" size="xs" className="text-xs" asChild>
+              <a
+                href={docsHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open Remote Compute documentation"
+                onClick={(e) => {
+                  e.preventDefault();
+                  void openExternal(docsHref);
+                }}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Docs
+              </a>
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              className="text-xs"
+              disabled={refreshing}
+              onClick={() => void handleRefresh()}
+            >
+              <RefreshCw className={refreshing ? "animate-spin" : undefined} />
+              Refresh
+            </Button>
+          </div>
           <DialogClose asChild>
             <Button variant="ghost" size="icon-xs" aria-label="Close">
               <X className="h-4 w-4" />
@@ -134,9 +197,15 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
           </DialogClose>
         </div>
 
+        {showingThisComputer ? (
+          <div className="flex-1 min-h-0 overflow-y-auto p-6">
+            <div className="mx-auto max-w-2xl">
+              <ShareComputerSection />
+            </div>
+          </div>
+        ) : (
         <div className="flex flex-1 min-h-0">
           <div className="w-[320px] shrink-0 border-r flex flex-col overflow-hidden">
-            {/* Paired workers takes the top ~45%, so the queue starts near the middle. */}
             <div className="h-[45%] shrink-0 overflow-y-auto">
               <WorkerList selectedId={pickedWorkerId} onSelect={setPickedWorkerId} />
             </div>
@@ -159,8 +228,24 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
           <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
             {pickedWorker ? (
               <>
-                <div className="flex items-center gap-3 px-4 py-2 border-b shrink-0">
+                <div className="flex items-center gap-2.5 px-4 py-2 border-b shrink-0 flex-wrap">
                   <span className="text-sm font-semibold truncate">{pickedWorker.label}</span>
+                  {pickedLifecycle && (
+                    <span
+                      title={pickedLifecycle.title}
+                      className={`rounded px-1.5 py-0.5 text-[10px] ${badgeClassName(pickedLifecycle.tone)}`}
+                    >
+                      {pickedLifecycle.label}
+                    </span>
+                  )}
+                  {pickedExposure && (
+                    <span
+                      title={pickedExposure.title}
+                      className={`rounded px-1.5 py-0.5 text-[10px] ${badgeClassName(pickedExposure.tone)}`}
+                    >
+                      {pickedExposure.label}
+                    </span>
+                  )}
                   <Tabs value={tab} onValueChange={(v) => setTab(v as WorkerTab)}>
                     <TabsList>
                       <TabsTrigger value="jobs" className="text-xs">
@@ -176,6 +261,18 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                     workerLabel={pickedWorker.label}
                     refreshToken={refreshToken}
                   />
+                  {canRemoteStop && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="h-7 text-xs text-muted-foreground hover:text-amber-400"
+                      title="Shut down the sleap-connect worker process on this machine"
+                      onClick={() => void stopWorkerWithConfirm(pickedWorker.nodeId)}
+                    >
+                      <Power className="h-3.5 w-3.5" />
+                      Stop worker
+                    </Button>
+                  )}
                   <Button
                     variant="ghost"
                     size="xs"
@@ -187,6 +284,28 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                     Forget
                   </Button>
                 </div>
+
+                {showIdleNudge && (
+                  <div
+                    data-testid="idle-background-nudge"
+                    className="flex items-center gap-2 px-4 py-1.5 bg-amber-500/10 border-b border-amber-500/30 text-xs text-amber-200 shrink-0"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                    <span>
+                      <strong>{pickedWorker.label}</strong> has been sitting idle in background mode
+                      for over an hour.
+                    </span>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="ml-auto h-6 text-[11px] border-amber-500/40 text-amber-200 hover:bg-amber-500/20"
+                      onClick={() => void stopWorkerWithConfirm(pickedWorker.nodeId)}
+                    >
+                      Stop worker
+                    </Button>
+                  </div>
+                )}
+
                 <div className="flex-1 min-h-0 overflow-y-auto p-4">
                   {tab === "jobs" ? (
                     <WorkerJobs
@@ -201,12 +320,16 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                 </div>
               </>
             ) : (
-              <div className="flex-1 flex items-center justify-center text-xs text-muted-foreground p-4 text-center">
-                Pair a worker to see its jobs here.
+              <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-center">
+                <p className="text-xs text-muted-foreground">
+                  Pair a worker to see its jobs here.
+                </p>
+                <WorkerQuickStart enableInvite className="w-full max-w-md" />
               </div>
             )}
           </div>
         </div>
+        )}
       </DialogContent>
     </Dialog>
   );

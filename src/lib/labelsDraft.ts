@@ -44,7 +44,7 @@ export function newDraftPath(projectName?: string): string {
 
 /** Serialize the current labels as a bare-bones (imageless) `.slp` — the draft. */
 export async function serializeLabelsDraft(labels: Labels): Promise<Uint8Array> {
-  return saveSlpStructureToBytes(labels, { embed: false });
+  return saveSlpStructureToBytes(labels, { embed: false, preview: false });
 }
 
 /**

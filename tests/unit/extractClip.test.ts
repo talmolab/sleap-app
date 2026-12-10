@@ -6,6 +6,8 @@
  * The encoder, platform, package export and new-window opening are mocked;
  * sleap-io is real.
  */
+import { CLIP_QUALITY_QP } from "@/lib/clipEncode";
+import { normalizePackageImage } from "@/lib/packageImageFormat";
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
   Instance,
@@ -20,9 +22,15 @@ import {
 const written = new Map<string, Uint8Array>();
 let saveDialogResult: string | null = "/out/sub.slp";
 const opened: string[] = [];
-const packageCalls: Array<{ labels: Labels; level: string; suggestedName?: string }> = [];
+const packageCalls: Array<{
+  labels: Labels;
+  level: string;
+  suggestedName?: string;
+  image?: unknown;
+}> = [];
 let packageResult: string | null = "/out/sub.pkg.slp";
 const encodedFrames: number[] = [];
+const encodeSettings: unknown[] = [];
 
 vi.mock("@/platform/index", () => ({
   getPlatform: async () => ({
@@ -37,18 +45,29 @@ vi.mock("@/lib/newInstance", () => ({
   openNewInstance: async (o: { file?: string }) => void opened.push(o.file ?? ""),
 }));
 vi.mock("@/commands/exportPackageCommands", () => ({
+  // As the real one: a known format, its quality cleaned.
+  packageImageParam: (p?: { image?: { format?: string; quality?: unknown } }) =>
+    p?.image?.format === "png" || p?.image?.format === "jpg"
+      ? normalizePackageImage(p.image.format, p.image.quality)
+      : undefined,
   exportLabelsPackage: async (
     labels: Labels,
     _filename: string | null,
     level: string,
-    options: { suggestedName?: string }
+    options: { suggestedName?: string; image?: unknown }
   ) => {
-    packageCalls.push({ labels, level, suggestedName: options?.suggestedName });
+    packageCalls.push({
+      labels,
+      level,
+      suggestedName: options?.suggestedName,
+      image: options?.image,
+    });
     return packageResult;
   },
 }));
 vi.mock("@/lib/videoExportPipeline", () => ({
   clipEncodeProbe: async () => true,
+  probeClipQpSupport: async () => true,
   decodeExportFrame: async (_v: unknown, frameIdx: number) => {
     encodedFrames.push(frameIdx);
     return null;
@@ -56,7 +75,8 @@ vi.mock("@/lib/videoExportPipeline", () => ({
   buildClipExportPipeline: (p: {
     decodeFrame: (i: number) => Promise<unknown>;
     overlayForFrame: (i: number) => unknown[];
-  }) => ({
+    encode: unknown;
+  }) => (encodeSettings.push(p.encode), {
     decodeFrame: p.decodeFrame,
     overlayForFrame: p.overlayForFrame,
     ctx: { fillStyle: "", fillRect() {}, drawImage() {}, setTransform() {} },
@@ -127,6 +147,7 @@ beforeEach(() => {
   opened.length = 0;
   packageCalls.length = 0;
   encodedFrames.length = 0;
+  encodeSettings.length = 0;
   saveDialogResult = "/out/sub.slp";
   packageResult = "/out/sub.pkg.slp";
   toastInfo.mockClear();
@@ -221,6 +242,20 @@ describe("Extract Clip and Labels", () => {
     });
     expect(sub.videos[0].fps).toBe(12);
     expect(opened).toEqual([]);
+    // The new project's video is encoded at a constant High quality.
+    expect(encodeSettings).toEqual([
+      expect.objectContaining({ bitrateMode: "quantizer", quantizer: CLIP_QUALITY_QP.high }),
+    ]);
+  });
+
+  it("records an RGB clip of a video with more channels", async () => {
+    const { labels, video } = project();
+    video.shape = [100, 32, 48, 4];
+    await ExtractClipAndLabelsCommand.execute(ctx(labels, video, [10, 40]));
+    const sub = await loadSlp(written.get("/out/sub.slp")!.buffer as ArrayBuffer, {
+      openVideos: false,
+    });
+    expect(sub.videos[0].shape?.[3]).toBe(3);
   });
 
   it("needs a selected range, as PyQt", async () => {
@@ -263,6 +298,26 @@ describe("Extract Clip Labels Package", () => {
     });
     expect(packageCalls.length).toBe(2);
     expect(opened).toEqual([]);
+  });
+
+  it("passes on the frame format chosen in the dialog, cleaned (none: PNG, as before)", async () => {
+    const { labels, video } = project();
+    await ExtractClipLabelsPackageCommand.execute(ctx(labels, video, [10, 40]));
+    const image = { format: "jpg" as const, quality: 85 };
+    await ExtractClipLabelsPackageCommand.execute(ctx(labels, video, [10, 40]), { image });
+    // A caller other than the dialog: junk is dropped, a bad quality cleaned.
+    await ExtractClipLabelsPackageCommand.execute(ctx(labels, video, [10, 40]), {
+      image: { format: "webp" },
+    } as never);
+    await ExtractClipLabelsPackageCommand.execute(ctx(labels, video, [10, 40]), {
+      image: { format: "jpg" },
+    } as never);
+    expect(packageCalls.map((c) => c.image)).toEqual([
+      undefined,
+      image,
+      undefined,
+      { format: "jpg", quality: 95 },
+    ]);
   });
 
   it("needs a selected range, as PyQt", async () => {

@@ -15,11 +15,14 @@
  * nothing is reported here.
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
+import { isBoxPipeline, normalizeIntegralRefinement } from "@/platform/inferenceArgs";
 import { INFERENCE_DEFAULTS as D } from "@/lib/inferenceDefaults";
-import { isBoxPipeline } from "@/platform/inferenceArgs";
 
 /** `worker.info.features` entry for a worker that applies every inference field the app sends. */
 export const WORKER_ALL_TRACK_OPTIONS_FEATURE = "track_options_v2";
+
+/** `worker.info.features` entry for a worker that supports `predict_options_v3` fields (sleap-nn >= 0.4.0a2). */
+export const WORKER_PREDICT_OPTIONS_V3_FEATURE = "predict_options_v3";
 
 /**
  * Names of the settings in `config` that differ from the default but that a
@@ -31,10 +34,20 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   const out: string[] = [];
   const c = config;
   if (c.maxInstances != null) out.push("Max instances");
-  if (isBoxPipeline(c.pipeline) && c.bboxNmsIou != null) out.push("Box overlap (NMS IoU)");
-  if (c.integralRefinement !== D.integralRefinement || (c.integralRefinement && c.integralPatchSize !== D.integralPatchSize)) {
+  const refinement = normalizeIntegralRefinement(c.integralRefinement);
+  const defaultRefinement = normalizeIntegralRefinement(D.integralRefinement);
+  if (
+    refinement !== defaultRefinement ||
+    (refinement !== "none" && c.integralPatchSize !== D.integralPatchSize)
+  ) {
     out.push("Integral refinement");
   }
+  if (c.precision && c.precision !== D.precision) out.push("Precision");
+  if (c.uploadBatches) out.push("Upload batches to GPU");
+  if (c.flipTest) out.push("Flip test");
+  if (c.rescore) out.push("Rescore");
+  if (isBoxPipeline(c.pipeline) && c.bboxNmsIou != null) out.push("Box overlap (NMS IoU)");
+  if (c.slpVersion && c.slpVersion !== D.slpVersion) out.push("Output SLP format");
   if (
     (c.pipeline === "bottom-up" || c.pipeline === "bottom-up-id") &&
     (c.nPoints !== D.nPoints ||

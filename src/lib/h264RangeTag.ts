@@ -154,7 +154,7 @@ function needsEmulationPrevention(nal: Uint8Array): boolean {
  * and every SPS's `video_full_range_flag` cleared), or null when it isn't
  * tagged full range or the tag can't be changed in place.
  */
-export function clearFullRangeTag(mp4: Uint8Array): Uint8Array | null {
+export function clearFullRangeTag(mp4: Uint8Array): Uint8Array<ArrayBuffer> | null {
   const out = new Uint8Array(mp4);
   let changed = false;
 

@@ -463,6 +463,12 @@ describe("detectVideoChannels / detectVideoDimensions / resolveInputChannels", (
     expect(resolveInputChannels("auto", 1)).toBe(1);
   });
 
+  it("resolveInputChannels: auto gives gray+alpha 1 channel and RGBA or more 3", () => {
+    expect(resolveInputChannels("auto", 2)).toBe(1);
+    expect(resolveInputChannels("auto", 4)).toBe(3);
+    expect(resolveInputChannels("auto", 5)).toBe(3);
+  });
+
   it("resolveInputChannels: auto falls back to 1 when nothing is detected", () => {
     expect(resolveInputChannels("auto", null)).toBe(1);
   });

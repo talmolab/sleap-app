@@ -12,6 +12,7 @@ Use this to track which PyQt features have been ported to sleap-app.
 
 - [x] New Project (Ctrl+N)
 - [x] Open Project... (Ctrl+O)
+- [x] Open Video... (Ctrl+Shift+O) — sleap-app only: a bare video as an untitled project
 - [ ] Import > COCO dataset...
 - [ ] Import > DeepLabCut dataset...
 - [ ] Import > Multiple DLC from folder...
@@ -36,8 +37,8 @@ Use this to track which PyQt features have been ported to sleap-app.
 - [x] Previous Labeled Frame (Alt+Left)
 - [x] Last Interacted Frame (Ctrl+A)
 - [x] Next User Labeled Frame (Ctrl+U)
-- [x] Next Suggestion (Space)
-- [x] Previous Suggestion (Shift+Space)
+- [x] Next Suggestion (Space in PyQt; `]` here, since a Space tap is Play/Pause)
+- [x] Previous Suggestion (Shift+Space in PyQt; `[` here)
 - [x] Next Track Spawn Frame (Ctrl+E)
 - [x] Next Video (Alt+Shift+Right)
 - [x] Previous Video (Alt+Shift+Left)
@@ -117,7 +118,7 @@ Use this to track which PyQt features have been ported to sleap-app.
 - [x] GitHub (links to issues)
 - [x] Releases link
 - [x] Check for Updates (auto-updater instead)
-- [ ] Share usage data toggle
+- [x] Share usage data toggle (Help ▸ Share Usage Data; see `docs/.internal/analytics.md`)
 - [x] Keyboard Shortcuts
 - [x] Debug mode (sidebar panel instead of toggle)
 
@@ -223,7 +224,7 @@ Use this to track which PyQt features have been ported to sleap-app.
 - [x] Shift+click mark all nodes complete
 - [x] Merge Instance (Labels menu, context menu, Instances panel 2-row pick)
 - [x] Ctrl+K area delete (draw rectangle)
-- [ ] Drag-and-drop video files (SLP only currently)
+- [x] Drag-and-drop video files (Welcome: opens the video as an untitled project; loaded project: Add to project / open in new window)
 
 ---
 
@@ -234,7 +235,7 @@ Use this to track which PyQt features have been ported to sleap-app.
 - [x] Ctrl+N (New), Ctrl+O (Open), Ctrl+S (Save), Ctrl+Shift+S (Save As), Ctrl+Q (Quit)
 - [x] Arrow keys (frame ±1), Ctrl+arrows (±10)
 - [x] Alt+arrows (labeled frames), Alt+Shift+arrows (videos)
-- [x] Space / Shift+Space (suggestions)
+- [x] Space / Shift+Space (suggestions) — now `]` / `[`; a Space tap is Play/Pause
 - [x] Ctrl+A (last interacted), Ctrl+U (next user), Ctrl+E (next track spawn)
 - [x] Ctrl+J (go to frame), ` (next instance), Esc (clear selection)
 - [x] Ctrl+I (add), Ctrl+Backspace (delete), Ctrl+C/V (copy/paste)

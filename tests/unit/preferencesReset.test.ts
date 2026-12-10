@@ -1,18 +1,15 @@
 /**
- * File ▸ Reset Preferences to Defaults… (PyQt SLEAP's "Reset preferences to
- * defaults..."): puts the saved display / navigation / layout preferences back
- * to a fresh install's values, only after the user confirms in the app's own
- * dialog (window.confirm does not work in the Tauri WebView).
+ * The app store's part of Preferences ▸ Advanced ▸ Reset all (PyQt SLEAP's
+ * "Reset preferences to defaults..."): puts the saved display / navigation /
+ * layout preferences back to a fresh install's values.
  */
 
 import { describe, it, expect, beforeEach } from "../bun-test";
 import { useAppStore, PERSISTED_KEYS } from "@/stores/appStore";
-import { useConfirmStore } from "@/stores/confirmStore";
 import {
   KEPT_ON_PREFERENCES_RESET,
   preferenceKeysToReset,
   resetPreferencesToDefaults,
-  confirmAndResetPreferences,
 } from "@/lib/preferences";
 import { DEFAULT_PANEL_ORDER } from "@/lib/panelLayout";
 
@@ -31,12 +28,12 @@ function customize() {
   // Kept on reset:
   s.set("updateChannel", "latest");
   s.set("videoPrefixSwaps", [{ oldPrefix: "/old/", newPrefix: "/new/" }]);
+  s.set("recentProjects", [{ path: "/Users/alice/session.slp", name: "session.slp", lastOpenedAt: 1234 }]);
   s.set("trackColorOverrides", { "proj.slp": { mouse1: "#ff0000" } });
 }
 
 beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState());
-  useConfirmStore.setState({ request: null });
 });
 
 describe("preference keys", () => {
@@ -52,6 +49,25 @@ describe("preference keys", () => {
     expect(reset).toContain("mediumStepSize");
     expect(reset).toContain("largeStepSize");
     expect(reset).not.toContain("updateChannel");
+  });
+});
+
+describe("the usage data choice", () => {
+  // A reset must never turn sharing back on for someone who turned it off,
+  // nor show the first-run notice again.
+  it("survives a preferences reset", () => {
+    const s = useAppStore.getState();
+    s.set("shareUsageData", false);
+    s.set("usageDataNoticeSeen", true);
+    resetPreferencesToDefaults();
+    expect(useAppStore.getState().shareUsageData).toBe(false);
+    expect(useAppStore.getState().usageDataNoticeSeen).toBe(true);
+  });
+
+  it("starts unset, with the notice not yet shown", () => {
+    const fresh = useAppStore.getInitialState();
+    expect(fresh.shareUsageData).toBeNull();
+    expect(fresh.usageDataNoticeSeen).toBe(false);
   });
 });
 
@@ -74,11 +90,14 @@ describe("resetPreferencesToDefaults", () => {
   });
 
   // The update channel and per-project data are not display preferences.
-  it("keeps the update channel, video path fixes and track colors", () => {
+  it("keeps the update channel, recent projects, video path fixes and track colors", () => {
     customize();
     resetPreferencesToDefaults();
     const s = useAppStore.getState();
     expect(s.updateChannel).toBe("latest");
+    expect(s.recentProjects).toEqual([
+      { path: "/Users/alice/session.slp", name: "session.slp", lastOpenedAt: 1234 },
+    ]);
     expect(s.videoPrefixSwaps).toEqual([{ oldPrefix: "/old/", newPrefix: "/new/" }]);
     expect(s.trackColorOverrides).toEqual({ "proj.slp": { mouse1: "#ff0000" } });
   });
@@ -106,25 +125,3 @@ describe("resetPreferencesToDefaults", () => {
   });
 });
 
-describe("confirmAndResetPreferences", () => {
-  // Cancel must leave every preference as it was.
-  it("changes nothing when the user cancels", async () => {
-    customize();
-    const pending = confirmAndResetPreferences();
-    expect(useConfirmStore.getState().request?.confirmLabel).toBe("Reset");
-    useConfirmStore.getState().respond(false);
-    expect(await pending).toBe(false);
-    expect(useAppStore.getState().palette).toBe("alphabet");
-    expect(useAppStore.getState().mediumStepSize).toBe(7);
-  });
-
-  // Only an explicit confirm resets.
-  it("resets after the user confirms", async () => {
-    customize();
-    const pending = confirmAndResetPreferences();
-    useConfirmStore.getState().respond(true);
-    expect(await pending).toBe(true);
-    expect(useAppStore.getState().palette).toBe("standard");
-    expect(useAppStore.getState().mediumStepSize).toBe(10);
-  });
-});

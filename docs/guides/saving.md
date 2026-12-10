@@ -91,10 +91,82 @@ The app will not let you quietly lose labels:
 
 ## Where preferences live
 
-**File ▸ Open Preferences Directory…** (desktop) opens the folder holding
-settings, transcode cache, and drafts. **File ▸ Clear Video Transcode Cache…**
-clears cached transcodes from there.
+Your preferences — everything in the [Preferences window](preferences.md) — are
+kept by the app, not in a file in your project or a settings file you edit:
 
-**File ▸ Reset Preferences to Defaults…** puts display, navigation, panel-layout
-and text-size settings back to how a fresh install starts. It asks first, and
-keeps your update channel, video path fixes and track colors.
+- **Desktop:** in the desktop app's own storage on this computer, with a backup
+  copy in `preferences.json` in the `.sleap/app` folder in your home folder. If
+  the app's storage ever starts out empty (for example after it had to switch to
+  a different local port), SLEAP restores your preferences from that copy.
+- **Browser:** in the browser's storage for the site. Clearing site data for
+  `app.sleap.ai` resets them.
+
+See [Preferences ▸ Where preferences are kept](preferences.md#where-preferences-are-kept).
+
+**Preferences ▸ Advanced ▸ Preferences folder** (desktop) opens the `.sleap/app`
+folder in your home folder. Besides that backup copy, it holds what SLEAP keeps
+outside the app's storage: your
+[SLEAP Share](import-export.md#sleap-share-account) sign-in, the key that
+identifies this computer to [paired workers](remote-compute.md), the list of
+projects you've opened that lets SLEAP reopen them, and the helper [AI apps](../installation.md#ai-apps)
+use to reach SLEAP.
+
+`.sleap` in your home folder is shared by the SLEAP tools: `app` is this app's,
+`connect` holds a [worker's](remote-compute.md) settings, and `models` caches
+models downloaded by sleap-nn. Folders named after a version (`1.6.3`) belong to
+SLEAP 1.x, which keeps using them. Versions of SLEAP before this layout kept the
+app's folder in `.sleap-app`; it moves to `.sleap/app` the first time this
+version starts, and `.sleap-app` is left as a link to the new place, so AI apps
+set up earlier keep working. If something is holding a file in it open (on
+Windows, an AI app running the helper), SLEAP says so and the move waits for a
+later start.
+
+A `.sleap-app` that is itself a link, for example to another disk, isn't moved.
+SLEAP says so and starts with a new `.sleap/app`, so workers you paired don't
+recognize this computer and you're signed out of SLEAP Share. To keep using the
+old settings:
+
+1. Quit SLEAP.
+2. Rename the new `.sleap/app` folder, for example to `app-new`.
+3. Make `.sleap/app` a link to the place `.sleap-app` points to:
+
+    === "Windows"
+
+        In Command Prompt, with your own path in place of `D:\sleap-app`:
+
+        ```bat
+        mklink /J "%USERPROFILE%\.sleap\app" "D:\sleap-app"
+        ```
+
+    === "macOS and Linux"
+
+        In a terminal, with your own path in place of `/data/sleap-app`:
+
+        ```bash
+        ln -s "/data/sleap-app" ~/.sleap/app
+        ```
+
+4. Start SLEAP again.
+
+Set the `SLEAP_HOME` environment variable to a folder to use it in place of
+`.sleap`: the app's folder is then `app` inside it. While `SLEAP_HOME` is set,
+SLEAP doesn't move or use `.sleap-app`, and doesn't copy anything from `.sleap`,
+so the app starts with an empty folder unless you move the old one's contents
+yourself. If something that isn't a folder is in the way, SLEAP says what it is
+when it starts.
+
+Crash-recovery drafts and converted videos are not in that folder. They live in
+the operating system's folders for app data and caches:
+
+| What | Where |
+|---|---|
+| [Drafts](#crash-recovery) | `sleap-drafts` in the app's data folder |
+| [Converted videos](videos.md#transcoding-desktop-only) and [scrub copies](videos.md#playback) | `transcodes` and `proxies` in the app's cache folder |
+
+**File ▸ Clear Video Transcode Cache…** clears the converted videos.
+
+**Preferences ▸ Advanced ▸ Reset all preferences** lists the preferences that differ from
+their defaults, then resets them, along with the panel layout and keyboard
+shortcuts. It asks first, and keeps your update channel, usage-data choice,
+recent projects, video path fixes and track colors. See
+[Preferences ▸ Resetting](preferences.md#resetting).

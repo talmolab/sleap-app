@@ -68,10 +68,22 @@ export interface TrackJobSpec {
    * applies them.
    */
   max_instances?: number;
+  integral_refinement?: "auto" | "dark" | "integral" | "local" | "none";
+  integral_patch_size?: number;
+  precision?: "32" | "bf16-encoder" | "bf16" | "fp16";
+  upload_batches?: boolean;
+  flip_test?: boolean;
+  rescore?: boolean;
   /** Box pipelines: sleap-nn's `--bbox_nms_iou` (omitted = the model's default). */
   bbox_nms_iou?: number;
-  integral_refinement?: "integral" | "none";
-  integral_patch_size?: number;
+  bbox_vis_beta?: number;
+  probpose_threshold?: number;
+  chirality_view?: "auto" | "positive" | "negative";
+  pose_nms_oks_threshold?: number;
+  pose_nms_box_iou?: number;
+  slp_version?: "auto" | "v2" | "v3";
+  centroid_only?: boolean;
+  centroid_output?: "instance" | "centroid";
   n_points?: number;
   max_edge_length_ratio?: number;
   dist_penalty_weight?: number;
@@ -138,6 +150,17 @@ export interface TrainJobSpec {
    * with sleap-connect's worker materialization — do not rename.
    */
   labels_content?: string | null;
+  /**
+   * Remote HTTP(S) URL (e.g. SLEAP Share `https://slp.sh/<sc>/labels.slp`)
+   * for the worker to download directly into its URL cache instead of sending
+   * gigabytes inline via `labels_content`. Requires worker feature `"labels_url"`.
+   */
+  labels_url?: string;
+  /**
+   * Optional HTTP headers for fetching `labels_url` (e.g. `Authorization: Bearer ...`
+   * for private SLEAP Share datasets). Kept in RAM only on the worker; never persisted.
+   */
+  labels_url_headers?: Record<string, string>;
   val_labels_path?: string;
   max_epochs?: number;
   batch_size?: number;
@@ -192,10 +215,12 @@ export interface Credentials {
   privateKey?: string; // Ed25519 private key (URL-safe base64, raw 32 bytes)
 }
 
-/** A content-addressed result blob ref (protocol v1 spec §6.4). */
+/** A content-addressed result blob ref (protocol v2). */
 export interface JobResultBlobRef {
   sha256: string;
   size: number;
+  /** Optional SHA-256 hex digest of `",".join(chunk_hashes)` for iroh blob stream verification. */
+  chunk_hashes_sha256?: string;
 }
 
 export interface JobResult {

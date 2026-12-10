@@ -25,15 +25,17 @@
  * Pure (no store / Tauri imports) so discovery and tests can use it.
  */
 import { compareVersions } from "@/platform/inferenceArgs";
+import { WORKER_ALL_TRACK_OPTIONS_FEATURE } from "@/lib/remoteInferenceSupport";
+import { SLEAP_CONNECT_PRERELEASE_SPEC } from "@/lib/workerCommand";
 
 /** sleap-nn head keys of the box-detector family. */
-export const BBOX_HEAD_KEYS = ["bbox_centernet", "bbox_ssd"] as const;
+export const BBOX_HEAD_KEYS = ["bbox_centernet", "bbox_ssd", "bbox_detr"] as const;
 
 export type BboxHeadKey = (typeof BBOX_HEAD_KEYS)[number];
 
 /** Whether a sleap-nn head key is a box detector. */
 export function isBboxHeadKey(key: string | null | undefined): key is BboxHeadKey {
-  return key === "bbox_centernet" || key === "bbox_ssd";
+  return key === "bbox_centernet" || key === "bbox_ssd" || key === "bbox_detr";
 }
 
 /** How a centered-instance model cuts its crops (`preprocessing.crop_mode`). */
@@ -113,7 +115,7 @@ export function bboxRemoteProblem(sleapNnVersion: string | null | undefined): st
   const has = core ? `has sleap-nn ${raw}` : "didn't report its sleap-nn version";
   return (
     `Box models need sleap-nn ${MIN_SLEAP_NN_BBOX_VERSION} or newer on the worker, which ${has}. ` +
-    `On the worker, run: uv tool install "sleap-connect[nn]" --torch-backend auto --reinstall ` +
+    `On the worker, run: uv tool install "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto --reinstall ` +
     `(or uv tool upgrade sleap-nn if it's installed on its own), then restart the worker.`
   );
 }
@@ -125,13 +127,20 @@ export const BBOX_INFERENCE_FEATURE = "bbox_inference";
  * Why a worker can't run inference with box models, or null when it can.
  * Older sleap-connect workers run every inference job as `sleap-nn track`,
  * which refuses box detectors (alone or as a top-down first stage), so the
- * job would fail only after it starts.
+ * job would fail only after it starts. Both `bbox_inference` and
+ * `track_options_v2` (sleap-connect >= 0.1.0a0) run box inference with
+ * `sleap-nn predict`.
  */
 export function bboxRemoteInferenceProblem(features: readonly string[] | null | undefined): string | null {
-  if (features?.includes(BBOX_INFERENCE_FEATURE)) return null;
+  if (
+    features?.includes(BBOX_INFERENCE_FEATURE) ||
+    features?.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE)
+  ) {
+    return null;
+  }
   return (
     "This worker's sleap-connect can't run inference with box models yet. " +
-    `On the worker, run: uv tool install "sleap-connect[nn]" --torch-backend auto --reinstall, ` +
+    `On the worker, run: uv tool install "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto --reinstall, ` +
     `then restart it. Or run inference on this computer.`
   );
 }

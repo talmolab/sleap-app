@@ -30,7 +30,7 @@ export async function saveQcCsv(
   }
 
   try {
-    const { save } = await import("@tauri-apps/plugin-dialog");
+    const { save } = await import("@/lib/nativeDialog");
     const path = await save({
       defaultPath: defaultName,
       filters: [{ name: "CSV", extensions: ["csv"] }],

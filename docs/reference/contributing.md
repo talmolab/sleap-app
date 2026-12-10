@@ -196,6 +196,18 @@ uvx --from zensical zensical build   # static output in site/
   The leading dot is what keeps it off: Zensical ignores mkdocs' `exclude_docs`,
   and leaving a page out of `nav` still builds it into `site/`, `sitemap.xml`
   and `search.json`. Keep the dot.
+- `docs/reference/preferences.md` is generated from the settings registry in
+  `src/lib/settings/`. After adding or changing a setting, regenerate it and
+  commit the result:
+
+    ```bash
+    bun scripts/gen-preferences-docs.ts
+    ```
+
+    `tests/unit/preferencesReference.test.ts` fails while the committed page is
+    out of date. Give a new setting a `docs` anchor where these docs cover it;
+    `tests/unit/preferencesRegistry.test.ts` checks that every anchor points at a
+    real heading.
 - `deploy.yml` publishes the site to `app.sleap.ai/docs/<version>/` and pins
   the Zensical version it installs. If a build behaves differently in CI than
   locally, compare against that pin first.

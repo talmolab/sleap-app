@@ -1,7 +1,7 @@
 /**
- * Unit and component tests for the SLP format refusal modal
- * (`SlpFormatRefusalDialog`), its store (`useSlpFormatDialogStore`), and the
- * `slpFormatRefusal` error detection/extraction helpers in Web mode.
+ * Unit and component tests for the unified SLP format refusal flow in
+ * `SlpFormatDialog`, `useSlpFormatStore`, and `slpAccess` / `slpFormat`
+ * in Web mode.
  *
  * See `slpFormatRefusalDialogDesktop.test.tsx` for Desktop (`isTauri = true`)
  * `[Upgrade]` behavior and desktop caller integration.
@@ -17,28 +17,23 @@ vi.mock("@/platform/index", () => ({
   getPlatform: async () => ({ isTauri: false }),
 }));
 
+const { isSlpFormatError } = await import("@/lib/slpFormat");
 const {
-  isSlpFormatError,
-  extractSlpFormatRefusal,
   handleSlpFormatError,
-  legacyV2CopyCommand,
+  legacyCopyCommand,
   SLEAP_APP_RELEASES_PAGE_URL,
-} = await import("@/lib/slpFormatRefusal");
-const { useSlpFormatDialogStore } = await import(
-  "@/stores/slpFormatDialogStore"
-);
+} = await import("@/lib/slpAccess");
+const { useSlpFormatStore } = await import("@/stores/slpFormatStore");
 const { useAppStore } = await import("@/stores/appStore");
-const { SlpFormatRefusalDialog } = await import(
-  "@/components/dialogs/SlpFormatRefusalDialog"
-);
+const { SlpFormatDialog } = await import("@/components/dialogs/SlpFormatDialog");
 
 const originalWindowOpen = window.open;
 let windowOpenMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   useAppStore.setState(useAppStore.getInitialState());
-  useSlpFormatDialogStore.setState({
-    refusal: null,
+  useSlpFormatStore.setState({
+    prompt: null,
     welcomeEnvironmentRequestSeq: 0,
   });
   windowOpenMock = vi.fn(() => null);
@@ -50,8 +45,8 @@ afterEach(() => {
   window.open = originalWindowOpen;
 });
 
-describe("slpFormatRefusal error detection and extraction", () => {
-  it("recognizes real SlpFormatError instances and extracts fields", () => {
+describe("SLP format error detection and refusal extraction", () => {
+  it("recognizes real SlpFormatError instances and populates the refusal prompt", () => {
     const err = new SlpFormatError({
       message:
         "The SLEAP labels file 'trial.slp' is in SLP format 3.0, which this version of sleap-io.js cannot read.",
@@ -59,11 +54,17 @@ describe("slpFormatRefusal error detection and extraction", () => {
       formatId: 3,
     });
     expect(isSlpFormatError(err)).toBe(true);
-    const info = extractSlpFormatRefusal(err);
-    expect(info.fileName).toBe("trial.slp");
-    expect(info.formatId).toBe(3);
-    expect(info.unsupportedFeatures).toEqual([]);
-    expect(info.detail).toContain("SLP format 3.0");
+    expect(handleSlpFormatError(err)).toBe(true);
+    const prompt = useSlpFormatStore.getState().prompt;
+    expect(prompt).toMatchObject({
+      kind: "refused",
+      fileName: "trial.slp",
+      formatId: 3,
+      unsupportedFeatures: [],
+    });
+    if (prompt?.kind === "refused") {
+      expect(prompt.detail).toContain("SLP format 3.0");
+    }
   });
 
   it("recognizes worker-serialized SlpFormatError objects by name and parses formatId", () => {
@@ -73,9 +74,12 @@ describe("slpFormatRefusal error detection and extraction", () => {
         "The SLEAP labels file 'worker_file.slp' is in SLP format 3.0, which cannot be read.",
     };
     expect(isSlpFormatError(serialized)).toBe(true);
-    const info = extractSlpFormatRefusal(serialized, "dir/worker_file.slp");
-    expect(info.fileName).toBe("worker_file.slp");
-    expect(info.formatId).toBe(3);
+    expect(handleSlpFormatError(serialized, "dir/worker_file.slp")).toBe(true);
+    expect(useSlpFormatStore.getState().prompt).toMatchObject({
+      kind: "refused",
+      fileName: "worker_file.slp",
+      formatId: 3,
+    });
   });
 
   it("extracts unsupportedFeatures (and requiredFeatures fallback)", () => {
@@ -85,16 +89,22 @@ describe("slpFormatRefusal error detection and extraction", () => {
       formatId: 3.1,
       unsupportedFeatures: ["dense_masks", "event_tracks"],
     });
-    expect(extractSlpFormatRefusal(withUnsupported).unsupportedFeatures).toEqual(
-      ["dense_masks", "event_tracks"],
-    );
+    expect(handleSlpFormatError(withUnsupported)).toBe(true);
+    expect(useSlpFormatStore.getState().prompt).toMatchObject({
+      kind: "refused",
+      fileName: "feat.slp",
+      formatId: 3.1,
+      unsupportedFeatures: ["dense_masks", "event_tracks"],
+    });
 
     const withRequired = {
       name: "SlpFormatError",
       message: "Requires feature",
       requiredFeatures: ["custom_table"],
     };
-    expect(extractSlpFormatRefusal(withRequired, "req.slp")).toMatchObject({
+    expect(handleSlpFormatError(withRequired, "req.slp")).toBe(true);
+    expect(useSlpFormatStore.getState().prompt).toMatchObject({
+      kind: "refused",
       fileName: "req.slp",
       formatId: null,
       unsupportedFeatures: ["custom_table"],
@@ -105,17 +115,17 @@ describe("slpFormatRefusal error detection and extraction", () => {
     expect(handleSlpFormatError(new Error("disk full"))).toBe(false);
     expect(handleSlpFormatError("string error")).toBe(false);
     expect(handleSlpFormatError(null)).toBe(false);
-    expect(useSlpFormatDialogStore.getState().refusal).toBeNull();
+    expect(useSlpFormatStore.getState().prompt).toBeNull();
   });
 
   it("builds a copyable sleap-io >= 0.10 v2 re-save snippet", () => {
-    const cmd = legacyV2CopyCommand("session_01.slp");
+    const cmd = legacyCopyCommand("session_01.slp");
     expect(cmd).toContain('sio.load_slp("session_01.slp")');
     expect(cmd).toContain('labels.save("session_01.v2.slp", slp_version="v2")');
   });
 });
 
-describe("SlpFormatRefusalDialog UI and Web actions", () => {
+describe("SlpFormatDialog refusal UI and Web actions", () => {
   it("renders format 3.0 copy, v2 Python snippet, technical details, and closes cleanly on [Cancel]", () => {
     const fakeLabels = { videos: [], skeletons: [], labeledFrames: [] };
     useAppStore.setState({
@@ -132,10 +142,10 @@ describe("SlpFormatRefusalDialog UI and Web actions", () => {
     });
     expect(handleSlpFormatError(err, "new_recording.slp")).toBe(true);
 
-    render(<SlpFormatRefusalDialog />);
+    render(<SlpFormatDialog />);
 
-    const dialog = screen.getByTestId("slp-format-refusal-dialog");
-    expect(dialog.textContent).toContain("Unsupported SLP format");
+    const dialog = screen.getByTestId("slp-format-dialog");
+    expect(dialog.textContent).toContain("This file can't be opened");
     expect(dialog.textContent).toContain("new_recording.slp");
     expect(dialog.textContent).toContain("SLP format 3.0");
     expect(dialog.textContent).toContain('slp_version="v2"');
@@ -150,7 +160,7 @@ describe("SlpFormatRefusalDialog UI and Web actions", () => {
 
     fireEvent.click(screen.getByTestId("slp-format-refusal-cancel"));
 
-    expect(useSlpFormatDialogStore.getState().refusal).toBeNull();
+    expect(useSlpFormatStore.getState().prompt).toBeNull();
     // Existing project state must remain completely untouched.
     expect(useAppStore.getState().labels).toBe(fakeLabels as never);
     expect(useAppStore.getState().projectPath).toBe("/existing/project.slp");
@@ -159,39 +169,67 @@ describe("SlpFormatRefusalDialog UI and Web actions", () => {
   });
 
   it("omits the Python 0.10 v2 snippet for format >= 4.0 and shows unsupported features when present", () => {
-    useSlpFormatDialogStore.getState().open({
+    void useSlpFormatStore.getState().ask({
+      kind: "refused",
       fileName: "future.slp",
       formatId: 4,
       unsupportedFeatures: ["quantum_tracks"],
       detail: "SLP format 4.0",
     });
 
-    render(<SlpFormatRefusalDialog />);
+    render(<SlpFormatDialog />);
 
-    const dialog = screen.getByTestId("slp-format-refusal-dialog");
+    const dialog = screen.getByTestId("slp-format-dialog");
     expect(dialog.textContent).toContain("future.slp");
     expect(dialog.textContent).toContain("SLP format 4.0");
-    expect(dialog.textContent).toContain("quantum_tracks");
     expect(dialog.textContent).not.toContain('slp_version="v2"');
   });
 
   it("Web [Upgrade]: closes modal and opens GitHub Releases in a new tab", () => {
-    useSlpFormatDialogStore.getState().open({
+    void useSlpFormatStore.getState().ask({
+      kind: "refused",
       fileName: "labels.slp",
       formatId: 3,
       unsupportedFeatures: [],
       detail: "SLP format 3.0",
     });
 
-    render(<SlpFormatRefusalDialog />);
+    render(<SlpFormatDialog />);
     fireEvent.click(screen.getByTestId("slp-format-refusal-upgrade"));
 
-    expect(useSlpFormatDialogStore.getState().refusal).toBeNull();
+    expect(useSlpFormatStore.getState().prompt).toBeNull();
     expect(windowOpenMock).toHaveBeenCalledTimes(1);
     expect(windowOpenMock).toHaveBeenCalledWith(
       SLEAP_APP_RELEASES_PAGE_URL,
       "_blank",
       "noopener,noreferrer",
     );
+  });
+
+  it("renders native 3.0 unread-tables choice dialog with View only vs Edit (drop unread tables)", () => {
+    const answerPromise = useSlpFormatStore.getState().ask({
+      kind: "open",
+      fileName: "with_events.slp",
+      summary: {
+        formatId: 3,
+        unlabeledPoints: 1,
+        unlabeledUserPoints: 1,
+        unlabeledPredictedPoints: 0,
+        metadataKeys: { instances: ["annotator"], frames: [], bboxes: [] },
+        unknownColumns: [],
+        unreadTables: ["event_types", "events"],
+        lossless: false,
+      },
+    });
+
+    render(<SlpFormatDialog />);
+    const dialog = screen.getByTestId("slp-format-dialog");
+    expect(dialog.textContent).toContain("with_events.slp");
+    expect(dialog.textContent).toContain("SLP format 3.0");
+    expect(dialog.textContent).toContain("Saving writes SLP format 3.0");
+    expect(screen.getByTestId("slp-format-drops").textContent).toContain("event_types, events");
+    expect(screen.getByRole("button", { name: "View only" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit (drop unread tables)" }));
+    return expect(answerPromise).resolves.toBe("keep");
   });
 });

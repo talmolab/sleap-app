@@ -101,11 +101,18 @@ reports is always the version it actually is.
 ## Updating
 
 Open the **Environment** panel and click **Update**. The app downloads the new
-version, swaps it in, and relaunches.
+version while you keep working (its badge then reads **v… ready**), and installs
+it when you quit SLEAP. To install it now, click **Restart now**; it asks first
+if you have unsaved changes. An update never closes SLEAP on its own.
 
-- **Channel** — the panel's dropdown (*Stable*, *Latest*, *Dev (main)*) picks
-  which builds you get. Installed from `/latest/`? Switch it to **Latest**; the
-  app starts on Stable.
+- **Channel** — **Preferences ▸ Updates & environment** picks which builds you
+  get: *Stable*, *Latest* or *Dev*. Installed from `/latest/`? Switch it to
+  **Latest**; the app starts on Stable. On **Dev** you can also
+  [pick a branch](#dev-branches).
+- **Auto-update** — on the same page. *Off — just tell me* (the default)
+  shows a notice once per new version on your channel, with a **Download**
+  button. *Install when I quit* downloads it in the background
+  and installs it the next time you quit.
 - **Update badge** — a pulsing orange dot on the **Environment** button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.
@@ -113,6 +120,27 @@ version, swaps it in, and relaunches.
   `.AppImage` updates in place.
 
 The browser app has nothing to update — reload the page.
+
+### Dev branches
+
+On the **Dev** channel, SLEAP, `sleap-nn` and `sleap-connect` each follow a
+branch of their GitHub repository, so you can try a change before it's released.
+Set the channel to **Dev** in **Preferences ▸ Updates & environment** and a
+branch row appears under it. It starts on `main`.
+
+- **SLEAP** lists the branches that have a build: `main`, built nightly, and
+  any release branches the developers have built.
+- **sleap-nn** and **sleap-connect** list every branch and install its newest
+  commit. The **Environment** panel shows the commit you have, and offers
+  **Update** when the branch has moved on.
+
+To go back, choose another channel, then click **Update** or **Switch** in the
+**Environment** panel.
+
+!!! warning "Branches can be out of step"
+
+    A branch may be older than this version of SLEAP expects, or unfinished.
+    Use **Stable** or **Latest** for everyday work.
 
 ---
 
@@ -138,8 +166,12 @@ never touch conda, pip, or a shell:
    collide with anything else on your system.
 
 You do not need to pick a Python interpreter — `uv` resolves a suitable one on its own
-and downloads a managed Python if it needs to. Each piece shows as detected /
-not detected, with a button to fix it.
+and downloads a managed Python if it needs to. Each piece — SLEAP itself, `uv`,
+`sleap-nn` and `sleap-connect` — shows its version with a badge beside it
+(**up to date**, **↑ v…** when a newer version is out, **not installed**), and an **Install** or
+**Update** button appears only when there is something to do. The channels and
+the interpreter are changed in Preferences: the panel's **Preferences** button
+opens it.
 
 The **Advanced** options are there if you want to override that: choose a
 specific interpreter that `uv` found, or install a particular Python version for
@@ -152,16 +184,23 @@ matching PyTorch build (`--torch-backend=auto`) — you do not choose a CUDA
 version by hand.
 
 If you plan to [export models](guides/inference.md#exporting-a-model) to ONNX or
-TensorRT, use the **Extras** field in the panel's `sleap-nn` section: tick
-**ONNX** and/or **TensorRT**, then click **Apply**, which reinstalls `sleap-nn`
-with exactly those extras. **TensorRT** is greyed out where it can't be used —
-on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.
+TensorRT, or train DETR / pretrained ViT models, use the **Extras** field in the
+panel's `sleap-nn` section: tick **ONNX**, **TensorRT**, and/or **Pretrained
+backbones** (`timm`, `transformers`), then click **Apply**, which reinstalls
+`sleap-nn` with exactly those extras. **TensorRT** is greyed out where it can't
+be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.
 
 ### Keeping sleap-nn up to date
 
-The panel reports the installed `sleap-nn` version, links to its release notes,
-and offers **Update** or **Force reinstall**. `uv` itself can be updated from the
-same place.
+The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
+version), links to release notes, and offers **Update** when a newer version is
+out, and **Reinstall** at any time.
+Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
+releases `<0.5`), **Latest** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for
+native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
+**Dev** ([a branch](#dev-branches)). `uv` itself and `sleap-connect` can be
+updated from the same panel; `sleap-connect` has its own channel, **Latest** or
+**Dev**.
 
 !!! tip "No GPU? No problem"
 
@@ -169,6 +208,74 @@ same place.
     real. Or pair the app with a **remote worker** that has a GPU and send
     training and inference jobs to it — this works from the browser too. See
     [Remote Compute](guides/remote-compute.md).
+
+### AI apps
+
+**Allow AI apps to control SLEAP**, in **Preferences ▸ Privacy & integrations**
+([Preferences](guides/preferences.md)), lets AI apps on this computer —
+Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
+other app that speaks MCP — work with the project you have open. It is off until
+you turn it on, and exists only in the desktop app.
+
+With it on, what an AI app you allow can do comes in levels. Turn them on and
+off under **What AI apps may do** there, or in the Environment panel's **AI apps**
+section:
+
+| Level | What AI apps can do | On at first |
+|---|---|---|
+| **Look** | See the open project: videos, labels, predictions and [Label QC](guides/label-qc.md) flags. Always on | Yes |
+| **Suggest** | Propose changes, such as fixes for Label QC flags or corrected poses. Nothing changes until you accept them | Yes |
+| **Navigate** | Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project | No |
+| **Edit** | Change labels directly. Each change is one Undo step named after the AI app | No |
+| **Run jobs** | Train, predict and save on this computer. SLEAP asks you before each one | No |
+
+Preferences asks before turning on **Edit** or **Run jobs**. AI apps can't delete
+files or change settings.
+
+To set an app up, turn the switch on, click **Connect an AI app…** in the
+Environment panel's **AI apps** section and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the app's config file after showing you the change and
+backing the file up). Every app runs the same small helper SLEAP installs in
+`~/.sleap/app/bin`, so the setup holds no password or token.
+
+**Copy prompt to connect**, next to it, copies a message to paste into any AI
+app instead: it gives the app that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the app can add SLEAP itself or tell
+you where to. It also tells the app that a [remote worker](guides/remote-compute.md)'s
+pairing invite comes from SLEAP's **Connect** window, so it asks you for one
+rather than making one up.
+
+The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the app gives itself, which SLEAP can't check, so allow it only if you
+just asked that app to use SLEAP. Your answer is remembered per app; the **AI
+apps** section lists the apps you've answered, with **Revoke** (or **Forget**) to
+make an app ask again.
+
+One SLEAP window answers AI apps at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show **Connect AI apps
+to this window** to take over.
+
+### Accounts
+
+Some training and model features use accounts with outside services. Manage
+them in **Preferences ▸ Accounts** ([Preferences](guides/preferences.md), ++cmd+comma++); each shows whether this
+computer is signed in, and where the sign-in comes from.
+
+| Account | Used for | Where the sign-in is kept |
+|---|---|---|
+| **Weights & Biases** | Logging training runs to wandb.ai, when a training config turns W&B on | The `api.wandb.ai` entry in `~/.netrc` (`_netrc` on Windows), where `wandb login` keeps it. The `WANDB_API_KEY` environment variable wins if set |
+| **Hugging Face** | Downloading pretrained backbones and models that need an account | `~/.cache/huggingface/token` (or `$HF_HOME/token`), where `huggingface-cli login` keeps it. The `HF_TOKEN` environment variable wins if set |
+| **SLEAP Share** | Uploading projects to slp.sh and listing your uploads ([more](guides/import-export.md#sleap-share-account)) | The app's own storage (desktop: `~/.sleap/app`) |
+
+SLEAP doesn't keep its own copy of the Weights & Biases or Hugging Face key: it
+checks the key with the service, then saves it where that tool looks, so signing
+in here, or with the tool's own `login` command, works for both. **Sign out**
+removes it from there. A sign-in that comes from an environment variable can only
+be changed by changing the variable.
+
+These sign-ins are for training and inference on this computer, in the desktop
+app. Jobs on a [SLEAP Connect](guides/remote-compute.md) worker use the
+worker's own sign-ins.
 
 ### Checking what the app sees
 

@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
+import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { loadSlp, readSlpStreaming } from "@/lib/slpRead";
 import type { JobResult } from "@/lib/sleapConnect";
 import type { ProcessEvent } from "@/platform/backend";
@@ -16,6 +17,7 @@ import {
 } from "@/lib/multiSkeletonInference";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { toast } from "@/lib/notify";
+import { isTauri } from "@/platform/index";
 import { appendLogLine, lastErrorLine, subprocessFailureMessage } from "@/lib/processLog";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
 import { mergeModeForRun } from "@/lib/predictionMergeMode";
@@ -46,6 +48,21 @@ export type PipelineType =
    * larger skeleton it's a `PredictedCentroid` (see `centroidOutput`).
    */
   | "centroid";
+
+import {
+  normalizeIntegralRefinement,
+  type ChiralityView,
+  type InferencePrecision,
+  type InferenceSlpVersion,
+  type IntegralRefinementMethod,
+} from "@/platform/inferenceArgs";
+export {
+  normalizeIntegralRefinement,
+  type ChiralityView,
+  type InferencePrecision,
+  type InferenceSlpVersion,
+  type IntegralRefinementMethod,
+};
 
 export interface InferenceConfig {
   // Pipeline
@@ -82,16 +99,32 @@ export interface InferenceConfig {
   runtime: "auto" | "onnx" | "tensorrt";
   maxInstances: number | null;
   peakThreshold: number;
-  /**
-   * Box pipelines only: sleap-nn's `--bbox_nms_iou`, the IoU above which two
-   * detected boxes of one class are merged into the higher-scoring one.
-   * `null` keeps the model's default (0.45 for SSD, off for CenterNet).
-   */
-  bboxNmsIou: number | null;
 
-  // Bottom-up advanced
-  integralRefinement: boolean;
+  // Peak refinement & bottom-up advanced
+  integralRefinement: IntegralRefinementMethod | boolean;
   integralPatchSize: number;
+  /** Forward-pass autocast precision (sleap-nn >= 0.4.0a0, CUDA checkpoints). */
+  precision?: InferencePrecision;
+  /** Upload batches to GPU before resizing/cropping (`--upload_batches`, CUDA). */
+  uploadBatches?: boolean;
+  /** Horizontal flip test-time augmentation (`--flip_test`, centered-instance). */
+  flipTest?: boolean;
+  /** COCO/mmpose instance rescoring (`--rescore`). */
+  rescore?: boolean;
+  /** Class-wise IoU NMS threshold for box detectors (`--bbox_nms_iou`). */
+  bboxNmsIou?: number | null;
+  /** Visibility rescoring exponent for keypoint DETR detectors (`--bbox_vis_beta`, sleap-nn >= 0.4.0a2). */
+  bboxVisBeta?: number | null;
+  /** Minimum ProbPose in-crop probability to retain keypoints (`--probpose_threshold`, sleap-nn >= 0.4.0a2). */
+  probposeThreshold?: number | null;
+  /** Handedness prior for view-factored chirality models (`--chirality_view`, sleap-nn >= 0.4.0a2). */
+  chiralityView?: ChiralityView;
+  /** Stage-2 Pose-OKS duplicate NMS threshold in [0, 1] (`--pose_nms_oks_threshold`, sleap-nn >= 0.4.0a2). */
+  poseNmsOksThreshold?: number | null;
+  /** Box-IoU threshold in [0, 1] for unconditional duplicate suppression when Pose-NMS is enabled (`--pose_nms_box_iou`, sleap-nn >= 0.4.0a2). */
+  poseNmsBoxIou?: number | null;
+  /** Output .slp file layout (`--slp_version`, sleap-nn >= 0.4.0a0). */
+  slpVersion?: InferenceSlpVersion;
   nPoints: number;
   maxEdgeLengthRatio: number;
   distPenaltyWeight: number;
@@ -187,6 +220,8 @@ interface InferenceState {
   minimized: boolean;
   outputPath: string | null;
   startedAt: number | null;
+  /** Whether the current/last inference run targeted a remote Connect worker. */
+  _isRemote: boolean;
   /**
    * A completed remote job's result(s), fetched but deliberately NOT yet
    * merged — the app only ever learns of remote completion while it's
@@ -247,6 +282,7 @@ const initialState = {
   minimized: false,
   outputPath: null as string | null,
   startedAt: null as number | null,
+  _isRemote: false,
   pendingRemoteMerge: null as PendingRemoteMerge | null,
 };
 
@@ -266,6 +302,10 @@ async function mergePredictionsIntoProject(
     predictions.labeledFrames?.length ?? 0,
     predictions.tracks?.length ?? 0,
   );
+  // A View only project asks to allow editing first; on a decline this throws
+  // PredictionsNotMerged, and callers keep the predictions pending.
+  const { ensurePredictionsMergeable } = await import("@/lib/slpAccess");
+  await ensurePredictionsMergeable();
   if (trackOnly) {
     await commandContext.execute(MergeTracks, { retracked: predictions, videoTarget });
   } else {
@@ -293,6 +333,12 @@ export async function loadAndMergePredictionBytes(
   const predictions = await loadSlp(bytes, {
     openVideos: false,
     h5: { filenameHint },
+    // A job's own output, read once to merge into the project; the file
+    // itself is not written again. An SLP format 3.0 file opens for editing
+    // without asking: the predictions become part of the project, and the
+    // project's saves write the 2.x layout, which drops any metadata or
+    // not-labeled marks they carry, as for the project's own records.
+    format3: "edit",
   });
   await mergePredictionsIntoProject(predictions, mode, trackOnly, videoTarget, skeleton);
 }
@@ -318,22 +364,46 @@ export async function loadAndMergePredictionBytes(
  */
 export async function loadRemotePredictions(
   result: JobResult,
+  opts?: { allowRelayedOverride?: boolean; workerId?: string },
 ): Promise<Awaited<ReturnType<typeof loadSlp>> | null> {
   const ref = result.resultBlobs?.predictions;
   if (!ref) return null;
   const { useConnectStore } = await import("@/stores/connectStore");
-  const { activeTransport, _client } = useConnectStore.getState();
+  const connectState = useConnectStore.getState();
+  const { activeTransport, _client, selectedWorkerId, connections, connectionPaths } = connectState;
+  const workerId = opts?.workerId ?? selectedWorkerId;
+  const route = (workerId ? connections?.[workerId]?.route : undefined) ?? activeTransport;
 
-  if (activeTransport === "iroh") {
+  if (route === "iroh") {
+    const { evaluateRelayTransferGuard, RelayedTransferBlockedError } = await import(
+      "@/lib/protocolV1/relayGuard"
+    );
+    const pathInfo = workerId ? connectionPaths?.[workerId] : undefined;
+    const guard = evaluateRelayTransferGuard({ route, pathInfo, bytes: ref.size });
+    if (
+      guard.kind === "block-hard" ||
+      (guard.kind === "warn-overridable" && !opts?.allowRelayedOverride)
+    ) {
+      throw new RelayedTransferBlockedError(guard);
+    }
+
     const connId = _client?.authenticated ? _client.irohConnectionId : null;
     if (connId === null || connId === undefined) throw new Error("Not connected to a worker");
     const { createTauriIrohBlobRangeSource } = await import("@/lib/protocolV1/tauriIrohBlob");
-    const { source, dispose } = createTauriIrohBlobRangeSource(connId, ref.sha256, ref.size);
+    const { source, dispose } = createTauriIrohBlobRangeSource(
+      connId,
+      ref.sha256,
+      ref.size,
+      undefined,
+      { chunkHashesSha256: ref.chunk_hashes_sha256 },
+    );
     try {
       return await readSlpStreaming(source, {
         openVideos: false,
         lazy: false,
         filenameHint: `${result.jobId}.predictions.slp`,
+        // A job's output (see loadAndMergePredictionBytes): no question.
+        format3: "edit",
       });
     } finally {
       await dispose();
@@ -344,6 +414,8 @@ export async function loadRemotePredictions(
   return loadSlp(bytes, {
     openVideos: false,
     h5: { filenameHint: `${result.jobId}.predictions.slp` },
+    // A job's output (see loadAndMergePredictionBytes): no question.
+    format3: "edit",
   });
 }
 
@@ -389,6 +461,10 @@ async function pendingMergeSkeleton(ref: PendingMergeSkeleton): Promise<Skeleton
  * failure; the caller keeps its pending state so the action stays retriable.
  */
 export async function mergeRemoteResults(pending: PendingRemoteMerge): Promise<void> {
+  // Ask before fetching anything when the project is View only (and again,
+  // as a no-op, per merge below).
+  const { ensurePredictionsMergeable } = await import("@/lib/slpAccess");
+  await ensurePredictionsMergeable();
   // "Clear all" is scoped to a skeleton on a multi-skeleton project, so it
   // applies to the first result of EACH skeleton (see mergeModeForRun).
   // The index counts merges that happened, so a result with no predictions
@@ -428,6 +504,7 @@ async function runLocalSkeletonRuns(
   projectPath: string | null,
   labels: Labels,
   set: StoreSet,
+  labelsCopy?: import("@/lib/jobLabelsFile").JobLabelsCopy,
 ): Promise<void> {
   const {
     configForSkeletonRun,
@@ -503,7 +580,7 @@ async function runLocalSkeletonRuns(
         const inputLabels = runNeedsSkeletonCopy(labels, cfg, useAppStore.getState().frameIdx)
           ? labelsForSkeleton(labels, skeleton)
           : undefined;
-        const result = await runInference(cfg, projectPath, handler, { inputLabels, outputTag, skeleton });
+        const result = await runInference(cfg, projectPath, handler, { inputLabels, outputTag, skeleton, labelsCopy });
         if (cancelled()) return;
         if (result.nothingToPredict) {
           set((s) => ({
@@ -635,11 +712,83 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
         return;
       }
     }
+    // predict_options_v3 version & capability guard: only triggers when any of
+    // the 5 sleap-nn >= 0.4.0a2 options is non-default.
+    {
+      const { nonDefaultPredictOptionsV3 } = await import("@/platform/inferenceArgs");
+      if (nonDefaultPredictOptionsV3(config).length > 0) {
+        if (remoteOpts?.remote) {
+          const [{ useConnectStore }, { remotePredictOptionsV3Problem }] = await Promise.all([
+            import("@/stores/connectStore"),
+            import("@/lib/remoteVersionGuard"),
+          ]);
+          const connectState = useConnectStore.getState();
+          let wInfo = connectState.workerInfo?.[remoteOpts.workerId];
+          if (!wInfo && connectState.connectionStatus === "connected") {
+            await connectState.refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+            wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+          }
+          const v3Problem = remotePredictOptionsV3Problem(config, wInfo);
+          if (v3Problem) {
+            set({ status: "error", error: v3Problem });
+            toast.error("Worker does not support selected inference options", {
+              description: v3Problem,
+            });
+            return;
+          }
+        } else {
+          const [
+            { useEnvironmentStore },
+            { installedSleapNnVersion },
+            { localPredictOptionsV3Problem },
+          ] = await Promise.all([
+            import("@/stores/environmentStore"),
+            import("@/lib/sleapNnVersion"),
+            import("@/lib/remoteVersionGuard"),
+          ]);
+          const localVersion = installedSleapNnVersion(useEnvironmentStore.getState());
+          const v3Problem = localPredictOptionsV3Problem(config, localVersion);
+          if (v3Problem) {
+            set({ status: "error", error: v3Problem });
+            toast.error("Local sleap-nn does not support selected inference options", {
+              description: v3Problem,
+            });
+            return;
+          }
+        }
+      }
+    }
+    // The predictions come back into the project: a View only project asks
+    // to allow editing first (Cancel stops the job). A local job reads a
+    // 2.x copy of the project only when sleap-nn is < 0.4.0a0 (or unknown),
+    // in which case nodes not labeled are announced as hidden; local sleap-nn
+    // >= 0.4.0a0 reads SLP 3.0 natively, and a remote job reads its own file.
+    {
+      const [{ confirmJobFromProject }, { localSleapNnSupportsSlp3 }] = await Promise.all([
+        import("@/lib/slpAccess"),
+        import("@/lib/jobLabelsFile"),
+      ]);
+      const buildsFromProject = !remoteOpts?.remote && !(await localSleapNnSupportsSlp3());
+      if (!(await confirmJobFromProject("inference", { buildsFromProject }))) {
+        return;
+      }
+    }
 
     // Local inference reads the saved project file (see runInference); a run
     // on it while the window holds unsaved labels would predict the wrong
     // frames and miss newly labeled ones for "exclude user labeled".
     if (!remoteOpts?.remote) {
+      // "Share This Computer" running a remote job holds the GPU: refuse local
+      // inference up front (Rust's run_python_command enforces it too).
+      if (isTauri) {
+        const { localGpuBlockReason } = await import("@/stores/managedWorkerStore");
+        const blocked = await localGpuBlockReason("inference");
+        if (blocked) {
+          set({ status: "error", error: blocked });
+          toast.error("Local inference can't start", { description: blocked });
+          return;
+        }
+      }
       const { confirmSaveBeforeRun } = await import("@/lib/unsavedGuard");
       if (!(await confirmSaveBeforeRun(useAppStore.getState().projectPath, "inference"))) return;
     }
@@ -653,6 +802,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       minimized: false,
       outputPath: null,
       startedAt: Date.now(),
+      _isRemote: !!remoteOpts?.remote,
     });
 
     if (remoteOpts?.remote) {
@@ -836,11 +986,21 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
 
       console.log("[inference] Starting with config:", config);
       const { handleProcessEvent } = useInferenceStore.getState();
-      if (multiSkeleton) {
-        await runLocalSkeletonRuns(config, projectPath, labels, set);
-        return;
-      }
+      // One 2.x copy of the project for the whole job when its file is still
+      // in SLP format 3.0 (written on first need, shared by the per-video
+      // runs), deleted when the job ends.
+      const { createJobLabelsCopy } = await import("@/lib/jobLabelsFile");
+      const labelsCopy = createJobLabelsCopy("inference", (line) =>
+        set((s) => ({ log: [...s.log, line] })),
+      );
+      // Hold "Share This Computer"'s GPU lock across every per-video run.
+      let gpuHold: import("@/lib/localGpuHold").LocalGpuHold | null = null;
       try {
+        gpuHold = await (await import("@/lib/localGpuHold")).beginLocalGpuHold("inference");
+        if (multiSkeleton) {
+          await runLocalSkeletonRuns(config, projectPath, labels, set, labelsCopy);
+          return;
+        }
         if (config.frameRange === "random") {
           // "random (all videos)": run per-video, merge each result
           const multiVideoHandler = (event: ProcessEvent) => {
@@ -874,7 +1034,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
               progress: null,
               log: [...s.log, `— Video ${vi + 1}/${labels.videos.length}: sampling ${Math.min(config.sampleCount, nFrames)} of ${nFrames} frames...`],
             }));
-            const result = await runInference(perVideoConfig, projectPath, multiVideoHandler);
+            const result = await runInference(perVideoConfig, projectPath, multiVideoHandler, labelsCopy);
             if (result.outputPath) {
               set({ outputPath: result.outputPath });
               const platform = await getPlatform();
@@ -907,6 +1067,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
               { ...config, videoIndex: vi, frameRange: "video" },
               projectPath,
               perVideoHandler,
+              labelsCopy,
             );
             if (useInferenceStore.getState().status === "cancelled") return;
             if (result.nothingToPredict) {
@@ -938,7 +1099,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
           }
           set({ status: "completed" });
         } else {
-          const result = await runInference(config, projectPath, handleProcessEvent);
+          const result = await runInference(config, projectPath, handleProcessEvent, labelsCopy);
           if (result.nothingToPredict) {
             set({ status: "idle" });
             const { toast } = await import("@/lib/notify");
@@ -966,6 +1127,9 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
           status: "error",
           error: `Failed to start inference: ${e instanceof Error ? e.message : String(e)}`,
         });
+      } finally {
+        await labelsCopy.release();
+        await gpuHold?.release();
       }
     }
   },
@@ -1033,7 +1197,9 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       // used to force a full job resubmit to recover from what's often just
       // a flaky fetch.
       set({
-        error: `Failed to fetch/merge remote result: ${e instanceof Error ? e.message : String(e)}`,
+        error: (e as Error)?.name === "PredictionsNotMerged"
+          ? (e as Error).message
+          : `Failed to fetch/merge remote result: ${e instanceof Error ? e.message : String(e)}`,
       });
     }
   },
@@ -1051,6 +1217,8 @@ interface SkeletonInferenceSettingsState {
   update: (key: string, patch: Partial<SkeletonInferenceSettings>) => void;
   /** Back to defaults for one skeleton. */
   resetSkeleton: (key: string) => void;
+  /** Back to defaults for every skeleton (Reset Preferences, Reset inference defaults). */
+  resetAll: () => void;
 }
 
 /**
@@ -1076,14 +1244,16 @@ export const useSkeletonInferenceSettingsStore = create<SkeletonInferenceSetting
           delete next[key];
           return { bySkeleton: next };
         }),
+      resetAll: () => set({ bySkeleton: {} }),
     }),
     {
       name: SKELETON_INFERENCE_SETTINGS_STORAGE_KEY,
-      storage: createJSONStorage(() => localStorage),
+      storage: crossWindowStorage<{ bySkeleton: SkeletonInferenceSettingsState["bySkeleton"] }>(),
       partialize: (s) => ({ bySkeleton: s.bySkeleton }),
     },
   ),
 );
+followOtherWindows(useSkeletonInferenceSettingsStore);
 
 /** One skeleton's settings (saved ones, filled out with defaults). */
 export function skeletonInferenceSettings(

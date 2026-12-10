@@ -12,7 +12,11 @@ describe("isImageSequenceVideo", () => {
   it("detects a single image-extension filename", () => {
     expect(isImageSequenceVideo(new Video({ filename: "frames/img.00.jpg" }))).toBe(true);
     expect(isImageSequenceVideo(new Video({ filename: "a.PNG" }))).toBe(true);
-    expect(isImageSequenceVideo(new Video({ filename: "b.tiff" }))).toBe(true);
+  });
+
+  it("treats a single .tif/.tiff as a TIFF stack, not a 1-image sequence", () => {
+    expect(isImageSequenceVideo(new Video({ filename: "b.tiff" }))).toBe(false);
+    expect(isImageSequenceVideo(new Video({ filename: "C:\\scope\\stack.TIF" }))).toBe(false);
   });
 
   it("detects a list of image paths", () => {

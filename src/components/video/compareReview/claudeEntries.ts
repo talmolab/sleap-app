@@ -1,14 +1,14 @@
 /**
- * Claude's corrections in the Review disagreements window: which queue items
+ * the AI app's corrections in the Review disagreements window: which queue items
  * they belong to, and their poses for drawing.
  *
- * The window's queue is the models' disagreements plus Claude's corrections
+ * The window's queue is the models' disagreements plus the AI app's corrections
  * on the video. A correction whose prediction is one of the disagreeing
- * animals joins that item (a "Claude's suggestion" pane next to the models');
+ * animals joins that item (a "the AI app's suggestion" pane next to the models');
  * any other (a low-confidence prediction, or no models loaded) is an item of
  * its own, with the project's prediction as the one "model" pane. Items are
- * worst first: a disagreement by its largest spread, a Claude-only item by
- * how far Claude's fix moves a node (px).
+ * worst first: a disagreement by its largest spread, a the AI app-only item by
+ * how far the AI app's fix moves a node (px).
  */
 import { correctionResult, proposalInstance, type Proposal } from "@/stores/proposalStore";
 import { matchGate, meanNodeDistance } from "@/lib/modelOverlay/matching";
@@ -20,7 +20,7 @@ export type ReviewEntry =
       key: string;
       frame: number;
       group: ReviewGroup;
-      /** Claude's correction of this animal's prediction, if any. */
+      /** the AI app's correction of this animal's prediction, if any. */
       claude: Proposal | null;
       sortPx: number;
     }
@@ -31,7 +31,7 @@ function ownNodeNames(p: Proposal, fallback: readonly string[]): readonly string
   return (proposalInstance(p) ?? correctionResult(p))?.skeleton.nodeNames ?? fallback;
 }
 
-/** The prediction Claude looked at, `[x0, y0, …]` in `nodeNames` order (NaN where not visible). */
+/** The prediction the AI app looked at, `[x0, y0, …]` in `nodeNames` order (NaN where not visible). */
 export function proposalPoseXy(p: Proposal, nodeNames: readonly string[]): Float64Array {
   const pose = JSON.parse(p.fingerprint) as [number | null, number | null, boolean][];
   const own = ownNodeNames(p, nodeNames);
@@ -46,7 +46,7 @@ export function proposalPoseXy(p: Proposal, nodeNames: readonly string[]): Float
   return out;
 }
 
-/** Claude's corrected pose, same order: the prediction with Claude's moves; nodes it hides are NaN. */
+/** the AI app's corrected pose, same order: the prediction with the AI app's moves; nodes it hides are NaN. */
 export function correctedPoseXy(p: Proposal, nodeNames: readonly string[]): Float64Array {
   const out = proposalPoseXy(p, nodeNames);
   const own = ownNodeNames(p, nodeNames);
@@ -59,7 +59,7 @@ export function correctedPoseXy(p: Proposal, nodeNames: readonly string[]): Floa
   return out;
 }
 
-/** Indices (in `nodeNames` order) of the nodes Claude moves or hides. */
+/** Indices (in `nodeNames` order) of the nodes the AI app moves or hides. */
 export function changedNodes(p: Proposal, nodeNames: readonly string[]): number[] {
   const own = ownNodeNames(p, nodeNames);
   return Object.keys(p.after)
@@ -67,7 +67,7 @@ export function changedNodes(p: Proposal, nodeNames: readonly string[]): number[
     .filter((i) => i >= 0);
 }
 
-/** How far Claude's fix moves a node, at most (px; 0 for "as is" or only hiding nodes). */
+/** How far the AI app's fix moves a node, at most (px; 0 for "as is" or only hiding nodes). */
 export function claudeMovePx(p: Proposal): number {
   let max = 0;
   for (const [k, v] of Object.entries(p.after)) {
@@ -78,8 +78,8 @@ export function claudeMovePx(p: Proposal): number {
 }
 
 /**
- * The window's queue: each disagreement (with Claude's correction of that
- * animal attached, when there is one) plus Claude's other corrections, worst
+ * The window's queue: each disagreement (with the AI app's correction of that
+ * animal attached, when there is one) plus the AI app's other corrections, worst
  * first. Only the newest correction per prediction counts.
  */
 export function buildEntries(

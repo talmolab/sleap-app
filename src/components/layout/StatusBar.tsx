@@ -3,23 +3,72 @@
  * Includes UI scale controls on the right side.
  */
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
+import { useSlpAccessNonce, useSlpFormatStore } from "@/stores/slpFormatStore";
+import {
+  isManagedWorkerActive,
+  useManagedWorkerStore,
+  type ManagedWorkerStatus,
+} from "@/stores/managedWorkerStore";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { Crosshair, Minus, Pencil, Plus } from "lucide-react";
+import { Crosshair, Minus, Pencil, Plus, Settings } from "lucide-react";
+import { openPreferences } from "@/stores/preferencesStore";
 import { isTauri } from "../../platform/index";
+import { AiConnectedIndicator } from "./AiConnectedIndicator";
 import { computeStatusStats, formatLabeledCount, instancesToShowCount } from "@/lib/statusStats";
+import {
+  describeFormat3Features,
+  inspectProjectFormat,
+  maybeNotifyFormat3Upgrade,
+} from "@/lib/slpFormatStatus";
 import { useShortcut } from "@/lib/shortcutPrefs";
 import { formatShortcut } from "@/lib/formatShortcut";
+import { cn } from "@/lib/utils";
+
+/** Concise label for the clickable Desktop managed-worker StatusBar pill. */
+export function formatManagedWorkerStatusPill(status: ManagedWorkerStatus): string {
+  if (status.state === "starting") return "Sharing · Starting…";
+  if (status.running_jobs > 0) {
+    return `Sharing · ${status.running_jobs} job${status.running_jobs === 1 ? "" : "s"}`;
+  }
+  if (status.network_scope === "remote") return "Sharing · Remote";
+  return "Sharing · Idle";
+}
+
+/*
+ * Text tones in the status bar follow one rule:
+ *   - values (the project name, counts, frame numbers, track names, the zoom
+ *     percentage) are `text-foreground`;
+ *   - the words around them ("Video", "Frame", "Labeled:", "in video"),
+ *     neutral chips and icon controls are `text-muted-foreground`, brightening
+ *     on hover when they're clickable.
+ * Colour (amber, red, sky, emerald) is kept for state that needs attention.
+ *
+ * Everything uses the app's UI font. `.tabular-nums` is remapped to a
+ * monospace font in index.css, so fixed-width digits here use the bare
+ * `font-variant-numeric` property instead.
+ */
+const TABULAR = "[font-variant-numeric:tabular-nums]";
+
+/** A value inside a status-bar item (see the tone rule above). */
+function V({ children }: { children: ReactNode }) {
+  return <span className="text-foreground">{children}</span>;
+}
 
 export function StatusBar() {
   const filename = useAppStore((s) => s.filename);
@@ -40,8 +89,29 @@ export function StatusBar() {
   const frameRange = useAppStore((s) => s.frameRange);
   const labelingMode = useAppStore((s) => s.labelingMode);
   const showInstances = useAppStore((s) => s.showInstances);
+  const slpAccessNonce = useSlpAccessNonce((s) => s.nonce);
+  const managedWorkerStatus = useManagedWorkerStore((s) => s.status);
+  const [formatPopoverOpen, setFormatPopoverOpen] = useState(false);
 
-  const platformLabel = isTauri ? "Tauri FS" : "Browser";
+  const platformLabel = isTauri ? "Desktop" : "Browser";
+  const showManagedWorkerPill = isTauri && isManagedWorkerActive(managedWorkerStatus);
+
+  // Live SLP format status (SLP 2.x vs SLP 3.0 vs pending upgrade). Keyed on
+  // edits, dirty flag, and format access changes — NOT frameIdx — so frame
+  // stepping never re-scans the project.
+  const formatStatus = useMemo(
+    () => inspectProjectFormat(labels),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [labels, editSeq, hasChanges, slpAccessNonce]
+  );
+
+  // One-time non-blocking info toast when a 2.x project first acquires
+  // SLP 3.0-only data during an editing session.
+  useEffect(() => {
+    if (labels && formatStatus?.pendingUpgradeFromV2) {
+      maybeNotifyFormat3Upgrade(labels, formatStatus);
+    }
+  }, [labels, formatStatus]);
 
   // videoRevision dep: a deferred backend opening corrects video.shape[0] to the
   // true source count; re-read it so the status bar shows the real frame total.
@@ -69,6 +139,9 @@ export function StatusBar() {
   // Display string for the "show instances" shortcut, e.g. "KeyH" -> "H".
   const showInstancesKey = formatShortcut(useShortcut("show instances"));
   const goToFrameKey = formatShortcut(useShortcut("goto frame"));
+  const placeModeKey = formatShortcut(useShortcut("toggle place mode"));
+  // Leaving placement mode goes through the "clear selection" shortcut.
+  const clearSelectionKey = formatShortcut(useShortcut("clear selection"));
 
   const adjustScale = (delta: number) => {
     const newScale = Math.max(0.75, Math.min(1.5, uiScale + delta));
@@ -81,14 +154,17 @@ export function StatusBar() {
     document.documentElement.style.setProperty("--ui-scale", "1");
   };
 
+  const hasProject = Boolean(filename || labels);
+  const projectLabel = filename || "Unsaved project";
+
   return (
     <div className="flex items-center h-7 px-2 text-xs bg-card border-t border-border text-muted-foreground gap-2 shrink-0">
       {/* Left: project info */}
       <div className="flex items-center gap-2 flex-1 min-w-0 select-text">
-        {filename ? (
+        {hasProject ? (
           <>
             <span className="text-foreground truncate">
-              {filename}
+              {projectLabel}
               {hasChanges ? " *" : ""}
             </span>
             {/* Video index / total. Gate on a valid (>=0) index so a broken/
@@ -96,8 +172,8 @@ export function StatusBar() {
             {stats.videoIndex >= 0 && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />
-                <span className="tabular-nums whitespace-nowrap">
-                  Video {stats.videoIndex + 1} / {stats.totalVideos}
+                <span className="whitespace-nowrap">
+                  Video <V>{stats.videoIndex + 1} / {stats.totalVideos}</V>
                 </span>
               </>
             )}
@@ -106,25 +182,35 @@ export function StatusBar() {
               type="button"
               title={goToFrameKey ? `Go to frame (${goToFrameKey})` : "Go to frame"}
               onClick={() => useAppStore.getState().setGoToFrameDialogOpen(true)}
-              className="tabular-nums whitespace-nowrap cursor-pointer select-none rounded-sm px-1 -mx-1 hover:text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="whitespace-nowrap cursor-pointer select-none rounded-sm px-1 -mx-1 hover:text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
               {/* 0-based frame index (matches the seekbar/overlay convention). */}
-              Frame {frameIdx.toLocaleString()}
-              {totalFrames !== null ? ` / ${(totalFrames - 1).toLocaleString()}` : ""}
+              Frame{" "}
+              <span className={cn("text-foreground", TABULAR)}>
+                {frameIdx.toLocaleString()}
+                {totalFrames !== null ? ` / ${(totalFrames - 1).toLocaleString()}` : ""}
+              </span>
             </button>
             <Separator orientation="vertical" className="h-3.5" />
             <span className="whitespace-nowrap">
-              Labeled: {formatLabeledCount(stats.userInVideo, stats.negativeInVideo)}
-              {stats.totalVideos > 1
-                ? ` in video, ${formatLabeledCount(stats.userInProject, stats.negativeInProject)} in project`
-                : ""}
+              Labeled: <V>{formatLabeledCount(stats.userInVideo, stats.negativeInVideo)}</V>
+              {stats.totalVideos > 1 && (
+                <>
+                  {" in video, "}
+                  <V>{formatLabeledCount(stats.userInProject, stats.negativeInProject)}</V>
+                  {" in project"}
+                </>
+              )}
             </span>
             {stats.predictedInVideo > 0 && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />
                 <span className="whitespace-nowrap">
-                  Predicted: {stats.predictedInVideo.toLocaleString()} (
-                  {stats.predictedPct.toFixed(2)}%) in video
+                  Predicted:{" "}
+                  <V>
+                    {stats.predictedInVideo.toLocaleString()} ({stats.predictedPct.toFixed(2)}%)
+                  </V>{" "}
+                  in video
                 </span>
               </>
             )}
@@ -134,7 +220,9 @@ export function StatusBar() {
                 <span
                   className={`whitespace-nowrap${hidden ? " text-red-500" : ""}`}
                 >
-                  {instanceCount} instance{instanceCount !== 1 ? "s" : ""}
+                  {/* While hidden the whole item is red; don't override that. */}
+                  {hidden ? instanceCount : <V>{instanceCount}</V>} instance
+                  {instanceCount !== 1 ? "s" : ""}
                   {hidden
                     ? showInstancesKey
                       ? ` [Hidden] Press '${showInstancesKey}' to toggle.`
@@ -157,8 +245,11 @@ export function StatusBar() {
                 <span className="whitespace-nowrap">
                   {/* 0-based to stay consistent with the Frame counter above.
                       frameRange stores 0-based inclusive indices. */}
-                  Frames {frameRange[0].toLocaleString()}-
-                  {frameRange[1].toLocaleString()} selected
+                  Frames{" "}
+                  <V>
+                    {frameRange[0].toLocaleString()}-{frameRange[1].toLocaleString()}
+                  </V>{" "}
+                  selected
                 </span>
               </>
             )}
@@ -167,15 +258,27 @@ export function StatusBar() {
                 <Separator orientation="vertical" className="h-3.5" />
                 <Badge
                   variant={isPredicted ? "outline" : "default"}
-                  className="text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal"
+                  className={cn(
+                    "text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal",
+                    // Outline is a neutral chip (muted, like Browser/Desktop);
+                    // "User" keeps the primary colour as a state colour.
+                    isPredicted && "text-muted-foreground"
+                  )}
                 >
                   {isPredicted ? "Pred" : "User"}
                 </Badge>
                 <span className="whitespace-nowrap">
-                  {instance.track?.name ?? "[no track]"} ({instance.nVisible}/
-                  {instance.points.length} nodes)
-                  {isPredicted &&
-                    ` score=${instance.score.toFixed(3)}`}
+                  {instance.track ? <V>{instance.track.name}</V> : "[no track]"} (
+                  <V>
+                    {instance.nVisible}/{instance.points.length}
+                  </V>{" "}
+                  nodes)
+                  {isPredicted && (
+                    <>
+                      {" score "}
+                      <V>{instance.score.toFixed(3)}</V>
+                    </>
+                  )}
                 </span>
               </>
             )}
@@ -185,51 +288,196 @@ export function StatusBar() {
         )}
       </div>
 
-      {/* Right: platform indicator, interaction mode + UI scale controls */}
+      {/* Right: format status pill, platform indicator, interaction mode + UI scale controls */}
       <TooltipProvider delayDuration={300}>
         <div className="flex items-center gap-0.5 shrink-0">
+          {hasProject && formatStatus && (
+            <>
+              <Popover open={formatPopoverOpen} onOpenChange={setFormatPopoverOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    data-testid="status-slp-format-pill"
+                    title="View SLP file format details and export options"
+                    className={cn(
+                      "inline-flex items-center h-4 px-1.5 rounded-sm border text-[10px] font-normal leading-none whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                      formatStatus.pendingUpgradeFromV2 || formatStatus.viewOnly
+                        ? "border-amber-500/60 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20"
+                        : formatStatus.willWriteFormat3
+                          ? "border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20"
+                          : "border-border text-muted-foreground hover:text-foreground hover:bg-accent"
+                    )}
+                  >
+                    {formatStatus.pillLabel}
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  side="top"
+                  align="end"
+                  className="w-80 p-3 text-xs space-y-2.5"
+                  data-testid="status-slp-format-popover"
+                >
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-foreground">
+                      {formatStatus.pillLabel}
+                    </div>
+                    <p className="text-muted-foreground">
+                      {formatStatus.viewOnly
+                        ? "Opened View only. Nothing is written until you allow editing."
+                        : formatStatus.pendingUpgradeFromV2
+                          ? filename
+                            ? "Opened from SLP 2.x; saving will upgrade this project to SLP 3.0."
+                            : "Saving will use SLP format 3.0."
+                          : formatStatus.willWriteFormat3
+                            ? "Project saves in SLP format 3.0."
+                            : "Project saves in the SLP 2.x layout."}
+                    </p>
+                  </div>
+
+                  <Separator />
+
+                  <div className="space-y-1">
+                    <div className="font-medium text-foreground">
+                      SLP 3.0 features in project
+                    </div>
+                    {(() => {
+                      const features = describeFormat3Features(formatStatus.summary);
+                      if (features.length === 0) {
+                        return (
+                          <p className="text-muted-foreground">
+                            None (no unlabeled nodes, occluded nodes, metadata, or carried columns).
+                          </p>
+                        );
+                      }
+                      return (
+                        <ul className="list-disc pl-4 space-y-0.5 text-muted-foreground">
+                          {features.map((f) => (
+                            <li key={f}>{f}</li>
+                          ))}
+                        </ul>
+                      );
+                    })()}
+                  </div>
+
+                  <p className="text-[11px] text-muted-foreground leading-snug">
+                    SLP 2.x opens in SLEAP 1.x and all sleap-io versions. SLP 3.0 requires
+                    SLEAP 0.2+ or sleap-io &gt;= 0.10.
+                  </p>
+
+                  <div className="flex justify-end pt-0.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      data-testid="status-export-slp-copy"
+                      onClick={() => {
+                        setFormatPopoverOpen(false);
+                        useSlpFormatStore.getState().openSaveSlpCopyDialog();
+                      }}
+                    >
+                      Export SLP Copy…
+                    </Button>
+                  </div>
+                </PopoverContent>
+              </Popover>
+              <Separator orientation="vertical" className="h-3.5 mx-0.5" />
+            </>
+          )}
+          {showManagedWorkerPill && managedWorkerStatus && (
+            <>
+              <button
+                type="button"
+                data-testid="status-managed-worker-pill"
+                title="This computer is sharing its GPU via SLEAP Connect — click to manage"
+                onClick={() =>
+                  useAppStore.getState().setConnectWindowOpen(true, "this-computer")
+                }
+                className={cn(
+                  "inline-flex items-center gap-1 h-4 px-1.5 rounded-sm border text-[10px] font-normal leading-none whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+                  managedWorkerStatus.state === "starting"
+                    ? "border-amber-500/60 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+                    : managedWorkerStatus.running_jobs > 0
+                      ? "border-sky-500/60 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20"
+                      : "border-emerald-500/60 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20",
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    managedWorkerStatus.state === "starting"
+                      ? "bg-amber-400"
+                      : managedWorkerStatus.running_jobs > 0
+                        ? "bg-sky-400"
+                        : "bg-emerald-400",
+                  )}
+                />
+                {formatManagedWorkerStatusPill(managedWorkerStatus)}
+              </button>
+              <Separator orientation="vertical" className="h-3.5 mx-0.5" />
+            </>
+          )}
+          {isTauri && <AiConnectedIndicator />}
           <Tooltip>
             <TooltipTrigger asChild>
               <Badge
                 variant="outline"
-                className="text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal cursor-default"
+                className="text-[10px] px-1.5 py-0 h-4 rounded-sm font-normal cursor-default text-muted-foreground"
               >
                 {platformLabel}
               </Badge>
             </TooltipTrigger>
             <TooltipContent side="top">
-              <p>File I/O backend: {platformLabel === "Tauri FS" ? "Native filesystem (Tauri plugins)" : "Browser APIs (File System Access / download)"}</p>
+              <p>File I/O backend: {isTauri ? "Native filesystem (Tauri plugins)" : "Browser APIs (File System Access / download)"}</p>
             </TooltipContent>
           </Tooltip>
-          <Separator orientation="vertical" className="h-3.5 mx-0.5" />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant={labelingMode === "place" ? "secondary" : "ghost"}
-                size="icon"
-                className="h-5 w-5"
-                disabled={!instance}
-                onClick={() => {
-                  const s = useAppStore.getState();
-                  if (s.labelingMode === "place") {
-                    s.exitPlacementMode();
-                  } else if (s.instance) {
-                    s.enterPlacementMode();
-                  }
-                }}
-              >
-                {labelingMode === "place" ? (
-                  <Crosshair className="h-3 w-3" />
-                ) : (
-                  <Pencil className="h-3 w-3" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">
-              <p>{labelingMode === "place" ? "Place mode (Shift+N to switch to Select)" : "Select mode (Shift+N to switch to Place)"}</p>
-            </TooltipContent>
-          </Tooltip>
-          <Separator orientation="vertical" className="h-3.5 mr-1" />
+          {hasProject && (
+            <>
+              <Separator orientation="vertical" className="h-3.5 mx-0.5" />
+              <Tooltip>
+                {/* The span is the trigger: the button is disabled until an
+                    instance is selected, and a disabled button gets no
+                    pointer events, so it could never show its own tooltip. */}
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <Button
+                      variant={labelingMode === "place" ? "secondary" : "ghost"}
+                      size="icon"
+                      className="h-5 w-5"
+                      data-testid="status-labeling-mode-button"
+                      aria-label="Node placement mode"
+                      aria-pressed={labelingMode === "place"}
+                      disabled={!instance}
+                      onClick={() => {
+                        const s = useAppStore.getState();
+                        if (s.labelingMode === "place") {
+                          s.exitPlacementMode();
+                        } else if (s.instance) {
+                          s.enterPlacementMode();
+                        }
+                      }}
+                    >
+                      {labelingMode === "place" ? (
+                        <Crosshair className="h-3 w-3" />
+                      ) : (
+                        <Pencil className="h-3 w-3" />
+                      )}
+                    </Button>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  <p>
+                    {labelingMode === "place"
+                      ? `Node placement mode is on: click to place each node. Click here${clearSelectionKey ? ` or press ${clearSelectionKey}` : ""} to leave.`
+                      : instance
+                        ? `Node placement mode${placeModeKey ? ` (${placeModeKey})` : ""}: place the selected instance's nodes one click at a time`
+                        : `Node placement mode${placeModeKey ? ` (${placeModeKey})` : ""}: select an instance first`}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            </>
+          )}
+          <Separator orientation="vertical" className="h-3.5 ml-0.5 mr-1" />
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -248,7 +496,7 @@ export function StatusBar() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 text-[10px] tabular-nums"
+                className={cn("h-5 w-auto min-w-5 px-0.5 text-[10px] text-foreground", TABULAR)}
                 onClick={resetScale}
               >
                 {Math.round(uiScale * 100)}%
@@ -268,6 +516,20 @@ export function StatusBar() {
               </Button>
             </TooltipTrigger>
             <TooltipContent side="top"><p>Increase text size</p></TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-5 w-5"
+                aria-label="Preferences"
+                onClick={() => openPreferences()}
+              >
+                <Settings className="h-3 w-3" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top"><p>Preferences (Ctrl/⌘+,)</p></TooltipContent>
           </Tooltip>
         </div>
       </TooltipProvider>

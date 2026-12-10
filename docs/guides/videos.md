@@ -1,10 +1,94 @@
 # Videos
 
+## Opening a video on its own
+
+You don't need a project to look at a video. Any of these opens it straight
+into the viewer — frame stepping, zoom and pan, the seekbar and the **View**
+panel all work — inside a new, untitled project:
+
+- **File ▸ Open Video…** (++cmd+shift+o++), or **Open Video…** on the Welcome
+  screen. Pick several files to open them together as one project. The picker
+  also takes TIFF stacks and still images (see below).
+- **File ▸ Open Image Folder…** — every image directly inside a folder, as one
+  video.
+- Drag a video, a TIFF stack, images, or a folder of images onto the Welcome
+  screen.
+- Desktop: **Open With ▸ SLEAP** on a video in your file manager, or pass the
+  video's path when launching the app — the same ways a `.slp` opens.
+
+The window title shows the video's name, as **Untitled (clip.mp4)**. Nothing is
+written anywhere while you only look: closing or opening something else
+doesn't ask to save, and no draft is kept for recovery. Once you start
+labeling — add a node or an instance — it becomes unsaved work like any other
+project, and **File ▸ Save As…** writes a `.slp` that includes the video.
+
+To give a new project a skeleton template first, use **New Project** instead.
+
+Dropping a video onto a window that already has a project asks whether to add
+it to that project or, on desktop, open it on its own in a new window.
+
+A raw HDF5 movie (`.h5`/`.hdf5`) opens directly when it holds one movie whose
+channel order is clear from its shape. If it holds several, or the order can't
+be told, the **New Project** dialog opens with it listed so you can pick the
+dataset and **channels first** / **channels last**.
+
+### TIFF stacks
+
+A `.tif`/`.tiff` file opens as a video with one frame per page — a multi-page
+stack from a microscope or camera, or a single image as a 1-frame video. Stacks
+are read lazily, a page at a time, so a multi-gigabyte file opens without being
+loaded into memory. Uncompressed, LZW, Deflate/zlib and PackBits TIFFs with
+8/16/32-bit integer or 32/64-bit float samples (grayscale, RGB or palette)
+open; anything else (for example JPEG-compressed TIFF) shows a message that
+names the problem and how to re-save the file (e.g. in Fiji, **File ▸ Save As ▸
+Tiff…**).
+
+16-bit and float stacks keep their real values: the **Intensity** section of
+the **View** panel shows the histogram and the min/max window in those units
+(see [View & Display](view.md#intensity)). Exported clips and embedded frames
+use the stack's automatic display range, not the window you set.
+
+ImageJ and OME-TIFF hyperstacks with several Z slices or channels open
+flattened: every plane is one frame (for ImageJ, channel varies fastest, then
+slice, then time). The **Videos** panel's details show the pixel type and a
+note with the T × Z × C layout. There are no separate Z or channel sliders.
+
+If a stack saved from Python opens with the wrong frames, the file doesn't say
+which axis is time. Save it again with time first and its axes named, for example
+`tifffile.imwrite("stack.tif", stack, metadata={"axes": "TYX"})`.
+
+A `.slp` saved with a TIFF stack records it the way Python sleap-io does
+(`TiffVideo`), so it reopens in either. It also records how the file is split
+into frames, so your labels stay on the frames you made them on. On desktop the stack is found again by
+path; in the browser, locate it from the **Videos** panel like any other video.
+
+### Image sequences
+
+Several still images opened together — PNG, JPEG, BMP, or single-page TIFFs —
+become **one** video, one image per frame, in natural order (`frame_2` comes
+before `frame_10`). This works with **Open Video…**, a drop on the Welcome
+screen or the window, **Add Videos**, and the **New Project** dialog:
+
+| You open | You get |
+|---|---|
+| One `.tif`/`.tiff` | A TIFF stack (every page a frame) |
+| One PNG/JPEG/BMP | A 1-frame video |
+| Several still images (single-page TIFFs of one size) | One image-sequence video |
+| Several multi-page TIFFs | One video per file |
+| Videos and images together | Each video on its own, plus one sequence of the images |
+
+A folder works too: **File ▸ Open Image Folder…**, or drop the folder (the
+browser needs a Chromium-based browser to read a dropped or picked folder).
+Only the images directly inside it are used, not subfolders.
+
+On desktop a saved project points at each frame's file, so it reopens with the
+frames where they are. In the browser the project records the file names only.
+
 ## Adding videos
 
 | How | Where |
 |---|---|
-| Drag and drop onto the window | Anywhere |
+| Drag and drop onto the window | Open projects (on the Welcome screen this opens the video on its own — see above) |
 | The video dropzone in **New Project** | New projects |
 | The dropzone in the **Videos** panel — drag files onto it, or click it to browse | Open projects |
 | **File ▸ Add Video from URL…** | Videos served over `https://` |
@@ -18,10 +102,16 @@ panel this list appears in an **Import Videos** dialog. Choose before you click
 
 | Extension | Opened with |
 |---|---|
-| `.mp4` | `mp4box.js` |
+| `.mp4`, `.m4v` | `mp4box.js` |
 | `.webm`, `.mkv`, `.mov`, `.ogg`, `.ogv`, `.ts` | MediaBunny |
 | `.avi`, `.wmv`, `.mpeg`, `.mpg` | web-demuxer |
 | `.seq` | the app's SEQ reader |
+| `.h5`, `.hdf5` (raw movie: one rank-4 pixel array) | the app's HDF5 reader |
+| `.tif`, `.tiff` | sleap-io.js's TIFF reader (stacks; see [TIFF stacks](#tiff-stacks)) |
+| `.png`, `.jpg`, `.jpeg`, `.bmp` | the browser's image decoder (see [Image sequences](#image-sequences)) |
+
+A raw HDF5 movie with 16-bit or float pixels keeps its values, like a TIFF
+stack, and is shown with one automatic display range for the whole movie.
 
 The container only gets the file open; the codec inside it still has to be one
 the app can decode — see [Codecs](#codecs).
@@ -35,7 +125,31 @@ Video decoding uses [WebCodecs](https://developer.mozilla.org/en-US/docs/Web/API
 The file is demuxed by `mp4box.js` (MP4), MediaBunny (WebM, MKV, MOV, Ogg,
 MPEG-TS), or web-demuxer (AVI, WMV, MPEG), which gives frame-accurate seeking
 rather than the approximate seeking you get from an HTML `<video>` element.
-Playback speed runs from 0.25× to 8×.
+Playback runs at the video's own frame rate, up to 60 fps (30 fps when the
+file doesn't say, or when **Preferences ▸ Navigation & playback ▸ Frame rate**
+is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
+(say 200 fps) therefore plays at 60 fps at 1×.
+### Memory and read-ahead
+
+To make stepping and playback instant, each open video keeps recently decoded
+frames in memory and decodes a little ahead of where you are. A decoded frame
+is uncompressed (4 bytes per pixel), so this is where most of the viewer's
+memory goes: 120 frames of a 1600×960 video is about 700 MB, and every video you
+have viewed in a project keeps its own. On a computer that runs short of memory,
+lower these under **Preferences ▸ Navigation & playback ▸ Memory & read-ahead**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Frames kept in memory** | 120 | Decoded frames each open MP4, MOV, MKV, WebM or AVI video keeps. The row shows what that costs for the open video. |
+| **Frames decoded ahead** | 60 | Frames an MP4 decodes past the frame you jump to, so stepping forward from there doesn't wait. Never more than the frames kept in memory allow. |
+| **Decode ahead while playing** | On | Keeps an MP4 decoding ahead of the playhead during playback. Off, playback decodes only when it runs out of frames, which can pause it briefly. |
+| **Read ahead in image sequences** | On | Reads the next few images before you reach them while stepping or playing. |
+| **TIFF stack memory** | 256 MB | Memory each open TIFF stack may use for decoded pages. |
+
+The two toggles apply right away. The sizes are set when a video is opened, so
+a change applies to videos opened from then on: reopen the project to apply it
+to the ones already open. Videos opened from a URL, embedded frames and image
+sequences use built-in sizes.
 
 ## Codecs
 
@@ -120,6 +234,31 @@ numbers, so if the re-encoded copy has a different number of frames and the
 video already has labels, the app won't switch to it (the labels would land on
 the wrong images). The project keeps using the original.
 
+### Trimmed MP4 and MOV videos (edit lists)
+
+Clips cut with `ffmpeg -c copy` (stream copy) often carry an MP4/MOV edit list
+that hides a few leading reference frames before the cut point. Like `ffmpeg`
+and Python SLEAP, SLEAP App skips those hidden frames so frame 0 is the first
+frame actually shown.
+
+Earlier versions of SLEAP App counted those hidden frames, placing labels made
+in them `N` frames too late. When you open a `.slp` project (or locate a
+missing video) that already has user-made labels or suggestions on an MP4/MOV
+file with hidden leading frames, the app detects them and asks per video:
+
+- **Keep as is** *(default, and chosen if you close the prompt)* — keeps frame
+  numbers unchanged. Choose this for labels made in Python SLEAP or another
+  `ffmpeg`-based tool.
+- **Shift N frames earlier** — moves user-made labels (instances, boxes,
+  centroids, masks, label images, ROIs, negative-frame marks) and suggestions
+  `N` frames earlier in one undoable step (**Edit ▸ Undo**), drops any that
+  sat on hidden frames before frame 0, and leaves predictions (and user
+  instances linked to a prediction on the same frame) in place.
+
+Your answer is recorded per video in the project's provenance so you aren't
+asked about that video again. View-only SLP 3.0 projects are left untouched
+and are not prompted.
+
 ## When videos move
 
 A `.slp` project stores paths to its videos. Move the videos, or open the project
@@ -147,7 +286,27 @@ any, the app confirms first.
 
 ## Exporting a labeled clip
 
-**File ▸ Export ▸ Labeled Clip (Video)…** renders a video with the pose overlay
-burned in — for talks, for figures, or for showing a collaborator what the data
-actually looks like. You choose the frame range, which videos to include, and the
-display settings, with a live preview before rendering.
+**File ▸ Export ▸ Labeled Clip (Video)…** (also **View ▸ Render Labeled
+Clip…**) renders a video with the pose overlay burned in — for talks, for
+figures, or for showing a collaborator what the data actually looks like. You
+choose the frame range, which videos to include, and the display settings, with
+a live preview before rendering.
+
+- **Preview.** Scroll to zoom, drag to pan, double-click to fit. The buttons
+  under it step one frame, jump to the previous/next labeled frame or to the
+  clip's start/end, and **Set start**/**Set end** trim the clip at the shown
+  frame (keyboard: ←/→, Shift for 10, Page Up/Down, Home/End). Drag the
+  dialog's corner to resize it, and the bar under the preview to give the
+  preview or the settings more room.
+- **Show encoded** runs each frame you stop on through the encoder with the
+  current settings and shows what the clip will look like, compression
+  artifacts included.
+- **Every frame is written** by default. Turn off **Include unlabeled frames
+  in range** to write only frames with instances, back to back, as older SLEAP
+  did.
+- **Quality** holds a constant quality where the encoder supports it (H.264
+  QP 30 / 25 / 20 / 15 for Low / Medium / High / Very high), so fast motion
+  stays sharp. Where it doesn't, Quality sets a bitrate from the clip's size
+  and frame rate. **Advanced encoding** sets a QP or a target bitrate
+  (variable or constant) directly, the key-frame interval, and whether to
+  prefer the GPU or software encoder.

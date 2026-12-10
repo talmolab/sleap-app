@@ -83,7 +83,7 @@ export function ReuseTrainedModelSection({
 
   const browse = async () => {
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
+      const { open } = await import("@/lib/nativeDialog");
       const selected = await open({ title: `Select a trained ${stage} model folder`, directory: true });
       if (!selected || typeof selected !== "string") return;
       const fsMod = await import("@tauri-apps/plugin-fs");

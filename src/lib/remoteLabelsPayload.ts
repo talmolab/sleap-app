@@ -13,9 +13,15 @@
  * whose `backend == null` is never newly embedded and keeps its `filename`
  * reference (see the spike note in the plan above).
  */
-import { saveSlpToBytes, type Labels } from "@talmolab/sleap-io.js";
+import {
+  saveSlpToBytes,
+  type Labels,
+  type SlpVersion,
+} from "@talmolab/sleap-io.js";
 import { detectPrefixDiff, translatePath } from "@/lib/pathMappings";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
+import { legacyV2WriteOptions, setSourceAccess } from "@/lib/slpFormat";
+import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
 // Warn/block thresholds for inline-embedded `labels_content` (labeled
 // frames' pixel data, sent when the worker can't see one or more original
@@ -74,12 +80,12 @@ function retargetFilename(original: string | string[], workerFirst: string): str
 const LINKABLE_ANNOTATIONS = ["bboxes", "centroids", "masks", "rois"] as const;
 
 /**
- * Puts back the annotation → instance links `Labels.copy()` drops (sleap-io.js
- * 0.5.17 nulls `instance` on every copied box, centroid, mask and ROI). A box
- * linked to its pose is how sleap-nn pairs them, so without this a remote run
- * would train on unlinked boxes. The copy keeps frame, instance and
- * annotation order, so links are restored by position; anything that doesn't
- * line up is left as the copy made it.
+ * Puts back the annotation -> instance links `Labels.copy()` drops (`sleap-io.js`
+ * 0.5.17 / 0.6.0-alpha.2 nulls `instance` on every copied box, centroid, mask
+ * and ROI). A box linked to its pose is how sleap-nn pairs them, so without
+ * this a remote run would train on unlinked boxes. The copy keeps frame,
+ * instance and annotation order, so links are restored by position; anything
+ * that doesn't line up is left as the copy made it.
  */
 export function relinkAnnotationInstances(original: Labels, copy: Labels): void {
   const frames = original.labeledFrames ?? [];
@@ -105,10 +111,25 @@ export function relinkAnnotationInstances(original: Labels, copy: Labels): void 
 export async function buildRemoteLabelsPayload(
   labels: Labels,
   visibility: VideoVisibility[],
-  opts: { embedFramesToPredict: boolean },
+  opts: {
+    embedFramesToPredict: boolean;
+    /**
+     * Explicit opt-in for callers holding a read-only worker inspection copy
+     * (loaded with `format3: "view"` + `userInstancesOnly: true`) that needs
+     * re-pointed video paths serialized into a throwaway job copy. Never
+     * mutates `labels`.
+     */
+    allowViewOnlyCopy?: boolean;
+    /** Target SLP layout for the worker copy (defaults to `"v2"` for legacy worker compat). */
+    slpVersion?: SlpVersion;
+  },
 ): Promise<LabelsPayload> {
+  assertRangeBackendsValid(labels);
   const copy = labels.copy();
   relinkAnnotationInstances(labels, copy);
+  if (opts.allowViewOnlyCopy && copy.sourceFormat?.access === "view") {
+    setSourceAccess(copy, opts.slpVersion === "v3" ? "keep" : "edit");
+  }
   let hiddenCount = 0;
   const embeddedVideos: number[] = [];
   const unavailableVideos: number[] = [];
@@ -147,7 +168,11 @@ export async function buildRemoteLabelsPayload(
   // is for the caller to warn about).
   const embed: boolean | string =
     hiddenCount === 0 ? false : opts.embedFramesToPredict ? "all+suggestions" : "all";
-  const bytes = await saveSlpToBytes(copy, { embed });
+  const writeOpts =
+    opts.slpVersion === "v3"
+      ? { embed, slpVersion: "v3" as const }
+      : legacyV2WriteOptions({ embed });
+  const bytes = await saveSlpToBytes(copy, writeOpts);
 
   return {
     labelsContent: bytesToBase64(bytes),

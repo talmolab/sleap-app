@@ -42,6 +42,39 @@ jobs:
             exit 1
           fi
 
+      # Whether a release is a pre-release is decided by the checkbox on the
+      # GitHub release, never by its version: the updater's `stable` channel
+      # (update_channels.rs) and app.sleap.ai's root and /docs/stable/
+      # (deploy.yml) both read that flag. So an X.Y.Z-N tag published with the
+      # box unticked would be offered to every stable install and deployed as
+      # the stable site. Failing here stops the build, and with it the
+      # latest.json and the deploy that both of those need.
+      #
+      # The flag is read live rather than from the event payload, because a
+      # re-run replays the original payload: after ticking the box, re-running
+      # this job has to pass.
+      - name: Check a pre-release version is flagged as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IS_PRERELEASE="$(gh api "repos/$REPO/releases/tags/$RELEASE_TAG" --jq '.prerelease')"
+          echo "version=$VERSION pre-release flag=$IS_PRERELEASE"
+          case "$VERSION" in
+            *-*)
+              if [ "$IS_PRERELEASE" != "true" ]; then
+                echo "::error::'$RELEASE_TAG' is a pre-release version, but the"\
+                     "GitHub release is not marked as a pre-release, so it would"\
+                     "ship to the stable channel. Edit the release, tick 'Set as"\
+                     "a pre-release', then re-run this workflow."
+                exit 1
+              fi
+              ;;
+          esac
+
   build:
     needs: validate
     # `always()` so workflow_dispatch runs (where `validate` is skipped by its own
@@ -117,16 +150,18 @@ jobs:
         if: matrix.target == 'windows'
         shell: pwsh
         run: |
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'scripts/install.ps1').Path, [ref] $null, [ref] $errors) | Out-Null
-          if ($errors) {
-            foreach ($e in $errors) {
-              Write-Host "::error file=scripts/install.ps1,line=$($e.Extent.StartLineNumber)::$($e.Message)"
+          foreach ($psScript in @('scripts/install.ps1', 'scripts/build-windows-shell-ext.ps1')) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $psScript).Path, [ref] $null, [ref] $errors) | Out-Null
+            if ($errors) {
+              foreach ($e in $errors) {
+                Write-Host "::error file=$psScript,line=$($e.Extent.StartLineNumber)::$($e.Message)"
+              }
+              exit 1
             }
-            exit 1
+            Write-Host "$psScript parses cleanly"
           }
-          Write-Host 'scripts/install.ps1 parses cleanly'
 
           # Smoke test: -Path with a nonexistent file must fail cleanly. It must
           # also fail *legibly* -- Write-Fail throws, so without a top-level catch
@@ -313,10 +348,14 @@ jobs:
           } >> "$GITHUB_ENV"
 
           if [ -n "$NOTARY_APPLE_ID" ] && [ -n "$NOTARY_PASSWORD" ] && [ -n "$NOTARY_TEAM_ID" ]; then
+            # Export under SLEAP_NOTARY_* rather than APPLE_ID/PASSWORD/TEAM_ID so
+            # tauri-action skips premature notarization of the pre-QuickLook .app;
+            # bundle-macos-quicklook.sh notarizes & staples the final .app once
+            # both Quick Look .appex bundles are embedded and signed inside-out.
             {
-              echo "APPLE_ID=$NOTARY_APPLE_ID"
-              echo "APPLE_PASSWORD=$NOTARY_PASSWORD"
-              echo "APPLE_TEAM_ID=$NOTARY_TEAM_ID"
+              echo "SLEAP_NOTARY_APPLE_ID=$NOTARY_APPLE_ID"
+              echo "SLEAP_NOTARY_PASSWORD=$NOTARY_PASSWORD"
+              echo "SLEAP_NOTARY_TEAM_ID=$NOTARY_TEAM_ID"
             } >> "$GITHUB_ENV"
             echo "SLEAP_SIGNING_MODE=developer-id-notarized" >> "$GITHUB_ENV"
             echo "Developer ID signing + notarization enabled."
@@ -345,6 +384,11 @@ jobs:
         shell: bash
         run: bash scripts/appimage-gstreamer.sh stage "$RUNNER_TEMP/gst-plugins"
 
+      - name: Build Windows Explorer shell extension
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/build-windows-shell-ext.ps1
+
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
         with:
@@ -353,6 +397,30 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      # Embed the native universal Quick Look Preview + Thumbnail extensions into
+      # SLEAP.app/Contents/PlugIns/, re-sign inside-out (sandboxed .appex first,
+      # unsandboxed SLEAP.app last), notarize + staple SLEAP.app when Developer ID
+      # notarization is enabled, and rebuild the .dmg and updater .tar.gz (+ .sig).
+      - name: Bundle and sign macOS Quick Look extensions
+        if: matrix.target == 'macos-universal'
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          B="${{ matrix.bundle-dir }}"
+          APP="$B/macos/SLEAP.app"
+          DMG="$(find "$B/dmg" -maxdepth 1 -type f -name '*.dmg' ! -name 'rw.*' | head -1)"
+          TGZ="$B/macos/SLEAP.app.tar.gz"
+          EXTRA=()
+          [ -n "$DMG" ] && EXTRA+=(--dmg "$DMG")
+          [ -f "$TGZ" ] && EXTRA+=(--updater-tgz "$TGZ")
+          if [ "${SLEAP_SIGNING_MODE:-adhoc}" = developer-id-notarized ]; then
+            EXTRA+=(--notarize)
+          fi
+          bash scripts/bundle-macos-quicklook.sh --app "$APP" --universal "${EXTRA[@]}"
 
       - name: Verify AppImage GStreamer plugins
         if: matrix.target == 'linux'
@@ -372,10 +440,8 @@ jobs:
         shell: bash
         run: bash scripts/verify-linux-packages.sh "${{ matrix.bundle-dir }}"
 
-      # Tauri notarizes and staples the .app, then builds the .dmg around it. The
-      # disk image itself is left un-notarized, and Gatekeeper assesses the image
-      # too when a quarantined .dmg is opened -- so without this, a browser
-      # download still gets a prompt even though the app inside is notarized.
+      # Notarize and staple the rebuilt .dmg so Gatekeeper accepts browser downloads
+      # without a prompt.
       - name: Notarize and staple the .dmg
         if: matrix.target == 'macos-universal' && env.SLEAP_SIGNING_MODE == 'developer-id-notarized'
         shell: bash
@@ -389,9 +455,9 @@ jobs:
           # --wait blocks on Apple's service, which is usually ~1-5 min but has no
           # SLA; the timeout keeps a bad day from eating the job budget.
           xcrun notarytool submit "$DMG" \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
+            --apple-id "$SLEAP_NOTARY_APPLE_ID" \
+            --password "$SLEAP_NOTARY_PASSWORD" \
+            --team-id "$SLEAP_NOTARY_TEAM_ID" \
             --wait --timeout 30m
 
           xcrun stapler staple "$DMG"
@@ -492,6 +558,25 @@ jobs:
             *arm64*) ;;
             *) echo "::error::no arm64 slice"; exit 1 ;;
           esac
+
+          # Verify both Quick Look extensions are embedded, universal, and sandboxed,
+          # and that SLEAP.app exports the org.sleap.slp UTI.
+          grep -Fq "org.sleap.slp" "$APP/Contents/Info.plist" \
+            || { echo "::error::SLEAP.app/Contents/Info.plist does not declare org.sleap.slp UTI"; exit 1; }
+          for ext_name in SLEAPQuickLook SLEAPQuickLookThumbnail; do
+            EXT="$APP/Contents/PlugIns/${ext_name}.appex"
+            [ -d "$EXT" ] || { echo "::error::missing Quick Look extension $EXT"; exit 1; }
+            codesign --verify --strict --verbose=2 "$EXT"
+            EXT_ARCHS="$(lipo -archs "$EXT/Contents/MacOS/${ext_name}")"
+            echo "${ext_name} slices: $EXT_ARCHS"
+            case "$EXT_ARCHS" in *x86_64*) ;; *) echo "::error::${ext_name} missing x86_64 slice"; exit 1 ;; esac
+            case "$EXT_ARCHS" in *arm64*) ;; *) echo "::error::${ext_name} missing arm64 slice"; exit 1 ;; esac
+            EXT_ENT="$(codesign -d --entitlements - "$EXT" 2>&1 || true)"
+            case "$EXT_ENT" in
+              *"com.apple.security.app-sandbox"*) ;;
+              *) echo "::error::${ext_name} missing com.apple.security.app-sandbox entitlement"; exit 1 ;;
+            esac
+          done
 
           # 2. The .app a tester actually drags out of the .dmg.
           DMG="$(find "$B/dmg" -maxdepth 1 -type f -name '*.dmg' ! -name 'rw.*' | head -1)"
