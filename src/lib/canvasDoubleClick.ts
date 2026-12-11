@@ -9,8 +9,6 @@
 export interface EmptyCanvasDoubleClickContext {
   /** Alt+double-click zoom reset gesture (`isZoomBoxGesture`). */
   isZoomBoxGesture: boolean;
-  /** Pan mode is active (`defaultToPan !== isSpaceHeld`). */
-  shouldPan: boolean;
   /** Modifier keys held on the double-click event. */
   altKey: boolean;
   ctrlKey: boolean;
@@ -35,7 +33,6 @@ export interface EmptyCanvasDoubleClickContext {
 
 export type EmptyCanvasDoubleClickAction =
   | "reset-zoom"
-  | "reset-pan-zoom"
   | "add-instance"
   | "none";
 
@@ -43,16 +40,18 @@ export type EmptyCanvasDoubleClickAction =
  * Decide what an empty-canvas double-click should do.
  *
  * Priority:
- * 1. Alt+double-click (`isZoomBoxGesture`) resets zoom in any mode.
- * 2. Pan mode resets zoom and pan.
- * 3. Plain unmodified double-click when editing is allowed adds a new instance
+ * 1. Alt+double-click (`isZoomBoxGesture`) resets zoom.
+ * 2. Plain unmodified double-click when editing is allowed adds a new instance
  *    centered at the clicked coordinates.
+ *
+ * Pan mode and select mode do the same thing: pan mode used to reset the view
+ * here, which hid "add an instance" once pan became the default. Resetting
+ * the view is R, the toolbar button, or Alt+double-click.
  */
 export function resolveEmptyCanvasDoubleClick(
   ctx: EmptyCanvasDoubleClickContext,
 ): EmptyCanvasDoubleClickAction {
   if (ctx.isZoomBoxGesture) return "reset-zoom";
-  if (ctx.shouldPan) return "reset-pan-zoom";
 
   if (
     ctx.altKey ||

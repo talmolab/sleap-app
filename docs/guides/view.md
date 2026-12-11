@@ -43,14 +43,17 @@ With the mouse and trackpad:
 | Middle-button drag | Pan |
 | Hold ++space++ and drag | Draw a selection box in pan mode; pan in select mode (a quick tap of ++space++ plays or pauses instead) |
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it; ++alt++ + double-click resets the zoom. Either turns off **Fit View to Instances** |
+| Double-click empty canvas | Add an instance there |
 
-**Pan mode** is on by default: a plain drag moves the view, a click still
-selects, and you can still drag nodes (and place them in placement mode). In
-pan mode, ++space++-drag draws a selection box instead, ++cmd++ /
-++ctrl++-drag zooms, and double-clicking empty canvas resets the view.
-**View ▸ Default to Pan Mode** (++p++) switches to select mode, where a plain
-drag on empty canvas draws a selection box, ++space++-drag pans, and
-double-clicking empty canvas adds an instance there.
+**Pan mode** is on by default. It changes only what a drag on empty canvas
+does: a plain drag moves the view, and ++cmd++ / ++ctrl++-drag on empty canvas
+zooms by dragging. Everything else works as in select mode: a click selects,
+you drag nodes and box corners, placement clicks place nodes, ++ctrl++-drag on
+an instance clones it, ++alt++-drag on a node moves the instance, and
+double-clicking empty canvas adds an instance. In pan mode, ++space++-drag
+draws a selection box. **View ▸ Default to Pan Mode** (++p++) switches to
+select mode, where a plain drag on empty canvas draws a selection box and
+++space++-drag pans. To reset the view, press ++r++.
 
 Scrolling zooms by default. If you'd rather pan with a two-finger trackpad
 swipe, set **Preferences ▸ Display ▸ Scroll wheel** to **Pan**; then

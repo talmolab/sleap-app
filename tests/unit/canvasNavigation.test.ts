@@ -121,23 +121,41 @@ describe("wheelZoomFactor", () => {
 
 describe("panModePress", () => {
   const press = (over: Partial<Parameters<typeof panModePress>[0]> = {}) =>
-    panModePress({ onUserNode: false, placingNodes: false, zoomBoxGesture: false, ...over });
+    panModePress({
+      onEditHandle: false,
+      onAnnotation: false,
+      placingNodes: false,
+      zoomDragModifier: false,
+      zoomBoxGesture: false,
+      ...over,
+    });
 
-  it("a press off any user node pans (a click without moving selects on release)", () => {
+  it("a plain press on empty canvas, a prediction or an instance's body pans (a click selects on release)", () => {
     expect(press()).toBe("pan");
+    expect(press({ onAnnotation: true })).toBe("pan");
     expect(PAN_CLICK_MAX_MOVE_PX).toBeGreaterThan(0);
   });
 
-  it("a user node is still dragged", () => {
-    expect(press({ onUserNode: true })).toBe("default");
-    expect(press({ onUserNode: true, zoomBoxGesture: true })).toBe("default");
+  it("edit handles (a user node, the selected box's scale corner) are dragged, as in select mode", () => {
+    expect(press({ onEditHandle: true, onAnnotation: true })).toBe("default");
+    // With a modifier too: Alt+drag a node moves the instance, Ctrl+drag clones.
+    expect(press({ onEditHandle: true, onAnnotation: true, zoomBoxGesture: true })).toBe("default");
+    expect(press({ onEditHandle: true, onAnnotation: true, zoomDragModifier: true })).toBe("default");
   });
 
-  it("node placement clicks still place nodes", () => {
+  it("node placement clicks place nodes, whatever is held", () => {
     expect(press({ placingNodes: true })).toBe("default");
+    expect(press({ placingNodes: true, zoomDragModifier: true })).toBe("default");
+    expect(press({ placingNodes: true, zoomBoxGesture: true })).toBe("default");
   });
 
-  it("Alt + drag off a node draws a zoom box", () => {
+  it("Cmd/Ctrl + drag: on an instance or box it's the select-mode gesture (Ctrl clones); on empty canvas it zooms", () => {
+    expect(press({ zoomDragModifier: true, onAnnotation: true })).toBe("default");
+    expect(press({ zoomDragModifier: true })).toBe("zoom-drag");
+  });
+
+  it("Alt + drag: on an instance or a model's pose it's the select-mode gesture; on empty canvas it draws a zoom box", () => {
+    expect(press({ zoomBoxGesture: true, onAnnotation: true })).toBe("default");
     expect(press({ zoomBoxGesture: true })).toBe("zoom-box");
   });
 });

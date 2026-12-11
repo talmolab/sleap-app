@@ -164,6 +164,7 @@ Mouse and trackpad, on the video canvas.
 | ++alt++ + drag a node | Move the whole instance |
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it, as in SLEAP |
 | ++alt++ + double-click empty canvas | Reset the zoom |
+| Double-click empty canvas | Add an instance centered there (pan and select mode alike) |
 | ++alt++ + scroll | Rotate the selected instance |
 | Drag a corner of the selected user instance's box | Stretch or shrink the whole instance, anchored at the opposite corner and kept inside the frame (as in SLEAP) |
 | Right-click a node | Flip it between visible and non-visible |
@@ -173,8 +174,8 @@ Mouse and trackpad, on the video canvas.
 | ++delete++ / ++backspace++ | Delete the selected instance, when all its visible nodes are selected |
 | Hold ++space++ + drag | Selection box in pan mode; pan in select mode |
 | Double-tap ++space++ | Cycle zoom: free → fit instances → fit frame |
-| ++cmd++ + drag, in pan mode (++p++) | Zoom by dragging |
-| ++ctrl++ + drag a user instance | Clone it and drag the copy — ++ctrl++ on macOS too |
+| ++cmd++ / ++ctrl++ + drag on empty canvas, in pan mode | Zoom by dragging |
+| ++ctrl++ + drag a user instance | Clone it and drag the copy, in pan and select mode — ++ctrl++ on macOS too |
 
 Scrolling **zooms** by default, toward the pointer; hold ++shift++ (or scroll
 sideways) to pan. A mouse wheel and a trackpad two-finger swipe do the same thing
