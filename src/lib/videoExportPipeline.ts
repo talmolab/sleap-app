@@ -90,9 +90,6 @@ export function buildClipExportPipeline(params: {
       : undefined,
     keyFrameInterval,
     hardwareAcceleration,
-    // Never "realtime": it lets the encoder drop frames, and a clip's frames
-    // must line up with the labels.
-    latencyMode: "quality",
   });
   const frameOptions: VideoEncoderEncodeOptions | undefined = qp
     ? { avc: { quantizer } }
