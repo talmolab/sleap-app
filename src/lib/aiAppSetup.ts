@@ -201,3 +201,47 @@ export function buildMcpb(shimPath: string, appVersion: string): Uint8Array {
     "server/sleap-mcp": [strToU8(launcher), { os: 3, attrs: (0o100755 << 16) >>> 0 }],
   });
 }
+
+/**
+ * "Copy prompt to connect": a message the user pastes into their AI app (any
+ * app that speaks MCP) so the app sets SLEAP up itself, or tells the user
+ * where to. It holds the same local command as every other setup route, and
+ * the commands Claude Code and Codex take, so it carries no token or port
+ * either. Remote training goes through sleap-connect, whose pairing invite
+ * only SLEAP's Connect window makes, so the prompt says to ask for it rather
+ * than invent one.
+ */
+export function connectPrompt(opts: {
+  shimPath: string;
+  /** Docs base for the running build, ending in "/" (getDocsUrl()). */
+  docsUrl: string;
+  /** Oldest sleap-connect this SLEAP can pair with. */
+  minSleapConnect: string;
+}): string {
+  const { shimPath, minSleapConnect } = opts;
+  const docs = opts.docsUrl.endsWith("/") ? opts.docsUrl : `${opts.docsUrl}/`;
+  return [
+    "Please connect yourself to SLEAP, the pose-tracking app open on my computer, so you can work with the project I have open.",
+    "",
+    "SLEAP runs a local MCP server over stdio. Add it to your MCP servers:",
+    `- name: ${SERVER_NAME}`,
+    "- type: stdio (a local command)",
+    `- command: ${shimPath}`,
+    "- arguments: none",
+    "No URL, port, token or environment variables: the command finds the open SLEAP window by itself.",
+    "",
+    "The usual JSON form:",
+    mcpServersSnippet(shimPath),
+    "",
+    "If you are one of these apps, this command adds it:",
+    `- Claude Code: ${claudeCodeCommand(shimPath)}`,
+    `- Codex (CLI, IDE extension or ChatGPT desktop app): ${codexCommand(shimPath)}`,
+    "If you can't change your own MCP settings (Claude Desktop, Cursor, VS Code and others keep them in a settings file or screen), tell me exactly where to add the entry above.",
+    "",
+    "After it's added I'll start a new chat (some apps need a restart) so SLEAP's tools show up. The first time you use them, SLEAP asks me to allow you. Then call get_session to see what's open. If the tools say SLEAP can't be reached, SLEAP has to be open with \"Allow AI apps to control SLEAP\" turned on (Preferences ▸ Privacy & integrations).",
+    "",
+    `Training and inference on another computer go through sleap-connect, a worker SLEAP pairs with (sleap-connect ${minSleapConnect} or newer). If I ask you to set one up, follow ${docs}guides/remote-compute/ . The command that starts a worker, with its one-time pairing invite, comes from SLEAP's Connect window (+ Pair worker): ask me to copy it to you, don't make one up.`,
+    "",
+    `Setup guide: ${docs}installation/#ai-apps`,
+  ].join("\n");
+}

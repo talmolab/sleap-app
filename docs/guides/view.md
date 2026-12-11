@@ -38,7 +38,7 @@ With the mouse and trackpad:
 | ++ctrl++ + scroll | Zoom toward the pointer (++ctrl++ on macOS too) |
 | Trackpad pinch | Zoom, in Chrome and Edge |
 | Middle-button drag | Pan |
-| Hold ++space++ and drag | Pan |
+| Hold ++space++ and drag | Pan (a quick tap of ++space++ plays or pauses instead) |
 | Drag on empty canvas | Draw a selection box |
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it; ++alt++ + double-click resets the zoom. Either turns off **Fit View to Instances** |
 

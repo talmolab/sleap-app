@@ -20,6 +20,7 @@ import yaml from "js-yaml";
 import type {
   BboxHistory,
   BboxMetrics,
+  DetectionMetrics,
   DistanceMetrics,
   MetricsMode,
   MetricsSummary,
@@ -98,8 +99,10 @@ export function looksLikeMetrics(raw: unknown): boolean {
 function normalizeDistance(raw: Record<string, unknown> | undefined): DistanceMetrics | undefined {
   if (!raw) return undefined;
   const rawDists = Array.isArray(raw.dists) ? (raw.dists as unknown[]) : [];
+  // A row per matched instance, a value per node. A centroid model's `dists`
+  // is flat (one value per matched animal): each becomes a one-node row.
   const dists: (number | null)[][] = rawDists.map((row) =>
-    Array.isArray(row) ? row.map((v) => num(v)) : [],
+    Array.isArray(row) ? row.map((v) => num(v)) : [num(row)],
   );
   const frameIdxs = Array.isArray(raw.frame_idxs)
     ? (raw.frame_idxs as unknown[]).map((v) => count(v))
@@ -117,6 +120,19 @@ function normalizeDistance(raw: Record<string, unknown> | undefined): DistanceMe
     dists,
     frame_idxs: frameIdxs,
     video_paths: videoPaths,
+  };
+}
+
+function normalizeDetection(raw: unknown): DetectionMetrics | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const d = raw as Record<string, unknown>;
+  return {
+    precision: num(d.precision),
+    recall: num(d.recall),
+    f1: num(d.f1),
+    tp: count(d.n_tp),
+    fp: count(d.n_fp),
+    fn: count(d.n_fn),
   };
 }
 
@@ -265,6 +281,7 @@ export function normalizeMetrics(raw: unknown, split = "val"): ModelMetrics {
     distance: normalizeDistance(distRaw),
     pck: normalizePck(obj.pck_metrics as Record<string, unknown> | undefined),
     visibility: normalizeVisibility(obj.visibility_metrics as Record<string, unknown> | undefined),
+    detection: normalizeDetection(obj.detection_metrics),
     bbox,
     raw: obj,
   };
@@ -287,6 +304,8 @@ export function summarizeMetrics(m: ModelMetrics | null): MetricsSummary | null 
     pck10: num(pck?.["PCK@10"]),
     visPrecision: num(vis?.precision),
     visRecall: num(vis?.recall),
+    detPrecision: m.detection?.precision ?? null,
+    detRecall: m.detection?.recall ?? null,
     distAvg: num(dist?.avg),
     distP50: num(dist?.p50),
     distP75: num(dist?.p75),
@@ -507,6 +526,9 @@ export async function loadModelMetrics(
   return { metrics, config, splitLoaded };
 }
 
+/** The node name of sleap-io's centroid skeleton, which a centroid model predicts. */
+export const CENTROID_NODE = "centroid";
+
 /** Basename of a run dir, for the table's Path column. */
 export function runDirName(runDir: string): string {
   return runDir.replace(/[/\\]+$/, "").split(/[/\\]/).pop() ?? runDir;
@@ -529,7 +551,9 @@ export async function buildModelMetricsRow(
       timestamp: config?.timestamp ?? null,
       modelType: config?.modelType ?? null,
       architecture: config?.architecture ?? null,
-      nodeNames: config?.nodeNames ?? null,
+      // A centroid model's one error column is the centroid, not the first
+      // node of the skeleton its config lists.
+      nodeNames: metrics?.mode === "centroid" ? [CENTROID_NODE] : (config?.nodeNames ?? null),
       metrics,
       summary: summarizeMetrics(metrics),
     };

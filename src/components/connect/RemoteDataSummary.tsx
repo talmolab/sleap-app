@@ -14,7 +14,9 @@ import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { POST_TRAINING_TARGET_OPTIONS } from "@/lib/postTrainingTarget";
+import { projectFileIsFormat3 } from "@/lib/jobLabelsFile";
 import { canUseRemoteLabelsUrl } from "@/lib/remoteLabelsUrl";
+import { MIN_SLEAP_NN_SLP3_VERSION, sleapNnSupportsSlp3 } from "@/lib/sleapNnVersion";
 import { isSettledRelayedConnection } from "@/lib/protocolV1/relayGuard";
 import {
   checkVideoVisibility,
@@ -246,6 +248,8 @@ export function RemoteDataSummary({
         hasChanges,
         workerFeatures: workerInfo?.features,
         visibility: result,
+        workerCantReadSlp3:
+          projectFileIsFormat3(labels) && !sleapNnSupportsSlp3(workerInfo?.sleapNnVersion),
       })
     : null;
   const effectiveRoute = workerConn?.route ?? activeTransport;
@@ -343,6 +347,13 @@ export function RemoteDataSummary({
         <p className="text-muted-foreground">
           Update sleap-connect on {workerLabel} to download directly from {urlDecision.displayLabel}, or choose{" "}
           <strong>Use copies on {workerLabel}</strong> above.
+        </p>
+      )}
+
+      {isPurePackage && urlDecision && !urlDecision.eligible && urlDecision.reason === "worker-slp3" && (
+        <p className="text-muted-foreground">
+          Uploads a 2.x copy from here: reading this SLP 3.0 file directly needs sleap-nn{" "}
+          {MIN_SLEAP_NN_SLP3_VERSION} or newer on {workerLabel}.
         </p>
       )}
 

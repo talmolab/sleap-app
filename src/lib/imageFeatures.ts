@@ -210,18 +210,21 @@ async function frameToCanvas(
   }
 }
 
-/** Decode → crop (ROI) → downscale (cap) → RGBA buffer, in one canvas op. */
-async function decodeFrameToBuffer(
+/**
+ * Decode → crop (ROI) → downscale (cap) → RGBA buffer, in one canvas op.
+ *
+ * The read is pinned. The Suggestions panel isn't modal, so the viewer can keep
+ * reading frames (playback) while suggestions generate, and the mp4/AVI
+ * backends drop an unpinned read when a newer one arrives: the frame would be
+ * left out of the clustering sample without a word.
+ */
+export async function decodeFrameToBuffer(
   video: Video,
   frameIdx: number,
   roi: CropRect | null,
   cap: number
 ): Promise<WorkerFrameBuffer | null> {
-  const frame = await (
-    video as unknown as {
-      getFrame: (i: number, o?: { prefetch?: boolean }) => Promise<unknown>;
-    }
-  ).getFrame(frameIdx, { prefetch: false });
+  const frame = await video.getFrame(frameIdx, { prefetch: false, pinned: true });
   if (!frame) return null;
 
   const src = await frameToCanvas(frame, video);

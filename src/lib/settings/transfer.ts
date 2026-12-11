@@ -43,6 +43,7 @@ import {
 import { sanitizeModelExportDefaults, sanitizeTrainingDefaults } from "@/lib/computeDefaults";
 import { resolveSavedInferenceSettings, sanitizeSavedInferenceSettings } from "@/lib/inferenceSettings";
 import { resolveSkeletonInferenceSettings } from "@/lib/multiSkeletonInference";
+import { CANDIDATES_METHODS, MOT_SIMILARITIES, TRACKER_METHODS, TRACKER_NUMBER_RANGES } from "@/lib/trackerOptions";
 import { DEFAULT_QC_SETTINGS, sanitizeQcSettings } from "@/lib/analyze/qc/settings";
 import { SORT_LABELS } from "@/lib/remoteBrowser";
 import { sanitizeOverrides } from "@/lib/shortcutEditing";
@@ -65,6 +66,7 @@ export const APP_KEYS_NOT_EXPORTED: readonly (keyof AppState)[] = [
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
   "hasSeenLabelingHintsPrompt",
+  "lastNotifiedAppUpdateVersion",
 ];
 
 type AnyState = Record<string, unknown>;
@@ -199,7 +201,11 @@ const INFERENCE_VALUES: Record<string, { min: number; max: number; int?: boolean
   filterMinInstanceScore: UNIT,
   filterMinCentroidDistance: { min: 0, max: Infinity },
   existingPredictions: ["clear_all", "replace", "keep"],
-  trackerMethod: ["simple", "flow", "kalman"],
+  trackerMethod: TRACKER_METHODS,
+  motSimilarity: MOT_SIMILARITIES,
+  candidatesMethod: CANDIDATES_METHODS,
+  // The newer tracker options: the same ranges as their inputs and the remembered settings.
+  ...TRACKER_NUMBER_RANGES,
   similarityMethod: ["oks", "iou", "centroids", "euclidean_dist"],
   matchingMethod: ["hungarian", "greedy"],
   scoringReduction: ["mean", "max", "robust_quantile"],

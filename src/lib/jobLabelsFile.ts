@@ -3,9 +3,9 @@
  *
  * Local training and inference normally read the project file on disk. When
  * that file is still in SLP format 3.0 (it was opened from such a file and not
- * yet saved, whatever the open-time choice), they never read it directly: the
- * sleap-nn the app installs reads only the 2.x layout. They read a 2.x copy of
- * the labels in memory instead: nodes not labeled become hidden nodes with no
+ * yet saved, whatever the open-time choice, or saved in it) and the installed
+ * sleap-nn is too old to read it (`< 0.4.0a5`, or unknown), they read a 2.x copy
+ * of the labels in memory instead: nodes not labeled become hidden nodes with no
  * position, and metadata is dropped (the user is told before the job starts,
  * see `confirmJobFromProject` in slpAccess.ts).
  *
@@ -29,16 +29,25 @@
 import { saveSlpToBytes, type Labels } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { legacyV2WriteOptions } from "@/lib/slpFormat";
-import { installedSleapNnVersion, sleapNnSupportsSlp3 } from "@/lib/sleapNnVersion";
+import {
+  installedSleapNnVersion,
+  MIN_SLEAP_NN_SLP3_VERSION,
+  sleapNnSupportsSlp3,
+  UPDATE_SLEAP_NN_FOR_SLP3,
+} from "@/lib/sleapNnVersion";
 import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
 
-/** Whether the project file the labels were opened from is still in format 3.0 on disk. */
+/**
+ * Whether the project's file on disk is in format 3.0: it was opened from such
+ * a file (`sourceFormat`), or a save wrote it as one (`sourceFormatId`, e.g. a
+ * 2.x project that gained unlabeled nodes).
+ */
 export function projectFileIsFormat3(labels: Labels | null | undefined): boolean {
-  return (labels?.sourceFormat ?? null) !== null;
+  return (labels?.sourceFormat ?? null) !== null || (labels?.sourceFormatId ?? 0) >= 3;
 }
 
 /**
- * Whether the locally installed `sleap-nn` supports SLP 3.0 natively (`>= 0.4.0a0`),
+ * Whether the locally installed `sleap-nn` reads the app's SLP 3.0 files (`>= 0.4.0a5`),
  * so local training/inference can read format 3.0 project files directly without
  * writing a 2.x downgrade copy (preserving unlabeled points for `node_loss_mask`).
  */
@@ -195,9 +204,22 @@ export function createJobLabelsCopy(
         live.add(path);
         written = path;
         const started = Date.now();
-        onStatus?.("— Writing a 2.x copy of the project for sleap-nn (its file is in SLP format 3.0)...");
+        onStatus?.(
+          "— Writing a 2.x copy of the project for sleap-nn (its file is in SLP format 3.0, " +
+            `which sleap-nn older than ${MIN_SLEAP_NN_SLP3_VERSION} can't read). ` +
+            `${UPDATE_SLEAP_NN_FOR_SLP3} to skip this step.`,
+        );
         console.log(`[${purpose}] Writing a 2.x copy of the project to %s`, path);
-        await writeLegacyCopy(labels, path, projectPath);
+        try {
+          await writeLegacyCopy(labels, path, projectPath);
+        } catch (err) {
+          // E.g. skeletons too large for the 2.x layout: only a newer sleap-nn helps.
+          const message = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `${message} (${UPDATE_SLEAP_NN_FOR_SLP3} to train and predict without this copy.)`,
+            { cause: err },
+          );
+        }
         const secs = ((Date.now() - started) / 1000).toFixed(1);
         onStatus?.(`— 2.x copy written (${secs} s).`);
         console.log(`[${purpose}] Wrote the 2.x copy in %s s`, secs);
@@ -224,8 +246,8 @@ export function createJobLabelsCopy(
 /**
  * The file a local job should read for `labelsPath`: the path itself, or the
  * job's 2.x copy of the open project when `labelsPath` is the project file,
- * that file is still in format 3.0, and the installed `sleap-nn` is `< 0.4.0a0`
- * (or unknown). When local `sleap-nn >= 0.4.0a0` is installed, the format 3.0
+ * that file is in format 3.0, and the installed `sleap-nn` is `< 0.4.0a5`
+ * (or unknown). When local `sleap-nn >= 0.4.0a5` is installed, the format 3.0
  * project file is read directly so unlabeled points train natively with
  * `node_loss_mask: true`.
  */

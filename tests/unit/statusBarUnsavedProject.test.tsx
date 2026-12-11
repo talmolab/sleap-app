@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll } from "../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
+import { fullText } from "./helpers/fullText";
 import { Instance, Labels, LabeledFrame, Skeleton, Video } from "@talmolab/sleap-io.js";
 import { resetFormat3UpgradeTracking } from "@/lib/slpFormatStatus";
 
@@ -66,9 +67,9 @@ describe("StatusBar unsaved project state", () => {
 
     expect(screen.getByText("Unsaved project")).toBeInTheDocument();
     expect(screen.queryByText("No project loaded")).not.toBeInTheDocument();
-    expect(screen.getByText("Video 1 / 1")).toBeInTheDocument();
-    expect(screen.getByText("Frame 0 / 99")).toBeInTheDocument();
-    expect(screen.getByText("Labeled: 0")).toBeInTheDocument();
+    expect(screen.getByText(fullText("Video 1 / 1"))).toBeInTheDocument();
+    expect(screen.getByText(fullText("Frame 0 / 99"))).toBeInTheDocument();
+    expect(screen.getByText(fullText("Labeled: 0"))).toBeInTheDocument();
     expect(screen.getByTestId("status-slp-format-pill").textContent).toBe("SLP 2.x");
     expect(screen.getByTestId("status-labeling-mode-button")).toBeInTheDocument();
   });

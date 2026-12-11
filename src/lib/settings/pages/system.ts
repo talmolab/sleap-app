@@ -133,6 +133,11 @@ const APP_CHANNELS = [
   { value: "latest", label: "Latest (includes pre-releases)" },
   { value: "dev", label: "Dev (a branch)" },
 ];
+// Neither installs while SLEAP is open: see appUpdateStore.ts.
+const APP_INSTALL_MODES = [
+  { value: "notify", label: "Off — just tell me" },
+  { value: "onQuit", label: "Install when I quit" },
+];
 const NN_CHANNELS = [
   { value: "stable", label: "Stable" },
   { value: "prerelease", label: "Latest (includes pre-releases)" },
@@ -220,6 +225,20 @@ export const UPDATE_SETTINGS: SettingDef[] = [
     locked: appUpdateLock,
     ...branchRow("sleap-app", () => useAppStore.getState().updateBranch),
     ...appSetting("updateBranch"),
+  },
+  {
+    id: "updates.appInstall",
+    page: "updates",
+    section: "SLEAP",
+    label: "Auto-update",
+    description: "Download new versions in the background and install them when you quit. Never while SLEAP is open.",
+    docs: "installation#updating",
+    aliases: ["auto update", "automatic updates", "install on quit", "notify", "download"],
+    platform: "desktop",
+    apply: "nextUpdateCheck",
+    control: { kind: "select", options: APP_INSTALL_MODES },
+    format: (v) => APP_INSTALL_MODES.find((m) => m.value === v)?.label ?? String(v),
+    ...appSetting("appInstallMode"),
   },
   {
     id: "updates.sleapNnChannel",
@@ -370,7 +389,6 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
     label: "Allow AI apps to control SLEAP",
     description: "Lets AI apps on this computer work with the open project, as far as the levels below allow.",
     docs: "installation#ai-apps",
-    alsoIn: AI_APPS_IN_ENVIRONMENT,
     aliases: ["claude", "mcp", "assistant", "connector", "ai apps"],
     platform: "desktop",
     control: { kind: "toggle" },

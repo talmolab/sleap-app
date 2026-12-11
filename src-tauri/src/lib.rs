@@ -47,6 +47,23 @@ fn get_initial_file(state: tauri::State<InitialFile>) -> Option<String> {
     state.0.lock().unwrap().take()
 }
 
+/// An id for this run of the app process, the same for every window and every
+/// page load in it. The diagnostics "running" sentinel records it, so a page that
+/// loads again inside the same process (a reload, or the main window recreated
+/// from the tray) recognizes its own sentinel instead of reporting a crash.
+#[tauri::command]
+fn process_instance_id() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("{}-{nanos}", std::process::id())
+    })
+    .clone()
+}
+
 /// File lists handed to a new window that are too long for its URL, by key.
 #[derive(Default)]
 struct OpenLists {
@@ -877,6 +894,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             copy_file,
             remove_file,
             get_initial_file,
+            process_instance_id,
             get_initial_url,
             resolve_open,
             window_set_file,
@@ -939,7 +957,9 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             connect_identity::connect_identity_migrate,
             connect_identity::read_legacy_path_mappings,
             update_channels::check_update,
-            update_channels::install_update,
+            update_channels::download_update,
+            update_channels::downloaded_update,
+            update_channels::install_downloaded_update,
             dev_branches::list_dev_branches,
             mcp_bridge::mcp_start,
             mcp_bridge::mcp_stop,
@@ -1298,6 +1318,7 @@ pub fn run() {
     .manage(managed_worker::GpuHolds::default())
     .manage(managed_worker::OverlayGpuHold::default())
     .manage(tray::PendingTrayActions::default())
+    .manage(update_channels::DownloadedUpdate::default())
     // Self-heal the open-file registry: when a window is destroyed (closed or
     // crashed) drop its claim so a later open can't be mis-routed to a dead
     // window. The frontend keeps the map otherwise (window_set_file).
@@ -1572,9 +1593,15 @@ pub fn run() {
     // OS shutdown elsewhere) take the safe choice: stop serving, leave any
     // remote job running detached (teardown never cancels jobs). In-app quits
     // (menu, window close, tray, update-and-relaunch) ask first in the frontend.
+    if let tauri::RunEvent::ExitRequested { code, .. } = &event {
+      update_channels::note_exit_requested(app_handle, *code);
+    }
     if matches!(&event, tauri::RunEvent::Exit) {
       managed_worker::teardown_sync(app_handle);
       cleanup_all_sidecars_sync(app_handle);
+      // Last: a downloaded update goes in as SLEAP quits. On Windows the
+      // installer kills a SLEAP that's still running, so teardown goes first.
+      update_channels::install_on_exit(app_handle);
     }
     // macOS: clicking the Dock icon while hidden to tray (no visible windows) brings
     // the main window back to the foreground.

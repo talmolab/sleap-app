@@ -16,6 +16,9 @@
  * - Disables direct `labels_url` when the dataset requires private auth headers
  *   (`activeRemoteHeaders` present) so account-wide `slp.sh` Bearer tokens are
  *   NEVER forwarded to workers!
+ *
+ * Also falls back to uploading (a 2.x copy) when the file is in SLP format 3.0
+ * and the worker's sleap-nn can't read it.
  */
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { detectSleapShareUrl } from "@/lib/sleapShare/config";
@@ -65,6 +68,7 @@ export type RemoteLabelsUrlDecision =
         | "private-auth"
         | "unsaved-edits"
         | "worker-unsupported"
+        | "worker-slp3"
         | "external-videos";
       displayLabel?: string;
     };
@@ -102,6 +106,8 @@ export function canUseRemoteLabelsUrl(opts: {
   hasChanges: boolean;
   workerFeatures?: readonly string[] | null;
   visibility: readonly VideoVisibility[];
+  /** The file is in SLP format 3.0 and the worker's sleap-nn can't read it (or its version is unknown). */
+  workerCantReadSlp3?: boolean;
 }): RemoteLabelsUrlDecision {
   const rawUrl = opts.activeRemoteUrl?.trim();
   if (!rawUrl) return { eligible: false, reason: "no-url" };
@@ -139,6 +145,10 @@ export function canUseRemoteLabelsUrl(opts: {
 
   if (!opts.workerFeatures?.includes(WORKER_LABELS_URL_FEATURE)) {
     return { eligible: false, reason: "worker-unsupported", displayLabel };
+  }
+
+  if (opts.workerCantReadSlp3) {
+    return { eligible: false, reason: "worker-slp3", displayLabel };
   }
 
   return { eligible: true, url: rawUrl, displayLabel };

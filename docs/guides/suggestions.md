@@ -5,7 +5,7 @@ approach — label frames 1 through 200 — produces 200 nearly identical traini
 examples and a model that only works on the first eight seconds of your video.
 
 Open the **Suggestions** panel to generate and work through them, and move
-between them with ++space++ / ++shift+space++.
+between them with ++bracket-right++ / ++bracket-left++.
 
 ## Generation methods
 

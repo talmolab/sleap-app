@@ -9,6 +9,7 @@ import {
   pickInferenceSubcommand,
   MIN_SLEAP_NN_PREDICT_VERSION,
 } from "@/platform/inferenceArgs";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 
 /** A complete top-down, no-tracking, no-filter baseline config. */
 function baseConfig(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
@@ -26,6 +27,7 @@ function baseConfig(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
     runtime: "auto",
     maxInstances: null,
     peakThreshold: 0.2,
+    bboxNmsIou: null,
     integralRefinement: false,
     integralPatchSize: 5,
     nPoints: 10,
@@ -64,6 +66,7 @@ function baseConfig(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
     filterMinMeanNodeScore: null,
     filterMinInstanceScore: null,
     filterMinCentroidDistance: null,
+    ...TRACKER_OPTION_DEFAULTS,
     ...overrides,
   };
 }
@@ -361,7 +364,9 @@ describe("buildInferenceArgs — tracking / bottom-up / preprocessing / filter",
     expect(defaults).not.toContain("--bbox_nms_iou");
     expect(defaults).not.toContain("--slp_version");
 
+    // --bbox_nms_iou goes to box pipelines only (see bboxPairs.test.ts).
     const enabled = buildInferenceArgs(baseConfig({
+      pipeline: "top-down-bbox",
       precision: "bf16-encoder",
       uploadBatches: true,
       flipTest: true,
@@ -378,6 +383,7 @@ describe("buildInferenceArgs — tracking / bottom-up / preprocessing / filter",
 
     // Predict-only flags are never emitted on legacy `track`.
     const legacyTrack = buildInferenceArgs(baseConfig({
+      pipeline: "top-down-bbox",
       precision: "bf16",
       uploadBatches: true,
       flipTest: true,

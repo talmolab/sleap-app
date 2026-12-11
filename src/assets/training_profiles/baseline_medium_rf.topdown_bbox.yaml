@@ -24,17 +24,17 @@ data_config:
   use_augmentations_train: true
   augmentation_config:
     intensity:
-      uniform_noise_min: 0
-      uniform_noise_max: 1
+      uniform_noise_min: 0.0
+      uniform_noise_max: 0.04
       uniform_noise_p: 0
-      gaussian_noise_mean: 5
-      gaussian_noise_std: 1
+      gaussian_noise_mean: 0.0
+      gaussian_noise_std: 0.02
       gaussian_noise_p: 0
-      contrast_min: 0.5
-      contrast_max: 2
+      contrast_min: 0.9
+      contrast_max: 1.1
       contrast_p: 0
-      brightness_min: 0
-      brightness_max: 2
+      brightness_min: 0.9
+      brightness_max: 1.1
       brightness_p: 0
     geometric:
       rotation_min: -180
@@ -81,6 +81,7 @@ model_config:
       confmaps:
         part_names: null
         anchor_part: null
+        centroid_method: bbox_center
         sigma: 2.5
         output_stride: 4
         loss_weight: 1

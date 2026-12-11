@@ -7,6 +7,7 @@ import { useNativeMenu } from "@/lib/menu/useNativeMenu";
 import { useWindowTitle } from "./hooks/useWindowTitle";
 import { useAppStore } from "./stores/appStore";
 import { useEnvironmentStore } from "./stores/environmentStore";
+import { useAppUpdateStore } from "./stores/appUpdateStore";
 import { useSleapShareStore } from "./stores/sleapShareStore";
 import {
   startManagedWorkerStatusListener,
@@ -563,10 +564,10 @@ export default function App() {
   // has selected in the Environment panel — this drives the blinking
   // Environment badge (AppShell's sidebar icon + WelcomeScreen's corner
   // button), so someone on "dev", or just behind on either of the other two,
-  // still gets a persistent nudge. Read-only (never installs) — actually
-  // applying an update only ever happens via an explicit click on the Update
-  // button in the Environment panel (EnvironmentPanel.tsx's doUpdate), never
-  // automatically from a startup check.
+  // still gets a persistent nudge. Never installs: the selected channel's
+  // check below may announce or download a newer version (the "When an update
+  // is out" preference, see appUpdateStore.ts), but it only goes in when
+  // SLEAP quits or the user clicks Restart now.
   //
   // Skipped in tauri:dev: a local checkout's version is essentially
   // arbitrary relative to the last published release, so EVERY developer
@@ -590,6 +591,7 @@ export default function App() {
       }
     };
     void Promise.all([checkChannel("stable"), checkChannel("latest")]);
+    void useAppUpdateStore.getState().checkAndNotify();
   }, []);
 
   // Also check sleap-nn (a `uv tool`, unrelated to the sleap-app channels

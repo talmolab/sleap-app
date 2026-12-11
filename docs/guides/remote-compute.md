@@ -169,7 +169,8 @@ job:
 |---|---|
 | **Box Detector** (CenterNet / SSD) & **Top-Down (Box Crops)** training | `sleap-nn >= 0.3.5` |
 | **Box Detector** / **Top-Down (Box Crops)** inference (including post-training) | `sleap-nn >= 0.3.5` and `bbox_inference` or `track_options_v2` (`sleap-connect >= 0.1.0a0`) |
-| **DETR** (`bbox_detr`), pretrained backbones, **DARK**/**Local** refinement, non-fp32 **Precision**, and **SLP 3.0** worker-file labels / output | `sleap-nn >= 0.4.0a0` (plus the `backbones` extra for DETR and pretrained backbones) |
+| **DETR** (`bbox_detr`), pretrained backbones, **DARK**/**Local** refinement, non-fp32 **Precision**, and **SLP 3.0** output | `sleap-nn >= 0.4.0a0` (plus the `backbones` extra for DETR and pretrained backbones) |
+| **SLP 3.0** labels files already on the worker | `sleap-nn >= 0.4.0a5` (an older worker gets an SLP 2.x copy of the labels you upload) |
 | **BBox Visibility Beta**, **ProbPose Threshold**, **Chirality View**, and **Pose-NMS** (when non-default) | `sleap-nn >= 0.4.0a2` and a worker advertising `predict_options_v3` |
 
 ### While it runs

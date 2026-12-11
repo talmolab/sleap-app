@@ -47,6 +47,7 @@ const BASE: MenuSnapshot = {
   overlayModelOutputs: false,
   propagateTrackLabels: true,
   seekbarHeaderGraph: "none",
+  showSeekbarHeader: true,
 };
 
 function all(menu: AppMenu): MenuNode[] {
@@ -188,7 +189,7 @@ describe("buildAppMenu", () => {
   });
 
   it("uses only shortcuts made of known tokens", () => {
-    const token = /^(\$mod|Shift|Alt|Control|Key[A-Z]|Digit\d|Arrow(Left|Right|Up|Down)|Backspace|Space|Backquote|Escape|Equal|Minus)$/;
+    const token = /^(\$mod|Shift|Alt|Control|Key[A-Z]|Digit\d|Arrow(Left|Right|Up|Down)|Bracket(Left|Right)|Backspace|Space|Backquote|Escape|Equal|Minus)$/;
     for (const n of all(buildAppMenu(BASE))) {
       if ((n.kind === "item" || n.kind === "check") && n.shortcut) {
         for (const t of n.shortcut.split("+")) expect(t).toMatch(token);

@@ -129,6 +129,27 @@ Playback runs at the video's own frame rate, up to 60 fps (30 fps when the
 file doesn't say, or when **Preferences ▸ Navigation & playback ▸ Frame rate**
 is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
 (say 200 fps) therefore plays at 60 fps at 1×.
+### Memory and read-ahead
+
+To make stepping and playback instant, each open video keeps recently decoded
+frames in memory and decodes a little ahead of where you are. A decoded frame
+is uncompressed (4 bytes per pixel), so this is where most of the viewer's
+memory goes: 120 frames of a 1600×960 video is about 700 MB, and every video you
+have viewed in a project keeps its own. On a computer that runs short of memory,
+lower these under **Preferences ▸ Navigation & playback ▸ Memory & read-ahead**:
+
+| Setting | Default | What it does |
+|---|---|---|
+| **Frames kept in memory** | 120 | Decoded frames each open MP4, MOV, MKV, WebM or AVI video keeps. The row shows what that costs for the open video. |
+| **Frames decoded ahead** | 60 | Frames an MP4 decodes past the frame you jump to, so stepping forward from there doesn't wait. Never more than the frames kept in memory allow. |
+| **Decode ahead while playing** | On | Keeps an MP4 decoding ahead of the playhead during playback. Off, playback decodes only when it runs out of frames, which can pause it briefly. |
+| **Read ahead in image sequences** | On | Reads the next few images before you reach them while stepping or playing. |
+| **TIFF stack memory** | 256 MB | Memory each open TIFF stack may use for decoded pages. |
+
+The two toggles apply right away. The sizes are set when a video is opened, so
+a change applies to videos opened from then on: reopen the project to apply it
+to the ones already open. Videos opened from a URL, embedded frames and image
+sequences use built-in sizes.
 
 ## Codecs
 
@@ -265,7 +286,27 @@ any, the app confirms first.
 
 ## Exporting a labeled clip
 
-**File ▸ Export ▸ Labeled Clip (Video)…** renders a video with the pose overlay
-burned in — for talks, for figures, or for showing a collaborator what the data
-actually looks like. You choose the frame range, which videos to include, and the
-display settings, with a live preview before rendering.
+**File ▸ Export ▸ Labeled Clip (Video)…** (also **View ▸ Render Labeled
+Clip…**) renders a video with the pose overlay burned in — for talks, for
+figures, or for showing a collaborator what the data actually looks like. You
+choose the frame range, which videos to include, and the display settings, with
+a live preview before rendering.
+
+- **Preview.** Scroll to zoom, drag to pan, double-click to fit. The buttons
+  under it step one frame, jump to the previous/next labeled frame or to the
+  clip's start/end, and **Set start**/**Set end** trim the clip at the shown
+  frame (keyboard: ←/→, Shift for 10, Page Up/Down, Home/End). Drag the
+  dialog's corner to resize it, and the bar under the preview to give the
+  preview or the settings more room.
+- **Show encoded** runs each frame you stop on through the encoder with the
+  current settings and shows what the clip will look like, compression
+  artifacts included.
+- **Every frame is written** by default. Turn off **Include unlabeled frames
+  in range** to write only frames with instances, back to back, as older SLEAP
+  did.
+- **Quality** holds a constant quality where the encoder supports it (H.264
+  QP 30 / 25 / 20 / 15 for Low / Medium / High / Very high), so fast motion
+  stays sharp. Where it doesn't, Quality sets a bitrate from the clip's size
+  and frame rate. **Advanced encoding** sets a QP or a target bitrate
+  (variable or constant) directly, the key-frame interval, and whether to
+  prefer the GPU or software encoder.

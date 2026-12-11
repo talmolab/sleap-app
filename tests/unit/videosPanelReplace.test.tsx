@@ -158,6 +158,10 @@ describe("VideosPanel — confirm + commit replacement", () => {
     const { VideosPanel } = await import(
       "@/components/panels/VideosPanel"
     );
+    // An earlier undo step, which still points at the old video.
+    const { commandContext } = await import("@/commands");
+    commandContext.pushUndoSnapshot(commandContext.takeSnapshot("Earlier edit"));
+    expect(commandContext.canUndo).toBe(true);
     render(<VideosPanel />);
 
     fireEvent.click(screen.getByRole("button", { name: "Replace Video" }));
@@ -187,5 +191,8 @@ describe("VideosPanel — confirm + commit replacement", () => {
     expect(s.frameIdx).toBeLessThanOrEqual(59);
     // The orphaned labeled frame (idx 100, beyond 60) was trimmed.
     expect(s.labels!.labeledFrames.length).toBe(0);
+    // Replacing isn't an undo step, and older steps would bring back labels
+    // on the old video, so the history is cleared.
+    expect(commandContext.canUndo).toBe(false);
   });
 });

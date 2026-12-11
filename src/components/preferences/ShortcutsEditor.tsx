@@ -12,8 +12,8 @@
  * same step, so Undo puts both back. Export… / Import… save and load the
  * keys as a shortcuts.yaml file, in PyQt's format.
  *
- * Below the editable list: the Label QC Review window's keys and the
- * canvas's mouse gestures, for reference.
+ * Below the editable list: other fixed keys, the Label QC Review window's
+ * keys and the canvas's mouse gestures, for reference.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,6 +39,7 @@ import {
 import { formatShortcut } from "@/lib/formatShortcut";
 import { CANVAS_GESTURES } from "@/lib/canvasGestures";
 import { QC_REVIEW_KEYS } from "@/lib/qcReview";
+import { OTHER_KEYS } from "@/lib/frameRangeExtend";
 import { downloadFile } from "@/lib/exportUtils";
 import { useAppStore } from "@/stores/appStore";
 import { confirmDialog } from "@/stores/confirmStore";
@@ -128,8 +129,8 @@ export function ShortcutsEditor() {
   const overrides = useAppStore((s) => s.shortcutOverrides);
   const [capturing, setCapturing] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error?: boolean } | null>(null);
-  // The release of a captured key mustn't reach the app either (Space and
-  // Shift+Space act on release).
+  // The release of a captured key mustn't reach the app either (a Space tap acts
+  // on release: Play/Pause, or the suggestion keys if bound to Space).
   const swallowKeyUp = useRef(false);
 
   const tryAssign = useCallback(async (action: string, key: string) => {
@@ -346,6 +347,22 @@ export function ShortcutsEditor() {
             </table>
           </div>
         ))}
+
+        <div>
+          <h5 className="text-xs font-semibold mb-1 text-muted-foreground">Other keys</h5>
+          <table className="w-full text-xs">
+            <tbody>
+              {OTHER_KEYS.map((k) => (
+                <tr key={k.action} className="border-b border-border/50 last:border-0">
+                  <td className="py-1">{k.action}</td>
+                  <td className="py-1 text-right">
+                    <kbd className="px-1.5 py-0.5 text-xs bg-muted rounded font-mono">{k.keys}</kbd>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
         <div>
           <h5 className="text-xs font-semibold mb-1 text-muted-foreground">Label QC Review window</h5>

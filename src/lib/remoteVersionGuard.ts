@@ -4,9 +4,11 @@
  * - CenterNet / SSD training: `sleap-nn >= 0.3.5`.
  * - CenterNet / SSD inference or post-training inference: `sleap-nn >= 0.3.5`
  *   AND (`"bbox_inference"` OR `"track_options_v2"`).
- * - `bbox_detr`, `pretrained` / `dinov2_windowed` backbones, and `worker-file`
- *   SLP 3.0 labels: `sleap-nn >= 0.4.0a0` + `backbones` extra (plus the
- *   inference feature above when running box inference / post-training inference).
+ * - `bbox_detr` and `pretrained` / `dinov2_windowed` backbones:
+ *   `sleap-nn >= 0.4.0a0` + `backbones` extra (plus the inference feature above
+ *   when running box inference / post-training inference).
+ * - `worker-file` SLP 3.0 labels: `sleap-nn >= 0.4.0a5`, the first that reads
+ *   the 3.0 files this app writes.
  *
  * Pure helpers shared by `trainingStore`, `TrainingPanel`, `InferencePanel`, and
  * `NewJobWizard` so incompatibilities surface cleanly before upload/submission.
@@ -19,11 +21,14 @@ import {
   isBboxHeadKey,
 } from "@/lib/bboxModels";
 import {
+  isSleapNn04OrLater,
   isSleapNnBelowPredictOptionsV3,
   isSleapNnVersionBelowFloor,
   MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION,
+  MIN_SLEAP_NN_SLP3_VERSION,
   parseSleapNnVersion,
   sleapNnSupportsSlp3,
+  UPDATE_SLEAP_NN_FOR_SLP3,
 } from "@/lib/sleapNnVersion";
 import { WORKER_PREDICT_OPTIONS_V3_FEATURE } from "@/lib/remoteInferenceSupport";
 import { SLEAP_CONNECT_PRERELEASE_SPEC } from "@/lib/workerCommand";
@@ -56,7 +61,7 @@ export function remoteWorkerSupportsBbox(
 ): boolean {
   if (!info) return false;
   if (opts?.detr) {
-    if (!sleapNnSupportsSlp3(info.sleapNnVersion)) return false;
+    if (!isSleapNn04OrLater(info.sleapNnVersion)) return false;
     if (info.sleapNnExtras?.backbones === false) return false;
   } else if (bboxRemoteProblem(info.sleapNnVersion) !== null) {
     return false;
@@ -65,6 +70,18 @@ export function remoteWorkerSupportsBbox(
     return false;
   }
   return true;
+}
+
+/**
+ * Why a worker can't read an SLP 3.0 labels file, or `null` when it can (or
+ * when its sleap-nn version is unknown).
+ */
+function slp3LabelsProblem(sleapNnVersion: string | null | undefined): string | null {
+  if (parseSleapNnVersion(sleapNnVersion) === null || sleapNnSupportsSlp3(sleapNnVersion)) return null;
+  return (
+    `SLP 3.0 labels files require a worker with sleap-nn >= ${MIN_SLEAP_NN_SLP3_VERSION} (worker has ${sleapNnVersion}). ` +
+    `${UPDATE_SLEAP_NN_FOR_SLP3} on the worker, or start it with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`
+  );
 }
 
 function isBboxDetrConfig(cf: GuardConfigEntry): boolean {
@@ -119,7 +136,8 @@ export function remoteTrainingVersionProblem(opts: {
   /** Optional message returned while `workerInfo` is still loading for a bbox job. */
   pendingMessage?: string | null;
 }): string | null {
-  const isBbox = opts.modelType === "bbox" || opts.modelType === "top_down_bbox";
+  const isBbox =
+    opts.modelType === "bbox" || opts.modelType === "top_down_bbox" || opts.modelType === "top_down_bbox_id";
   const info = opts.workerInfo;
 
   if (!info) {
@@ -149,8 +167,9 @@ export function remoteTrainingVersionProblem(opts: {
     }
   }
 
-  if (opts.labelsSource === "worker-file" && opts.isSlp3Labels && below04) {
-    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+  if (opts.labelsSource === "worker-file" && opts.isSlp3Labels) {
+    const slp3Err = slp3LabelsProblem(info.sleapNnVersion);
+    if (slp3Err) return slp3Err;
   }
 
   if (isBbox && opts.postInference) {
@@ -167,7 +186,7 @@ export function remoteTrainingVersionProblem(opts: {
  * - Any box head (`bbox_centernet`, `bbox_ssd`, `bbox_detr`): requires
  *   `sleap-nn >= 0.3.5` AND (`"bbox_inference"` OR `"track_options_v2"`).
  * - `bbox_detr`: additionally requires `sleap-nn >= 0.4.0a0` + `backbones` extra.
- * - SLP 3.0 worker-file labels: requires `sleap-nn >= 0.4.0a0`.
+ * - SLP 3.0 worker-file labels: requires `sleap-nn >= 0.4.0a5`.
  */
 export function remoteWorkerInferenceProblem(opts: {
   modelHeadTypes: readonly string[];
@@ -198,10 +217,7 @@ export function remoteWorkerInferenceProblem(opts: {
     const inferErr = bboxRemoteInferenceProblem(info.features);
     if (inferErr) return inferErr;
   }
-  if (opts.isSlp3Labels && below04) {
-    return `SLP 3.0 labels files require a worker with sleap-nn >= 0.4.0a0 (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
-  }
-  return null;
+  return opts.isSlp3Labels ? slp3LabelsProblem(info.sleapNnVersion) : null;
 }
 
 /**

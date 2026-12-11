@@ -10,6 +10,7 @@ import { Labels } from "@talmolab/sleap-io.js";
 import { ModelOverlayLegend, NO_POSES_ON_FRAME } from "@/components/video/ModelOverlayLegend";
 import { modelHoverLines } from "@/components/video/ModelPoseHoverLabel";
 import { useModelOverlayUiStore } from "@/stores/modelOverlayUiStore";
+import { useEvalReturnStore } from "@/stores/evalReturnStore";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useAppStore } from "@/stores/appStore";
 import { useModelOverlayStore, type OverlayModel } from "@/stores/modelOverlayStore";
@@ -71,6 +72,22 @@ describe("ModelOverlayLegend", () => {
       { name: "b", source: "/b.slp", video, frames: b.frames },
     ]);
   }
+
+  it("shows 'Back to evaluation' at the bottom only while there's an evaluation to go back to", () => {
+    showTwo();
+    useEvalReturnStore.getState().setReturnToEvaluation(null);
+    const { rerender } = render(<ModelOverlayLegend disagreementCount={0} />);
+    expect(screen.queryByRole("button", { name: /Back to evaluation/ })).toBeNull();
+
+    let back = 0;
+    act(() => useEvalReturnStore.getState().setReturnToEvaluation(() => back++));
+    rerender(<ModelOverlayLegend disagreementCount={0} />);
+    fireEvent.click(screen.getByRole("button", { name: /Back to evaluation/ }));
+    expect(back).toBe(1);
+
+    act(() => useEvalReturnStore.getState().setReturnToEvaluation(null));
+    expect(screen.queryByRole("button", { name: /Back to evaluation/ })).toBeNull();
+  });
 
   // Hand-test: a clear title, and (round 2) no summary line under it.
   it("shows the title without a summary line", () => {

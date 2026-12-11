@@ -266,7 +266,7 @@ function PreferencesWindowBody() {
     }
   };
 
-  // Some of the app's shortcuts act on release (Space: next suggestion), so a
+  // Some of the app's shortcuts act on release (a Space tap: Play/Pause), so a
   // key pressed here must be released here too. Other releases go through: the
   // viewer saw those presses (the Ctrl of Ctrl+, that opened this window) and
   // would think the key was still held. So do modifiers, which do nothing on

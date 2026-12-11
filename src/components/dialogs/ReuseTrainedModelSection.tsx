@@ -110,6 +110,7 @@ export function ReuseTrainedModelSection({
         headKey: info.headKey,
         nodeNames: info.nodeNames,
         cropMode: info.cropMode ?? null,
+        centroidMethod: info.centroidMethod ?? null,
         ...(info.anchorPart !== undefined ? { anchorPart: info.anchorPart } : {}),
         ...(info.bboxSource !== undefined ? { bboxSource: info.bboxSource } : {}),
         ...(info.bboxPadding !== undefined ? { bboxPadding: info.bboxPadding } : {}),

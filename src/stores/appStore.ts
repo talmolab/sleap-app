@@ -73,6 +73,11 @@ import type { SlpVersion } from "@talmolab/sleap-io.js";
 import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import type { ClipQuality } from "@/lib/videoExport";
+import {
+  DEFAULT_CLIP_ENCODE_OPTIONS,
+  sanitizeClipEncodeOptions,
+  type ClipEncodeOptions,
+} from "@/lib/clipEncode";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 export type { NavigationDomain };
@@ -128,6 +133,10 @@ function clearTransientVisibility(state: Draft<AppState>) {
 /** Which desktop self-update channel to check: full releases only, the
  * newest of {release, pre-release}, or builds off a branch (`updateBranch`). */
 export type UpdateChannel = "stable" | "latest" | "dev";
+
+/** What happens when a newer SLEAP is out: say so, or download it and
+ * install it when SLEAP quits. Neither installs while SLEAP is open. */
+export type AppInstallMode = "notify" | "onQuit";
 
 /** What an untitled media project was opened from (see `AppState.quickOpenMedia`). */
 export interface QuickOpenMedia {
@@ -474,6 +483,12 @@ export interface AppState {
    * count (see autoTracksHeight); a manual drag stores an explicit clamped height.
    */
   seekbarTracksHeight: number;
+  /**
+   * Show the seekbar header graph row (instance counts and the other
+   * statistics). Persisted. Even when on, the row stays hidden while the
+   * video has no labeled frames to graph (see showSeekbarHeaderRow).
+   */
+  showSeekbarHeader: boolean;
   /** Which frames stepping/playback/seekbar are confined to (#137). */
   navigationDomain: NavigationDomain;
   /**
@@ -482,6 +497,25 @@ export interface AppState {
    * Desktop-only feature; off by default. Persisted.
    */
   scrubProxyEnabled: boolean;
+
+  // === Video memory & read-ahead (lib/videoBuffers.ts; persisted) ===
+  /**
+   * Decoded frames each open compressed video (MP4, MOV, MKV, AVI…) keeps in
+   * memory. Each is a full frame (width x height x 4 bytes), so this is the
+   * main lever on the viewer's memory use. Read when a video is opened.
+   */
+  videoFrameCacheSize: number;
+  /**
+   * Frames an MP4 reader decodes past the frame it was asked for, so stepping
+   * forward from there is a cache hit. Read when a video is opened.
+   */
+  videoDecodeLookahead: number;
+  /** While playing, keep the reader decoding ahead of the playhead. */
+  decodeAheadOnPlay: boolean;
+  /** While stepping or playing, let a reader fetch the neighboring frames early (image sequences). */
+  imageReadAhead: boolean;
+  /** Memory a TIFF stack's reader may use for decoded pages, in MB. Read when a stack is opened. */
+  tiffCacheMb: number;
 
   // === Image-features suggestions ROI (transient; session-only, NOT persisted) ===
   /**
@@ -513,6 +547,12 @@ export interface AppState {
   updateChannel: UpdateChannel;
   // The branch the "dev" channel follows (persisted app preference)
   updateBranch: string;
+  // What happens when a newer SLEAP is out (persisted app preference; see
+  // appUpdateStore.ts's checkAndNotify)
+  appInstallMode: AppInstallMode;
+  // The last SLEAP version the startup notice was shown for (persisted), so
+  // each version is announced once, like lastNotifiedSleapNnVersion.
+  lastNotifiedAppUpdateVersion: string | null;
   // Whether the user has EVER manually picked a channel (persisted, sticky).
   // False on a fresh profile — that's the window where AppUpdateSection is
   // allowed to correct updateChannel's hardcoded "stable" default to match
@@ -617,6 +657,8 @@ export interface AppState {
   exportPackageLevel: ExportPackageLevel;
   /** Export Clip's quality (bitrate) for all clips. */
   clipExportQuality: ClipQuality;
+  /** Render Clip ▸ Advanced encoding (rate control, key frames, encoder). */
+  clipEncodeOptions: ClipEncodeOptions;
   /** Export Clip: open the clip (or its folder) when done (desktop). */
   clipOpenWhenDone: boolean;
   /** Extract Clip: open the new project when done (desktop). */
@@ -1081,11 +1123,19 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "seekbarHeaderReduction",
   "seekbarHeaderHeight",
   "seekbarTracksHeight",
+  "showSeekbarHeader",
   "navigationDomain",
   "scrubProxyEnabled",
+  "videoFrameCacheSize",
+  "videoDecodeLookahead",
+  "decodeAheadOnPlay",
+  "imageReadAhead",
+  "tiffCacheMb",
   "qcDisplayMode",
   "updateChannel",
   "updateBranch",
+  "appInstallMode",
+  "lastNotifiedAppUpdateVersion",
   "updateChannelExplicitlySet",
   "hasOptedIntoLatestChannel",
   "packagesSetupNudgeDismissed",
@@ -1102,6 +1152,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "exportUnlabeledAs",
   "exportPackageLevel",
   "clipExportQuality",
+  "clipEncodeOptions",
   "clipOpenWhenDone",
   "extractClipOpenWhenDone",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
@@ -1262,8 +1313,15 @@ export const useAppStore = create<AppState>()(
       seekbarHeaderReduction: "sum" as Reduction,
       seekbarHeaderHeight: SEEKBAR_HEADER_DEFAULT_HEIGHT,
       seekbarTracksHeight: 0, // 0 = auto-size to track count
+      showSeekbarHeader: true,
       navigationDomain: "all" as NavigationDomain,
       scrubProxyEnabled: false,
+      // sleap-io.js's own defaults (see lib/videoBuffers.ts).
+      videoFrameCacheSize: 120,
+      videoDecodeLookahead: 60,
+      decodeAheadOnPlay: true,
+      imageReadAhead: true,
+      tiffCacheMb: 256,
 
       // Per-instance visibility (transient) + QC display mode (persisted)
       hiddenInstances: new Set<Instance>(),
@@ -1272,6 +1330,8 @@ export const useAppStore = create<AppState>()(
       qcDisplayMode: "manual",
       updateChannel: "stable",
       updateBranch: DEFAULT_DEV_BRANCH,
+      appInstallMode: "notify",
+      lastNotifiedAppUpdateVersion: null,
       updateChannelExplicitlySet: false,
       hasOptedIntoLatestChannel: false,
       packagesSetupNudgeDismissed: false,
@@ -1310,6 +1370,7 @@ export const useAppStore = create<AppState>()(
       exportUnlabeledAs: "absent" as UnlabeledAs,
       exportPackageLevel: "training" as ExportPackageLevel,
       clipExportQuality: "high" as ClipQuality,
+      clipEncodeOptions: DEFAULT_CLIP_ENCODE_OPTIONS,
       clipOpenWhenDone: true,
       extractClipOpenWhenDone: true,
 
@@ -1422,6 +1483,8 @@ export const useAppStore = create<AppState>()(
 
           // A clip selected in the previous project means nothing here.
           state.frameRange = null;
+          // A new project starts paused, whatever the previous one was doing.
+          state.isPlaying = false;
 
           // Set first video and skeleton
           if (labels.videos.length > 0) {
@@ -1592,7 +1655,9 @@ export const useAppStore = create<AppState>()(
 
       togglePlay: () =>
         set((state) => {
-          state.isPlaying = !state.isPlaying;
+          // Nothing to play without a video: a Space tap on the Welcome screen
+          // must not leave playback armed for the next project.
+          state.isPlaying = state.video ? !state.isPlaying : false;
         }),
 
       setNavigationDomain: (mode) =>
@@ -2516,6 +2581,7 @@ export const useAppStore = create<AppState>()(
           exportUnlabeledAs: oneOf(p.exportUnlabeledAs, UNLABELED_AS, current.exportUnlabeledAs),
           exportPackageLevel: oneOf(p.exportPackageLevel, PACKAGE_LEVELS, current.exportPackageLevel),
           clipExportQuality: oneOf(p.clipExportQuality, CLIP_QUALITIES, current.clipExportQuality),
+          clipEncodeOptions: sanitizeClipEncodeOptions(p.clipEncodeOptions ?? current.clipEncodeOptions),
           clipOpenWhenDone:
             typeof p.clipOpenWhenDone === "boolean" ? p.clipOpenWhenDone : current.clipOpenWhenDone,
           extractClipOpenWhenDone:

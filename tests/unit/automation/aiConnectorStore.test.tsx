@@ -124,45 +124,40 @@ describe("AI connector setting", () => {
     expect(screen.getByTestId("ai-connect-app")).toBeTruthy();
   });
 
-  // Why: the switch is in the panel as well as Preferences, through the same
-  // setting, so turning it on asks first here too; once on, the panel offers
-  // "Connect an AI app" (no command with a token to paste).
-  it("the panel's switch asks first, turns AI apps on, and offers to connect an AI app", async () => {
-    const b = fakeBackend("main");
+  // Why: the switch lives in Preferences (one place to change it); the panel
+  // shows its state, links there, and once on offers "Connect an AI app"
+  // (no command with a token to paste).
+  it("the panel shows the switch, links to Preferences while it is off, and offers to connect an AI app", async () => {
+    fakeBackend("main");
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
     render(<AiConnectorSection />);
-    const sw = screen.getByRole("switch", { name: "Allow AI apps to control SLEAP" });
-    expect(sw.getAttribute("data-state")).toBe("unchecked");
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
+    expect(screen.queryByRole("checkbox", { name: "Allow AI apps to control SLEAP" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Turn on in Preferences" }));
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
     expect(screen.queryByTestId("ai-connect-app")).toBeNull();
-    // Levels only show once AI apps are allowed, as in Preferences.
-    expect(screen.queryByTestId("ai-levels")).toBeNull();
     await act(async () => {
-      fireEvent.click(sw);
+      await useAiConnectorStore.getState().setEnabled(true);
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(screen.getByTestId("ai-confirm-change").textContent).toContain("Each app asks once");
-    expect(b.calls).toEqual([]);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    await waitFor(() => expect(b.calls).toEqual(["start"]));
-    await waitFor(() => expect(screen.getByTestId("ai-connect-app")).toBeTruthy());
-    expect(screen.getByRole("switch", { name: "Allow AI apps to control SLEAP" }).getAttribute("data-state")).toBe(
-      "checked",
-    );
-    expect(screen.getByTestId("ai-levels")).toBeTruthy();
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("On");
+    expect(screen.queryByRole("button", { name: "Turn on in Preferences" })).toBeNull();
     fireEvent.click(screen.getByTestId("ai-connect-app"));
     expect(useAiConnectorStore.getState().connectOpen).toBe(true);
   });
+});
 
-  // Why: Preferences shows the same connection controls (its own row), so
-  // allowed apps can be managed from either place.
+describe("AI apps in both places", () => {
+  // Why: Preferences shows the panel's connection controls too (its own row),
+  // so apps can be connected and revoked from either place; the switch itself
+  // stays in Preferences only.
   it("Preferences has an AI apps row drawing the same manager", async () => {
     const { getSetting } = await import("@/lib/settings/registry");
     const row = getSetting("privacy.aiApps");
     expect(row?.page).toBe("privacy");
     expect(row?.alsoIn).toBe("Environment panel ▸ AI apps");
-    expect(getSetting("privacy.aiConnector")?.alsoIn).toBe("Environment panel ▸ AI apps");
+    expect(getSetting("privacy.aiConnector")?.alsoIn).toBeUndefined();
     if (row?.control.kind !== "custom") throw new Error("expected a custom row");
     useAiConnectorStore.setState({
       clients: { "claude-ai": { name: "claude-ai", label: "Claude Desktop", decision: "allowed", decidedAt: 1 } },
@@ -171,6 +166,91 @@ describe("AI connector setting", () => {
     render(<>{row.control.render()}</>);
     expect(screen.getByTestId("ai-apps-manager")).toBeTruthy();
     expect(screen.getByTestId("ai-app-list").textContent).toContain("Claude Desktop");
+  });
+
+  // Why: the panel's level checkboxes skipped the "asks first" prompt that
+  // Preferences shows for Edit; they now change the same setting.
+  it("the panel's Edit checkbox asks first, like Preferences", async () => {
+    const { enabledLevels } = await import("@/automation/levels");
+    fakeBackend("main");
+    render(<AiConnectorSection />);
+    const edit = screen.getByRole("checkbox", { name: "Edit" });
+    await act(async () => {
+      fireEvent.click(edit);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId("ai-confirm-change")).toBeTruthy();
+    expect(enabledLevels(useAiConnectorStore.getState().levels).has("edit")).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(enabledLevels(useAiConnectorStore.getState().levels).has("edit")).toBe(true));
+    expect(screen.queryByTestId("ai-confirm-change")).toBeNull();
+  });
+});
+
+describe("AI apps section links", () => {
+  // Why: the section is the only route from the panel to the AI switch (the
+  // panel's own Preferences button opens Updates & environment), and "Turn on"
+  // must not show for a switch that is already on but couldn't start.
+  it("links to the AI switch, and says Turn on only while it is off", async () => {
+    fakeBackend("main", { portTaken: true });
+    const { usePreferencesStore } = await import("@/stores/preferencesStore");
+    usePreferencesStore.setState({ open: false, focusId: null });
+    const view = render(<AiConnectorSection />);
+    expect(screen.getByRole("button", { name: "Turn on in Preferences" })).toBeTruthy();
+    view.unmount();
+    // Saved on, and at the next launch its port is taken: on, but not running.
+    useAiConnectorStore.setState({ enabled: true });
+    render(<AiConnectorSection />);
+    await act(async () => {
+      await useAiConnectorStore.getState().setEnabled(true);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(useAiConnectorStore.getState()).toMatchObject({ enabled: true, portInUse: true });
+    expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
+    expect(screen.queryByRole("button", { name: "Turn on in Preferences" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Use a new port" })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("ai-preferences"));
+    expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
+  });
+});
+
+describe("Copy prompt to connect", () => {
+  // Why: the user asked for it in the section; a new user, with access off
+  // (the default), must still find it -- greyed, saying what to do first.
+  it("shows while access is off, greyed with the reason, and copies once it's on", async () => {
+    fakeBackend("main");
+    const writes: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (t: string) => void writes.push(t) },
+    });
+    render(<AiConnectorSection />);
+    const btn = screen.getByTestId("ai-copy-prompt");
+    expect(btn.getAttribute("aria-disabled")).toBe("true");
+    expect(btn.getAttribute("title")).toBe("Turn on AI access first (Preferences ▸ Privacy & integrations)");
+    await act(async () => {
+      fireEvent.click(btn);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(writes).toEqual([]);
+    // Copying doesn't turn access on: that stays a choice made in Preferences.
+    expect(useAiConnectorStore.getState().enabled).toBe(false);
+
+    await act(async () => {
+      await useAiConnectorStore.getState().setEnabled(true);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    const on = screen.getByTestId("ai-copy-prompt");
+    expect(on.getAttribute("aria-disabled")).toBe("false");
+    await act(async () => {
+      fireEvent.click(on);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain("- command: /h/.sleap-app/bin/sleap-mcp");
   });
 });
 

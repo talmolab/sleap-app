@@ -86,6 +86,7 @@ vi.mock("@/lib/notify", () => ({
 
 const { runInference } = await import("@/platform/backend");
 const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
+const { markLabelsSavedToSource } = await import("@/lib/slpFormat");
 const {
   StaleRangeBackendError,
   markDiskRangeBackedLabels,
@@ -144,6 +145,11 @@ function config(overrides: Partial<InferenceConfig> = {}): InferenceConfig {
     filterMinCentroidDistance: null,
     ...overrides,
   } as InferenceConfig;
+}
+
+/** An installed sleap-nn, as the environment store lists it. */
+function sleapNn(version: string) {
+  return { name: "sleap-nn", version, commands: ["sleap-nn"], updateAvailable: false, latestVersion: version };
 }
 
 /** The `--data_path` of the last sleap-nn command. */
@@ -206,18 +212,32 @@ describe("runInference on a project whose file is in format 3.0", () => {
     expect(files.size).toBe(0);
   });
 
-  it("bypasses the 2.x downgrade copy when local sleap-nn >= 0.4.0a0 is installed", async () => {
-    useEnvironmentStore.setState({
-      tools: [
-        {
-          name: "sleap-nn",
-          version: "0.4.0a0",
-          commands: ["sleap-nn"],
-          updateAvailable: false,
-          latestVersion: "0.4.0a0",
-        },
-      ],
-    });
+  it("reads a 2.x copy on sleap-nn 0.4.0a4, which can't read the app's 3.0 files", async () => {
+    useEnvironmentStore.setState({ tools: [sleapNn("0.4.0a4")] });
+    useAppStore.getState().setLabels(project(), "flies.slp", "/data/flies.slp");
+    const lines: string[] = [];
+    const copy = createJobLabelsCopy("training", (line) => lines.push(line));
+    const path = await jobLabelsPath("/data/flies.slp", copy);
+    expect(path).toMatch(/^\/cache\/job-copies\/sleap-job-training-/);
+    expect(saveSlpToBytesCalls.at(-1)?.[1]).toEqual({ slpVersion: "v2", unlabeledAs: "absent" });
+    expect(lines.join("\n")).toContain("Update sleap-nn to 0.4.0a5 or newer");
+    await copy.release();
+    await runInference(config(), "/data/flies.slp", () => {});
+    expect(dataPath()).toMatch(COPY);
+  });
+
+  it("reads a 2.x copy of a 2.x project that a save turned into format 3.0", async () => {
+    useEnvironmentStore.setState({ tools: [sleapNn("0.4.0a4")] });
+    const labels = project();
+    (labels as unknown as { sourceFormat: unknown }).sourceFormat = null;
+    markLabelsSavedToSource(labels, { layout: "v3" });
+    useAppStore.getState().setLabels(labels, "flies.slp", "/data/flies.slp");
+    await runInference(config(), "/data/flies.slp", () => {});
+    expect(dataPath()).toMatch(COPY);
+  });
+
+  it("bypasses the 2.x downgrade copy when local sleap-nn >= 0.4.0a5 is installed", async () => {
+    useEnvironmentStore.setState({ tools: [sleapNn("0.4.0a5")] });
     useAppStore.getState().setLabels(project(), "flies.slp", "/data/flies.slp");
     const copy = createJobLabelsCopy("training");
     expect(await jobLabelsPath("/data/flies.slp", copy)).toBe("/data/flies.slp");
@@ -228,11 +248,12 @@ describe("runInference on a project whose file is in format 3.0", () => {
     expect(removed).toEqual([]);
   });
 
-  it("gates per-skeleton inputLabels legacy layout on sleap-nn >= 0.4.0a0", async () => {
+  it("gates per-skeleton inputLabels legacy layout on sleap-nn >= 0.4.0a5", async () => {
     const labels = project();
     useAppStore.getState().setLabels(labels, "flies.slp", "/data/flies.slp");
 
-    // Pre-0.4 (or unknown) sleap-nn downgrades per-skeleton inputLabels via legacyV2WriteOptions().
+    useEnvironmentStore.setState({ tools: [sleapNn("0.4.0a4")] });
+    // sleap-nn < 0.4.0a5 (or unknown) downgrades per-skeleton inputLabels via legacyV2WriteOptions().
     const legacyRes = await runInference(config(), "/data/flies.slp", () => {}, {
       inputLabels: labels,
       outputTag: "sk0",
@@ -242,19 +263,9 @@ describe("runInference on a project whose file is in format 3.0", () => {
     expect(saveSlpToBytesCalls[0][0]).toBe(labels);
     expect(saveSlpToBytesCalls[0][1]).toEqual({ slpVersion: "v2", unlabeledAs: "absent" });
 
-    // sleap-nn >= 0.4.0a0 reads SLP 3.0 natively, so no legacy layout option is passed.
+    // sleap-nn >= 0.4.0a5 reads the app's SLP 3.0 files, so no legacy layout option is passed.
     saveSlpToBytesCalls.length = 0;
-    useEnvironmentStore.setState({
-      tools: [
-        {
-          name: "sleap-nn",
-          version: "0.4.0a0",
-          commands: ["sleap-nn"],
-          updateAvailable: false,
-          latestVersion: "0.4.0a0",
-        },
-      ],
-    });
+    useEnvironmentStore.setState({ tools: [sleapNn("0.4.0a5")] });
     const nativeRes = await runInference(config(), "/data/flies.slp", () => {}, {
       inputLabels: labels,
       outputTag: "sk0",

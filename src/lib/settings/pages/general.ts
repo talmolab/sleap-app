@@ -5,6 +5,7 @@ import { GRAPH_SPECS, getGraphSpec, reconcileReduction, type StatisticGraphType 
 import { isValidStepSize, mainShortcut, MAX_STEP_SIZE } from "@/lib/shortcuts";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { PLAYBACK_SPEEDS } from "@/lib/persistedUiState";
+import { VIDEO_BUFFER_LIMITS, frameCacheMegabytes, maxUsefulLookahead } from "@/lib/videoBuffers";
 import { appSetting } from "../adapters";
 import { confirmAndShowDismissedAgain } from "../dismissed";
 import type { SettingDef } from "../types";
@@ -133,6 +134,35 @@ const NAV_DOMAINS = [
   { value: "imaged", label: "Frames with images only" },
 ];
 
+const MEMORY_SECTION = "Memory & read-ahead";
+const MEMORY_DOCS = "guides/videos#memory-and-read-ahead";
+
+/** Error text for a value that isn't a whole number in `[min, max]`, or null. */
+const wholeNumberIn =
+  ({ min, max }: { min: number; max: number }) =>
+  (v: unknown) =>
+    Number.isInteger(v) && (v as number) >= min && (v as number) <= max ? null : `Use a whole number from ${min} to ${max}.`;
+
+const megabytes = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`);
+
+/** What the frame cache costs for the video on screen: every cached frame is 4 bytes a pixel. */
+function frameCacheNote(): string | null {
+  const st = useAppStore.getState();
+  const shape = st.video?.shape;
+  const height = shape?.[1] ?? 0;
+  const width = shape?.[2] ?? 0;
+  if (!(width > 0 && height > 0)) return null;
+  const mb = frameCacheMegabytes(st.videoFrameCacheSize, width, height);
+  return `Up to about ${megabytes(mb)} for a ${width}×${height} video like the open one.`;
+}
+
+/** Say so when the frame cache is too small to hold the look-ahead asked for. */
+function lookaheadNote(): string | null {
+  const st = useAppStore.getState();
+  const limit = maxUsefulLookahead(st.videoFrameCacheSize);
+  return st.videoDecodeLookahead > limit ? `Limited to ${limit} by Frames kept in memory.` : null;
+}
+
 export const NAVIGATION_SETTINGS: SettingDef[] = [
   {
     id: "navigation.mediumStepSize",
@@ -174,6 +204,19 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     control: { kind: "select", options: NAV_DOMAINS },
     format: (v) => NAV_DOMAINS.find((d) => d.value === v)?.label ?? String(v),
     ...appSetting("navigationDomain", { write: (v) => useAppStore.getState().setNavigationDomain(v) }),
+  },
+  {
+    id: "navigation.showSeekbarHeader",
+    page: "navigation",
+    section: "Seekbar",
+    label: "Show seekbar graph",
+    description: "The statistic row above the seekbar. Hidden anyway while the video has no labels.",
+    docs: "guides/navigation#statistic-graphs",
+    alsoIn: "Tracks ▸ Seekbar Header ▸ Show Seekbar Graph · the graph picker's Hide Graph",
+    aliases: ["seekbar header", "instance count", "overlay", "hide graph"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("showSeekbarHeader"),
   },
   {
     id: "navigation.seekbarHeaderGraph",
@@ -248,6 +291,77 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     control: { kind: "select", options: PLAYBACK_FPS_OPTIONS },
     format: (v) => PLAYBACK_FPS_OPTIONS.find((o) => o.value === v)?.label ?? String(v),
     ...appSetting("playbackFps"),
+  },
+  {
+    id: "navigation.frameCacheSize",
+    page: "navigation",
+    section: MEMORY_SECTION,
+    label: "Frames kept in memory",
+    description: "Decoded frames each open video keeps for instant stepping. Fewer uses less memory.",
+    docs: MEMORY_DOCS,
+    aliases: ["cache", "buffer", "ram", "memory use", "out of memory", "frame cache", "cache size"],
+    apply: "newProjects",
+    applyNote: "For videos opened from now on.",
+    control: { kind: "number", ...VIDEO_BUFFER_LIMITS.frameCacheSize, unit: "frames" },
+    validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.frameCacheSize),
+    format: (v) => `${v} frames`,
+    note: frameCacheNote,
+    ...appSetting("videoFrameCacheSize"),
+  },
+  {
+    id: "navigation.decodeLookahead",
+    page: "navigation",
+    section: MEMORY_SECTION,
+    label: "Frames decoded ahead",
+    description: "Frames an MP4 decodes past the one you jump to, ready for stepping forward.",
+    docs: MEMORY_DOCS,
+    aliases: ["lookahead", "look-ahead", "prefetch", "buffer", "preload"],
+    apply: "newProjects",
+    applyNote: "For videos opened from now on.",
+    control: { kind: "number", ...VIDEO_BUFFER_LIMITS.decodeLookahead, unit: "frames" },
+    validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.decodeLookahead),
+    format: (v) => `${v} frames`,
+    note: lookaheadNote,
+    ...appSetting("videoDecodeLookahead"),
+  },
+  {
+    id: "navigation.decodeAheadOnPlay",
+    page: "navigation",
+    section: MEMORY_SECTION,
+    label: "Decode ahead while playing",
+    description: "Keeps decoding ahead of the playhead so playback doesn't pause to catch up.",
+    docs: MEMORY_DOCS,
+    aliases: ["prefetch", "buffering", "playback stutter", "preload"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("decodeAheadOnPlay"),
+  },
+  {
+    id: "navigation.imageReadAhead",
+    page: "navigation",
+    section: MEMORY_SECTION,
+    label: "Read ahead in image sequences",
+    description: "Reads the next few images before you reach them while stepping or playing.",
+    docs: MEMORY_DOCS,
+    aliases: ["prefetch", "preload", "image sequence", "network drive"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("imageReadAhead"),
+  },
+  {
+    id: "navigation.tiffCacheMb",
+    page: "navigation",
+    section: MEMORY_SECTION,
+    label: "TIFF stack memory",
+    description: "Memory each open TIFF stack may use for decoded pages.",
+    docs: MEMORY_DOCS,
+    aliases: ["tiff", "cache", "buffer", "ram"],
+    apply: "newProjects",
+    applyNote: "For stacks opened from now on.",
+    control: { kind: "number", ...VIDEO_BUFFER_LIMITS.tiffCacheMb, unit: "MB" },
+    validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.tiffCacheMb),
+    format: (v) => `${v} MB`,
+    ...appSetting("tiffCacheMb"),
   },
 ];
 

@@ -101,12 +101,18 @@ reports is always the version it actually is.
 ## Updating
 
 Open the **Environment** panel and click **Update**. The app downloads the new
-version, swaps it in, and relaunches.
+version while you keep working (its badge then reads **v… ready**), and installs
+it when you quit SLEAP. To install it now, click **Restart now**; it asks first
+if you have unsaved changes. An update never closes SLEAP on its own.
 
 - **Channel** — **Preferences ▸ Updates & environment** picks which builds you
   get: *Stable*, *Latest* or *Dev*. Installed from `/latest/`? Switch it to
   **Latest**; the app starts on Stable. On **Dev** you can also
   [pick a branch](#dev-branches).
+- **Auto-update** — on the same page. *Off — just tell me* (the default)
+  shows a notice once per new version on your channel, with a **Download**
+  button. *Install when I quit* downloads it in the background
+  and installs it the next time you quit.
 - **Update badge** — a pulsing orange dot on the **Environment** button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.
@@ -160,8 +166,12 @@ never touch conda, pip, or a shell:
    collide with anything else on your system.
 
 You do not need to pick a Python interpreter — `uv` resolves a suitable one on its own
-and downloads a managed Python if it needs to. Each piece shows as detected /
-not detected, with a button to fix it.
+and downloads a managed Python if it needs to. Each piece — SLEAP itself, `uv`,
+`sleap-nn` and `sleap-connect` — shows its version with a badge beside it
+(**up to date**, **↑ v…** when a newer version is out, **not installed**), and an **Install** or
+**Update** button appears only when there is something to do. The channels and
+the interpreter are changed in Preferences: the panel's **Preferences** button
+opens it.
 
 The **Advanced** options are there if you want to override that: choose a
 specific interpreter that `uv` found, or install a particular Python version for
@@ -183,7 +193,8 @@ be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GP
 ### Keeping sleap-nn up to date
 
 The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
-version), links to release notes, and offers **Update** or **Force reinstall**.
+version), links to release notes, and offers **Update** when a newer version is
+out, and **Reinstall** at any time.
 Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
 releases `<0.5`), **Latest** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for
 native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
@@ -201,14 +212,14 @@ updated from the same panel; `sleap-connect` has its own channel, **Latest** or
 ### AI apps
 
 **Allow AI apps to control SLEAP**, in **Preferences ▸ Privacy & integrations**
-([Preferences](guides/preferences.md)) or the Environment panel's **AI apps**
-section, lets AI apps on this computer —
+([Preferences](guides/preferences.md)), lets AI apps on this computer —
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.
 
-Both places show the same controls (the switch, the levels, **Connect an AI
-app…** and the apps you've answered), so a change in one shows in the other.
+The Environment panel's **AI apps** section shows whether it is on, and has the
+same controls as Preferences for the rest (the levels, **Connect an AI app…** and
+the apps you've answered), so a change in one place shows in the other.
 
 With it on, what an AI app you allow can do comes in levels. Turn them on and
 off under **What AI apps may do** in Preferences, or in the Environment panel's
@@ -225,11 +236,18 @@ off under **What AI apps may do** in Preferences, or in the Environment panel's
 SLEAP asks before turning on **Edit** or **Run jobs**, in either place. AI apps can't delete
 files or change settings.
 
-To set an app up, turn the switch on, click **Connect an AI app…** (in either
-place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
+To set an app up, turn the switch on in Preferences, click **Connect an AI app…**
+(in either place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in
 `~/.sleap/app/bin`, so the setup holds no password or token.
+
+**Copy prompt to connect**, next to it, copies a message to paste into any AI
+app instead: it gives the app that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the app can add SLEAP itself or tell
+you where to. It also tells the app that a [remote worker](guides/remote-compute.md)'s
+pairing invite comes from SLEAP's **Connect** window, so it asks you for one
+rather than making one up.
 
 The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
 is the one the app gives itself, which SLEAP can't check, so allow it only if you

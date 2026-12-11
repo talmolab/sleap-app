@@ -6,7 +6,7 @@
  * Connect worker, sleap-connect).
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   CheckCircle2,
   XCircle,
@@ -16,19 +16,23 @@ import {
   RotateCw,
   ArrowUpCircle,
   ArrowDownCircle,
-  ExternalLink,
-  Info,
   ChevronRight,
+  Settings,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
+  Actions,
+  Detail,
+  ExternalLinkButton,
+  Field,
+  Hint,
+  Section,
+  stateFromFlag,
+  Tag,
+  VersionLine,
+  type UpdateState,
+} from "./environmentLayout";
 import {
   Select,
   SelectContent,
@@ -37,7 +41,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { isTauri } from "../../platform/index";
-import { openPreferences, usePreferencesStore, type OpenTarget } from "@/stores/preferencesStore";
+import { openPreferences, usePreferencesStore } from "@/stores/preferencesStore";
 import { AiConnectorSection } from "./AiConnectorSection";
 import {
   classifyVersion,
@@ -45,6 +49,8 @@ import {
   SLEAP_APP_RELEASES_URL,
   VERSION_KIND_LABEL,
 } from "@/lib/version";
+import { useDocsUrl } from "@/lib/docsUrl";
+import { remoteComputeDocsUrl } from "@/components/connect/PairWorkerForm";
 import {
   knownBranchCommit,
   useEnvironmentStore,
@@ -74,20 +80,21 @@ import {
 } from "@/lib/sleapNnVersion";
 import { MIN_SLEAP_CONNECT_VERSION } from "@/lib/workerCommand";
 import { shortCommit } from "@/lib/devBranch";
-import { openExternal } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
-import { sleapCmd } from "@/lib/sleapPlugin";
 import {
   checkUpdateCached,
   type PendingUpdate,
 } from "@/lib/updateCheckCache";
 import { useAppStore, type UpdateChannel } from "@/stores/appStore";
-import { hasUnsavedWork } from "@/lib/unsavedGuard";
 import { toast } from "@/lib/notify";
-import { confirmDialog } from "@/stores/confirmStore";
+import { useAppUpdateStore } from "@/stores/appUpdateStore";
 
 const SLEAP_NN_RELEASES_URL = "https://github.com/talmolab/sleap-nn/releases/tag";
 const SLEAP_IO_RELEASES_URL = "https://github.com/talmolab/sleap-io/releases/tag";
+
+/** What to do about a uv that a package manager installed (it can't self-update). */
+const UV_PACKAGE_MANAGER_HINT =
+  "Installed by a package manager, so it can't update itself — update it with `brew upgrade uv`, `pip install --upgrade uv`, or similar.";
 
 const SLEAP_NN_CHANNELS: {
   value: SleapNnChannel;
@@ -98,225 +105,34 @@ const SLEAP_NN_CHANNELS: {
   { value: "dev", label: "Dev" },
 ];
 
-// ---------------------------------------------------------------------------
-// Shared components
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Layout primitives
-// ---------------------------------------------------------------------------
-//
-// Every row in this panel is a label/value pair on a SHARED label column, so
-// values line up down the whole panel instead of starting wherever the
-// preceding label happened to end. Before this, rows nested themselves with
-// ad-hoc pl-5/pl-10 indents and packed version + status + badges + buttons
-// into one line, which overflowed at this panel's ~320px and left a ragged
-// left edge. Vertical space is the cheap resource here (the panel rarely
-// fills its column), so rows are allowed to be many and narrow rather than
-// few and crowded.
-
-/** Width of the shared label column. Fits "Accelerator", the longest label. */
-const LABEL_COL = "w-[74px]";
-
-/** One label/value row. Omit `label` to align content under the value column. */
-function Field({
-  label,
-  children,
-  align = "center",
-  className,
-}: {
-  label?: string;
-  children: React.ReactNode;
-  /** "start" for values that wrap to several lines (e.g. the extras boxes). */
-  align?: "center" | "start";
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        "flex gap-2 py-[3px]",
-        align === "center" ? "items-center" : "items-start",
-        className
-      )}
-    >
-      <span
-        className={cn(
-          LABEL_COL,
-          "shrink-0 text-[10px] text-muted-foreground",
-          align === "start" && "pt-[3px]"
-        )}
-      >
-        {label}
-      </span>
-      <div className="min-w-0 flex-1 text-xs">{children}</div>
-    </div>
-  );
-}
-
-/** Secondary text under a value — paths, device names, status sentences. */
-function Detail({
-  children,
-  title,
-}: {
-  children: React.ReactNode;
-  title?: string;
-}) {
-  return (
-    <div className="truncate text-[10px] text-muted-foreground" title={title}>
-      {children}
-    </div>
-  );
-}
-
-/**
- * A titled block. `aside` sits opposite the title — used for the thing the
- * whole section is about (a tool's version), which would otherwise compete
- * with status text inside the rows.
- */
-function Section({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section>
-      <div className="mb-1 flex items-center gap-2">
-        <h4 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {title}
-        </h4>
-        {aside && <div className="ml-auto flex items-center gap-2">{aside}</div>}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-/** Right-aligned action buttons, on their own line below a section's rows. */
-function Actions({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-end gap-1 pt-1">{children}</div>
-  );
-}
-
-/**
- * "Change in Preferences": the update channels, the interpreter and the AI
- * apps switch are changed in one place, the Preferences window. The panel
- * shows what they are set to and keeps the installs and status that follow.
- */
-export function ChangeInPreferences({
-  to,
-  disabled = false,
-  title,
-}: {
-  to: OpenTarget;
-  disabled?: boolean;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      disabled={disabled}
-      title={title ?? "Opens Preferences at this setting"}
-      onClick={() => openPreferences(to)}
-      className="shrink-0 text-[10px] text-primary underline-offset-2 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      Change in Preferences
-    </button>
-  );
-}
-
-/** Small info tooltip; used wherever a row needs a "why" it can't fit inline. */
-function Hint({ children }: { children: React.ReactNode }) {
-  return (
-    <TooltipProvider delayDuration={200}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Info className="h-3 w-3 shrink-0 cursor-help text-muted-foreground" />
-        </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-64 text-left">
-          {children}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-}
-
-/** Version + "up to date"/"→ vX" status, the shape repeated for every tool. */
-function VersionStatus({
-  version,
-  latestVersion,
-  updateAvailable,
-}: {
-  version?: string | null;
-  latestVersion?: string | null;
-  updateAvailable?: boolean | null;
-}) {
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      {version && <span className="truncate">v{version}</span>}
-      {updateAvailable != null && (
-        <span
-          className={cn(
-            "shrink-0 text-[10px]",
-            updateAvailable ? "text-orange-500" : "text-green-500"
-          )}
-        >
-          {updateAvailable
-            ? latestVersion
-              ? `→ v${latestVersion}`
-              : "update available"
-            : "up to date"}
-        </span>
-      )}
-    </span>
-  );
-}
-
 /** A tool on its Dev channel: the commit installed, and whether its branch has moved on. */
-function DevStatus({
-  tool,
-  branch,
-  branchCommit,
-}: {
-  tool: UvTool;
-  branch: string;
-  branchCommit: string | null;
-}) {
-  return (
-    <span className="flex min-w-0 items-center gap-1.5">
-      <span
-        className="shrink-0"
-        title={tool.commit ?? "Installed from a release, not from a branch"}
-      >
-        {tool.commit ? shortCommit(tool.commit) : "release"}
-      </span>
-      {branchCommit && (
-        <span
-          className={cn(
-            "truncate text-[10px]",
-            tool.updateAvailable ? "text-orange-500" : "text-green-500"
-          )}
-          title={`${branch} is at ${branchCommit}`}
-        >
-          {tool.updateAvailable
-            ? `→ ${branch} @ ${shortCommit(branchCommit)}`
-            : "up to date"}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function StatusIcon({ ok }: { ok: boolean }) {
-  return ok ? (
-    <CheckCircle2 className="h-3.5 w-3.5 text-green-500 shrink-0" />
-  ) : (
-    <XCircle className="h-3.5 w-3.5 text-red-500 shrink-0" />
-  );
+function devVersion(
+  tool: UvTool,
+  branch: string,
+  branchCommit: string | null
+): { version: ReactNode; versionTitle: string; state: UpdateState | null } {
+  const commit = tool.commit ? shortCommit(tool.commit) : "release";
+  return {
+    version: (
+      <>
+        {tool.version ? `v${tool.version} ` : ""}
+        <span className="text-muted-foreground">@{commit}</span>
+      </>
+    ),
+    versionTitle: tool.commit ?? "Installed from a release, not from a branch",
+    state: branchCommit
+      ? tool.updateAvailable
+        ? {
+            kind: "update",
+            label: "newer commit",
+            title: `${branch} is at ${branchCommit}`,
+          }
+        : { kind: "current" }
+      : {
+          kind: "unknown",
+          title: `SLEAP couldn't look up the newest commit on ${branch}. Update still installs it; Refresh checks again.`,
+        },
+  };
 }
 
 const ACCELERATOR_DOT: Record<AcceleratorLevel, string> = {
@@ -519,7 +335,7 @@ function ExtrasField({
             disabled={installing}
             title="Reinstall sleap-nn with exactly these extras"
           >
-            <Download className="mr-1 h-3 w-3" />
+            <Download className="mr-1 size-3" />
             Apply
           </Button>
         ) : (
@@ -595,6 +411,45 @@ function InstallLog({
 // Tool action button
 // ---------------------------------------------------------------------------
 
+/** The Update action, the same for every component that has one. */
+function UpdateButton({
+  onClick,
+  title,
+  disabled = false,
+  busy = false,
+  busyLabel = "Updating...",
+  downgrade = false,
+}: {
+  onClick: () => void;
+  title: string;
+  disabled?: boolean;
+  busy?: boolean;
+  /** What the button says while busy, e.g. a download's progress. */
+  busyLabel?: string;
+  /** The target is older than what's installed: it's a switch, not an update. */
+  downgrade?: boolean;
+}) {
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-5 text-[10px]"
+      onClick={onClick}
+      disabled={disabled || busy}
+      title={title}
+    >
+      {busy ? (
+        <Loader2 className="mr-1 size-3 animate-spin" />
+      ) : downgrade ? (
+        <ArrowDownCircle className="mr-1 size-3" />
+      ) : (
+        <ArrowUpCircle className="mr-1 size-3" />
+      )}
+      {busy ? busyLabel : downgrade ? "Switch" : "Update"}
+    </Button>
+  );
+}
+
 function ToolActions({
   tool,
   installing,
@@ -623,7 +478,7 @@ function ToolActions({
   if (installing) {
     return (
       <Button variant="ghost" size="sm" className="h-5 text-[10px]" disabled>
-        <Loader2 className="h-3 w-3 animate-spin mr-1" />
+        <Loader2 className="mr-1 size-3 animate-spin" />
         Installing...
       </Button>
     );
@@ -638,7 +493,7 @@ function ToolActions({
         onClick={onInstall}
         title={installTitle}
       >
-        <Download className="h-3 w-3 mr-1" />
+        <Download className="mr-1 size-3" />
         Install
       </Button>
     );
@@ -650,16 +505,7 @@ function ToolActions({
       : "Switch to selected channel";
     return (
       <div className="flex gap-1">
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-5 text-[10px]"
-          onClick={onSwitch}
-          title={switchTitle}
-        >
-          <ArrowDownCircle className="h-3 w-3 mr-1" />
-          Switch
-        </Button>
+        <UpdateButton onClick={onSwitch} title={switchTitle} downgrade />
         <Button
           variant="ghost"
           size="sm"
@@ -667,18 +513,23 @@ function ToolActions({
           onClick={onReinstall}
           title="Force reinstall"
         >
-          <RotateCw className="h-3 w-3 mr-1" />
+          <RotateCw className="mr-1 size-3" />
           Reinstall
         </Button>
       </div>
     );
   }
 
-  const hasUpdate = tool.updateAvailable === true || extraUpdateAvailable;
-  const isUpToDate = !hasUpdate && tool.updateAvailable === false;
-  const updateTitle = isUpToDate
-    ? "Already up to date"
-    : tool.updateAvailable && tool.latestVersion
+  // Like every other component in the panel, Update shows only when there may
+  // be something to update to: known to be, or the check couldn't run
+  // (`null`, left unknown on purpose by list_uv_tools so Update stays usable;
+  // the badge then says "couldn't check"). Hidden only when known current.
+  const hasUpdate =
+    tool.updateAvailable === true ||
+    tool.updateAvailable === null ||
+    extraUpdateAvailable;
+  const updateTitle =
+    tool.updateAvailable && tool.latestVersion
       ? `Upgrade to v${tool.latestVersion}`
       : extraUpdateAvailable && extraUpdateTitle
         ? extraUpdateTitle
@@ -686,17 +537,7 @@ function ToolActions({
 
   return (
     <div className="flex gap-1">
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-5 text-[10px]"
-        onClick={onUpgrade}
-        disabled={isUpToDate}
-        title={updateTitle}
-      >
-        <ArrowUpCircle className="h-3 w-3 mr-1" />
-        Update
-      </Button>
+      {hasUpdate && <UpdateButton onClick={onUpgrade} title={updateTitle} />}
       <Button
         variant="ghost"
         size="sm"
@@ -704,7 +545,7 @@ function ToolActions({
         onClick={onReinstall}
         title="Force reinstall"
       >
-        <RotateCw className="h-3 w-3 mr-1" />
+        <RotateCw className="mr-1 size-3" />
         Reinstall
       </Button>
     </div>
@@ -758,14 +599,16 @@ export function isOlderVersion(target: string, current: string): boolean {
 
 /**
  * Shows the desktop app's own version, whether a newer version is available
- * on the selected update channel (via the check_update/install_update
+ * on the selected update channel (via the check_update/download_update
  * commands — see src-tauri/src/update_channels.rs — the same ones App.tsx's
  * startup check uses), a release-notes link, and a manual Update button.
- * Independent of the uv/Python detection cycle above.
+ * Update only downloads; the update installs when SLEAP quits, or on an
+ * explicit Restart now (appUpdateStore.ts). Independent of the uv/Python
+ * detection cycle above.
  */
 // Whether this is an unpackaged `tauri:dev` run — checking still works (it's
-// just a network call + version compare), but there's no installer for
-// download_and_install() to swap, so the Update button stays hidden. This is
+// just a network call + version compare), but there's no installer for an
+// update to swap, so the Update button stays disabled. This is
 // entirely orthogonal to the "Dev" UPDATE CHANNEL above, which is a
 // normal PACKAGED build, just one built off a branch instead of a
 // tagged release — hence the distinct "local build" label below rather than
@@ -809,7 +652,12 @@ export function installedReleaseNotes(
 export function AppUpdateSection() {
   const [version, setVersion] = useState<string | null>(null);
   const [pendingUpdate, setPendingUpdate] = useState<PendingUpdate | null>(null);
-  const [updating, setUpdating] = useState(false);
+  // Shared with the startup notice, so a download it started shows here too.
+  const downloading = useAppUpdateStore((s) => s.downloading);
+  const progress = useAppUpdateStore((s) => s.progress);
+  const ready = useAppUpdateStore((s) => s.ready);
+  const installing = usePreferencesStore((s) => s.appUpdateInstalling);
+  const updating = !!downloading || installing;
   const [checking, setChecking] = useState(false);
   // Why the last check failed, or null if it didn't. Rendered on row 1 with
   // a Retry -- a check that fails has to SAY so. It used to only
@@ -905,57 +753,51 @@ export function AppUpdateSection() {
     void runCheck(channel, branch);
   }, [channel, branch, runCheck]);
 
+  // An update downloaded before this window (or this panel) opened.
+  useEffect(() => {
+    if (!isTauri) return;
+    void useAppUpdateStore.getState().init();
+  }, []);
+
   if (!isTauri) return null;
 
+  const reportUpdateError = (err: unknown) => {
+    console.error("[env] App update failed:", err);
+    toast.error("Update failed", {
+      description: err instanceof Error ? err.message : String(err),
+    });
+    // Forced: download_update's own rejection (e.g. a newer version landed
+    // on this channel since we last checked) means the cached result is
+    // now known-stale -- reusing it here would just reproduce the same
+    // rejection on the next click until the 1h cache TTL happens to expire.
+    void runCheck(channel, branch, true);
+  };
+
+  // Downloads only: SLEAP stays open, and the update installs when it quits
+  // (or on Restart now, below), so nothing needs saving first.
   const doUpdate = async () => {
     if (!pendingUpdate) return;
-    // Installing swaps the app's files and relaunches the process — a full
-    // restart, not a hot-reload — so warn first if there's anything that
-    // hasn't been saved to disk yet.
-    if (hasUnsavedWork(useAppStore.getState())) {
-      const proceed = await confirmDialog({
-        title: "Unsaved changes",
-        message: "You have unsaved changes. Installing this update will restart SLEAP. Continue?",
-        confirmLabel: "Install and restart",
-        destructive: true,
-      });
-      if (!proceed) return;
-    }
-    // The restart also stops "Share This Computer": ask first if it is running
-    // a remote job, and stop it cleanly before the installer swaps the files
-    // (the same prompt every user-initiated stop goes through).
-    const { stopServingBeforeAppRestart } = await import("@/lib/managedWorkerStop");
-    if (!(await stopServingBeforeAppRestart())) return;
-    setUpdating(true);
-    // Preferences locks its Update channel row too.
-    usePreferencesStore.setState({ appUpdateInstalling: true });
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      // Pinned to the exact version shown/clicked: install_update refuses
+      // Pinned to the exact version shown/clicked: download_update refuses
       // (and reports back) if a newer release landed on this channel in the
-      // moments since we last checked, rather than silently installing a
-      // different version than the one the user agreed to. allowDowngrade
-      // must match the runCheck call above that produced pendingUpdate.
-      await invoke(sleapCmd("install_update"), {
+      // moments since we last checked. allowDowngrade must match the
+      // runCheck call above that produced pendingUpdate.
+      await useAppUpdateStore.getState().download({
         channel,
-        branch: channel === "dev" ? branch : null,
-        expectedVersion: pendingUpdate.version,
+        branch,
+        version: pendingUpdate.version,
         allowDowngrade: true,
       });
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
     } catch (err) {
-      console.error("[env] App update failed:", err);
-      toast.error("Update failed", {
-        description: err instanceof Error ? err.message : String(err),
-      });
-      setUpdating(false);
-      usePreferencesStore.setState({ appUpdateInstalling: false });
-      // Forced: install_update's own rejection (e.g. a newer version landed
-      // on this channel since we last checked) means the cached result is
-      // now known-stale -- reusing it here would just reproduce the same
-      // rejection on the next click until the 1h cache TTL happens to expire.
-      void runCheck(channel, branch, true);
+      reportUpdateError(err);
+    }
+  };
+
+  const doRestart = async () => {
+    try {
+      await useAppUpdateStore.getState().restartNow();
+    } catch (err) {
+      reportUpdateError(err);
     }
   };
 
@@ -981,73 +823,115 @@ export function AppUpdateSection() {
     ? installedReleaseNotes(version, !!isLocalBuild)
     : null;
 
+  // The same badge every component gets. A local build has no installer for
+  // download_and_install() to swap, so nothing the check reports is
+  // actionable there: an amber "Check failed" or an orange "vX available"
+  // next to the "local build" tag read as a broken app rather than as "this
+  // shell cannot self-update". So it says "not applicable", muted, and keeps
+  // the underlying reason in the tooltip for whoever is debugging the checker.
+  const localBuildTitle = (why: string) =>
+    `Running via \`tauri:dev\` (unpackaged) — there is no installer to apply an update to, so this check is informational only. ${why}`;
+  // Independent of `version`: check_update compares against the running
+  // build on the native side, so a failed getVersion() must not hide whether
+  // the check is running, failed (with its Retry) or found something.
+  // A downloaded update outranks whatever the channel check says: it is
+  // what installs when SLEAP quits.
+  const appState: UpdateState = ready
+    ? {
+        kind: "update",
+        to: ready,
+        label: `v${ready} ready`,
+        title: `v${ready} is downloaded. It installs when you quit SLEAP.`,
+      }
+    : checking
+      ? { kind: "checking" }
+      : checkError
+        ? isLocalBuild
+          ? { kind: "na", title: localBuildTitle(`It did not complete: ${checkError}`) }
+          : { kind: "failed", reason: checkError }
+        : updateAvailable
+          ? isLocalBuild
+            ? { kind: "na", title: localBuildTitle(`This channel has v${latestVersion}.`) }
+            : isSwitchDowngrade
+              ? {
+                  kind: "switch",
+                  to: latestVersion,
+                }
+              : { kind: "update", to: latestVersion }
+          : { kind: "current" };
+  const kind = version ? classifyVersion(version) : null;
+
   return (
     <Section
       title="SLEAP App"
       aside={
-        version ? (
-          <>
-            {/* aria-disabled rather than `disabled`: a disabled button swallows
-                the hover that shows its tooltip, and the tooltip is the only
-                place that explains why the notes aren't available. */}
-            {installedNotes && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (installedNotes.url) void openExternal(installedNotes.url);
-                }}
-                aria-disabled={!installedNotes.url}
-                title={installedNotes.title}
-                className={cn(
-                  "flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground transition-colors",
-                  installedNotes.url
-                    ? "hover:text-foreground"
-                    : "cursor-not-allowed opacity-50"
-                )}
-              >
-                Release notes
-                <ExternalLink className="h-2.5 w-2.5" />
-              </button>
-            )}
-            <span className="text-xs text-muted-foreground">v{version}</span>
-          </>
-        ) : null
+        installedNotes && (
+          <ExternalLinkButton url={installedNotes.url} title={installedNotes.title}>
+            Release notes
+          </ExternalLinkButton>
+        )
       }
     >
+      <Field label="Version">
+        <VersionLine
+          version={
+            version ? `v${version}` : <span className="text-muted-foreground">Unknown</span>
+          }
+          versionTitle={version ? `v${version}` : "SLEAP couldn't read its own version"}
+          state={appState}
+          notes={
+            hasReleaseNotesPage && !ready && !checking && !checkError
+              ? {
+                  url: `${SLEAP_APP_RELEASES_URL}/v${latestVersion}`,
+                  title: `View release notes for v${latestVersion}`,
+                }
+              : null
+          }
+          after={
+            !ready &&
+            !checking &&
+            checkError &&
+            !isLocalBuild && (
+              <button
+                type="button"
+                onClick={() => void runCheck(channel, branch, true)}
+                className="shrink-0 text-[10px] text-amber-500 underline underline-offset-2 transition-colors hover:text-foreground"
+              >
+                Retry
+              </button>
+            )
+          }
+        />
+      </Field>
+
       <Field label="Build">
         <span className="flex min-w-0 items-center gap-1.5">
-          <StatusIcon ok={!!version} />
           <span
             className="truncate"
             title="Inferred from the version string: a `-pre.release` suffix means a pre-release, a `+build.meta` suffix means a continuous Dev-channel build, otherwise it's a full Stable release."
           >
-            {version ? VERSION_KIND_LABEL[classifyVersion(version)] : "Unknown"}
+            {kind ? VERSION_KIND_LABEL[kind] : "Unknown"}
           </span>
           {isLocalBuild && (
-            <Badge
-              variant="secondary"
-              className="h-4 shrink-0 rounded-sm px-1.5 py-0 text-[10px]"
-              title="Running via `tauri:dev` (unpackaged) — channel checks still work, but there's no installer to apply an update to. Run `bun run tauri:build` to actually install one."
-            >
+            <Tag title="Running via `tauri:dev` (unpackaged) — channel checks still work, but there's no installer to apply an update to. Run `bun run tauri:build` to actually install one.">
               local build
-            </Badge>
+            </Tag>
           )}
         </span>
       </Field>
 
+      {/* Changed in Preferences ▸ Updates & environment (the panel's one
+          Preferences link); this section re-checks the new channel as soon as
+          it changes. Nothing here locks while `checking`: a check that never
+          settles (a hung request, or a panic in check_update leaving the
+          invoke promise unresolved) must not leave the user stuck. See
+          tests/unit/environmentPanelCheckFailure.test.tsx. */}
       <Field label="Channel">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate" data-testid="update-channel">
             {UPDATE_CHANNELS.find((c) => c.value === channel)?.label ?? channel}
             {channel === "dev" && ` (${branch})`}
           </span>
-          {/* Changed in Preferences ▸ Updates & environment; this section
-              re-checks the new channel as soon as it changes. NOT disabled
-              while `checking`: a check that never settles (a hung request,
-              or a panic in check_update leaving the invoke promise
-              unresolved) would lock it forever with no way back. See
-              tests/unit/environmentPanelCheckFailure.test.tsx. */}
-          <ChangeInPreferences to={{ id: "updates.appChannel" }} disabled={updating} />
           <Hint>
             <p>
               <span className="font-semibold">Stable</span> — full releases
@@ -1066,112 +950,48 @@ export function AppUpdateSection() {
         </div>
       </Field>
 
-      {/* Surfacing the failure beats silently showing nothing: the full
-          message can be actionable (e.g. "no full release has a latest.json
-          manifest yet"), so it goes in the tooltip, with a retry alongside.
-
-          A local build is the exception, and gets the same treatment as the
-          arrow and the Update button below: there is no installer for
-          download_and_install() to swap, so nothing the check could report is
-          actionable here. Amber "Check failed" next to the "local build" badge
-          above read as a broken app rather than as "this shell cannot
-          self-update" -- so state that plainly, muted, and keep the underlying
-          reason in the tooltip for whoever is actually debugging the checker.
-          No Retry either: retrying cannot produce anything usable. */}
-      {!checking && checkError && (
-        <Field label="Update">
-          {isLocalBuild ? (
-            <span
-              className="truncate text-muted-foreground"
-              title={`Running via \`tauri:dev\` (unpackaged) — there is no installer to apply an update to, so this check is informational only. It did not complete: ${checkError}`}
-            >
-              not applicable
-            </span>
-          ) : (
-            <span className="flex min-w-0 items-center gap-1.5 text-amber-500">
-              <span className="truncate" title={checkError}>
-                Check failed
-              </span>
-              <button
-                onClick={() => void runCheck(channel, branch, true)}
-                className="shrink-0 text-[10px] underline underline-offset-2 transition-colors hover:text-foreground"
-              >
-                Retry
-              </button>
-            </span>
-          )}
-        </Field>
-      )}
-
-      {checking && (
-        <Field label="Update">
-          <span className="flex items-center gap-1.5 text-muted-foreground">
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-            Checking...
-          </span>
-        </Field>
-      )}
-
-      {/* A local build can't install anything, so "→ vX" would read as
-          actionable when it isn't; "up to date" is informational either way. */}
-      {!checking && !checkError && latestVersion && !(isLocalBuild && updateAvailable) && (
-        <Field label="Update">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span
-              className={cn(
-                "truncate",
-                !updateAvailable
-                  ? "text-green-500"
-                  : isSwitchDowngrade
-                    ? "text-blue-500"
-                    : "text-orange-500"
-              )}
-            >
-              {!updateAvailable
-                ? "up to date"
-                : isSwitchDowngrade
-                  ? `v${latestVersion} (switch)`
-                  : `v${latestVersion}`}
-            </span>
-            {hasReleaseNotesPage && (
-              <button
-                onClick={() =>
-                  openExternal(`${SLEAP_APP_RELEASES_URL}/v${latestVersion}`)
-                }
-                title="View release notes"
-                className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <ExternalLink className="h-3 w-3" />
-              </button>
-            )}
-          </span>
-        </Field>
-      )}
-
-      {!checking && !checkError && updateAvailable && (
+      {!ready && !checking && !checkError && updateAvailable && !isLocalBuild && (
         <Actions>
+          <UpdateButton
+            onClick={doUpdate}
+            busy={updating}
+            busyLabel={
+              downloading
+                ? `Downloading...${progress !== null ? ` ${progress}%` : ""}`
+                : undefined
+            }
+            downgrade={isSwitchDowngrade}
+            title={
+              isSwitchDowngrade
+                ? `Download v${latestVersion} (this channel's current version, older than what's running). It installs when you quit SLEAP.`
+                : `Download v${latestVersion}. It installs when you quit SLEAP.`
+            }
+          />
+        </Actions>
+      )}
+
+      {/* Downloaded: it goes in when SLEAP quits. Restart now is the only
+          way it installs while SLEAP is open, and it asks about unsaved
+          work first. */}
+      {ready && (
+        <Actions>
+          <span className="truncate text-[10px] text-muted-foreground">
+            Installs when you quit SLEAP.
+          </span>
           <Button
             variant="outline"
             size="sm"
-            className={cn("h-5 text-[10px]", isLocalBuild && "opacity-60")}
-            onClick={doUpdate}
-            disabled={updating || isLocalBuild}
-            title={
-              isLocalBuild
-                ? "Running via tauri:dev — there's no installer to apply this update to. Run `bun run tauri:build` to actually install one."
-                : isSwitchDowngrade
-                  ? `Download and install v${latestVersion} (this channel's current version, older than what's running), then relaunch`
-                  : "Download and install the new version, then relaunch"
-            }
+            className="h-5 shrink-0 text-[10px]"
+            onClick={doRestart}
+            disabled={installing}
+            title={`Install v${ready} and restart SLEAP now`}
           >
-            {updating ? (
-              <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-            ) : isSwitchDowngrade ? (
-              <ArrowDownCircle className="mr-1 h-3 w-3" />
+            {installing ? (
+              <Loader2 className="mr-1 size-3 animate-spin" />
             ) : (
-              <ArrowUpCircle className="mr-1 h-3 w-3" />
+              <RotateCw className="mr-1 size-3" />
             )}
-            {updating ? "Updating..." : isSwitchDowngrade ? "Switch" : "Update"}
+            {installing ? "Restarting..." : "Restart now"}
           </Button>
         </Actions>
       )}
@@ -1182,6 +1002,29 @@ export function AppUpdateSection() {
 // ---------------------------------------------------------------------------
 // Main panel
 // ---------------------------------------------------------------------------
+
+/**
+ * The panel's link to Preferences ▸ Updates & environment. The update
+ * channels and the Python interpreter are changed there (one place, with their
+ * consequences spelled out); the panel shows what they are set to and keeps
+ * the installs and status that follow from them. One link for the whole panel
+ * instead of a "Change in Preferences" on every row that has a setting. The AI
+ * apps switch is on the Privacy page, so that section has its own link.
+ */
+export function EnvironmentPreferencesLink() {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-5 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+      onClick={() => openPreferences({ page: "updates" })}
+      title="Change the update channels and the Python interpreter in Preferences"
+    >
+      <Settings className="h-3 w-3" />
+      Preferences
+    </Button>
+  );
+}
 
 export interface EnvironmentPanelProps {
   /**
@@ -1242,6 +1085,7 @@ export function EnvironmentPanel({
   // python-downloads: automatic) whenever a specific interpreter isn't
   // selected, so most users never need to open this at all.
   const [showAdvancedPython, setShowAdvancedPython] = useState(false);
+  const docsUrl = useDocsUrl();
 
   if (!isTauri) {
     return (
@@ -1277,16 +1121,95 @@ export function EnvironmentPanel({
   const isInstalling = installStatus === "installing";
 
 
+  // sleap-nn's version line: a Dev-channel commit, a switch back to the
+  // selected channel, or the usual "is there something newer" badge.
+  const sleapNnLine = (tool: UvTool) => {
+    if (sleapNnChannel === "dev") {
+      return devVersion(tool, sleapNnBranch, sleapNnCommit);
+    }
+    const target = sleapNnStatus.targetVersion;
+    if (sleapNnStatus.isSwitchDowngrade) {
+      return {
+        version: tool.version ? `v${tool.version}` : null,
+        versionTitle: undefined,
+        state: {
+          kind: "switch",
+          to: target,
+          label: target ? undefined : "switch to stable",
+        } satisfies UpdateState,
+        notes: target
+          ? {
+              url: `${SLEAP_NN_RELEASES_URL}/v${target}`,
+              title: `View release notes for v${target}`,
+            }
+          : null,
+      };
+    }
+    const notesVersion = tool.latestVersion;
+    return {
+      version: tool.version ? `v${tool.version}` : null,
+      versionTitle: undefined,
+      // The same flag ToolActions reads, so the badge and the Update button
+      // never disagree.
+      state: stateFromFlag(tool.updateAvailable, tool.latestVersion),
+      notes: notesVersion
+        ? {
+            url: `${SLEAP_NN_RELEASES_URL}/v${notesVersion}`,
+            title: `View release notes for v${notesVersion}`,
+          }
+        : null,
+    };
+  };
+
+  const connectLine = (tool: UvTool) =>
+    sleapConnectChannel === "dev"
+      ? devVersion(tool, sleapConnectBranch, connectCommit)
+      : {
+          version: tool.version ? `v${tool.version}` : null,
+          versionTitle: undefined,
+          state: connectIsSwitch
+            ? ({
+                kind: "switch",
+                label: "switch to release",
+                title: "A branch is installed; the selected channel is Latest",
+              } satisfies UpdateState)
+            : stateFromFlag(tool.updateAvailable, tool.latestVersion),
+        };
+
+  // What Install would put there, under sleap-nn's "not installed" badge.
+  const willInstall =
+    sleapNnChannel === "dev"
+      ? `Will install the ${sleapNnBranch} branch`
+      : sleapNnChannel === "prerelease"
+        ? `Will install ${
+            sleapNnStatus.targetVersion
+              ? `v${sleapNnStatus.targetVersion}`
+              : "0.4 pre-release"
+          } (pre-release)${
+            sleapNnStatus.targetSleapIoVersion
+              ? ` + sleap-io v${sleapNnStatus.targetSleapIoVersion}`
+              : ""
+          }`
+        : `Will install ${
+            sleapNnStatus.targetVersion
+              ? `v${sleapNnStatus.targetVersion} (stable)`
+              : "latest stable (<0.5)"
+          }`;
+
+  const sleapIoTarget = sleapNnStatus.targetSleapIoVersion;
+  const sleapIoUpdate = sleapNnStatus.sleapIoUpdateAvailable && !!sleapIoTarget;
+
   return (
     <div
       className={cn("flex flex-col gap-3", !hideRefreshBar && "-m-2")}
       data-tutorial="environment-panel"
     >
-      {/* Compact Refresh action bar for the Sidebar host (whose section header
-          already shows "Environment"). WelcomeEnvironmentsPanel inlines Refresh
+      {/* Compact action bar for the Sidebar host (whose section header
+          already shows "Environment"). WelcomeEnvironmentsPanel inlines these
           into its own header and passes hideRefreshBar. */}
       {!hideRefreshBar && (
-        <div className="flex items-center justify-end px-2 py-1 border-b border-border shrink-0">
+        <div className="flex items-center justify-end gap-1 px-2 py-1 border-b border-border shrink-0">
+          <EnvironmentPreferencesLink />
           <Button
             variant="ghost"
             size="sm"
@@ -1325,33 +1248,39 @@ export function EnvironmentPanel({
             suitable Python on its own (downloading one if none exists), so
             neither is something most users ever need to see. */}
         {detected && (
-          <Section
-            title="Toolchain"
-            aside={
-              <Badge
-                variant="secondary"
-                className={cn(
-                  "h-4 rounded-sm px-1.5 py-0 text-[10px]",
-                  uv?.available
-                    ? "bg-green-500/10 text-green-500"
-                    : "bg-red-500/10 text-red-500"
-                )}
-              >
-                {uv?.available ? "Detected" : "Not detected"}
-              </Badge>
-            }
-          >
-            <Field label="uv">
+          <Section title="Toolchain">
+            <Field
+              label="uv"
+              align={uv?.available && uv.selfUpdateSupported !== false ? "center" : "start"}
+            >
               {uv?.available ? (
-                <VersionStatus
-                  version={uv.version}
-                  latestVersion={uv.latestVersion}
-                  updateAvailable={uv.updateAvailable}
-                />
+                <>
+                  <VersionLine
+                    version={uv.version ? `v${uv.version}` : undefined}
+                    state={
+                      // uv self update refuses for a Homebrew/pip install, and
+                      // then reports no update status at all (see
+                      // parse_self_update_dry_run): say who updates it instead.
+                      uv.selfUpdateSupported === false
+                        ? {
+                            kind: "external",
+                            label: "package manager",
+                            title: UV_PACKAGE_MANAGER_HINT,
+                          }
+                        : stateFromFlag(uv.updateAvailable, uv.latestVersion)
+                    }
+                  />
+                  {uv.selfUpdateSupported === false && (
+                    <Detail title={UV_PACKAGE_MANAGER_HINT}>
+                      Update it with brew upgrade uv, pip install -U uv, or similar.
+                    </Detail>
+                  )}
+                </>
               ) : (
-                <Detail>
-                  Not found — install it to enable training &amp; inference.
-                </Detail>
+                <>
+                  <VersionLine state={{ kind: "missing" }} />
+                  <Detail>Install it to enable training &amp; inference.</Detail>
+                </>
               )}
             </Field>
 
@@ -1371,32 +1300,8 @@ export function EnvironmentPanel({
               </Field>
             )}
 
-            <Actions>
-              {uv?.available ? (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-5 text-[10px]"
-                  onClick={doUpdateUv}
-                  disabled={
-                    isInstalling ||
-                    uv.updateAvailable === false ||
-                    uv.selfUpdateSupported === false
-                  }
-                  title={
-                    uv.selfUpdateSupported === false
-                      ? "This uv was installed via a package manager — update it with `brew upgrade`, `pip install --upgrade uv`, or similar instead."
-                      : uv.updateAvailable === false
-                        ? "Already up to date"
-                        : uv.updateAvailable && uv.latestVersion
-                          ? `Update to v${uv.latestVersion}`
-                          : "Update uv to latest version"
-                  }
-                >
-                  <ArrowUpCircle className="mr-1 h-3 w-3" />
-                  Update
-                </Button>
-              ) : (
+            {!uv?.available ? (
+              <Actions>
                 <Button
                   variant="outline"
                   size="sm"
@@ -1405,11 +1310,29 @@ export function EnvironmentPanel({
                   disabled={isInstalling}
                   title="Install uv via official installer"
                 >
-                  <Download className="mr-1 h-3 w-3" />
+                  <Download className="mr-1 size-3" />
                   Install
                 </Button>
-              )}
-            </Actions>
+              </Actions>
+            ) : (
+              // Known newer, or the check couldn't run: Update stays usable
+              // either way. A package-manager uv can't update itself, so it
+              // gets the hint on its row instead of a button that can't work.
+              uv.selfUpdateSupported !== false &&
+              uv.updateAvailable !== false && (
+                <Actions>
+                  <UpdateButton
+                    onClick={doUpdateUv}
+                    disabled={isInstalling}
+                    title={
+                      uv.updateAvailable && uv.latestVersion
+                        ? `Update to v${uv.latestVersion}`
+                        : "Update uv to latest version"
+                    }
+                  />
+                </Actions>
+              )
+            )}
 
             {uv?.available && (
               <>
@@ -1430,17 +1353,14 @@ export function EnvironmentPanel({
                   <div className="mt-1 flex flex-col gap-1">
                     <Field label="Interpreter" align="start">
                       {interpreters.length > 0 || selectedPythonPath ? (
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate" data-testid="selected-interpreter">
-                            {(() => {
-                              if (!selectedPythonPath) return "uv picks one automatically";
-                              const sel = interpreters.find((i) => i.path === selectedPythonPath);
-                              return sel
-                                ? `Python ${sel.version} (${sel.source === "managed" ? "uv managed" : "system"})`
-                                : "Custom path";
-                            })()}
-                          </span>
-                          <ChangeInPreferences to={{ id: "updates.python" }} />
+                        <span className="block truncate" data-testid="selected-interpreter">
+                          {(() => {
+                            if (!selectedPythonPath) return "uv picks one automatically";
+                            const sel = interpreters.find((i) => i.path === selectedPythonPath);
+                            return sel
+                              ? `Python ${sel.version} (${sel.source === "managed" ? "uv managed" : "system"})`
+                              : "Custom path";
+                          })()}
                         </span>
                       ) : (
                         <Detail>No Python interpreters found.</Detail>
@@ -1534,107 +1454,32 @@ export function EnvironmentPanel({
             companion version, accelerator, and extras are properties OF this
             install, so they're rows here rather than sections of their own. */}
         {detected && uv?.available && (
-          <Section
-            title="sleap-nn"
-            aside={
-              sleapNnTool?.version ? (
+          <Section title="sleap-nn">
+            <Field label="Version" align={sleapNnTool ? "center" : "start"}>
+              {sleapNnTool ? (
+                (() => {
+                  const line = sleapNnLine(sleapNnTool);
+                  return (
+                    <VersionLine
+                      version={line.version}
+                      versionTitle={line.versionTitle}
+                      state={line.state}
+                      notes={"notes" in line ? line.notes : null}
+                      tags={
+                        sleapNnStatus.installedIsPrerelease && (
+                          <Tag title="Installed sleap-nn version is a pre-release (derived from the installed version string, independent of the selected channel).">
+                            Pre-release
+                          </Tag>
+                        )
+                      }
+                    />
+                  );
+                })()
+              ) : (
                 <>
-                  {sleapNnStatus.installedIsPrerelease && (
-                    <Badge
-                      variant="secondary"
-                      className="h-4 shrink-0 rounded-sm px-1.5 py-0 text-[10px]"
-                      title="Installed sleap-nn version is a pre-release (derived from the installed version string, independent of the selected channel)."
-                    >
-                      Pre-release
-                    </Badge>
-                  )}
-                  <span className="text-xs text-muted-foreground">
-                    v{sleapNnTool.version}
-                  </span>
+                  <VersionLine state={{ kind: "missing" }} />
+                  <Detail title={willInstall}>{willInstall}</Detail>
                 </>
-              ) : null
-            }
-          >
-            <Field label="Status" align={sleapNnTool ? "center" : "start"}>
-              <span className="flex min-w-0 items-center gap-1.5">
-                <StatusIcon ok={!!sleapNnTool} />
-                {sleapNnTool && sleapNnChannel === "dev" ? (
-                  <DevStatus
-                    tool={sleapNnTool}
-                    branch={sleapNnBranch}
-                    branchCommit={sleapNnCommit}
-                  />
-                ) : sleapNnTool ? (
-                  sleapNnStatus.isSwitchDowngrade ? (
-                    <>
-                      <span className="truncate text-blue-500">
-                        {sleapNnStatus.targetVersion
-                          ? `v${sleapNnStatus.targetVersion} (switch)`
-                          : "stable (switch)"}
-                      </span>
-                      {sleapNnStatus.targetVersion && (
-                        <button
-                          onClick={() =>
-                            openExternal(
-                              `${SLEAP_NN_RELEASES_URL}/v${sleapNnStatus.targetVersion}`
-                            )
-                          }
-                          title={`View release notes for v${sleapNnStatus.targetVersion}`}
-                          className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                        </button>
-                      )}
-                    </>
-                  ) : (
-                    <>
-                      <VersionStatus
-                        latestVersion={sleapNnTool.latestVersion}
-                        updateAvailable={
-                          sleapNnTool.latestVersion
-                            ? sleapNnTool.updateAvailable
-                            : null
-                        }
-                      />
-                      {sleapNnTool.latestVersion && (
-                        <button
-                          onClick={() =>
-                            openExternal(
-                              `${SLEAP_NN_RELEASES_URL}/v${sleapNnTool.latestVersion}`
-                            )
-                          }
-                          title="View release notes"
-                          className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                        </button>
-                      )}
-                    </>
-                  )
-                ) : (
-                  <span className="text-muted-foreground">Not installed</span>
-                )}
-              </span>
-              {!sleapNnTool && (
-                <Detail>
-                  {sleapNnChannel === "dev"
-                    ? `Will install the ${sleapNnBranch} branch`
-                    : sleapNnChannel === "prerelease"
-                    ? `Will install ${
-                        sleapNnStatus.targetVersion
-                          ? `v${sleapNnStatus.targetVersion}`
-                          : "0.4 pre-release"
-                      } (pre-release)${
-                        sleapNnStatus.targetSleapIoVersion
-                          ? ` + sleap-io v${sleapNnStatus.targetSleapIoVersion}`
-                          : ""
-                      }`
-                    : `Will install ${
-                        sleapNnStatus.targetVersion
-                          ? `v${sleapNnStatus.targetVersion} (stable)`
-                          : "latest stable (<0.5)"
-                      }`}
-                </Detail>
               )}
             </Field>
 
@@ -1644,13 +1489,6 @@ export function EnvironmentPanel({
                   {SLEAP_NN_CHANNELS.find((c) => c.value === sleapNnChannel)?.label ?? sleapNnChannel}
                   {sleapNnChannel === "dev" && ` (${sleapNnBranch})`}
                 </span>
-                {/* Changed in Preferences; the Install / Switch / Update
-                    actions below follow the new channel. */}
-                <ChangeInPreferences
-                  to={{ id: "updates.sleapNnChannel" }}
-                  disabled={isInstalling}
-                  title={isInstalling ? "Wait for the install to finish" : undefined}
-                />
                 <Hint>
                   <p>
                     <span className="font-semibold">Stable</span> — full
@@ -1675,49 +1513,31 @@ export function EnvironmentPanel({
 
             {sleapNnTool && extras?.sleapIoVersion && (
               <Field label="sleap-io">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate">v{extras.sleapIoVersion}</span>
-                  {sleapNnStatus.installedSleapIoIsPrerelease && (
-                    <Badge
-                      variant="secondary"
-                      className="h-4 shrink-0 rounded-sm px-1.5 py-0 text-[10px]"
-                      title="Installed sleap-io version inside sleap-nn's venv is a pre-release."
-                    >
-                      Pre-release
-                    </Badge>
-                  )}
-                  {sleapNnStatus.sleapIoUpdateAvailable &&
-                  sleapNnStatus.targetSleapIoVersion ? (
-                    <>
-                      <span className="shrink-0 text-[10px] text-orange-500">
-                        → v{sleapNnStatus.targetSleapIoVersion}
-                      </span>
-                      <button
-                        onClick={() =>
-                          openExternal(
-                            `${SLEAP_IO_RELEASES_URL}/v${sleapNnStatus.targetSleapIoVersion}`
-                          )
-                        }
-                        title={`View sleap-io v${sleapNnStatus.targetSleapIoVersion} release notes`}
-                        className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      onClick={() =>
-                        openExternal(
-                          `${SLEAP_IO_RELEASES_URL}/v${extras.sleapIoVersion}`
-                        )
-                      }
-                      title={`View sleap-io v${extras.sleapIoVersion} release notes`}
-                      className="shrink-0 text-muted-foreground transition-colors hover:text-foreground"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                    </button>
-                  )}
-                </span>
+                <VersionLine
+                  version={`v${extras.sleapIoVersion}`}
+                  tags={
+                    sleapNnStatus.installedSleapIoIsPrerelease && (
+                      <Tag title="Installed sleap-io version inside sleap-nn's venv is a pre-release.">
+                        Pre-release
+                      </Tag>
+                    )
+                  }
+                  state={
+                    sleapIoTarget
+                      ? sleapIoUpdate
+                        ? {
+                            kind: "update",
+                            to: sleapIoTarget,
+                            title: `v${sleapIoTarget} is available; it is updated together with sleap-nn`,
+                          }
+                        : { kind: "current" }
+                      : null
+                  }
+                  notes={{
+                    url: `${SLEAP_IO_RELEASES_URL}/v${sleapIoUpdate ? sleapIoTarget : extras.sleapIoVersion}`,
+                    title: `View sleap-io v${sleapIoUpdate ? sleapIoTarget : extras.sleapIoVersion} release notes`,
+                  }}
+                />
               </Field>
             )}
 
@@ -1773,59 +1593,60 @@ export function EnvironmentPanel({
         {detected && uv?.available && (
           <Section
             title="sleap-connect"
+            testId="sleap-connect-section"
             aside={
-              (connectTool ?? oldConnectTool)?.version ? (
-                <span className="text-xs text-muted-foreground">
-                  v{(connectTool ?? oldConnectTool)?.version}
-                </span>
-              ) : null
+              <ExternalLinkButton
+                url={remoteComputeDocsUrl(docsUrl)}
+                title="Remote Compute guide: pairing a worker, connection routes and troubleshooting"
+              >
+                Docs
+              </ExternalLinkButton>
             }
           >
-            <Field label="Status">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <StatusIcon ok={!!connectTool} />
-                <span
-                  className={cn(
-                    "truncate",
-                    !connectTool && "text-muted-foreground"
-                  )}
-                >
-                  {connectTool
-                    ? sleapConnectChannel === "dev" ? (
-                        <DevStatus
-                          tool={connectTool}
-                          branch={sleapConnectBranch}
-                          branchCommit={connectCommit}
-                        />
-                      ) : (
-                        "Installed"
-                      )
-                    : oldConnectTool
-                      ? "Installed under its old name, sleap-rtc"
-                      : "Not installed"}
-                </span>
-                <Hint>
-                  Lets SLEAP on other computers train and run inference on
-                  this one. Start a Worker in a remote machine with{" "}
-                  <code>sleap-connect serve</code>, then pair with{" "}
-                  <code>sleap-connect pair</code>. Its jobs use the sleap-nn
-                  installed above.
-                </Hint>
-              </span>
+            <Field label="Version">
+              {(() => {
+                const about = (
+                  <Hint label="About sleap-connect">
+                    Lets SLEAP on other computers train and run inference on
+                    this one. Start a Worker in a remote machine with{" "}
+                    <code>sleap-connect serve</code>, then pair with{" "}
+                    <code>sleap-connect pair</code>. Its jobs use the sleap-nn
+                    installed above.
+                  </Hint>
+                );
+                if (connectTool) {
+                  const line = connectLine(connectTool);
+                  return (
+                    <VersionLine
+                      version={line.version}
+                      versionTitle={line.versionTitle}
+                      state={line.state}
+                      after={about}
+                    />
+                  );
+                }
+                if (oldConnectTool) {
+                  return (
+                    <VersionLine
+                      version={oldConnectTool.version ? `v${oldConnectTool.version}` : undefined}
+                      state={{
+                        kind: "update",
+                        label: "old name",
+                        title: "Installed under its old name, sleap-rtc",
+                      }}
+                      after={about}
+                    />
+                  );
+                }
+                return <VersionLine state={{ kind: "missing" }} after={about} />;
+              })()}
             </Field>
             <Field label="Channel">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate" data-testid="sleap-connect-channel">
-                  {sleapConnectChannel === "dev"
-                    ? `Dev (${sleapConnectBranch})`
-                    : "Latest"}
-                </span>
-                <ChangeInPreferences
-                  to={{ id: "updates.sleapConnectChannel" }}
-                  disabled={isInstalling}
-                  title={isInstalling ? "Wait for the install to finish" : undefined}
-                />
-              </div>
+              <span className="block truncate" data-testid="sleap-connect-channel">
+                {sleapConnectChannel === "dev"
+                  ? `Dev (${sleapConnectBranch})`
+                  : "Latest"}
+              </span>
             </Field>
             {connectTooOld && (
               <p className="text-[10px] text-amber-400">
@@ -1849,15 +1670,15 @@ export function EnvironmentPanel({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="h-6 text-[11px]"
+                  className="h-5 text-[10px]"
                   disabled={isInstalling}
                   onClick={() => switchToSleapConnect()}
                 >
                   {isInstalling &&
                   (installTarget?.includes("sleap-connect") ?? false) ? (
-                    <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                    <Loader2 className="mr-1 size-3 animate-spin" />
                   ) : (
-                    <ArrowUpCircle className="mr-1 h-3 w-3" />
+                    <ArrowUpCircle className="mr-1 size-3" />
                   )}
                   Switch to sleap-connect
                 </Button>
