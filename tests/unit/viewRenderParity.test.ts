@@ -1,6 +1,6 @@
 /**
  * Drawing side of the View-menu parity options: trail node / fade / opacity /
- * width, Bold Lines, the zoom-mode math, and the mean node score.
+ * width, edge width (which replaced Bold Lines), the zoom-mode math, and the mean node score.
  */
 import { describe, it, expect } from "../bun-test";
 import {
@@ -127,9 +127,9 @@ describe("trails", () => {
   });
 });
 
-describe("Bold Lines", () => {
-  // PyQt's "bold lines" doubles the pen width of edges.
-  it("doubles edge widths", () => {
+describe("Edge width", () => {
+  // Replaces PyQt's "bold lines": edges follow their own width, apart from marker outlines.
+  it("draws edges at the edge width, and outlines at their own", () => {
     const ri: RenderedInstance = {
       nodes: [
         { x: 0, y: 0, visible: true, complete: true, name: "a" },
@@ -143,15 +143,17 @@ describe("Bold Lines", () => {
       visible: true,
       showNonVisible: true,
     };
-    const widths = (boldLines: boolean) => {
+    const widths = (lineWidth: number, markerOutlineWidth: number) => {
       const { ctx, strokes } = recordingCtx();
-      renderInstances(ctx, [ri], { boldLines, showLabels: false, zoom: 1 });
+      renderInstances(ctx, [ri], { lineWidth, markerOutlineWidth, showLabels: false, zoom: 1 });
       return strokes.map((s) => s.width);
     };
-    const normal = widths(false);
-    const bold = widths(true);
-    expect(normal.length).toBeGreaterThan(0);
-    expect(bold).toEqual(normal.map((w) => w * 2));
+    // One edge, then two marker outlines.
+    expect(widths(2, 1)).toEqual([2, 1, 1]);
+    expect(widths(4, 1)).toEqual([4, 1, 1]);
+    expect(widths(4, 2.5)).toEqual([4, 2.5, 2.5]);
+    // No outline: only the edge is stroked.
+    expect(widths(3, 0)).toEqual([3]);
   });
 });
 

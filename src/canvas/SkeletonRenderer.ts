@@ -9,6 +9,7 @@
 import { rgbToCSS, type RGB } from "../lib/colorPalettes";
 import type { EdgeStyle } from "../types";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, cornerPoint, selectionBoxRect } from "../lib/instanceScaling";
+import { POSE_STYLE_DEFAULTS, poseStyleRenderOptions } from "../lib/poseStyle";
 
 // Node-name label colors, matching PyQt SLEAP's QtNodeLabel.adjustStyle():
 // a label starts red ("incomplete" -- placed at a default/unconfirmed
@@ -21,17 +22,16 @@ export const MISSING_LABEL_COLOR: RGB = [128, 128, 128];
 export const UNLABELED_NODE_COLOR: RGB = [156, 163, 175]; // muted gray
 export const OCCLUDED_STATUS_COLOR: RGB = [245, 158, 11]; // amber
 
-// A predicted node's FILL is always flat gray, matching PyQt SLEAP's QtNode
-// (`self.brush = QBrush(QColor(128, 128, 128, 128))` for predicted points) --
-// its STROKE and every predicted edge instead use the same track/instance/
-// palette `color` a user instance would (computed upstream via
-// getInstanceColor), UNLESS colorPredicted is off, per PyQt's
-// ColorManager.get_item_color: `if is_predicted and not self.color_predicted:
-// return uncolored_prediction_color if isinstance(item, Node) else (128,128,128)`
-// -- i.e. NODE markers fall back to this yellow, while edges/labels fall back
-// to plain gray. Matches PyQt's literal `uncolored_prediction_color = (250, 250, 10)`.
+// A predicted node marker uses the same track/instance/palette `color` a user
+// instance would (computed upstream via getInstanceColor), UNLESS
+// colorPredicted is off, per PyQt's ColorManager.get_item_color: `if
+// is_predicted and not self.color_predicted: return uncolored_prediction_color
+// if isinstance(item, Node) else (128,128,128)` -- i.e. NODE markers fall back
+// to this yellow, while edges/labels fall back to plain gray. Matches PyQt's
+// literal `uncolored_prediction_color = (250, 250, 10)`. How the marker is
+// filled and outlined is the user's Predictions style (see lib/poseStyle.ts),
+// no longer PyQt's flat gray half-transparent fill.
 export const UNCOLORED_PREDICTED_NODE_COLOR: RGB = [250, 250, 10];
-const PREDICTED_FILL_COLOR: RGB = [128, 128, 128];
 const PREDICTED_LABEL_COLOR: RGB = [128, 128, 128];
 
 export interface RenderedNode {
@@ -55,7 +55,7 @@ function isNodePlaced(node: RenderedNode): boolean {
   return !Number.isNaN(node.x) && !Number.isNaN(node.y);
 }
 
-/** Visual base marker radius (screen px) for a rendered node by its point state. */
+/** Visual base marker radius (screen px) for a rendered node by its point state; `markerSize` is its instance's (see {@link poseStyleFor}). */
 function nodeMarkerRadius(node: RenderedNode, markerSize: number): number {
   if (node.visible) return markerSize;
   if (isNodeUnlabeled(node)) return markerSize * 0.75;
@@ -88,7 +88,11 @@ export interface RenderedInstance {
   markerShape?: MarkerShape;
 }
 
+/** Marker outline color: the marker's own color, or white or black for contrast. */
+export type MarkerOutlineColor = "match" | "white" | "black";
+
 export interface RenderOptions {
+  /** Marker radius of user instances, in screen pixels. Predictions have `predictedMarkerSize`. */
   markerSize: number;
   nodeLabelSize: number;
   edgeStyle: EdgeStyle;
@@ -109,10 +113,25 @@ export interface RenderOptions {
    * poses overlapping it (Label QC, going to a flagged instance).
    */
   focusInstance?: RenderedInstance | null;
-  /** Edges and node outlines twice as thick (PyQt `bold lines`). Default off. */
-  boldLines?: boolean;
-  /** Width of a user instance's edges in screen pixels (predicted edges are half). Default 2. */
+  /** Width of a user instance's edges in screen pixels (and of every edge with `solidPoses`). Default 2. */
   lineWidth?: number;
+  /** Opacity (0-1) of a user instance's edges. Default 0.8 (Wedge edges draw at 3/4 of it). */
+  edgeOpacity?: number;
+  /** Outline width of a user instance's node markers in screen pixels; 0 draws none. Default 1. */
+  markerOutlineWidth?: number;
+  /** Outline color of a user instance's node markers. Default `match`. */
+  markerOutlineColor?: MarkerOutlineColor;
+  /** Fill opacity (0-1) of a user instance's node markers. Default 0.5. */
+  markerFillOpacity?: number;
+  /** The same, for predicted instances (see lib/poseStyle.ts for the defaults). */
+  predictedMarkerSize?: number;
+  predictedMarkerOutlineWidth?: number;
+  predictedMarkerOutlineColor?: MarkerOutlineColor;
+  predictedMarkerFillOpacity?: number;
+  predictedEdgeWidth?: number;
+  predictedEdgeOpacity?: number;
+  /** Draw predicted Line edges dashed. Default off. */
+  predictedEdgesDashed?: boolean;
   /** Node marker shape (PyQt render dialog's `Marker`). Default circle. */
   markerShape?: MarkerShape;
   /** Draw node markers. Default on; edges and labels have their own switches. */
@@ -125,20 +144,62 @@ export interface RenderOptions {
    * have their own colors. Exported clips use it; the canvas doesn't.
    */
   solidPoses?: boolean;
+  /** With `solidPoses`: outline width (px) around each solid marker, in `markerOutlineColor`. Default 0, none. */
+  solidMarkerOutline?: number;
   zoom: number;
 }
 
 export type MarkerShape = "circle" | "square" | "diamond" | "triangle" | "cross";
 
-/** Width of a user edge when `lineWidth` isn't set; node outlines are half of it. */
-const BASE_LINE_WIDTH = 2;
+/** How one instance's markers and edges are drawn: its group's (user or predicted) style. */
+export interface ResolvedPoseStyle {
+  markerSize: number;
+  outlineWidth: number;
+  outlineColor: MarkerOutlineColor;
+  /** 0-1 */
+  fillOpacity: number;
+  edgeWidth: number;
+  /** 0-1, for Line edges; Wedge edges draw at {@link WEDGE_ALPHA_SCALE} of it. */
+  edgeOpacity: number;
+  dashed: boolean;
+}
+
+/** Wedges are filled areas, so they draw fainter than a line of the same opacity. */
+export const WEDGE_ALPHA_SCALE = 0.75;
 
 /**
- * Edge and node-outline width multiplier: `lineWidth` relative to the default
- * 2 px, doubled by PyQt's `bold lines`.
+ * The marker and edge style of a user (`isPredicted` false) or predicted
+ * instance, with any option the caller left out at its default.
  */
-export function lineScale(opts: Pick<RenderOptions, "boldLines" | "lineWidth">): number {
-  return ((opts.lineWidth ?? BASE_LINE_WIDTH) / BASE_LINE_WIDTH) * (opts.boldLines ? 2 : 1);
+export function poseStyleFor(opts: Partial<RenderOptions>, isPredicted: boolean): ResolvedPoseStyle {
+  const d = DEFAULT_OPTIONS;
+  if (isPredicted) {
+    return {
+      markerSize: opts.predictedMarkerSize ?? d.predictedMarkerSize!,
+      outlineWidth: opts.predictedMarkerOutlineWidth ?? d.predictedMarkerOutlineWidth!,
+      outlineColor: opts.predictedMarkerOutlineColor ?? d.predictedMarkerOutlineColor!,
+      fillOpacity: opts.predictedMarkerFillOpacity ?? d.predictedMarkerFillOpacity!,
+      edgeWidth: opts.predictedEdgeWidth ?? d.predictedEdgeWidth!,
+      edgeOpacity: opts.predictedEdgeOpacity ?? d.predictedEdgeOpacity!,
+      dashed: opts.predictedEdgesDashed ?? d.predictedEdgesDashed!,
+    };
+  }
+  return {
+    markerSize: opts.markerSize ?? d.markerSize,
+    outlineWidth: opts.markerOutlineWidth ?? d.markerOutlineWidth!,
+    outlineColor: opts.markerOutlineColor ?? d.markerOutlineColor!,
+    fillOpacity: opts.markerFillOpacity ?? d.markerFillOpacity!,
+    edgeWidth: opts.lineWidth ?? d.lineWidth!,
+    edgeOpacity: opts.edgeOpacity ?? d.edgeOpacity!,
+    dashed: false,
+  };
+}
+
+/** The CSS color of a marker outline drawn around a marker of `color`. */
+function outlineCSS(outline: MarkerOutlineColor, color: RGB): string {
+  if (outline === "white") return "rgb(255, 255, 255)";
+  if (outline === "black") return "rgb(0, 0, 0)";
+  return rgbToCSS(color);
 }
 
 /**
@@ -185,6 +246,7 @@ export function traceMarker(
 }
 
 const DEFAULT_OPTIONS: RenderOptions = {
+  ...poseStyleRenderOptions(POSE_STYLE_DEFAULTS),
   markerSize: 4,
   nodeLabelSize: 12,
   edgeStyle: "Line",
@@ -263,6 +325,7 @@ function renderInstance(
   opts: RenderOptions
 ): void {
   const { nodes, edges, color, isPredicted, isSelected } = instance;
+  const style = poseStyleFor(opts, isPredicted);
 
   // Edges and nodes take the user's pose opacity; labels and the selection
   // box are drawn after the restore, so they stay readable.
@@ -285,9 +348,9 @@ function renderInstance(
       const edgeColor = instance.edgeColors?.[edgeIdx] ?? color;
 
       if (opts.edgeStyle === "Wedge") {
-        renderWedgeEdge(ctx, src, dst, edgeColor, isPredicted, opts);
+        renderWedgeEdge(ctx, src, dst, edgeColor, isPredicted, style, opts);
       } else {
-        renderLineEdge(ctx, src, dst, edgeColor, isPredicted, opts);
+        renderLineEdge(ctx, src, dst, edgeColor, isPredicted, style, opts);
       }
     });
   }
@@ -298,7 +361,7 @@ function renderInstance(
     if (!isNodePlaced(node)) return;
     if (!node.visible && !opts.showNonVisibleNodes) return;
     const nodeColor = instance.nodeColors?.[nIdx] ?? color;
-    renderNode(ctx, node, nodeColor, isPredicted, opts);
+    renderNode(ctx, node, nodeColor, isPredicted, style, opts);
   });
   ctx.restore();
 
@@ -307,7 +370,7 @@ function renderInstance(
     nodes.forEach((node) => {
       if (!isNodePlaced(node)) return;
       if (!node.visible && (!opts.showNonVisibleNodes || opts.solidPoses)) return;
-      renderNodeLabel(ctx, node, isPredicted, opts);
+      renderNodeLabel(ctx, node, isPredicted, style.markerSize, opts);
     });
   }
 
@@ -324,7 +387,7 @@ function renderSolidPose(ctx: CanvasRenderingContext2D, instance: RenderedInstan
   const nodeColor = (i: number) => instance.nodeColors?.[i] ?? color;
   if (opts.showEdges) {
     ctx.lineCap = "round";
-    ctx.lineWidth = ((opts.lineWidth ?? 2) * (opts.boldLines ? 2 : 1)) / opts.zoom;
+    ctx.lineWidth = (opts.lineWidth ?? 2) / opts.zoom;
     edges.forEach((edge, edgeIdx) => {
       const src = nodes[edge.srcIdx];
       const dst = nodes[edge.dstIdx];
@@ -339,6 +402,7 @@ function renderSolidPose(ctx: CanvasRenderingContext2D, instance: RenderedInstan
   }
   if (opts.showNodes !== false) {
     const r = opts.markerSize / opts.zoom;
+    const solidOutline = opts.solidMarkerOutline ?? 0;
     nodes.forEach((node, nIdx) => {
       if (!node.visible) return;
       const c = rgbToCSS(nodeColor(nIdx));
@@ -352,6 +416,12 @@ function renderSolidPose(ctx: CanvasRenderingContext2D, instance: RenderedInstan
       } else {
         ctx.fillStyle = c;
         ctx.fill();
+        // Solid markers have no outline unless one is asked for (clip export's Marker outline).
+        if (solidOutline > 0) {
+          ctx.lineWidth = solidOutline / opts.zoom;
+          ctx.strokeStyle = outlineCSS(opts.markerOutlineColor ?? "match", nodeColor(nIdx));
+          ctx.stroke();
+        }
       }
     });
   }
@@ -362,12 +432,15 @@ function renderNode(
   node: RenderedNode,
   color: RGB,
   isPredicted: boolean,
+  style: ResolvedPoseStyle,
   opts: RenderOptions
 ): void {
-  const radius = nodeMarkerRadius(node, opts.markerSize);
+  const radius = nodeMarkerRadius(node, style.markerSize);
   const r = radius / opts.zoom;
-  // A cross has no inside to fill, so its strokes are drawn as wide as an edge.
-  const outline = (lineScale(opts) * (opts.markerShape === "cross" ? 2 : 1)) / opts.zoom;
+  const isCross = opts.markerShape === "cross";
+  // Status rings (unlabeled, occluded) and the cross, which has no inside to
+  // fill, always get a stroke: with no outline they would vanish.
+  const statusOutline = Math.max(style.outlineWidth, 1) / opts.zoom;
 
   if (!isPredicted && isNodeUnlabeled(node)) {
     // Unlabeled (don't supervise): muted gray dashed ring with a small inner ×
@@ -377,9 +450,9 @@ function renderNode(
     ctx.beginPath();
     traceMarker(ctx, node.x, node.y, r, opts.markerShape);
     ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
-    if (opts.markerShape !== "cross") ctx.fill();
+    if (!isCross) ctx.fill();
     ctx.strokeStyle = rgbToCSS(UNLABELED_NODE_COLOR, 0.9);
-    ctx.lineWidth = 0.85 * outline;
+    ctx.lineWidth = 0.85 * statusOutline;
     ctx.setLineDash([2.5 / opts.zoom, 2 / opts.zoom]);
     ctx.stroke();
 
@@ -392,7 +465,7 @@ function renderNode(
     ctx.moveTo(node.x + arm, node.y - arm);
     ctx.lineTo(node.x - arm, node.y + arm);
     ctx.strokeStyle = rgbToCSS(UNLABELED_NODE_COLOR, 0.95);
-    ctx.lineWidth = Math.max(0.75 * outline, 1 / opts.zoom);
+    ctx.lineWidth = Math.max(0.75 * statusOutline, 1 / opts.zoom);
     ctx.stroke();
     ctx.restore();
     return;
@@ -401,29 +474,46 @@ function renderNode(
   ctx.beginPath();
   traceMarker(ctx, node.x, node.y, r, opts.markerShape);
 
-  if (isPredicted) {
-    // Node marker stroke: track/instance color when colorPredicted is on,
-    // else PyQt's uncolored_prediction_color (yellow) -- edges/labels fall
-    // back to plain gray instead (see renderLineEdge/renderNodeLabel).
-    const strokeColor = opts.colorPredicted ? color : UNCOLORED_PREDICTED_NODE_COLOR;
-    ctx.strokeStyle = rgbToCSS(strokeColor);
-    ctx.lineWidth = outline;
-    ctx.fillStyle = rgbToCSS(PREDICTED_FILL_COLOR, 0.5);
-    ctx.fill();
-    ctx.stroke();
-  } else if (node.visible) {
+  if (!isPredicted && !node.visible) {
+    // Occluded (non-visible, labeled): hollow marker, thin border in the
+    // instance color whatever the outline color, since it marks a state.
     ctx.strokeStyle = rgbToCSS(color);
-    ctx.lineWidth = outline;
-    ctx.fillStyle = rgbToCSS(color, 0.5);
-    ctx.fill();
+    ctx.lineWidth = 0.5 * statusOutline;
     ctx.stroke();
-  } else {
-    // Occluded (non-visible, labeled): hollow marker, thin colored border
-    ctx.strokeStyle = rgbToCSS(color);
-    ctx.lineWidth = 0.5 * outline;
-    ctx.fillStyle = "transparent";
+    return;
+  }
+
+  // Node marker color: a prediction's is its track/instance color when
+  // colorPredicted is on, else PyQt's uncolored_prediction_color (yellow) --
+  // edges/labels fall back to plain gray instead (see renderLineEdge/renderNodeLabel).
+  const markerColor = isPredicted && !opts.colorPredicted ? UNCOLORED_PREDICTED_NODE_COLOR : color;
+  if (isCross) {
+    // A cross is all stroke: drawn in the marker color, as wide as an edge.
+    ctx.strokeStyle = rgbToCSS(markerColor);
+    ctx.lineWidth = 2 * statusOutline;
+    ctx.stroke();
+    return;
+  }
+  if (style.fillOpacity > 0) {
+    ctx.fillStyle = rgbToCSS(markerColor, style.fillOpacity);
+    ctx.fill();
+  }
+  if (style.outlineWidth > 0) {
+    ctx.strokeStyle = outlineCSS(style.outlineColor, markerColor);
+    ctx.lineWidth = style.outlineWidth / opts.zoom;
     ctx.stroke();
   }
+}
+
+/**
+ * Opacity of an edge from its group's base opacity. An edge touching a
+ * non-visible node reads as "inferred/occluded" (half as strong); one touching
+ * an unlabeled node is fainter still, so it stays visually linked to its
+ * instance without looking supervised.
+ */
+function edgeAlpha(base: number, touchesUnlabeled: boolean, touchesInvisible: boolean, unlabeledScale: number): number {
+  if (touchesUnlabeled) return base * unlabeledScale;
+  return touchesInvisible ? base * 0.5 : base;
 }
 
 function renderLineEdge(
@@ -432,35 +522,28 @@ function renderLineEdge(
   dst: RenderedNode,
   color: RGB,
   isPredicted: boolean,
+  style: ResolvedPoseStyle,
   opts: RenderOptions
 ): void {
-  // An edge touching a non-visible node reads as "inferred/occluded" --
-  // dashed and dimmer than a fully-detected edge. An edge touching an
-  // unlabeled node is fainter and dotted so it stays visually linked to its
-  // instance without looking supervised.
   const touchesUnlabeled = !isPredicted && (isNodeUnlabeled(src) || isNodeUnlabeled(dst));
   const touchesInvisible = !src.visible || !dst.visible;
-  const alpha = isPredicted
-    ? touchesInvisible ? 0.25 : 0.5
-    : touchesUnlabeled
-      ? 0.22
-      : touchesInvisible ? 0.4 : 0.8;
+  // 0.275 keeps an unlabeled edge at the 0.22 it always was at the default 0.8.
+  const alpha = edgeAlpha(style.edgeOpacity, touchesUnlabeled, touchesInvisible, 0.275);
+  if (alpha <= 0) return;
 
   ctx.save();
-  // Predicted edges are dashed (on top of the existing thinner + dimmer styling)
-  // so predictions read as clearly tentative next to solid user labels (#288).
-  // Occluded user edges are dashed too, but predicted stays distinguishable by
-  // its thinner 1px stroke. An intentional step past strict PyQt parity.
+  // Dotted next to an unlabeled node, dashed next to an occluded one, and
+  // dashed for predictions when the user asks for it (#288).
   if (touchesUnlabeled) {
     ctx.setLineDash([2 / opts.zoom, 4 / opts.zoom]);
-  } else if (touchesInvisible || isPredicted) {
+  } else if (touchesInvisible || style.dashed) {
     ctx.setLineDash([4 / opts.zoom, 3 / opts.zoom]);
   }
   ctx.beginPath();
   ctx.moveTo(src.x, src.y);
   ctx.lineTo(dst.x, dst.y);
   ctx.strokeStyle = rgbToCSS(touchesUnlabeled ? UNLABELED_NODE_COLOR : color, alpha);
-  ctx.lineWidth = ((isPredicted || touchesUnlabeled ? 1 : 2) * lineScale(opts)) / opts.zoom;
+  ctx.lineWidth = (touchesUnlabeled ? style.edgeWidth / 2 : style.edgeWidth) / opts.zoom;
   ctx.stroke();
   ctx.restore();
 }
@@ -471,6 +554,7 @@ function renderWedgeEdge(
   dst: RenderedNode,
   color: RGB,
   isPredicted: boolean,
+  style: ResolvedPoseStyle,
   opts: RenderOptions
 ): void {
   const dx = dst.x - src.x;
@@ -481,18 +565,16 @@ function renderWedgeEdge(
   const nx = -dy / len;
   const ny = dx / len;
 
-  const srcWidth = (3 * lineScale(opts)) / opts.zoom;
-  const dstWidth = lineScale(opts) / opts.zoom;
+  // Tapers from 3x the edge width at the parent to 1x at the child.
+  const srcWidth = (1.5 * style.edgeWidth) / opts.zoom;
+  const dstWidth = (0.5 * style.edgeWidth) / opts.zoom;
 
   // A wedge (filled shape) can't be dashed, so an edge touching a non-visible
   // node just renders dimmer than a fully-detected one.
   const touchesUnlabeled = !isPredicted && (isNodeUnlabeled(src) || isNodeUnlabeled(dst));
   const touchesInvisible = !src.visible || !dst.visible;
-  const alpha = isPredicted
-    ? touchesInvisible ? 0.15 : 0.3
-    : touchesUnlabeled
-      ? 0.15
-      : touchesInvisible ? 0.3 : 0.6;
+  const alpha = edgeAlpha(style.edgeOpacity * WEDGE_ALPHA_SCALE, touchesUnlabeled, touchesInvisible, 0.25);
+  if (alpha <= 0) return;
 
   ctx.beginPath();
   ctx.moveTo(src.x + nx * srcWidth, src.y + ny * srcWidth);
@@ -508,6 +590,7 @@ function renderNodeLabel(
   ctx: CanvasRenderingContext2D,
   node: RenderedNode,
   isPredicted: boolean,
+  markerSize: number,
   opts: RenderOptions
 ): void {
   if (!node.name) return;
@@ -542,7 +625,7 @@ function renderNodeLabel(
   const fontSize = opts.nodeLabelSize / opts.zoom;
   ctx.font = `${italic ? "italic " : ""}${bold ? "bold " : ""}${fontSize}px sans-serif`;
 
-  const labelX = node.x + opts.markerSize / opts.zoom + 2 / opts.zoom;
+  const labelX = node.x + markerSize / opts.zoom + 2 / opts.zoom;
   const labelY = node.y - 2 / opts.zoom;
 
   // A shaded background behind non-visible node labels, matching legacy
@@ -812,7 +895,7 @@ export function renderSelectedNodeHighlights(
     if (!node || isNaN(node.x)) continue;
     if (!node.visible && !inst.showNonVisible) continue;
 
-    const baseRadius = nodeMarkerRadius(node, opts.markerSize);
+    const baseRadius = nodeMarkerRadius(node, poseStyleFor(opts, inst.isPredicted).markerSize);
     const radius = (baseRadius + 3) / opts.zoom;
     ctx.beginPath();
     ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
@@ -834,8 +917,8 @@ export function renderHoveredNodeHighlight(
   const node = instances[instanceIdx]?.nodes[nodeIdx];
   if (!node || !isNodePlaced(node)) return;
 
-  const color = instances[instanceIdx].color;
-  const baseRadius = nodeMarkerRadius(node, opts.markerSize);
+  const { color, isPredicted } = instances[instanceIdx];
+  const baseRadius = nodeMarkerRadius(node, poseStyleFor(opts, isPredicted).markerSize);
   const radius = (baseRadius + 2) / opts.zoom;
 
   ctx.beginPath();

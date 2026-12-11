@@ -35,11 +35,22 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Color by**](../guides/view.md#color) | What each palette color marks: instances, tracks, nodes or edges. | Auto (Node / Track) | View panel ▸ Color by | Right away. |  |
 | [**Color predicted instances**](../guides/view.md#color) | When off, predictions are grey so they stand apart from your labels. | Off | View ▸ Color Predicted Instances | Right away. |  |
 | [**Edge style**](../guides/view.md#sizing) | Wedges taper from the parent node to the child. | Line | — | Right away. |  |
-| [**Bold lines**](../guides/view.md#sizing) | Draws edges twice as thick. | Off | — | Right away. |  |
-| [**Marker size**](../guides/view.md#sizing) | Radius of each node marker, in screen pixels. | 4 px | — | Right away. |  |
+| [**Marker size**](../guides/view.md#sizing) | Radius of each node marker on your labels, in screen pixels. | 4 px | — | Right away. |  |
+| [**Marker outline**](../guides/view.md#sizing) | Width of the ring around each marker on your labels. 0 draws none. | 1 px | — | Right away. |  |
+| [**Marker outline color**](../guides/view.md#sizing) | The instance's own color, or white or black to stand out. | Match instance color | — | Right away. |  |
+| [**Marker fill**](../guides/view.md#sizing) | How solid the inside of each marker is. 0% leaves only the outline. | 50% | — | Right away. |  |
+| [**Edge width**](../guides/view.md#sizing) | Width of the lines between your labels' nodes, in screen pixels. | 2 px | — | Right away. |  |
+| [**Edge opacity**](../guides/view.md#sizing) | How solid the lines between your labels' nodes are. | 80% | — | Right away. |  |
 | [**Node label size**](../guides/view.md#sizing) | Font size of node names on the frame. | 12 px | — | Right away. |  |
 | [**Pose opacity**](../guides/view.md#sizing) | Lower values let the animal show through the pose. | 100% | — | Right away. |  |
 | [**Crosshair when zoomed**](../guides/view.md#zoom-and-pan) | A thin crosshair at the cursor while zoomed in, for precise placement. | Off | — | Right away. |  |
+| [**Prediction marker size**](../guides/view.md#predictions) | Radius of each node marker on predicted instances, in screen pixels. | 3 px | — | Right away. |  |
+| [**Prediction marker outline**](../guides/view.md#predictions) | Width of the ring around each predicted marker. 0 draws none. | 1 px | — | Right away. |  |
+| [**Prediction outline color**](../guides/view.md#predictions) | The marker's own color, or white or black to stand out. | Black | — | Right away. |  |
+| [**Prediction marker fill**](../guides/view.md#predictions) | How solid the inside of each predicted marker is. | 90% | — | Right away. |  |
+| [**Prediction edge width**](../guides/view.md#predictions) | Width of the lines between predicted nodes, in screen pixels. | 1 px | — | Right away. |  |
+| [**Prediction edge opacity**](../guides/view.md#predictions) | How solid the lines between predicted nodes are. 0% hides them. | 50% | — | Right away. |  |
+| [**Dashed prediction edges**](../guides/view.md#predictions) | Draws predicted edges as dashed lines (Line edge style only). | Off | — | Right away. |  |
 | [**Show node names**](../guides/view.md#what-gets-drawn) | Node names next to each marker. | On | View ▸ Show Node Names · T | Right away. |  |
 | [**Show edges**](../guides/view.md#what-gets-drawn) | Lines between connected nodes. | On | View ▸ Show Edges | Right away. |  |
 | [**Show non-visible nodes**](../guides/labeling.md#visibility) | Draws nodes marked not visible as hollow markers. | On | View ▸ Show Non-Visible Nodes · Shift+V | Right away. |  |

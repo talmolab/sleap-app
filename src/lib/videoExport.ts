@@ -23,6 +23,7 @@ import {
   type RenderedNode,
   type RenderOptions,
   type MarkerShape,
+  type MarkerOutlineColor,
 } from "@/canvas/SkeletonRenderer";
 import type { TrailStyle } from "@/canvas/TrailRenderer";
 import { SLEAP_IO_DEFAULT_PALETTE, SLEAP_IO_PALETTES, sleapIoPaletteKey } from "@/lib/sleapIoPalettes";
@@ -575,7 +576,10 @@ export interface ClipOverlayStyle {
   palette: string;
   markerShape: MarkerShape;
   markerSize: number;
-  /** Width of user edges in output pixels (predicted edges are half). */
+  /** Outline around each (solid) marker in output pixels; 0 draws none. */
+  markerOutlineWidth: number;
+  markerOutlineColor: MarkerOutlineColor;
+  /** Width of every edge in output pixels. */
   lineWidth: number;
   /** Opacity of nodes and edges, 0.1–1. */
   poseOpacity: number;
@@ -620,7 +624,10 @@ export interface ClipOverlayViewSettings {
   showTrackNames: boolean;
   nodeLabelSize: number;
   markerSize: number;
-  boldLines: boolean;
+  /** Width of your labels' edges (Preferences ▸ Display ▸ Edge width). */
+  edgeWidth: number;
+  markerOutlineWidth: number;
+  markerOutlineColor: MarkerOutlineColor;
   showEdges: boolean;
   trailLength: number;
   trailNode: string;
@@ -631,8 +638,9 @@ export interface ClipOverlayViewSettings {
 
 /**
  * The overlay a clip starts with: what the View shows now, drawn solid
- * (the View's pose opacity is a viewing aid). Bold lines become a 4 px line
- * width, so the dialog shows the real number.
+ * (the View's pose opacity is a viewing aid), with your labels' marker size,
+ * edge width and marker outline. An outline in the marker's own color would
+ * only make a solid marker bigger, so it starts at 0 (none), as sleap-io draws.
  */
 export function initialClipOverlayStyle(view: ClipOverlayViewSettings): ClipOverlayStyle {
   return {
@@ -641,7 +649,9 @@ export function initialClipOverlayStyle(view: ClipOverlayViewSettings): ClipOver
     palette: sleapIoPaletteKey(view.palette in SLEAP_IO_PALETTES ? view.palette : SLEAP_IO_DEFAULT_PALETTE),
     markerShape: "circle",
     markerSize: view.markerSize,
-    lineWidth: view.boldLines ? 4 : 2,
+    markerOutlineWidth: view.markerOutlineColor === "match" ? 0 : view.markerOutlineWidth,
+    markerOutlineColor: view.markerOutlineColor,
+    lineWidth: view.edgeWidth,
     poseOpacity: 1,
     showNodes: true,
     showEdges: view.showEdges,
@@ -666,7 +676,8 @@ export function clipOverlayRenderOptions(
   | "markerShape"
   | "markerSize"
   | "lineWidth"
-  | "boldLines"
+  | "solidMarkerOutline"
+  | "markerOutlineColor"
   | "poseOpacity"
   | "showNodes"
   | "showEdges"
@@ -680,8 +691,8 @@ export function clipOverlayRenderOptions(
     markerShape: style.markerShape,
     markerSize: style.markerSize,
     lineWidth: style.lineWidth,
-    // lineWidth already carries the View's bold lines (see initialClipOverlayStyle).
-    boldLines: false,
+    solidMarkerOutline: style.markerOutlineWidth,
+    markerOutlineColor: style.markerOutlineColor,
     poseOpacity: style.poseOpacity,
     showNodes: style.showNodes,
     showEdges: style.showEdges,

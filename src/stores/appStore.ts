@@ -107,6 +107,7 @@ import {
   type PlaybackFps,
 } from "@/lib/persistedUiState";
 import { DEFAULT_DEV_BRANCH } from "@/lib/devBranch";
+import { POSE_STYLE_DEFAULTS, POSE_STYLE_KEYS, sanitizePoseStyle, type PoseStyleState } from "@/lib/poseStyle";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 import type { QcSettings } from "@/lib/analyze/qc/settings";
 import {
@@ -154,7 +155,7 @@ export interface QuickOpenMedia {
   path: string | null;
 }
 
-export interface AppState {
+export interface AppState extends PoseStyleState {
   // === Project state ===
   labels: Labels | null;
   filename: string | null;
@@ -352,8 +353,8 @@ export interface AppState {
   colorPredicted: boolean;
   /** Instances panel shows a "Mean node score" column (PyQt `show mean node score`). Persisted. */
   showMeanNodeScore: boolean;
-  /** Draw skeleton edges and node outlines twice as thick (PyQt `bold lines`). Persisted. */
-  boldLines: boolean;
+  // Edge and marker widths, opacities and outline colors (PoseStyleState, lib/poseStyle.ts)
+  // replaced PyQt's all-or-nothing `boldLines`, which loading migrates. Persisted.
   /** Draw the "Track: <name>" label above tracked instances on the canvas. Default on. Persisted. */
   showTrackNames: boolean;
   /** Append the ` (0.81)` prediction score to on-canvas track labels. Default off (#316). Persisted. */
@@ -1127,7 +1128,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showTrackNames",
   "showTrackScore",
   "showMeanNodeScore",
-  "boldLines",
+  ...POSE_STYLE_KEYS,
   "showLabelingHints",
   "hasSeenLabelingHintsPrompt",
   "trailLength",
@@ -1294,7 +1295,7 @@ export const useAppStore = create<AppState>()(
       userViewNonce: 0,
       colorPredicted: false,
       showMeanNodeScore: false,
-      boldLines: false,
+      ...POSE_STYLE_DEFAULTS,
       showTrackNames: true,
       showTrackScore: false,
       showLabelingHints: true,
@@ -2670,8 +2671,11 @@ export const useAppStore = create<AppState>()(
           // Out-of-range or malformed values from an older build or a
           // hand-edited file fall back to the defaults.
           ...sanitizePersistedUiState(p, current),
+          // Clamped, and an old `boldLines: true` turned into the widths it drew.
+          ...sanitizePoseStyle(p as Record<string, unknown>, current),
         };
         delete (merged as { navigateLabeledOnly?: boolean }).navigateLabeledOnly;
+        delete (merged as { boldLines?: boolean }).boldLines;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;
         return merged;
       },
