@@ -1123,6 +1123,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#frames-without-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Frames without images
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#marks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2308,6 +2319,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#frames-without-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Frames without images
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#marks" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2465,6 +2487,24 @@ tracking errors usually originate.</p>
 <li><strong>Navigate Imaged Frames Only</strong> — only frames whose pixels are actually present (useful
   in <code>.pkg.slp</code> projects with a sparse set of embedded images)</li>
 </ul>
+<h3 id="frames-without-images">Frames without images<a class="headerlink" href="#frames-without-images" title="Permanent link">&para;</a></h3>
+<p>A <code>.pkg.slp</code> usually stores images for only some frames, typically the labeled ones.
+While the package's original video isn't loaded, every other frame would be blank, so
+with <strong>Navigate All Frames</strong> chosen the app moves only between the frames that have an
+image:</p>
+<ul>
+<li><span class="keys"><kbd class="key-arrow-right">Right</kbd></span> / <span class="keys"><kbd class="key-arrow-left">Left</kbd></span> and the larger steps go to the next or previous saved frame
+  (a step of 10 moves 10 saved frames)</li>
+<li>Playback plays through the saved frames only</li>
+<li>Clicking or dragging the seekbar, <strong>Go to Frame…</strong>, and the first/last frame buttons
+  land on the nearest saved frame</li>
+<li>Jumps to a particular labeled frame or suggestion still go to exactly that frame</li>
+</ul>
+<p>The frame number shown is always the frame's number in the original video. The scope
+button at the left of the transport controls lights up with the image icon while this is
+happening; hover it for the details. Turn it off with <strong>Preferences ▸ Navigation ▸ Skip
+frames without images</strong>. Once the video is linked to its original file (<strong>Videos ▸
+Replace Video</strong>), every frame has an image again and navigation goes back to normal.</p>
 <h3 id="marks">Marks<a class="headerlink" href="#marks" title="Permanent link">&para;</a></h3>
 <p>Drop a mark on the current frame with <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-m">M</kbd></span> / <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-m">M</kbd></span> and come back to it
 with <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-m">M</kbd></span> / <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-m">M</kbd></span>.</p>
