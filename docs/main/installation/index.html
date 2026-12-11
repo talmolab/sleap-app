@@ -2860,9 +2860,12 @@ training and inference jobs to it — this works from the browser too. See
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.</p>
+<p>The Environment panel's <strong>AI apps</strong> section shows whether it is on, and has the
+same controls as Preferences for the rest (the levels, <strong>Connect an AI app…</strong> and
+the apps you've answered), so a change in one place shows in the other.</p>
 <p>With it on, what an AI app you allow can do comes in levels. Turn them on and
-off under <strong>What AI apps may do</strong> there, or in the Environment panel's <strong>AI apps</strong>
-section:</p>
+off under <strong>What AI apps may do</strong> in Preferences, or in the Environment panel's
+<strong>AI apps</strong> section:</p>
 <table>
 <thead>
 <tr>
@@ -2899,10 +2902,10 @@ section:</p>
 </tr>
 </tbody>
 </table>
-<p>Preferences asks before turning on <strong>Edit</strong> or <strong>Run jobs</strong>. AI apps can't delete
+<p>SLEAP asks before turning on <strong>Edit</strong> or <strong>Run jobs</strong>, in either place. AI apps can't delete
 files or change settings.</p>
-<p>To set an app up, turn the switch on, click <strong>Connect an AI app…</strong> in the
-Environment panel's <strong>AI apps</strong> section and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
+<p>To set an app up, turn the switch on in Preferences, click <strong>Connect an AI app…</strong>
+(in either place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in
 <code>~/.sleap/app/bin</code>, so the setup holds no password or token.</p>
@@ -2914,8 +2917,8 @@ pairing invite comes from SLEAP's <strong>Connect</strong> window, so it asks yo
 rather than making one up.</p>
 <p>The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
 is the one the app gives itself, which SLEAP can't check, so allow it only if you
-just asked that app to use SLEAP. Your answer is remembered per app; the <strong>AI
-apps</strong> section lists the apps you've answered, with <strong>Revoke</strong> (or <strong>Forget</strong>) to
+just asked that app to use SLEAP. Your answer is remembered per app; <strong>AI apps</strong>
+(in either place) lists the apps you've answered, with <strong>Revoke</strong> (or <strong>Forget</strong>) to
 make an app ask again.</p>
 <p>One SLEAP window answers AI apps at a time: the one where you turned the switch
 on, or the first window at the next launch. Other windows show <strong>Connect AI apps
