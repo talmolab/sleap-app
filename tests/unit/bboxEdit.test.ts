@@ -20,7 +20,7 @@ import { classifyDirty } from "@/lib/autosaveDirty";
 import { applyDeltas, buildBaseIndex, encodeFrameDelta } from "@/lib/autosaveJournal";
 import { frameHasContent } from "@/lib/frameLabeling";
 import type { RenderedBbox } from "@/canvas/BboxRenderer";
-import { dragRect, handleCursor, hitTestBbox, rectFromPoints } from "@/lib/bboxEditing";
+import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, rectFromPoints } from "@/lib/bboxEditing";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 
@@ -41,6 +41,17 @@ function rb(index: number, x1: number, y1: number, x2: number, y2: number, isRot
     isSelected: false,
   };
 }
+
+describe("bboxAtPoint (double-click to accept a predicted box)", () => {
+  const outer = rb(0, 0, 0, 100, 100);
+  const inner = rb(1, 20, 20, 40, 40);
+  it("finds a box by its border, or the innermost box containing the point", () => {
+    expect(bboxAtPoint([outer, inner], 100, 50, 2)?.index).toBe(0);
+    expect(bboxAtPoint([outer, inner], 30, 30, 2)?.index).toBe(1);
+    expect(bboxAtPoint([outer, inner], 70, 70, 2)?.index).toBe(0);
+    expect(bboxAtPoint([outer, inner], 150, 150, 2)).toBeNull();
+  });
+});
 
 describe("hitTestBbox", () => {
   const boxes = [rb(0, 10, 10, 50, 50), rb(1, 40, 40, 90, 90)];

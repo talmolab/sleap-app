@@ -88,9 +88,9 @@ import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
 import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys";
-import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
+import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
-import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
+import { AcceptBbox, AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
 import { categoryColor, hexToRgb, ignoreCategory } from "@/lib/boxCategories";
 import { derivePoseBboxes, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
@@ -4576,6 +4576,22 @@ export function VideoPlayer() {
         return;
       }
 
+      // Double-clicking a predicted box's outline accepts it (and the predicted
+      // pose it is linked to), as the Boxes list's accept button does. Before the
+      // pose bodies: a detector's box usually surrounds a pose.
+      const boxTol = 6 / (baseScale * zoom);
+      const acceptBoxAt = (box: { index: number; isPredicted: boolean } | null | undefined): boolean => {
+        if (!box?.isPredicted) return false;
+        commandContext.execute(AcceptBbox, { index: box.index });
+        useAppStore.getState().set("selectedBboxIdx", box.index);
+        useAppStore.getState().bumpOverlayVersion();
+        return true;
+      };
+      if (!e.altKey) {
+        const edge = hitTestBbox(renderedBboxesRef.current, x, y, boxTol, null);
+        if (acceptBoxAt(edge && renderedBboxesRef.current.find((b) => b.index === edge.index))) return;
+      }
+
       // Double-clicking an instance's body (by centroid): same as its nodes.
       const instHit = hitTestInstance(instances, x, y, instanceThreshold);
       const bodyAction =
@@ -4595,6 +4611,9 @@ export function VideoPlayer() {
         }
         return;
       }
+
+      // Inside a predicted box, away from any pose: accept it too.
+      if (!e.altKey && acceptBoxAt(bboxAtPoint(renderedBboxesRef.current, x, y, boxTol))) return;
 
       // Empty canvas double-click: reset zoom (Alt), or create a new instance
       // centered at the clicked coordinates (same in pan and select mode).
