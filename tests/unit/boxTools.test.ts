@@ -182,6 +182,27 @@ describe("detect boxes", () => {
     expect(project.categories.map((c) => c.name)).toEqual(["mouse"]);
   });
 
+  // sleap-nn leaves match_iou empty for a detection it matched to no pose (every
+  // box, in a boxes-only project), and the empty value doesn't survive the file.
+  it("adds the run's unmatched boxes too, by the detector's name, without re-adding old ones", () => {
+    const { project, detected } = pair();
+    const dlf = detected.labeledFrames[0];
+    // The project already holds an earlier run's box from this detector.
+    const old = { x1: 40, y1: 40, x2: 50, y2: 50, score: 0.6, source: "det" };
+    project.labeledFrames[0].bboxes.push(new PredictedBoundingBox(old));
+    dlf.bboxes.push(new PredictedBoundingBox(old));
+    // This run's unmatched detection.
+    dlf.bboxes.push(new PredictedBoundingBox({ x1: 70, y1: 5, x2: 95, y2: 25, score: 0.4, category: "mouse", source: "det", metadata: {} }));
+    const r = mergeDetectedBboxes(project, detected, { detectorId: "det" });
+    // The two matched boxes, the unmatched one; the old box is replaced, not doubled.
+    expect(r).toEqual({ added: 3, linked: 1, removed: 1 });
+    expect(project.labeledFrames[0].bboxes.map((b) => b.x1)).toEqual([8, 80, 70]);
+    // Without the detector's name only the match_iou boxes count (the old rule).
+    const again = pair();
+    again.detected.labeledFrames[0].bboxes.push(new PredictedBoundingBox({ x1: 70, y1: 5, x2: 95, y2: 25, score: 0.4, source: "det" }));
+    expect(mergeDetectedBboxes(again.project, again.detected).added).toBe(2);
+  });
+
   it("replaces an earlier run of the same detector, and every predicted box when asked", () => {
     const { project, detected } = pair();
     project.labeledFrames[0].bboxes.push(new PredictedBoundingBox({ x1: 1, y1: 1, x2: 4, y2: 4, score: 0.3 }));
@@ -194,5 +215,19 @@ describe("detect boxes", () => {
     const replaced = mergeDetectedBboxes(project, detected, { replacePredicted: true });
     expect(replaced.removed).toBe(3);
     expect(project.labeledFrames[0].bboxes).toHaveLength(2);
+  });
+});
+
+describe("Evaluate Box Predictions: newest predictions file", () => {
+  it("picks by the run timestamp in the name, not by the name's start", async () => {
+    const { newestPredictionsName } = await import("@/components/dialogs/BoxEvaluationDialog");
+    const names = [
+      "video0_boxes.pkg.slp.261211_141933.predictions.slp",
+      "bbox_test.slp.261211_142842.predictions.slp",
+      "boxes.pkg.slp.det.261211_142404.predictions.slp",
+      "notes.txt",
+    ];
+    expect(newestPredictionsName(names)).toBe("bbox_test.slp.261211_142842.predictions.slp");
+    expect(newestPredictionsName(["notes.txt"])).toBeNull();
   });
 });

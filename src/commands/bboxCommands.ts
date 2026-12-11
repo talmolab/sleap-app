@@ -324,8 +324,11 @@ export function isDetectBoxesBox(b: BoundingBox): boolean {
 /**
  * Merge the boxes `sleap-nn detect-boxes` added to `detected` (a copy of the
  * saved project) into `labels`, in place:
- *  - only the new boxes (those carrying `metadata.match_iou`) are added, as
- *    predicted boxes keeping score, category, source and metadata;
+ *  - only the new boxes are added, as predicted boxes keeping score, category,
+ *    source and metadata. New means carrying `metadata.match_iou`, or (when
+ *    `detectorId` is given) having that `source` and not already being in the
+ *    project: sleap-nn leaves `match_iou` empty for a detection it matched to
+ *    no labeled pose, and the empty value doesn't survive the file;
  *  - a box matched to a labeled pose is linked to the same instance here
  *    (same frame, same position among the frame's instances, same node count);
  *  - predicted boxes an earlier run of the same detector (`source`) added are
@@ -337,7 +340,7 @@ export function isDetectBoxesBox(b: BoundingBox): boolean {
 export function mergeDetectedBboxes(
   labels: import("@talmolab/sleap-io.js").Labels,
   detected: import("@talmolab/sleap-io.js").Labels,
-  opts: { replacePredicted?: boolean } = {},
+  opts: { replacePredicted?: boolean; detectorId?: string | null } = {},
 ): { added: number; linked: number; removed: number } {
   const fileName = (v: { filename: string | string[] }) =>
     baseName(Array.isArray(v.filename) ? (v.filename[0] ?? "") : v.filename);
@@ -348,7 +351,17 @@ export function mergeDetectedBboxes(
     return labels.videos.find((v) => fileName(v) === fileName(dv)) ?? byIndex ?? null;
   };
 
-  const newBoxes = detected.labeledFrames.flatMap((lf) => lf.bboxes.filter(isDetectBoxesBox).map((b) => ({ lf, b })));
+  // The project's own predicted boxes, which the copy still holds.
+  const r = (v: number) => Math.round(v * 1000);
+  const boxKey = (videoName: string, frameIdx: number, b: BoundingBox) =>
+    `${videoName}|${frameIdx}|${b.source ?? ""}|${r(b.x1)},${r(b.y1)},${r(b.x2)},${r(b.y2)}`;
+  const existing = new Set(
+    labels.labeledFrames.flatMap((lf) => lf.bboxes.filter((b) => b.isPredicted).map((b) => boxKey(fileName(lf.video), lf.frameIdx, b))),
+  );
+  const isNew = (lf: LabeledFrame, b: BoundingBox) =>
+    isDetectBoxesBox(b) ||
+    (!!opts.detectorId && b.isPredicted && b.source === opts.detectorId && !existing.has(boxKey(fileName(lf.video), lf.frameIdx, b)));
+  const newBoxes = detected.labeledFrames.flatMap((lf) => lf.bboxes.filter((b) => isNew(lf, b)).map((b) => ({ lf, b })));
   const sources = new Set(newBoxes.map(({ b }) => b.source).filter((x) => !!x));
   let removed = 0;
   for (const lf of labels.labeledFrames) {
@@ -403,7 +416,8 @@ export function mergeDetectedBboxes(
 /**
  * Add the boxes from a `sleap-nn detect-boxes` run (Predict ▸ Detect Boxes…)
  * to the project: see `mergeDetectedBboxes`. Params: `detected` (the loaded
- * output labels), `replacePredicted`. One undo step.
+ * output labels), `replacePredicted`, `detectorId` (the boxes' `source`: the
+ * detector folder's name, sleap-nn's default). One undo step.
  */
 export const AddDetectedBboxes: Command = {
   name: "AddDetectedBboxes",
@@ -414,7 +428,10 @@ export const AddDetectedBboxes: Command = {
     const detected = params?.detected as import("@talmolab/sleap-io.js").Labels | undefined;
     if (!labels || !detected) return;
     const snapshot = ctx.takeAllFramesSnapshot("AddDetectedBboxes");
-    const { added, linked } = mergeDetectedBboxes(labels, detected, { replacePredicted: params?.replacePredicted === true });
+    const { added, linked } = mergeDetectedBboxes(labels, detected, {
+      replacePredicted: params?.replacePredicted === true,
+      detectorId: typeof params?.detectorId === "string" ? params.detectorId : null,
+    });
     if (added === 0) {
       toast.info("The detector added no boxes (none scored above the threshold).");
       return;
