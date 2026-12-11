@@ -1,150 +1,239 @@
 /**
- * PR6a §a.1 — `pairCode.ts`'s decode side of the one-line pairing code
- * format (protocol spec §3.2). `tests/fixtures/pair_code_vectors.json` is a
- * byte-for-byte copy of sleap-connect's own
- * `tests/protocol_v1/pair_code_vectors.json` — the two suites assert
- * against the SAME fixture so a format drift between languages is always
- * caught.
+ * `pairCode.ts`: the one pairing-code format (`sleap-`, version 3) plus the
+ * old `sleap1`/`sleap2` codes it still reads.
+ *
+ * `tests/fixtures/shared_pair_codes.json` is a byte-for-byte copy of
+ * sleap-connect's `tests/protocol_v1/shared_pair_codes.json`. Both suites
+ * decode (and re-encode) the same codes and must agree on every field, so a
+ * format drift between Python and TypeScript fails here.
  */
 import { describe, it, expect } from "../bun-test";
 import {
+  checkNotExpired,
+  codeToInvite,
+  codeToTicket,
+  decodeAnyCode,
   decodePairCode,
   decodePairInvite,
+  encodePairCode,
   encodePairInvite,
+  isCodeExpired,
   isPairCode,
-  isPairInvite,
+  MSG_EXPIRED_SLEAP_CODE,
+  MSG_EXPIRED_WORKER_CODE,
+  MSG_INCOMPLETE,
+  MSG_SLEAP_CODE_IN_SLEAP,
+  MSG_WORKER_CODE_ON_WORKER,
   PairCodeError,
   RELAY_TABLE,
-  type PairInvite,
+  type DecodedCode,
+  type PairCodeErrorKind,
 } from "@/lib/protocolV1/pairCode";
-import { buildPairCode, fakeBytes, mistypeCode } from "./buildPairCode";
+import { base64UrlEncode, buildPairCode, fakeBytes, mistypeCode } from "./buildPairCode";
 
-interface InviteVector {
+interface GoodCode {
   description: string;
-  invite: PairInvite;
+  input: string;
   code: string;
+  encodes_back: boolean;
+  made_by: "worker" | "sleap";
+  version: number;
+  secret: string;
+  expires_at: number;
+  node_id: string | null;
+  relay_url: string | null;
+  addrs: string[];
+  ws_port: number | null;
+  iroh: boolean;
+  ws: boolean;
+  expired: boolean;
 }
 
-const inviteVectors = (await Bun.file("tests/fixtures/pair_invite_vectors.json").json()) as InviteVector[];
-
-interface Vector {
+interface BadCode {
   description: string;
-  ticket: {
-    node_id: string;
-    secret: string;
-    expires_at: number;
-    addrs: string[];
-    relay_url: string | null;
+  input: string;
+  error: PairCodeErrorKind;
+}
+
+const shared = (await Bun.file("tests/fixtures/shared_pair_codes.json").json()) as {
+  now: number;
+  good: GoodCode[];
+  bad: BadCode[];
+};
+
+function fields(c: DecodedCode) {
+  return {
+    made_by: c.made_by,
+    version: c.version,
+    secret: c.secret,
+    expires_at: c.expires_at,
+    node_id: c.node_id,
+    relay_url: c.relay_url,
+    addrs: c.addrs,
+    ws_port: c.ws_port,
+    iroh: c.iroh,
+    ws: c.ws,
   };
-  code: string;
 }
 
-const vectors = (await Bun.file("tests/fixtures/pair_code_vectors.json").json()) as Vector[];
+async function errorOf(p: Promise<unknown>): Promise<PairCodeError> {
+  try {
+    await p;
+  } catch (err) {
+    expect(err).toBeInstanceOf(PairCodeError);
+    return err as PairCodeError;
+  }
+  throw new Error("expected a PairCodeError");
+}
 
-describe("isPairCode", () => {
-  it("is true for a sleap1-prefixed string, whitespace/case tolerant", () => {
-    expect(isPairCode("sleap1abc")).toBe(true);
-    expect(isPairCode("  SLEAP1abc\n")).toBe(true);
+const NODE_ID = base64UrlEncode(fakeBytes(32, 1));
+const APP_ID = base64UrlEncode(fakeBytes(32, 11));
+const SECRET = base64UrlEncode(fakeBytes(16, 100));
+
+describe("shared test codes (same as sleap-connect)", () => {
+  it("cover both makers, old codes, an expired code and errors", () => {
+    const kinds = new Set(shared.good.map((g) => `${g.made_by}/${g.version}`));
+    expect([...kinds].sort()).toEqual(["sleap/2", "sleap/3", "worker/1", "worker/3"]);
+    expect(shared.good.some((g) => g.expired)).toBe(true);
+    const errors = new Set(shared.bad.map((b) => b.error));
+    for (const kind of ["incomplete", "not_a_code", "unsupported"] as const) expect(errors.has(kind)).toBe(true);
   });
 
-  it("is false for a pasted JSON ticket", () => {
-    expect(isPairCode('{"node_id": "abc"}')).toBe(false);
-    expect(isPairCode("")).toBe(false);
-  });
-});
-
-describe("decodePairCode — shared vectors", () => {
-  for (const vector of vectors) {
-    it(vector.description, async () => {
-      const ticket = await decodePairCode(vector.code);
-      expect(ticket.node_id).toBe(vector.ticket.node_id);
-      expect(ticket.secret).toBe(vector.ticket.secret);
-      expect(ticket.expires_at).toBe(vector.ticket.expires_at);
-      expect(ticket.addrs).toEqual(vector.ticket.addrs);
-      if (vector.ticket.relay_url) {
-        expect(ticket.iroh).toEqual({
-          node_id: vector.ticket.node_id,
-          relay_url: vector.ticket.relay_url,
-          direct_addrs: [],
-        });
-      } else {
-        expect(ticket.iroh).toBeUndefined();
-      }
+  for (const g of shared.good) {
+    it(`decodes: ${g.description}`, async () => {
+      const c = await decodeAnyCode(g.input);
+      expect(fields(c)).toEqual({
+        made_by: g.made_by,
+        version: g.version,
+        secret: g.secret,
+        expires_at: g.expires_at,
+        node_id: g.node_id,
+        relay_url: g.relay_url,
+        addrs: g.addrs,
+        ws_port: g.ws_port,
+        iroh: g.iroh,
+        ws: g.ws,
+      });
+      expect(isCodeExpired(c, shared.now)).toBe(g.expired);
+      expect(isPairCode(g.input)).toBe(true);
     });
+
+    it(`the other side refuses: ${g.description}`, async () => {
+      const reader = g.made_by === "worker" ? decodePairInvite : decodePairCode;
+      expect((await errorOf(reader(g.input))).kind).toBe("wrong_side");
+    });
+
+    if (g.encodes_back) {
+      it(`encodes back: ${g.description}`, async () => {
+        const c = await decodeAnyCode(g.input);
+        const again =
+          c.made_by === "worker"
+            ? await encodePairCode(codeToTicket(c))
+            : await encodePairInvite(codeToInvite(c));
+        expect(again).toBe(g.code);
+      });
+    }
   }
 
-  it("is case-insensitive and whitespace-tolerant (including terminal wraps and surrounding text)", async () => {
-    const vector = vectors[1]!;
-    const noisy = `  ${vector.code.toUpperCase()}\n`;
-    expect((await decodePairCode(noisy)).node_id).toBe(vector.ticket.node_id);
-
-    const wrapped = `${vector.code.slice(0, 40)}\r\n${vector.code.slice(40, 80)}  \n${vector.code.slice(80)}`;
-    expect((await decodePairCode(wrapped)).node_id).toBe(vector.ticket.node_id);
-
-    const dirty = `Pairing code\n  ${vector.code.slice(0, 50)}\n${vector.code.slice(50)}\nExpires in 300 seconds.\n`;
-    expect(isPairCode(dirty)).toBe(true);
-    expect((await decodePairCode(dirty)).node_id).toBe(vector.ticket.node_id);
-  });
-
-  it("known relay indices resolve into RELAY_TABLE", async () => {
-    const vector = vectors.find((v) => v.description.includes("known relay"))!;
-    const ticket = await decodePairCode(vector.code);
-    const relayUrl = ticket.iroh?.relay_url;
-    expect(relayUrl).toBe(vector.ticket.relay_url ?? undefined);
-    expect(RELAY_TABLE).toContain(relayUrl!);
-  });
+  for (const b of shared.bad) {
+    it(`fails as ${b.error}: ${b.description}`, async () => {
+      expect((await errorOf(decodeAnyCode(b.input))).kind).toBe(b.error);
+    });
+  }
 });
 
-describe("decodePairCode — errors", () => {
-  it("rejects a string with the wrong prefix", async () => {
-    await expect(decodePairCode("notacode")).rejects.toThrow(PairCodeError);
-    await expect(decodePairCode("notacode")).rejects.toThrow(/sleap-connect pairing code/);
+describe("worker codes", () => {
+  it("round-trip through the ticket pairWithTicket consumes", async () => {
+    const ticket = {
+      node_id: NODE_ID,
+      addrs: ["ws://127.0.0.1:9631", "ws://[fe80::1]:9631"],
+      secret: SECRET,
+      expires_at: 1_700_000_300,
+      iroh: { node_id: NODE_ID, relay_url: RELAY_TABLE[4]!, direct_addrs: [] },
+    };
+    const code = await encodePairCode(ticket);
+    expect(code.startsWith("sleap-")).toBe(true);
+    expect(await decodePairCode(code)).toEqual(ticket);
   });
 
-  it("rejects a truncated code", async () => {
-    const short = "sleap1aeaqeayeaudaocajbi"; // valid prefix, far too short
-    await expect(decodePairCode(short)).rejects.toThrow(PairCodeError);
-    await expect(decodePairCode(short)).rejects.toThrow(/too short/);
+  it("carry the node id even with only ws set", async () => {
+    const c = await decodeAnyCode(
+      await encodePairCode({ node_id: NODE_ID, addrs: ["ws://127.0.0.1:9631"], secret: SECRET, expires_at: 1 }),
+    );
+    expect([c.iroh, c.ws, c.node_id]).toEqual([false, true, NODE_ID]);
   });
 
-  it("rejects a mistyped code (bad checksum)", async () => {
-    const mistyped = mistypeCode(vectors[0]!.code);
-    await expect(decodePairCode(mistyped)).rejects.toThrow(PairCodeError);
-    await expect(decodePairCode(mistyped)).rejects.toThrow(/incomplete or mistyped/);
-  });
-
-  it("rejects an unsupported format version", async () => {
+  it("an old sleap1 code still decodes", async () => {
     const code = await buildPairCode({
       nodeId: fakeBytes(32),
-      secret: fakeBytes(16, 101),
-      expiresAt: 1700000000,
-      version: 99,
+      secret: fakeBytes(16, 100),
+      expiresAt: 1_700_000_000,
+      relay: { index: 5 },
+      version: 1,
     });
-    await expect(decodePairCode(code)).rejects.toThrow(PairCodeError);
-    await expect(decodePairCode(code)).rejects.toThrow(/Unsupported pairing code version/);
+    expect(code.startsWith("sleap1")).toBe(true);
+    expect((await decodePairCode(code)).iroh?.relay_url).toBe(RELAY_TABLE[4]!);
   });
 });
 
-describe("sleap2 PairInvite — shared vectors & round trips", () => {
-  for (const vector of inviteVectors) {
-    it(vector.description, async () => {
-      const encoded = await encodePairInvite(vector.invite);
-      expect(encoded).toBe(vector.code);
-      expect(isPairInvite(encoded)).toBe(true);
-      const decoded = await decodePairInvite(encoded);
-      expect(decoded).toEqual(vector.invite);
-    });
-  }
-
-  it("tolerates internal wraps and surrounding CLI text", async () => {
-    const vector = inviteVectors[1]!;
-    const dirty = `uvx ... --pair ${vector.code.slice(0, 45)}\r\n${vector.code.slice(45)}`;
-    expect(isPairInvite(dirty)).toBe(true);
-    expect(await decodePairInvite(dirty)).toEqual(vector.invite);
+describe("SLEAP's codes", () => {
+  it("a web (ws only) code is short", async () => {
+    const code = await encodePairInvite({ secret: SECRET, expires_at: 1_700_003_600, ws_port: 9631 });
+    expect(code.length).toBeLessThanOrEqual(52);
   });
 
-  it("rejects mistyped checksum and wrong prefix", async () => {
-    await expect(decodePairInvite(vectors[0]!.code)).rejects.toThrow(PairCodeError);
-    await expect(decodePairInvite(mistypeCode(inviteVectors[0]!.code))).rejects.toThrow(/checksum/);
+  it("round-trip with iroh and ws", async () => {
+    const invite = {
+      secret: SECRET,
+      expires_at: 1_700_003_600,
+      app_iroh_id: APP_ID,
+      relay_url: RELAY_TABLE[4]!,
+      ws_port: 9631,
+    };
+    expect(await decodePairInvite(await encodePairInvite(invite))).toEqual(invite);
+  });
+
+  it("needs a way to reach SLEAP", async () => {
+    await expect(encodePairInvite({ secret: SECRET, expires_at: 1 })).rejects.toThrow(/app_iroh_id, ws_port/);
+  });
+});
+
+describe("messages", () => {
+  it("a SLEAP code pasted in SLEAP", async () => {
+    const code = await encodePairInvite({ secret: SECRET, expires_at: 1, ws_port: 9631 });
+    expect((await errorOf(decodePairCode(code))).message).toBe(MSG_SLEAP_CODE_IN_SLEAP);
+  });
+
+  it("a worker code read as SLEAP's", async () => {
+    const code = await buildPairCode({ nodeId: fakeBytes(32), secret: fakeBytes(16), expiresAt: 1 });
+    expect((await errorOf(decodePairInvite(code))).message).toBe(MSG_WORKER_CODE_ON_WORKER);
+  });
+
+  it("an incomplete paste", async () => {
+    const code = await buildPairCode({ nodeId: fakeBytes(32), secret: fakeBytes(16), expiresAt: 1 });
+    expect((await errorOf(decodePairCode(code.slice(0, -15)))).message).toBe(MSG_INCOMPLETE);
+    expect((await errorOf(decodePairCode(mistypeCode(code)))).kind).toBe("incomplete");
+  });
+
+  it("expired, by who made it", async () => {
+    const worker = await decodeAnyCode(
+      await buildPairCode({ nodeId: fakeBytes(32), secret: fakeBytes(16), expiresAt: 100 }),
+    );
+    const sleap = await decodeAnyCode(await encodePairInvite({ secret: SECRET, expires_at: 100, ws_port: 9631 }));
+    expect(() => checkNotExpired(worker, 101)).toThrow(MSG_EXPIRED_WORKER_CODE);
+    expect(() => checkNotExpired(sleap, 101)).toThrow(MSG_EXPIRED_SLEAP_CODE);
+    expect(() => checkNotExpired(sleap, 100)).not.toThrow();
+  });
+});
+
+describe("isPairCode", () => {
+  it("is false for JSON, prose and the command name", () => {
+    expect(isPairCode('{"node_id": "abc"}')).toBe(false);
+    expect(isPairCode("")).toBe(false);
+    expect(isPairCode("sleap-connect serve --remote")).toBe(false);
+  });
+
+  it("is true for a truncated code (which then decodes to 'incomplete')", () => {
+    expect(isPairCode("sleap-ambdedndchgc4ppl5y3wytm")).toBe(true);
   });
 });

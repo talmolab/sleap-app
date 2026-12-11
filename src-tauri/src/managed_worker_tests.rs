@@ -362,6 +362,12 @@ fn parse_cli_status_json_handles_explicit_null_optional_fields() {
 fn parse_pair_code_json_handles_valid_and_missing_code() {
     let ok = parse_pair_code_json(r#"{"code":"sleap1abc","expires_at":1.5,"node_id":"n"}"#).unwrap();
     assert_eq!(ok.code, "sleap1abc");
+    // sleap-connect 0.1's one pairing code, as `pair --json` prints it, passes through untouched.
+    let code = "sleap-ambnhbkzq6yvvdngys4qg7rv2ukva2yy2kjvdyawy56r4sab5as4kkl7id4tzvdzz3ncuusa5bbw4xl7imyam3ibar7qaaabewp4tkq";
+    let raw = format!(r#"{{"node_id":"n","addrs":[],"secret":"s","expires_at":1765229000.5,"code":"{code}"}}"#);
+    let new = parse_pair_code_json(&raw).unwrap();
+    assert_eq!(new.code, code);
+    assert_eq!(new.expires_at, Some(1765229000.5));
     assert!(parse_pair_code_json(r#"{"expires_at":123}"#).is_err());
     assert!(parse_pair_code_json(r#"{"code":"   "}"#).is_err());
 }
@@ -578,7 +584,7 @@ case "$1" in
   stop)
     if [ -f "{d}/stop_hang" ]; then sleep "$(cat "{d}/stop_hang")"; fi
     echo '{{"stopped": []}}' ;;
-  pair) echo '{{"code": "sleap1fake", "expires_at": 1, "node_id": "fake-node"}}' ;;
+  pair) echo '{{"code": "sleap-fake", "expires_at": 1, "node_id": "fake-node"}}' ;;
 esac
 "#
             );

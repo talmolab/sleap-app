@@ -1,10 +1,10 @@
 /**
- * App-generated reverse-bootstrap pairing sessions (`sleap2` invite codes, protocol v2).
+ * App-generated reverse-bootstrap pairing sessions (SLEAP-made `sleap-` codes, protocol v2).
  *
  * - **Desktop (Tauri):** binds an ephemeral iroh listener (`iroh_pair_invite_start`
  *   on `sleap-connect/pair-invite-v1`), and polls `ws://127.0.0.1:9631` ONLY when
  *   explicitly armed in local/SSH mode.
- * - **Browser (Web):** generates a local-WS-only `sleap2...` invite and polls
+ * - **Browser (Web):** generates a local-WS-only `sleap-...` code and polls
  *   `ws://127.0.0.1:9631` once armed.
  *
  * Protocol v2 hardening:
@@ -94,7 +94,7 @@ export interface PairInvitePendingOffer {
 }
 
 export interface PairInviteSession {
-  /** One-line `sleap2...` invite code to pass to `sleap-connect serve --pair`. */
+  /** One-line `sleap-...` code (SLEAP-made) to pass to `sleap-connect serve --pair`. */
   inviteCode: string;
   /** Unix timestamp (seconds) when this invite expires. */
   expiresAt: number;
@@ -307,7 +307,7 @@ function errorText(err: unknown): string {
 }
 
 /**
- * Start a new `sleap2` invite session. Generates the invite code immediately;
+ * Start a new invite session (SLEAP-made code). Generates the invite code immediately;
  * on Desktop binds an ephemeral iroh listener first so the code carries
  * `app_iroh_id` + `relay_url`.
  */

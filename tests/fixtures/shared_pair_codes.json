@@ -1,0 +1,478 @@
+{
+  "about": "Pairing codes both sleap-connect (tests/protocol_v1/shared_pair_codes.json) and sleap-app (tests/fixtures/shared_pair_codes.json) decode identically. Keep the two copies the same. 'expired' is relative to 'now'. Codes marked 'encodes_back' must encode back to 'code' from the decoded fields; old sleap1/sleap2 codes are decode-only.",
+  "now": 1700000100,
+  "good": [
+    {
+      "description": "worker, ws only (local-only worker): still carries its node id",
+      "input": "sleap-ambgizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iabar7qaaabewpw3zq",
+      "code": "sleap-ambgizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iabar7qaaabewpw3zq",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": null,
+      "addrs": [
+        "ws://127.0.0.1:9631"
+      ],
+      "ws_port": null,
+      "iroh": false,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "worker, iroh (us.relay.sleap.ai) + ws loopback",
+      "input": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech6aaaaesz6ify",
+      "code": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech6aaaaesz6ify",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://us.relay.sleap.ai/",
+      "addrs": [
+        "ws://127.0.0.1:9631"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "worker, iroh only, custom relay URL",
+      "input": "sleap-amawizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6ih7djuhi5dqom5c6l3smvwgc6jomv4gc3lqnrss433sm4xq3wq",
+      "code": "sleap-amawizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6ih7djuhi5dqom5c6l3smvwgc6jomv4gc3lqnrss433sm4xq3wq",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://relay.example.org/",
+      "addrs": [],
+      "ws_port": null,
+      "iroh": true,
+      "ws": false,
+      "expired": false
+    },
+    {
+      "description": "worker, IPv6 and URL-tag addrs + iroh (table relay)",
+      "input": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iadaidp5aaaaaaaaaaaaaaaaaaaaaaacjm7aalho43thixs6ytppaxhi4zonzsxiorzgyztcl5kqi",
+      "code": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iadaidp5aaaaaaaaaaaaaaaaaaaaaaacjm7aalho43thixs6ytppaxhi4zonzsxiorzgyztcl5kqi",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://use1-1.relay.n0.iroh.link./",
+      "addrs": [
+        "ws://[fe80::1]:9631",
+        "wss://box.ts.net:9631/"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "worker, neither iroh nor ws",
+      "input": "sleap-amagizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6ie7fi",
+      "code": "sleap-amagizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6ie7fi",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": null,
+      "iroh": false,
+      "ws": false,
+      "expired": false
+    },
+    {
+      "description": "worker, expired",
+      "input": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6eaacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iagaecmbkabfisz7mk5",
+      "code": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6eaacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iagaecmbkabfisz7mk5",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000000,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://eu.relay.sleap.ai/",
+      "addrs": [
+        "ws://192.168.1.42:9631"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": true
+    },
+    {
+      "description": "SLEAP, ws only (web app)",
+      "input": "sleap-amdgizlgm5ugs2tlnrww433qofzhgzkt74iclh7lau",
+      "code": "sleap-amdgizlgm5ugs2tlnrww433qofzhgzkt74iclh7lau",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": null,
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": 9631,
+      "iroh": false,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "SLEAP, iroh (us.relay.sleap.ai) + ws (desktop)",
+      "input": "sleap-amdwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqfewp24yq",
+      "code": "sleap-amdwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqfewp24yq",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": "https://us.relay.sleap.ai/",
+      "addrs": [],
+      "ws_port": 9631,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "SLEAP, iroh only, eu relay",
+      "input": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqgllga",
+      "code": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqgllga",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": "https://eu.relay.sleap.ai/",
+      "addrs": [],
+      "ws_port": null,
+      "iroh": true,
+      "ws": false,
+      "expired": false
+    },
+    {
+      "description": "SLEAP, iroh only, no relay",
+      "input": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqaev3a",
+      "code": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqaev3a",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": null,
+      "iroh": true,
+      "ws": false,
+      "expired": false
+    },
+    {
+      "description": "SLEAP, iroh only, custom relay URL",
+      "input": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskx7djuhi5dqom5c6l3smvwgc6jomv4gc3lqnrss433sm4xrk2a",
+      "code": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskx7djuhi5dqom5c6l3smvwgc6jomv4gc3lqnrss433sm4xrk2a",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": "https://relay.example.org/",
+      "addrs": [],
+      "ws_port": null,
+      "iroh": true,
+      "ws": false,
+      "expired": false
+    },
+    {
+      "description": "SLEAP, expired",
+      "input": "sleap-amdgizlgm5ugs2tlnrww433qofzhgzkt6eaclh6l24",
+      "code": "sleap-amdgizlgm5ugs2tlnrww433qofzhgzkt6eaclh6l24",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000000,
+      "node_id": null,
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": 9631,
+      "iroh": false,
+      "ws": true,
+      "expired": true
+    },
+    {
+      "description": "uppercase paste",
+      "input": "SLEAP-AMBWIZLGM5UGS2TLNRWW433QOFZHGZKT6IWACAQDAQCQMBYIBEFAWDANBYHRAEISCMKBKFQXDAMRUGY4DUPB6IAFAECH6AAAAESZ6IFY",
+      "code": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech6aaaaesz6ify",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://us.relay.sleap.ai/",
+      "addrs": [
+        "ws://127.0.0.1:9631"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "wrapped across lines inside terminal text",
+      "input": "Pairing code (valid 5 min):\n  sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcq\nmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech6aaaaesz6ify\nPaste it into SLEAP\n",
+      "code": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech6aaaaesz6ify",
+      "encodes_back": true,
+      "made_by": "worker",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://us.relay.sleap.ai/",
+      "addrs": [
+        "ws://127.0.0.1:9631"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "the whole worker command SLEAP shows",
+      "input": "uvx --python 3.11 --from \"sleap-connect[nn]>=0.1.0a0\" --torch-backend auto sleap-connect serve --remote --pair sleap-amdwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqfewp24yq",
+      "code": "sleap-amdwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqfewp24yq",
+      "encodes_back": true,
+      "made_by": "sleap",
+      "version": 3,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": "https://us.relay.sleap.ai/",
+      "addrs": [],
+      "ws_port": 9631,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "old sleap1: no addrs, no relay",
+      "input": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkpyqaaaa55pq",
+      "code": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkpyqaaaa55pq",
+      "encodes_back": false,
+      "made_by": "worker",
+      "version": 1,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000000,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": null,
+      "iroh": false,
+      "ws": false,
+      "expired": true
+    },
+    {
+      "description": "old sleap1: one IPv4 addr, known relay",
+      "input": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkpzcyaieycuackrft4b7acq",
+      "code": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkpzcyaieycuackrft4b7acq",
+      "encodes_back": false,
+      "made_by": "worker",
+      "version": 1,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000300,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://use1-1.relay.n0.iroh.link./",
+      "addrs": [
+        "ws://192.168.1.42:9631"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "old sleap1: IPv6 addr, custom relay URL",
+      "input": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkpzvqaig72aaaaaaaaaaaaaaaaaaaaaaaesz77y2nb2hi4dthixs64tfnrqxsltfpbqw24dmmuxg64thf43jw",
+      "code": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkpzvqaig72aaaaaaaaaaaaaaaaaaaaaaaesz77y2nb2hi4dthixs64tfnrqxsltfpbqw24dmmuxg64thf43jw",
+      "encodes_back": false,
+      "made_by": "worker",
+      "version": 1,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000600,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": "https://relay.example.org/",
+      "addrs": [
+        "ws://[fe80::1]:9631"
+      ],
+      "ws_port": null,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "old sleap1: a URL-tag addr (not ws://ip:port), no relay",
+      "input": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkp2iiaiad53xg4z2f4xxiyljnrxgk5bnnbxxg5boorzs43tfoq5dsnrtgexqavgx",
+      "code": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe43fkp2iiaiad53xg4z2f4xxiyljnrxgk5bnnbxxg5boorzs43tfoq5dsnrtgexqavgx",
+      "encodes_back": false,
+      "made_by": "worker",
+      "version": 1,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700000900,
+      "node_id": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",
+      "relay_url": null,
+      "addrs": [
+        "wss://tailnet-host.ts.net:9631/"
+      ],
+      "ws_port": null,
+      "iroh": false,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "old sleap2: browser local WS only (default port)",
+      "input": "sleap2aibgizlgm5ugs2tlnrww433qofzhgzkt74iclh2eay",
+      "code": "sleap2aibgizlgm5ugs2tlnrww433qofzhgzkt74iclh2eay",
+      "encodes_back": false,
+      "made_by": "sleap",
+      "version": 2,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": null,
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": 9631,
+      "iroh": false,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "old sleap2: desktop iroh (known relay) + local WS",
+      "input": "sleap2aibwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqdewp2flq",
+      "code": "sleap2aibwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqdewp2flq",
+      "encodes_back": false,
+      "made_by": "sleap",
+      "version": 2,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700003600,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": "https://use1-1.relay.n0.iroh.link./",
+      "addrs": [],
+      "ws_port": 9631,
+      "iroh": true,
+      "ws": true,
+      "expired": false
+    },
+    {
+      "description": "old sleap2: iroh only with custom relay URL",
+      "input": "sleap2aiawizlgm5ugs2tlnrww433qofzhgzkubuqawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskx7djuhi5dqom5c6l3smvwgc6jomv4gc3lqnrss433sm4xwhfa",
+      "code": "sleap2aiawizlgm5ugs2tlnrww433qofzhgzkubuqawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskx7djuhi5dqom5c6l3smvwgc6jomv4gc3lqnrss433sm4xwhfa",
+      "encodes_back": false,
+      "made_by": "sleap",
+      "version": 2,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700007200,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": "https://relay.example.org/",
+      "addrs": [],
+      "ws_port": null,
+      "iroh": true,
+      "ws": false,
+      "expired": false
+    },
+    {
+      "description": "old sleap2: iroh only without relay",
+      "input": "sleap2aiawizlgm5ugs2tlnrww433qofzhgzkubuqawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqazvta",
+      "code": "sleap2aiawizlgm5ugs2tlnrww433qofzhgzkubuqawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucskqazvta",
+      "encodes_back": false,
+      "made_by": "sleap",
+      "version": 2,
+      "secret": "ZGVmZ2hpamtsbW5vcHFycw",
+      "expires_at": 1700007200,
+      "node_id": "CwwNDg8QERITFBUWFxgZGhscHR4fICEiIyQlJicoKSo",
+      "relay_url": null,
+      "addrs": [],
+      "ws_port": null,
+      "iroh": true,
+      "ws": false,
+      "expired": false
+    }
+  ],
+  "bad": [
+    {
+      "description": "truncated worker code",
+      "input": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iwacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech",
+      "error": "incomplete"
+    },
+    {
+      "description": "one character mistyped",
+      "input": "sleap-ambwizlgm5ugs2tlnrww433qofzhgzkt6iaacaqdaqcqmbyibefawdanbyhraeiscmkbkfqxdamrugy4dupb6iafaech6aaaaesz6ify",
+      "error": "incomplete"
+    },
+    {
+      "description": "truncated old sleap1 code",
+      "input": "sleap1aeaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypsazdfmztwq2lknnwg23tpobyxe",
+      "error": "incomplete"
+    },
+    {
+      "description": "not a code at all",
+      "input": "hello, this is not a code",
+      "error": "not_a_code"
+    },
+    {
+      "description": "only the command name",
+      "input": "sleap-connect serve --remote",
+      "error": "not_a_code"
+    },
+    {
+      "description": "empty",
+      "input": "",
+      "error": "not_a_code"
+    },
+    {
+      "description": "version 4",
+      "input": "sleap-aqdgizlgm5ugs2tlnrww433qofzhgzkt74icjh5dry",
+      "error": "unsupported"
+    },
+    {
+      "description": "unknown flag 0x08",
+      "input": "sleap-amhgizlgm5ugs2tlnrww433qofzhgzkt74icjh7o2u",
+      "error": "unsupported"
+    },
+    {
+      "description": "SLEAP-made with no way to reach it",
+      "input": "sleap-amcgizlgm5ugs2tlnrww433qofzhgzkt74iifki",
+      "error": "malformed"
+    },
+    {
+      "description": "trailing data",
+      "input": "sleap-amdgizlgm5ugs2tlnrww433qofzhgzkt74icjhyaiz3a",
+      "error": "malformed"
+    },
+    {
+      "description": "SLEAP-made ws port 0",
+      "input": "sleap-amdgizlgm5ugs2tlnrww433qofzhgzkt74iaaaeehu",
+      "error": "malformed"
+    },
+    {
+      "description": "unknown relay index",
+      "input": "sleap-amcwizlgm5ugs2tlnrww433qofzhgzkt74iawdanbyhraeiscmkbkfqxdamrugy4dupb6ibbeirsijjge4ucsktde5nq",
+      "error": "unsupported"
+    }
+  ]
+}
