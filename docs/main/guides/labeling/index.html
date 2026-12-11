@@ -2580,37 +2580,26 @@ part is <em>there</em>, which it isn't.</p>
   unless more than half of them already are, in which case all become
   non-visible.</li>
 <li><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-v">V</kbd></span> toggles <strong>View ▸ Show Non-Visible Nodes</strong>: whether non-visible
-  nodes are drawn at all.</li>
-<li>
-<p><strong>View ▸ Display</strong> controls how much of the hidden geometry you see:</p>
-<table>
-<thead>
-<tr>
-<th>Mode</th>
-<th>Shows</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Manual</strong></td>
-<td>Whatever you toggled by hand</td>
-</tr>
-<tr>
-<td><strong>Only selected (with hidden points)</strong></td>
-<td>Just the selected instance, hidden points included</td>
-</tr>
-<tr>
-<td><strong>All instances, visible points only</strong></td>
-<td>Every instance, visible points only</td>
-</tr>
-<tr>
-<td><strong>All visible + selected hidden points</strong></td>
-<td>Everything, plus the selected instance's hidden points</td>
-</tr>
-</tbody>
-</table>
-</li>
+  nodes are drawn at all, as hollow markers. Only nodes that still have a
+  position can be drawn; a node with no position (common in files from older
+  tools and in predictions) never is, so on such frames the toggle changes
+  nothing and the <strong>View</strong> panel says so.</li>
+<li><strong>View ▸ Show Non-Visible Nodes For</strong> picks whose are drawn: <strong>All
+  instances</strong>, or <strong>Selected instance only</strong>, to check one animal's occluded
+  parts without the others' cluttering the frame. Picking one turns Show
+  Non-Visible Nodes on.</li>
+<li><strong>View ▸ Show Only Selected Instance</strong> hides every other instance on the
+  frame, to review one animal at a time. Until you select one, the frame's
+  first instance is shown; pick another in the Instances panel to switch.</li>
 </ul>
+<p>The two "selected" choices follow the selection, so they never leave anything
+hidden behind them: turn them off and the frame is drawn as before. Both are
+also in the <strong>View</strong> panel and in Preferences ▸ Display.</p>
+<p>The <strong>Instances</strong> panel has three toggles per row that override these for one
+instance until you change frame: <strong>show</strong> hides or shows it, <strong>solo</strong> shows only
+it, and <strong>show inv</strong> shows or hides its non-visible nodes. <strong>show</strong> and
+<strong>solo</strong> are off while Show Only Selected Instance is on, since it already
+decides what is shown.</p>
 <h2 id="selecting">Selecting<a class="headerlink" href="#selecting" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
