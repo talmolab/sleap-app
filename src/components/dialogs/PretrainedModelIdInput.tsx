@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, AlertTriangle, XCircle, HelpCircle, Loader2 } from "lucide-react";
+import { Check, AlertTriangle, XCircle, HelpCircle, Loader2, FolderOpen } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { checkHubModel, checkLocalModel, parseModelRef, type HubCheck } from "@/lib/hubModelCheck";
 import { getPlatform, isTauri } from "@/platform";
@@ -16,8 +17,9 @@ const ICONS = {
 
 /**
  * The "Other model" box of the Pretrained backbone: a HuggingFace Hub id
- * (`org/name`; timm models are `timm/...`) or a local model folder, looked up
- * as the user types so a typo shows before training starts.
+ * (`org/name`; timm models are `timm/...`; a pasted huggingface.co link becomes
+ * its id) or a local model folder (desktop: Browse), looked up as the user
+ * types so a typo shows before training starts.
  */
 export function PretrainedModelIdInput({
   value,
@@ -30,6 +32,29 @@ export function PretrainedModelIdInput({
   useEffect(() => setText(value), [value]);
   const [check, setCheck] = useState<HubCheck | null>(null);
   const [checking, setChecking] = useState(false);
+  /** The id was read out of a pasted huggingface.co link. */
+  const [fromLink, setFromLink] = useState(false);
+
+  /** Type or paste: a huggingface.co link is replaced by the model id in it. */
+  const edit = (next: string) => {
+    const ref = parseModelRef(next);
+    if (ref.kind === "hub" && ref.fromLink) {
+      setText(ref.id);
+      setFromLink(true);
+    } else {
+      setText(next);
+      setFromLink(false);
+    }
+  };
+
+  const browse = async () => {
+    const { open } = await import("@/lib/nativeDialog");
+    const picked = await open({ directory: true, title: "Select a Saved HuggingFace Model Folder" });
+    if (typeof picked !== "string" || !picked) return;
+    setText(picked);
+    setFromLink(false);
+    if (picked !== value) onCommit(picked);
+  };
 
   useEffect(() => {
     const ref = parseModelRef(text);
@@ -61,12 +86,12 @@ export function PretrainedModelIdInput({
         aria-label="HuggingFace model id or local folder"
         aria-invalid={check?.status === "error" || undefined}
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => edit(e.target.value)}
         onBlur={() => {
           const id = text.trim();
           if (id && id !== value) onCommit(id);
         }}
-        placeholder="org/name, e.g. facebook/dinov2-small or timm/vit_small_patch16_dinov3.lvd1689m"
+        placeholder="org/name or a huggingface.co link, e.g. facebook/dinov2-small"
         className="h-8 text-xs font-mono"
       />
       <p
@@ -83,12 +108,18 @@ export function PretrainedModelIdInput({
         ) : check ? (
           <>
             {ICONS[check.status]}
-            <span>{check.message}</span>
+            <span>{fromLink ? `Took the id from the link. ${check.message}` : check.message}</span>
           </>
         ) : (
-          <span>A HuggingFace id (org/name; timm models are under timm/) or a local model folder.</span>
+          <span>A HuggingFace id or link (org/name; timm models are under timm/), or a local model folder.</span>
         )}
       </p>
+      {isTauri && (
+        <Button type="button" variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => void browse()}>
+          <FolderOpen className="h-3.5 w-3.5" aria-hidden />
+          Browse local folder…
+        </Button>
+      )}
     </div>
   );
 }

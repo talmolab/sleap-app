@@ -24,15 +24,32 @@ describe("parseModelRef", () => {
     });
   });
 
-  it("explains a bare name and points timm users at the timm/ org", () => {
-    const r = parseModelRef("vit_small_patch16_224");
-    expect(r.kind).toBe("invalid");
-    expect(r.kind === "invalid" && r.reason).toContain("timm/vit_small_patch16_224");
+  it("passes a one-part id to the Hub check (very old models have no org)", () => {
+    expect(parseModelRef("bert-base-uncased")).toEqual({ kind: "hub", id: "bert-base-uncased" });
   });
 
-  it("turns a pasted huggingface.co link into the id to use", () => {
-    const r = parseModelRef("https://huggingface.co/facebook/dinov2-small/tree/main");
-    expect(r.kind === "invalid" && r.reason).toContain("facebook/dinov2-small");
+  it("reads the model id out of huggingface.co links", () => {
+    const id = (link: string) => {
+      const r = parseModelRef(link);
+      return r.kind === "hub" && r.fromLink ? r.id : null;
+    };
+    expect(id("https://huggingface.co/facebook/dinov2-small")).toBe("facebook/dinov2-small");
+    expect(id("https://huggingface.co/facebook/dinov2-small/tree/main")).toBe("facebook/dinov2-small");
+    expect(id("https://huggingface.co/timm/vit_small_patch16_dinov3.lvd1689m/blob/main/config.json")).toBe(
+      "timm/vit_small_patch16_dinov3.lvd1689m"
+    );
+    expect(id("huggingface.co/google/siglip2-base-patch16-224?library=transformers")).toBe(
+      "google/siglip2-base-patch16-224"
+    );
+    expect(id("https://hf.co/facebook/dinov2-base#model-card")).toBe("facebook/dinov2-base");
+    expect(id("https://huggingface.co/bert-base-uncased")).toBe("bert-base-uncased");
+    expect(id("https://huggingface.co/bert-base-uncased/tree/main")).toBe("bert-base-uncased");
+  });
+
+  it("says why other links don't work", () => {
+    expect(parseModelRef("https://huggingface.co/datasets/org/data")).toMatchObject({ kind: "invalid" });
+    expect(parseModelRef("https://huggingface.co/spaces/org/app")).toMatchObject({ kind: "invalid" });
+    expect(parseModelRef("https://github.com/facebookresearch/dinov2")).toMatchObject({ kind: "invalid" });
   });
 
   it("treats paths as local folders", () => {
@@ -82,6 +99,14 @@ describe("checkHubModel", () => {
     expect((await checkHubModel("facebook/nope", () => answer(404))).status).toBe("error");
   });
 
+  it("names the new id when an old org-less id redirects", async () => {
+    const r = await checkHubModel("bert-base-uncased", () =>
+      answer(200, { id: "google-bert/bert-base-uncased", library_name: "transformers" })
+    );
+    expect(r.status).toBe("ok");
+    expect(r.message).toContain("google-bert/bert-base-uncased");
+  });
+
   it("says it couldn't check when offline or the Hub errors", async () => {
     expect((await checkHubModel("a/b", () => Promise.reject(new Error("offline")))).status).toBe("unknown");
     expect((await checkHubModel("a/b", () => answer(503))).status).toBe("unknown");
@@ -111,12 +136,29 @@ describe("PretrainedModelIdInput", () => {
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
     render(<PretrainedModelIdInput value="" onCommit={() => {}} />);
     fireEvent.change(screen.getByLabelText("HuggingFace model id or local folder"), {
-      target: { value: "dinov2-small" },
+      target: { value: "org/na me" },
     });
     const line = screen.getByTestId("model-id-check");
     expect(line.dataset.status).toBe("error");
     expect(line.textContent).toContain("org/name");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("replaces a pasted link with its id and checks it", async () => {
+    globalThis.fetch = vi.fn(() => answer(200, { library_name: "transformers" })) as unknown as typeof fetch;
+    render(<PretrainedModelIdInput value="" onCommit={() => {}} />);
+    const box = screen.getByLabelText("HuggingFace model id or local folder") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "https://huggingface.co/facebook/dinov2-small/tree/main" } });
+    expect(box.value).toBe("facebook/dinov2-small");
+    await waitFor(() => expect(screen.getByTestId("model-id-check").dataset.status).toBe("ok"), { timeout: 2000 });
+    expect(screen.getByTestId("model-id-check").textContent).toContain("Took the id from the link");
+  });
+
+  it("hints at org/name when a one-part id isn't on the Hub", async () => {
+    globalThis.fetch = vi.fn(() => answer(401)) as unknown as typeof fetch;
+    render(<PretrainedModelIdInput value="dinov2-small" onCommit={() => {}} />);
+    await waitFor(() => expect(screen.getByTestId("model-id-check").dataset.status).toBe("error"), { timeout: 2000 });
+    expect(screen.getByTestId("model-id-check").textContent).toContain("timm/dinov2-small");
   });
 
   it("checks a typed id on HuggingFace and commits it on blur", async () => {

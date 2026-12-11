@@ -9,35 +9,55 @@
  * transformers).
  */
 
-/** What the text in the box is. */
+/** What the text in the box is. `fromLink`: the id was read out of a huggingface.co link. */
 export type ModelRef =
-  | { kind: "hub"; id: string }
+  | { kind: "hub"; id: string; fromLink?: boolean }
   | { kind: "local"; path: string }
   | { kind: "invalid"; reason: string };
 
 // HuggingFace repo names: letters, digits, `-`, `_`, `.`; max 96 characters each part.
 const HUB_PART = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 
-/** Classify the text: a Hub id, a local folder, or neither. */
+const LINK = /^(?:https?:\/\/)?(?:www\.)?(?:huggingface\.co|hf\.co)(?:\/|$)/i;
+
+/** huggingface.co pages that aren't models. */
+const NOT_MODEL_PAGES: Record<string, string> = {
+  datasets: "That's a dataset link, not a model.",
+  spaces: "That's a Space link, not a model.",
+};
+
+/**
+ * The model id in a huggingface.co link. Model pages are
+ * `huggingface.co/<org>/<name>` with optional `/tree/<rev>`, `/blob/...`,
+ * `/resolve/...` after; very old models have no org (`huggingface.co/<name>`).
+ */
+function idFromLink(s: string): ModelRef {
+  const path = s.replace(LINK, "").split(/[?#]/)[0];
+  const parts = path.split("/").filter(Boolean);
+  if (parts.length === 0) return { kind: "invalid", reason: "That link has no model in it." };
+  if (NOT_MODEL_PAGES[parts[0]]) return { kind: "invalid", reason: NOT_MODEL_PAGES[parts[0]] };
+  const start = parts[0] === "models" ? 1 : 0;
+  const rest = parts.slice(start);
+  const PAGE_TAILS = new Set(["tree", "blob", "resolve", "discussions", "commits", "commit"]);
+  const id = rest.length >= 2 && !PAGE_TAILS.has(rest[1]) ? rest.slice(0, 2) : rest.slice(0, 1);
+  if (id.length === 0 || !id.every((p) => HUB_PART.test(p))) {
+    return { kind: "invalid", reason: "Couldn't find a model id in that link." };
+  }
+  return { kind: "hub", id: id.join("/"), fromLink: true };
+}
+
+/** Classify the text: a Hub id (typed, or read from a link), a local folder, or neither. */
 export function parseModelRef(text: string): ModelRef {
   const s = text.trim();
   if (!s) return { kind: "invalid", reason: "Enter a model id." };
+  if (LINK.test(s)) return idFromLink(s);
   if (/^https?:\/\//i.test(s)) {
-    const m = s.match(/^https?:\/\/(?:www\.)?huggingface\.co\/([^/?#]+)\/([^/?#]+)/i);
-    if (m && HUB_PART.test(m[1]) && HUB_PART.test(m[2])) {
-      return { kind: "invalid", reason: `Use the id, not the link: ${m[1]}/${m[2]}` };
-    }
-    return { kind: "invalid", reason: "Use a HuggingFace id like org/name, not a link." };
+    return { kind: "invalid", reason: "Only huggingface.co links work here, or an id like org/name." };
   }
   if (/^(\/|~|\.{1,2}\/|[A-Za-z]:[\\/]|\\\\)/.test(s)) return { kind: "local", path: s };
   const parts = s.split("/");
-  if (parts.length === 1) {
-    return {
-      kind: "invalid",
-      reason: `HuggingFace ids look like org/name (timm models: timm/${s}).`,
-    };
-  }
-  if (parts.length !== 2 || !parts.every((p) => HUB_PART.test(p)) || s.includes("..")) {
+  // One part: a very old org-less id (bert-base-uncased) is still valid; the Hub check decides.
+  if (parts.length > 2 || !parts.every((p) => HUB_PART.test(p)) || s.includes("..")) {
     return { kind: "invalid", reason: "HuggingFace ids look like org/name, e.g. facebook/dinov2-small." };
   }
   return { kind: "hub", id: s };
@@ -100,12 +120,20 @@ export async function checkHubModel(
   if (res.status === 401 || res.status === 404) {
     return {
       status: "error",
-      message: "Not found on HuggingFace. Check the spelling; a private model can't be checked from here.",
+      message: id.includes("/")
+        ? "Not found on HuggingFace. Check the spelling; a private model can't be checked from here."
+        : `Not found on HuggingFace. Ids look like org/name (timm models: timm/${id}).`,
     };
   }
   if (!res.ok) return { status: "unknown", message: `huggingface.co answered ${res.status}; couldn't check this id.` };
   try {
-    return judgeHubModel((await res.json()) as HubModelInfo);
+    const info = (await res.json()) as HubModelInfo;
+    const judged = judgeHubModel(info);
+    // Old org-less ids redirect to their new home (bert-base-uncased → google-bert/...).
+    if (info.id && info.id !== id && judged.status !== "error") {
+      return { ...judged, message: `${judged.message} Now named ${info.id}.` };
+    }
+    return judged;
   } catch {
     return { status: "unknown", message: "Couldn't read huggingface.co's answer." };
   }
