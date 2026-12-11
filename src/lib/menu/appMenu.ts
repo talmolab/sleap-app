@@ -14,7 +14,7 @@ import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { PANELS } from "@/components/layout/panelRegistry";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import { getDocsUrl } from "@/lib/docsUrl";
-import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
+import { NON_VISIBLE_SCOPE_CHOICES, type NonVisibleNodesScope } from "@/lib/instanceVisibility";
 import { toast } from "@/lib/notify";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { confirmDialog } from "@/stores/confirmStore";
@@ -129,7 +129,8 @@ export interface MenuSnapshot {
   placementMode: boolean;
   showInstances: boolean;
   showNonVisibleNodes: boolean;
-  qcDisplayMode: string;
+  showOnlySelectedInstance: boolean;
+  nonVisibleNodesScope: string;
   showLabels: boolean;
   showEdges: boolean;
   bboxDrawMode: boolean;
@@ -498,16 +499,25 @@ function viewMenu(s: MenuSnapshot): TopMenu {
       { kind: "check", id: "view.showLabels", label: "Show Node Names", shortcut: DEFAULT_SHORTCUTS["show labels"], checked: s.showLabels, run: toggle("showLabels") },
       { kind: "check", id: "view.showEdges", label: "Show Edges", checked: s.showEdges, run: toggle("showEdges") },
       { kind: "check", id: "view.colorPredicted", label: "Color Predicted Instances", checked: s.colorPredicted, run: toggle("colorPredicted") },
+      // Whose non-visible nodes are drawn. Nothing is ticked while they're off,
+      // and picking one turns Show Non-Visible Nodes on.
       sub(
-        "display",
-        "Display",
+        "nonVisibleNodesScope",
+        "Show Non-Visible Nodes For",
         radio(
-          "view.display.mode",
-          s.qcDisplayMode,
-          QC_MODE_CHOICES.map(([label, mode]) => [mode, label]),
-          (v) => store().setQcDisplayMode(v as Parameters<ReturnType<typeof store>["setQcDisplayMode"]>[0]),
+          "view.nonVisibleNodesScope.choice",
+          s.showNonVisibleNodes ? s.nonVisibleNodesScope : "",
+          NON_VISIBLE_SCOPE_CHOICES.map(([label, scope]) => [scope, label]),
+          (v) => store().setNonVisibleNodesScope(v as NonVisibleNodesScope),
         ),
       ),
+      {
+        kind: "check",
+        id: "view.showOnlySelectedInstance",
+        label: "Show Only Selected Instance",
+        checked: s.showOnlySelectedInstance,
+        run: toggle("showOnlySelectedInstance"),
+      },
       { kind: "check", id: "view.magnifier", label: "Magnifier When Moving Nodes", checked: s.showInset, run: toggle("showInset") },
     ],
   };

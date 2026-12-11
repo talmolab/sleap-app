@@ -76,14 +76,14 @@ the model placed (nodes without a position are left out). It differs from the
 *Score* column, which is the model's confidence in the whole instance. User
 instances show "--".
 
-**View ▸ Display** sets a coarser policy for showing occluded geometry:
+Two more choices narrow what is drawn while you review (also in the **View**
+panel and Preferences ▸ Display; see [Visibility](labeling.md#visibility)):
 
-| Mode | Shows |
+| Choice | Shows |
 |---|---|
-| **Manual** | Whatever you toggled by hand |
-| **Only selected (with hidden points)** | Just the selected instance, hidden points included |
-| **All instances, visible points only** | Every instance, visible points only |
-| **All visible + selected hidden points** | Everything, plus the selected instance's hidden points |
+| **View ▸ Show Non-Visible Nodes For ▸ All instances** | Every instance's non-visible nodes (the default) |
+| **View ▸ Show Non-Visible Nodes For ▸ Selected instance only** | Only the selected instance's non-visible nodes |
+| **View ▸ Show Only Selected Instance** | Only the selected instance (the first one until you select one) |
 
 ## Intensity
 

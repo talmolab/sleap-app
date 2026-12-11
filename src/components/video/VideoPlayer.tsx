@@ -43,10 +43,9 @@ import {
   type RenderedInstance,
   type RenderedNode,
 } from "../../canvas/SkeletonRenderer";
-import { instanceVisible, instanceShowsNonVisible } from "@/lib/instanceVisibility";
+import { instanceVisible, instanceShowsNonVisible, focusedInstance } from "@/lib/instanceVisibility";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentShortcut, eventMatchesAction } from "@/lib/shortcutPrefs";
-import { useQcVisibility } from "@/hooks/useQcVisibility";
 import { useQcFrameFlags } from "@/hooks/useQcFrameFlags";
 import { useQcStore } from "@/stores/qcStore";
 import { QcReviewFrame } from "./QcReviewFrame";
@@ -288,6 +287,8 @@ export function VideoPlayer() {
   const hiddenInstances = useAppStore((s) => s.hiddenInstances);
   const viewOnlyInstance = useAppStore((s) => s.viewOnlyInstance);
   const showNonVisibleOverride = useAppStore((s) => s.showNonVisibleOverride);
+  const showOnlySelectedInstance = useAppStore((s) => s.showOnlySelectedInstance);
+  const nonVisibleNodesScope = useAppStore((s) => s.nonVisibleNodesScope);
   const colorPredicted = useAppStore((s) => s.colorPredicted);
   const showTrackScore = useAppStore((s) => s.showTrackScore);
   const fit = useAppStore((s) => s.fit);
@@ -1923,11 +1924,6 @@ export function VideoPlayer() {
   // Render skeleton overlay
   const labeledFrame = useAppStore((s) => s.labeledFrame);
 
-  // Drive QC display modes: reactively write per-instance visibility flags into
-  // the transient store based on the current frame's instances. Manual mode is a
-  // no-op, leaving the per-instance columns in control.
-  useQcVisibility(labeledFrame?.instances ?? []);
-
   // Clear multi-node selection on frame change
   useEffect(() => {
     setSelectedNodes(new Set());
@@ -1978,7 +1974,11 @@ export function VideoPlayer() {
     const tracks = labels?.tracks ?? [];
     const frameInstanceTracks = labeledFrame.instances.map((i) => i.track);
     const resolvedColorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
-    const vis = { showInstances, hiddenInstances, viewOnlyInstance, showNonVisibleOverride };
+    const vis = {
+      showInstances, hiddenInstances, viewOnlyInstance, showNonVisibleOverride,
+      showOnlySelectedInstance, nonVisibleNodesScope,
+      focusInstance: focusedInstance(selectedInstance, labeledFrame.instances),
+    };
     return labeledFrame.instances.map((inst, idx) => {
       const isPredicted = inst instanceof PredictedInstance;
       const skeleton = inst.skeleton;
@@ -2034,6 +2034,8 @@ export function VideoPlayer() {
     viewOnlyInstance,
     showNonVisibleOverride,
     showNonVisibleNodes,
+    showOnlySelectedInstance,
+    nonVisibleNodesScope,
     video,
     overlayVersion,
   ]);

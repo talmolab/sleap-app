@@ -28,7 +28,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { instanceShowsNonVisible } from "@/lib/instanceVisibility";
+import { instanceShowsNonVisible, focusedInstance } from "@/lib/instanceVisibility";
 import {
   commandContext,
   AddInstance,
@@ -99,7 +99,7 @@ function formatPointsAsPython(instance: Instance | PredictedInstance): string {
  * (kept sr-only) so it stays accessible (role + aria-label) and the wiring
  * tests keep exercising it. Stops click propagation so toggling never also
  * selects the row. Muted (but still clickable) when `muted` is set (view-only
- * greying); disabled in non-manual QC modes.
+ * greying); show / solo are disabled while Show Only Selected Instance is on.
  */
 function VisibilityToggle({
   label,
@@ -120,7 +120,7 @@ function VisibilityToggle({
     <label
       // A native title= on a disabled <input> isn't reliably shown on hover, so
       // the read-only hint lives on the enclosing label instead.
-      title={disabled ? "Set Display: Manual to edit" : label}
+      title={disabled ? "Off while View ▸ Show Only Selected Instance is on" : label}
       onClick={(e) => e.stopPropagation()}
       className={cn(
         // shrink-0 so the toggles keep their width instead of squishing to fit a
@@ -300,7 +300,9 @@ function InstanceRow({
   // Inline track rename (double-click the name; propagates to all instances).
   const [editingTrack, setEditingTrack] = useState(false);
   const [trackDraft, setTrackDraft] = useState("");
-  const canRenameTrack = !!instance.track && !readOnly;
+  // Track rename and color stay editable whatever is drawn (`readOnly` only
+  // locks the show / solo toggles).
+  const canRenameTrack = !!instance.track;
   const commitTrackName = () => {
     setEditingTrack(false);
     if (instance.track) {
@@ -326,7 +328,7 @@ function InstanceRow({
           color={color}
           palette={palette}
           trackName={instance.track?.name ?? null}
-          editable={!!instance.track && !readOnly}
+          editable={!!instance.track}
         />
       </TableCell>
       <TableCell className="py-0.5 px-2 text-xs">
@@ -420,7 +422,7 @@ function InstanceRow({
             label="Invisible Nodes"
             text="show inv"
             checked={invisibleNodesChecked}
-            disabled={readOnly}
+            disabled={false}
             onChange={onToggleInvisibleNodes}
           />
         </div>
@@ -759,14 +761,16 @@ export function InstancesPanel() {
   const viewOnlyInstance = useAppStore((s) => s.viewOnlyInstance);
   const showNonVisibleOverride = useAppStore((s) => s.showNonVisibleOverride);
   const showNonVisibleNodes = useAppStore((s) => s.showNonVisibleNodes);
-  const qcDisplayMode = useAppStore((s) => s.qcDisplayMode);
+  const showOnlySelectedInstance = useAppStore((s) => s.showOnlySelectedInstance);
+  const nonVisibleNodesScope = useAppStore((s) => s.nonVisibleNodesScope);
   const setInstanceHidden = useAppStore((s) => s.setInstanceHidden);
   const setViewOnlyInstance = useAppStore((s) => s.setViewOnlyInstance);
   const setInstanceInvisibleOverride = useAppStore(
     (s) => s.setInstanceInvisibleOverride,
   );
-  // The QC mode owns this state programmatically; only "manual" allows editing.
-  const visibilityReadOnly = qcDisplayMode !== "manual";
+  // Show Only Selected Instance decides which instances are drawn, so the
+  // per-instance show / solo toggles have nothing to do while it is on.
+  const visibilityReadOnly = showOnlySelectedInstance;
 
   // Local multi-select state
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(
@@ -788,6 +792,9 @@ export function InstancesPanel() {
     labels && video ? labels.find({ video, frameIdx }) : [];
   const labeledFrame = labeledFrames.length > 0 ? labeledFrames[0] : null;
   const instances = labeledFrame?.instances ?? [];
+  // What View ▸ Show Only Selected Instance and "non-visible nodes of the
+  // selected instance" act on (the first row until one is selected).
+  const focusInstance = focusedInstance(currentInstance, instances);
   const frameInstanceTracks = instances.map((inst) => inst.track);
   const hasPredictions = instances.some(isPredicted);
 
@@ -998,9 +1005,10 @@ export function InstancesPanel() {
                   // the original index `i` so selection/visibility state (both
                   // index- and identity-keyed) stays correct.
                   if (!matchesFilter(inst)) return null;
-                  const visibilityChecked =
-                    !hiddenInstances.has(inst) &&
-                    (!viewOnlyInstance || viewOnlyInstance === inst);
+                  const visibilityChecked = showOnlySelectedInstance
+                    ? inst === focusInstance
+                    : !hiddenInstances.has(inst) &&
+                      (!viewOnlyInstance || viewOnlyInstance === inst);
                   return (
                     <InstanceRow
                       key={i}
@@ -1019,7 +1027,7 @@ export function InstancesPanel() {
                       visibilityChecked={visibilityChecked}
                       viewOnlyChecked={viewOnlyInstance === inst}
                       invisibleNodesChecked={instanceShowsNonVisible(
-                        { showNonVisibleOverride },
+                        { showNonVisibleOverride, nonVisibleNodesScope, focusInstance },
                         inst,
                         showNonVisibleNodes,
                       )}
