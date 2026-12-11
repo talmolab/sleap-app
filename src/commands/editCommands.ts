@@ -6,6 +6,7 @@
  * SetInstancePointLocations, DeleteFramePredictions, ConvertPredictionToInstance.
  */
 
+import { linkPosesToDrawnBoxes } from "@/lib/boxInference";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
@@ -1219,6 +1220,7 @@ export const MergePredictions: Command = {
       );
       // Replaced or cleared predictions may have had boxes linked to them.
       repairAllBboxLinks(labels);
+      linkPosesToDrawnBoxes(labels);
       ctx.pushUndoSnapshot(snapshot);
       ctx.state.markChanged();
       ctx.state.bumpOverlayVersion();
@@ -1267,6 +1269,10 @@ export const MergePredictions: Command = {
     });
     // Replaced or cleared predictions may have had boxes linked to them.
     repairAllBboxLinks(labels);
+    // A "Poses on Boxes" run on drawn boxes (#659) returns each drawn box as a
+    // predicted copy linked to its pose: hand the pose to the drawn box and
+    // drop the copy. Only those copies share a drawn box's exact corners.
+    linkPosesToDrawnBoxes(labels);
     ctx.pushUndoSnapshot(snapshot);
     ctx.state.markChanged();
     // Merge mutates `labels` in place, so overlayVersion-gated consumers (the

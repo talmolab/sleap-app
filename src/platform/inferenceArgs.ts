@@ -29,7 +29,13 @@ export function isBoxPipeline(pipeline: PipelineType | null | undefined): boolea
 }
 
 export type IntegralRefinementMethod = "auto" | "dark" | "integral" | "local" | "none";
-export type InferencePrecision = "32" | "bf16-encoder" | "bf16" | "fp16";
+export type InferencePrecision = "32" | "bf16-encoder" | "fp16-encoder" | "bf16" | "fp16";
+
+/** The `--boxes` value of a "Poses on Boxes" run: `gt`, or the seed boxes' `.slp`. Null when unresolved. */
+export function givenBoxesArg(config: Pick<InferenceConfig, "givenBoxes" | "givenBoxesPath">): string | null {
+  if (config.givenBoxes === "gt") return "gt";
+  return config.givenBoxesPath || null;
+}
 export type InferenceSlpVersion = "auto" | "v2" | "v3";
 export type ChiralityView = "auto" | "positive" | "negative";
 
@@ -272,13 +278,28 @@ export function buildInferenceArgs(
   }
   args.push("--output_path", outputPath);
 
+  // "Poses on Boxes" seeds the pose model with given boxes: sleap-nn needs the
+  // project .slp as the data, and refuses --video_index and frame filters with
+  // --boxes; it predicts every frame of the file that has a seed box.
+  const poseFromBoxes = config.pipeline === "pose-from-boxes";
+  if (poseFromBoxes) {
+    const boxes = givenBoxesArg(config);
+    if (!boxes) throw new Error("Poses on Boxes needs its seed boxes (resolve givenBoxesPath first).");
+    args.push("--boxes", boxes);
+    if (config.boxScoreThreshold != null && config.boxScoreThreshold > 0) {
+      args.push("--box_score_threshold", String(config.boxScoreThreshold));
+    }
+  }
+
   // Data selection
-  if (config.videoIndex !== "all" && !suppressVideoIndex) {
+  if (config.videoIndex !== "all" && !suppressVideoIndex && !poseFromBoxes) {
     args.push("--video_index", String(config.videoIndex));
   }
 
   // Frame range → CLI args (fail fast on unhandled types)
-  if (frames) {
+  if (poseFromBoxes) {
+    // No frame selection (see above).
+  } else if (frames) {
     if (frames.length === 0) throw new Error("No frames to predict.");
     args.push("--frames", formatFramesArg(frames));
   } else if (typeof config.frameRange === "object") {
@@ -326,7 +347,7 @@ export function buildInferenceArgs(
     }
   }
 
-  if (config.excludeUserLabeled && !frames) {
+  if (config.excludeUserLabeled && !frames && !poseFromBoxes) {
     args.push("--exclude_user_labeled");
   }
 
@@ -392,6 +413,14 @@ export function buildInferenceArgs(
     }
     if (config.rescore) {
       args.push("--rescore");
+      if (config.rescoreThreshold != null) args.push("--rescore_threshold", String(config.rescoreThreshold));
+    }
+    if (isBoxPipeline(config.pipeline)) {
+      // A smaller input for a DETR detector at inference (sleap-nn: "can shrink a RoPE DETR").
+      if (config.inferMaxHeight != null) args.push("--max_height", String(config.inferMaxHeight));
+      if (config.inferMaxWidth != null) args.push("--max_width", String(config.inferMaxWidth));
+      // sleap-nn >= 0.4.0a3 trims unused instance slots by default; only "off" is said.
+      if (config.trimInstances === false) args.push("--no-trim_instances");
     }
     // Box detectors' IoU-NMS (box pipelines only). Unset keeps the model's
     // own default: 0.45 for SSD, off for CenterNet.

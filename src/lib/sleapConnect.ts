@@ -70,13 +70,20 @@ export interface TrackJobSpec {
   max_instances?: number;
   integral_refinement?: "auto" | "dark" | "integral" | "local" | "none";
   integral_patch_size?: number;
-  precision?: "32" | "bf16-encoder" | "bf16" | "fp16";
+  precision?: "32" | "bf16-encoder" | "fp16-encoder" | "bf16" | "fp16";
   upload_batches?: boolean;
   flip_test?: boolean;
   rescore?: boolean;
   /** Box pipelines: sleap-nn's `--bbox_nms_iou` (omitted = the model's default). */
   bbox_nms_iou?: number;
   bbox_vis_beta?: number;
+  /** `--rescore_threshold` (with `rescore`). */
+  rescore_threshold?: number;
+  /** Box pipelines: `--max_height` / `--max_width`. */
+  max_height?: number;
+  max_width?: number;
+  /** Box pipelines: false = `--no-trim_instances` (sleap-nn >= 0.4.0a3). */
+  trim_instances?: boolean;
   probpose_threshold?: number;
   chirality_view?: "auto" | "positive" | "negative";
   pose_nms_oks_threshold?: number;

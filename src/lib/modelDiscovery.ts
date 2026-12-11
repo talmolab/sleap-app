@@ -174,6 +174,7 @@ export const PIPELINE_HEADS: Record<PipelineType, string[]> = {
   bbox: ["bbox"],
   "top-down-bbox": ["bbox", "centered_instance_bbox"],
   "top-down-bbox-id": ["bbox", "multi_class_topdown_bbox"],
+  "pose-from-boxes": ["box_crop_model"],
   centroid: ["centroid"],
 };
 
@@ -239,6 +240,7 @@ const PIPELINE_LABELS: Record<PipelineType, string> = {
   bbox: "Box Detector",
   "top-down-bbox": "Top-Down (Box Crops)",
   "top-down-bbox-id": "Top-Down + ID (Box Crops)",
+  "pose-from-boxes": "Poses on Boxes",
   centroid: "Centroid Only",
 };
 
@@ -247,6 +249,7 @@ const FAMILY_LABELS: Record<string, string> = {
   bbox: "Box Detector",
   centered_instance_bbox: "Centered Instance (box crops)",
   multi_class_topdown_bbox: "Multi-Class Top-Down (box crops)",
+  box_crop_model: "Box-crop pose model (centered instance or multi-class top-down)",
 };
 
 /** A model's head and, when known, its crop mode (what a pipeline slot needs). */
