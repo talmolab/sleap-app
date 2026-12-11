@@ -2443,6 +2443,10 @@ are checkboxes that stay on, and only one can be on at a time:</p>
 <tbody>
 <tr>
 <td>Scroll (wheel or two-finger)</td>
+<td>Zoom toward the pointer</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd></span> + scroll, or scroll sideways</td>
 <td>Pan</td>
 </tr>
 <tr>
@@ -2454,27 +2458,43 @@ are checkboxes that stay on, and only one can be on at a time:</p>
 <td>Zoom, in Chrome and Edge</td>
 </tr>
 <tr>
+<td>Drag on the frame</td>
+<td>Pan (in pan mode, the default)</td>
+</tr>
+<tr>
+<td>Click</td>
+<td>Select the instance or prediction under the pointer, or clear the selection</td>
+</tr>
+<tr>
 <td>Middle-button drag</td>
 <td>Pan</td>
 </tr>
 <tr>
 <td>Hold <span class="keys"><kbd class="key-space">Space</kbd></span> and drag</td>
-<td>Pan (a quick tap of <span class="keys"><kbd class="key-space">Space</kbd></span> plays or pauses instead)</td>
-</tr>
-<tr>
-<td>Drag on empty canvas</td>
-<td>Draw a selection box</td>
+<td>Draw a selection box in pan mode; pan in select mode (a quick tap of <span class="keys"><kbd class="key-space">Space</kbd></span> plays or pauses instead)</td>
 </tr>
 <tr>
 <td><span class="keys"><kbd class="key-alt">Alt</kbd></span> + drag on empty canvas</td>
 <td>Draw a box and zoom to it; <span class="keys"><kbd class="key-alt">Alt</kbd></span> + double-click resets the zoom. Either turns off <strong>Fit View to Instances</strong></td>
 </tr>
+<tr>
+<td>Double-click empty canvas</td>
+<td>Add an instance there</td>
+</tr>
 </tbody>
 </table>
-<p><strong>Default to Pan Mode</strong> (<span class="keys"><kbd class="key-p">P</kbd></span>) makes a plain drag pan instead of drawing a
-selection box — handy when you're reviewing rather than editing. You can still
-drag nodes in pan mode. In pan mode, <span class="keys"><kbd class="key-space">Space</kbd></span>-drag selects instead, <span class="keys"><kbd class="key-command">Cmd</kbd></span> /
-<span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag zooms, and double-clicking empty canvas resets the view.</p>
+<p><strong>Pan mode</strong> is on by default. It changes only what a drag on empty canvas
+does: a plain drag moves the view, and <span class="keys"><kbd class="key-command">Cmd</kbd></span> / <span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag on empty canvas
+zooms by dragging. Everything else works as in select mode: a click selects,
+you drag nodes and box corners, placement clicks place nodes, <span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag on
+an instance clones it, <span class="keys"><kbd class="key-alt">Alt</kbd></span>-drag on a node moves the instance, and
+double-clicking empty canvas adds an instance. In pan mode, <span class="keys"><kbd class="key-space">Space</kbd></span>-drag
+draws a selection box. <strong>View ▸ Default to Pan Mode</strong> (<span class="keys"><kbd class="key-p">P</kbd></span>) switches to
+select mode, where a plain drag on empty canvas draws a selection box and
+<span class="keys"><kbd class="key-space">Space</kbd></span>-drag pans. To reset the view, press <span class="keys"><kbd class="key-r">R</kbd></span>.</p>
+<p>Scrolling zooms by default. If you'd rather pan with a two-finger trackpad
+swipe, set <strong>Preferences ▸ Display ▸ Scroll wheel</strong> to <strong>Pan</strong>; then
+<span class="keys"><kbd class="key-control">Ctrl</kbd></span> + scroll (or a pinch) zooms.</p>
 <p>Two aids for precision work:</p>
 <ul>
 <li><strong>Crosshair when zoomed</strong> (Preferences ▸ Display) — draws crosshairs so you can line a point up exactly</li>
