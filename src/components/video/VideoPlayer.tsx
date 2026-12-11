@@ -91,7 +91,8 @@ import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys"
 import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
-import { derivePoseBboxes } from "@/lib/poseBboxes";
+import { categoryColor, hexToRgb, ignoreCategory } from "@/lib/boxCategories";
+import { derivePoseBboxes, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import {
   commandContext,
@@ -2078,11 +2079,20 @@ export function VideoPlayer() {
     });
     const colorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
     const boxTrack = (b: (typeof boxes)[number]) => b.track ?? b.instance?.track ?? null;
+    const ignore = ignoreCategory(labels);
+    const catColors = new Map<string, RGB | null>();
+    const catColor = (name: string) => {
+      if (!catColors.has(name)) catColors.set(name, hexToRgb(categoryColor(labels, name)));
+      return catColors.get(name) ?? null;
+    };
     return buildRenderedBboxes(boxes, {
       selected: selectedBboxIdx !== null ? boxes[selectedBboxIdx] ?? null : null,
       toImage: (x, y) => toImageCoords(video, x, y),
+      ignoreCategory: ignore,
       colorFor: (box, idx) =>
         bboxColor({
+          isIgnore: !!ignore && box.category === ignore,
+          categoryColor: box.category ? catColor(box.category) : null,
           index: idx,
           isPredicted: box instanceof PredictedBoundingBox,
           colorPredicted,
@@ -2156,6 +2166,7 @@ export function VideoPlayer() {
     const derived = derivePoseBboxes(labeledFrame, {
       padding: poseBboxPadding,
       includePredicted: poseBboxIncludePredicted,
+      labeledPoints: poseBoxesUseLabeledPoints(labels),
     });
     if (derived.length === 0) return [];
     const indexOf = new Map(labeledFrame.instances.map((inst, i) => [inst, i]));
@@ -2518,7 +2529,7 @@ export function VideoPlayer() {
     });
     // Boxes from Poses dialog: preview the boxes it would add on this frame.
     if (bboxPosePreviewPadding !== null && labeledFrame && video) {
-      for (const b of posesToBboxes(labeledFrame, bboxPosePreviewPadding, bboxPosePreviewIncludePredicted)) {
+      for (const b of posesToBboxes(labeledFrame, bboxPosePreviewPadding, bboxPosePreviewIncludePredicted, poseBoxesUseLabeledPoints(labels))) {
         renderBboxPreview(ctx, b.corners.map(([cx, cy]) => toImageCoords(video, cx, cy)), baseScale * zoom);
       }
     }
@@ -4228,6 +4239,8 @@ export function VideoPlayer() {
         commandContext.execute(AddBbox, {
           x1: sx1, y1: sy1, x2: sx2, y2: sy2,
           instance: inside.length === 1 ? inside[0] : null,
+          // The Boxes list's "new boxes" category (#659), if one is set.
+          category: st.defaultBboxCategory ?? "",
         });
         return;
       }
