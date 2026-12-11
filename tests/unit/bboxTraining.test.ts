@@ -94,7 +94,12 @@ describe("box model types: slots and presets", () => {
     expect(detectors.map((p) => p.filename)).toEqual([
       "baseline.bbox_centernet.yaml",
       "baseline.bbox_ssd.yaml",
+      "baseline.bbox_detr_dinov3_s.yaml",
+      "baseline.bbox_detr_dinov3_b.yaml",
+      "baseline.bbox_detr_rfdetr_n.yaml",
+      "baseline.bbox_detr_rfdetr_s.yaml",
       "baseline.bbox_detr.yaml",
+      "baseline.bbox_detr_rfdetr_l.yaml",
     ]);
     // The detector style is picked by preset; CenterNet is the default whatever the RF tier.
     expect(getRecommendedProfileForHead("bbox", { tier: "large" } as never)?.filename).toBe("baseline.bbox_centernet.yaml");

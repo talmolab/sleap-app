@@ -40,7 +40,15 @@ describe("bundled training profiles", () => {
 
   for (const name of profiles) {
     it(`${name} uses sleap-nn's intensity ranges`, () => {
-      const int = intensityOf(readFileSync(join(PROFILE_DIR, name), "utf8"));
+      const text = readFileSync(join(PROFILE_DIR, name), "utf8");
+      const int = intensityOf(text);
+      if (int === null) {
+        // sleap-nn's generated configs (the DETR presets) leave intensity unset:
+        // the app then fills in INTENSITY_DEFAULTS, which must be sleap-nn's.
+        const cf = useTrainingStore.getState().parseYamlConfig(text, name, "bbox")!;
+        expect(cf.hyperparams).toMatchObject(INTENSITY_DEFAULTS);
+        return;
+      }
       for (const [key, value] of Object.entries(SLEAP_NN_INTENSITY)) {
         expect([key, int[key]]).toEqual([key, value]);
       }
