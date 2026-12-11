@@ -197,7 +197,7 @@ export function registerSettingsLookup(lookup: (id: string) => SettingDef | unde
 const getSetting = (id: string) => lookupSetting(id);
 
 /** Like `getSetting`, but loads the registry first if nothing has yet. */
-async function findSetting(id: string): Promise<SettingDef | undefined> {
+export async function findSetting(id: string): Promise<SettingDef | undefined> {
   const hit = lookupSetting(id);
   if (hit) return hit;
   await import("@/lib/settings/registry");

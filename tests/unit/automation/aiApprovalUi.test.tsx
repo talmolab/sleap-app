@@ -1,6 +1,6 @@
 // Why: the user must see who wants in (and answer once), and see which AI apps are connected and cut them off.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
 import { MAX_PENDING_APPROVALS, useAiConnectorStore, setConnectorBackend, type McpStatus } from "@/stores/aiConnectorStore";
 import { AiApprovalDialog } from "@/components/dialogs/AiApprovalDialog";
 import { AiConnectedIndicator } from "@/components/layout/AiConnectedIndicator";
@@ -173,6 +173,7 @@ describe("taking AI apps over", () => {
 describe("permission levels in the panel", () => {
   // Why: the user turns levels on and off here; Look can't be turned off, and only Look and Suggest start on.
   it("shows the ready levels and saves a change", async () => {
+    useAiConnectorStore.setState({ enabled: true });
     render(<AiConnectorSection />);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
@@ -184,8 +185,29 @@ describe("permission levels in the panel", () => {
     const nav = screen.getByRole("checkbox", { name: "Navigate" });
     expect(nav.getAttribute("data-state")).toBe("unchecked");
     expect(screen.getByRole("checkbox", { name: "Run jobs" }).getAttribute("data-state")).toBe("unchecked");
-    fireEvent.click(nav);
-    expect(useAiConnectorStore.getState().levels).toEqual({ navigate: true });
+    await act(async () => {
+      fireEvent.click(nav);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(useAiConnectorStore.getState().levels).toEqual({ navigate: true }));
+  });
+
+  // Why: Edit asks first in Preferences; the panel goes through the same
+  // setting, so it must ask first too, and change nothing until confirmed.
+  it("asks before turning on Edit, like Preferences", async () => {
+    useAiConnectorStore.setState({ enabled: true });
+    render(<AiConnectorSection />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("checkbox", { name: "Edit" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId("ai-confirm-change").textContent).toContain("change labels directly");
+    expect(useAiConnectorStore.getState().levels.edit).toBeUndefined();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(useAiConnectorStore.getState().levels.edit).toBe(true));
   });
 });
 

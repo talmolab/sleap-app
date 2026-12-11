@@ -73,7 +73,7 @@ describe("planPairing", () => {
       now: NOW,
     });
     expect(plan).toMatchObject({ kind: "error" });
-    expect(plan.kind === "error" && plan.message).toMatch(/expired 2 min ago/);
+    expect(plan.kind === "error" && plan.message).toBe("This code expired. Get a fresh one from the worker.");
   });
 });
 

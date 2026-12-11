@@ -22,7 +22,10 @@ let resolutionOf: Record<string, Resolution> = {};
 /** Folders on disk, and the images in them. */
 let folders: Record<string, string[]> = {};
 const mockInvoke = vi.fn(async (cmd: string, args: { path: string }) => {
-  if (cmd.endsWith("list_image_files")) return folders[args.path] ?? null;
+  if (cmd.endsWith("list_image_files")) {
+    const images = folders[args.path];
+    return images ? { images, skipped: [], skippedCount: 0, subfolderCount: 0 } : null;
+  }
   return resolutionOf[args.path] ?? resolution;
 });
 const focused: string[] = [];

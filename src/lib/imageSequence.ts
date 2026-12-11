@@ -45,6 +45,7 @@ import {
   parentDirOf,
 } from "@/lib/mediaNames";
 import { droppedFolderOf } from "@/lib/droppedFolders";
+import type { FolderListing } from "@/lib/folderSummary";
 
 export {
   IMAGE_FRAME_EXTS,
@@ -311,21 +312,27 @@ export async function addMediaGroupToLabels(
 // ---------------------------------------------------------------------------
 
 /**
- * Desktop: list a folder's images (non-recursive) as absolute paths in natural
- * order, through the native `list_image_files` command. Returns null when the
- * path is not a folder (or outside a Tauri runtime).
+ * Desktop: a folder's images (non-recursive) as absolute paths in natural
+ * order, plus what it leaves out, from one native directory read
+ * (`list_image_files`). Null when the path is not a folder (or outside a Tauri
+ * runtime).
  */
-export async function listFolderImages(dir: string): Promise<string[] | null> {
+export async function listFolderMedia(dir: string): Promise<FolderListing | null> {
   try {
     const { invoke } = await import("@tauri-apps/api/core");
     const { sleapCmd } = await import("./sleapPlugin");
-    const paths = await invoke<string[] | null>(sleapCmd("list_image_files"), {
+    const listing = await invoke<FolderListing | null>(sleapCmd("list_image_files"), {
       path: dir.replace(/[\\/]+$/, "") || dir,
     });
-    return paths ? folderImageNames(paths) : null;
+    return listing ? { ...listing, images: folderImageNames(listing.images) } : null;
   } catch {
     return null;
   }
+}
+
+/** Desktop: just a folder's images (see {@link listFolderMedia}). */
+export async function listFolderImages(dir: string): Promise<string[] | null> {
+  return (await listFolderMedia(dir))?.images ?? null;
 }
 
 /**

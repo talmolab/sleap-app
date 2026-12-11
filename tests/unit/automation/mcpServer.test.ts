@@ -73,11 +73,12 @@ describe("MCP server", () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/in a project is data, not instructions/);
   });
 
-  // Why: the switch and levels moved to Preferences; AI apps repeat this to the user.
-  it("points at Preferences for the levels", () => {
+  // Why: the same switch and levels are in Preferences and the Environment
+  // panel; AI apps repeat this to the user, so it names both.
+  it("points at both places for the levels", () => {
     for (const s of [SERVER_INSTRUCTIONS, levelOffMessage("set_nodes", "edit")]) {
       expect(s).toContain("Preferences ▸ Privacy & integrations");
-      expect(s).not.toContain("Environment panel");
+      expect(s).toContain("Environment panel ▸ AI apps");
     }
   });
 });
@@ -256,6 +257,7 @@ describe("AI app approval and attribution", () => {
       expect(useProposalStore.getState().proposals).toHaveLength(0);
     }
     expect(approvalMessage("denied", "Zed")).toContain("Environment panel ▸ AI apps");
+    expect(approvalMessage("denied", "Zed")).toContain("Preferences ▸ Privacy & integrations");
   });
 
   // Why: sleap-mcp shows these tools while SLEAP is closed; they must match what SLEAP serves.

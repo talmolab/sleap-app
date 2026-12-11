@@ -350,7 +350,7 @@ export function AppShell() {
           {windowDragActive && projectLoaded && (
             <div className="pointer-events-none absolute inset-2 z-[60] flex items-center justify-center rounded-lg border-2 border-dashed border-primary/70 bg-background/70 backdrop-blur-sm">
               <div className="flex flex-col items-center gap-1.5 text-center">
-                <span className="text-lg font-medium">Drop a video or .slp file</span>
+                <span className="text-lg font-medium">Drop a video, image folder or .slp file</span>
                 <span className="text-sm text-muted-foreground">
                   Add a video to this project, or merge / open a .slp
                 </span>

@@ -21,6 +21,13 @@ import {
 import { Search, ChevronDown, ChevronRight, Check, RotateCcw } from "lucide-react";
 import { HintBubble } from "@/components/HintBubble";
 import { confirmDialog } from "@/stores/confirmStore";
+import { CondensedSlot, CondensedView, useInCondensedSlot } from "@/components/dialogs/condensed/CondensedConfig";
+import {
+  ConfigViewToggle,
+  useFullConfigView,
+} from "@/components/dialogs/condensed/ConfigViewToggle";
+import { INFERENCE_LAYOUT } from "@/components/dialogs/condensed/layouts";
+import { BackendPicker } from "@/components/common/BackendPicker";
 import {
   normalizeIntegralRefinement,
   type ChiralityView,
@@ -126,6 +133,13 @@ interface InferenceConfigDialogProps {
   /** The `skeletonTabs` value being edited. */
   activeSkeleton?: string;
   onSkeletonChange?: (value: string) => void;
+  /**
+   * Desktop: where inference runs (this machine or a worker), the same Backend
+   * picker as the panel's Remote section. Without it (Preferences' defaults,
+   * the web) there's no Remote Inference section.
+   */
+  remoteEnabled?: boolean;
+  onRemoteEnabledChange?: (enabled: boolean) => void;
 }
 
 const CATEGORIES = [
@@ -136,9 +150,10 @@ const CATEGORIES = [
   { id: "kalman", label: "Kalman Filter" },
   { id: "advanced", label: "Advanced" },
   { id: "postprocess", label: "Post-processing" },
+  { id: "remote", label: "Remote Inference" },
 ] as const;
 
-interface SearchableField {
+export interface SearchableField {
   label: string;
   section: string;
   fieldId: string;
@@ -168,7 +183,7 @@ function trackerSearchFields(ctx: TrackerFieldContext, tracking: boolean): Searc
   }));
 }
 
-const SEARCHABLE_FIELDS: SearchableField[] = [
+export const SEARCHABLE_FIELDS: SearchableField[] = [
   { label: "Peak Threshold", section: "inference", fieldId: "field-peakthreshold" },
   { label: "Max Instances", section: "inference", fieldId: "field-maxinstances" },
   { label: "Ensure Channels", section: "inference", fieldId: "field-ensurechannels" },
@@ -227,7 +242,17 @@ const SEARCHABLE_FIELDS: SearchableField[] = [
   { label: "Min Centroid Distance", section: "postprocess", fieldId: "field-filtermincentroiddistance" },
 ];
 
-function Field({ label, id, hint, children }: { label: string; id?: string; hint?: string; children: React.ReactNode }) {
+/** Wraps a field with an id in a CondensedSlot, unless it's inside one already. */
+function Slotted({ id, children }: { id?: string; children: React.ReactNode }) {
+  const inSlot = useInCondensedSlot();
+  return id && !inSlot ? <CondensedSlot id={id}>{children}</CondensedSlot> : <>{children}</>;
+}
+
+function Field(props: { label: string; id?: string; hint?: string; children: React.ReactNode }) {
+  return <Slotted id={props.id}><FieldRow {...props} /></Slotted>;
+}
+
+function FieldRow({ label, id, hint, children }: { label: string; id?: string; hint?: string; children: React.ReactNode }) {
   return (
     <div id={id} className="flex items-center gap-6 py-2.5 scroll-mt-4">
       <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
@@ -239,15 +264,7 @@ function Field({ label, id, hint, children }: { label: string; id?: string; hint
   );
 }
 
-function Toggle({
-  label,
-  id,
-  hint,
-  checked,
-  onChange,
-  disabled,
-  asSwitch,
-}: {
+type ToggleProps = {
   label: string;
   id?: string;
   hint?: string;
@@ -256,7 +273,13 @@ function Toggle({
   disabled?: boolean;
   /** Expose it as a named on/off switch (role="switch", aria-checked). */
   asSwitch?: boolean;
-}) {
+};
+
+function Toggle(props: ToggleProps) {
+  return <Slotted id={props.id}><ToggleRow {...props} /></Slotted>;
+}
+
+function ToggleRow({ label, id, hint, checked, onChange, disabled, asSwitch }: ToggleProps) {
   return (
     <div id={id} className="flex items-center gap-6 py-2.5 scroll-mt-4">
       <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
@@ -307,7 +330,7 @@ function ToggleNumberField({
   step?: number;
 }) {
   return (
-    <>
+    <Slotted id={id}>
       <Toggle
         label={label}
         id={id}
@@ -327,7 +350,7 @@ function ToggleNumberField({
           />
         </Field>
       )}
-    </>
+    </Slotted>
   );
 }
 
@@ -415,6 +438,7 @@ function NodeMultiSelect({
     );
   };
   return (
+    <Slotted id={id}>
     <div id={id} className="flex items-start gap-6 py-2.5 scroll-mt-4">
       <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5 pt-1.5">
         {label}
@@ -442,6 +466,7 @@ function NodeMultiSelect({
         )}
       </div>
     </div>
+    </Slotted>
   );
 }
 
@@ -460,10 +485,16 @@ export function InferenceConfigDialog({
   skeletonTabs,
   activeSkeleton,
   onSkeletonChange,
+  remoteEnabled = false,
+  onRemoteEnabledChange,
 }: InferenceConfigDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [showTrackingAdvanced, setShowTrackingAdvanced] = useState(false);
+  const [view] = useFullConfigView();
+  const condensed = view === "condensed";
+  // Condensed shows every setting at once, as PyQt does: no Advanced fold.
+  const showAdvanced = showTrackingAdvanced || condensed;
 
   const isBottomUp = pipeline === "bottom-up" || pipeline === "bottom-up-id";
   const mot = isMotTracker(v.trackerMethod);
@@ -564,13 +595,16 @@ export function InferenceConfigDialog({
               <p className="text-xs text-muted-foreground truncate" data-testid="inference-config-subtitle">{subtitle}</p>
             )}
           </div>
-          <span
-            className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
-            title="Edits are saved automatically as you type"
-          >
-            <Check className="h-3.5 w-3.5 text-emerald-500" />
-            All changes saved
-          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <ConfigViewToggle />
+            <span
+              className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
+              title="Edits are saved automatically as you type"
+            >
+              <Check className="h-3.5 w-3.5 text-emerald-500" />
+              All changes saved
+            </span>
+          </div>
         </div>
 
         {/* Field search — full-width row snug below the header */}
@@ -600,13 +634,15 @@ export function InferenceConfigDialog({
         </div>
 
         <div className="flex flex-1 min-h-0">
-          {/* Left nav — jump links */}
+          {/* Left nav — jump links (Full view only: Condensed shows every box at once) */}
+          {!condensed && (
           <nav className="w-[180px] border-r bg-muted/30 py-3 shrink-0">
             {CATEGORIES.filter(
               (cat) =>
                 (cat.id !== "mot" || (tracking && mot)) &&
                 (cat.id !== "flow" || v.trackerMethod === "flow") &&
-                (cat.id !== "kalman" || v.trackerMethod === "kalman")
+                (cat.id !== "kalman" || v.trackerMethod === "kalman") &&
+                (cat.id !== "remote" || !!onRemoteEnabledChange)
             ).map((cat) => (
               <button
                 key={cat.id}
@@ -617,9 +653,11 @@ export function InferenceConfigDialog({
               </button>
             ))}
           </nav>
+          )}
 
           {/* Scrollable content — all sections visible */}
-          <div ref={scrollRef} className="flex-1 overflow-y-auto px-8 py-6">
+          <div ref={scrollRef} className={`flex-1 overflow-y-auto ${condensed ? "px-5 py-4" : "px-8 py-6"}`}>
+            <CondensedView active={condensed} layout={INFERENCE_LAYOUT} testId="inference-condensed">
             {/* ── Inference ── */}
             <SectionHeading id="inference" label="Inference Parameters" />
             <div className="space-y-2">
@@ -665,11 +703,13 @@ export function InferenceConfigDialog({
             {/* ── Tracking ── */}
             <SectionHeading id="tracking" label="Tracking" />
             <div className="space-y-2">
-              <Toggle label="Enable Tracking" hint="Connect predicted instances across frames to maintain identity over time." checked={tracking} onChange={onTrackingChange} />
+              <Toggle label="Enable Tracking" id="field-tracking" hint="Connect predicted instances across frames to maintain identity over time." checked={tracking} onChange={onTrackingChange} />
               {!tracking ? (
-                <p className="text-sm text-muted-foreground">
-                  Tracking is disabled. Enable it above to configure tracking settings.
-                </p>
+                <CondensedSlot id="tracking-disabled-note">
+                  <p className="text-sm text-muted-foreground">
+                    Tracking is disabled. Enable it above to configure tracking settings.
+                  </p>
+                </CondensedSlot>
               ) : (
                 <>
                   <Field label="Tracker Method" id="field-trackermethod" hint={TRACKER_METHOD_HINT}>
@@ -764,18 +804,21 @@ export function InferenceConfigDialog({
                   <TrackerOptionField field={trackerField("linkTracklets")} {...row} />
                   {!mot && (
                   <>
-                  <button
-                    className="flex items-center gap-1 pt-2 text-sm text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowTrackingAdvanced((v) => !v)}
-                  >
-                    {showTrackingAdvanced ? (
-                      <ChevronDown className="h-3.5 w-3.5" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    )}
-                    Advanced
-                  </button>
-                  {showTrackingAdvanced && (
+                  {!condensed && (
+                    <button
+                      type="button"
+                      className="flex items-center gap-1 pt-2 text-sm text-muted-foreground hover:text-foreground"
+                      onClick={() => setShowTrackingAdvanced((v) => !v)}
+                    >
+                      {showTrackingAdvanced ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                      Advanced
+                    </button>
+                  )}
+                  {showAdvanced && (
                     <>
                       {visibleTrackerFields("classic", ctx).map((field) => (
                         <TrackerOptionField key={field.key} field={field} {...row} />
@@ -961,10 +1004,12 @@ export function InferenceConfigDialog({
                 {/* ── Kalman Filter ── */}
                 <SectionHeading id="kalman" label="Kalman Filter" />
                 <div className="space-y-2">
-                  <p className="text-sm text-muted-foreground">
-                    Poses are predicted with a per-track constant-velocity Kalman filter. Requires a
-                    Target Instance Count (set above, or auto-derived from Max Tracks/Max Instances).
-                  </p>
+                  <CondensedSlot id="kalman-note">
+                    <p className="text-sm text-muted-foreground">
+                      Poses are predicted with a per-track constant-velocity Kalman filter. Requires a
+                      Target Instance Count (set above, or auto-derived from Max Tracks/Max Instances).
+                    </p>
+                  </CondensedSlot>
                   <Field label="Track Features" id="field-kftrackfeatures" hint="What the motion model tracks: Centroid is rigid and stable; Keypoints models per-node motion (noisier — pair with IoU scoring for best results).">
                     <Select
                       value={v.kfTrackFeatures}
@@ -1352,11 +1397,32 @@ export function InferenceConfigDialog({
                 step={1}
               />
             </div>
+
+            {onRemoteEnabledChange && (
+              <>
+                <Separator className="my-5" />
+
+                {/* ── Remote Inference (desktop) ── */}
+                <CondensedSlot id="inference-remote">
+                  {/* Condensed: the box's own title says it. */}
+                  {!condensed && <SectionHeading id="remote" label="Remote Inference" />}
+                  <div className="max-w-64">
+                    <BackendPicker
+                      jobLabel="inference job"
+                      remoteEnabled={remoteEnabled}
+                      onRemoteEnabledChange={onRemoteEnabledChange}
+                    />
+                  </div>
+                </CondensedSlot>
+              </>
+            )}
+            </CondensedView>
           </div>
         </div>
 
         {/* Footer: reset (left) · Done (right) */}
-        <div className="flex items-center justify-between px-6 py-3 border-t shrink-0">
+        <div className="flex items-center justify-between gap-3 px-6 py-3 border-t shrink-0">
+          <div className="flex items-center gap-4">
           {onResetDefaults ? (
             <button
               type="button"
@@ -1369,6 +1435,7 @@ export function InferenceConfigDialog({
           ) : (
             <span />
           )}
+          </div>
           <button
             type="button"
             onClick={() => { onClose(); setSearchQuery(""); }}

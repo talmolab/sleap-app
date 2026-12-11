@@ -19,6 +19,8 @@ import { addMediaGroupToLabels, groupPickedMedia } from "../../lib/imageSequence
 import {
   VideoImportList,
   toVideoImportEntries,
+  expandImportEntries,
+  folderImportEntry,
   prepareVideoImportEntries,
   hdf5ImportOptions,
   importGrayscale,
@@ -118,7 +120,7 @@ export function NewProjectDialog() {
       let addedAny = false;
       // Several still images become ONE image-sequence video (the first
       // image's grayscale choice applies to it); everything else adds as is.
-      for (const group of await groupPickedMedia(videos)) {
+      for (const group of await groupPickedMedia(expandImportEntries(videos))) {
         const entry = group.kind === "single" ? group.picked : group.items[0]!;
         const v = await addMediaGroupToLabels(
           labels,
@@ -229,9 +231,9 @@ export function NewProjectDialog() {
               />
             </div>
             <VideoDropzone
-              onFiles={(picked) =>
+              onFiles={(picked, folders = []) =>
                 void prepareVideoImportEntries(picked).then((staged) =>
-                  setVideos((v) => [...v, ...staged])
+                  setVideos((v) => [...v, ...staged, ...folders.map(folderImportEntry)])
                 )
               }
               data-tutorial="new-project-add-video-button"
