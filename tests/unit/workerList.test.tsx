@@ -1,6 +1,6 @@
 /**
  * PR4b §4b.3 — WorkerList: card fields (status dot/label, specs, route),
- * filter chips, identity-mismatch → Re-pair, "+ Pair worker", empty state.
+ * filter chips, identity-mismatch → Re-pair, "+ Add Worker", empty state.
  * Selecting a card must only drive the window-local `onSelect` callback,
  * never connectStore's own `selectedWorkerId`/`connectToWorker`.
  */
@@ -187,7 +187,7 @@ describe("WorkerList rendering", () => {
     expect(screen.getByText("gpu-box has a new identity.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Re-pair" }));
-    expect(screen.getByText("Pair with a worker")).toBeInTheDocument();
+    expect(screen.getByText("Paste the worker's code")).toBeInTheDocument();
   });
 
   it("re-pairing forgets the old worker entry once the new ticket is claimed", async () => {
@@ -208,7 +208,7 @@ describe("WorkerList rendering", () => {
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "Re-pair" }));
 
-    fireEvent.change(screen.getByPlaceholderText("sleap1…"), {
+    fireEvent.change(screen.getByPlaceholderText("sleap-…"), {
       target: { value: '{"node_id":"n2","secret":"s","addrs":["ws://a:1"]}' },
     });
     const pair = screen.getByRole("button", { name: /^Pair$/ });
@@ -218,12 +218,13 @@ describe("WorkerList rendering", () => {
     await waitFor(() => expect(forgotten).toEqual(["node-a"]));
   });
 
-  it("'+ Pair worker' opens an inline pairing form", () => {
+  it("'+ Add Worker' opens an inline pairing form", () => {
     useConnectStore.setState({ pairedWorkers: [WORKER_A] });
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
-    expect(screen.queryByText(/Add a worker/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "+ Pair worker" }));
-    expect(screen.getByText(/Add a worker/i)).toBeInTheDocument();
+    expect(screen.queryByTestId("worker-quick-start")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Worker" }));
+    expect(screen.getByTestId("worker-quick-start")).toBeInTheDocument();
+    expect(screen.getByText("Or paste the worker's code")).toBeInTheDocument();
   });
 
   it("shows an Ephemeral badge and Clear offline action for offline ephemeral workers", () => {

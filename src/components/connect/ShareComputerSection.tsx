@@ -758,7 +758,7 @@ export function ShareComputerSection({
             >
               <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
                 <span>
-                  Paste this pairing code in SLEAP on another device
+                  Paste it into Add Worker in SLEAP on another device
                   {fingerprint ? ` · Fingerprint ${fingerprint}` : ""}
                 </span>
                 {formatExpiry(pairCode.expires_at) && (

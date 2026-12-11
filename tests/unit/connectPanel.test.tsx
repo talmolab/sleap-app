@@ -123,7 +123,7 @@ describe("ConnectPanel", () => {
     expect(openExternal).toHaveBeenCalledWith(expectedUrl);
   });
 
-  it("hides duplicate static quick-start when workers are already paired, keeping Pair a new worker and Docs accessible", async () => {
+  it("hides duplicate static quick-start when workers are already paired, keeping Add Worker and Docs accessible", async () => {
     useConnectStore.setState({
       pairedWorkers: [
         {
@@ -139,7 +139,7 @@ describe("ConnectPanel", () => {
     await waitFor(() => expect(screen.getByText(/This device:/)).toBeInTheDocument());
 
     expect(screen.queryByTestId("worker-quick-start")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Pair a new worker" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Worker" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Docs/i })).toBeInTheDocument();
   });
 });

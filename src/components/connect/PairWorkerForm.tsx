@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 import { useDocsUrl } from "@/lib/docsUrl";
 import { openExternal } from "@/lib/openExternal";
 import { cn } from "@/lib/utils";
-import { decodePairCode, isPairCode } from "@/lib/protocolV1/pairCode";
+import { decodePairCode, isPairCode, PairCodeError } from "@/lib/protocolV1/pairCode";
 import {
   NOT_A_CODE,
   planPairing,
@@ -47,7 +47,7 @@ export function remoteComputeDocsUrl(docsBaseUrl: string): string {
 
 function formatRemainingMins(expiresAt: number, nowSecs: number): string {
   const mins = Math.max(0, Math.ceil((expiresAt - nowSecs) / 60));
-  return `${mins}m`;
+  return `${mins} min`;
 }
 
 type DesktopSetupMode = "remote" | "local";
@@ -56,12 +56,13 @@ type WebSetupMode = "this-computer" | "ssh-tunnel";
 export interface WorkerQuickStartProps {
   className?: string;
   /**
-   * When true, acquires the shared `sleap2` invite session and embeds
-   * `--pair sleap2...` in the copyable `uvx` command for 1-click pairing.
-   * Defaults to false for static read-only quick-start cards.
+   * When true, acquires the shared invite session (SLEAP's pairing code) and
+   * embeds `--pair sleap-...` in the copyable `uvx` command for 1-click
+   * pairing, with a "Copy code only" button for a worker waiting at its
+   * prompt. Defaults to false for static read-only quick-start cards.
    */
   enableInvite?: boolean;
-  /** Called right after a `sleap2` invite completes pairing. */
+  /** Called right after SLEAP's code completes pairing. */
   onPaired?: () => void;
 }
 
@@ -101,6 +102,7 @@ export function WorkerQuickStart({
   const [desktopMode, setDesktopMode] = useState<DesktopSetupMode>("remote");
   const [webMode, setWebMode] = useState<WebSetupMode>("this-computer");
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [copiedSsh, setCopiedSsh] = useState(false);
   const [approving, setApproving] = useState(false);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
@@ -113,6 +115,12 @@ export function WorkerQuickStart({
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+
+  useEffect(() => {
+    if (!copiedCode) return;
+    const timer = setTimeout(() => setCopiedCode(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedCode]);
 
   useEffect(() => {
     if (!copiedSsh) return;
@@ -159,9 +167,10 @@ export function WorkerQuickStart({
   const showSshCommand = (!irohAvailable && webMode === "ssh-tunnel") || (irohAvailable && desktopMode === "local");
   const sshCommand = buildSshTunnelCommand();
 
+  const sleapCode = enableInvite && !inviteExpired ? (inviteSession?.inviteCode ?? null) : null;
   const command = buildWorkerUvxCommand({
     mode: effectiveCommandMode,
-    pairInvite: enableInvite && !inviteExpired ? (inviteSession?.inviteCode ?? null) : null,
+    pairInvite: sleapCode,
   });
 
   const docsHref = remoteComputeDocsUrl(docsUrl);
@@ -181,6 +190,17 @@ export function WorkerQuickStart({
       setCopied(true);
     } catch {
       // Clipboard unavailable — select-all still lets the user copy manually.
+    }
+  };
+
+  const handleCopyCode = async () => {
+    armPollingIfLocalMode();
+    if (!sleapCode || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(sleapCode);
+      setCopiedCode(true);
+    } catch {
+      // Clipboard unavailable.
     }
   };
 
@@ -230,7 +250,7 @@ export function WorkerQuickStart({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-          {enableInvite ? "Add a worker" : "Run a worker"}
+          {enableInvite ? "Add Worker" : "Run a worker"}
         </span>
         <a
           href={docsHref}
@@ -394,8 +414,11 @@ export function WorkerQuickStart({
       ) : (
         <>
       <p className="text-[10px] text-muted-foreground leading-relaxed">
-        <span className="text-foreground/90 font-medium">Run in your data folder</span>{" "}
-        (with <code className="bg-black/30 px-1 py-0.5 rounded font-mono">uv</code> installed) —
+        <span className="text-foreground/90 font-medium">
+          {enableInvite ? "Run this on the worker" : "Run in your data folder"}
+        </span>{" "}
+        {enableInvite ? "in your data folder " : ""}(with{" "}
+        <code className="bg-black/30 px-1 py-0.5 rounded font-mono">uv</code> installed) —
         paired devices can browse it and its subfolders:
       </p>
 
@@ -423,6 +446,27 @@ export function WorkerQuickStart({
           )}
         </Button>
       </div>
+
+      {sleapCode && (
+        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+          <span>Worker already running and asking for a code?</span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="h-5 px-1.5 text-[10px]"
+            title="Copy just SLEAP's pairing code, to paste at the worker's prompt"
+            onClick={() => void handleCopyCode()}
+          >
+            {copiedCode ? (
+              <Check className="h-2.5 w-2.5 mr-1 text-green-500" />
+            ) : (
+              <Copy className="h-2.5 w-2.5 mr-1" />
+            )}
+            {copiedCode ? "Copied" : "Copy code only"}
+          </Button>
+        </div>
+      )}
 
         </>
       )}
@@ -490,14 +534,14 @@ export function WorkerQuickStart({
             ) : inviteExpired ? (
               <>
                 <AlertTriangle className="h-3 w-3 text-amber-400 shrink-0" />
-                <span className="text-amber-400">Pairing code expired.</span>
+                <span className="text-amber-400">This code expired. Make a new one.</span>
                 <button
                   type="button"
                   onClick={() => refreshInviteSession()}
                   className="ml-auto inline-flex items-center gap-0.5 text-primary hover:underline"
                 >
                   <RefreshCw className="h-2.5 w-2.5" />
-                  Refresh
+                  New code
                 </button>
               </>
             ) : inviteSession && !remoteListenerFailed ? (
@@ -510,17 +554,17 @@ export function WorkerQuickStart({
                 />
                 <span>
                   {isListening
-                    ? `Waiting for worker… (${formatRemainingMins(inviteSession.expiresAt, nowSecs)})`
-                    : `Copy command to start listening (${formatRemainingMins(inviteSession.expiresAt, nowSecs)})`}
+                    ? `Waiting for worker… expires in ${formatRemainingMins(inviteSession.expiresAt, nowSecs)}`
+                    : `Copy the command or code to start listening · expires in ${formatRemainingMins(inviteSession.expiresAt, nowSecs)}`}
                 </span>
                 <button
                   type="button"
-                  title="Generate a fresh pairing code"
+                  title="Make a fresh pairing code (the old one stops working)"
                   onClick={() => refreshInviteSession()}
                   className="ml-auto inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground"
                 >
                   <RefreshCw className="h-2.5 w-2.5" />
-                  Refresh
+                  New code
                 </button>
               </>
             ) : null}
@@ -538,18 +582,23 @@ export function WorkerQuickStart({
   );
 }
 
+type CodeRead = { info: PairingCodeInfo } | { error: string };
+
 /**
- * What pasted text says about reaching the worker — a one-line pairing code
- * or a legacy JSON ticket — or null if it's neither.
+ * What pasted text says about reaching the worker — a worker's pairing code
+ * or a legacy JSON ticket — or why it can't be used (SLEAP's own code, an
+ * incomplete paste, not a code at all).
  */
-async function readCodeInfo(text: string): Promise<PairingCodeInfo | null> {
+async function readCodeInfo(text: string): Promise<CodeRead> {
   const trimmed = text.trim();
   if (isPairCode(trimmed)) {
     try {
       const t = await decodePairCode(trimmed);
-      return { nodeId: t.node_id, expiresAt: t.expires_at, addrs: t.addrs, hasRelay: !!t.iroh };
-    } catch {
-      return null;
+      return {
+        info: { nodeId: t.node_id, expiresAt: t.expires_at, addrs: t.addrs, hasRelay: !!t.iroh },
+      };
+    } catch (err) {
+      return { error: err instanceof PairCodeError ? err.message : NOT_A_CODE };
     }
   }
   try {
@@ -560,13 +609,15 @@ async function readCodeInfo(text: string): Promise<PairingCodeInfo | null> {
       iroh?: unknown;
     };
     return {
-      nodeId: typeof t.node_id === "string" ? t.node_id : undefined,
-      expiresAt: t.expires_at,
-      addrs: t.addrs ?? [],
-      hasRelay: !!parseTicketIroh(t.iroh)?.relayUrl,
+      info: {
+        nodeId: typeof t.node_id === "string" ? t.node_id : undefined,
+        expiresAt: t.expires_at,
+        addrs: t.addrs ?? [],
+        hasRelay: !!parseTicketIroh(t.iroh)?.relayUrl,
+      },
     };
   } catch {
-    return null;
+    return { error: NOT_A_CODE };
   }
 }
 
@@ -592,28 +643,31 @@ export interface PairWorkerFormProps {
   onCancel?: () => void;
   /** Whether to show the Cancel button — hidden when this is the only way forward (no workers paired yet). */
   showCancel: boolean;
-  /** Start with the manual `sleap1` paste section expanded (e.g. when re-pairing an existing worker). */
-  defaultPasteOpen?: boolean;
-  /** Hide the primary `sleap2` invite card (e.g. when re-pairing with a `sleap1` code). */
+  /** Only the paste box, without the command (re-pairing a known worker with its code). */
   pasteOnly?: boolean;
 }
+
+/**
+ * The Add Worker screen: the command with SLEAP's code (and "Copy code
+ * only") on top, and an always-visible box for a worker's code below.
+ * Whichever side made the code, it is pasted on the other side.
+ */
 
 export function PairWorkerForm({
   onPaired,
   onCancel,
   showCancel,
-  defaultPasteOpen = false,
   pasteOnly = false,
 }: PairWorkerFormProps) {
   const pairWithTicket = useConnectStore((s) => s.pairWithTicket);
 
-  const [pasteOpen, setPasteOpen] = useState(pasteOnly || defaultPasteOpen);
   const [ticketText, setTicketText] = useState("");
   const [addrText, setAddrText] = useState("");
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pairing, setPairing] = useState(false);
   const [pairError, setPairError] = useState<string | null>(null);
-  const [codeInfo, setCodeInfo] = useState<PairingCodeInfo | null | undefined>(undefined);
+  const [codeRead, setCodeRead] = useState<CodeRead | undefined>(undefined);
+  const codeInfo = codeRead && "info" in codeRead ? codeRead.info : null;
   const [probingLocal, setProbingLocal] = useState(false);
   const [localProbeUrl, setLocalProbeUrl] = useState<string | null>(null);
 
@@ -621,14 +675,14 @@ export function PairWorkerForm({
 
   useEffect(() => {
     if (!ticketText.trim()) {
-      setCodeInfo(undefined);
+      setCodeRead(undefined);
       setLocalProbeUrl(null);
       setProbingLocal(false);
       return;
     }
     let cancelled = false;
-    void readCodeInfo(ticketText).then((info) => {
-      if (!cancelled) setCodeInfo(info);
+    void readCodeInfo(ticketText).then((read) => {
+      if (!cancelled) setCodeRead(read);
     });
     return () => {
       cancelled = true;
@@ -662,11 +716,11 @@ export function PairWorkerForm({
   }, [irohAvailable, codeInfo, addrText]);
 
   const plan: PairingPlan | null =
-    codeInfo === undefined
+    codeRead === undefined
       ? null
-      : codeInfo === null
-        ? { kind: "error", message: NOT_A_CODE }
-        : planPairing(codeInfo, { irohAvailable, addrOverride: addrText, localProbeUrl });
+      : "error" in codeRead
+        ? { kind: "error", message: codeRead.error }
+        : planPairing(codeRead.info, { irohAvailable, addrOverride: addrText, localProbeUrl });
   const showAddress = advancedOpen || (plan?.kind === "needs-address" && !probingLocal);
 
   const handlePair = async () => {
@@ -693,42 +747,33 @@ export function PairWorkerForm({
     <div className="space-y-2">
       {!pasteOnly && <WorkerQuickStart enableInvite onPaired={onPaired} />}
 
-      <div className="bg-zinc-800/50 border border-border rounded-md p-2.5 space-y-2">
-        {!pasteOnly ? (
-          <button
-            type="button"
-            className="flex w-full items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
-            onClick={() => setPasteOpen((o) => !o)}
-          >
-            <ChevronRight
-              className={`h-3 w-3 transition-transform ${pasteOpen ? "rotate-90" : ""}`}
-            />
-            Paste a <code className="font-mono text-[10px]">sleap1</code> code instead
-          </button>
-        ) : (
-          <h3 className="text-xs font-medium">Pair with a worker</h3>
-        )}
+      <div
+        data-testid="paste-worker-code"
+        className="bg-zinc-800/50 border border-border rounded-md p-2.5 space-y-2"
+      >
+        <h3 className="text-[11px] font-medium text-foreground/90">
+          {pasteOnly ? "Paste the worker's code" : "Or paste the worker's code"}
+        </h3>
 
-        {pasteOpen && (
-          <div className="space-y-2 pt-0.5">
+          <div className="space-y-2">
             <p className="text-[10px] text-muted-foreground leading-relaxed">
-              Paste the code{" "}
+              The code{" "}
               <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
                 sleap-connect serve
               </code>{" "}
-              printed on the worker, or get a new one there with{" "}
+              printed on the worker. For a fresh one, run{" "}
               <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
                 sleap-connect pair
-              </code>
-              .
+              </code>{" "}
+              there.
             </p>
             <textarea
               rows={2}
               spellCheck={false}
               value={ticketText}
               onChange={(e) => setTicketText(e.target.value)}
-              placeholder="sleap1…"
-              aria-label="Pairing code"
+              placeholder="sleap-…"
+              aria-label="Worker's pairing code"
               className="w-full resize-none rounded-md border border-border bg-zinc-900 px-2 py-1.5 text-xs font-mono break-all focus:outline-none focus:ring-1 focus:ring-ring"
             />
             {probingLocal && (
@@ -785,15 +830,6 @@ export function PairWorkerForm({
               )}
             </div>
           </div>
-        )}
-
-        {!pasteOpen && showCancel && (
-          <div className="flex justify-end">
-            <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={onCancel}>
-              Cancel
-            </Button>
-          </div>
-        )}
       </div>
     </div>
   );

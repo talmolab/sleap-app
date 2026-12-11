@@ -95,7 +95,7 @@ function makeBackend(initial: ManagedWorkerStatus) {
     async pairCode() {
       calls.push("pairCode");
       return {
-        code: "sleap1desktopcode999",
+        code: "sleap-desktopcode999",
         expires_at: Math.floor(Date.now() / 1000) + 600,
         node_id: current.node_id,
       };
@@ -311,8 +311,8 @@ describe("ShareComputerSection", () => {
     await waitFor(() =>
       expect(screen.getByTestId("managed-worker-pair-code")).toBeInTheDocument(),
     );
-    expect(screen.getByText("sleap1desktopcode999")).toBeInTheDocument();
-    expect(clipboardText).toBe("sleap1desktopcode999");
+    expect(screen.getByText("sleap-desktopcode999")).toBeInTheDocument();
+    expect(clipboardText).toBe("sleap-desktopcode999");
 
     // Toggle opt-in close-to-tray.
     fireEvent.click(
