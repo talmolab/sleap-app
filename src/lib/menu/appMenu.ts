@@ -688,6 +688,7 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         items: [
           { kind: "check", id: "labels.bboxes.tool", label: "Box Tool", shortcut: "KeyB", checked: s.bboxDrawMode, enabled: loaded, run: () => store().toggle("bboxDrawMode") },
           { kind: "item", id: "labels.bboxes.fromPoses", label: "Boxes from Poses...", enabled: loaded, run: () => store().set("bboxFromPosesOpen", true) },
+          { kind: "item", id: "labels.bboxes.categories", label: "Box Categories...", enabled: loaded, run: () => store().set("boxCategoriesOpen", true) },
           SEP,
           {
             kind: "item",

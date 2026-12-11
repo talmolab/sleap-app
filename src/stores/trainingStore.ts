@@ -515,6 +515,10 @@ export interface ConfigHyperparams {
   cropBboxPadding: number;
   /** `preprocessing.crop_bbox_min_size`: smallest crop window side in pixels (`null` = set at training time). */
   cropBboxMinSize: number | null;
+  /** DETR: `data_config.ignore_box_category`, the box category that marks ignore regions (experimental). */
+  ignoreBoxCategory: string | null;
+  /** DETR: `data_config.ignore_box_min_cover`, how much of a predicted box must lie in an ignore box to be ignored. */
+  ignoreBoxMinCover: number;
 }
 
 /**
@@ -653,6 +657,8 @@ export const defaultHyperparams: ConfigHyperparams = {
   cropBboxAspect: "square",
   cropBboxPadding: 0.1,
   cropBboxMinSize: null,
+  ignoreBoxCategory: null,
+  ignoreBoxMinCover: 0.5,
 };
 
 export interface ConfigFile {
@@ -1825,6 +1831,11 @@ export function applyHyperparamsToYaml(
     data.bbox_source = hp.bboxSource;
     data.bbox_padding = hp.bboxPadding;
   }
+  // Ignore regions are DETR-only in sleap-nn (anything else refuses the key).
+  if (activeHeads.includes("bbox_detr") && (hp.ignoreBoxCategory || "ignore_box_category" in data)) {
+    data.ignore_box_category = hp.ignoreBoxCategory;
+    data.ignore_box_min_cover = hp.ignoreBoxMinCover;
+  }
 
   // Spatial prompts (sleap-nn >= 0.4.0a3): drawn into a centered-instance
   // model's box crops, fed at inference by the DETR detector's keypoints.
@@ -2659,6 +2670,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           typeof preprocessing.crop_bbox_padding === "number" ? preprocessing.crop_bbox_padding : 0.1,
         cropBboxMinSize:
           typeof preprocessing.crop_bbox_min_size === "number" ? preprocessing.crop_bbox_min_size : null,
+        ignoreBoxCategory:
+          typeof dataConfig.ignore_box_category === "string" && dataConfig.ignore_box_category ? dataConfig.ignore_box_category : null,
+        ignoreBoxMinCover: typeof dataConfig.ignore_box_min_cover === "number" ? dataConfig.ignore_box_min_cover : 0.5,
       };
       // This computer's machine settings, and the default W&B entity/project
       // where the config names none (Preferences ▸ Compute).

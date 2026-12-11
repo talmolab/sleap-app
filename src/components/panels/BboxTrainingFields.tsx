@@ -17,6 +17,8 @@ import { NumberInput } from "@/components/NumberInput";
 import { useAppStore } from "@/stores/appStore";
 import { drawnBoxCoverage } from "@/lib/poseBboxes";
 import { HintBubble } from "@/components/HintBubble";
+import { BoxCategoryTrainingNotes, configDetectorClasses } from "@/components/panels/BoxCategoryTrainingNotes";
+import { ignoreCategory } from "@/lib/boxCategories";
 import {
   Select,
   SelectContent,
@@ -43,13 +45,16 @@ const CROP_ASPECT_OPTIONS: { value: CropBboxAspect; label: string }[] = [
  * trains the detector on drawn boxes only. Say which labeled frames that
  * leaves out, or turns into background for some animals.
  */
-function DrawnBoxCoverageWarning({ className }: { className: string }) {
+function DrawnBoxCoverageWarning({ className, classes }: { className: string; classes?: string[] }) {
   const labels = useAppStore((s) => s.labels);
   const overlayVersion = useAppStore((s) => s.overlayVersion);
   const coverage = useMemo(() => {
     void overlayVersion;
-    return labels ? drawnBoxCoverage(labels) : null;
-  }, [labels, overlayVersion]);
+    // Ignore-region boxes aren't animals; a detector with fixed classes skips other categories.
+    return labels ? drawnBoxCoverage(labels, { ignoreCategory: ignoreCategory(labels), classes }) : null;
+    // `classes` is rebuilt each render; its contents are what matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [labels, overlayVersion, classes?.join("\u0000")]);
   if (!coverage?.hasDrawnBoxes || (coverage.posesWithoutBoxes === 0 && coverage.partlyBoxed === 0)) {
     return null;
   }
@@ -139,7 +144,7 @@ export function BboxTrainingFields({
         />
       </div>
       {(hp.bboxSource === "auto" || hp.bboxSource === "bboxes") && (
-        <DrawnBoxCoverageWarning className={text} />
+        <DrawnBoxCoverageWarning className={text} classes={detector ? configDetectorClasses(detector) : undefined} />
       )}
       {boxSettingsLockedBy && (
         <p className={`${text} text-muted-foreground`} data-testid="bbox-settings-locked">{boxSettingsLockedBy}</p>
@@ -149,6 +154,14 @@ export function BboxTrainingFields({
           The detector and the instance model were set up with different box settings; changing one here
           sets both.
         </p>
+      )}
+      {detector && (
+        <BoxCategoryTrainingNotes
+          detector={detector}
+          onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
+          disabled={disabled}
+          size={size}
+        />
       )}
       {instance && (
         <>
