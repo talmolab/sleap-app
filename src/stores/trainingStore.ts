@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { planModelExports, type ExportPlan } from "@/lib/exportPlan";
 import yaml from "js-yaml";
 import { detrCropAugmentation } from "@/lib/detr";
+import { pickBoxEpochLogs } from "@/lib/boxMonitor";
 import { cancelCommand } from "@/platform/backend";
 import { ZMQ_CONTROLLER_PORT, ZMQ_PUBLISH_PORT } from "@/platform/trainingArgs";
 import { isTauri } from "@/platform";
@@ -254,6 +255,9 @@ export type CentroidMethod = "center_of_mass" | "bbox_center" | "geometric_media
 
 /** Where box models read their ground-truth boxes (`data_config.bbox_source`). */
 export type BboxSource = "auto" | "bboxes" | "instances" | "masks";
+
+/** Metrics a box detector can select its best checkpoint on (sleap-nn `_BBOX_SELECT_METRICS` + `val_loss`). */
+export type BboxSelectMetric = "bbox_mAP" | "bbox_AP50" | "bbox_AP75" | "bbox_AR" | "bbox_f1" | "val_loss";
 
 /** How a box crop is made square (`data_config.preprocessing.crop_bbox_aspect`). */
 export type CropBboxAspect = "square" | "letterbox" | "stretch";
@@ -531,6 +535,26 @@ export interface ConfigHyperparams {
   initFromPath: string | null;
   /** `model_config.init_from.node_map`: new class → source class it starts from. */
   initFromNodeMap: Record<string, string> | null;
+  // Box detector training options (sleap-nn 0.4). Written only to detector configs.
+  /** Zoom-out augmentation (`augmentation_config.detr.zoom_out_*`): shrink the frame onto a canvas so animals appear smaller. CenterNet, SSD and DETR. */
+  zoomOutEnabled: boolean;
+  zoomOutP: number;
+  zoomOutMin: number;
+  zoomOutMax: number;
+  /** What fills the canvas around a zoomed-out frame: zeros, or other parts of the frame (more animals per sample). */
+  zoomOutCanvas: "zero" | "frame";
+  /** DETR's own augmentation (`augmentation_config.detr.crop_p`, `flip_p`, `multi_scale`). */
+  detrCropP: number;
+  detrFlipP: number;
+  detrMultiScale: boolean;
+  /** `data_config.val_negative_frames`: also validate on frames marked empty (detectors only, experimental). */
+  valNegativeFrames: boolean;
+  /**
+   * `trainer_config.eval.select_metric` for a detector: which metric picks
+   * `best.ckpt` and drives early stopping. `null` = sleap-nn's default (box mAP
+   * when evaluation is on, else the validation loss).
+   */
+  bboxSelectMetric: BboxSelectMetric | null;
 }
 
 /**
@@ -676,6 +700,16 @@ export const defaultHyperparams: ConfigHyperparams = {
   detrDecLayers: null,
   initFromPath: null,
   initFromNodeMap: null,
+  zoomOutEnabled: false,
+  zoomOutP: 0.5,
+  zoomOutMin: 0.4,
+  zoomOutMax: 1.0,
+  zoomOutCanvas: "zero",
+  detrCropP: 0.5,
+  detrFlipP: 0.5,
+  detrMultiScale: true,
+  valNegativeFrames: false,
+  bboxSelectMetric: null,
 };
 
 export interface ConfigFile {
@@ -826,6 +860,8 @@ export interface EpochSample {
   epoch: number;
   trainLoss: number | null;
   valLoss: number | null;
+  /** A box detector's loss terms and `eval/val/bbox_*` metrics this epoch (lib/boxMonitor.ts). */
+  box?: Record<string, number>;
 }
 
 export interface BatchSample {
@@ -1359,6 +1395,32 @@ function parseDetrHyperparams(
   };
 }
 
+const BBOX_SELECT_METRICS: readonly BboxSelectMetric[] = ["bbox_mAP", "bbox_AP50", "bbox_AP75", "bbox_AR", "bbox_f1", "val_loss"];
+
+/** A detector config's training options (defaults for any other config). */
+function parseDetectorOptions(
+  dataConfig: Record<string, unknown>,
+  evalConfig: Record<string, unknown>,
+): Pick<ConfigHyperparams, "zoomOutEnabled" | "zoomOutP" | "zoomOutMin" | "zoomOutMax" | "zoomOutCanvas" | "detrCropP" | "detrFlipP" | "detrMultiScale" | "valNegativeFrames" | "bboxSelectMetric"> {
+  const aug = (dataConfig.augmentation_config ?? {}) as Record<string, unknown>;
+  const detr = (aug.detr ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+  const zoomP = num(detr.zoom_out_p, 0);
+  const select = evalConfig.select_metric;
+  return {
+    zoomOutEnabled: zoomP > 0,
+    zoomOutP: zoomP > 0 ? zoomP : 0.5,
+    zoomOutMin: num(detr.zoom_out_min, 0.4),
+    zoomOutMax: num(detr.zoom_out_max, 1.0),
+    zoomOutCanvas: detr.zoom_out_canvas === "frame" ? "frame" : "zero",
+    detrCropP: num(detr.crop_p, 0.5),
+    detrFlipP: num(detr.flip_p, 0.5),
+    detrMultiScale: detr.multi_scale !== false,
+    valNegativeFrames: dataConfig.val_negative_frames === true,
+    bboxSelectMetric: BBOX_SELECT_METRICS.includes(select as BboxSelectMetric) ? (select as BboxSelectMetric) : null,
+  };
+}
+
 /**
  * Write a DETR detector's input size, resize mode, queries, decoder layers and
  * starting model. The DETR augmentation's crop branch follows the input size
@@ -1391,6 +1453,45 @@ function writeDetrHyperparams(
   } else if (model.init_from && typeof model.init_from === "object") {
     model.init_from = null;
   }
+}
+
+/**
+ * Write a detector's training options. The `detr` augmentation section is
+ * written for DETR (it uses every key) and, for CenterNet / SSD, only to hold
+ * zoom-out (the only keys they read), so a config that never zooms out keeps
+ * no section it doesn't need.
+ */
+function writeDetectorOptions(
+  hp: ConfigHyperparams,
+  data: Record<string, unknown>,
+  trainer: Record<string, unknown>,
+  isDetr: boolean,
+): void {
+  const aug = (data.augmentation_config ?? (data.augmentation_config = {})) as Record<string, unknown>;
+  if (isDetr || hp.zoomOutEnabled || (aug.detr && typeof aug.detr === "object")) {
+    const detr = (aug.detr && typeof aug.detr === "object" ? aug.detr : (aug.detr = {})) as Record<string, unknown>;
+    detr.zoom_out_p = hp.zoomOutEnabled ? hp.zoomOutP : 0;
+    detr.zoom_out_min = hp.zoomOutMin;
+    detr.zoom_out_max = hp.zoomOutMax;
+    detr.zoom_out_canvas = hp.zoomOutCanvas;
+    if (isDetr) {
+      detr.crop_p = hp.detrCropP;
+      detr.flip_p = hp.detrFlipP;
+      detr.multi_scale = hp.detrMultiScale;
+    }
+  }
+  if (hp.valNegativeFrames || "val_negative_frames" in data) data.val_negative_frames = hp.valNegativeFrames;
+  const evalConfig = (trainer.eval ?? (trainer.eval = {})) as Record<string, unknown>;
+  if (hp.bboxSelectMetric) evalConfig.select_metric = hp.bboxSelectMetric;
+  else if ("select_metric" in evalConfig) delete evalConfig.select_metric;
+}
+
+/** Why a detector's best-model metric can't be used, or null (sleap-nn refuses a box metric with evaluation off). */
+export function bboxSelectMetricProblem(hp: Pick<ConfigHyperparams, "bboxSelectMetric" | "evalEnabled">): string | null {
+  if (hp.bboxSelectMetric && hp.bboxSelectMetric !== "val_loss" && !hp.evalEnabled) {
+    return "Picking the best model by a box metric needs epoch-end evaluation: turn on Evaluation, or pick Validation loss.";
+  }
+  return null;
 }
 
 /** Smallest `output_stride` across every sub-head (confmaps, pafs, class
@@ -1894,6 +1995,7 @@ export function applyHyperparamsToYaml(
   if (activeHeads.includes("bbox_detr")) {
     writeDetrHyperparams(hp, model, preprocessing, data, headConfigs.bbox_detr as Record<string, unknown>);
   }
+  if (isDetector) writeDetectorOptions(hp, data, trainer, activeHeads.includes("bbox_detr"));
 
   // Spatial prompts (sleap-nn >= 0.4.0a3): drawn into a centered-instance
   // model's box crops, fed at inference by the DETR detector's keypoints.
@@ -2733,6 +2835,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         cropBboxMinSize:
           typeof preprocessing.crop_bbox_min_size === "number" ? preprocessing.crop_bbox_min_size : null,
         ...parseDetrHyperparams(modelConfig, preprocessing, headConfigs),
+        ...parseDetectorOptions(dataConfig, evalConfig),
       };
       // This computer's machine settings, and the default W&B entity/project
       // where the config names none (Preferences ▸ Compute).
@@ -3603,7 +3706,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             epochBatchLoss.count = 0;
             const valLoss = logs["val/loss"] ?? null;
             if (typeof data.epoch === "number") {
-              get().recordEpoch(i, { epoch: data.epoch, trainLoss, valLoss });
+              const box = pickBoxEpochLogs(logs);
+              get().recordEpoch(i, { epoch: data.epoch, trainLoss, valLoss, ...(box ? { box } : {}) });
               const previousTrainLoss = logs["train/loss"];
               if (data.epoch > 0 && typeof previousTrainLoss === "number") {
                 get().setEpochTrainLoss(i, data.epoch - 1, previousTrainLoss);

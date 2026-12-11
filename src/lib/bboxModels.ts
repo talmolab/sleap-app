@@ -39,6 +39,38 @@ export function isBboxHeadKey(key: string | null | undefined): key is BboxHeadKe
 }
 
 /**
+ * What a trained box model's saved `training_config.yaml` (parsed) says it
+ * trained with (#659): the box source and padding, the box crops' size and
+ * smallest window (sleap-nn fills both in when left on Auto), SSD's anchor
+ * sizes and the detector's classes (filled in at training). Empty for other
+ * models.
+ */
+export function describeBoxTraining(doc: unknown): { label: string; value: string }[] {
+  const d = (doc ?? {}) as { data_config?: Record<string, unknown>; model_config?: { head_configs?: Record<string, unknown> } };
+  const data = d.data_config ?? {};
+  const pre = (data.preprocessing ?? {}) as Record<string, unknown>;
+  const heads = d.model_config?.head_configs ?? {};
+  const isDetector = BBOX_HEAD_KEY_LIST.some((k) => heads[k] != null);
+  const boxCrops = pre.crop_mode === "bbox";
+  if (!isDetector && !boxCrops) return [];
+  const out: { label: string; value: string }[] = [];
+  const SOURCE: Record<string, string> = { bboxes: "drawn boxes", instances: "boxes around poses", masks: "mask outlines", auto: "auto" };
+  if (typeof data.bbox_source === "string") out.push({ label: "Training boxes", value: SOURCE[data.bbox_source] ?? data.bbox_source });
+  if (typeof data.bbox_padding === "number") out.push({ label: "Box padding (px)", value: String(data.bbox_padding) });
+  if (boxCrops) {
+    if (typeof pre.crop_size === "number") out.push({ label: "Crop size (px)", value: String(pre.crop_size) });
+    if (typeof pre.crop_bbox_min_size === "number") out.push({ label: "Min crop window (px)", value: String(Math.round(pre.crop_bbox_min_size)) });
+  }
+  const ssd = (heads.bbox_ssd as { ssd?: { anchor_sizes?: unknown } } | null | undefined)?.ssd;
+  if (Array.isArray(ssd?.anchor_sizes)) out.push({ label: "SSD anchor sizes (px)", value: ssd.anchor_sizes.map((v) => (typeof v === "number" ? Math.round(v) : v)).join(", ") });
+  const cats = detectorCategoriesOf(doc);
+  if (cats.length > 0) out.push({ label: "Classes", value: cats.join(", ") });
+  return out;
+}
+
+const BBOX_HEAD_KEY_LIST = ["bbox_centernet", "bbox_ssd", "bbox_detr"];
+
+/**
  * A trained detector's classes, as its saved `training_config.yaml` (already
  * parsed) lists them (sleap-nn fills `categories` at training; a detector
  * trained on boxes with no category has `["object"]`). Empty when unknown.

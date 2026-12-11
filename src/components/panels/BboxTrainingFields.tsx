@@ -18,6 +18,7 @@ import { useAppStore } from "@/stores/appStore";
 import { drawnBoxCoverage } from "@/lib/poseBboxes";
 import { HintBubble } from "@/components/HintBubble";
 import { DetrTrainingFields } from "@/components/panels/DetrTrainingFields";
+import { DetectorTrainingOptions } from "@/components/panels/DetectorTrainingOptions";
 import {
   Select,
   SelectContent,
@@ -153,6 +154,14 @@ export function BboxTrainingFields({
       )}
       {detector?.modelType === "bbox_detr" && (
         <DetrTrainingFields
+          detector={detector}
+          onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
+          disabled={disabled}
+          size={size}
+        />
+      )}
+      {detector && (
+        <DetectorTrainingOptions
           detector={detector}
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
