@@ -33,6 +33,7 @@ const BASE: MenuSnapshot = {
   showNonVisibleNodes: true,
   qcDisplayMode: "all",
   showLabels: true,
+  showTrackNames: true,
   showEdges: true,
   bboxDrawMode: false,
   showInset: true,

@@ -192,6 +192,13 @@ export function ClipOverlaySettings({ style, nodeNames, hasTracks, disabled, onC
             disabled={disabled}
             onChange={(showNodeNames) => onChange({ showNodeNames })}
           />
+          <Check
+            id="clip-show-track-names"
+            label="Track names"
+            checked={style.showTrackNames}
+            disabled={disabled}
+            onChange={(showTrackNames) => onChange({ showTrackNames })}
+          />
         </div>
         <Field id="clip-label-size" label="Label size (px)">
           <NumberInput
@@ -201,7 +208,7 @@ export function ClipOverlaySettings({ style, nodeNames, hasTracks, disabled, onC
             integer
             value={style.nodeLabelSize}
             onCommit={(nodeLabelSize) => onChange({ nodeLabelSize })}
-            disabled={disabled || !style.showNodeNames}
+            disabled={disabled || (!style.showNodeNames && !style.showTrackNames)}
           />
         </Field>
       </div>

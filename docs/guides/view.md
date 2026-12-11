@@ -66,6 +66,7 @@ Two aids for precision work:
 |---|---|
 | Show instances | ++h++ |
 | Show node names | ++t++ |
+| Show track names | ++shift+t++ |
 | Show edges | ++cmd+shift+tab++ |
 | Show non-visible nodes | ++shift+v++ |
 | Show mean node score | **View ▸ Show Mean Node Score** |

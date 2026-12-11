@@ -74,6 +74,9 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   // Compare Model Predictions: hide/show the models' poses on the canvas (the Review window still shows them).
   "show model predictions": "KeyM",
   "show labels": "KeyT",
+  // Not in SLEAP's shortcuts.yaml: the "Track: <name>" labels. Shift+T next to
+  // T (node names), as Shift+V shows non-visible nodes next to V.
+  "show track names": "Shift+KeyT",
   "show edges": "$mod+Shift+Tab",
   // V marks the hovered/selected node(s) (non-)visible (handled in VideoPlayer);
   // Shift+V shows/hides non-visible nodes across the view, as in legacy SLEAP.
