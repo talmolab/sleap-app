@@ -304,9 +304,27 @@ a live preview before rendering.
 - **Every frame is written** by default. Turn off **Include unlabeled frames
   in range** to write only frames with instances, back to back, as older SLEAP
   did.
-- **Quality** holds a constant quality where the encoder supports it (H.264
-  QP 30 / 25 / 20 / 15 for Low / Medium / High / Very high), so fast motion
-  stays sharp. Where it doesn't, Quality sets a bitrate from the clip's size
-  and frame rate. **Advanced encoding** sets a QP or a target bitrate
-  (variable or constant) directly, the key-frame interval, and whether to
-  prefer the GPU or software encoder.
+- **Scale (%)** sets the output size; the pixel size it gives is shown under
+  it. 100% (the source size) is the default.
+- **Encoding (H.264)** applies to every clip. The defaults (constant QP 20,
+  High profile, a key frame every 2 s) give a clean clip without touching
+  anything. The options match ffmpeg's, and the dialog shows the ffmpeg
+  options that ask for the same thing:
+
+    | Setting | ffmpeg | What it does |
+    |---|---|---|
+    | Rate control: **Constant quality** | `-qp` | Every frame gets the same quantizer (0–51). Lower is sharper and larger; 18–23 looks clean |
+    | Rate control: **Target bitrate**, VBR or CBR | `-b:v` (CBR: also `-maxrate`, `-bufsize`) | Aim for a bitrate, varying it with the content or holding it constant |
+    | **Key frame every (s)** | `-g` (in frames) | Seconds between key frames; 0 makes every frame one |
+    | **Profile** | `-profile:v` | High, Main or Baseline. The level is picked from the size, frame rate and bitrate, as ffmpeg does without `-level` |
+    | **Encoder** | `h264_videotoolbox`, `libopenh264`, … | Prefer the GPU or the software encoder |
+    | **Frame rate** (per clip) | `-r` | Playback rate of the clip |
+
+    Clips are encoded by the browser's or the system's H.264 encoder (the
+    same one in the desktop app), not by ffmpeg. That is why there is no
+    CRF, no speed presets (`-preset`, `-tune`) and no B-frames, and why the
+    output is always 8-bit 4:2:0 (`-pix_fmt yuv420p`). Some encoders can't
+    hold a constant QP (the software encoder in Chrome and Edge, for
+    example). There **Constant quality** sets the bitrate that QP typically
+    needs for the clip's size and frame rate, and the dialog says so. A
+    profile the encoder doesn't support can't be picked.

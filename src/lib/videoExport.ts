@@ -559,9 +559,6 @@ export function labeledFramesInRange(
     .sort((a, b) => a - b);
 }
 
-/** Encode quality preset: a bitrate per pixel per frame (PyQt uses a CRF instead). */
-export type ClipQuality = "low" | "medium" | "high" | "very-high";
-
 /**
  * How the pose overlay and motion trails are drawn in an exported clip
  * (PyQt's render dialog: Marker, Marker size, Line width, Opacity, Show
@@ -694,22 +691,6 @@ export function clipOverlayRenderOptions(
  * whatever View ▸ Color Predicted Instances is set to.
  */
 export const CLIP_COLOR_PREDICTED = true;
-
-/**
- * PyQt's Quality presets: each is a fixed scale factor; any other scale is
- * "custom". The preset is derived from the scale, so the two can't disagree.
- */
-export const CLIP_SCALE_PRESETS = [
-  { id: "preview", label: "Preview (0.25×)", scale: 0.25 },
-  { id: "draft", label: "Draft (0.5×)", scale: 0.5 },
-  { id: "final", label: "Final (1×)", scale: 1 },
-] as const;
-
-export type ClipScalePreset = (typeof CLIP_SCALE_PRESETS)[number]["id"] | "custom";
-
-export function clipScalePreset(scale: number): ClipScalePreset {
-  return CLIP_SCALE_PRESETS.find((p) => Math.abs(p.scale - scale) < 1e-9)?.id ?? "custom";
-}
 
 /** Trail length (0 = no trails) and style for a clip's overlay. */
 export function clipTrailStyle(style: ClipOverlayStyle): { length: number; style: TrailStyle } {

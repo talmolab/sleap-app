@@ -1,7 +1,7 @@
 /**
- * Per-video export settings for the focused video: start/end/fps, scale (with
- * PyQt's Preview/Draft/Final presets), background, and whether frames without
- * instances are written.
+ * Per-video export settings for the focused video: start/end/fps, output scale
+ * (a percentage, with the pixel size it gives), background, and whether frames
+ * without instances are written.
  * All settings are per-video (design); edits dispatch to the dialog's reducer.
  */
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,8 +17,8 @@ import {
 import {
   CLIP_SCALE_MIN,
   CLIP_SCALE_MAX,
-  CLIP_SCALE_PRESETS,
-  clipScalePreset,
+  clampClipScale,
+  computeClipOutputDimensions,
   type ClipBackground,
   type ClipConfig,
 } from "@/lib/videoExport";
@@ -44,6 +44,10 @@ export function ClipSettings({
 }: ClipSettingsProps) {
   const len = config.video.shape?.[0] ?? 0;
   const maxIdx = Math.max(0, len - 1);
+  const srcW = config.video.shape?.[2] ?? 0;
+  const srcH = config.video.shape?.[1] ?? 0;
+  const outSize =
+    srcW && srcH ? computeClipOutputDimensions(srcW, srcH, clampClipScale(config.scale)) : null;
   return (
     <div className="grid grid-cols-2 gap-3">
       <div className="space-y-1">
@@ -91,43 +95,26 @@ export function ClipSettings({
         />
       </div>
       <div className="space-y-1">
-        <Label htmlFor="clip-preset">Preset</Label>
-        <Select
-          value={clipScalePreset(config.scale)}
-          onValueChange={(v) => {
-            const preset = CLIP_SCALE_PRESETS.find((p) => p.id === v);
-            if (preset) onScale(preset.scale);
-          }}
-          disabled={disabled}
-        >
-          <SelectTrigger id="clip-preset" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {CLIP_SCALE_PRESETS.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.label}
-              </SelectItem>
-            ))}
-            <SelectItem value="custom">Custom</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor="clip-scale">Scale factor</Label>
+        <Label htmlFor="clip-scale">Scale (%)</Label>
         <Input
           id="clip-scale"
           type="number"
-          min={CLIP_SCALE_MIN}
-          max={CLIP_SCALE_MAX}
-          step={0.1}
-          value={config.scale}
+          min={CLIP_SCALE_MIN * 100}
+          max={CLIP_SCALE_MAX * 100}
+          step={5}
+          value={+(config.scale * 100).toFixed(1)}
           onChange={(e) => {
             const v = parseFloat(e.target.value);
-            if (Number.isFinite(v)) onScale(v);
+            if (Number.isFinite(v)) onScale(v / 100);
           }}
           disabled={disabled}
+          aria-describedby="clip-scale-size"
         />
+        <p id="clip-scale-size" className="text-xs text-muted-foreground">
+          {outSize
+            ? `${outSize.width} × ${outSize.height} px${srcW !== outSize.width || srcH !== outSize.height ? ` (from ${srcW} × ${srcH})` : ""}`
+            : "\u00a0"}
+        </p>
       </div>
       <div className="space-y-1">
         <Label htmlFor="clip-background">Background</Label>
