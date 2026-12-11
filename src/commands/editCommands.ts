@@ -10,7 +10,7 @@ import { linkPosesToDrawnBoxes, restoreSeedBoxes, snapshotSeedBoxes } from "@/li
 import { frameHasContent } from "@/lib/frameLabeling";
 import { acceptBoxesOfPoses } from "@/lib/acceptPredictions";
 import { relinkMergedAnnotations, repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
-import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
+import { dropPredictionsOnUserLabeledFrames, predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { UpdateTopic, type InstancePlacementMethod } from "../types";
@@ -1187,6 +1187,8 @@ export type ExistingPredictionsMode = "clear_all" | "replace" | "keep";
  * "Existing predictions" mode (clear_all / replace / keep — default replace).
  * Pass `videoTarget` (the run's video, or "project") when the run is known, so
  * predictions land on the video they were made on; see predictionVideoMatcher.
+ * `skipUserLabeled`: drop the predictions on frames the project counts as
+ * user-labeled (see dropPredictionsOnUserLabeledFrames).
  */
 export const MergePredictions: Command = {
   name: "MergePredictions",
@@ -1288,6 +1290,13 @@ export const MergePredictions: Command = {
     // sleap-nn's 1-node "centroid" skeleton but writes only centroids, and that
     // extra skeleton would make this a multi-skeleton project.
     dropUnusedSkeletons(predictions);
+    // "Exclude user-labeled frames" for a box detector: sleap-nn only skips
+    // frames with a user pose, so it also predicted the frames whose boxes the
+    // user drew. Leave those frames as they are.
+    if (params?.skipUserLabeled === true) {
+      const n = await dropPredictionsOnUserLabeledFrames(predictions, labels, videoTarget);
+      if (n > 0) console.log("[inference] Skipped %d user-labeled frame(s) the run predicted anyway", n);
+    }
 
     const result = await labels.merge(predictions, {
       track: "name",

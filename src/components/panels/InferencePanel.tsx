@@ -18,6 +18,7 @@ import {
 import {
   centroidOutputFor,
   normalizeIntegralRefinement,
+  mergeOptionsFor,
   type ChiralityView,
   type InferenceConfig,
   type InferencePrecision,
@@ -2163,7 +2164,7 @@ function InferencePanelContent() {
             {inferenceStatus === "completed" && outputPath && (
               isTauri ? (
                 <Button size="sm" className="h-7 text-xs"
-                  onClick={async () => { setMerging(true); await loadAndMergeResults(existingPredictions, trackOnly); setMerging(false); }}
+                  onClick={async () => { setMerging(true); await loadAndMergeResults(existingPredictions, trackOnly, undefined, mergeOptionsFor({ excludeUserLabeled, pipeline, trackOnly })); setMerging(false); }}
                   disabled={merging}>
                   {merging ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Download className="h-3.5 w-3.5 mr-1" />}
                   {merging ? "Loading..." : "Load Results"}

@@ -19,7 +19,11 @@ import { buildInferenceArgs, givenBoxesArg } from "@/platform/inferenceArgs";
 import { buildPostTrainingInferenceConfig } from "@/stores/trainingStore";
 import { boxInferenceProblem, linkPosesToDrawnBoxes, projectWithSeedBoxes, restoreSeedBoxes, seedBoxCount, seedEmbedPairs, snapshotSeedBoxes } from "@/lib/boxInference";
 import { relinkMergedAnnotations, repairAllBboxLinks } from "@/lib/bboxLinks";
-import { knownPredictionVideos } from "@/lib/predictionVideoMatch";
+import { dropPredictionsOnUserLabeledFrames, knownPredictionVideos } from "@/lib/predictionVideoMatch";
+import { mergeOptionsFor } from "@/stores/inferenceStore";
+import { MergePredictions } from "@/commands/editCommands";
+import { CommandContext } from "@/commands/CommandContext";
+import { useAppStore } from "@/stores/appStore";
 import { headTypeMatches } from "@/lib/bboxModels";
 import { pipelineModelsProblem } from "@/lib/modelDiscovery";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
@@ -218,5 +222,54 @@ describe("Connect and multi-skeleton", () => {
     const alone = planMultiSkeletonInference([det], [mouse, pellet]);
     expect(alone.models[0].reason).toMatch(/no skeleton/);
     expect(pickModelsForSkeletons([det, ci], [mouse, pellet])).toEqual(["/m/det", "/m/ci"]);
+  });
+});
+
+// sleap-nn's --exclude_user_labeled only skips frames with a user pose, so a
+// box detector also predicted every frame whose boxes the user drew.
+describe("Exclude user-labeled frames on a box detector", () => {
+  function project() {
+    const video = new Video({ filename: "/v/main.mp4", backendMetadata: { shape: [10, 480, 640, 1] }, openBackend: false });
+    const drawn = new LabeledFrame({ video, frameIdx: 0 });
+    drawn.bboxes.push(new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }));
+    // A frame with only an earlier run's box: not user-labeled.
+    const predictedOnly = new LabeledFrame({ video, frameIdx: 1 });
+    predictedOnly.bboxes.push(new PredictedBoundingBox({ x1: 0, y1: 0, x2: 9, y2: 9, score: 0.5 }));
+    const labels = new Labels({ videos: [video], labeledFrames: [drawn, predictedOnly] });
+    // The output: a box on each of frames 0, 1 and 2, on a video of the same name.
+    const pvideo = new Video({ filename: "/worker/main.mp4", backendMetadata: { shape: [10, 480, 640, 1] }, openBackend: false });
+    const predictions = new Labels({
+      videos: [pvideo],
+      labeledFrames: [0, 1, 2].map((frameIdx) => {
+        const lf = new LabeledFrame({ video: pvideo, frameIdx });
+        lf.bboxes.push(new PredictedBoundingBox({ x1: 1, y1: 1, x2: 11, y2: 11, score: 0.9 }));
+        return lf;
+      }),
+    });
+    return { labels, predictions, video };
+  }
+
+  it("drops the run's frames the project counts as user-labeled", async () => {
+    const { labels, predictions } = project();
+    expect(await dropPredictionsOnUserLabeledFrames(predictions, labels, 0)).toBe(1);
+    expect(predictions.labeledFrames.map((f) => f.frameIdx)).toEqual([1, 2]);
+  });
+
+  it("merges nothing onto a frame with drawn boxes, the rest as usual", async () => {
+    useAppStore.setState(useAppStore.getInitialState());
+    const { labels, predictions, video } = project();
+    useAppStore.getState().setLabels(labels, "t.slp");
+    await new CommandContext().execute(MergePredictions, { predictions, mode: "replace", videoTarget: 0, skipUserLabeled: true });
+    const boxes = (f: number) => labels.find({ video, frameIdx: f })[0]?.bboxes.map((b) => (b.isPredicted ? `p${(b as PredictedBoundingBox).score}` : "user")) ?? [];
+    expect(boxes(0)).toEqual(["user"]);
+    expect(boxes(1)).toEqual(["p0.9"]);
+    expect(boxes(2)).toEqual(["p0.9"]);
+  });
+
+  it("is on only for a box detector run with the option set", () => {
+    expect(mergeOptionsFor({ excludeUserLabeled: true, pipeline: "bbox", trackOnly: false }).skipUserLabeled).toBe(true);
+    expect(mergeOptionsFor({ excludeUserLabeled: false, pipeline: "bbox", trackOnly: false }).skipUserLabeled).toBe(false);
+    // A pose model may still be wanted on a frame with only drawn boxes.
+    expect(mergeOptionsFor({ excludeUserLabeled: true, pipeline: "top-down-bbox", trackOnly: false }).skipUserLabeled).toBe(false);
   });
 });
