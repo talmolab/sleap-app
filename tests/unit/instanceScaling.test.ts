@@ -56,6 +56,16 @@ describe("dragScaleCorner", () => {
     expect(dragScaleCorner(box, "nw", -50, -50, 640, 480, 5)).toEqual({ x1: 0, y1: 0, x2: 110, y2: 70 });
   });
 
+  // No decoded frame (the video file is missing): the canvas has a 0x0 frame.
+  // Clamping to it pinned the dragged corner to its minimum size.
+  it("scales freely when the frame size is unknown (0x0)", () => {
+    expect(dragScaleCorner(box, "se", 210, 120, 0, 0, 5)).toEqual({ x1: 10, y1: 20, x2: 210, y2: 120 });
+    expect(dragScaleCorner(box, "ne", 900, 0, 0, 0, 5)).toEqual({ x1: 10, y1: 0, x2: 900, y2: 70 });
+    // The lower bound (0) and the no-flip rule still hold.
+    expect(dragScaleCorner(box, "nw", -50, -50, 0, 0, 5)).toEqual({ x1: 0, y1: 0, x2: 110, y2: 70 });
+    expect(dragScaleCorner(box, "se", 0, 0, 0, 0, 5)).toEqual({ x1: 10, y1: 20, x2: 15, y2: 25 });
+  });
+
   it("never flips past the opposite corner", () => {
     expect(dragScaleCorner(box, "se", 0, 0, 640, 480, 5)).toEqual({ x1: 10, y1: 20, x2: 15, y2: 25 });
     expect(dragScaleCorner(box, "ne", 500, 400, 640, 480, 5)).toEqual({ x1: 10, y1: 65, x2: 500, y2: 70 });
@@ -73,6 +83,12 @@ describe("scalePoint", () => {
     const to = { x1: 60, y1: 20, x2: 110, y2: 70 }; // nw dragged right: half as wide
     expect(scalePoint([10, 45], box, to, "nw", 640, 480)).toEqual([60, 45]);
     expect(scalePoint([110, 45], box, to, "nw", 640, 480)).toEqual([110, 45]);
+  });
+
+  it("does not squash points into the corner when the frame size is unknown (0x0)", () => {
+    const to = { x1: 10, y1: 20, x2: 210, y2: 120 };
+    expect(scalePoint([60, 45], box, to, "se", 0, 0)).toEqual([110, 70]);
+    expect(scalePoint([110, 70], box, to, "se", 0, 0)).toEqual([210, 120]);
   });
 
   it("keeps a point that started outside the box inside the frame", () => {

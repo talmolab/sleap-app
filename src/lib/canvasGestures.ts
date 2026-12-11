@@ -32,6 +32,28 @@ export function nodeClickAction(mods: Modifiers): NodeClickAction {
   return "select-and-drag";
 }
 
+export type NodeDragTarget =
+  /** Every placed node of the pressed node's instance. */
+  | "instance"
+  /** Every node in the multi-node selection. */
+  | "selection"
+  /** Only the pressed node. */
+  | "node";
+
+/**
+ * What a drag that began on a node moves. `selectedCount` is the node
+ * selection while dragging, which already holds the pressed node (the press
+ * selects it), so a single selected node is just the one under the pointer:
+ *   - A multi-node selection moves together (the press was on one of them).
+ *   - Otherwise Alt moves the whole instance, as legacy SLEAP's Alt+drag.
+ *   - Otherwise only the pressed node moves.
+ */
+export function nodeDragTarget(altKey: boolean, selectedCount: number): NodeDragTarget {
+  if (selectedCount > 1) return "selection";
+  if (altKey) return "instance";
+  return "node";
+}
+
 export type InstanceDoubleClickAction =
   | "accept-prediction"
   | "accept-prediction-complete"

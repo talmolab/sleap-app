@@ -51,9 +51,20 @@ export function hitTestScaleCorner(r: Rect, x: number, y: number, tol: number): 
 }
 
 /**
+ * The upper bound to keep a coordinate under: the frame's size along that
+ * axis, or none when the size isn't known. With no decoded frame (the video
+ * file is missing) the canvas reports a 0x0 frame, and clamping to that
+ * squashed every point into the top-left corner.
+ */
+function frameMax(size: number): number {
+  return size > 0 ? size : Infinity;
+}
+
+/**
  * The box after dragging corner `c` of `orig` to (x, y). The opposite corner
  * stays put; the dragged one stays inside the frame (0…frameW, 0…frameH) and
- * at least `minSize` from the opposite corner, so the box never flips.
+ * at least `minSize` from the opposite corner, so the box never flips. A
+ * frame size of 0 (unknown) leaves that axis unbounded above.
  */
 export function dragScaleCorner(
   orig: Rect,
@@ -66,16 +77,17 @@ export function dragScaleCorner(
 ): Rect {
   const r = { ...orig };
   if (c.includes("w")) r.x1 = Math.min(Math.max(x, 0), orig.x2 - minSize);
-  else r.x2 = Math.max(Math.min(x, frameW), orig.x1 + minSize);
+  else r.x2 = Math.max(Math.min(x, frameMax(frameW)), orig.x1 + minSize);
   if (c.includes("n")) r.y1 = Math.min(Math.max(y, 0), orig.y2 - minSize);
-  else r.y2 = Math.max(Math.min(y, frameH), orig.y1 + minSize);
+  else r.y2 = Math.max(Math.min(y, frameMax(frameH)), orig.y1 + minSize);
   return r;
 }
 
 /**
  * Where a point of the instance goes when its box changes from `from` to
  * `to` by dragging corner `c`: scaled about the opposite corner, then kept in
- * the frame (a non-visible node may sit outside the box).
+ * the frame (a non-visible node may sit outside the box). A frame size of 0
+ * (unknown) leaves that axis unbounded above.
  */
 export function scalePoint(
   p: [number, number],
@@ -91,7 +103,7 @@ export function scalePoint(
   const sy = from.y2 > from.y1 ? (to.y2 - to.y1) / (from.y2 - from.y1) : 1;
   const x = ox + (p[0] - ox) * sx;
   const y = oy + (p[1] - oy) * sy;
-  return [Math.min(Math.max(x, 0), frameW), Math.min(Math.max(y, 0), frameH)];
+  return [Math.min(Math.max(x, 0), frameMax(frameW)), Math.min(Math.max(y, 0), frameMax(frameH))];
 }
 
 /** CSS cursor for a corner. */
