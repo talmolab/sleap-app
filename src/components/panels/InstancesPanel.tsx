@@ -10,8 +10,8 @@
  * for Labels ▸ Merge Instance (as in PyQt SLEAP).
  */
 
-import { useState, useRef, useCallback, useEffect, useMemo } from "react";
-import { Clipboard, Check, Crosshair, Search, Tag } from "lucide-react";
+import { Fragment, useState, useRef, useCallback, useEffect, useMemo } from "react";
+import { Clipboard, Check, ChevronDown, ChevronRight, Crosshair, Search, Tag } from "lucide-react";
 import { useAppStore } from "../../stores/appStore";
 import { useSlpAccessNonce } from "@/stores/slpFormatStore";
 import {
@@ -73,6 +73,14 @@ import {
 } from "@/components/common/MetadataEditor";
 import { meanNodeScore } from "@/lib/meanNodeScore";
 import { BboxList } from "./BboxList";
+import {
+  INSTANCE_GROUPINGS,
+  groupInstancesBySkeleton,
+  projectUsesSeveralSkeletons,
+  rangeInRowOrder,
+} from "@/lib/instanceGroups";
+import { skeletonDisplayName } from "@/lib/multiSkeleton";
+import { devSwitch } from "@/lib/devSwitch";
 import type { Instance, Labels } from "../../types";
 
 function isPredicted(instance: Instance): instance is PredictedInstance {
@@ -248,6 +256,7 @@ function InstanceRow({
   onToggleVisibility,
   onToggleViewOnly,
   onToggleInvisibleNodes,
+  skeletonName,
 }: {
   instance: Instance | PredictedInstance;
   index: number;
@@ -269,6 +278,8 @@ function InstanceRow({
   onToggleVisibility: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleViewOnly: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleInvisibleNodes: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  /** Skeleton column text (several-skeleton projects, `column` layout). */
+  skeletonName?: string;
 }) {
   const predicted = isPredicted(instance);
   const color = getInstanceColor(
@@ -357,6 +368,11 @@ function InstanceRow({
           </span>
         )}
       </TableCell>
+      {skeletonName !== undefined && (
+        <TableCell className="py-0.5 px-2 text-xs" data-testid="instance-skeleton-cell">
+          {skeletonName}
+        </TableCell>
+      )}
       <TableCell className="py-0.5 px-2 text-xs">
         <span className="inline-flex items-center gap-1">
           <Badge
@@ -786,6 +802,36 @@ export function InstancesPanel() {
   const frameInstanceTracks = instances.map((inst) => inst.track);
   const hasPredictions = instances.some(isPredicted);
 
+  // Several skeletons (mice + pellets): say which skeleton each row is, as a
+  // header per skeleton (`groups`) or a Skeleton column (`column`); dev
+  // switch `instanceGrouping` for the hand test. Single-skeleton projects
+  // (identical copies included) keep the flat list.
+  const severalSkeletons = useMemo(
+    () => projectUsesSeveralSkeletons(labels),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [labels, editSeq],
+  );
+  const grouping = devSwitch("instanceGrouping", INSTANCE_GROUPINGS);
+  const skeletonGroups =
+    severalSkeletons && labels ? groupInstancesBySkeleton(instances, labels.skeletons) : null;
+  const grouped = skeletonGroups !== null && grouping === "groups";
+  const skeletonColumn = skeletonGroups !== null && grouping === "column";
+  // Skeleton groups folded shut (by name), kept while the panel is open, so
+  // stepping frames keeps e.g. pellets folded away.
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleGroup = (name: string) =>
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  // Rows as shown, so Shift+click selects what's between on screen (never
+  // the rows of a folded group).
+  const rowOrder = grouped
+    ? skeletonGroups.filter((g) => !collapsedGroups.has(g.name)).flatMap((g) => g.indices)
+    : instances.map((_, i) => i);
+
   // Only surface the filter when there's enough to filter. When hidden its
   // value is ignored so a stale query can't hide a lone instance.
   const showFilter = instances.length > 1;
@@ -838,15 +884,14 @@ export function InstancesPanel() {
       if (!instance) return;
 
       let newIndices: Set<number>;
+      const range =
+        e.shiftKey && lastClickedRef.current !== null
+          ? rangeInRowOrder(rowOrder, lastClickedRef.current, index)
+          : [];
       if (e.shiftKey && lastClickedRef.current !== null) {
-        // Shift+click: select range from last clicked to current
-        const start = Math.min(lastClickedRef.current, index);
-        const end = Math.max(lastClickedRef.current, index);
+        // Shift+click: select the rows shown from last clicked to current
         newIndices = new Set(selectedIndices);
-        const step = index >= lastClickedRef.current ? 1 : -1;
-        for (let i = lastClickedRef.current; i !== index + step; i += step) {
-          if (i >= start && i <= end) newIndices.add(i);
-        }
+        for (const i of range) newIndices.add(i);
       } else if (e.metaKey || e.ctrlKey) {
         // Cmd/Ctrl+click: toggle individual instance
         newIndices = new Set(selectedIndices);
@@ -861,8 +906,7 @@ export function InstancesPanel() {
       // they were added), then: first pick = selected instance, second = donor.
       const order = pickOrderRef.current.filter((i) => newIndices.has(i));
       if (e.shiftKey && lastClickedRef.current !== null) {
-        const step = index >= lastClickedRef.current ? 1 : -1;
-        for (let i = lastClickedRef.current; i !== index + step; i += step) {
+        for (const i of range) {
           if (newIndices.has(i) && !order.includes(i)) order.push(i);
         }
       } else if (newIndices.has(index) && !order.includes(index)) {
@@ -880,7 +924,8 @@ export function InstancesPanel() {
       // when a Cmd/Ctrl+click cleared the selection.
       useAppStore.getState().set("fitSelection", true);
     },
-    [instances, selectedIndices, setInstance, setMergePartner],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [instances, selectedIndices, setInstance, setMergePartner, rowOrder.join(",")],
   );
 
   return (
@@ -939,6 +984,11 @@ export function InstancesPanel() {
                 <TableHead className="py-1 px-2 text-xs font-normal h-auto border-b">
                   Track
                 </TableHead>
+                {skeletonColumn && (
+                  <TableHead className="py-1 px-2 text-xs font-normal h-auto border-b">
+                    Skeleton
+                  </TableHead>
+                )}
                 <TableHead className="py-1 px-2 text-xs font-normal h-auto border-b">
                   Type
                 </TableHead>
@@ -962,52 +1012,94 @@ export function InstancesPanel() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {instances.map((inst, i) => {
-                // Filter by track name (#278). Skip non-matching rows but keep
-                // the original index `i` so selection/visibility state (both
-                // index- and identity-keyed) stays correct.
-                if (!matchesFilter(inst)) return null;
-                const visibilityChecked =
-                  !hiddenInstances.has(inst) &&
-                  (!viewOnlyInstance || viewOnlyInstance === inst);
-                return (
-                  <InstanceRow
-                    key={i}
-                    instance={inst}
-                    index={i}
-                    frameInstanceTracks={frameInstanceTracks}
-                    isSelected={selectedIndices.has(i)}
-                    onSelect={(e) => handleSelect(i, e)}
-                    palette={palette}
-                    trackColorOverrides={trackColorOverrides}
-                    labels={labels}
-                    distinctlyColor={distinctlyColor}
-                    colorPredicted={colorPredicted}
-                    projectHasTracks={projectHasTracks}
-                    showMeanNodeScore={showMeanNodeScore}
-                    visibilityChecked={visibilityChecked}
-                    viewOnlyChecked={viewOnlyInstance === inst}
-                    invisibleNodesChecked={instanceShowsNonVisible(
-                      { showNonVisibleOverride },
-                      inst,
-                      showNonVisibleNodes,
-                    )}
-                    viewOnlyActive={viewOnlyInstance !== null}
-                    readOnly={visibilityReadOnly}
-                    onToggleVisibility={(e) =>
-                      setInstanceHidden(inst, !e.target.checked)
-                    }
-                    onToggleViewOnly={() =>
-                      setViewOnlyInstance(
-                        viewOnlyInstance === inst ? null : inst,
-                      )
-                    }
-                    onToggleInvisibleNodes={(e) =>
-                      setInstanceInvisibleOverride(inst, e.target.checked)
-                    }
-                  />
-                );
-              })}
+              {(() => {
+                const renderRow = (inst: Instance | PredictedInstance, i: number) => {
+                  // Filter by track name (#278). Skip non-matching rows but keep
+                  // the original index `i` so selection/visibility state (both
+                  // index- and identity-keyed) stays correct.
+                  if (!matchesFilter(inst)) return null;
+                  const visibilityChecked =
+                    !hiddenInstances.has(inst) &&
+                    (!viewOnlyInstance || viewOnlyInstance === inst);
+                  return (
+                    <InstanceRow
+                      key={i}
+                      skeletonName={
+                        skeletonColumn && labels
+                          ? skeletonDisplayName(inst.skeleton, labels.skeletons)
+                          : undefined
+                      }
+                      instance={inst}
+                      index={i}
+                      frameInstanceTracks={frameInstanceTracks}
+                      isSelected={selectedIndices.has(i)}
+                      onSelect={(e) => handleSelect(i, e)}
+                      palette={palette}
+                      trackColorOverrides={trackColorOverrides}
+                      labels={labels}
+                      distinctlyColor={distinctlyColor}
+                      colorPredicted={colorPredicted}
+                      projectHasTracks={projectHasTracks}
+                      showMeanNodeScore={showMeanNodeScore}
+                      visibilityChecked={visibilityChecked}
+                      viewOnlyChecked={viewOnlyInstance === inst}
+                      invisibleNodesChecked={instanceShowsNonVisible(
+                        { showNonVisibleOverride },
+                        inst,
+                        showNonVisibleNodes,
+                      )}
+                      viewOnlyActive={viewOnlyInstance !== null}
+                      readOnly={visibilityReadOnly}
+                      onToggleVisibility={(e) =>
+                        setInstanceHidden(inst, !e.target.checked)
+                      }
+                      onToggleViewOnly={() =>
+                        setViewOnlyInstance(
+                          viewOnlyInstance === inst ? null : inst,
+                        )
+                      }
+                      onToggleInvisibleNodes={(e) =>
+                        setInstanceInvisibleOverride(inst, e.target.checked)
+                      }
+                    />
+                  );
+                };
+                if (!grouped) return instances.map((inst, i) => renderRow(inst, i));
+                const colCount = 6 + (showMeanNodeScore ? 1 : 0);
+                return skeletonGroups.map((g) => {
+                  const rows = g.indices.map((i) => renderRow(instances[i], i));
+                  if (rows.every((r) => r === null)) return null;
+                  const collapsed = collapsedGroups.has(g.name);
+                  const selectedHere = g.indices.filter((i) => selectedIndices.has(i)).length;
+                  return (
+                    <Fragment key={`group-${g.name}-${g.indices[0]}`}>
+                      <TableRow
+                        className="hover:bg-transparent border-b-0"
+                        data-testid="instance-skeleton-group"
+                        data-collapsed={collapsed || undefined}
+                      >
+                        <TableCell colSpan={colCount} className="pt-1.5 pb-0.5 px-1">
+                          <button
+                            type="button"
+                            className="flex w-full items-center gap-1 rounded px-1 text-left text-[10px] font-medium uppercase tracking-wide text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                            aria-expanded={!collapsed}
+                            title={collapsed ? `Show ${g.name} instances` : `Hide ${g.name} instances`}
+                            onClick={() => toggleGroup(g.name)}
+                          >
+                            {collapsed ? <ChevronRight className="size-3" /> : <ChevronDown className="size-3" />}
+                            {g.name}{" "}
+                            <span className="font-normal normal-case">
+                              · {g.indices.length}
+                              {collapsed && selectedHere > 0 ? ` (${selectedHere} selected)` : ""}
+                            </span>
+                          </button>
+                        </TableCell>
+                      </TableRow>
+                      {!collapsed && rows}
+                    </Fragment>
+                  );
+                });
+              })()}
             </TableBody>
           </Table>
         )}
