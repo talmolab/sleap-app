@@ -132,6 +132,7 @@ export interface MenuSnapshot {
   showOnlySelectedInstance: boolean;
   nonVisibleNodesScope: string;
   showLabels: boolean;
+  showTrackNames: boolean;
   showEdges: boolean;
   bboxDrawMode: boolean;
   showInset: boolean;
@@ -497,6 +498,7 @@ function viewMenu(s: MenuSnapshot): TopMenu {
         run: toggle("showNonVisibleNodes"),
       },
       { kind: "check", id: "view.showLabels", label: "Show Node Names", shortcut: DEFAULT_SHORTCUTS["show labels"], checked: s.showLabels, run: toggle("showLabels") },
+      { kind: "check", id: "view.showTrackNames", label: "Show Track Names", shortcut: DEFAULT_SHORTCUTS["show track names"], checked: s.showTrackNames, run: toggle("showTrackNames") },
       { kind: "check", id: "view.showEdges", label: "Show Edges", checked: s.showEdges, run: toggle("showEdges") },
       { kind: "check", id: "view.colorPredicted", label: "Color Predicted Instances", checked: s.colorPredicted, run: toggle("colorPredicted") },
       // Whose non-visible nodes are drawn. Nothing is ticked while they're off,

@@ -66,6 +66,7 @@ Two aids for precision work:
 |---|---|
 | Show instances | ++h++ |
 | Show node names | ++t++ |
+| Show track names | ++shift+t++ |
 | Show edges | ++cmd+shift+tab++ |
 | Show non-visible nodes | ++shift+v++ |
 | Show mean node score | **View ▸ Show Mean Node Score** |
@@ -133,8 +134,27 @@ resets when SLEAP restarts):
 | **Nodes** | Body part — useful for checking a skeleton |
 | **Edges** | Connection |
 
-**Palette** (Preferences ▸ Display) picks the palette: **standard**, **five+** (more distinct
-hues, for many tracks), or **alphabet**.
+**Palette** (Preferences ▸ Display) picks the colors. The list shows each palette's colors
+and groups them by what they're good for:
+
+| Group | Palettes | Use them for |
+|---|---|---|
+| **SLEAP** | Standard (the default), Five+, Alphabet | Matching PyQt SLEAP |
+| **General** | Tableau 10, Observable 10 | Up to ten animals or body parts |
+| **Colorblind-safe** | Okabe–Ito, Tol Bright, Tol Vibrant, Tol Muted | Colors that stay apart with red–green color blindness |
+| **Many identities** | Glasbey, Glasbey Light, Glasbey Dark | 20 or more tracks: 256 colors each, every one as different as possible from those before it. **Glasbey Light** is the one to use on dark video and **Glasbey Dark** on bright video |
+| **Gradients** | Turbo, Viridis, Rainbow | Coloring by **Nodes** or **Edges** along a skeleton |
+
+When there are more tracks or instances than colors, the palette starts over from its
+first color. Gradients work differently for nodes and edges: they spread over the
+skeleton, so the first node gets one end of the gradient and the last node the other,
+however many nodes there are. For tracks and instances a gradient's colors repeat like
+any other palette's, so a track keeps its color when you add another.
+
+A labeled clip (**File ▸ Export ▸ Labeled Clip (Video)…**) has its own palette list,
+PyQt's, so a clip looks the same as one rendered by PyQt SLEAP. A clip starts on the palette of the same
+name when there is one (Tableau 10, Viridis, Rainbow, Glasbey), and on Tableau 10
+otherwise.
 
 **Color predicted instances** (Preferences ▸ Display, or the quick toggle
 **View ▸ Color Predicted Instances**) controls whether predictions get the same
@@ -145,12 +165,18 @@ glance what still needs accepting.
 
 Style and sizes are on Preferences ▸ **Display**; trails on **Magnifier & trails**.
 
-- **Node Marker Size** — how big the node circles are
-- **Pose Opacity** — 100%, 75%, 50% or 25%, to see the animal under the pose
-- **Node Label Size** — how big node name text is
 - **Edge Style** — **Line** or **Wedge** (wedges make direction along a chain
   readable)
-- **Bold Lines** — edges and node outlines twice as thick
+- **Marker Size** — how big the node markers on your labels are
+- **Marker Outline** — width of the ring around each marker; **0** draws none
+- **Marker Outline Color** — the instance's own color, **White** or **Black**
+  (white or black keeps markers visible on fur of the same color)
+- **Marker Fill** — how solid the inside of each marker is; **0%** leaves a ring
+- **Edge Width** and **Edge Opacity** — the lines between your labels' nodes
+  (these replace the old **Bold Lines** switch: bold lines were a 4 px edge
+  width and a 2 px outline, and anyone who had it on keeps that look)
+- **Node Label Size** — how big node name text is
+- **Pose Opacity** — 100%, 75%, 50% or 25%, to see the animal under the pose
 - **Trail Length** — how many frames of motion history to draw behind each tracked instance
 - **Trail Node** — what the trail follows: **Centroid** (the middle of the
   visible nodes) or one skeleton node, e.g. the head
@@ -160,10 +186,30 @@ Style and sizes are on Preferences ▸ **Display**; trails on **Magnifier & trai
 - **Trail Width** — 1–8 px (default 4), in screen pixels, so it looks the same
   at any zoom
 
-Exported clips (**File ▸ Export ▸ Clip**) use the same trail and Bold Lines
-settings.
+Exported clips (**File ▸ Export ▸ Clip**) start from the same trail settings,
+marker size, edge width and marker outline; the export dialog can change them
+for the clip alone.
 - **Text Size** — the whole UI's text scale (**View ▸ Text Size**:
   ++cmd+shift+equal++ / ++cmd+minus++, and **Reset to Default**; or Preferences ▸ General)
+
+## Predictions
+
+Predicted instances have their own marker and edge style (Preferences ▸
+**Display** ▸ Predictions), so a frame full of predictions stays readable and
+you can still tell them from your labels at a glance:
+
+- **Prediction Marker Size** — 3 px by default, smaller than your labels' 4 px
+- **Prediction Marker Outline** and **Prediction Outline Color** — a 1 px
+  black rim by default, so dots stay visible on light fur and dark backgrounds
+- **Prediction Marker Fill** — 90% by default: small solid dots, not rings.
+  Their color is yellow, or the track or instance color with
+  **Color predicted instances** on
+- **Prediction Edge Width** and **Prediction Edge Opacity** — 1 px at 50% by
+  default
+- **Dashed Prediction Edges** — off by default; dashes only show with the
+  **Line** edge style
+
+**Reset** on the Display page puts all of these back to their defaults.
 
 ## Layout
 

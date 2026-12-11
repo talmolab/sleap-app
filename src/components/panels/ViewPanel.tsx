@@ -81,18 +81,25 @@ function Section({
   );
 }
 
+/** Why "Show track scores" is greyed out: the score is a suffix of the track name. */
+const TRACK_SCORE_NEEDS_NAMES = "Track scores follow track names: turn on Show track names to see them.";
+
 /** Toggle row with label and checkbox. */
 function Toggle({
   label,
   storeKey,
   disabled = false,
+  title,
 }: {
   label: string;
   disabled?: boolean;
+  /** Tooltip, e.g. why the toggle is disabled. */
+  title?: string;
   storeKey:
     | "showInstances"
     | "showLabels"
     | "showEdges"
+    | "showTrackNames"
     | "showTrackScore"
     | "showMeanNodeScore"
     | "showBboxes"
@@ -108,6 +115,7 @@ function Toggle({
 
   return (
     <label
+      title={title}
       className={cn(
         "flex items-center gap-2 text-xs text-foreground",
         disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
@@ -608,6 +616,7 @@ export function ViewPanel() {
   const currentColormap = useAppStore((s) => s.colormap);
   const rotation = useAppStore((s) => s.rotation);
   const set = useAppStore((s) => s.set);
+  const showTrackNames = useAppStore((s) => s.showTrackNames);
 
   return (
     <div className="flex flex-col">
@@ -663,7 +672,13 @@ export function ViewPanel() {
         <Toggle label="Show instances" storeKey="showInstances" />
         <Toggle label="Show node names" storeKey="showLabels" />
         <Toggle label="Show edges" storeKey="showEdges" />
-        <Toggle label="Show track scores" storeKey="showTrackScore" />
+        <Toggle label="Show track names" storeKey="showTrackNames" />
+        <Toggle
+          label="Show track scores"
+          storeKey="showTrackScore"
+          disabled={!showTrackNames}
+          title={showTrackNames ? undefined : TRACK_SCORE_NEEDS_NAMES}
+        />
         <Toggle label="Show mean node score" storeKey="showMeanNodeScore" />
         <Toggle label="Show bounding boxes" storeKey="showBboxes" />
         <Toggle label="Show centroids" storeKey="showCentroids" />

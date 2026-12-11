@@ -1,6 +1,6 @@
 /**
  * Overlay and motion-trail options for exported clips (all clips), as in
- * PyQt's render dialog: color by, palette, marker shape and size, line width,
+ * PyQt's render dialog: color by, palette, marker shape, size and outline, line width,
  * opacity, which parts to draw, and the Motion Trails group. Node names (and
  * their size) are extra: PyQt clips have none, sleap-app's View shows them.
  */
@@ -14,7 +14,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { MarkerShape } from "@/canvas/SkeletonRenderer";
+import type { MarkerOutlineColor, MarkerShape } from "@/canvas/SkeletonRenderer";
+import { MARKER_OUTLINE_COLORS } from "@/lib/poseStyle";
 import { SLEAP_IO_PALETTE_NAMES, sleapIoPaletteKey } from "@/lib/sleapIoPalettes";
 import type { ColorTarget } from "@/types";
 import {
@@ -147,6 +148,35 @@ export function ClipOverlaySettings({ style, nodeNames, hasTracks, disabled, onC
             disabled={disabled}
           />
         </Field>
+        <Field id="clip-marker-outline" label="Marker outline (px)">
+          <NumberInput
+            id="clip-marker-outline"
+            min={0}
+            max={10}
+            step={0.5}
+            value={style.markerOutlineWidth}
+            onCommit={(markerOutlineWidth) => onChange({ markerOutlineWidth })}
+            disabled={disabled}
+          />
+        </Field>
+        <Field id="clip-marker-outline-color" label="Outline color">
+          <Select
+            value={style.markerOutlineColor}
+            onValueChange={(v) => onChange({ markerOutlineColor: v as MarkerOutlineColor })}
+            disabled={disabled || style.markerOutlineWidth === 0}
+          >
+            <SelectTrigger id="clip-marker-outline-color" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {MARKER_OUTLINE_COLORS.map((o) => (
+                <SelectItem key={o.value} value={o.value}>
+                  {o.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
         <Field id="clip-line-width" label="Line width (px)">
           <NumberInput
             id="clip-line-width"
@@ -192,6 +222,13 @@ export function ClipOverlaySettings({ style, nodeNames, hasTracks, disabled, onC
             disabled={disabled}
             onChange={(showNodeNames) => onChange({ showNodeNames })}
           />
+          <Check
+            id="clip-show-track-names"
+            label="Track names"
+            checked={style.showTrackNames}
+            disabled={disabled}
+            onChange={(showTrackNames) => onChange({ showTrackNames })}
+          />
         </div>
         <Field id="clip-label-size" label="Label size (px)">
           <NumberInput
@@ -201,7 +238,7 @@ export function ClipOverlaySettings({ style, nodeNames, hasTracks, disabled, onC
             integer
             value={style.nodeLabelSize}
             onCommit={(nodeLabelSize) => onChange({ nodeLabelSize })}
-            disabled={disabled || !style.showNodeNames}
+            disabled={disabled || (!style.showNodeNames && !style.showTrackNames)}
           />
         </Field>
       </div>

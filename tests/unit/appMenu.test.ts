@@ -34,6 +34,7 @@ const BASE: MenuSnapshot = {
   showOnlySelectedInstance: false,
   nonVisibleNodesScope: "all",
   showLabels: true,
+  showTrackNames: true,
   showEdges: true,
   bboxDrawMode: false,
   showInset: true,

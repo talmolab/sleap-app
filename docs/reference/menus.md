@@ -67,6 +67,7 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | Show Instances | ++h++ |
 | Show Non-Visible Nodes | ++shift+v++ |
 | Show Node Names / Show Edges | ++t++ / ++cmd+shift+tab++ |
+| Show Track Names | ++shift+t++ — the "Track: name" label above each tracked instance |
 | Color Predicted Instances | Off by default: predictions are drawn yellow until you turn this on |
 | **Show Non-Visible Nodes For ▸** All instances / Selected instance only | Whose non-visible nodes are drawn; picking one turns Show Non-Visible Nodes on |
 | Show Only Selected Instance | Hides the other instances on the frame |

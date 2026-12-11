@@ -135,6 +135,7 @@ undoing a move gives the key back to the action it came from.
 | Show / hide instances | ++h++ |
 | Show / hide model predictions (Compare Model Predictions; the Review window still shows them) | ++m++ |
 | Show / hide node names | ++t++, or SLEAP's ++ctrl+tab++ (the Control key on macOS too; desktop app only: browsers use it to switch tabs) |
+| Show / hide track names | ++shift+t++ |
 | Show / hide edges | ++cmd+shift+tab++ |
 | Flip the node under the pointer between visible and non-visible | ++v++ |
 | Set all selected nodes visible, or all non-visible (visible unless more than half already are) | ++v++ with nodes selected |

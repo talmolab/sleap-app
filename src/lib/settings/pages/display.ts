@@ -1,8 +1,9 @@
 /** Display, and Magnifier & trails: how frames are drawn. All of these redraw the canvas. */
 
 import { useAppStore } from "@/stores/appStore";
-import { PALETTES } from "@/lib/colorPalettes";
+import { PALETTE_INFO, PALETTE_KIND_LABELS, rgbToCSS } from "@/lib/colorPalettes";
 import { NON_VISIBLE_SCOPE_CHOICES } from "@/lib/instanceVisibility";
+import { MARKER_OUTLINE_COLORS, POSE_STYLE_LIMITS } from "@/lib/poseStyle";
 import { appSetting } from "../adapters";
 import type { SettingDef } from "../types";
 
@@ -11,7 +12,20 @@ const onOff = (v: unknown) => (v ? "On" : "Off");
 const px = (v: unknown) => `${v} px`;
 const pct = (v: unknown) => `${v}%`;
 
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// Every palette, grouped by kind, with its colors and a note.
+const PALETTE_OPTIONS = PALETTE_INFO.map((p) => ({
+  value: p.name,
+  label: p.label,
+  group: PALETTE_KIND_LABELS[p.kind],
+  hint: p.note,
+  swatches: (p.gradient?.stops ?? p.colors).map((c) => rgbToCSS(c)),
+  gradient: p.gradient !== undefined,
+}));
+
+const OUTLINE_COLOR_CONTROL = { kind: "select", options: MARKER_OUTLINE_COLORS } as const;
+const outlineColorLabel = (v: unknown) => MARKER_OUTLINE_COLORS.find((o) => o.value === v)?.label ?? String(v);
+const outlinePx = (v: unknown) => (v === 0 ? "None" : px(v));
+const { outlineWidth: OUTLINE, edgeWidth: EDGE, markerSize: SIZE, opacity: OPACITY } = POSE_STYLE_LIMITS;
 
 // Same choices and wording as the View panel's "Color by".
 const COLOR_BY_OPTIONS = [
@@ -31,9 +45,9 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     label: "Palette",
     description: "Colors given to instances, tracks or nodes.",
     docs: "guides/view#color",
-    aliases: ["colors", "color scheme"],
-    control: { kind: "select", options: Object.keys(PALETTES).map((name) => ({ value: name, label: titleCase(name) })) },
-    format: (v) => titleCase(String(v)),
+    aliases: ["colors", "color scheme", "colorblind", "colourblind", "color blind"],
+    control: { kind: "select", options: PALETTE_OPTIONS },
+    format: (v) => PALETTE_INFO.find((p) => p.name === v)?.label ?? String(v),
     ...appSetting("palette", draw),
   },
   {
@@ -74,28 +88,76 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     ...appSetting("edgeStyle", draw),
   },
   {
-    id: "display.boldLines",
-    page: "display",
-    section: "Lines and markers",
-    label: "Bold lines",
-    description: "Draws edges twice as thick.",
-    docs: "guides/view#sizing",
-    aliases: ["thick"],
-    control: { kind: "toggle" },
-    format: onOff,
-    ...appSetting("boldLines", draw),
-  },
-  {
     id: "display.markerSize",
     page: "display",
     section: "Lines and markers",
     label: "Marker size",
-    description: "Radius of each node marker, in screen pixels.",
+    description: "Radius of each node marker on your labels, in screen pixels.",
     docs: "guides/view#sizing",
     aliases: ["node size", "point size"],
     control: { kind: "slider", min: 1, max: 20, unit: "px" },
     format: px,
     ...appSetting("markerSize", draw),
+  },
+  {
+    id: "display.markerOutlineWidth",
+    page: "display",
+    section: "Lines and markers",
+    label: "Marker outline",
+    description: "Width of the ring around each marker on your labels. 0 draws none.",
+    docs: "guides/view#sizing",
+    aliases: ["marker edge", "node outline", "border", "stroke", "bold lines"],
+    control: { kind: "slider", ...OUTLINE, unit: "px" },
+    format: outlinePx,
+    ...appSetting("markerOutlineWidth", draw),
+  },
+  {
+    id: "display.markerOutlineColor",
+    page: "display",
+    section: "Lines and markers",
+    label: "Marker outline color",
+    description: "The instance's own color, or white or black to stand out.",
+    docs: "guides/view#sizing",
+    aliases: ["marker edge color", "node outline color", "border color"],
+    control: OUTLINE_COLOR_CONTROL,
+    format: outlineColorLabel,
+    ...appSetting("markerOutlineColor", draw),
+  },
+  {
+    id: "display.markerFillOpacity",
+    page: "display",
+    section: "Lines and markers",
+    label: "Marker fill",
+    description: "How solid the inside of each marker is. 0% leaves only the outline.",
+    docs: "guides/view#sizing",
+    aliases: ["marker transparency", "marker opacity", "node fill", "hollow"],
+    control: { kind: "slider", ...OPACITY, unit: "%" },
+    format: pct,
+    ...appSetting("markerFillOpacity", draw),
+  },
+  {
+    id: "display.edgeWidth",
+    page: "display",
+    section: "Lines and markers",
+    label: "Edge width",
+    description: "Width of the lines between your labels' nodes, in screen pixels.",
+    docs: "guides/view#sizing",
+    aliases: ["bold lines", "line width", "thick", "thickness"],
+    control: { kind: "slider", ...EDGE, unit: "px" },
+    format: px,
+    ...appSetting("edgeWidth", draw),
+  },
+  {
+    id: "display.edgeOpacity",
+    page: "display",
+    section: "Lines and markers",
+    label: "Edge opacity",
+    description: "How solid the lines between your labels' nodes are.",
+    docs: "guides/view#sizing",
+    aliases: ["edge transparency", "line opacity"],
+    control: { kind: "slider", ...OPACITY, unit: "%" },
+    format: pct,
+    ...appSetting("edgeOpacity", draw),
   },
   {
     id: "display.nodeLabelSize",
@@ -131,6 +193,91 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("showCrosshair", draw),
+  },
+  // --- Predictions: drawn apart from your labels, so the two are easy to tell apart.
+  {
+    id: "display.predictedMarkerSize",
+    page: "display",
+    section: "Predictions",
+    label: "Prediction marker size",
+    description: "Radius of each node marker on predicted instances, in screen pixels.",
+    docs: "guides/view#predictions",
+    aliases: ["predicted node size", "prediction point size"],
+    control: { kind: "slider", ...SIZE, unit: "px" },
+    format: px,
+    ...appSetting("predictedMarkerSize", draw),
+  },
+  {
+    id: "display.predictedMarkerOutlineWidth",
+    page: "display",
+    section: "Predictions",
+    label: "Prediction marker outline",
+    description: "Width of the ring around each predicted marker. 0 draws none.",
+    docs: "guides/view#predictions",
+    aliases: ["predicted marker edge", "predicted node outline", "prediction border"],
+    control: { kind: "slider", ...OUTLINE, unit: "px" },
+    format: outlinePx,
+    ...appSetting("predictedMarkerOutlineWidth", draw),
+  },
+  {
+    id: "display.predictedMarkerOutlineColor",
+    page: "display",
+    section: "Predictions",
+    label: "Prediction outline color",
+    description: "The marker's own color, or white or black to stand out.",
+    docs: "guides/view#predictions",
+    aliases: ["predicted marker edge color", "prediction border color"],
+    control: OUTLINE_COLOR_CONTROL,
+    format: outlineColorLabel,
+    ...appSetting("predictedMarkerOutlineColor", draw),
+  },
+  {
+    id: "display.predictedMarkerFillOpacity",
+    page: "display",
+    section: "Predictions",
+    label: "Prediction marker fill",
+    description: "How solid the inside of each predicted marker is.",
+    docs: "guides/view#predictions",
+    aliases: ["prediction transparency", "predicted marker opacity", "hollow"],
+    control: { kind: "slider", ...OPACITY, unit: "%" },
+    format: pct,
+    ...appSetting("predictedMarkerFillOpacity", draw),
+  },
+  {
+    id: "display.predictedEdgeWidth",
+    page: "display",
+    section: "Predictions",
+    label: "Prediction edge width",
+    description: "Width of the lines between predicted nodes, in screen pixels.",
+    docs: "guides/view#predictions",
+    aliases: ["predicted line width", "prediction thickness"],
+    control: { kind: "slider", ...EDGE, unit: "px" },
+    format: px,
+    ...appSetting("predictedEdgeWidth", draw),
+  },
+  {
+    id: "display.predictedEdgeOpacity",
+    page: "display",
+    section: "Predictions",
+    label: "Prediction edge opacity",
+    description: "How solid the lines between predicted nodes are. 0% hides them.",
+    docs: "guides/view#predictions",
+    aliases: ["predicted edge transparency", "prediction line opacity"],
+    control: { kind: "slider", ...OPACITY, unit: "%" },
+    format: pct,
+    ...appSetting("predictedEdgeOpacity", draw),
+  },
+  {
+    id: "display.predictedEdgesDashed",
+    page: "display",
+    section: "Predictions",
+    label: "Dashed prediction edges",
+    description: "Draws predicted edges as dashed lines (Line edge style only).",
+    docs: "guides/view#predictions",
+    aliases: ["dashes", "dotted", "line style"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("predictedEdgesDashed", draw),
   },
   // --- What's drawn
   {
@@ -209,12 +356,27 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     ...appSetting("showCentroids", draw),
   },
   {
+    id: "display.showTrackNames",
+    page: "display",
+    section: "What's drawn",
+    label: "Show track names",
+    description: "The \"Track: name\" label above each tracked instance.",
+    docs: "guides/tracks#seeing-tracks",
+    alsoIn: "View ▸ Show Track Names · Shift+T",
+    aliases: ["track labels", "hide track labels"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("showTrackNames", draw),
+  },
+  {
     id: "display.showTrackScore",
     page: "display",
     section: "What's drawn",
     label: "Show track scores",
     description: "Adds the tracking score after each track name.",
     docs: "guides/tracks#seeing-tracks",
+    locked: () =>
+      useAppStore.getState().showTrackNames ? null : "Track scores follow track names: turn on Show track names to see them.",
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("showTrackScore", draw),

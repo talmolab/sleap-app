@@ -177,6 +177,7 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       showOnlySelectedInstance: false,
       nonVisibleNodesScope: "all",
       showLabels: true,
+      showTrackNames: true,
       showEdges: true,
       bboxDrawMode: false,
       showInset: true,
