@@ -16,10 +16,14 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { PretrainedModelIdInput } from "@/components/dialogs/PretrainedModelIdInput";
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
@@ -190,10 +194,10 @@ const BACKBONE_OPTIONS: { value: Backbone; label: string }[] = [
   { value: "unet", label: "UNet" },
   { value: "convnext", label: "ConvNeXt" },
   { value: "swint", label: "Swin Transformer" },
-  { value: "pretrained", label: "Pretrained ViT / HuggingFace" },
+  { value: "pretrained", label: "Pretrained (HuggingFace Hub)" },
 ];
 
-/** Shown in the model picker for "type another HuggingFace / timm id". */
+/** Shown in the model picker for "type another HuggingFace model id". */
 const CUSTOM_MODEL = "__custom__";
 
 // ── Searchable field registry ──────────────────────────────────────
@@ -315,7 +319,7 @@ const HEAD_FIELD_DEFS = {
   backboneSize: { id: "field-backbonesize", label: "Model Size", hint: "Size of the ConvNeXt / Swin Transformer encoder. Larger sizes have more capacity but train slower and use more GPU memory. Tiny is a good default.", keywords: "convnext swin tiny small base large variant", conditional: true },
   pretrainedWeights: { id: "field-pretrainedweights", label: "Pretrained Weights (ImageNet)", hint: "Initialize the encoder from torchvision's ImageNet weights (downloaded on first use). Usually trains faster and generalizes better than from scratch. Requires RGB input — grayscale videos are converted.", keywords: "pretrained imagenet weights transfer convnext swin", conditional: true },
   // Pretrained (HuggingFace / timm) backbones, sleap-nn >= 0.4 (lib/vitBackbone.ts).
-  vitModel: { id: "field-vit-model", label: "Pretrained Model", hint: "The HuggingFace or timm encoder. Plain ViTs (DINOv2/v3, CLIP, SigLIP, ...) feed a pyramid neck and decoder; hierarchical ones (ConvNeXtV2, ResNet, Swinv2) feed the decoder directly. Needs sleap-nn 0.4 with the backbones extra; weights download on first use.", keywords: "vit dinov2 dinov3 huggingface timm transformer clip siglip eva model name backbone", conditional: true },
+  vitModel: { id: "field-vit-model", label: "Pretrained Model", hint: "The pretrained encoder, downloaded from HuggingFace (timm models are the ones under timm/). Plain ViTs (DINOv2/v3, CLIP, SigLIP, ...) feed a pyramid neck and decoder; hierarchical ones (ConvNeXtV2, ResNet, Swinv2) feed the decoder directly. Needs sleap-nn 0.4 with the backbones extra; weights download on first use.", keywords: "vit dinov2 dinov3 huggingface timm transformer clip siglip eva model name backbone", conditional: true },
   vitWeights: { id: "field-vit-weights", label: "Load Pretrained Weights", hint: "Download and load the encoder's pretrained weights. Off builds the same architecture with random weights.", keywords: "vit pretrained weights random init", conditional: true },
   vitFreeze: { id: "field-vit-freeze", label: "Freeze Encoder", hint: "Keep the pretrained encoder fixed and train only the neck, decoder and heads. Faster and lighter; can help on very small datasets.", keywords: "vit freeze feature extraction fine-tune", conditional: true },
   vitTokenStride: { id: "field-vit-tokenstride", label: "Token Stride", hint: "Stride of the ViT's token grid. Auto is 16 (a patch-14 model is resized to it). 8 gives a 2x finer grid at about 4x the encoder cost.", keywords: "vit token stride patch grid resolution", conditional: true },
@@ -465,8 +469,6 @@ function PretrainedBackboneFields({ hp, headType, onUpdate }: { hp: ConfigHyperp
   const setVit = (u: Partial<VitSettings>, extra: Partial<ConfigHyperparams> = {}) => onUpdate({ vit: { ...vit, ...u }, ...extra });
   const known = PRETRAINED_MODELS.find((m) => m.id === vit.modelName);
   const [customOpen, setCustomOpen] = useState(!known);
-  const [customText, setCustomText] = useState(vit.modelName);
-  useEffect(() => setCustomText(vit.modelName), [vit.modelName]);
   const plain = isPlainVit(vit.modelName);
   const problems = vitSettingsProblems(vit, mapHeadStrides(headType, hp));
   const D = HEAD_FIELD_DEFS;
@@ -487,25 +489,26 @@ function PretrainedBackboneFields({ hp, headType, onUpdate }: { hp: ConfigHyperp
           >
             <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {PRETRAINED_MODELS.map((m) => (
-                <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
-              ))}
-              <SelectItem value={CUSTOM_MODEL}>Other HuggingFace / timm id…</SelectItem>
+              <SelectGroup>
+                <SelectLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">Plain ViTs</SelectLabel>
+                {PRETRAINED_MODELS.filter((m) => m.plain).map((m) => (
+                  <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                ))}
+              </SelectGroup>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">Hierarchical (CNN / Swin)</SelectLabel>
+                {PRETRAINED_MODELS.filter((m) => !m.plain).map((m) => (
+                  <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                ))}
+              </SelectGroup>
+              <SelectSeparator />
+              <SelectItem value={CUSTOM_MODEL}>Other HuggingFace model…</SelectItem>
             </SelectContent>
           </Select>
         </FieldRow>
         {customOpen && (
-          <Input
-            aria-label="HuggingFace or timm model id"
-            value={customText}
-            onChange={(e) => setCustomText(e.target.value)}
-            onBlur={() => {
-              const id = customText.trim();
-              if (id && id !== vit.modelName) setVit({ modelName: id });
-            }}
-            placeholder="e.g. facebook/dinov2-with-registers-small"
-            className="h-8 text-xs font-mono"
-          />
+          <PretrainedModelIdInput value={vit.modelName} onCommit={(modelName) => setVit({ modelName })} />
         )}
         <p className="text-[10px] text-muted-foreground pl-1">
           <span className="font-mono select-text">{vit.modelName}</span>

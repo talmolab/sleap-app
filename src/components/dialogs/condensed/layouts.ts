@@ -190,7 +190,7 @@ export const APP_ONLY_HEAD = [
   "field-lrscheduler-linear-endlr",
   "field-hardtoeasyratio",
   "field-lossscale",
-  // Pretrained ViT / HuggingFace and DINOv2 windowed backbones (sleap-nn 0.4)
+  // Pretrained (HuggingFace Hub) and DINOv2 windowed backbones (sleap-nn 0.4)
   "field-vit-model",
   "field-vit-weights",
   "field-vit-freeze",
