@@ -224,6 +224,10 @@ pub struct ManagedWorkerStatus {
     pub error: Option<String>,
     /// Last `status --json` failure, surfaced instead of swallowed.
     pub status_error: Option<String>,
+    /// What kind of failure `status_error` is: [`STATUS_ERROR_CLI_TOO_OLD`] or
+    /// [`STATUS_ERROR_FAILED`]. None when there is no error.
+    #[serde(default)]
+    pub status_error_kind: Option<String>,
     pub installed: bool,
     pub sleap_connect_bin: Option<String>,
     /// `managed_api` reported by `status --json` (None = absent or the command failed).
@@ -554,6 +558,10 @@ impl ManagedWorkerInner {
             other_app_workers: self.other_app_workers.clone(),
             error: self.error.clone(),
             status_error: self.status_error.clone(),
+            status_error_kind: self
+                .status_error
+                .as_deref()
+                .map(|e| classify_status_error(e).to_string()),
             installed,
             sleap_connect_bin: env.bin_string(),
             managed_api: self.managed_api,
@@ -880,6 +888,29 @@ pub fn parse_ready_file_json(raw: &str) -> Result<ReadyFilePayload, String> {
         return Err("Ready-file JSON reported invalid pid 0".to_string());
     }
     Ok(parsed)
+}
+
+/// `status_error_kind`: the installed CLI doesn't know `status --json` yet.
+pub const STATUS_ERROR_CLI_TOO_OLD: &str = "cli_too_old";
+/// `status_error_kind`: any other failure (timeout, crash, bad output).
+pub const STATUS_ERROR_FAILED: &str = "failed";
+
+/// Sort a `status --json` failure into "the CLI is too old for this command"
+/// (Click/argparse rejecting `status` or `--json`) or any other failure.
+pub fn classify_status_error(detail: &str) -> &'static str {
+    let lower = detail.to_lowercase();
+    const TOO_OLD: [&str; 5] = [
+        "no such option",
+        "no such command",
+        "unrecognized arguments",
+        "got unexpected extra argument",
+        "invalid choice",
+    ];
+    if TOO_OLD.iter().any(|p| lower.contains(p)) {
+        STATUS_ERROR_CLI_TOO_OLD
+    } else {
+        STATUS_ERROR_FAILED
+    }
 }
 
 /// Parse `status --json`. Unlike the first draft, empty or unparseable output is

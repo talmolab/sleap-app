@@ -1,11 +1,13 @@
 /**
- * Test-only encoder for the one-line pairing code format (PR6a §a.1,
- * mirrors sleap_rtc/protocol_v1/pair_code.py). `src/lib/protocolV1/pairCode.ts`
- * only ever DECODES a code (this app never mints one), so there's no
- * production encoder to reuse — this lets connectStore/PairWorkerForm tests
- * build a real, checksum-valid code to feed through `pairWithTicket` instead
- * of only exercising the pasted-JSON-ticket path.
+ * Test-only builder for real, checksum-valid pairing codes, so
+ * connectStore/PairWorkerForm tests can feed a worker's code through
+ * `pairWithTicket` instead of only the pasted-JSON-ticket path.
+ *
+ * By default it makes a current `sleap-` worker code (via `encodePairCode`);
+ * pass `version: 1` for an old `sleap1` code, or another number for a
+ * `sleap1`-shaped code with that version byte (for unsupported-version tests).
  */
+import { encodePairCode, RELAY_TABLE } from "@/lib/protocolV1/pairCode";
 
 const BASE32_ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 
@@ -48,7 +50,7 @@ export interface PairCodeOptions {
   addrs?: PairCodeAddr[];
   /** A known `RELAY_TABLE` index (1-based, matching the wire tag), a custom URL, or omitted for no relay. */
   relay?: { index: number } | { url: string };
-  /** Format version byte — default 1 (the only version `decodePairCode` accepts); override to build a code an unsupported-version test expects to be rejected. */
+  /** Omit for a current `sleap-` code; `1` for an old `sleap1` code; anything else builds a `sleap1`-shaped code with that version byte. */
   version?: number;
 }
 
@@ -68,11 +70,26 @@ export function mistypeCode(code: string): string {
   const replacement = code[idx] === "a" ? "b" : "a";
   return code.slice(0, idx) + replacement + code.slice(idx + 1);
 }
-const CODE_PREFIX_LEN = "sleap1".length;
+const CODE_PREFIX_LEN = "sleap-".length; // Same length as "sleap1".
 
-/** Builds a real, checksum-valid `sleap1...` pairing code for test fixtures. */
+
+/** Builds a real, checksum-valid worker pairing code for test fixtures. */
 export async function buildPairCode(opts: PairCodeOptions): Promise<string> {
-  const parts: number[] = [opts.version ?? 1];
+  if (opts.version === undefined || opts.version === 3) {
+    const relayUrl = !opts.relay
+      ? null
+      : "index" in opts.relay
+        ? RELAY_TABLE[opts.relay.index - 1]!
+        : opts.relay.url;
+    return encodePairCode({
+      node_id: base64UrlEncode(opts.nodeId),
+      secret: base64UrlEncode(opts.secret),
+      expires_at: opts.expiresAt,
+      addrs: (opts.addrs ?? []).map((a) => `ws://${a.ip.join(".")}:${a.port}`),
+      iroh: relayUrl ? { relay_url: relayUrl } : null,
+    });
+  }
+  const parts: number[] = [opts.version];
   parts.push(...opts.nodeId);
   parts.push(...opts.secret);
   const expiresAtBytes = new Uint8Array(4);

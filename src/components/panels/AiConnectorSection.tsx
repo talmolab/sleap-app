@@ -7,13 +7,18 @@
  * Laid out on the panel's shared label column (environmentLayout.tsx), so it
  * lines up with the sections above it, with the permission levels side by side
  * rather than one per row.
+ *
+ * Preferences ▸ Privacy & integrations has the switch and one row per level;
+ * its "AI apps" row draws `AiAppsManager` (connect, review, allowed apps), the
+ * same controls as here. A level changed here goes through its Preferences
+ * setting (`privacy.aiLevel.*`, `applySetting`), so it asks first the same way.
  */
 import { useEffect, useState } from "react";
 import { Check, Copy, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiConnectorStore";
-import { openPreferences } from "@/stores/preferencesStore";
+import { findSetting, openPreferences, usePreferencesStore } from "@/stores/preferencesStore";
 import { useProposalStore } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
 import { openAiSuggestions, undecidedCount } from "@/lib/proposalReview";
@@ -37,25 +42,23 @@ export function aiAppsDocsUrl(docsBaseUrl: string): string {
 
 const BTN = "h-5 gap-1 px-1.5 text-[10px] has-[>svg]:px-1.5";
 
-export function AiConnectorSection() {
-  const enabled = useAiConnectorStore((s) => s.enabled);
-  const status = useAiConnectorStore((s) => s.status);
-  const windowLabel = useAiConnectorStore((s) => s.windowLabel);
-  const busy = useAiConnectorStore((s) => s.busy);
-  const error = useAiConnectorStore((s) => s.error);
-  const portInUse = useAiConnectorStore((s) => s.portInUse);
-  const setEnabled = useAiConnectorStore((s) => s.setEnabled);
-  const docsUrl = useDocsUrl();
-
+/** Re-read the endpoint's state while shown. */
+function useConnectorRefresh() {
   useEffect(() => {
     const refresh = () => void useAiConnectorStore.getState().refresh();
     refresh();
     const t = setInterval(refresh, REFRESH_MS);
     return () => clearInterval(t);
   }, []);
+}
 
-  const mine = ownsConnector({ status, windowLabel });
-  const elsewhere = !!status?.running && !mine;
+export function AiConnectorSection() {
+  const enabled = useAiConnectorStore((s) => s.enabled);
+  const status = useAiConnectorStore((s) => s.status);
+  const busy = useAiConnectorStore((s) => s.busy);
+  const docsUrl = useDocsUrl();
+  useConnectorRefresh();
+
   const on = !!status?.running || (enabled && busy);
 
   return (
@@ -111,6 +114,43 @@ export function AiConnectorSection() {
         )}
       </Field>
 
+      <ConnectionControls />
+      <LevelSwitches />
+      <AiAppList />
+      <ReviewButtons />
+    </Section>
+  );
+}
+
+/**
+ * Preferences ▸ Privacy & integrations ▸ AI apps: the Environment section's
+ * controls other than the switch and the levels (Preferences has rows of its
+ * own for those): connecting an app, reviewing, and the apps you answered.
+ */
+export function AiAppsManager() {
+  useConnectorRefresh();
+  return (
+    <div data-testid="ai-apps-manager">
+      <ConnectionControls />
+      <AiAppList />
+      <ReviewButtons />
+    </div>
+  );
+}
+
+/** Errors, moving AI apps to this window, "Connect an AI app…" and "Copy prompt to connect". */
+function ConnectionControls() {
+  const enabled = useAiConnectorStore((s) => s.enabled);
+  const status = useAiConnectorStore((s) => s.status);
+  const windowLabel = useAiConnectorStore((s) => s.windowLabel);
+  const busy = useAiConnectorStore((s) => s.busy);
+  const error = useAiConnectorStore((s) => s.error);
+  const portInUse = useAiConnectorStore((s) => s.portInUse);
+  const setEnabled = useAiConnectorStore((s) => s.setEnabled);
+  const mine = ownsConnector({ status, windowLabel });
+  const elsewhere = !!status?.running && !mine;
+  return (
+    <>
       {(error || portInUse || status?.error) && (
         <Field>
           {error && (
@@ -189,10 +229,7 @@ export function AiConnectorSection() {
         )}
       </div>
 
-      <LevelSwitches />
-      <AiAppList />
-      <ReviewButtons />
-    </Section>
+    </>
   );
 }
 
@@ -258,10 +295,70 @@ export const AI_ACCESS_ABOUT =
   "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, unless you turn on Edit or Run jobs below. " +
   "Turned on and off in Preferences ▸ Privacy & integrations.";
 
+/** The setting behind each level's checkbox (Preferences ▸ Privacy & integrations). */
+export const aiLevelSetting = (level: string) => `privacy.aiLevel.${level}`;
+
+interface PendingChange {
+  id: string;
+  value: unknown;
+  message: string;
+}
+
+/**
+ * Change a setting the way its Preferences row does: when its definition asks
+ * first (Edit, Run jobs), hold the change until the user confirms.
+ */
+function useSettingChange() {
+  const [pending, setPending] = useState<PendingChange | null>(null);
+  const request = async (id: string, value: unknown) => {
+    const def = await findSetting(id);
+    const message = def?.confirm?.(value, def.get?.());
+    if (message) {
+      setPending({ id, value, message });
+      return;
+    }
+    setPending(null);
+    await usePreferencesStore.getState().applySetting(id, value);
+  };
+  const confirm = async () => {
+    if (!pending) return;
+    setPending(null);
+    await usePreferencesStore.getState().applySetting(pending.id, pending.value);
+  };
+  return { pending, request, confirm, cancel: () => setPending(null) };
+}
+
+function ConfirmChange({
+  pending,
+  onConfirm,
+  onCancel,
+}: {
+  pending: PendingChange;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div
+      className="mt-1 space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px]"
+      data-testid="ai-confirm-change"
+    >
+      <p className="text-foreground">{pending.message}</p>
+      <div className="flex gap-1.5">
+        <Button size="sm" className={BTN} onClick={onConfirm}>
+          Turn on
+        </Button>
+        <Button size="sm" variant="outline" className={BTN} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** What AI apps may do: one checkbox per permission level, side by side. */
 function LevelSwitches() {
   const saved = useAiConnectorStore((s) => s.levels);
-  const setLevel = useAiConnectorStore((s) => s.setLevel);
+  const change = useSettingChange();
   const on = enabledLevels(saved);
   return (
     <Field label="May" align="start">
@@ -273,7 +370,7 @@ function LevelSwitches() {
                 className="h-3.5 w-3.5"
                 checked={on.has(l.id)}
                 disabled={l.locked}
-                onCheckedChange={(v) => setLevel(l.id, v === true)}
+                onCheckedChange={(v) => void change.request(aiLevelSetting(l.id), v === true)}
                 aria-label={l.label}
               />
               <span className="truncate">{l.label}</span>
@@ -281,6 +378,9 @@ function LevelSwitches() {
             </label>
           ))}
         </div>
+        {change.pending && (
+          <ConfirmChange pending={change.pending} onConfirm={() => void change.confirm()} onCancel={change.cancel} />
+        )}
         <Detail>Takes effect in a new chat in your AI app.</Detail>
       </div>
     </Field>

@@ -334,7 +334,7 @@ export function ConnectPanel() {
           className="w-full h-7 text-xs"
           onClick={() => setShowPairForm(true)}
         >
-          Pair a new worker
+          Add Worker
         </Button>
       ) : (
         <PairWorkerForm

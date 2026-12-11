@@ -66,6 +66,8 @@ export interface ManagedWorkerStatus {
   error: string | null;
   /** Last `sleap-connect status --json` failure (surfaced, not swallowed). */
   status_error?: string | null;
+  /** What `status_error` is: the CLI is too old for `status --json`, or another failure. */
+  status_error_kind?: "cli_too_old" | "failed" | null;
   installed: boolean;
   sleap_connect_bin: string | null;
   /** `managed_api` from `status --json`; null = absent or the command failed. */

@@ -37,6 +37,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { isTauri } from "@/platform/index";
+import { ActiveStatusErrorBanner, CliErrorDetails } from "./StatusErrorNotice";
 import {
   requestRestartSharing,
   requestStopOtherWorkers,
@@ -371,7 +372,6 @@ export function ShareComputerSection({
               <p className="text-[11px] text-muted-foreground">
                 The installed <code className="font-mono">sleap-connect</code> can&apos;t be run
                 by SLEAP yet. Update it to share this computer.
-                {status.status_error ? ` (${status.status_error})` : ""}
               </p>
             </div>
           </div>
@@ -394,6 +394,9 @@ export function ShareComputerSection({
               </>
             )}
           </Button>
+          {status.status_error && (
+            <CliErrorDetails text={status.status_error} testId="share-computer-update-details" />
+          )}
         </div>
       )}
 
@@ -546,13 +549,12 @@ export function ShareComputerSection({
         </div>
       )}
       {isActive && status?.status_error && (
-        <div
-          data-testid="share-computer-status-error"
-          className="rounded-md border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200"
-        >
-          Couldn&apos;t read the worker&apos;s status, so job counts may be out of date:{" "}
-          {status.status_error}
-        </div>
+        <ActiveStatusErrorBanner
+          statusError={status.status_error}
+          kind={status.status_error_kind}
+          updating={isInstallingSleapConnect}
+          onUpdate={() => void handleInstallSleapConnect()}
+        />
       )}
 
       {/* Network scope selector */}
@@ -756,7 +758,7 @@ export function ShareComputerSection({
             >
               <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
                 <span>
-                  Paste this pairing code in SLEAP on another device
+                  Paste it into Add Worker in SLEAP on another device
                   {fingerprint ? ` · Fingerprint ${fingerprint}` : ""}
                 </span>
                 {formatExpiry(pairCode.expires_at) && (

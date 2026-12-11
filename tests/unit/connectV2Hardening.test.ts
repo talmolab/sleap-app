@@ -99,6 +99,7 @@ describe("RELAY_TABLE Lightsail entries & HTTPS validation", () => {
       secret: fakeBytes(16, 2),
       expiresAt: 1800000000,
       relay: { url: "http://evil.example.org/" },
+      version: 1, // The current encoder refuses to make one; an old sleap1 code can carry it.
     });
     await expect(decodePairCode(insecureCode)).rejects.toThrow(PairCodeError);
   });

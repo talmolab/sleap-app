@@ -9,6 +9,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import { useConnectStore, type ConnectOptions } from "@/stores/connectStore";
 import { PairWorkerForm } from "@/components/connect/PairWorkerForm";
 import { buildPairCode, fakeBytes } from "./buildPairCode";
+import { encodePairInvite } from "@/lib/protocolV1/pairCode";
 
 afterEach(cleanup);
 
@@ -29,16 +30,16 @@ function trackedPairWithTicket(shouldThrow?: Error) {
 const inAnHour = () => Math.floor(Date.now() / 1000) + 3600;
 
 function paste(text: string) {
-  fireEvent.change(screen.getByPlaceholderText("sleap1…"), { target: { value: text } });
+  fireEvent.change(screen.getByPlaceholderText("sleap-…"), { target: { value: text } });
 }
 
 describe("PairWorkerForm", () => {
-  it("shows the primary Add a worker command always pinned to >=0.1.0a0 (no Stable 0.3 toggle) with --pair sleap2 invite", async () => {
+  it("shows the Add Worker command always pinned to >=0.1.0a0 (no Stable 0.3 toggle) with --pair sleap- code", async () => {
     render(<PairWorkerForm showCancel={false} />);
-    expect(screen.getByText(/Add a worker/i)).toBeInTheDocument();
-    expect(screen.getByText(/Run in your data folder/i)).toBeInTheDocument();
+    expect(screen.getByText("Add Worker")).toBeInTheDocument();
+    expect(screen.getByText("Run this on the worker")).toBeInTheDocument();
     await waitFor(() =>
-      expect(screen.getByTestId("worker-uvx-command").textContent).toMatch(/--pair sleap2[a-z2-7]+/),
+      expect(screen.getByTestId("worker-uvx-command").textContent).toMatch(/--pair sleap-[a-z2-7]+/),
     );
     expect(screen.getByTestId("worker-uvx-command").textContent).toContain("sleap-connect[nn]>=0.1.0a0");
     expect(screen.queryByRole("button", { name: "Stable (0.3)" })).not.toBeInTheDocument();
@@ -54,7 +55,7 @@ describe("PairWorkerForm", () => {
       expiresAt: inAnHour(),
       addrs: [{ ip: [192, 168, 1, 42], port: 9631 }],
     });
-    render(<PairWorkerForm onPaired={onPaired} showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm onPaired={onPaired} showCancel={false} />);
 
     paste(code);
     await waitFor(() =>
@@ -76,7 +77,7 @@ describe("PairWorkerForm", () => {
       expiresAt: inAnHour(),
       relay: { index: 1 },
     });
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
 
     paste(code);
     await waitFor(
@@ -86,7 +87,8 @@ describe("PairWorkerForm", () => {
     const pair = screen.getByRole("button", { name: /^Pair$/ });
     expect(pair).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText(/Worker address/), {
+    // The local probe can still be starting when the plan line first shows.
+    fireEvent.change(await screen.findByLabelText(/Worker address/, undefined, { timeout: 4000 }), {
       target: { value: "ws://127.0.0.1:9631" },
     });
     await waitFor(() => expect(pair).not.toBeDisabled());
@@ -102,7 +104,7 @@ describe("PairWorkerForm", () => {
       secret: fakeBytes(16, 101),
       expiresAt: inAnHour(),
     });
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
 
     paste(code);
 
@@ -119,10 +121,10 @@ describe("PairWorkerForm", () => {
       expiresAt: Math.floor(Date.now() / 1000) - 600,
       addrs: [{ ip: [192, 168, 1, 42], port: 9631 }],
     });
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
 
     paste(expired);
-    await waitFor(() => expect(screen.getByText(/This code expired 10 min ago/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/This code expired. Get a fresh one from the worker./)).toBeInTheDocument());
     expect(screen.getByRole("button", { name: /^Pair$/ })).toBeDisabled();
 
     paste("hello");
@@ -135,7 +137,7 @@ describe("PairWorkerForm", () => {
   it("still takes a legacy JSON ticket", async () => {
     const { fn: pairWithTicket, calls } = trackedPairWithTicket();
     useConnectStore.setState({ pairWithTicket });
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
 
     paste('{"node_id":"n1","secret":"s","addrs":["ws://10.0.0.1:9631"]}');
     await waitFor(() => expect(screen.getByRole("button", { name: /^Pair$/ })).not.toBeDisabled());
@@ -149,7 +151,7 @@ describe("PairWorkerForm", () => {
     const { fn: pairWithTicket } = trackedPairWithTicket(new Error("bad ticket"));
     useConnectStore.setState({ pairWithTicket });
     const onPaired = vi.fn();
-    render(<PairWorkerForm onPaired={onPaired} showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm onPaired={onPaired} showCancel={false} />);
 
     paste('{"node_id":"n1","secret":"s","addrs":["ws://10.0.0.1:9631"]}');
     await waitFor(() => expect(screen.getByRole("button", { name: /^Pair$/ })).not.toBeDisabled());
@@ -160,19 +162,19 @@ describe("PairWorkerForm", () => {
   });
 
   it("keeps the address box under Advanced until it's needed", async () => {
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
     expect(screen.queryByLabelText(/Worker address/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Advanced: connect by address/ }));
     expect(screen.getByLabelText(/Worker address/)).toBeInTheDocument();
   });
 
   it("disables Pair until a code is pasted", () => {
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
     expect(screen.getByRole("button", { name: /^Pair$/ })).toBeDisabled();
   });
 
   it("shows its one line of help, and never transport names", () => {
-    render(<PairWorkerForm showCancel={false} defaultPasteOpen />);
+    render(<PairWorkerForm showCancel={false} />);
     expect(screen.getByText("sleap-connect serve")).toBeInTheDocument();
     expect(screen.getByText("sleap-connect pair")).toBeInTheDocument();
     expect(screen.getByText(/printed on the worker/)).toBeInTheDocument();
@@ -189,5 +191,53 @@ describe("PairWorkerForm", () => {
     render(<PairWorkerForm showCancel onCancel={onCancel} />);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the paste box below the command, always open", () => {
+    render(<PairWorkerForm showCancel={false} />);
+    expect(screen.getByText("Or paste the worker's code")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("sleap-…")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/sleap1|sleap2/);
+  });
+
+  it("says SLEAP's own code belongs on the worker", async () => {
+    render(<PairWorkerForm showCancel={false} />);
+    paste(await encodePairInvite({ secret: "ZGVmZ2hpamtsbW5vcHFycw", expires_at: inAnHour(), ws_port: 9631 }));
+
+    await waitFor(() =>
+      expect(
+        screen.getByText("That code is for the worker. Run the command above, or paste it at the worker's prompt."),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: /^Pair$/ })).toBeDisabled();
+  });
+
+  it("says a truncated code looks incomplete", async () => {
+    const code = await buildPairCode({ nodeId: fakeBytes(32), secret: fakeBytes(16, 101), expiresAt: inAnHour() });
+    render(<PairWorkerForm showCancel={false} />);
+    paste(code.slice(0, -15));
+
+    await waitFor(() => expect(screen.getByText("This code looks incomplete. Copy it again.")).toBeInTheDocument());
+  });
+
+  it("'Copy code only' copies just SLEAP's code, the one inside the command", async () => {
+    let copied: string | null = null;
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (t: string) => void (copied = t) },
+    });
+    try {
+      render(<PairWorkerForm showCancel={false} />);
+      const button = await screen.findByRole("button", { name: "Copy code only" });
+      const command = screen.getByTestId("worker-uvx-command").textContent ?? "";
+      fireEvent.click(button);
+      await waitFor(() => expect(copied).not.toBeNull());
+      expect(copied!).toMatch(/^sleap-[a-z2-7]+$/);
+      expect(command).toContain(`--pair ${copied}`);
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
   });
 });

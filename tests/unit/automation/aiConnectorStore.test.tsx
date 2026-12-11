@@ -1,6 +1,6 @@
 // Why: AI apps may only reach SLEAP while the user has the setting on, through one window, on the port they know, and only once the user allowed each app.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
 import {
   useAiConnectorStore,
   setConnectorBackend,
@@ -145,6 +145,48 @@ describe("AI connector setting", () => {
     expect(screen.queryByRole("button", { name: "Turn on in Preferences" })).toBeNull();
     fireEvent.click(screen.getByTestId("ai-connect-app"));
     expect(useAiConnectorStore.getState().connectOpen).toBe(true);
+  });
+});
+
+describe("AI apps in both places", () => {
+  // Why: Preferences shows the panel's connection controls too (its own row),
+  // so apps can be connected and revoked from either place; the switch itself
+  // stays in Preferences only.
+  it("Preferences has an AI apps row drawing the same manager", async () => {
+    const { getSetting } = await import("@/lib/settings/registry");
+    const row = getSetting("privacy.aiApps");
+    expect(row?.page).toBe("privacy");
+    expect(row?.alsoIn).toBe("Environment panel ▸ AI apps");
+    expect(getSetting("privacy.aiConnector")?.alsoIn).toBeUndefined();
+    if (row?.control.kind !== "custom") throw new Error("expected a custom row");
+    useAiConnectorStore.setState({
+      clients: { "claude-ai": { name: "claude-ai", label: "Claude Desktop", decision: "allowed", decidedAt: 1 } },
+    });
+    fakeBackend("main");
+    render(<>{row.control.render()}</>);
+    expect(screen.getByTestId("ai-apps-manager")).toBeTruthy();
+    expect(screen.getByTestId("ai-app-list").textContent).toContain("Claude Desktop");
+  });
+
+  // Why: the panel's level checkboxes skipped the "asks first" prompt that
+  // Preferences shows for Edit; they now change the same setting.
+  it("the panel's Edit checkbox asks first, like Preferences", async () => {
+    const { enabledLevels } = await import("@/automation/levels");
+    fakeBackend("main");
+    render(<AiConnectorSection />);
+    const edit = screen.getByRole("checkbox", { name: "Edit" });
+    await act(async () => {
+      fireEvent.click(edit);
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(screen.getByTestId("ai-confirm-change")).toBeTruthy();
+    expect(enabledLevels(useAiConnectorStore.getState().levels).has("edit")).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    await waitFor(() => expect(enabledLevels(useAiConnectorStore.getState().levels).has("edit")).toBe(true));
+    expect(screen.queryByTestId("ai-confirm-change")).toBeNull();
   });
 });
 

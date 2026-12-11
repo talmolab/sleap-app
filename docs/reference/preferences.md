@@ -200,6 +200,7 @@ What SLEAP sends, and what may control it. See [Usage Data](../usage-data.md).
 |---|---|---|---|---|---|
 | [**Share usage data**](../usage-data.md#turning-it-off) | Anonymous feature counts and errors. Never file names, paths or anything you typed. Reset leaves it alone. | On | Help ▸ Share Usage Data | Right away. |  |
 | [**Allow AI apps to control SLEAP**](../installation.md#ai-apps) | Lets AI apps on this computer work with the open project, as far as the levels below allow. Asks first. | Off | — | Right away. | Yes |
+| [**AI apps**](../installation.md#ai-apps) | Connect an AI app, review what it suggested, and revoke apps you allowed. | — | Environment panel ▸ AI apps | — | Yes |
 | [**Suggest**](../installation.md#ai-apps) | Propose changes. Nothing changes until you accept them. Asks first. | On | Environment panel ▸ AI apps | Right away. | Yes |
 | [**Navigate**](../installation.md#ai-apps) | Move your view: frames, instances, panels, Label QC and recent projects. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
 | [**Edit**](../installation.md#ai-apps) | Change labels directly. Each change is one Undo step named after the app. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |

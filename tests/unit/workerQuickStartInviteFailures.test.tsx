@@ -67,7 +67,7 @@ describe("WorkerQuickStart invite failures (desktop)", () => {
     expect(alert).toHaveTextContent(/This computer \/ SSH tunnel/);
     expect(screen.queryByTestId("worker-uvx-command")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Copy worker command/i })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Copy command to start listening/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Copy the command or code to start listening/)).not.toBeInTheDocument();
 
     // Retrying starts a fresh session.
     fireEvent.click(screen.getByRole("button", { name: /Try again/i }));
