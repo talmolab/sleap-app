@@ -34,11 +34,14 @@ export function BoxCategoryTrainingNotes({
   onUpdate,
   disabled = false,
   size = "sm",
+  compact = false,
 }: {
   detector: ConfigFile;
   onUpdate: (updates: Partial<ConfigHyperparams>) => void;
   disabled?: boolean;
   size?: "sm" | "md";
+  /** Training panel: the ignore-region settings live in Full Configuration; a set one shows as a line. */
+  compact?: boolean;
 }) {
   const labels = useAppStore((s) => s.labels);
   const overlayVersion = useAppStore((s) => s.overlayVersion);
@@ -77,7 +80,13 @@ export function BoxCategoryTrainingNotes({
           This detector's classes are fixed to {info.fixed.join(", ")}: boxes of {skipped.join(", ")} are left out of training.
         </p>
       )}
-      {isDetr ? (
+      {isDetr && compact ? (
+        hp.ignoreBoxCategory && (
+          <p className={`${text} text-muted-foreground`} data-testid="ignore-summary">
+            Ignore regions: "{hp.ignoreBoxCategory}" boxes.
+          </p>
+        )
+      ) : isDetr ? (
         <>
           <div className="flex items-center justify-between gap-2">
             <span className={`${text} text-muted-foreground shrink-0 flex items-center gap-1`}>

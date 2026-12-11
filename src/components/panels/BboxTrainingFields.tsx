@@ -163,6 +163,7 @@ export function BboxTrainingFields({
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
           size={size}
+          compact={size === "sm"}
         />
       )}
       {detector && (
@@ -171,7 +172,15 @@ export function BboxTrainingFields({
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
           size={size}
+          compact={size === "sm"}
         />
+      )}
+      {detector && size === "sm" && (
+        <p className={`${text} text-muted-foreground`} data-testid="detector-more-options">
+          {detector.modelType === "bbox_detr"
+            ? "More DETR options (queries, decoder, resize, augmentation, ignore regions, Best model by) are in Full Configuration."
+            : "Detector augmentation and Best model by are in Full Configuration."}
+        </p>
       )}
       {detector && (
         <BoxCategoryTrainingNotes
@@ -179,6 +188,7 @@ export function BboxTrainingFields({
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
           size={size}
+          compact={size === "sm"}
         />
       )}
       {instance && (

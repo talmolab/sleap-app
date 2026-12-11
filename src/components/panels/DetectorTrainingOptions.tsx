@@ -30,11 +30,14 @@ export function DetectorTrainingOptions({
   onUpdate,
   disabled = false,
   size = "sm",
+  compact = false,
 }: {
   detector: ConfigFile;
   onUpdate: (updates: Partial<ConfigHyperparams>) => void;
   disabled?: boolean;
   size?: "sm" | "md";
+  /** Training panel: these options live in Full Configuration; only a problem with them shows here. */
+  compact?: boolean;
 }) {
   const hp = detector.hyperparams;
   const isDetr = detector.modelType === "bbox_detr";
@@ -58,6 +61,10 @@ export function DetectorTrainingOptions({
     <NumberInput min={0} max={1} step={0.05} value={value} onCommit={onCommit} className={`${control} w-16`} disabled={disabled} aria-label={ariaLabel} />
   );
   const selectProblem = bboxSelectMetricProblem(hp);
+
+  if (compact) {
+    return selectProblem ? <p className={`${text} text-yellow-400`} data-testid="best-model-problem">{selectProblem}</p> : null;
+  }
 
   return (
     <div className="space-y-1.5" data-testid="detector-training-options">
