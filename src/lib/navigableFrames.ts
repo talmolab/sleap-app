@@ -229,3 +229,97 @@ export function navigableDomain(
       return null;
   }
 }
+
+/**
+ * Sorted frame indices of `video` when its only images are the frames embedded
+ * in a `.pkg.slp` and those leave gaps, else `null`.
+ *
+ * `Video.embeddedFrameIndices` is non-null only while the video reads from its
+ * embedded-image backend. Relinking the video to its source (Videos ▸ Replace
+ * Video swaps in a normal decoded video) makes it `null`, so this turns off by
+ * itself with no reload. A package that embeds every frame has no gaps to skip
+ * and also yields `null`.
+ */
+export function sparseEmbeddedFrameIndices(video: Video | null): number[] | null {
+  // Not gated on `hasEmbeddedImages`: a `.pkg.slp` added as a video source of
+  // another project reads through the same embedded backend.
+  if (!video) return null;
+  // `embeddedFrameIndices` dedupes and sorts on every read, and this runs on
+  // every step and playback tick: reuse the answer until the backend (relink)
+  // or the frame count changes.
+  const total = video.shape?.[0];
+  const hit = sparseEmbeddedCache.get(video);
+  if (hit && hit.backend === video.backend && hit.total === total) return hit.result;
+  const result = computeSparseEmbedded(video.embeddedFrameIndices, total);
+  sparseEmbeddedCache.set(video, { backend: video.backend, total, result });
+  return result;
+}
+
+const sparseEmbeddedCache = new WeakMap<
+  Video,
+  { backend: Video["backend"]; total: number | undefined; result: number[] | null }
+>();
+
+function computeSparseEmbedded(
+  indices: number[] | null,
+  total: number | undefined
+): number[] | null {
+  if (!indices || indices.length === 0) return null;
+  // Every frame embedded (0 through the last, no gaps): nothing to skip.
+  if (
+    typeof total === "number" &&
+    indices.length >= total &&
+    indices[0] === 0 &&
+    indices[indices.length - 1] === indices.length - 1
+  ) {
+    return null;
+  }
+  return indices;
+}
+
+/**
+ * Whether navigation snaps to embedded frames: the "Skip frames without
+ * images" preference is on, the video is a sparse embedded-only one
+ * ({@link sparseEmbeddedFrameIndices}), and the chosen scope is "all" (or
+ * "imaged", which already means the same thing). An explicit "labeled" or
+ * "suggested" scope keeps its own behavior.
+ */
+export function embeddedSnapActive(
+  video: Video | null,
+  mode: NavigationDomain,
+  snapPref: boolean
+): boolean {
+  if (!snapPref) return false;
+  if (mode !== "all" && mode !== "imaged") return false;
+  return sparseEmbeddedFrameIndices(video) !== null;
+}
+
+/**
+ * The scope navigation actually uses: `mode`, except that "all" becomes
+ * "imaged" while {@link embeddedSnapActive}. Stepping, playback and the
+ * seekbar all read this, so the snapping lives in one place.
+ */
+export function effectiveNavigationDomain(
+  video: Video | null,
+  mode: NavigationDomain,
+  snapPref: boolean
+): NavigationDomain {
+  return mode === "all" && embeddedSnapActive(video, mode, snapPref) ? "imaged" : mode;
+}
+
+/**
+ * Where a free seek to `target` (go to frame, first/last frame, opening a
+ * video) lands: the nearest embedded frame while {@link embeddedSnapActive},
+ * else `target` unchanged. Ties go to the earlier frame.
+ */
+export function snapSeekTarget(
+  video: Video | null,
+  mode: NavigationDomain,
+  snapPref: boolean,
+  target: number
+): number {
+  if (!embeddedSnapActive(video, mode, snapPref)) return target;
+  const domain = sparseEmbeddedFrameIndices(video);
+  if (!domain) return target;
+  return nearestFrameInDomain(domain, target) ?? target;
+}

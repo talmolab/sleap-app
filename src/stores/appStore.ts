@@ -49,7 +49,13 @@ import {
   sanitizeRecentProjects,
   type RecentProject,
 } from "@/lib/recentProjects";
-import { stepLabeled, type NavigationDomain } from "@/lib/navigableFrames";
+import {
+  stepLabeled,
+  effectiveNavigationDomain,
+  embeddedSnapActive,
+  snapSeekTarget,
+  type NavigationDomain,
+} from "@/lib/navigableFrames";
 import {
   DEFAULT_PACKAGE_IMAGE,
   normalizePackageImage,
@@ -349,6 +355,8 @@ export interface AppState extends PoseStyleState {
   showMeanNodeScore: boolean;
   // Edge and marker widths, opacities and outline colors (PoseStyleState, lib/poseStyle.ts)
   // replaced PyQt's all-or-nothing `boldLines`, which loading migrates. Persisted.
+  /** Draw the "Track: <name>" label above tracked instances on the canvas. Default on. Persisted. */
+  showTrackNames: boolean;
   /** Append the ` (0.81)` prediction score to on-canvas track labels. Default off (#316). Persisted. */
   showTrackScore: boolean;
   /**
@@ -499,6 +507,12 @@ export interface AppState extends PoseStyleState {
   showSeekbarHeader: boolean;
   /** Which frames stepping/playback/seekbar are confined to (#137). */
   navigationDomain: NavigationDomain;
+  /**
+   * Skip frames without images: while a `.pkg.slp` video can only show its
+   * embedded frames (source video not loaded), the "all frames" scope steps,
+   * plays and seeks between those frames only. On by default. Persisted.
+   */
+  snapToEmbeddedFrames: boolean;
   /**
    * Create local low-res scrub proxies for network (SMB/NAS) videos so
    * scrubbing stays smooth without re-reading the remote file each frame.
@@ -895,7 +909,12 @@ export interface AppState extends PoseStyleState {
   setVideo: (video: Video) => void;
   markVideoUpdated: () => void;
   bumpBackendSwapNonce: () => void;
-  setFrameIdx: (idx: number, opts?: { keepPlaying?: boolean }) => void;
+  /**
+   * `snap`: a free seek (go to frame, first/last frame) that lands on the
+   * nearest embedded frame while "Skip frames without images" applies. Jumps to
+   * a specific frame that has data (labeled frame, suggestion) leave it off.
+   */
+  setFrameIdx: (idx: number, opts?: { keepPlaying?: boolean; snap?: boolean }) => void;
   incrementFrameIdx: (step: number, opts?: { keepPlaying?: boolean }) => void;
   setIsPlaying: (playing: boolean) => void;
   togglePlay: () => void;
@@ -1106,6 +1125,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showNonVisibleNodes",
   "showCrosshair",
   "colorPredicted",
+  "showTrackNames",
   "showTrackScore",
   "showMeanNodeScore",
   ...POSE_STYLE_KEYS,
@@ -1134,6 +1154,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "seekbarTracksHeight",
   "showSeekbarHeader",
   "navigationDomain",
+  "snapToEmbeddedFrames",
   "scrubProxyEnabled",
   "videoFrameCacheSize",
   "videoDecodeLookahead",
@@ -1275,6 +1296,7 @@ export const useAppStore = create<AppState>()(
       colorPredicted: false,
       showMeanNodeScore: false,
       ...POSE_STYLE_DEFAULTS,
+      showTrackNames: true,
       showTrackScore: false,
       showLabelingHints: true,
       hasSeenLabelingHintsPrompt: false,
@@ -1325,6 +1347,7 @@ export const useAppStore = create<AppState>()(
       seekbarTracksHeight: 0, // 0 = auto-size to track count
       showSeekbarHeader: true,
       navigationDomain: "all" as NavigationDomain,
+      snapToEmbeddedFrames: true,
       scrubProxyEnabled: false,
       // sleap-io.js's own defaults (see lib/videoBuffers.ts).
       videoFrameCacheSize: 120,
@@ -1503,7 +1526,13 @@ export const useAppStore = create<AppState>()(
           if (labels.skeletons.length > 0) {
             state.skeleton = labels.skeletons[0];
           }
-          state.frameIdx = 0;
+          // A pkg.slp video showing only its embedded frames opens on the first.
+          state.frameIdx = snapSeekTarget(
+            labels.videos[0] ?? null,
+            state.navigationDomain,
+            state.snapToEmbeddedFrames,
+            0
+          );
           state.instance = null;
           state.labeledFrame = null;
           // setLabels sets video/frame directly (not via setVideo), so drop any
@@ -1552,7 +1581,13 @@ export const useAppStore = create<AppState>()(
               }
             }
           }
-          state.frameIdx = targetFrameIdx;
+          // A pkg.slp video showing only its embedded frames: land on one.
+          state.frameIdx = snapSeekTarget(
+            video,
+            state.navigationDomain,
+            state.snapToEmbeddedFrames,
+            targetFrameIdx
+          );
           state.instance = null;
           state.labeledFrame = null;
         }),
@@ -1586,7 +1621,11 @@ export const useAppStore = create<AppState>()(
           state.backendSwapNonce += 1;
         }),
 
-      setFrameIdx: (idx, opts) =>
+      setFrameIdx: (idx, opts) => {
+        if (opts?.snap) {
+          const { video, navigationDomain, snapToEmbeddedFrames } = get();
+          idx = snapSeekTarget(video, navigationDomain, snapToEmbeddedFrames, idx);
+        }
         set((state) => {
           // Rule #3 (scrub-proxy v2): a seek pauses playback. Every user-driven
           // seek funnels through here, so pausing centrally covers the seekbar,
@@ -1620,10 +1659,12 @@ export const useAppStore = create<AppState>()(
           } else {
             state.labeledFrame = null;
           }
-        }),
+        });
+      },
 
       incrementFrameIdx: (step, opts) => {
-        const { video, frameIdx, navigationDomain, labels, editSeq } = get();
+        const { video, frameIdx, navigationDomain, snapToEmbeddedFrames, labels, editSeq } =
+          get();
         if (!video) return;
 
         // Confined navigation (#137): in "labeled"/"imaged" mode, step within
@@ -1632,10 +1673,12 @@ export const useAppStore = create<AppState>()(
         // exhausted one falls through to dense stepping so we never trap.
         // Cached on editSeq so held arrow keys / playback ticks reuse one scan
         // instead of re-walking every frame each step (Cluster B).
+        // "Skip frames without images" turns "all" into "imaged" on a pkg.slp
+        // video whose source isn't loaded.
         const domain = cachedNavigableDomain(
           labels,
           video,
-          navigationDomain,
+          effectiveNavigationDomain(video, navigationDomain, snapToEmbeddedFrames),
           editSeq
         );
         if (domain && domain.length > 0) {
@@ -1684,7 +1727,16 @@ export const useAppStore = create<AppState>()(
         set((state) => {
           const order: NavigationDomain[] = ["all", "labeled", "suggested", "imaged"];
           const i = order.indexOf(state.navigationDomain);
-          state.navigationDomain = order[(i + 1) % order.length];
+          let next = order[(i + 1) % order.length];
+          // While "Skip frames without images" already makes "all" step through
+          // the embedded frames, "imaged" would look and act the same: skip it.
+          if (
+            next === "imaged" &&
+            embeddedSnapActive(state.video as Video | null, "all", state.snapToEmbeddedFrames)
+          ) {
+            next = "all";
+          }
+          state.navigationDomain = next;
         }),
 
       setInstanceHidden: (instance, hidden) =>
@@ -2572,6 +2624,10 @@ export const useAppStore = create<AppState>()(
           overlayModelPaths: [],
           // Migrate the pre-tri-state #137 boolean to the navigationDomain enum.
           navigationDomain: navigationDomainFromPersisted(p),
+          snapToEmbeddedFrames:
+            typeof p.snapToEmbeddedFrames === "boolean"
+              ? p.snapToEmbeddedFrames
+              : current.snapToEmbeddedFrames,
           // A hand-edited or corrupt step size would make Ctrl+arrow jump
           // nowhere (or NaN frames): fall back to the default.
           mediumStepSize: isValidStepSize(p.mediumStepSize) ? p.mediumStepSize : current.mediumStepSize,

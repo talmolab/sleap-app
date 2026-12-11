@@ -11,6 +11,8 @@ import {
   clipScalePreset,
   clipTrailStyle,
   initialClipOverlayStyle,
+  runClipExport,
+  type ClipDrawContext,
   type ClipOverlayViewSettings,
 } from "@/lib/videoExport";
 
@@ -18,6 +20,7 @@ const VIEW: ClipOverlayViewSettings = {
   distinctlyColor: "track",
   palette: "alphabet",
   showLabels: true,
+  showTrackNames: true,
   nodeLabelSize: 10,
   markerSize: 6,
   edgeWidth: 2,
@@ -92,6 +95,12 @@ describe("initialClipOverlayStyle", () => {
     expect(s.palette).toBe("sleap-io/tableau10");
     expect(s.showNodeNames).toBe(true);
     expect(s.nodeLabelSize).toBe(10);
+  });
+
+  it("starts with the View's track names and passes them to the renderer", () => {
+    expect(initialClipOverlayStyle({ ...VIEW, showTrackNames: false }).showTrackNames).toBe(false);
+    const s = { ...initialClipOverlayStyle(VIEW), showTrackNames: false };
+    expect(clipOverlayRenderOptions(s).showTrackNames).toBe(false);
   });
 
   it("passes node names and their size to the renderer", () => {
@@ -236,5 +245,62 @@ describe("solid poses (sleap-io / PyQt clip look)", () => {
     expect(calls.filter((c) => c === "stroke")).toHaveLength(1);
     expect(calls).not.toContain("fill");
     expect(lineWidths).toContain(2); // 0.4 × marker size
+  });
+});
+
+describe("exported frames follow the clip's Track names choice", () => {
+  /** Exports 2 frames through the real renderer, as ExportClipDialog builds its options; returns every text drawn. */
+  async function exportTexts(showTrackNames: boolean): Promise<string[]> {
+    const texts: string[] = [];
+    const ctx = new Proxy(
+      {},
+      {
+        get(_t, prop) {
+          if (prop === "measureText") return () => ({ width: 20 }) as TextMetrics;
+          if (prop === "fillText") return (text: string) => texts.push(text);
+          return () => {};
+        },
+        set: () => true,
+      }
+    ) as unknown as ClipDrawContext;
+    const tracked = { ...inst(), isPredicted: true, trackName: "mouse1", score: 0.9 };
+    const style = { ...initialClipOverlayStyle(VIEW), showNodeNames: false, showTrackNames };
+    await runClipExport(
+      {
+        range: { start: 0, end: 1, count: 2 },
+        fps: 30,
+        scale: 1,
+        sourceWidth: 100,
+        sourceHeight: 80,
+        output: { width: 100, height: 80 },
+        renderOptions: {
+          edgeStyle: "Line",
+          showInstances: true,
+          showNonVisibleNodes: true,
+          showTrackScore: false,
+          ...clipOverlayRenderOptions(style),
+        },
+      },
+      {
+        decodeFrame: async () => null,
+        overlayForFrame: () => [tracked],
+        ctx,
+        encoder: {
+          start: async () => {},
+          addFrame: async () => {},
+          finalize: async () => new Uint8Array(),
+          cancel: async () => {},
+        },
+      }
+    );
+    return texts;
+  }
+
+  it("burns in track names when on", async () => {
+    expect((await exportTexts(true)).filter((t) => t === "Track: mouse1")).toHaveLength(2);
+  });
+
+  it("draws no track names when off, whatever the View shows", async () => {
+    expect((await exportTexts(false)).some((t) => t.startsWith("Track:"))).toBe(false);
   });
 });

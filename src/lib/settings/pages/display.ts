@@ -1,7 +1,7 @@
 /** Display, and Magnifier & trails: how frames are drawn. All of these redraw the canvas. */
 
 import { useAppStore } from "@/stores/appStore";
-import { PALETTES } from "@/lib/colorPalettes";
+import { PALETTE_INFO, PALETTE_KIND_LABELS, rgbToCSS } from "@/lib/colorPalettes";
 import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { MARKER_OUTLINE_COLORS, POSE_STYLE_LIMITS } from "@/lib/poseStyle";
 import { appSetting } from "../adapters";
@@ -12,7 +12,15 @@ const onOff = (v: unknown) => (v ? "On" : "Off");
 const px = (v: unknown) => `${v} px`;
 const pct = (v: unknown) => `${v}%`;
 
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// Every palette, grouped by kind, with its colors and a note.
+const PALETTE_OPTIONS = PALETTE_INFO.map((p) => ({
+  value: p.name,
+  label: p.label,
+  group: PALETTE_KIND_LABELS[p.kind],
+  hint: p.note,
+  swatches: (p.gradient?.stops ?? p.colors).map((c) => rgbToCSS(c)),
+  gradient: p.gradient !== undefined,
+}));
 
 const OUTLINE_COLOR_CONTROL = { kind: "select", options: MARKER_OUTLINE_COLORS } as const;
 const outlineColorLabel = (v: unknown) => MARKER_OUTLINE_COLORS.find((o) => o.value === v)?.label ?? String(v);
@@ -37,9 +45,9 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     label: "Palette",
     description: "Colors given to instances, tracks or nodes.",
     docs: "guides/view#color",
-    aliases: ["colors", "color scheme"],
-    control: { kind: "select", options: Object.keys(PALETTES).map((name) => ({ value: name, label: titleCase(name) })) },
-    format: (v) => titleCase(String(v)),
+    aliases: ["colors", "color scheme", "colorblind", "colourblind", "color blind"],
+    control: { kind: "select", options: PALETTE_OPTIONS },
+    format: (v) => PALETTE_INFO.find((p) => p.name === v)?.label ?? String(v),
     ...appSetting("palette", draw),
   },
   {
@@ -334,12 +342,27 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     ...appSetting("showCentroids", draw),
   },
   {
+    id: "display.showTrackNames",
+    page: "display",
+    section: "What's drawn",
+    label: "Show track names",
+    description: "The \"Track: name\" label above each tracked instance.",
+    docs: "guides/tracks#seeing-tracks",
+    alsoIn: "View ▸ Show Track Names · Shift+T",
+    aliases: ["track labels", "hide track labels"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("showTrackNames", draw),
+  },
+  {
     id: "display.showTrackScore",
     page: "display",
     section: "What's drawn",
     label: "Show track scores",
     description: "Adds the tracking score after each track name.",
     docs: "guides/tracks#seeing-tracks",
+    locked: () =>
+      useAppStore.getState().showTrackNames ? null : "Track scores follow track names: turn on Show track names to see them.",
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("showTrackScore", draw),

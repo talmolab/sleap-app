@@ -103,6 +103,8 @@ export interface RenderOptions {
   colorPredicted: boolean;
   /** Append the ` (0.81)` prediction score to track labels. Default off (#316). */
   showTrackScore: boolean;
+  /** Draw the "Track: <name>" label above tracked instances. Default on. */
+  showTrackNames?: boolean;
   /** Opacity (0-1) of nodes and edges, on top of their own styling; labels stay opaque (#278). Default 1. */
   poseOpacity?: number;
   /**
@@ -299,6 +301,7 @@ export function renderInstances(
   // collects scene-space label boxes so overlapping labels get nudged upward.
   const placed: Array<[number, number, number, number]> = [];
   for (const instance of sorted) {
+    if (opts.showTrackNames === false) break;
     if (!instance.visible || !instance.trackName) continue;
     if (!(instance.isSelected || (instance.isPredicted && opts.colorPredicted))) continue;
     renderTrackLabel(

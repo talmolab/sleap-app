@@ -56,6 +56,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Show non-visible nodes**](../guides/labeling.md#visibility) | Draws nodes marked not visible as hollow markers. | On | View ▸ Show Non-Visible Nodes · Shift+V | Right away. |  |
 | [**Show bounding boxes**](../guides/view.md#what-gets-drawn) | Boxes you drew or a model predicted. | On | — | Right away. |  |
 | [**Show centroids**](../guides/view.md#what-gets-drawn) | Drawn or predicted centroid points. | On | — | Right away. |  |
+| [**Show track names**](../guides/tracks.md#seeing-tracks) | The "Track: name" label above each tracked instance. | On | View ▸ Show Track Names · Shift+T | Right away. |  |
 | [**Show track scores**](../guides/tracks.md#seeing-tracks) | Adds the tracking score after each track name. | Off | — | Right away. |  |
 | [**Mean node score column**](../guides/view.md#what-gets-drawn) | Adds a mean node score column to the Instances panel. | Off | — | Right away. |  |
 | [**Boxes around poses**](../guides/view.md#what-gets-drawn) | Outlines each pose's points. Display only; nothing is added to the project. | Off | — | Right away. |  |
@@ -92,6 +93,7 @@ How far the arrow keys jump, which frames they visit, the seekbar, and how much 
 | [**Medium step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS). | 10 frames | — | Right away. |  |
 | [**Large step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right. | 100 frames | — | Right away. |  |
 | [**Frames to step through**](../guides/navigation.md#navigation-scope) | Which frames the arrow keys visit. | All frames | Go ▸ Navigate … · the seekbar's scope button | Right away. |  |
+| [**Skip frames without images**](../guides/navigation.md#frames-without-images) | In a .pkg.slp whose video isn't loaded, move only between saved frames. | On | — | Right away. |  |
 | [**Show seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic row above the seekbar. Hidden anyway while the video has no labels. | On | Tracks ▸ Seekbar Header ▸ Show Seekbar Graph · the graph picker's Hide Graph | Right away. |  |
 | [**Seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic drawn above the seekbar. | Instance Count | Tracks ▸ Seekbar Header · the seekbar's graph picker | Right away. |  |
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |

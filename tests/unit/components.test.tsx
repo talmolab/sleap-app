@@ -360,12 +360,13 @@ describe("Component rendering", () => {
         } as unknown as import("@/types").Labels,
         projectLoaded: true,
         video: vid as unknown as import("@/types").Video,
-        // 0-based inclusive [4, 9] -> displayed 0-based as "Frames 4-9 selected".
+        // 0-based inclusive [4, 9] -> displayed 0-based as "Frames 4-9 selected",
+        // with the count of frames (6) after it.
         frameRange: [4, 9],
       });
       const { StatusBar } = await import("@/components/layout/StatusBar");
       render(<StatusBar />);
-      expect(screen.getByText(fullText(/Frames 4-9 selected/))).toBeInTheDocument();
+      expect(screen.getByText(fullText(/Frames 4-9 selected \(6\)/))).toBeInTheDocument();
     });
   });
 

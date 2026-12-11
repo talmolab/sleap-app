@@ -587,6 +587,8 @@ export interface ClipOverlayStyle {
   showEdges: boolean;
   /** Node names next to each node (PyQt clips have none; the View shows them by default). */
   showNodeNames: boolean;
+  /** "Track: <name>" above each tracked instance (the View's Show Track Names). */
+  showTrackNames: boolean;
   nodeLabelSize: number;
   showTrails: boolean;
   trailLength: number;
@@ -619,6 +621,7 @@ export interface ClipOverlayViewSettings {
   distinctlyColor: ColorTarget;
   palette: string;
   showLabels: boolean;
+  showTrackNames: boolean;
   nodeLabelSize: number;
   markerSize: number;
   /** Width of your labels' edges (Preferences ▸ Display ▸ Edge width). */
@@ -653,6 +656,7 @@ export function initialClipOverlayStyle(view: ClipOverlayViewSettings): ClipOver
     showNodes: true,
     showEdges: view.showEdges,
     showNodeNames: view.showLabels,
+    showTrackNames: view.showTrackNames,
     nodeLabelSize: view.nodeLabelSize,
     showTrails: view.trailLength > 0,
     trailLength: view.trailLength > 0 ? view.trailLength : DEFAULT_CLIP_TRAIL_LENGTH,
@@ -678,6 +682,7 @@ export function clipOverlayRenderOptions(
   | "showNodes"
   | "showEdges"
   | "showLabels"
+  | "showTrackNames"
   | "nodeLabelSize"
   | "solidPoses"
   | "colorPredicted"
@@ -692,6 +697,7 @@ export function clipOverlayRenderOptions(
     showNodes: style.showNodes,
     showEdges: style.showEdges,
     showLabels: style.showNodeNames,
+    showTrackNames: style.showTrackNames,
     nodeLabelSize: style.nodeLabelSize,
     // sleap-io's render_video look (PyQt's Render Clip): solid markers and
     // edges, predictions drawn and colored like user instances.
@@ -828,13 +834,13 @@ export function buildExportRenderedInstances(
     const paint = !(isPredicted && !opts.colorPredicted);
     const nodeColors =
       resolvedColorTarget === "node" && paint
-        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(opts.palette, nIdx))
+        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(opts.palette, nIdx, skeleton.nodes.length))
         : undefined;
 
     const edgeIndices = skeleton.edgeIndices;
     const edgeColors =
       resolvedColorTarget === "edge" && paint
-        ? edgeIndices.map((_, eIdx) => getPaletteColor(opts.palette, eIdx))
+        ? edgeIndices.map((_, eIdx) => getPaletteColor(opts.palette, eIdx, edgeIndices.length))
         : undefined;
 
     const nodes: RenderedNode[] = inst.points.map((point, nIdx) => {
