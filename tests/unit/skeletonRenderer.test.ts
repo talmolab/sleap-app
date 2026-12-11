@@ -146,22 +146,26 @@ describe("hit-testing honors per-instance visibility", () => {
 });
 
 describe("predicted instances use their track/instance color, not a fixed hue (#267)", () => {
-  it("renders a predicted node's stroke in its computed instance color when colorPredicted is on", () => {
+  it("renders a predicted node marker in its computed instance color when colorPredicted is on", () => {
     const ctx = mockCtxRecordingStyles();
     const predicted = inst({
       isPredicted: true,
       color: [10, 20, 30],
       nodes: [{ x: 1, y: 1, visible: true, complete: true, name: "n" }],
     });
-    renderInstances(ctx, [predicted], { showInstances: true, colorPredicted: true });
-    const strokes = ctx.__styles.strokeStyle;
-    // The node marker's stroke must be the instance's own color -- never a
-    // hardcoded color unrelated to the instance/track.
-    expect(strokes).toContain("rgb(10, 20, 30)");
-    expect(strokes.some((s) => String(s).includes("250, 204, 21"))).toBe(false);
+    renderInstances(ctx, [predicted], {
+      showInstances: true,
+      colorPredicted: true,
+      predictedMarkerOutlineColor: "match",
+    });
+    // The marker's fill and (matching) outline must be the instance's own
+    // color -- never a hardcoded color unrelated to the instance/track.
+    expect(ctx.__styles.fillStyle.map(String).some((s) => s.startsWith("rgba(10, 20, 30,"))).toBe(true);
+    expect(ctx.__styles.strokeStyle).toContain("rgb(10, 20, 30)");
+    expect(ctx.__styles.strokeStyle.some((s) => String(s).includes("250, 204, 21"))).toBe(false);
   });
 
-  it("falls back to PyQt's uncolored_prediction_color (yellow) for node strokes when colorPredicted is off", () => {
+  it("falls back to PyQt's uncolored_prediction_color (yellow) for node markers when colorPredicted is off", () => {
     const ctx = mockCtxRecordingStyles();
     const predicted = inst({
       isPredicted: true,
@@ -171,10 +175,11 @@ describe("predicted instances use their track/instance color, not a fixed hue (#
     // colorPredicted defaults to false -- matches PyQt's ColorManager:
     // `if is_predicted and not color_predicted: return uncolored_prediction_color
     // if isinstance(item, Node) else (128, 128, 128)`.
-    renderInstances(ctx, [predicted], { showInstances: true });
+    renderInstances(ctx, [predicted], { showInstances: true, predictedMarkerOutlineColor: "match" });
     const strokes = ctx.__styles.strokeStyle;
     expect(strokes).toContain("rgb(250, 250, 10)");
     expect(strokes).not.toContain("rgb(10, 20, 30)");
+    expect(ctx.__styles.fillStyle.map(String).some((s) => s.startsWith("rgba(250, 250, 10,"))).toBe(true);
   });
 
   it("renders a predicted edge in its computed instance color", () => {

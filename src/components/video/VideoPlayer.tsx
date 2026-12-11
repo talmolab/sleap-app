@@ -13,6 +13,8 @@ import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } fr
 import { PredictedBoundingBox, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { RGB } from "@/lib/colorPalettes";
 import { useAppStore } from "../../stores/appStore";
+import { useShallow } from "zustand/react/shallow";
+import { pickPoseStyle, poseStyleRenderOptions } from "@/lib/poseStyle";
 import { debugFlags } from "../panels/DebugPanel";
 import { Seekbar } from "./Seekbar";
 import { ContextMenu } from "./ContextMenu";
@@ -315,7 +317,8 @@ export function VideoPlayer() {
   const trailAlpha = useAppStore((s) => s.trailAlpha);
   const trailFade = useAppStore((s) => s.trailFade);
   const trailWidth = useAppStore((s) => s.trailWidth);
-  const boldLines = useAppStore((s) => s.boldLines);
+  // Marker and edge style for labels and predictions (Preferences ▸ Display).
+  const poseStyle = useAppStore(useShallow(pickPoseStyle));
   const lutMin = useAppStore((s) => s.lutMin);
   const lutMax = useAppStore((s) => s.lutMax);
   const lutGamma = useAppStore((s) => s.lutGamma);
@@ -2396,6 +2399,7 @@ export function VideoPlayer() {
       if (modelLayers.length === 0) return;
       renderModelOverlay(ctx, modelLayers, skeleton?.edgeIndices ?? [], {
         markerSize,
+        poseStyle: poseStyleRenderOptions(poseStyle),
         poseOpacity: poseOpacity / 100,
         showEdges,
         edgeStyle,
@@ -2510,7 +2514,7 @@ export function VideoPlayer() {
       showNonVisibleNodes,
       colorPredicted,
       showTrackScore,
-      boldLines,
+      ...poseStyleRenderOptions(poseStyle),
       zoom: baseScale * zoom,
     };
 
@@ -2641,7 +2645,7 @@ export function VideoPlayer() {
     trailAlpha,
     trailFade,
     trailWidth,
-    boldLines,
+    poseStyle,
     zoom,
     panX,
     panY,

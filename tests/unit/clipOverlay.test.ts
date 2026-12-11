@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from "../bun-test";
-import { lineScale, renderInstances, type RenderedInstance } from "@/canvas/SkeletonRenderer";
+import { renderInstances, type RenderedInstance } from "@/canvas/SkeletonRenderer";
 import {
   clipOverlayRenderOptions,
   clipScalePreset,
@@ -20,7 +20,9 @@ const VIEW: ClipOverlayViewSettings = {
   showLabels: true,
   nodeLabelSize: 10,
   markerSize: 6,
-  boldLines: false,
+  edgeWidth: 2,
+  markerOutlineWidth: 1,
+  markerOutlineColor: "match",
   showEdges: true,
   trailLength: 0,
   trailNode: "head",
@@ -99,11 +101,18 @@ describe("initialClipOverlayStyle", () => {
     expect(opts.nodeLabelSize).toBe(20);
   });
 
-  it("turns bold lines into a 4 px line width", () => {
-    const s = initialClipOverlayStyle({ ...VIEW, boldLines: true });
+  it("starts from the View's edge width", () => {
+    const s = initialClipOverlayStyle({ ...VIEW, edgeWidth: 4 });
     expect(s.lineWidth).toBe(4);
-    expect(clipOverlayRenderOptions(s).boldLines).toBe(false);
-    expect(lineScale(clipOverlayRenderOptions(s))).toBe(2);
+    expect(clipOverlayRenderOptions(s).lineWidth).toBe(4);
+  });
+
+  // A solid marker outlined in its own color only gets bigger, so that starts at none.
+  it("starts with the View's marker outline only when it has a contrasting color", () => {
+    expect(initialClipOverlayStyle(VIEW).markerOutlineWidth).toBe(0);
+    const s = initialClipOverlayStyle({ ...VIEW, markerOutlineWidth: 2, markerOutlineColor: "black" });
+    expect(s.markerOutlineWidth).toBe(2);
+    expect(clipOverlayRenderOptions(s)).toMatchObject({ solidMarkerOutline: 2, markerOutlineColor: "black" });
   });
 
   it("starts trails off, at PyQt's 10 frames, when the View has none", () => {
@@ -129,11 +138,6 @@ describe("clipTrailStyle", () => {
 });
 
 describe("renderer options used by clips", () => {
-  it("lineScale follows lineWidth and bold lines", () => {
-    expect(lineScale({})).toBe(1);
-    expect(lineScale({ lineWidth: 6 })).toBe(3);
-    expect(lineScale({ lineWidth: 6, boldLines: true })).toBe(6);
-  });
 
   it("draws circles by default and squares when asked", () => {
     const circle = recordingCtx();

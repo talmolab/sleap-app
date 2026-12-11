@@ -133,7 +133,6 @@ describe("preferences", () => {
   it("defaults match PyQt", () => {
     expect(useAppStore.getState()).toMatchObject({
       showMeanNodeScore: false,
-      boldLines: false,
       trailNode: "centroid",
       trailAlpha: 1,
       trailFade: true,
@@ -143,7 +142,7 @@ describe("preferences", () => {
 
   // These are saved like the other view preferences; the zoom modes are not (as in PyQt).
   it("saves the new view preferences but not the zoom modes", () => {
-    for (const key of ["showMeanNodeScore", "boldLines", "trailNode", "trailAlpha", "trailFade", "trailWidth"] as const) {
+    for (const key of ["showMeanNodeScore", "edgeWidth", "trailNode", "trailAlpha", "trailFade", "trailWidth"] as const) {
       expect(PERSISTED_KEYS).toContain(key);
     }
     for (const key of ["fit", "followSelection", "actualSize", "fitSelection"] as const) {

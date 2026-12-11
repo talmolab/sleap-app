@@ -145,12 +145,18 @@ glance what still needs accepting.
 
 Style and sizes are on Preferences ▸ **Display**; trails on **Magnifier & trails**.
 
-- **Node Marker Size** — how big the node circles are
-- **Pose Opacity** — 100%, 75%, 50% or 25%, to see the animal under the pose
-- **Node Label Size** — how big node name text is
 - **Edge Style** — **Line** or **Wedge** (wedges make direction along a chain
   readable)
-- **Bold Lines** — edges and node outlines twice as thick
+- **Marker Size** — how big the node markers on your labels are
+- **Marker Outline** — width of the ring around each marker; **0** draws none
+- **Marker Outline Color** — the instance's own color, **White** or **Black**
+  (white or black keeps markers visible on fur of the same color)
+- **Marker Fill** — how solid the inside of each marker is; **0%** leaves a ring
+- **Edge Width** and **Edge Opacity** — the lines between your labels' nodes
+  (these replace the old **Bold Lines** switch: bold lines were a 4 px edge
+  width and a 2 px outline, and anyone who had it on keeps that look)
+- **Node Label Size** — how big node name text is
+- **Pose Opacity** — 100%, 75%, 50% or 25%, to see the animal under the pose
 - **Trail Length** — how many frames of motion history to draw behind each tracked instance
 - **Trail Node** — what the trail follows: **Centroid** (the middle of the
   visible nodes) or one skeleton node, e.g. the head
@@ -160,10 +166,30 @@ Style and sizes are on Preferences ▸ **Display**; trails on **Magnifier & trai
 - **Trail Width** — 1–8 px (default 4), in screen pixels, so it looks the same
   at any zoom
 
-Exported clips (**File ▸ Export ▸ Clip**) use the same trail and Bold Lines
-settings.
+Exported clips (**File ▸ Export ▸ Clip**) start from the same trail settings,
+marker size, edge width and marker outline; the export dialog can change them
+for the clip alone.
 - **Text Size** — the whole UI's text scale (**View ▸ Text Size**:
   ++cmd+shift+equal++ / ++cmd+minus++, and **Reset to Default**; or Preferences ▸ General)
+
+## Predictions
+
+Predicted instances have their own marker and edge style (Preferences ▸
+**Display** ▸ Predictions), so a frame full of predictions stays readable and
+you can still tell them from your labels at a glance:
+
+- **Prediction Marker Size** — 3 px by default, smaller than your labels' 4 px
+- **Prediction Marker Outline** and **Prediction Outline Color** — a 1 px
+  black rim by default, so dots stay visible on light fur and dark backgrounds
+- **Prediction Marker Fill** — 90% by default: small solid dots, not rings.
+  Their color is yellow, or the track or instance color with
+  **Color predicted instances** on
+- **Prediction Edge Width** and **Prediction Edge Opacity** — 1 px at 50% by
+  default
+- **Dashed Prediction Edges** — off by default; dashes only show with the
+  **Line** edge style
+
+**Reset** on the Display page puts all of these back to their defaults.
 
 ## Layout
 
