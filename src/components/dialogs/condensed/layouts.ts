@@ -177,6 +177,7 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
     "field-prompts-edges",
     "field-prompts-corruption",
     "prompt-problems",
+    "qat-problems",
   ],
 };
 
@@ -226,6 +227,10 @@ export const APP_ONLY_HEAD = [
   "field-prompts-vispower",
   "field-prompts-detectorkeypoints",
   "field-prompts-corruption",
+  // NVFP4 quantization-aware training (sleap-nn 0.4.0a3)
+  "field-qat-enable",
+  "field-qat-targets",
+  "field-qat-amaxdecay",
   "field-windowed-size",
   "field-windowed-numwindows",
 ] as const;

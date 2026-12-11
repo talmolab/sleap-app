@@ -69,6 +69,7 @@ import {
 import { TRAINING_HEAD_LAYOUT, TRAINING_PIPELINE_LAYOUT } from "@/components/dialogs/condensed/layouts";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { SpatialPromptFields } from "@/components/dialogs/SpatialPromptFields";
+import { DEFAULT_QAT_SETTINGS, qatProblems, type QatSettings } from "@/lib/qat";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
 import { parseDeviceIndices } from "@/lib/computeDefaults";
@@ -347,6 +348,10 @@ const HEAD_FIELD_DEFS = {
   promptVisPower: { id: "field-prompts-vispower", label: "Visibility Power", hint: "At inference, the detector's keypoint visibilities are raised to this power before drawing (higher fades uncertain points).", keywords: "prompt visibility power inference", conditional: true },
   promptDetectorKeypoints: { id: "field-prompts-detectorkeypoints", label: "Detector Predicts Prompt Nodes", hint: "Also train the DETR box detector to predict the prompt nodes (detr.keypoints). sleap-nn draws its predictions as the prompts at inference. A DETR detector with keypoints can't be exported to ONNX / TensorRT.", keywords: "prompt detr detector keypoints", conditional: true },
   promptCorruption: { id: "field-prompts-corruption", label: "Prompt Corruption (training)", hint: "Training draws prompts from the labels and corrupts them like detector output, so the model doesn't trust them blindly: dropped prompts, dropped points, jitter, a swapped or misplaced point. sleap-nn's defaults are a good start.", keywords: "prompt dropout jitter corruption augmentation neighbours", conditional: true },
+  // NVFP4 quantization-aware training (sleap-nn >= 0.4.0a3, lib/qat.ts).
+  qatEnable: { id: "field-qat-enable", label: "NVFP4 Quantization-Aware Training", hint: "Train with the NVFP4 TensorRT engine's 4-bit rounding in the encoder's linear layers, so an nvfp4 export (Blackwell GPUs) keeps its accuracy. Use it as a short fine-tune of a trained model: init from it, learning rate ~3e-5, weight EMA, 3-4 epochs. Saves the activation ranges the export needs. Experimental, sleap-nn 0.4.0a3+.", keywords: "qat quantization aware training nvfp4 fp4 blackwell tensorrt export", conditional: true },
+  qatTargets: { id: "field-qat-targets", label: "QAT Layers", hint: "Module-name globs of the linear layers to train quantized, e.g. backbone.enc.*.mlp.fc*. Empty: every linear layer of the plain-ViT encoder, which is what the export quantizes by default; export with the same layers if you change it.", keywords: "qat targets layers globs quantization", conditional: true },
+  qatAmaxDecay: { id: "field-qat-amaxdecay", label: "QAT Range EMA Decay", hint: "Decay of each layer's running activation-range average (training quantizes with the larger of the batch's range and this average).", keywords: "qat amax ema decay activation range", conditional: true },
   windowedSize: { id: "field-windowed-size", label: "DINOv2 Size", hint: "Size of RF-DETR's windowed DINOv2 encoder and the DINOv2 checkpoint it starts from.", keywords: "dinov2 windowed rf-detr detr size vit small base", conditional: true },
   numWindows: { id: "field-windowed-numwindows", label: "Attention Windows", hint: "Attention windows per side in the blocks between taps (1 = global attention everywhere). Input sides are padded to a multiple of 16 x this.", keywords: "dinov2 windowed rf-detr detr attention windows", conditional: true },
   stemStride: { id: "field-stemstride", label: "Stem Stride", keywords: "downsampling stride" },
@@ -613,6 +618,53 @@ function PretrainedBackboneFields({ hp, headType, onUpdate }: { hp: ConfigHyperp
             </p>
           ))}
         </CondensedSlot>
+      )}
+    </>
+  );
+}
+
+function QatFields({ hp, onUpdate }: { hp: ConfigHyperparams; onUpdate: (u: Partial<ConfigHyperparams>) => void }) {
+  const qat = hp.qat ?? DEFAULT_QAT_SETTINGS;
+  const vit = hp.vit ?? DEFAULT_VIT_SETTINGS;
+  const setQat = (u: Partial<QatSettings>) => onUpdate({ qat: { ...qat, ...u } });
+  const [targetsText, setTargetsText] = useState((qat.targets ?? []).join(", "));
+  useEffect(() => setTargetsText((qat.targets ?? []).join(", ")), [qat.targets]);
+  const problems = qatProblems(qat, {
+    plainVit: hp.backbone === "dinov2_windowed" || isPlainVit(vit.modelName),
+    gradientCheckpointing: hp.backbone === "pretrained" && vit.gradientCheckpointing,
+  });
+  const D = HEAD_FIELD_DEFS;
+  return (
+    <>
+      <Toggle {...D.qatEnable} checked={qat.enabled} onChange={(enabled) => setQat({ enabled })} />
+      {qat.enabled && (
+        <>
+          <Field {...D.qatTargets}>
+            <Input
+              aria-label="QAT layer globs"
+              value={targetsText}
+              onChange={(e) => setTargetsText(e.target.value)}
+              onBlur={() => {
+                const targets = targetsText.split(/[\s,]+/).filter(Boolean);
+                setQat({ targets: targets.length > 0 ? targets : null });
+              }}
+              placeholder="ViT encoder's linear layers"
+              className="h-8 text-xs font-mono"
+            />
+          </Field>
+          <Field {...D.qatAmaxDecay}>
+            <NumberInput min={0} max={0.9999} step={0.01} value={qat.amaxEmaDecay} onCommit={(n) => setQat({ amaxEmaDecay: n })} className="h-8 text-sm w-20" />
+          </Field>
+          {problems.length > 0 && (
+            <CondensedSlot id="qat-problems">
+              {problems.map((p) => (
+                <p key={p} className="text-[11px] text-amber-500 pl-1 flex items-center gap-1">
+                  <AlertTriangle className="h-3 w-3 shrink-0" /> {p}
+                </p>
+              ))}
+            </CondensedSlot>
+          )}
+        </>
       )}
     </>
   );
@@ -1606,6 +1658,7 @@ function HeadTabContent({
         )}
         {hp.backbone === "pretrained" && <PretrainedBackboneFields hp={hp} headType={headType} onUpdate={onUpdate} />}
         {hp.backbone === "dinov2_windowed" && <WindowedBackboneFields hp={hp} onUpdate={onUpdate} />}
+        {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && <QatFields hp={hp} onUpdate={onUpdate} />}
         <Separator className="my-3" />
         {!isPretrainedBackbone && (
         <>

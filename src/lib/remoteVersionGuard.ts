@@ -44,7 +44,7 @@ import {
 export interface GuardConfigEntry {
   reuse?: unknown;
   modelType?: string;
-  hyperparams?: { backbone?: string; prompts?: { enabled?: boolean } };
+  hyperparams?: { backbone?: string; prompts?: { enabled?: boolean }; qat?: { enabled?: boolean } };
   rawYaml?: string;
   content?: string;
 }
@@ -162,6 +162,9 @@ export function remoteTrainingVersionProblem(opts: {
     if (cf.reuse) continue;
     if (cf.hyperparams?.prompts?.enabled && isSleapNnBelowPromptsQat(info.sleapNnVersion)) {
       return `Spatial prompts require sleap-nn >= ${MIN_SLEAP_NN_PROMPTS_QAT_VERSION} (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
+    }
+    if (cf.hyperparams?.qat?.enabled && isSleapNnBelowPromptsQat(info.sleapNnVersion)) {
+      return `Quantization-aware training requires sleap-nn >= ${MIN_SLEAP_NN_PROMPTS_QAT_VERSION} (worker has ${info.sleapNnVersion}). Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
     }
     const req = configRequirements(cf);
     if (req.needs04 && below04) {

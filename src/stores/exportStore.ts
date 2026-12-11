@@ -8,7 +8,7 @@
 
 import { create } from "zustand";
 import { runExport } from "@/platform/backend";
-import type { ExportFormat, ExportPrecision } from "@/platform/exportArgs";
+import type { ExportFormat, ExportPrecision, QuantizedExportOptions } from "@/platform/exportArgs";
 
 export type ExportStatus = "idle" | "exporting" | "done" | "error";
 
@@ -33,7 +33,7 @@ interface ExportState {
    */
   addModelPaths: (paths: string[]) => void;
   close: () => void;
-  startExport: (format: ExportFormat, precision: ExportPrecision) => Promise<void>;
+  startExport: (format: ExportFormat, precision: ExportPrecision, quant?: QuantizedExportOptions) => Promise<void>;
 }
 
 /**
@@ -80,13 +80,13 @@ export const useExportStore = create<ExportState>((set, get) => ({
 
   close: () => set({ open: false }),
 
-  startExport: async (format, precision) => {
+  startExport: async (format, precision, quant) => {
     const { modelPaths } = get();
     if (modelPaths.length === 0) return;
     const outputDir = get().outputDirOverride ?? defaultExportOutputDir(modelPaths);
     set({ status: "exporting", log: [], outputDir });
 
-    const result = await runExport({ modelPaths, outputDir, format, precision }, (event) => {
+    const result = await runExport({ modelPaths, outputDir, format, precision, quant }, (event) => {
       if (event.event === "stdout" || event.event === "stderr") {
         set((s) => ({ log: [...s.log, event.data.line] }));
       } else if (event.event === "finished") {
