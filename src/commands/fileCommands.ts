@@ -59,7 +59,11 @@ import {
 } from "../lib/exportUtils";
 import { toast } from "@/lib/notify";
 import { toastExported } from "@/lib/exportToast";
-import { multiSkeletonBlock } from "@/lib/multiSkeleton";
+import {
+  chooseExportSkeletons,
+  exportSkeletonTag,
+  labelsToExport,
+} from "@/lib/exportSkeletonChoice";
 import {
   analysisFilename,
   directoryOf,
@@ -558,10 +562,16 @@ async function exportAnalysisFiles(
 ): Promise<void> {
   const { labels, filename } = ctx.state;
   if (!labels) return;
-  // sleap-io.js lays analysis arrays out on skeletons[0] (as Python's analysis
-  // writer uses the single-skeleton accessor): refuse rather than mis-export.
-  if (multiSkeletonBlock(labels, "Exporting analysis files")) return;
   const kind = format === "h5" ? "Analysis HDF5" : "Analysis CSV";
+  // sleap-io.js lays analysis arrays out on skeletons[0] (as Python's analysis
+  // writer uses the single-skeleton accessor): with several skeletons, ask
+  // which one (or each into its own file) and export a one-skeleton copy.
+  const chosen = await chooseExportSkeletons(labels, `${kind}`);
+  if (chosen === null) return; // cancelled
+  const parts: { skeleton: Skeleton | null; labels: Labels }[] =
+    chosen.length === 0
+      ? [{ skeleton: null, labels }]
+      : chosen.map((sk) => ({ skeleton: sk, labels: labelsToExport(labels, sk) }));
   if (labels.labeledFrames.length === 0) {
     toast.info("No labeled frames in project. Nothing to export.");
     return;
@@ -574,14 +584,16 @@ async function exportAnalysisFiles(
 
   const projectPath = ctx.state.projectPath;
   const labelsPath = projectPath ?? filename ?? undefined;
-  const fileFor = async (video: Video) => {
-    const name = analysisFilename(filename, labels, video, format);
+  const fileFor = async (video: Video, part: (typeof parts)[number]) => {
+    const tag = part.skeleton ? exportSkeletonTag(part.skeleton, labels.skeletons) : undefined;
+    const name = analysisFilename(filename, labels, video, format, tag);
     const bytes =
       format === "h5"
-        ? await saveAnalysisH5ToBytes(labels, { video, labelsPath })
-        : new TextEncoder().encode(labelsToCsv(labels, { video, includeEmpty }));
+        ? await saveAnalysisH5ToBytes(part.labels, { video, labelsPath })
+        : new TextEncoder().encode(labelsToCsv(part.labels, { video, includeEmpty }));
     return { name, bytes };
   };
+  const files = parts.flatMap((part) => videos.map((video) => ({ video, part })));
   const filter =
     format === "h5"
       ? { name: "SLEAP Analysis HDF5", ext: "h5" }
@@ -589,8 +601,8 @@ async function exportAnalysisFiles(
 
   try {
     const platform = await getPlatform();
-    if (videos.length === 1) {
-      const { name, bytes } = await fileFor(videos[0]);
+    if (files.length === 1) {
+      const { name, bytes } = await fileFor(files[0].video, files[0].part);
       const dir = platform.isTauri ? directoryOf(projectPath) : null;
       const saved = await saveBytesFile(bytes, dir ? `${dir}/${name}` : name, filter);
       if (!saved) return; // user cancelled
@@ -600,8 +612,8 @@ async function exportAnalysisFiles(
 
     const dest = await pickClipDestination();
     if (dest.mode === "cancelled") return;
-    for (const video of videos) {
-      const { name, bytes } = await fileFor(video);
+    for (const { video, part } of files) {
+      const { name, bytes } = await fileFor(video, part);
       if (dest.mode === "dir") {
         await saveBytesToDir(dest.dir, name, bytes);
       } else {
@@ -609,7 +621,7 @@ async function exportAnalysisFiles(
       }
     }
     const where = dest.mode === "dir" ? dest.dir : "your downloads";
-    toastExported(`${kind}: exported ${videos.length} files`, where, dest.mode === "dir");
+    toastExported(`${kind}: exported ${files.length} files`, where, dest.mode === "dir");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     toast.error(`Failed to export ${kind}`, { description: msg });

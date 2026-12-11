@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeEach, beforeAll, vi } from "../bun-test";
 import { render, screen, fireEvent, within, cleanup } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
-import { Labels, Skeleton } from "@talmolab/sleap-io.js";
+import { Instance, LabeledFrame, Labels, Skeleton, Video } from "@talmolab/sleap-io.js";
 import { SKELETON_TEMPLATES } from "@/lib/skeletonTemplates";
 
 vi.mock("@/lib/notify", () => ({
@@ -149,14 +149,39 @@ describe("skeleton template preview", () => {
     expect(within(preview()!).queryByRole("button", { name: "Example" })).toBeNull();
   });
 
-  it("still asks before replacing an existing skeleton", async () => {
+  // #99: instances depend on the skeleton, so replacing it asks first (and
+  // offers adding the template as a new skeleton instead).
+  it("still asks before replacing a skeleton instances use", async () => {
+    const skeleton = setupProject(["a", "b"]);
+    const labels = useAppStore.getState().labels!;
+    const video = new Video({ filename: "v.mp4", openBackend: false });
+    labels.videos.push(video);
+    const lf = new LabeledFrame({ video, frameIdx: 0 });
+    lf.instances.push(Instance.empty({ skeleton }));
+    labels.labeledFrames.push(lf);
+    await renderPanel();
+
+    pickTemplate(SKELETON_TEMPLATES.bees.name);
+    fireEvent.click(within(preview()!).getByRole("button", { name: "Load" }));
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.textContent).toContain("1 instance uses");
+    expect(within(dialog).getByRole("button", { name: "Add as new skeleton" })).toBeTruthy();
+    expect(skeleton.nodes.map((n) => n.name)).toEqual(["a", "b"]);
+  });
+
+  // #99: nothing uses the skeleton, so the template replaces it in place
+  // (no prompt, no second skeleton appended).
+  it("replaces an unused skeleton in place without asking", async () => {
     const skeleton = setupProject(["a", "b"]);
     await renderPanel();
 
     pickTemplate(SKELETON_TEMPLATES.bees.name);
     fireEvent.click(within(preview()!).getByRole("button", { name: "Load" }));
 
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(skeleton.nodes.map((n) => n.name)).toEqual(["a", "b"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(useAppStore.getState().labels!.skeletons).toEqual([skeleton]);
+    expect(skeleton.nodes.length).toBe(21);
   });
 });

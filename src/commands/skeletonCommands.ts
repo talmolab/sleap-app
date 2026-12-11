@@ -969,7 +969,8 @@ export const RemoveSymmetryCommand: Command = {
  * Undoable: the standard snapshot restores `labels.skeletons`, and undo/redo
  * then re-validates the active skeleton (see `reconcileActiveSkeleton`).
  *
- * Params: { name: string } — must be non-empty and not used by another skeleton.
+ * Params: { name: string, templateId?: string } — the name must be non-empty
+ * and not used by another skeleton; `templateId` fills it from a template.
  */
 export const AddSkeletonCommand: Command = {
   name: "AddSkeleton",
@@ -982,6 +983,11 @@ export const AddSkeletonCommand: Command = {
     if (labels.skeletons.some((s) => s.name?.trim() === name)) return;
 
     const skeleton = new Skeleton({ nodes: [], name });
+    // Optionally start from a template (Load template → "Add as new skeleton"
+    // when instances depend on the active one). Nothing uses the new
+    // skeleton yet, so this touches no instance.
+    const template = SKELETON_TEMPLATES[(params?.templateId as string) ?? ""];
+    if (template) applyTemplate(skeleton, template, { skeletons: [], labeledFrames: [] });
     labels.skeletons.push(skeleton);
     dirtyFrameTracker.markStructural();
     ctx.state.setActiveSkeleton(skeleton);

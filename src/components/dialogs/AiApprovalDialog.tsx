@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from "@/components/ui/button";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { identifiedAs } from "@/automation/clients";
-import { enabledLevels, LEVELS } from "@/automation/levels";
+import { AI_APPS_WHERE, enabledLevels, LEVELS } from "@/automation/levels";
 import { toast } from "@/lib/notify";
 
 export function AiApprovalDialog() {
@@ -25,7 +25,7 @@ export function AiApprovalDialog() {
   };
   const deny = (name: string, label: string) => {
     decide(name, false);
-    toast.info(`${label} can't use SLEAP. To change that, go to the Environment panel ▸ AI apps.`);
+    toast.info(`${label} can't use SLEAP. To change that, go to ${AI_APPS_WHERE}.`);
   };
   const dismiss = () =>
     useAiConnectorStore.setState((s) => ({ pending: s.pending.filter((p) => p.name !== next?.name) }));
@@ -52,7 +52,7 @@ export function AiApprovalDialog() {
             <p className="text-xs text-muted-foreground">
               These are the levels turned on now, and they apply to every AI app you allow. It can&apos;t delete
               files or change settings, and SLEAP asks you before it saves or runs a job. SLEAP remembers your answer;
-              you can change it in the Environment panel ▸ AI apps, and the levels in Preferences ▸ Privacy &amp; integrations.
+              you can change it, and the levels, in {AI_APPS_WHERE}.
               {next.name !== next.label && <span className="block">App id: {next.name}</span>}
             </p>
             <div className="flex justify-end gap-2">

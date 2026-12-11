@@ -317,7 +317,7 @@ export function WelcomeScreen() {
           <div className="flex flex-col items-center gap-2 rounded-xl border border-primary/30 bg-card/85 px-6 py-4 text-center shadow-xl">
             <Upload className="h-6 w-6 text-primary" />
             <span className="text-base font-medium text-foreground">
-              Drop a .slp project or video to get started
+              Drop a .slp project, video or image folder to get started
             </span>
             <span className="text-xs text-muted-foreground">
               Opens .slp projects directly, or your video in a new untitled

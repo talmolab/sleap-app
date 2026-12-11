@@ -174,7 +174,7 @@ describe("WelcomeScreen layout, onboarding, and browser drag-and-drop", () => {
     fireEvent.dragEnter(root, { dataTransfer: { types: ["Files"] } });
     expect(screen.getByTestId("welcome-drop-overlay")).toBeInTheDocument();
     expect(
-      screen.getByText(/Drop a \.slp project or video to get started/i),
+      screen.getByText(/Drop a \.slp project, video or image folder to get started/i),
     ).toBeInTheDocument();
 
     // Leaving a child decrements depth 2 -> 1 without flickering off.

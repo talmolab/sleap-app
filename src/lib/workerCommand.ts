@@ -11,7 +11,7 @@ export type WorkerExposureMode = "local" | "remote";
 
 /**
  * Pre-release `sleap-connect[nn]` spec required by SLEAP 0.2 (protocol v2:
- * `--remote`, `--pair sleap2...`, `--managed`). Its `[nn]` extra bundles
+ * `--remote`, `--pair sleap-...`, `--managed`). Its `[nn]` extra bundles
  * `sleap-nn[torch,backbones]>=0.4.0a0,<0.5.0` and `sleap-io>=0.10.0a0,<0.11.0`.
  *
  * Unpinned `sleap-connect` / `sleap-connect[nn]` resolves to `0.0.8` (protocol v1)
@@ -36,7 +36,7 @@ export const MIN_SLEAP_CONNECT_VERSION = "0.1.0a0";
 /**
  * The `sleap-connect` requirement for `uv tool install` on this computer:
  * `>=0.1.0a0` from PyPI whatever the local `sleap-nn` channel, because protocol
- * v2 (`--remote`, `--pair sleap2...`, `--managed`) needs it, or the source at
+ * v2 (`--remote`, `--pair sleap-...`, `--managed`) needs it, or the source at
  * `commit` on the Dev channel. `withNn` adds the `[nn]` extra.
  */
 export function sleapConnectToolSpec({
@@ -55,7 +55,7 @@ export function sleapConnectToolSpec({
  *   `--local-only` (loopback `127.0.0.1` only, iroh off).
  * - `mode: "remote"` (desktop only): emits explicit `--remote` (E2EE iroh
  *   direct + `us.relay.sleap.ai` / `eu.relay.sleap.ai`).
- * - When `pairInvite` (`sleap2...`) is provided, embeds `--pair <invite>`.
+ * - When `pairInvite` (SLEAP's `sleap-...` code) is provided, embeds `--pair <invite>`.
  * - Always pins `SLEAP_CONNECT_PRERELEASE_SPEC` (`>=0.1.0a0`) so `uvx` never
  *   falls back to protocol-v1 `sleap-connect 0.0.8`.
  */

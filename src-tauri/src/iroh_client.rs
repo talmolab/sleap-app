@@ -5,7 +5,7 @@
 //! bidirectional QUIC control stream to a worker and forwards length-prefixed
 //! UTF-8 JSON frames to/from the frontend's `WorkerClient` unchanged, plus a
 //! separate bidirectional stream for range-reading result blobs and an
-//! ephemeral reverse-bootstrap invite listener (`sleap2`).
+//! ephemeral reverse-bootstrap invite listener (for SLEAP-made `sleap-` codes).
 //!
 //! Security & relay configuration (Wave 1 hardening):
 //! - Uses `presets::Minimal` + explicit custom `RelayMap` pointing at
@@ -966,7 +966,7 @@ pub async fn iroh_blob_close(
     Ok(())
 }
 
-// ── Reverse-Bootstrap Pairing Invite Listener (`sleap2`) ───────────
+// ── Reverse-Bootstrap Pairing Invite Listener (SLEAP-made codes) ───────────
 
 pub type InviteSessionId = u32;
 pub type InviteOfferId = u32;

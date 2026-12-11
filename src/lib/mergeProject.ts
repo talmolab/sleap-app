@@ -107,6 +107,38 @@ export interface SkeletonMergeDiff {
   unionNodeCount: number;
   /** Recommended reconciliation mode for this pair of projects. */
   defaultMode: SkeletonMergeMode;
+  /**
+   * Where each incoming skeleton goes: the project skeleton it matches, or
+   * null when it is added as a new skeleton. Lets the dialog say exactly what
+   * happens when either side has several skeletons.
+   */
+  mapping?: { incoming: string; project: string | null }[];
+  /** Why "Unify" isn't offered (several skeletons on a side), when it isn't. */
+  unifyUnavailable?: string;
+}
+
+/** Display name for a skeleton in merge messages ("Skeleton 2" if unnamed). */
+function mergeSkeletonName(sk: Skeleton, all: readonly Skeleton[]): string {
+  const name = sk.name?.trim();
+  if (name) return name;
+  const idx = all.indexOf(sk);
+  return `Skeleton ${idx >= 0 ? idx + 1 : "?"}`;
+}
+
+/** Each incoming skeleton and the project skeleton it maps to (or null = new). */
+export function describeSkeletonMapping(
+  base: Labels,
+  donor: Labels,
+  match: MatchResult,
+): { incoming: string; project: string | null }[] {
+  const map = match.skeletonMap as Map<Skeleton, Skeleton | null> | undefined;
+  return donor.skeletons.map((sk) => {
+    const target = map?.get(sk) ?? null;
+    return {
+      incoming: mergeSkeletonName(sk, donor.skeletons),
+      project: target ? mergeSkeletonName(target, base.skeletons) : null,
+    };
+  });
 }
 
 /** Basename of a Video filename (string, or first element of an image-seq list). */
@@ -158,6 +190,12 @@ export function describeSkeletonMergeDiff(
   const baseSkel = base.skeletons.length === 1 ? base.skeletons[0] : null;
   const donorSkel = donor.skeletons.length === 1 ? donor.skeletons[0] : null;
   if (!baseSkel || !donorSkel) {
+    // Several skeletons on a side: there's no single pair to unify. Say so,
+    // and show where each incoming skeleton goes, instead of picking one.
+    const side =
+      base.skeletons.length !== 1
+        ? `this project has ${base.skeletons.length} skeletons`
+        : `the incoming file has ${donor.skeletons.length} skeletons`;
     return {
       canUnify: false,
       sharedNodes: [],
@@ -165,6 +203,11 @@ export function describeSkeletonMergeDiff(
       donorOnlyNodes: [],
       unionNodeCount: 0,
       defaultMode: "separate",
+      mapping: describeSkeletonMapping(base, donor, match),
+      unifyUnavailable:
+        `Unify needs one skeleton on each side, but ${side}. ` +
+        `Matching skeletons merge into this project's; the others are added as separate skeletons. ` +
+        `To unify, remove unused skeletons first (Skeleton panel) or merge one skeleton at a time.`,
     };
   }
 

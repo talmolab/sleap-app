@@ -9,6 +9,8 @@ import { useEnvironmentStore } from "@/stores/environmentStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { useManagedWorkerStore, type ManagedWorkerScope } from "@/stores/managedWorkerStore";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
+import { AiAppsManager } from "@/components/panels/AiConnectorSection";
+import { AI_APPS_IN_ENVIRONMENT } from "@/automation/levels";
 import { usePreferencesStore } from "@/stores/preferencesStore";
 import { LEVELS, enabledLevels, type Level } from "@/automation/levels";
 import { usageDataEnabled } from "@/lib/analytics/consent";
@@ -397,6 +399,17 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
         : null,
     ...storeSetting(useAiConnectorStore, "enabled", (v) => useAiConnectorStore.getState().setEnabled(v), "sleap-ai-connector"),
   },
+  {
+    id: "privacy.aiApps",
+    page: "privacy",
+    label: "AI apps",
+    description: "Connect an AI app, review what it suggested, and revoke apps you allowed.",
+    docs: "installation#ai-apps",
+    alsoIn: AI_APPS_IN_ENVIRONMENT,
+    aliases: ["claude", "mcp", "connect an ai app", "allowed apps", "revoke", "cursor", "codex"],
+    platform: "desktop",
+    control: { kind: "custom", render: () => createElement(AiAppsManager) },
+  },
   // What AI apps may do (automation/levels.ts). Look is always on, so it has
   // no row. Shown once AI apps are allowed.
   ...LEVELS.filter((l) => l.ready && !l.locked).map(
@@ -407,7 +420,7 @@ export const PRIVACY_SETTINGS: SettingDef[] = [
       label: l.label,
       description: AI_LEVEL_DESCRIPTIONS[l.id] ?? l.description,
       docs: "installation#ai-apps",
-      alsoIn: "Environment panel ▸ AI apps",
+      alsoIn: AI_APPS_IN_ENVIRONMENT,
       aliases: ["ai apps", "mcp", "claude", "permission", "level"],
       platform: "desktop",
       control: { kind: "toggle" },

@@ -60,7 +60,12 @@ import {
   FS_FORBIDDEN,
   AUTH_UNTRUSTED,
 } from "@/lib/protocolV1/errors";
-import { decodePairCode, isPairCode, PairCodeError } from "@/lib/protocolV1/pairCode";
+import {
+  decodePairCode,
+  isPairCode,
+  MSG_EXPIRED_WORKER_CODE,
+  PairCodeError,
+} from "@/lib/protocolV1/pairCode";
 import type {
   PairInviteAcceptedWorker,
   PairInvitePendingOffer,
@@ -263,6 +268,8 @@ interface ConnectState {
    * worker, projected out for existing single-worker callers.
    */
   connections: Record<string, { status: LinkStatus; route: TransportKind }>;
+  /** Per worker: when its current connect attempt began (ms epoch); absent when none runs. */
+  connectingSince: Record<string, number>;
   /** Live QUIC path status (`"connecting" | "direct" | "relayed"` + RTT) per iroh worker. */
   connectionPaths: Record<string, ConnectionPathInfo>;
   /**
@@ -274,7 +281,7 @@ interface ConnectState {
   workerErrors: Record<string, string | null>;
   /** Last-fetched `worker.info` snapshot per worker (sleap-connect #98), keyed by `nodeId`. */
   workerInfo: Record<string, WorkerInfo>;
-  /** Shared `sleap2` pairing invite session state (shared across ConnectPanel & ConnectDialog so only one iroh listener ever binds). */
+  /** Shared invite session state (SLEAP's pairing code) (shared across ConnectPanel & ConnectDialog so only one iroh listener ever binds). */
   inviteSession: {
     inviteCode: string;
     expiresAt: number;
@@ -337,7 +344,7 @@ interface ConnectState {
     options?: ConnectOptions,
   ) => Promise<void>;
   /**
-   * Complete pairing from an app-generated `sleap2` invite session: upserts
+   * Complete pairing from SLEAP's own pairing code: upserts
    * the worker, shows a toast with a quick Forget action, and immediately
    * connects via `connectToWorker`.
    */
@@ -368,9 +375,9 @@ interface ConnectState {
     workerId: string,
     cancelJobs?: boolean,
   ) => Promise<{ stopping: boolean; survivingJobs: number }>;
-  /** Acquire a reference to the shared `sleap2` pairing invite session; returns a release callback. */
+  /** Acquire a reference to the shared invite session (SLEAP's pairing code); returns a release callback. */
   acquireInviteSession: (onPaired?: () => void) => () => void;
-  /** Cancel and recreate the active shared `sleap2` invite session. */
+  /** Cancel and recreate the shared invite session (a new code; the old one stops working). */
   refreshInviteSession: () => void;
   /** Arm `127.0.0.1:9631` local/SSH polling on the shared invite session. */
   armInviteLocalPolling: () => void;
@@ -1060,7 +1067,7 @@ const managed = new Map<string, ManagedConnection>();
 /** `clientFor`'s in-flight initial dials, so concurrent calls for one worker share a single `start()`. */
 const clientForStarts = new Map<string, Promise<WorkerClient>>();
 
-/** Module-level shared `sleap2` invite session (ref-counted across ConnectPanel & ConnectDialog). */
+/** Module-level shared invite session (ref-counted across ConnectPanel & ConnectDialog). */
 let sharedInviteRefCount = 0;
 let sharedInviteGeneration = 0;
 let sharedInviteHandle: PairInviteSession | null = null;
@@ -1301,6 +1308,19 @@ function ensureConnection(nodeId: string, options?: ConnectOptions): ManagedConn
       // Always — even for a worker that isn't selected, a background job
       // still needs its subscription re-attached to the new client.
       resubscribeWorker(nodeId, client);
+    },
+    onAttempt: (active) => {
+      useConnectStore.setState((state) => {
+        const rest = Object.fromEntries(
+          Object.entries(state.connectingSince).filter(([id]) => id !== nodeId),
+        );
+        // A new attempt counts from its own start.
+        return {
+          connectingSince: active
+            ? { ...rest, [nodeId]: (managedDeps.now ?? Date.now)() }
+            : rest,
+        };
+      });
     },
     now: managedDeps.now,
     sleep: managedDeps.sleep,
@@ -1668,6 +1688,7 @@ export const useConnectStore = create<ConnectState>()(
       reattachableJob: null,
       activeTransport: null,
       connections: {},
+      connectingSince: {},
       connectionPaths: {},
       workerErrors: {},
       workerInfo: {},
@@ -1810,10 +1831,7 @@ export const useConnectStore = create<ConnectState>()(
             throw new Error(err instanceof PairCodeError ? err.message : String(err));
           }
           if (ticket.expires_at !== undefined && ticket.expires_at * 1000 < Date.now()) {
-            throw new Error(
-              `This pairing code expired at ${new Date(ticket.expires_at * 1000).toLocaleString()}; ` +
-                "run `sleap-connect pair` again.",
-            );
+            throw new Error(MSG_EXPIRED_WORKER_CODE);
           }
         } else {
           try {
