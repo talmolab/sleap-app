@@ -6,6 +6,7 @@
  * The encoder, platform, package export and new-window opening are mocked;
  * sleap-io is real.
  */
+import { CLIP_QUALITY_QP } from "@/lib/clipEncode";
 import { normalizePackageImage } from "@/lib/packageImageFormat";
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
@@ -29,6 +30,7 @@ const packageCalls: Array<{
 }> = [];
 let packageResult: string | null = "/out/sub.pkg.slp";
 const encodedFrames: number[] = [];
+const encodeSettings: unknown[] = [];
 
 vi.mock("@/platform/index", () => ({
   getPlatform: async () => ({
@@ -65,6 +67,7 @@ vi.mock("@/commands/exportPackageCommands", () => ({
 }));
 vi.mock("@/lib/videoExportPipeline", () => ({
   clipEncodeProbe: async () => true,
+  probeClipQpSupport: async () => true,
   decodeExportFrame: async (_v: unknown, frameIdx: number) => {
     encodedFrames.push(frameIdx);
     return null;
@@ -72,7 +75,8 @@ vi.mock("@/lib/videoExportPipeline", () => ({
   buildClipExportPipeline: (p: {
     decodeFrame: (i: number) => Promise<unknown>;
     overlayForFrame: (i: number) => unknown[];
-  }) => ({
+    encode: unknown;
+  }) => (encodeSettings.push(p.encode), {
     decodeFrame: p.decodeFrame,
     overlayForFrame: p.overlayForFrame,
     ctx: { fillStyle: "", fillRect() {}, drawImage() {}, setTransform() {} },
@@ -143,6 +147,7 @@ beforeEach(() => {
   opened.length = 0;
   packageCalls.length = 0;
   encodedFrames.length = 0;
+  encodeSettings.length = 0;
   saveDialogResult = "/out/sub.slp";
   packageResult = "/out/sub.pkg.slp";
   toastInfo.mockClear();
@@ -237,6 +242,10 @@ describe("Extract Clip and Labels", () => {
     });
     expect(sub.videos[0].fps).toBe(12);
     expect(opened).toEqual([]);
+    // The new project's video is encoded at a constant High quality.
+    expect(encodeSettings).toEqual([
+      expect.objectContaining({ bitrateMode: "quantizer", quantizer: CLIP_QUALITY_QP.high }),
+    ]);
   });
 
   it("records an RGB clip of a video with more channels", async () => {

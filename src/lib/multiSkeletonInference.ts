@@ -20,14 +20,25 @@ import {
   type PredictedInstance,
   type Skeleton,
 } from "@talmolab/sleap-io.js";
-import { cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
+import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
 import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
 import { PIPELINE_HEADS } from "./modelDiscovery";
 import { sameSkeletonStructure, structuralGroups } from "./skeletonStructure";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { INFERENCE_DEFAULTS } from "./inferenceDefaults";
-import { remoteIgnoredSettings } from "./remoteInferenceSupport";
+import { remoteIgnoredSettings, WORKER_TRACK_OPTIONS_V3_FEATURE } from "./remoteInferenceSupport";
+import {
+  configForNodeCount,
+  localTrackerOptionsProblem,
+  TRACKER_OPTION_KEYS,
+  TRACKER_VALUE_CHECKS,
+  trackingSettingsProblem,
+  workerTrackerOptionsProblem,
+} from "./trackerOptions";
+
+// Moved to trackerOptions (the field table needs them); kept importable from here.
+export { similarityAllowed, similarityForNodeCount } from "./trackerOptions";
 
 /** What the app knows about one model directory (from its training_config.yaml). */
 export interface ModelInfo {
@@ -35,6 +46,7 @@ export interface ModelInfo {
   /** Active head (`centroid`, `centered_instance`, …), or null when unreadable. */
   headKey: string | null;
   cropMode?: CropMode | null;
+  centroidMethod?: string | null;
   /** Node names of the skeleton the model was trained on; null when unreadable. */
   nodeNames: string[] | null;
 }
@@ -43,12 +55,15 @@ export interface ModelInfo {
 export function parseModelInfo(path: string, yamlText: string): ModelInfo {
   const cfg = parseTrainingConfig(yamlText);
   let cropMode: CropMode | null = null;
+  let centroidMethod: string | null = null;
   try {
-    cropMode = cropModeOf(yaml.load(yamlText));
+    const doc = yaml.load(yamlText);
+    cropMode = cropModeOf(doc);
+    centroidMethod = centroidMethodOf(doc);
   } catch {
     // Unknown crop mode is fine.
   }
-  return { path, headKey: cfg.headKey, cropMode, nodeNames: cfg.nodeNames };
+  return { path, headKey: cfg.headKey, cropMode, centroidMethod, nodeNames: cfg.nodeNames };
 }
 
 /** Join a model directory and a filename using the directory's separator. */
@@ -218,6 +233,7 @@ export const SKELETON_PIPELINE_LABELS: Record<SkeletonPipeline, string> = {
   "bottom-up-id": "Bottom-Up + ID",
   bbox: "Box Detector",
   "top-down-bbox": "Top-Down (Box Crops)",
+  "top-down-bbox-id": "Top-Down + ID (Box Crops)",
   "centroid-only": "Centroid only",
 };
 
@@ -225,6 +241,7 @@ const PIPELINE_ORDER: SkeletonPipeline[] = [
   "top-down",
   "top-down-bbox",
   "top-down-id",
+  "top-down-bbox-id",
   "bottom-up",
   "bottom-up-id",
   "single-animal",
@@ -243,7 +260,7 @@ function headsFor(pipeline: SkeletonPipeline): string[] {
  * — the whole pose for a 1-node skeleton like a pellet).
  */
 export function pipelineForModels(
-  models: readonly Pick<ModelInfo, "headKey" | "cropMode">[],
+  models: readonly Pick<ModelInfo, "headKey" | "cropMode" | "centroidMethod">[],
 ): SkeletonPipeline | null {
   if (models.length === 0 || models.some((m) => !m.headKey)) return null;
   for (const pipeline of PIPELINE_ORDER) {
@@ -445,6 +462,8 @@ export const SKELETON_RUN_SETTING_KEYS = [
   "trackingPreCullIouThreshold",
   "trackingCleanInstanceCount",
   "trackingCleanIouThreshold",
+  // MOT trackers, identity linking and the classic additions (lib/trackerOptions.ts).
+  ...TRACKER_OPTION_KEYS,
   "flowImgScale",
   "flowWindowSize",
   "flowMaxLevels",
@@ -491,6 +510,15 @@ const NULLABLE_SETTINGS = new Set<keyof SkeletonInferenceSettings>([
   "maxTracks",
   "trackingTargetInstanceCount",
   "trackingCleanInstanceCount",
+  "trackBuffer",
+  "minHits",
+  "trackHighThreshold",
+  "trackLowThreshold",
+  "newTrackThreshold",
+  "minMatchSimilarity",
+  "motOksStddev",
+  "oksStddev",
+  "euclideanScale",
 ]);
 
 /**
@@ -511,7 +539,9 @@ export function resolveSkeletonInferenceSettings(saved: unknown): SkeletonInfere
       if (Array.isArray(v) && v.every((i) => Number.isInteger(i) && i >= 0)) out.kfNodeIndices = [...v];
       continue;
     }
-    const ok = NULLABLE_SETTINGS.has(key)
+    const ok = key in TRACKER_VALUE_CHECKS
+      ? TRACKER_VALUE_CHECKS[key](v)
+      : NULLABLE_SETTINGS.has(key)
       ? v === null || (typeof v === "number" && Number.isFinite(v))
       : typeof v === typeof out[key] && (typeof v !== "number" || Number.isFinite(v));
     if (ok) target[key] = v;
@@ -555,22 +585,6 @@ export function configDialogPipeline(
 export const SINGLE_POINT_SIMILARITY_NOTE =
   "1-node skeleton: tracks are matched by point distance. OKS and IoU need several points (sleap-nn fails on a single point).";
 
-/** Whether `method` can score a skeleton with `nodeCount` nodes. */
-export function similarityAllowed(method: InferenceConfig["similarityMethod"], nodeCount: number | undefined): boolean {
-  return !(nodeCount === 1 && (method === "oks" || method === "iou"));
-}
-
-/**
- * The similarity a skeleton's run actually uses. A 1-node skeleton (a pellet)
- * has no box or spread: sleap-nn's OKS and IoU scoring crash on a single point
- * (0.3.5: AxisError in OKS's bbox area), so it's matched by point distance.
- */
-export function similarityForNodeCount(
-  method: InferenceConfig["similarityMethod"],
-  nodeCount: number | undefined,
-): InferenceConfig["similarityMethod"] {
-  return similarityAllowed(method, nodeCount) ? method : "euclidean_dist";
-}
 
 /** What the inference store needs per run (serializable; no Skeleton objects). */
 export interface SkeletonRunSpec {
@@ -618,10 +632,56 @@ export function configForSkeletonRun(config: InferenceConfig, run: SkeletonRunSp
     ),
     skeletonRuns: undefined,
   };
-  cfg.similarityMethod = similarityForNodeCount(cfg.similarityMethod, run.nodeCount);
   // sleap-nn tracks poses, not a box detector's boxes.
   if (run.pipeline === "bbox") cfg.tracking = false;
-  return cfg;
+  return configForNodeCount(cfg, run.nodeCount);
+}
+
+/**
+ * Why a LOCAL run's tracking settings can't run (sleap-nn too old for them,
+ * or a combination it would refuse), checked against each skeleton's own run
+ * as it is sent; null when they can. `nodeCount`: the single skeleton's node
+ * count (several skeletons: each run carries its own).
+ */
+export function localTrackingRunProblem(
+  config: InferenceConfig,
+  sleapNnVersion: string | null | undefined,
+  nodeCount?: number,
+): string | null {
+  const runs = trackingRuns(config, nodeCount);
+  return (
+    localTrackerOptionsProblem(runs.map((r) => r.cfg), sleapNnVersion) ??
+    runs.map((r) => trackingSettingsProblem(r.cfg, r.nodeCount)).find((p) => p !== null) ??
+    null
+  );
+}
+
+/**
+ * The same for a run on a Connect worker. Only a worker that applies the
+ * tracker options (it advertises { WORKER_TRACK_OPTIONS_V3_FEATURE}) is
+ * checked: sleap-nn there refuses the same settings, and its version, when
+ * `worker.info` reports one, gates the newer options. An older worker doesn't
+ * apply them at all (the panel lists them as ignored), so nothing stops it.
+ */
+export function remoteTrackingRunProblem(
+  config: InferenceConfig,
+  worker: { features?: readonly string[]; sleapNnVersion?: string | null } | undefined,
+  nodeCount?: number,
+): string | null {
+  if (!worker?.features?.includes(WORKER_TRACK_OPTIONS_V3_FEATURE)) return null;
+  const runs = trackingRuns(config, nodeCount);
+  return (
+    workerTrackerOptionsProblem(runs.map((r) => r.cfg), worker.sleapNnVersion) ??
+    runs.map((r) => trackingSettingsProblem(r.cfg, r.nodeCount)).find((p) => p !== null) ??
+    null
+  );
+}
+
+/** Each run of `config` (several skeletons: one per skeleton) as it is sent, with its skeleton's node count. */
+function trackingRuns(config: InferenceConfig, nodeCount?: number): { cfg: InferenceConfig; nodeCount?: number }[] {
+  return config.skeletonRuns?.length
+    ? config.skeletonRuns.map((run) => ({ cfg: configForSkeletonRun(config, run), nodeCount: run.nodeCount }))
+    : [{ cfg: configForNodeCount(config, nodeCount), nodeCount }];
 }
 
 /**

@@ -899,18 +899,18 @@ describe("expandFrameBytesToRGBA", () => {
 // PyQt parity: labeled-frames-only clips, motion trails
 // ---------------------------------------------------------------------------
 
-describe("labeled-frames-only clips (PyQt's default)", () => {
-  it("starts every video with unlabeled frames left out, and toggles per video", () => {
+describe("labeled-frames-only clips (PyQt's default, ours is every frame)", () => {
+  it("starts every video with every frame in the range, and toggles per video", () => {
     const a = vid(100, "a");
     const b = vid(100, "b");
     const state = buildInitialClipConfigs([a, b], a, null);
-    expect(state.configs.map((c) => c.includeUnlabeled)).toEqual([false, false]);
+    expect(state.configs.map((c) => c.includeUnlabeled)).toEqual([true, true]);
     const next = clipExportReducer(state, {
       type: "setIncludeUnlabeled",
       video: b,
-      includeUnlabeled: true,
+      includeUnlabeled: false,
     });
-    expect(next.configs.map((c) => c.includeUnlabeled)).toEqual([false, true]);
+    expect(next.configs.map((c) => c.includeUnlabeled)).toEqual([true, false]);
   });
 
   it("finds the labeled (or predicted) frames of one video inside the range, sorted", () => {

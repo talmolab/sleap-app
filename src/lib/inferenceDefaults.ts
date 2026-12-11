@@ -5,6 +5,7 @@
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import { DEFAULT_POSE_NMS_BOX_IOU } from "@/platform/inferenceArgs";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 
 export const INFERENCE_DEFAULTS: Omit<InferenceConfig, "modelPaths" | "videoIndex" | "frameRange"> = {
   pipeline: "top-down",
@@ -50,6 +51,8 @@ export const INFERENCE_DEFAULTS: Omit<InferenceConfig, "modelPaths" | "videoInde
   trackingPreCullIouThreshold: 0,
   trackingCleanInstanceCount: null,
   trackingCleanIouThreshold: 0,
+  // New tracker options: unset / off, so a default run sends what it always did.
+  ...TRACKER_OPTION_DEFAULTS,
   flowImgScale: 1.0,
   flowWindowSize: 21,
   flowMaxLevels: 3,

@@ -50,7 +50,7 @@ export const MergeConflictsCommand: Command = {
     const unmapped: UnmappedNodeFill =
       params?.unmapped === "absent" ? "absent" : "unlabeled";
 
-    const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject");
+    const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject", { projectLists: true });
     let unified = false;
     if (
       skeletonMode === "unify" &&

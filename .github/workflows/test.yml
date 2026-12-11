@@ -57,7 +57,15 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: |
+            src-tauri -> target
+            src-tauri/slp-ql-core -> target
+
+      # The SLP preview reader shared by the Windows shell extension and the macOS
+      # Quick Look bridge. It is its own crate, so `cargo test --lib` below skips it.
+      - name: Run slp-ql-core tests
+        working-directory: src-tauri/slp-ql-core
+        run: cargo test
 
       - name: Install system dependencies (Linux)
         timeout-minutes: 15

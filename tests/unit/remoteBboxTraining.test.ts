@@ -30,11 +30,13 @@ import {
 } from "@/lib/bboxModels";
 import { WORKER_ALL_TRACK_OPTIONS_FEATURE } from "@/lib/remoteInferenceSupport";
 import { buildRemoteLabelsPayload } from "@/lib/remoteLabelsPayload";
+import { markLabelsSavedToSource } from "@/lib/slpFormat";
 import type { WorkerClient } from "@/lib/protocolV1/client";
 import type { JobResult, JobSpec } from "@/lib/sleapConnect";
 import { useConnectStore, type SubmitJobOptions, type JobLogHandler } from "@/stores/connectStore";
 import { useAppStore } from "@/stores/appStore";
 import { useConfirmStore } from "@/stores/confirmStore";
+import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { useTrainingStore } from "@/stores/trainingStore";
 import { BASELINE_PROFILES } from "@/lib/trainingProfiles";
 import { inferModelType } from "@/lib/launcherSpec";
@@ -289,6 +291,42 @@ describe("startTraining (remote) with a box model", () => {
     expect(userBoxes(reloaded)).toEqual(userBoxes(fakeLabels));
     // The fresh worker.info is kept for the panel.
     expect(useConnectStore.getState().workerInfo["worker-1"]?.sleapNnVersion).toBe("0.3.5");
+  });
+
+  it("sends the 2.x layout to a worker on sleap-nn 0.4.0a4, and format 3.0 to one on 0.4.0a5", async () => {
+    for (const [version, format3] of [["0.4.0a4", false], ["0.4.0a5", true]] as const) {
+      submitCalls = [];
+      workerSleapNn = version;
+      await useTrainingStore.getState().startTraining(opts);
+      expect(useTrainingStore.getState().error).toBeNull();
+      const train = submitCalls[0].spec as unknown as Record<string, unknown>;
+      const sent = await loadSlp(base64ToBytes(train.labels_content as string), { openVideos: false });
+      expect((sent.sourceFormatId ?? 0) >= 3).toBe(format3);
+    }
+  });
+
+  it("uploads a 2.x copy instead of having a 0.4.0a4 worker download a 3.0 package itself", async () => {
+    useSleapShareStore.setState({ activeRemoteUrl: "https://slp.sh/zxQpuC/labels.slp", activeRemoteHeaders: null });
+    const visibility = [{ index: 0, local: "labels.slp", worker: null, visible: false, embedded: true }];
+    workerFeatures = ["labels_url"];
+    try {
+      for (const [version, direct] of [["0.4.0a4", false], ["0.4.0a5", true]] as const) {
+        submitCalls = [];
+        workerSleapNn = version;
+        useAppStore.setState({ hasChanges: false });
+        markLabelsSavedToSource(fakeLabels, { layout: "v3" });
+        await useTrainingStore.getState().startTraining({ ...opts, visibility });
+        expect(useTrainingStore.getState().error).toBeNull();
+        const train = submitCalls[0].spec as unknown as Record<string, unknown>;
+        expect(train.labels_url).toBe(direct ? "https://slp.sh/zxQpuC/labels.slp" : undefined);
+        if (!direct) {
+          const sent = await loadSlp(base64ToBytes(train.labels_content as string), { openVideos: false });
+          expect((sent.sourceFormatId ?? 0) >= 3).toBe(false);
+        }
+      }
+    } finally {
+      useSleapShareStore.setState({ activeRemoteUrl: null, activeRemoteHeaders: null });
+    }
   });
 
   it("fetches fresh worker.info before evaluating the guard (ignores stale cached 0.3.3)", async () => {

@@ -19,6 +19,7 @@ import {
   installedSleapNnVersion,
   isPep440Prerelease,
   isPythonVersionCompatible,
+  isSleapNn04OrLater,
   isSleapNnVersionBelowCap,
   isSleapNnVersionBelowFloor,
   parseSleapNnVersion,
@@ -222,13 +223,24 @@ describe("PEP 440 version parsing, ordering, Python range & SLP 3.0 gating", () 
     expect(comparePep440Versions("v0.4.0a0", "0.4.0a0")).toBe(0);
   });
 
-  it("gates native SLP 3.0 on >= 0.4.0a0 and stays conservative when unknown", () => {
-    expect(sleapNnSupportsSlp3("0.4.0a0")).toBe(true);
-    expect(sleapNnSupportsSlp3("0.4.0a1")).toBe(true);
-    expect(sleapNnSupportsSlp3("0.4.0")).toBe(true);
-    expect(sleapNnSupportsSlp3("0.3.5")).toBe(false);
-    expect(sleapNnSupportsSlp3(null)).toBe(false);
-    expect(sleapNnSupportsSlp3(undefined)).toBe(false);
+  it("gates the app's SLP 3.0 files on >= 0.4.0a5 and stays conservative when unknown", () => {
+    for (const v of ["0.4.0a5", "v0.4.0a5", "0.4.0a10", "0.4.0b0", "0.4.0rc1", "0.4.0"]) {
+      expect(sleapNnSupportsSlp3(v)).toBe(true);
+    }
+    for (const v of ["0.3.5", "0.4.0a0", "0.4.0a4", "0.4.0a5.dev1", "", "unknown", null, undefined]) {
+      expect(sleapNnSupportsSlp3(v)).toBe(false);
+    }
+  });
+
+  it("keeps the 0.4-line check at >= 0.4.0a0, apart from the SLP 3.0 one", () => {
+    for (const v of ["0.4.0a0", "0.4.0a4", "0.4.0a5", "0.4.0"]) {
+      expect(isSleapNn04OrLater(v)).toBe(true);
+    }
+    for (const v of ["0.3.5", "unknown", null, undefined]) {
+      expect(isSleapNn04OrLater(v)).toBe(false);
+    }
+    // sleap-nn 0.4.0a4 takes sleap-io 0.10 even though it can't read the app's 3.0 files.
+    expect(pickLatestSleapIoVersion(["0.9.6", "0.10.0"], "stable", "0.4.0a4")).toBe("0.10.0");
   });
 
   it("accepts Python 3.11–3.13 and rejects 3.10 and 3.14+", () => {

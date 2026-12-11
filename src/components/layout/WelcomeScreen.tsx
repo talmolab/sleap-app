@@ -269,14 +269,16 @@ export function WelcomeScreen() {
       onDrop={handleDrop}
     >
       {/* Desktop-only Environment toggle; hidden while the drawer is open so
-          the z-30 corner button never floats over the open z-20 drawer. */}
+          the z-30 corner button never floats over the open z-20 drawer. Top
+          right, because toasts stack in the bottom-right corner and would
+          cover it. */}
       {isTauri && !environmentDrawerOpen && (
         <Button
           onClick={() => setShowEnvironments(true)}
           variant="ghost"
           size="sm"
           className={cn(
-            "absolute bottom-3 right-3 z-30 bg-card/80 backdrop-blur-sm hover:bg-card",
+            "absolute top-3 right-3 z-30 bg-card/80 backdrop-blur-sm hover:bg-card",
             environmentUpdateAvailable && "ring-1 ring-orange-500/60",
           )}
         >

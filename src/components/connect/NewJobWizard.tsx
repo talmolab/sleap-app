@@ -99,6 +99,7 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   // Box models need sleap-nn >= 0.3.5 (CenterNet/SSD) or >= 0.4.0a0 + backbones (DETR).
   { value: "bbox", label: "Box Detector" },
   { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
+  { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
 ];
 
 /**

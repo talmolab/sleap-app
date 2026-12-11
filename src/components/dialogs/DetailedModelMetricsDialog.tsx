@@ -128,7 +128,14 @@ function buildLabeledMetrics(m: ModelMetrics): LabeledMetric[] {
   const dist = m.distance;
   const pck = m.pck;
   const voc = m.voc;
+  const det = m.detection;
   return [
+    { label: "Detection - Precision", value: det?.precision ?? null },
+    { label: "Detection - Recall", value: det?.recall ?? null },
+    { label: "Detection - F1", value: det?.f1 ?? null },
+    { label: "Detection - Found (true positives)", value: det ? det.tp : null },
+    { label: "Detection - Extra (false positives)", value: det ? det.fp : null },
+    { label: "Detection - Missed (false negatives)", value: det ? det.fn : null },
     { label: "Visibility - True Positives", value: vis ? vis.tp : null },
     { label: "Visibility - False Positives", value: vis ? vis.fp : null },
     { label: "Visibility - True Negatives", value: vis ? vis.tn : null },
@@ -311,9 +318,9 @@ export function DetailedModelMetricsDialog({
   );
   const title = row ? (row.runName ?? runDirName(row.path)) : "Model Metrics";
   const hasDists = !!metrics?.distance && metrics.distance.dists.length > 0;
-  // Largest finite per-node distance. When 0 (e.g. centroid models, whose eval
-  // has no per-node pose error), every box collapses onto 0 — plotting it is
-  // just visual noise, so we show a note instead.
+  // Largest finite per-node distance. When 0, every box collapses onto 0 —
+  // plotting it is just visual noise, so we show a note instead. (A centroid
+  // model has one box, its centroid error.)
   const maxDist = useMemo(() => {
     let m = 0;
     for (const row2 of metrics?.distance?.dists ?? []) {
@@ -359,7 +366,7 @@ export function DetailedModelMetricsDialog({
               ) : (
                 <p className="text-xs text-muted-foreground py-2">
                   {hasDists
-                    ? "All per-node distances are 0 px — no spread to plot (expected for centroid models, which have no per-node pose error)."
+                    ? "All per-node distances are 0 px — no spread to plot."
                     : "No per-node distance data available."}
                 </p>
               )}

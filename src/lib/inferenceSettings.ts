@@ -7,6 +7,7 @@
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import { INFERENCE_DEFAULTS } from "@/lib/inferenceDefaults";
+import { TRACKER_VALUE_CHECKS } from "@/lib/trackerOptions";
 
 type PanelSettings = Omit<
   InferenceConfig,
@@ -54,7 +55,6 @@ function isFiniteInRange(value: unknown, min: number, max?: number): value is nu
     (max === undefined || value <= max)
   );
 }
-
 /**
  * The usable part of stored settings: known keys with the right kind of value.
  * Anything else (an older app's keys, a hand-edited file) is dropped.
@@ -85,6 +85,8 @@ export function sanitizeSavedInferenceSettings(raw: unknown): SavedInferenceSett
       if (v === null || isFiniteInRange(v, 0, 1)) out.poseNmsOksThreshold = v;
     } else if (k === "poseNmsBoxIou") {
       if (v === null || isFiniteInRange(v, 0, 1)) out.poseNmsBoxIou = v;
+    } else if (k in TRACKER_VALUE_CHECKS) {
+      if (TRACKER_VALUE_CHECKS[k](v)) out[k] = v;
     } else if (k in SETTING_DEFAULTS && sameKind(SETTING_DEFAULTS[k], v)) {
       out[k] = v;
     }

@@ -38,6 +38,7 @@ import {
   type RelayTransferDecision,
 } from "@/lib/protocolV1/relayGuard";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { isBboxHeadKey } from "@/lib/bboxModels";
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
@@ -210,12 +211,26 @@ export type ModelType =
   /** A box detector alone (sleap-nn `bbox_centernet` / `bbox_ssd`): boxes, no poses. */
   | "bbox"
   /** sleap-nn's `topdown_bbox_*`: a box detector, then a centered-instance model on each box. */
-  | "top_down_bbox";
+  | "top_down_bbox"
+  /** A box detector, then a multi-class top-down (poses + identity) model on each box. */
+  | "top_down_bbox_id";
 
 /** The model types that train a box detector (and so need sleap-nn >= 0.3.5). */
 export function isBboxModelType(modelType: ModelType): boolean {
-  return modelType === "bbox" || modelType === "top_down_bbox";
+  return modelType === "bbox" || isBoxPairModelType(modelType);
 }
+
+/**
+ * The two-stage box pipelines: a box detector, then a crop model (slot
+ * "centered_instance": a centered-instance model, or a multi-class top-down
+ * one for `top_down_bbox_id`) on each detected box.
+ */
+export function isBoxPairModelType(modelType: ModelType): boolean {
+  return modelType === "top_down_bbox" || modelType === "top_down_bbox_id";
+}
+
+/** How a top-down crop model centers its training crops (`confmaps.centroid_method`). */
+export type CentroidMethod = "center_of_mass" | "bbox_center" | "geometric_median" | "anchor";
 
 /** Where box models read their ground-truth boxes (`data_config.bbox_source`). */
 export type BboxSource = "auto" | "bboxes" | "instances" | "masks";
@@ -344,6 +359,13 @@ export interface ConfigHyperparams {
   // Model — head
   outputStride: number;
   anchorPart: string | null;
+  /**
+   * `confmaps.centroid_method`: what a crop model's training crops are
+   * centered on (`null` = sleap-nn's default: the anchor part if set, else the
+   * center of mass). A box pair's crop model always uses `bbox_center`, the
+   * center inference crops around (see `syncBoxPairCrops`).
+   */
+  centroidMethod: CentroidMethod | null;
   // Loss weights (per sub-head, only used by multi-head model types)
   confmapsLossWeight: number;
   pafsLossWeight: number;
@@ -467,6 +489,23 @@ export interface ConfigHyperparams {
   cropBboxMinSize: number | null;
 }
 
+/**
+ * Intensity augmentation ranges, as sleap-nn's IntensityConfig defaults them
+ * (and legacy SLEAP's profiles): noise is a fraction of full intensity (0–1,
+ * sleap-nn multiplies by 255); contrast and brightness are factors, 1 meaning
+ * unchanged. Used for a new config and for a loaded one missing a field.
+ */
+export const INTENSITY_DEFAULTS = {
+  uniformNoiseMin: 0.0,
+  uniformNoiseMax: 0.04,
+  gaussianNoiseMean: 0.0,
+  gaussianNoiseStd: 0.02,
+  contrastMin: 0.9,
+  contrastMax: 1.1,
+  brightnessMin: 0.9,
+  brightnessMax: 1.1,
+};
+
 export const defaultHyperparams: ConfigHyperparams = {
   backbone: "",
   maxEpochs: 100,
@@ -491,6 +530,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   pretrainedWeights: true,
   outputStride: 2,
   anchorPart: null,
+  centroidMethod: null,
   confmapsLossWeight: 1.0,
   pafsLossWeight: 1.0,
   classLossWeight: 1.0,
@@ -509,17 +549,10 @@ export const defaultHyperparams: ConfigHyperparams = {
   scaleMin: 0.9,
   scaleMax: 1.1,
   uniformNoiseEnabled: false,
-  uniformNoiseMin: 0.0,
-  uniformNoiseMax: 0.1,
   gaussianNoiseEnabled: false,
-  gaussianNoiseMean: 0.0,
-  gaussianNoiseStd: 0.04,
   contrastEnabled: false,
-  contrastMin: 0.5,
-  contrastMax: 2.0,
   brightnessEnabled: false,
-  brightnessMin: 0.0,
-  brightnessMax: 0.2,
+  ...INTENSITY_DEFAULTS,
   flipEnabled: false,
   flipProbability: 0.5,
   cropSize: null,
@@ -910,6 +943,7 @@ export function getConfigSlots(modelType: ModelType): string[] {
     case "top_down_id":
       return ["centroid", "centered_instance"];
     case "top_down_bbox":
+    case "top_down_bbox_id":
       return ["bbox", "centered_instance"];
     case "bbox":
       return ["bbox"];
@@ -923,7 +957,9 @@ export function getSlotLabel(slot: string, modelType?: ModelType): string {
   switch (slot) {
     case "centroid": return "Centroid Config";
     case "centered_instance":
-      return modelType === "top_down_id" ? "Multi-Class Top-Down Config" : "Centered Instance Config";
+      return modelType === "top_down_id" || modelType === "top_down_bbox_id"
+        ? "Multi-Class Top-Down Config"
+        : "Centered Instance Config";
     case "bbox": return "Box Detector Config";
     default: return "Config";
   }
@@ -1092,6 +1128,7 @@ export function buildPostTrainingInferenceConfig(opts: {
     bottom_up_id: "bottom-up-id",
     bbox: "bbox",
     top_down_bbox: "top-down-bbox",
+    top_down_bbox_id: "top-down-bbox-id",
   };
   return {
     pipeline: pipelineMap[opts.modelType] || "top-down",
@@ -1107,6 +1144,8 @@ export function buildPostTrainingInferenceConfig(opts: {
     runtime: opts.runtime ?? "auto",
     maxInstances: post.maxInstances,
     peakThreshold: 0.2,
+    // The model's own box NMS default (0.45 for SSD, off for CenterNet).
+    bboxNmsIou: null,
     integralRefinement: "auto",
     integralPatchSize: 5,
     nPoints: 10,
@@ -1129,6 +1168,7 @@ export function buildPostTrainingInferenceConfig(opts: {
     trackingPreCullIouThreshold: 0,
     trackingCleanInstanceCount: null,
     trackingCleanIouThreshold: 0,
+    ...TRACKER_OPTION_DEFAULTS,
     flowImgScale: 1.0,
     flowWindowSize: 21,
     flowMaxLevels: 3,
@@ -1217,6 +1257,30 @@ export function syncTopDownAnchor(configs: ConfigFile[], preferSlot?: string): C
   return configs.map((c) =>
     c === ci || c === ce ? { ...c, hyperparams: { ...c.hyperparams, anchorPart: anchor } } : c,
   );
+}
+
+/**
+ * Keep a box pair's crop model centered the way inference crops: on each
+ * detected box's center. sleap-nn's box-topdown guide: a crop model behind a
+ * detector is trained with `centroid_method: bbox_center` and no
+ * `anchor_part` (with fixed crops, any other centroid trains on crops
+ * centered somewhere else than the ones inference feeds it; `predict` warns).
+ * Returns `configs` itself when there's nothing to change. Pure.
+ */
+export function syncBoxPairCrops(modelType: ModelType, configs: ConfigFile[]): ConfigFile[] {
+  if (!isBoxPairModelType(modelType)) return configs;
+  const ci = configs.find((c) => c.slot === "centered_instance");
+  if (!ci || (ci.hyperparams.centroidMethod === "bbox_center" && ci.hyperparams.anchorPart === null)) {
+    return configs;
+  }
+  return configs.map((c) =>
+    c === ci ? { ...c, hyperparams: { ...c.hyperparams, centroidMethod: "bbox_center", anchorPart: null } } : c,
+  );
+}
+
+/** The pair invariants every edit of a pipeline's configs goes through. */
+function syncPair(modelType: ModelType, configs: ConfigFile[], preferSlot?: string): ConfigFile[] {
+  return syncBoxPairCrops(modelType, applyReusePins(modelType, syncTopDownAnchor(configs, preferSlot)));
 }
 
 /** Smallest `output_stride` across every sub-head (confmaps, pafs, class
@@ -1564,6 +1628,10 @@ export function applyHyperparamsToYaml(
         confmaps.output_stride = hp.outputStride;
         if (hp.anchorPart !== null || "anchor_part" in confmaps) {
           confmaps.anchor_part = hp.anchorPart;
+        }
+        // Like anchor_part: a null method clears a key the file has, never adds one.
+        if (hp.centroidMethod !== null || "centroid_method" in confmaps) {
+          confmaps.centroid_method = hp.centroidMethod;
         }
       } else {
         head.output_stride = hp.outputStride;
@@ -1922,6 +1990,15 @@ async function localTrainingLabelsPath(config: TrainingConfig): Promise<string> 
   );
 }
 
+/** Whether a worker's sleap-nn reads the app's SLP 3.0 files (false while its version is unknown). */
+async function workerReadsSlp3(workerId: string): Promise<boolean> {
+  const [{ useConnectStore }, { sleapNnSupportsSlp3 }] = await Promise.all([
+    import("@/stores/connectStore"),
+    import("@/lib/sleapNnVersion"),
+  ]);
+  return sleapNnSupportsSlp3(useConnectStore.getState().workerInfo?.[workerId]?.sleapNnVersion);
+}
+
 let dryRunSeq = 0;
 
 /** One model's result in a dry run (`sleap-nn train --dry-run`). */
@@ -1993,8 +2070,12 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       config: {
         ...state.config,
         [key]: key === "configs"
-          ? applyReusePins(state.config.modelType, syncTopDownAnchor(value as ConfigFile[]))
+          ? syncPair(state.config.modelType, value as ConfigFile[])
           : value,
+        // A new pipeline type may add pair rules to the configs it keeps.
+        ...(key === "modelType"
+          ? { configs: syncBoxPairCrops(value as ModelType, state.config.configs) }
+          : {}),
       },
     })),
 
@@ -2002,7 +2083,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     set((state) => {
       // A top-down-box pair shares its box settings: carry them to the other config.
       const shared: Partial<ConfigHyperparams> = {};
-      if (state.config.modelType === "top_down_bbox") {
+      if (isBoxPairModelType(state.config.modelType)) {
         for (const key of SHARED_BBOX_HYPERPARAMS) {
           if (key in updates) Object.assign(shared, { [key]: updates[key] });
         }
@@ -2012,7 +2093,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         config: {
           ...state.config,
           // A reused model's anchor / box settings win over an edit (see applyReusePins).
-          configs: applyReusePins(state.config.modelType, syncTopDownAnchor(
+          configs: syncPair(
+            state.config.modelType,
             state.config.configs.map((c) =>
               c.slot === slot
                 ? { ...c, hyperparams: { ...c.hyperparams, ...updates } }
@@ -2021,7 +2103,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
                   : c,
             ),
             "anchorPart" in updates ? slot : undefined,
-          )),
+          ),
         },
       };
     }),
@@ -2030,13 +2112,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     set((state) => ({
       config: {
         ...state.config,
-        configs: applyReusePins(state.config.modelType, syncTopDownAnchor(
+        configs: syncPair(
+          state.config.modelType,
           state.config.configs.map((c) =>
             c.slot === slot
               ? { ...c, hyperparams: { ...c.originalHyperparams } }
               : c,
           ),
-        )),
+        ),
       },
     })),
 
@@ -2055,7 +2138,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       config: {
         ...state.config,
         // Picking a reused model pins its anchor / box settings on the pair.
-        configs: applyReusePins(
+        configs: syncPair(
           state.config.modelType,
           state.config.configs.map((c) => (c.slot === slot ? { ...c, reuse } : c)),
         ),
@@ -2072,12 +2155,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       return {
         config: {
           ...state.config,
-          configs: applyReusePins(state.config.modelType, syncTopDownAnchor(
+          configs: syncPair(
+            state.config.modelType,
             [...state.config.configs.filter((c) => c.slot !== file.slot), incoming],
             // A newly loaded config that names an anchor sets it for the pair;
             // one without (a stock profile) adopts the partner's.
             file.hyperparams.anchorPart !== null ? file.slot : undefined,
-          )),
+          ),
         },
       };
     }),
@@ -2236,6 +2320,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // Extract output_stride and anchor_part from head configs
       let outputStride = 2;
       let anchorPart: string | null = null;
+      let centroidMethod: CentroidMethod | null = null;
       for (const [headName, headVal] of Object.entries(headConfigs)) {
         if (headVal && typeof headVal === "object") {
           const head = headVal as Record<string, unknown>;
@@ -2253,6 +2338,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           if (confmaps) {
             if (typeof confmaps.output_stride === "number") outputStride = confmaps.output_stride;
             if (typeof confmaps.anchor_part === "string") anchorPart = confmaps.anchor_part;
+            const method = confmaps.centroid_method;
+            if (method === "center_of_mass" || method === "bbox_center" || method === "geometric_median" || method === "anchor") {
+              centroidMethod = method;
+            }
           }
         }
       }
@@ -2366,6 +2455,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           : true,
         outputStride,
         anchorPart,
+        centroidMethod,
         confmapsLossWeight,
         pafsLossWeight,
         classLossWeight,
@@ -2382,17 +2472,17 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         scaleMin: typeof geoCfg.scale_min === "number" ? geoCfg.scale_min : 0.9,
         scaleMax: typeof geoCfg.scale_max === "number" ? geoCfg.scale_max : 1.1,
         uniformNoiseEnabled: uniformP > 0,
-        uniformNoiseMin: typeof intCfg.uniform_noise_min === "number" ? intCfg.uniform_noise_min : 0.0,
-        uniformNoiseMax: typeof intCfg.uniform_noise_max === "number" ? intCfg.uniform_noise_max : 0.1,
+        uniformNoiseMin: typeof intCfg.uniform_noise_min === "number" ? intCfg.uniform_noise_min : INTENSITY_DEFAULTS.uniformNoiseMin,
+        uniformNoiseMax: typeof intCfg.uniform_noise_max === "number" ? intCfg.uniform_noise_max : INTENSITY_DEFAULTS.uniformNoiseMax,
         gaussianNoiseEnabled: gaussP > 0,
-        gaussianNoiseMean: typeof intCfg.gaussian_noise_mean === "number" ? intCfg.gaussian_noise_mean : 0.0,
-        gaussianNoiseStd: typeof intCfg.gaussian_noise_std === "number" ? intCfg.gaussian_noise_std : 0.04,
+        gaussianNoiseMean: typeof intCfg.gaussian_noise_mean === "number" ? intCfg.gaussian_noise_mean : INTENSITY_DEFAULTS.gaussianNoiseMean,
+        gaussianNoiseStd: typeof intCfg.gaussian_noise_std === "number" ? intCfg.gaussian_noise_std : INTENSITY_DEFAULTS.gaussianNoiseStd,
         contrastEnabled: contrastP > 0,
-        contrastMin: typeof intCfg.contrast_min === "number" ? intCfg.contrast_min : 0.5,
-        contrastMax: typeof intCfg.contrast_max === "number" ? intCfg.contrast_max : 2.0,
+        contrastMin: typeof intCfg.contrast_min === "number" ? intCfg.contrast_min : INTENSITY_DEFAULTS.contrastMin,
+        contrastMax: typeof intCfg.contrast_max === "number" ? intCfg.contrast_max : INTENSITY_DEFAULTS.contrastMax,
         brightnessEnabled: brightnessP > 0,
-        brightnessMin: typeof intCfg.brightness_min === "number" ? intCfg.brightness_min : 0.0,
-        brightnessMax: typeof intCfg.brightness_max === "number" ? intCfg.brightness_max : 0.2,
+        brightnessMin: typeof intCfg.brightness_min === "number" ? intCfg.brightness_min : INTENSITY_DEFAULTS.brightnessMin,
+        brightnessMax: typeof intCfg.brightness_max === "number" ? intCfg.brightness_max : INTENSITY_DEFAULTS.brightnessMax,
         flipEnabled: typeof geoCfg.flip_p === "number" && geoCfg.flip_p > 0,
         flipProbability:
           typeof geoCfg.flip_p === "number" && geoCfg.flip_p > 0 && geoCfg.flip_p <= 1
@@ -2542,9 +2632,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     let config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
     // A job that uses the open project (its labels, or predictions merged back
     // into it): a View only project asks to allow editing first (Cancel stops
-    // the job), and when the job reads a 2.x downgrade copy (remote worker, or
-    // local sleap-nn < 0.4.0a0 / unknown), nodes not labeled are announced as
-    // hidden. Local sleap-nn >= 0.4.0a0 reads SLP 3.0 natively (node_loss_mask).
+    // the job), and when the job reads a 2.x downgrade copy (sleap-nn < 0.4.0a5 /
+    // unknown, here or on the worker), nodes not labeled are announced as
+    // hidden. sleap-nn >= 0.4.0a5 reads the app's SLP 3.0 files (node_loss_mask).
     if (remoteOpts?.labelsSource !== "worker-file") {
       const [{ confirmJobFromProject }, { useAppStore }, { localSleapNnSupportsSlp3 }] =
         await Promise.all([
@@ -2555,8 +2645,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const readsOpenProject = remoteOpts
         ? true
         : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
-      const buildsFromProject =
-        readsOpenProject && (Boolean(remoteOpts) || !(await localSleapNnSupportsSlp3()));
+      const readsSlp3 = remoteOpts
+        ? await workerReadsSlp3(remoteOpts.workerId)
+        : await localSleapNnSupportsSlp3();
+      const buildsFromProject = readsOpenProject && !readsSlp3;
       if (!(await confirmJobFromProject("training", { buildsFromProject }))) return;
     }
 
@@ -2758,6 +2850,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         } = await import("@/lib/remoteVisibility");
         const { buildRemoteLabelsPayload } = await import("@/lib/remoteLabelsPayload");
         const { canUseRemoteLabelsUrl } = await import("@/lib/remoteLabelsUrl");
+        const { projectFileIsFormat3 } = await import("@/lib/jobLabelsFile");
+        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
         const { useSleapShareStore } = await import("@/stores/sleapShareStore");
 
         let visibility = remoteOpts.visibility;
@@ -2787,6 +2881,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           hasChanges,
           workerFeatures: wInfo?.features,
           visibility,
+          workerCantReadSlp3: projectFileIsFormat3(labels) && !sleapNnSupportsSlp3(wInfo?.sleapNnVersion),
         });
 
         if (urlDecision.eligible) {
@@ -2805,7 +2900,6 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             ),
           }));
         } else {
-        const { sleapNnSupportsSlp3 } = await import("@/lib/sleapNnVersion");
         const targetSlpVersion = sleapNnSupportsSlp3(wInfo?.sleapNnVersion) ? "v3" : "v2";
         const embedFramesToPredict = !!remoteOpts.embedFramesToPredict;
         let payload: Awaited<ReturnType<typeof buildRemoteLabelsPayload>>;
@@ -3865,7 +3959,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     const slots = slotsToTrain(getConfigSlots(config.modelType), config.configs);
     if (slots.length === 0) return;
     // A dry run of a project whose file is still in SLP format 3.0 reads a
-    // 2.x copy only when local sleap-nn is < 0.4.0a0 (or unknown), which a
+    // 2.x copy only when local sleap-nn is < 0.4.0a5 (or unknown), which a
     // View only project can't write until editing is allowed.
     {
       const { useAppStore } = await import("@/stores/appStore");

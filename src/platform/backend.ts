@@ -638,7 +638,7 @@ export async function runInference(
 
   // Resolve the installed sleap-nn version up front (preferring the uv-tool
   // entry, which is what actually runs, with pythonCheck as fallback). This
-  // drives both SLP 3.0 native passthrough (>= 0.4.0a0) and `predict` vs
+  // drives both SLP 3.0 native passthrough (>= 0.4.0a5) and `predict` vs
   // legacy `track` subcommand selection.
   const program = "sleap-nn";
   let sleapNnVersion: string | null = null;
@@ -652,8 +652,8 @@ export async function runInference(
 
   // Use the original project file if available, otherwise serialize. A
   // project file still in SLP format 3.0 is read through the job's 2.x copy
-  // only when the installed sleap-nn is < 0.4.0a0 (or unknown); sleap-nn
-  // 0.4.0a0+ reads SLP 3.0 natively (via sleap-io >= 0.10.0a0). A per-skeleton
+  // only when the installed sleap-nn is < 0.4.0a5 (or unknown); sleap-nn
+  // 0.4.0a5+ reads the app's SLP 3.0 files (via sleap-io >= 0.10.0a3). A per-skeleton
   // input (opts.inputLabels) is written further down — both only when the run
   // doesn't read the video file directly.
   const { projectFileIsFormat3, createJobLabelsCopy } = await import("@/lib/jobLabelsFile");

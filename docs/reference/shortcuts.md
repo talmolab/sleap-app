@@ -66,6 +66,7 @@ undoing a move gives the key back to the action it came from.
 | Select to frame… | ++cmd+shift+j++ |
 | Mark frame | ++cmd+m++ |
 | Go to marked frame | ++cmd+shift+m++ |
+| Extend the seekbar selection | Hold ++shift++ with any key above that moves the frame (++shift+right++, ++shift+home++, …), as in SLEAP. Where ++shift++ already makes another shortcut (++cmd+shift+right++ is ± 100 frames), that one wins. |
 
 ## Labeled-frame navigation
 
@@ -89,6 +90,7 @@ undoing a move gives the key back to the action it came from.
 | Action | Shortcut |
 |---|---|
 | Select next instance | ++grave-accent++ |
+| Select the 1st–9th instance on the frame | ++1++–++9++. With Label QC results, ++3++ still ignores the flag when the selected instance (or a box) on this frame is flagged. A digit you give to another action goes to that action instead. |
 | Select next instance and zoom | ++shift+down++ |
 | Select previous instance and zoom | ++shift+up++ |
 | Clear selection | ++escape++ |
@@ -160,6 +162,7 @@ Mouse and trackpad, on the video canvas.
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it, as in SLEAP |
 | ++alt++ + double-click empty canvas | Reset the zoom |
 | ++alt++ + scroll | Rotate the selected instance |
+| Drag a corner of the selected user instance's box | Stretch or shrink the whole instance, anchored at the opposite corner and kept inside the frame (as in SLEAP) |
 | Right-click a node | Flip it between visible and non-visible |
 | Right-click an instance's body or empty canvas | Context menu: add, copy, paste, delete or merge instances, assign a track, mark the frame negative |
 | Double-click a prediction | Accept it as your label |

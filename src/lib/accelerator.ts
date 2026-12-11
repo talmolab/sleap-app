@@ -50,6 +50,28 @@ const OS_LABEL: Record<string, string> = {
 
 const NVIDIA_DRIVERS_URL = "https://www.nvidia.com/drivers";
 
+/** macOS folders an app may only read after the user allows it. */
+const MAC_PROTECTED_FOLDERS = ["Desktop", "Documents", "Downloads"];
+
+/**
+ * What to do when macOS blocked Python from reading a protected folder, or
+ * null if `error` isn't that. An editable sleap-nn install in e.g.
+ * ~/Desktop/sleap-nn fails to import with "Operation not permitted" until
+ * SLEAP is allowed into that folder.
+ */
+export function macFolderAccessHint(error: string, os: string): string | null {
+  if (os !== "macos" || !/Operation not permitted/i.test(error)) return null;
+  const folder = MAC_PROTECTED_FOLDERS.find((f) => new RegExp(`/Users/[^/]+/${f}/`).test(error));
+  if (!folder) return null;
+  return (
+    `macOS is blocking SLEAP from reading your ${folder} folder, where this ` +
+    `Python environment's files are (e.g. an editable sleap-nn install). In ` +
+    `System Settings → Privacy & Security → Files & Folders, turn on ` +
+    `"${folder} Folder" for SLEAP (or for your terminal, if you started SLEAP ` +
+    `from one), then restart SLEAP. Or reinstall sleap-nn outside ${folder}.\n\n${error}`
+  );
+}
+
 function pluralGpus(count: number): string {
   return `${count} GPU${count === 1 ? "" : "s"}`;
 }
@@ -68,7 +90,9 @@ export function summarizeAccelerator(
       rows,
       devices: [],
       platform,
-      hint: info.error ?? "sleap-nn didn't report an accelerator.",
+      hint: info.error
+        ? (macFolderAccessHint(info.error, info.os) ?? info.error)
+        : "sleap-nn didn't report an accelerator.",
     };
   }
 
