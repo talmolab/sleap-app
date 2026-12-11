@@ -16,7 +16,8 @@ import {
   type VideoBackend,
 } from "@talmolab/sleap-io.js";
 import type { Video } from "@/types";
-import { frameToCanvas } from "@/lib/frameCanvas";
+import { frameToCanvas, releaseCanvas } from "@/lib/frameCanvas";
+import { DEFAULT_VIDEO_BUFFERS } from "@/lib/videoBuffers";
 import {
   browserVideoFile,
   createBackendForFile,
@@ -197,7 +198,9 @@ export async function openPrivateReader(video: Video): Promise<PrivateReader> {
   } else {
     const file = browserVideoFile(video);
     if (!file) throw new Error("Reopen this video's file to check it.");
-    opened = await createBackendForFile(file);
+    // Built-in sizes, as createPlainBackendForPath: a private reader's batching
+    // (READ_AHEAD_FRAMES) counts on them, whatever Preferences says.
+    opened = await createBackendForFile(file, undefined, undefined, undefined, DEFAULT_VIDEO_BUFFERS);
   }
   // Mp4Box parses the file in the background; shape is set once it's ready.
   await (opened as { ready?: Promise<void> }).ready;
@@ -253,7 +256,12 @@ export async function openFrameReader(video: Video): Promise<FrameReader> {
       if (!fingerprint) return { ok: true };
       const canvas = await frameToCanvas(frame, shape);
       if (!canvas) return { ok: false };
-      return { ok: true, fingerprint: await fingerprintCanvas(canvas) };
+      try {
+        return { ok: true, fingerprint: await fingerprintCanvas(canvas) };
+      } finally {
+        // Free the pixels now, not whenever it is garbage collected (#658).
+        releaseCanvas(canvas);
+      }
     },
     close() {
       reader.close();

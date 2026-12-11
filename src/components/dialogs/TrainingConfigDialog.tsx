@@ -23,7 +23,7 @@ import {
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
-import { getSlotLabel, getConfigSlots, useTrainingStore, BACKBONE_SIZES, resolveBackboneSize } from "@/stores/trainingStore";
+import { getSlotLabel, getConfigSlots, useTrainingStore, isBboxModelType, BACKBONE_SIZES, resolveBackboneSize } from "@/stores/trainingStore";
 import { checkWandbAuth, detectGpu, type WandbAuth } from "@/platform/backend";
 import { BackendPicker } from "@/components/common/BackendPicker";
 import { useAppStore } from "@/stores/appStore";
@@ -142,6 +142,7 @@ const MODEL_TYPE_LABELS: Record<ModelType, string> = {
   bottom_up_id: "Bottom-Up + ID",
   bbox: "Box Detector",
   top_down_bbox: "Top-Down (Box Crops)",
+  top_down_bbox_id: "Top-Down + ID (Box Crops)",
 };
 
 const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
@@ -152,6 +153,7 @@ const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
   bottom_up_id: 'This pipeline uses a single "bottom-up identity" model that predicts confidence maps, part affinity fields for grouping, and identity classification maps.',
   bbox: 'This pipeline uses a single "box detector" model that predicts a bounding box around each animal in the frame, with a score; it predicts no poses. Its training boxes are the boxes drawn in the project, or boxes around the labeled poses. Pick CenterNet or SSD with the config preset. Needs sleap-nn 0.3.5 or newer.',
   top_down_bbox: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "centered-instance confidence map" model that predicts node locations inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs sleap-nn 0.3.5 or newer.',
+  top_down_bbox_id: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "top-down identity" model that predicts node locations and classifies identity inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs tracks (identities) on the labeled animals, and sleap-nn 0.3.5 or newer.',
 };
 
 const PIPELINE_NAV = [
@@ -992,7 +994,7 @@ function HeadTabContent({
           <CondensedSlot id="field-uniformnoise">
             <label id={HEAD_FIELD_DEFS.uniformNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
               <input type="checkbox" checked={hp.uniformNoiseEnabled} onChange={(e) => onUpdate({ uniformNoiseEnabled: e.target.checked })} className="accent-primary" />
-              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.uniformNoise.label} <HintBubble text="Enable uniformly distributed noise augmentation." /></span>
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.uniformNoise.label} <HintBubble text="Add random noise, uniform between Min and Max, as a fraction of full brightness (0–1; 0.04 is about 10 gray levels)." /></span>
             </label>
             {hp.uniformNoiseEnabled && (
               <div className="flex items-center gap-4 pl-6">
@@ -1012,7 +1014,7 @@ function HeadTabContent({
           <CondensedSlot id="field-gaussiannoise">
             <label id={HEAD_FIELD_DEFS.gaussianNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
               <input type="checkbox" checked={hp.gaussianNoiseEnabled} onChange={(e) => onUpdate({ gaussianNoiseEnabled: e.target.checked })} className="accent-primary" />
-              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.gaussianNoise.label} <HintBubble text="Enable normally distributed noise augmentation. This is applied independently to each pixel." /></span>
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.gaussianNoise.label} <HintBubble text="Add normally distributed noise to each pixel independently. Mean and Std are fractions of full brightness (0–1; Std 0.02 is about 5 gray levels)." /></span>
             </label>
             {hp.gaussianNoiseEnabled && (
               <div className="flex items-center gap-4 pl-6">
@@ -1032,7 +1034,7 @@ function HeadTabContent({
           <CondensedSlot id="field-contrast">
             <label id={HEAD_FIELD_DEFS.contrast.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
               <input type="checkbox" checked={hp.contrastEnabled} onChange={(e) => onUpdate({ contrastEnabled: e.target.checked })} className="accent-primary" />
-              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.contrast.label} <HintBubble text="Enable gamma contrast adjustment. This scales all pixel values by x^gamma where x is in [0, 1]." /></span>
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.contrast.label} <HintBubble text="Stretch or flatten contrast around mid-gray by a random factor between Min and Max (1 = unchanged)." /></span>
             </label>
             {hp.contrastEnabled && (
               <div className="flex items-center gap-4 pl-6">
@@ -1052,7 +1054,7 @@ function HeadTabContent({
           <CondensedSlot id="field-brightness">
             <label id={HEAD_FIELD_DEFS.brightness.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
               <input type="checkbox" checked={hp.brightnessEnabled} onChange={(e) => onUpdate({ brightnessEnabled: e.target.checked })} className="accent-primary" />
-              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.brightness.label} <HintBubble text="Enable brightness augmentation. This adds the same value to all pixels to simulate illumination change." /></span>
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.brightness.label} <HintBubble text="Multiply every pixel by a random factor between Min and Max (1 = unchanged), to simulate illumination changes." /></span>
             </label>
             {hp.brightnessEnabled && (
               <div className="flex items-center gap-4 pl-6">
@@ -1850,7 +1852,7 @@ export function TrainingConfigDialog({
                       </CondensedSlot>
                     </div>
                   )}
-                  {(modelType === "bbox" || modelType === "top_down_bbox") && (
+                  {isBboxModelType(modelType) && (
                     <CondensedSlot id="pipeline-bbox-fields">
                       <div className="max-w-md pt-1">
                         <BboxTrainingFields

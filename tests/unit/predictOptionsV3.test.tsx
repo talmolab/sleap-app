@@ -12,6 +12,7 @@ import {
 } from "@/lib/remoteVersionGuard";
 import { WORKER_PREDICT_OPTIONS_V3_FEATURE } from "@/lib/remoteInferenceSupport";
 import { INFERENCE_DEFAULTS } from "@/lib/inferenceDefaults";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { DEFAULT_POSE_NMS_BOX_IOU } from "@/platform/inferenceArgs";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import type { InferenceConfig } from "@/stores/inferenceStore";
@@ -311,6 +312,7 @@ describe("InferenceConfigDialog — predict_options_v3 controls", () => {
     filterMinMeanNodeScore: INFERENCE_DEFAULTS.filterMinMeanNodeScore,
     filterMinInstanceScore: INFERENCE_DEFAULTS.filterMinInstanceScore,
     filterMinCentroidDistance: INFERENCE_DEFAULTS.filterMinCentroidDistance,
+    ...TRACKER_OPTION_DEFAULTS,
   };
 
   it("renders all 5 controls, commits edits via onUpdate, and supports search", async () => {
@@ -364,6 +366,33 @@ describe("InferenceConfigDialog — predict_options_v3 controls", () => {
     const searchInput = screen.getByPlaceholderText("Search parameters...");
     fireEvent.change(searchInput, { target: { value: "Chirality" } });
     expect(screen.getByRole("button", { name: /Chirality View/ })).toBeTruthy();
+  });
+
+  // --bbox_nms_iou is sent for box pipelines only (see bboxPairs.test.ts), so
+  // the field is offered only there.
+  it("offers BBox NMS IoU for box pipelines only", () => {
+    const fieldFor = (pipeline: string) => {
+      const { unmount } = render(
+        <InferenceConfigDialog
+          open={true}
+          onClose={() => {}}
+          values={defaultValues}
+          onUpdate={() => {}}
+          pipeline={pipeline}
+          tracking={false}
+          onTrackingChange={() => {}}
+          skeletonNodes={["head", "tail"]}
+        />,
+      );
+      const found = document.querySelector("#field-bboxnmsi") !== null;
+      unmount();
+      return found;
+    };
+    expect(fieldFor("top-down-bbox")).toBe(true);
+    expect(fieldFor("top-down-bbox-id")).toBe(true);
+    expect(fieldFor("bbox")).toBe(true);
+    expect(fieldFor("top-down")).toBe(false);
+    expect(fieldFor("bottom-up")).toBe(false);
   });
 });
 

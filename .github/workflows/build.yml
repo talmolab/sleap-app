@@ -42,6 +42,39 @@ jobs:
             exit 1
           fi
 
+      # Whether a release is a pre-release is decided by the checkbox on the
+      # GitHub release, never by its version: the updater's `stable` channel
+      # (update_channels.rs) and app.sleap.ai's root and /docs/stable/
+      # (deploy.yml) both read that flag. So an X.Y.Z-N tag published with the
+      # box unticked would be offered to every stable install and deployed as
+      # the stable site. Failing here stops the build, and with it the
+      # latest.json and the deploy that both of those need.
+      #
+      # The flag is read live rather than from the event payload, because a
+      # re-run replays the original payload: after ticking the box, re-running
+      # this job has to pass.
+      - name: Check a pre-release version is flagged as a pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          IS_PRERELEASE="$(gh api "repos/$REPO/releases/tags/$RELEASE_TAG" --jq '.prerelease')"
+          echo "version=$VERSION pre-release flag=$IS_PRERELEASE"
+          case "$VERSION" in
+            *-*)
+              if [ "$IS_PRERELEASE" != "true" ]; then
+                echo "::error::'$RELEASE_TAG' is a pre-release version, but the"\
+                     "GitHub release is not marked as a pre-release, so it would"\
+                     "ship to the stable channel. Edit the release, tick 'Set as"\
+                     "a pre-release', then re-run this workflow."
+                exit 1
+              fi
+              ;;
+          esac
+
   build:
     needs: validate
     # `always()` so workflow_dispatch runs (where `validate` is skipped by its own

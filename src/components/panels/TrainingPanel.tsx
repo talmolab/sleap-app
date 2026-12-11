@@ -8,7 +8,7 @@
  */
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, isBoxPairModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
 import { initialRemoteEnabled, startingPostTrainingExport, type PostTrainingExport } from "@/lib/computeDefaults";
@@ -98,6 +98,7 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   { value: "bottom_up_id", label: "Bottom-Up + ID" },
   { value: "bbox", label: "Box Detector" },
   { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
+  { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
 ];
 
 const GPU_MEMORY_LEVEL_COLOR: Record<GpuMemoryLevel, string> = {
@@ -1227,7 +1228,7 @@ function TrainingPanelContent() {
   const trainsOnOpenLabels = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
   const pipelineProblem = !trainsOnOpenLabels
     ? null
-    : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id") && !hasIdTracks
+    : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id" || config.modelType === "top_down_bbox_id") && !hasIdTracks
       ? ID_NO_TRACKS_MESSAGE
       : config.modelType === "bottom_up"
         ? skeletonTreeProblem
@@ -1750,7 +1751,7 @@ function TrainingPanelContent() {
               {(() => {
                 const ciConfig = config.configs.find((cf) => cf.slot === "centered_instance");
                 // A top-down-box pipeline crops around each predicted box, not an anchor part.
-                if (!ciConfig || config.modelType === "top_down_bbox") return null;
+                if (!ciConfig || isBoxPairModelType(config.modelType)) return null;
                 return (
                   <>
                     <AnchorPartField

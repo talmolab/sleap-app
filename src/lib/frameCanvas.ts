@@ -11,6 +11,32 @@ import {
   rawFrameToRGBA,
 } from "@/lib/videoExport";
 
+/**
+ * Free a frame canvas's pixel memory now instead of when it is garbage
+ * collected. Resizing to 0x0 drops the backing store.
+ *
+ * A canvas is a few bytes of JS in front of megabytes of pixel (often GPU)
+ * memory, which the collector doesn't see, so a dropped canvas can stay
+ * allocated for a long time. On WebKitGTK the viewer's one-canvas-per-frame
+ * copies were not reclaimed while stepping through frames: memory grew by a
+ * full frame per step until the kernel killed the WebView (issue #658). So
+ * whoever owns a frame canvas calls this once nothing draws from it.
+ *
+ * The canvas must not be drawn afterwards (`drawImage` throws on a zero-size
+ * source). Safe to call twice, and on null.
+ */
+export function releaseCanvas(
+  canvas: { width: number; height: number } | null | undefined
+): void {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // A canvas whose control was transferred can't be resized; nothing to free.
+  }
+}
+
 /** Returns null when the frame can't be drawn (missing or undecodable). */
 export async function frameToCanvas(
   frame: unknown,

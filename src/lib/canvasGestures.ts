@@ -75,4 +75,5 @@ export const CANVAS_GESTURES: { modifiers: string; gesture: string; action: stri
   { modifiers: "Alt", gesture: "Drag on empty canvas", action: "Zoom to the box you draw" },
   { modifiers: "Alt", gesture: "Double-click empty canvas", action: "Reset the zoom" },
   { modifiers: "Ctrl", gesture: "Drag a user instance", action: "Clone it and drag the copy" },
+  { modifiers: "", gesture: "Drag a corner of the selected instance's box", action: "Scale the instance" },
 ];

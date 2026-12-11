@@ -13,7 +13,7 @@
 
 import yaml from "js-yaml";
 import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
-import { cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
+import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
 import type { PipelineType } from "@/stores/inferenceStore";
 
 export interface ModelDirEntry {
@@ -72,6 +72,8 @@ export interface DiscoveredModel {
    * without the YAML) still type-check; absent means unknown.
    */
   cropMode?: CropMode | null;
+  /** `confmaps.centroid_method` of a crop model (`bbox_center`: trained to follow a box detector). */
+  centroidMethod?: string | null;
   runName: string | null;
   mtimeMs: number;
   /**
@@ -140,14 +142,17 @@ export async function findTrainedModels(
     const cfg = parseTrainingConfig(yamlText);
     if (!cfg.headKey) continue;
     let cropMode: CropMode | null = null;
+    let centroidMethod: string | null = null;
     try {
-      cropMode = cropModeOf(yaml.load(yamlText));
+      const doc = yaml.load(yamlText);
+      cropMode = cropModeOf(doc);
+      centroidMethod = centroidMethodOf(doc);
     } catch {
       // parseTrainingConfig already read it; unknown crop mode is fine.
     }
 
     const mtimeMs = await fs.mtimeMs(runDir).catch(() => 0);
-    results.push({ path: runDir, headKey: cfg.headKey, cropMode, runName: cfg.runName, mtimeMs, checkpointFile });
+    results.push({ path: runDir, headKey: cfg.headKey, cropMode, centroidMethod, runName: cfg.runName, mtimeMs, checkpointFile });
   }
 
   results.sort((a, b) => b.mtimeMs - a.mtimeMs);
@@ -168,6 +173,7 @@ export const PIPELINE_HEADS: Record<PipelineType, string[]> = {
   "bottom-up-id": ["multi_class_bottomup"],
   bbox: ["bbox"],
   "top-down-bbox": ["bbox", "centered_instance_bbox"],
+  "top-down-bbox-id": ["bbox", "multi_class_topdown_bbox"],
   centroid: ["centroid"],
 };
 
@@ -202,7 +208,8 @@ export async function readModelHead(
 ): Promise<ModelHead | null> {
   try {
     const text = await fs.readTextFile(joinPath(runDir, "training_config.yaml"));
-    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(yaml.load(text)) };
+    const doc = yaml.load(text);
+    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(doc), centroidMethod: centroidMethodOf(doc) };
   } catch {
     return null;
   }
@@ -231,6 +238,7 @@ const PIPELINE_LABELS: Record<PipelineType, string> = {
   "bottom-up-id": "Bottom-Up + ID",
   bbox: "Box Detector",
   "top-down-bbox": "Top-Down (Box Crops)",
+  "top-down-bbox-id": "Top-Down + ID (Box Crops)",
   centroid: "Centroid Only",
 };
 
@@ -238,12 +246,14 @@ const PIPELINE_LABELS: Record<PipelineType, string> = {
 const FAMILY_LABELS: Record<string, string> = {
   bbox: "Box Detector",
   centered_instance_bbox: "Centered Instance (box crops)",
+  multi_class_topdown_bbox: "Multi-Class Top-Down (box crops)",
 };
 
 /** A model's head and, when known, its crop mode (what a pipeline slot needs). */
 export interface ModelHead {
   headKey: string | null;
   cropMode?: CropMode | null;
+  centroidMethod?: string | null;
 }
 
 /**

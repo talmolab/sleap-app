@@ -47,6 +47,23 @@ fn get_initial_file(state: tauri::State<InitialFile>) -> Option<String> {
     state.0.lock().unwrap().take()
 }
 
+/// An id for this run of the app process, the same for every window and every
+/// page load in it. The diagnostics "running" sentinel records it, so a page that
+/// loads again inside the same process (a reload, or the main window recreated
+/// from the tray) recognizes its own sentinel instead of reporting a crash.
+#[tauri::command]
+fn process_instance_id() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("{}-{nanos}", std::process::id())
+    })
+    .clone()
+}
+
 /// File lists handed to a new window that are too long for its URL, by key.
 #[derive(Default)]
 struct OpenLists {
@@ -853,6 +870,7 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             copy_file,
             remove_file,
             get_initial_file,
+            process_instance_id,
             get_initial_url,
             resolve_open,
             window_set_file,

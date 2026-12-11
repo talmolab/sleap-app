@@ -74,7 +74,7 @@ The inset that follows a dragged node, and the trails drawn behind each track. S
 
 ## Navigation & playback
 
-How far the arrow keys jump, which frames they visit, and the seekbar. See [Navigation](../guides/navigation.md).
+How far the arrow keys jump, which frames they visit, the seekbar, and how much video is kept in memory. See [Navigation](../guides/navigation.md).
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
@@ -86,6 +86,11 @@ How far the arrow keys jump, which frames they visit, and the seekbar. See [Navi
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |
 | [**Playback speed**](../guides/navigation.md#the-seekbar) | How fast Play runs, relative to the frame rate below. | 1× | The seekbar's speed button | Right away. |  |
 | [**Frame rate**](../guides/navigation.md#the-seekbar) | Play at the video's own frame rate (up to 60 fps), or always at 30 fps. | Video's own frame rate | — | Right away. |  |
+| [**Frames kept in memory**](../guides/videos.md#memory-and-read-ahead) | Decoded frames each open video keeps for instant stepping. Fewer uses less memory. | 120 frames | — | **From now on** — For videos opened from now on. |  |
+| [**Frames decoded ahead**](../guides/videos.md#memory-and-read-ahead) | Frames an MP4 decodes past the one you jump to, ready for stepping forward. | 60 frames | — | **From now on** — For videos opened from now on. |  |
+| [**Decode ahead while playing**](../guides/videos.md#memory-and-read-ahead) | Keeps decoding ahead of the playhead so playback doesn't pause to catch up. | On | — | Right away. |  |
+| [**Read ahead in image sequences**](../guides/videos.md#memory-and-read-ahead) | Reads the next few images before you reach them while stepping or playing. | On | — | Right away. |  |
+| [**TIFF stack memory**](../guides/videos.md#memory-and-read-ahead) | Memory each open TIFF stack may use for decoded pages. | 256 MB | — | **From now on** — For stacks opened from now on. |  |
 
 ## Labeling
 
@@ -119,7 +124,7 @@ Export defaults, and what SLEAP keeps about your files. See [Import & Export](..
 | [**JPEG quality**](../guides/import-export.md#labels-packages) | Higher keeps more detail and makes larger files. | 95 | — | Right away. |  |
 | [**SLP format for copies and packages**](../guides/import-export.md#exporting) | Auto writes SLP 2.x unless the project needs SLP 3.0. | Auto (recommended) | File ▸ Export ▸ SLP Copy…, Export Labels Package, Upload to SLEAP Share | Right away. |  |
 | [**Unlabeled points in SLP 2.x**](../guides/import-export.md#exporting) | SLP 2.x can't store unlabeled points: save them hidden, or refuse. | Save as absent | File ▸ Export ▸ SLP Copy… | Right away. |  |
-| [**Clip quality**](../guides/videos.md#exporting-a-labeled-clip) | Bitrate of exported clips. Higher looks better and makes larger files. | High | File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality | Right away. |  |
+| [**Clip quality**](../guides/videos.md#exporting-a-labeled-clip) | Quality of exported clips. Higher looks better and makes larger files. | High | File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality | Right away. |  |
 | [**Open exported clips when done**](../guides/videos.md#exporting-a-labeled-clip) | Plays the clip, or shows the folder when you export several. | On | File ▸ Export ▸ Labeled Clip (Video)… ▸ Open when done | Right away. | Yes |
 | [**Open extracted projects when done**](../guides/import-export.md#labeled-clips) | Opens the new project made by Extract Clip. | On | Labels ▸ Extract Clip and Labels… ▸ Open the new project when done | Right away. | Yes |
 | [**Legacy-codec videos**](../guides/videos.md#transcoding-desktop-only) | Whether to make a playable copy of Xvid, WMV or MPEG-2 videos. | Ask each time | The Convert legacy video prompt ▸ Always do this | Right away. | Yes |

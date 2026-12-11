@@ -12,8 +12,15 @@ import {
   hasNonDefaultPoseNmsBoxIou,
   hasNonDefaultPoseNmsOksThreshold,
   hasNonDefaultProbposeThreshold,
+  isBoxPipeline,
   normalizeIntegralRefinement,
 } from "@/platform/inferenceArgs";
+import {
+  classicTrackingExtraFlags,
+  isMotTracker,
+  motTrackingFlags,
+  type TrackerFlag,
+} from "@/lib/trackerOptions";
 
 export interface RemoteTrackSpecContext {
   /** Worker-side labels/data path. */
@@ -62,6 +69,15 @@ function sampleRandom(totalFrames: number, count: number, random: () => number):
   return indices.slice(indices.length - n).sort((a, b) => a - b);
 }
 
+/**
+ * Job fields for tracker flags: each flag's name is its field's name (see
+ * `TrackJobSpec`), except the MOT `--scoring_method`, which rides in
+ * `similarity`. `skip`: flags already set by the caller.
+ */
+function trackerFlagFields(flags: readonly TrackerFlag[], skip: readonly string[] = []): Partial<TrackJobSpec> {
+  return Object.fromEntries(flags.filter(([name]) => !skip.includes(name))) as Partial<TrackJobSpec>;
+}
+
 /** Model/tracking/filter fields common to every track spec of a run. */
 function trackOptionFields(config: InferenceConfig) {
   const refinement = normalizeIntegralRefinement(config.integralRefinement);
@@ -69,6 +85,13 @@ function trackOptionFields(config: InferenceConfig) {
     config.tracking &&
     config.pipeline !== "bbox" &&
     !(config.pipeline === "centroid" && config.centroidOutput === "centroid");
+  // A MOT tracker (worker feature "track_options_v3") gets its own settings and
+  // none of the classic tracker's: sleap-nn refuses those under a MOT tracker.
+  // The same lists build the local argv, so both send the same settings.
+  const motRun = trackOn && isMotTracker(config.trackerMethod);
+  const classicRun = trackOn && !motRun;
+  const motFlags = motRun ? motTrackingFlags(config) : [];
+  const motScoring = motFlags.find(([name]) => name === "scoring_method")?.[1];
   return {
     model_paths: config.modelPaths,
     batch_size: config.batchSize,
@@ -83,7 +106,7 @@ function trackOptionFields(config: InferenceConfig) {
     upload_batches: config.uploadBatches || undefined,
     flip_test: config.flipTest || undefined,
     rescore: config.rescore || undefined,
-    bbox_nms_iou: config.bboxNmsIou ?? undefined,
+    bbox_nms_iou: isBoxPipeline(config.pipeline) && config.bboxNmsIou != null ? config.bboxNmsIou : undefined,
     ...(hasNonDefaultBboxVisBeta(config.bboxVisBeta)
       ? { bbox_vis_beta: config.bboxVisBeta }
       : {}),
@@ -116,33 +139,33 @@ function trackOptionFields(config: InferenceConfig) {
     device: config.device !== "auto" ? config.device : undefined,
     runtime: config.runtime && config.runtime !== "auto" ? config.runtime : undefined,
     exclude_user_labeled: config.excludeUserLabeled || undefined,
-    robust: trackOn ? config.robust : undefined,
+    robust: classicRun ? config.robust : undefined,
     ensure_channels: config.ensureChannels !== "auto" ? config.ensureChannels : undefined,
     tracker: trackOn ? config.trackerMethod : undefined,
-    similarity: trackOn ? config.similarityMethod : undefined,
-    match: trackOn ? config.matchingMethod : undefined,
-    track_window: trackOn ? config.trackingWindowSize : undefined,
+    similarity: motRun ? (motScoring as string | undefined) : classicRun ? config.similarityMethod : undefined,
+    match: classicRun ? config.matchingMethod : undefined,
+    track_window: classicRun ? config.trackingWindowSize : undefined,
     max_tracks: trackOn && config.maxTracks != null ? config.maxTracks : undefined,
-    connect_single_breaks: trackOn && config.connectSingleBreaks ? true : undefined,
-    min_match_points: trackOn ? config.minMatchPoints : undefined,
-    min_new_track_points: trackOn ? config.minNewTrackPoints : undefined,
-    scoring_reduction: trackOn ? config.scoringReduction : undefined,
+    connect_single_breaks: classicRun && config.connectSingleBreaks ? true : undefined,
+    min_match_points: classicRun ? config.minMatchPoints : undefined,
+    min_new_track_points: classicRun ? config.minNewTrackPoints : undefined,
+    scoring_reduction: classicRun ? config.scoringReduction : undefined,
     tracking_target_instance_count:
-      trackOn && config.trackingTargetInstanceCount != null
+      classicRun && config.trackingTargetInstanceCount != null
         ? config.trackingTargetInstanceCount
         : undefined,
     tracking_pre_cull_to_target:
-      trackOn && config.trackingPreCullToTarget ? true : undefined,
+      classicRun && config.trackingPreCullToTarget ? true : undefined,
     tracking_pre_cull_iou_threshold:
-      trackOn && config.trackingPreCullToTarget
+      classicRun && config.trackingPreCullToTarget
         ? config.trackingPreCullIouThreshold
         : undefined,
     tracking_clean_instance_count:
-      trackOn && config.trackingCleanInstanceCount != null
+      classicRun && config.trackingCleanInstanceCount != null
         ? config.trackingCleanInstanceCount
         : undefined,
     tracking_clean_iou_threshold:
-      trackOn && config.trackingCleanInstanceCount != null
+      classicRun && config.trackingCleanInstanceCount != null
         ? config.trackingCleanIouThreshold
         : undefined,
     of_img_scale: trackOn && config.trackerMethod === "flow" ? config.flowImgScale : undefined,
@@ -161,6 +184,8 @@ function trackOptionFields(config: InferenceConfig) {
         : undefined,
     kf_reset_gap_size:
       trackOn && config.trackerMethod === "kalman" ? config.kfResetGapSize : undefined,
+    ...(motRun ? trackerFlagFields(motFlags, ["tracker", "scoring_method", "max_tracks"]) : {}),
+    ...(classicRun ? trackerFlagFields(classicTrackingExtraFlags(config)) : {}),
     filter_overlapping: config.filterOverlapping || undefined,
     filter_overlapping_method: config.filterOverlapping ? config.filterMethod : undefined,
     filter_overlapping_threshold: config.filterOverlapping ? config.filterThreshold : undefined,
