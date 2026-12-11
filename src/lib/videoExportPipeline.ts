@@ -28,6 +28,7 @@ import { clearFullRangeTag, isWebKitEncoder } from "@/lib/h264RangeTag";
 import { frameToCanvas } from "@/lib/frameCanvas";
 import {
   CLIP_EXPORT_CODEC,
+  clipEncoderLatencyMode,
   type ClipDrawContext,
   type ClipEncoder,
   type ClipExportDeps,
@@ -81,6 +82,8 @@ export function buildClipExportPipeline(params: {
       : undefined,
     keyFrameInterval,
     hardwareAcceleration,
+    // WebKit's H.264 encoder hangs in "quality" mode (see clipEncoderLatencyMode).
+    latencyMode: clipEncoderLatencyMode(isWebKitEncoder(navigator.userAgent)),
   });
   const frameOptions: VideoEncoderEncodeOptions | undefined = qp
     ? { avc: { quantizer } }

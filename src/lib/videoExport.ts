@@ -34,6 +34,19 @@ import type { ColorTarget, Instance, Labels, Track, Video } from "@/types";
 /** The codec used for clip export. `avc` is H.264 (universally playable mp4). */
 export const CLIP_EXPORT_CODEC = "avc" as const;
 
+/**
+ * The WebCodecs `latencyMode` for the clip encoder. WebKit (the macOS desktop
+ * app) gets "realtime": its H.264 encoder, in "quality" mode with Main or High
+ * profile (mediabunny picks High), takes four frames and then never emits a
+ * chunk, never errors and never settles `flush()`, so the export would hang
+ * after frame 4 (seen on macOS 27). "realtime" turns off frame reordering
+ * (B-frames), which is what it chokes on, and it still writes every frame.
+ * Everywhere else "quality" (better compression for the same bitrate).
+ */
+export function clipEncoderLatencyMode(isWebKit: boolean): "quality" | "realtime" {
+  return isWebKit ? "realtime" : "quality";
+}
+
 // ---------------------------------------------------------------------------
 // Pure helpers (unit-tested)
 // ---------------------------------------------------------------------------
@@ -249,15 +262,27 @@ export interface ClipBatchDeps {
   /** Encode one config's clip → mp4 bytes (throws ClipExportCancelled on cancel). */
   exportOne: (
     config: ClipConfig,
-    cb: { signal: AbortSignal; onProgress: (done: number, total: number) => void }
+    cb: {
+      signal: AbortSignal;
+      onProgress: (done: number, total: number) => void;
+      onPhase: (phase: ClipExportPhase) => void;
+    }
   ) => Promise<Uint8Array>;
-  /** Persist one config's bytes; returns a path/name, or null if it couldn't be saved. */
-  saveOne: (config: ClipConfig, bytes: Uint8Array) => Promise<string | null>;
+  /**
+   * Persist one config's bytes; returns a path/name, or null if it couldn't be
+   * saved. Throws {@link ClipExportCancelled} (leaving no file) when `signal`
+   * aborts mid-write.
+   */
+  saveOne: (config: ClipConfig, bytes: Uint8Array, signal: AbortSignal) => Promise<string | null>;
   /** Report a per-video status transition. */
   onStatus: (
     video: Video,
     status: ClipJobStatus,
-    extra?: { progress?: { done: number; total: number }; error?: string }
+    extra?: {
+      progress?: { done: number; total: number };
+      phase?: ClipExportPhase;
+      error?: string;
+    }
   ) => void;
   /** Abort signal for the whole batch (Cancel). */
   signal: AbortSignal;
@@ -291,14 +316,26 @@ export async function runClipExportBatch(
       summary.cancelled++;
       continue;
     }
-    deps.onStatus(config.video, "encoding", { progress: { done: 0, total: 0 } });
+    let progress = { done: 0, total: 0 };
+    let phase: ClipExportPhase = { kind: "preparing" };
+    deps.onStatus(config.video, "encoding", { progress, phase });
     try {
       const bytes = await deps.exportOne(config, {
         signal: deps.signal,
-        onProgress: (done, total) =>
-          deps.onStatus(config.video, "encoding", { progress: { done, total } }),
+        onProgress: (done, total) => {
+          progress = { done, total };
+          deps.onStatus(config.video, "encoding", { progress, phase });
+        },
+        onPhase: (p) => {
+          phase = p;
+          deps.onStatus(config.video, "encoding", { progress, phase });
+        },
       });
-      const saved = await deps.saveOne(config, bytes);
+      // Cancelled while the encoder finished: write nothing.
+      if (deps.signal.aborted) throw new ClipExportCancelled();
+      phase = { kind: "saving" };
+      deps.onStatus(config.video, "encoding", { progress, phase });
+      const saved = await deps.saveOne(config, bytes, deps.signal);
       if (saved === null) {
         deps.onStatus(config.video, "error", { error: "Could not save the exported clip." });
         summary.failed++;
@@ -307,10 +344,7 @@ export async function runClipExportBatch(
         summary.done++;
       }
     } catch (err) {
-      const cancelled =
-        err instanceof ClipExportCancelled ||
-        (err instanceof Error && err.name === "ClipExportCancelled");
-      if (cancelled) {
+      if (isClipExportCancelled(err)) {
         deps.onStatus(config.video, "cancelled");
         summary.cancelled++;
         aborted = true;
@@ -938,10 +972,27 @@ export interface ClipExportParams {
   frames?: readonly number[];
 }
 
+/**
+ * What a clip export is doing, beyond the frame count: setting up before the
+ * first frame, encoding, waiting on a step that is taking longer than usual
+ * (reading a frame from a slow drive, or the encoder), or finishing the file.
+ */
+export type ClipExportPhase =
+  | { kind: "preparing" }
+  | { kind: "encoding" }
+  | { kind: "waiting"; on: "decode"; frameIdx: number }
+  | { kind: "waiting"; on: "encoder" }
+  | { kind: "finalizing" }
+  | { kind: "saving" };
+
 /** Progress + cancellation callbacks. */
 export interface ClipExportCallbacks {
   onProgress?: (done: number, total: number) => void;
+  /** Phase changes (see {@link ClipExportPhase}). */
+  onPhase?: (phase: ClipExportPhase) => void;
   signal?: AbortSignal;
+  /** Override {@link CLIP_EXPORT_TIMEOUTS} (tests). */
+  timeouts?: Partial<ClipExportTimeouts>;
 }
 
 /** Thrown when the user cancels an in-progress export. */
@@ -951,6 +1002,135 @@ export class ClipExportCancelled extends Error {
     this.name = "ClipExportCancelled";
   }
 }
+
+/** Thrown when one step of an export stops making progress (see {@link CLIP_EXPORT_TIMEOUTS}). */
+export class ClipExportStalled extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ClipExportStalled";
+  }
+}
+
+/**
+ * One line saying what a running export is doing, for the dialog's progress
+ * text: never just a percentage that stops moving. Pure.
+ */
+export function describeClipExportPhase(
+  phase: ClipExportPhase | undefined,
+  progress: { done: number; total: number } | undefined
+): string {
+  const frames =
+    progress && progress.total > 0
+      ? `frame ${progress.done.toLocaleString("en-US")} of ${progress.total.toLocaleString("en-US")}`
+      : null;
+  switch (phase?.kind) {
+    case "preparing":
+    case undefined:
+      return frames ?? "preparing…";
+    case "encoding":
+      return frames ?? "starting the encoder…";
+    case "waiting":
+      return phase.on === "decode"
+        ? `waiting for frame ${phase.frameIdx.toLocaleString("en-US")} from the video (slow drive or network share?)…`
+        : `waiting for the video encoder${frames ? ` (${frames})` : ""}…`;
+    case "finalizing":
+      return "finishing the mp4…";
+    case "saving":
+      return "saving the file…";
+  }
+}
+
+/** Whether `err` is a cancelled export (also across module copies, by name). */
+export function isClipExportCancelled(err: unknown): boolean {
+  return (
+    err instanceof ClipExportCancelled ||
+    (err instanceof Error && err.name === "ClipExportCancelled")
+  );
+}
+
+/** How long each step of an export may take before it counts as stuck (ms). */
+export interface ClipExportTimeouts {
+  /** Reading and decoding one source frame (a slow network share needs slack). */
+  decodeMs: number;
+  /** Starting the encoder, or handing it one frame. Normally milliseconds. */
+  encodeMs: number;
+  /** Flushing the encoder and writing out the mp4 at the end. */
+  finalizeMs: number;
+  /** After this long a step reports what it's waiting on ({@link ClipExportPhase}). */
+  slowMs: number;
+}
+
+export const CLIP_EXPORT_TIMEOUTS: ClipExportTimeouts = {
+  decodeMs: 60_000,
+  encodeMs: 30_000,
+  finalizeMs: 120_000,
+  slowMs: 2_000,
+};
+
+/**
+ * Await one step of an export, but stop waiting as soon as `signal` aborts
+ * (rejects with {@link ClipExportCancelled}) or once `timeoutMs` passes
+ * (rejects with {@link ClipExportStalled} and `stalledMessage`). `onSlow`
+ * runs once if the step is still pending after `slowMs`.
+ *
+ * Cancel and a stuck encoder both depend on this: checking the signal only
+ * between frames can't interrupt a promise that never settles (WebKit's
+ * encoder, see {@link clipEncoderLatencyMode}), so every await in the export
+ * races the signal. The step itself isn't stopped, only abandoned; the caller
+ * cleans up (`encoder.cancel()`). A later rejection of it is swallowed.
+ */
+export function awaitClipStep<T>(
+  step: Promise<T>,
+  opts: {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+    stalledMessage?: string;
+    slowMs?: number;
+    onSlow?: () => void;
+  } = {}
+): Promise<T> {
+  const { signal } = opts;
+  if (signal?.aborted) {
+    step.catch(() => {});
+    return Promise.reject(new ClipExportCancelled());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const done = () => {
+      for (const t of timers) clearTimeout(t);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      done();
+      reject(new ClipExportCancelled());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    if (opts.timeoutMs !== undefined && Number.isFinite(opts.timeoutMs)) {
+      timers.push(
+        setTimeout(() => {
+          done();
+          reject(new ClipExportStalled(opts.stalledMessage ?? "The export stopped responding."));
+        }, opts.timeoutMs)
+      );
+    }
+    if (opts.onSlow && opts.slowMs !== undefined) {
+      const onSlow = opts.onSlow;
+      timers.push(setTimeout(() => onSlow(), opts.slowMs));
+    }
+    step.then(
+      (v) => {
+        done();
+        resolve(v);
+      },
+      (e) => {
+        done();
+        reject(e);
+      }
+    );
+  });
+}
+
+const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
 
 /**
  * Encode a labeled clip: for each frame in `params.range`, decode → draw the
@@ -975,18 +1155,47 @@ export async function runClipExport(
   const render = deps.renderOverlay ?? renderInstances;
   const background = params.background ?? "#000000";
   const ctx = deps.ctx;
+  const { signal, onPhase } = callbacks;
+  const t = { ...CLIP_EXPORT_TIMEOUTS, ...callbacks.timeouts };
 
-  const abort = () => callbacks.signal?.aborted === true;
+  const abort = () => signal?.aborted === true;
+  // Back to "encoding" once a step that reported "waiting" finishes.
+  let waiting = false;
+  const slow = (phase: ClipExportPhase) => () => {
+    waiting = true;
+    onPhase?.(phase);
+  };
+  const step = <T>(p: Promise<T>, timeoutMs: number, stalledMessage: string, onSlowPhase?: ClipExportPhase) =>
+    awaitClipStep(p, {
+      signal,
+      timeoutMs,
+      stalledMessage,
+      slowMs: t.slowMs,
+      onSlow: onSlowPhase ? slow(onSlowPhase) : undefined,
+    }).finally(() => {
+      if (waiting) {
+        waiting = false;
+        if (!abort()) onPhase?.({ kind: "encoding" });
+      }
+    });
+  const encoderStalled = `The video encoder stopped responding (no progress for ${seconds(t.encodeMs)}).`;
 
   try {
     if (abort()) throw new ClipExportCancelled();
-    await deps.encoder.start();
+    await step(deps.encoder.start(), t.encodeMs, encoderStalled, { kind: "waiting", on: "encoder" });
+    onPhase?.({ kind: "encoding" });
 
     for (let i = 0; i < timeline.length; i++) {
       if (abort()) throw new ClipExportCancelled();
 
       const { frameIdx, timestamp, duration } = timeline[i];
-      const frame = await deps.decodeFrame(frameIdx);
+      const frame = await step(
+        deps.decodeFrame(frameIdx),
+        t.decodeMs,
+        `Reading frame ${frameIdx} of the video took longer than ${seconds(t.decodeMs)}. ` +
+          "Check that the drive or network share the video is on is still connected.",
+        { kind: "waiting", on: "decode", frameIdx }
+      );
 
       if (abort()) throw new ClipExportCancelled();
 
@@ -1020,13 +1229,23 @@ export async function runClipExport(
       });
       ctx.setTransform(1, 0, 0, 1, 0, 0);
 
-      await deps.encoder.addFrame(timestamp, duration);
+      await step(deps.encoder.addFrame(timestamp, duration), t.encodeMs, encoderStalled, {
+        kind: "waiting",
+        on: "encoder",
+      });
       callbacks.onProgress?.(i + 1, timeline.length);
     }
 
-    return await deps.encoder.finalize();
+    if (abort()) throw new ClipExportCancelled();
+    onPhase?.({ kind: "finalizing" });
+    return await step(
+      deps.encoder.finalize(),
+      t.finalizeMs,
+      `The video encoder didn't finish the clip within ${seconds(t.finalizeMs)}.`
+    );
   } catch (err) {
-    await deps.encoder.cancel();
+    // Bounded: cancelling a stuck encoder must not hang the export either.
+    await awaitClipStep(deps.encoder.cancel(), { timeoutMs: 2_000 }).catch(() => {});
     throw err;
   }
 }
