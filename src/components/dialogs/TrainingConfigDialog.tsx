@@ -45,6 +45,12 @@ import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTa
 import { cropSizeWarnings, isCropHead, negativeFramesWarning, usesNegativeFrames } from "@/lib/cropWarnings";
 import { confirmDialog } from "@/stores/confirmStore";
 import { headTypeMatches } from "@/lib/bboxModels";
+import { CondensedScope, CondensedSlot, CondensedView, useInCondensedSlot } from "@/components/dialogs/condensed/CondensedConfig";
+import {
+  ConfigViewToggle,
+  useFullConfigView,
+} from "@/components/dialogs/condensed/ConfigViewToggle";
+import { TRAINING_HEAD_LAYOUT, TRAINING_PIPELINE_LAYOUT } from "@/components/dialogs/condensed/layouts";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
@@ -360,7 +366,17 @@ function HintBubble({ text }: { text: string }) {
   );
 }
 
-function Field({ label, id, hint, children }: { label: string; id?: string; hint?: string; children: React.ReactNode }) {
+/** Wraps a field with an id in a CondensedSlot, unless it's inside one already. */
+function Slotted({ id, children }: { id?: string; children: React.ReactNode }) {
+  const inSlot = useInCondensedSlot();
+  return id && !inSlot ? <CondensedSlot id={id}>{children}</CondensedSlot> : <>{children}</>;
+}
+
+function Field(props: { label: string; id?: string; hint?: string; children: React.ReactNode }) {
+  return <Slotted id={props.id}><FieldRow {...props} /></Slotted>;
+}
+
+function FieldRow({ label, id, hint, children }: { label: string; id?: string; hint?: string; children: React.ReactNode }) {
   return (
     <div id={id} data-search-field={id ? "" : undefined} className="flex items-center gap-6 py-2.5 scroll-mt-4">
       <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
@@ -372,7 +388,13 @@ function Field({ label, id, hint, children }: { label: string; id?: string; hint
   );
 }
 
-function Toggle({ label, id, hint, checked, onChange, disabled = false }: { label: string; id?: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+type ToggleProps = { label: string; id?: string; hint?: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean };
+
+function Toggle(props: ToggleProps) {
+  return <Slotted id={props.id}><ToggleRow {...props} /></Slotted>;
+}
+
+function ToggleRow({ label, id, hint, checked, onChange, disabled = false }: ToggleProps) {
   return (
     <div id={id} data-search-field={id ? "" : undefined} className={`flex items-center gap-6 py-2.5 scroll-mt-4 ${disabled ? "opacity-50" : ""}`}>
       <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
@@ -567,6 +589,7 @@ function HeadTabContent({
     [showNegativeFrames, hp.useNegativeFrames, labels],
   );
   const trainingMode = hp.trainingMode ?? "reuse_config";
+  const [view] = useFullConfigView();
   // "Use a trained model": this stage isn't trained, so none of its training
   // settings apply (PyQt disables every form in that mode).
   const reused = !!configFile?.reuse;
@@ -657,384 +680,419 @@ function HeadTabContent({
   };
 
   return (
-    <div ref={scrollRefCallback} className="h-full overflow-y-auto px-8 py-6 bg-muted/20">
+    <div ref={scrollRefCallback} className={`h-full overflow-y-auto bg-muted/20 ${view === "condensed" ? "px-5 py-4" : "px-8 py-6"}`}>
+      <CondensedView active={view === "condensed"} layout={TRAINING_HEAD_LAYOUT} testId={`training-head-condensed-${slot}`}>
       {/* ── Config file selector (dropdown like PyQt) ── */}
-      <div className="mb-5 pb-4 border-b">
-        <Select
-          value={configFile ? configFile.filename : ""}
-          onValueChange={(v) => {
-            if (v === "__browse__") {
-              handleConfigBrowse();
-            } else {
-              const baseline = baselineProfiles.find((p) => p.filename === v);
-              if (baseline) {
-                const parsed = parseYamlConfig(baseline.content, baseline.filename, slot);
-                if (parsed) addConfigFile(parsed);
+      <CondensedSlot id="head-config-file">
+        <div className="mb-5 pb-4 border-b">
+          <Select
+            value={configFile ? configFile.filename : ""}
+            onValueChange={(v) => {
+              if (v === "__browse__") {
+                handleConfigBrowse();
+              } else {
+                const baseline = baselineProfiles.find((p) => p.filename === v);
+                if (baseline) {
+                  const parsed = parseYamlConfig(baseline.content, baseline.filename, slot);
+                  if (parsed) addConfigFile(parsed);
+                }
               }
-            }
-          }}
-        >
-          <SelectTrigger className="h-10 text-sm font-mono bg-background">
-            <SelectValue placeholder="Select training config file..." />
-          </SelectTrigger>
-          <SelectContent>
-            {baselineProfiles.map((p) => {
-              const needsBackbones = Boolean(p.requiresBackbones) && backbonesMissing;
-              return (
-                <SelectItem
-                  key={p.filename}
-                  value={p.filename}
-                  disabled={needsBackbones && configFile?.filename !== p.filename}
-                >
-                  {p.label}
-                  {needsBackbones ? " (install Pretrained backbones extra)" : ""}
+            }}
+          >
+            <SelectTrigger className="h-10 text-sm font-mono bg-background">
+              <SelectValue placeholder="Select training config file..." />
+            </SelectTrigger>
+            <SelectContent>
+              {baselineProfiles.map((p) => {
+                const needsBackbones = Boolean(p.requiresBackbones) && backbonesMissing;
+                return (
+                  <SelectItem
+                    key={p.filename}
+                    value={p.filename}
+                    disabled={needsBackbones && configFile?.filename !== p.filename}
+                  >
+                    {p.label}
+                    {needsBackbones ? " (install Pretrained backbones extra)" : ""}
+                  </SelectItem>
+                );
+              })}
+              {configFile && !baselineProfiles.some((p) => p.filename === configFile.filename) && (
+                <SelectItem value={configFile.filename}>
+                  {(() => {
+                    const runNameMatch = configFile.content.match(/run_name:\s*(.+)/);
+                    const runName = runNameMatch?.[1]?.trim();
+                    return runName && runName !== "null"
+                      ? `[Trained] ${runName} (${configFile.filename})`
+                      : `[${configFile.modelType}] (${configFile.filename})`;
+                  })()}
                 </SelectItem>
-              );
-            })}
-            {configFile && !baselineProfiles.some((p) => p.filename === configFile.filename) && (
-              <SelectItem value={configFile.filename}>
-                {(() => {
-                  const runNameMatch = configFile.content.match(/run_name:\s*(.+)/);
-                  const runName = runNameMatch?.[1]?.trim();
-                  return runName && runName !== "null"
-                    ? `[Trained] ${runName} (${configFile.filename})`
-                    : `[${configFile.modelType}] (${configFile.filename})`;
-                })()}
-              </SelectItem>
-            )}
-            {mode !== "worker-file" && (
-              <SelectItem value="__browse__" className="text-primary font-medium">
-                Browse for config file...
-              </SelectItem>
-            )}
-          </SelectContent>
-        </Select>
-        {(() => {
-          if (!backboneRecommendation || !configFile || baselineProfiles.length <= 1) return null;
-          const isLarge = configFile.filename.includes("large_rf");
-          const isMedium = configFile.filename.includes("medium_rf");
-          if (!isLarge && !isMedium) return null; // not an RF-tiered profile (e.g. multi-class)
-          if ((backboneRecommendation.tier === "large") === isLarge) return null;
-          return (
-            <p className="text-[10px] text-muted-foreground mt-1.5">
-              <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />Recommended: {backboneRecommendation.tier === "large" ? "Large RF" : "Medium RF"} — {backboneRecommendation.reason}
-            </p>
-          );
-        })()}
-      </div>
+              )}
+              {mode !== "worker-file" && (
+                <SelectItem value="__browse__" className="text-primary font-medium">
+                  Browse for config file...
+                </SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+          {(() => {
+            if (!backboneRecommendation || !configFile || baselineProfiles.length <= 1) return null;
+            const isLarge = configFile.filename.includes("large_rf");
+            const isMedium = configFile.filename.includes("medium_rf");
+            if (!isLarge && !isMedium) return null; // not an RF-tiered profile (e.g. multi-class)
+            if ((backboneRecommendation.tier === "large") === isLarge) return null;
+            return (
+              <p className="text-[10px] text-muted-foreground mt-1.5">
+                <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />Recommended: {backboneRecommendation.tier === "large" ? "Large RF" : "Medium RF"} — {backboneRecommendation.reason}
+              </p>
+            );
+          })()}
+        </div>
+      </CondensedSlot>
 
       {/* ── Use a trained model (PyQt's per-tab "Reuse model") ── */}
       {configFile && canReuse && (
-        <ReuseTrainedModelSection
-          slot={slot}
-          modelType={modelType}
-          configFile={configFile}
-          skeletonNodes={skeletonNodes}
-        />
+        <CondensedSlot id="head-reuse">
+          <ReuseTrainedModelSection
+            slot={slot}
+            modelType={modelType}
+            configFile={configFile}
+            skeletonNodes={skeletonNodes}
+          />
+        </CondensedSlot>
       )}
 
       {/* ── Training mode ── */}
       {configFile && !reused && (
-        <div className="mb-5 pb-4 border-b">
-          <div className="flex items-center gap-5">
-            {([
-              { value: "reuse_config" as const, label: "Train from scratch" },
-              { value: "finetune" as const, label: "Fine-tune (start from prior weights)" },
-              { value: "resume" as const, label: "Resume training (continue from checkpoint)" },
-            ]).map((opt) => (
-              <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name={`training-mode-${slot}`}
-                  checked={trainingMode === opt.value}
-                  onChange={() => onUpdate({ trainingMode: opt.value })}
-                  className="accent-primary"
-                />
-                <span className="text-sm">{opt.label}</span>
-              </label>
-            ))}
-          </div>
-
-          {(trainingMode === "finetune" || trainingMode === "resume") && (
-            <div className="mt-3 space-y-1">
-              <div className="flex items-center gap-2">
-                <Input
-                  value={configFile.checkpointPath ?? ""}
-                  onChange={(e) => updateConfigCheckpointPath(slot, e.target.value || null)}
-                  placeholder={trainingMode === "finetune" ? "Path to .ckpt or .h5 file" : "Path to .ckpt file"}
-                  className="h-9 text-sm font-mono flex-1"
-                />
-                {isTauri && mode !== "worker-file" && (
-                  <button
-                    type="button"
-                    onClick={handleBrowseCheckpoint}
-                    className="h-9 px-3 text-sm rounded-md border hover:bg-muted shrink-0"
-                  >
-                    Browse...
-                  </button>
-                )}
-              </div>
-              {trainingMode === "resume" &&
-                configFile.checkpointPath &&
-                !configFile.checkpointPath.toLowerCase().endsWith(".ckpt") && (
-                  <p className="text-[10px] text-destructive">
-                    Resume training requires a .ckpt file (.h5 is only supported for Fine-tune).
-                  </p>
-                )}
+        <CondensedSlot id="head-training-mode">
+          <div className="mb-5 pb-4 border-b">
+            <div className="flex items-center gap-5">
+              {([
+                { value: "reuse_config" as const, label: "Train from scratch" },
+                { value: "finetune" as const, label: "Fine-tune (start from prior weights)" },
+                { value: "resume" as const, label: "Resume training (continue from checkpoint)" },
+              ]).map((opt) => (
+                <label key={opt.value} className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name={`training-mode-${slot}`}
+                    checked={trainingMode === opt.value}
+                    onChange={() => onUpdate({ trainingMode: opt.value })}
+                    className="accent-primary"
+                  />
+                  <span className="text-sm">{opt.label}</span>
+                </label>
+              ))}
             </div>
-          )}
-        </div>
+
+            {(trainingMode === "finetune" || trainingMode === "resume") && (
+              <div className="mt-3 space-y-1">
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={configFile.checkpointPath ?? ""}
+                    onChange={(e) => updateConfigCheckpointPath(slot, e.target.value || null)}
+                    placeholder={trainingMode === "finetune" ? "Path to .ckpt or .h5 file" : "Path to .ckpt file"}
+                    className="h-9 text-sm font-mono flex-1"
+                  />
+                  {isTauri && mode !== "worker-file" && (
+                    <button
+                      type="button"
+                      onClick={handleBrowseCheckpoint}
+                      className="h-9 px-3 text-sm rounded-md border hover:bg-muted shrink-0"
+                    >
+                      Browse...
+                    </button>
+                  )}
+                </div>
+                {trainingMode === "resume" &&
+                  configFile.checkpointPath &&
+                  !configFile.checkpointPath.toLowerCase().endsWith(".ckpt") && (
+                    <p className="text-[10px] text-destructive">
+                      Resume training requires a .ckpt file (.h5 is only supported for Fine-tune).
+                    </p>
+                  )}
+              </div>
+            )}
+          </div>
+        </CondensedSlot>
       )}
 
       {/* ── Model Stats Preview (thumbnail + RF + crop size + params) ── */}
-      <ModelStatsPreview hp={hp} maxStride={effectiveMaxStride} filters={hp.filters} filtersRate={hp.filtersRate} outputStride={hp.outputStride} stemStride={hp.stemStride} backbone={hp.backbone || "unet"} inputChannels={effectiveInputChannels} slot={slot} labels={labels} remoteFrame={remoteFrame} />
+      <CondensedSlot id="head-model-preview">
+        <ModelStatsPreview hp={hp} maxStride={effectiveMaxStride} filters={hp.filters} filtersRate={hp.filtersRate} outputStride={hp.outputStride} stemStride={hp.stemStride} backbone={hp.backbone || "unet"} inputChannels={effectiveInputChannels} slot={slot} labels={labels} remoteFrame={remoteFrame} />
+      </CondensedSlot>
 
       {/* ── 1. Data ── */}
-      <div className={allLocked ? "opacity-40 pointer-events-none" : ""}>
+      <CondensedScope className={allLocked ? "opacity-40 pointer-events-none" : ""}>
       <SectionHeading {...HEAD_FIELD_DEFS.secData} />
       <div className="space-y-2">
-        <div className={hp.overfitMode ? "opacity-50" : ""}>
-          <Field {...HEAD_FIELD_DEFS.validationFraction}>
-            <NumberInput min={0} max={1} value={hp.validationFraction} onCommit={(n) => onUpdate({ validationFraction: n })} step={0.05} className="h-9 text-sm" disabled={hp.overfitMode} />
-          </Field>
-        </div>
+        <CondensedSlot id="field-validationfraction">
+          <div className={hp.overfitMode ? "opacity-50" : ""}>
+            <Field {...HEAD_FIELD_DEFS.validationFraction}>
+              <NumberInput min={0} max={1} value={hp.validationFraction} onCommit={(n) => onUpdate({ validationFraction: n })} step={0.05} className="h-9 text-sm" disabled={hp.overfitMode} />
+            </Field>
+          </div>
+        </CondensedSlot>
         <div className="flex items-center gap-6">
           <Toggle {...HEAD_FIELD_DEFS.overfitMode} checked={hp.overfitMode} onChange={(v) => onUpdate({ overfitMode: v })} />
         </div>
         {showNegativeFrames && (
           <>
-            <Toggle {...HEAD_FIELD_DEFS.useNegativeFrames} checked={hp.useNegativeFrames} onChange={(v) => onUpdate({ useNegativeFrames: v })} />
-            {noNegativeFramesWarning && (
-              <div role="alert" className="rounded-md border border-orange-500/50 bg-orange-500/10 px-3 py-2 text-xs text-orange-700 dark:text-orange-300">
-                <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-3px]" />
-                {noNegativeFramesWarning}
+            <CondensedSlot id="field-usenegativeframes">
+              <Toggle {...HEAD_FIELD_DEFS.useNegativeFrames} checked={hp.useNegativeFrames} onChange={(v) => onUpdate({ useNegativeFrames: v })} />
+              {noNegativeFramesWarning && (
+                <div role="alert" className="rounded-md border border-orange-500/50 bg-orange-500/10 px-3 py-2 text-xs text-orange-700 dark:text-orange-300">
+                  <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-3px]" />
+                  {noNegativeFramesWarning}
+                </div>
+              )}
+            </CondensedSlot>
+            <CondensedSlot id="field-negativelossweight">
+              <div className={hp.useNegativeFrames ? "" : "opacity-50"}>
+                <Field {...HEAD_FIELD_DEFS.negativeLossWeight}>
+                  <NumberInput min={0.01} max={100} value={hp.negativeLossWeight} onCommit={(n) => onUpdate({ negativeLossWeight: n })} step={0.1} className="h-9 text-sm" disabled={!hp.useNegativeFrames} />
+                </Field>
               </div>
-            )}
-            <div className={hp.useNegativeFrames ? "" : "opacity-50"}>
-              <Field {...HEAD_FIELD_DEFS.negativeLossWeight}>
-                <NumberInput min={0.01} max={100} value={hp.negativeLossWeight} onCommit={(n) => onUpdate({ negativeLossWeight: n })} step={0.1} className="h-9 text-sm" disabled={!hp.useNegativeFrames} />
-              </Field>
-            </div>
+            </CondensedSlot>
           </>
         )}
-        <div className="flex items-center gap-4 flex-wrap">
-          <div id={HEAD_FIELD_DEFS.randomSeed.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.randomSeed.label}
-              <HintBubble text="Random seed for reproducible train/validation data splits. Leave empty (Auto) for random seed each run." />
-            </span>
-            <NumberInput min={0} integer nullable value={hp.randomSeed} onCommit={(n) => onUpdate({ randomSeed: n })} disabled={hp.randomSeed === null} placeholder="0" className="h-8 text-sm w-20" />
+        <CondensedSlot id="field-randomseed">
+          <div className="flex items-center gap-4 flex-wrap">
+            <div id={HEAD_FIELD_DEFS.randomSeed.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.randomSeed.label}
+                <HintBubble text="Random seed for reproducible train/validation data splits. Leave empty (Auto) for random seed each run." />
+              </span>
+              <NumberInput min={0} integer nullable value={hp.randomSeed} onCommit={(n) => onUpdate({ randomSeed: n })} disabled={hp.randomSeed === null} placeholder="0" className="h-8 text-sm w-20" />
+            </div>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input type="checkbox" checked={hp.randomSeed === null} onChange={(e) => onUpdate({ randomSeed: e.target.checked ? null : 0 })} className="accent-primary" />
+              <span className="text-sm">Auto</span>
+            </label>
           </div>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input type="checkbox" checked={hp.randomSeed === null} onChange={(e) => onUpdate({ randomSeed: e.target.checked ? null : 0 })} className="accent-primary" />
-            <span className="text-sm">Auto</span>
-          </label>
-        </div>
-        <Field {...HEAD_FIELD_DEFS.inputScaling} hint="Rescaling factor applied to input images before training. Values less than 1.0 downsample the image, which reduces memory usage and speeds up training at the cost of spatial resolution. Note that crop size and sigma values are relative to the scaled image.">
-          <NumberInput min={0.01} value={hp.scale} onCommit={(n) => onUpdate({ scale: n })} step={0.125} className="h-9 text-sm" />
-        </Field>
-        {slot === "centroid" && centroidScaleRecommendation && (
-          <p className="text-[10px] text-green-400 -mt-1 pl-1">
-            <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
-            {hp.scale === centroidScaleRecommendation.scale
-              ? `${centroidScaleRecommendation.scale}× recommended — ${centroidScaleRecommendation.reason}`
-              : `Recommended: ${centroidScaleRecommendation.scale}× — ${centroidScaleRecommendation.reason}`}
-          </p>
-        )}
+        </CondensedSlot>
+        <CondensedSlot id="field-inputscaling">
+          <Field {...HEAD_FIELD_DEFS.inputScaling} hint="Rescaling factor applied to input images before training. Values less than 1.0 downsample the image, which reduces memory usage and speeds up training at the cost of spatial resolution. Note that crop size and sigma values are relative to the scaled image.">
+            <NumberInput min={0.01} value={hp.scale} onCommit={(n) => onUpdate({ scale: n })} step={0.125} className="h-9 text-sm" />
+          </Field>
+          {slot === "centroid" && centroidScaleRecommendation && (
+            <p className="text-[10px] text-green-400 -mt-1 pl-1">
+              <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
+              {hp.scale === centroidScaleRecommendation.scale
+                ? `${centroidScaleRecommendation.scale}× recommended — ${centroidScaleRecommendation.reason}`
+                : `Recommended: ${centroidScaleRecommendation.scale}× — ${centroidScaleRecommendation.reason}`}
+            </p>
+          )}
+        </CondensedSlot>
         {showCropSize && (
           <>
-            <div className="flex items-center gap-4">
-              <Field {...HEAD_FIELD_DEFS.cropSize} hint="Bounding box crop size around each instance in pixels. Set to 'Auto' to compute from the data (largest instance bounding box, padded for rotation/scale augmentation, aligned to max_stride).">
-                <NumberInput
-                  integer
-                  min={32}
-                  max={1024}
-                  value={hp.cropSize ?? effectiveCropSize ?? null}
-                  // Not nullable: only the explicit "Auto" checkbox below sets
-                  // cropSize:null, never a momentarily empty box mid-edit.
-                  onCommit={(n) => onUpdate({ cropSize: n })}
-                  disabled={hp.cropSize === null}
-                  className="h-9 text-sm"
-                />
-              </Field>
-              <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
-                <input type="checkbox" checked={hp.cropSize === null} onChange={(e) => onUpdate({ cropSize: e.target.checked ? null : (effectiveCropSize ?? 256) })} className="accent-primary" />
-                <span className="text-sm">Auto</span>
-              </label>
-              {isCropHead(headType) && labels && mode !== "worker-file" && (
-                <button
-                  type="button"
-                  onClick={() => setSizeDistributionDialogOpen(true)}
-                  title="View the distribution of instance sizes and identify outliers"
-                  className="h-9 px-3 text-sm rounded-md border hover:bg-muted shrink-0"
-                >
-                  Analyze Sizes...
-                </button>
-              )}
-            </div>
-            {cropWarnings.length > 0 && (
-              <div role="alert" className="rounded-md border border-orange-500/50 bg-orange-500/10 px-3 py-2 text-xs text-orange-700 dark:text-orange-300 space-y-1">
-                {cropWarnings.map((w) => (
-                  <p key={w}>
-                    <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-3px]" />
-                    {w}
-                  </p>
-                ))}
+            <CondensedSlot id="field-cropsize">
+              <div className="flex items-center gap-4">
+                <Field {...HEAD_FIELD_DEFS.cropSize} hint="Bounding box crop size around each instance in pixels. Set to 'Auto' to compute from the data (largest instance bounding box, padded for rotation/scale augmentation, aligned to max_stride).">
+                  <NumberInput
+                    integer
+                    min={32}
+                    max={1024}
+                    value={hp.cropSize ?? effectiveCropSize ?? null}
+                    // Not nullable: only the explicit "Auto" checkbox below sets
+                    // cropSize:null, never a momentarily empty box mid-edit.
+                    onCommit={(n) => onUpdate({ cropSize: n })}
+                    disabled={hp.cropSize === null}
+                    className="h-9 text-sm"
+                  />
+                </Field>
+                <label className="flex items-center gap-1.5 cursor-pointer shrink-0">
+                  <input type="checkbox" checked={hp.cropSize === null} onChange={(e) => onUpdate({ cropSize: e.target.checked ? null : (effectiveCropSize ?? 256) })} className="accent-primary" />
+                  <span className="text-sm">Auto</span>
+                </label>
+                {isCropHead(headType) && labels && mode !== "worker-file" && (
+                  <button
+                    type="button"
+                    onClick={() => setSizeDistributionDialogOpen(true)}
+                    title="View the distribution of instance sizes and identify outliers"
+                    className="h-9 px-3 text-sm rounded-md border hover:bg-muted shrink-0"
+                  >
+                    Analyze Sizes...
+                  </button>
+                )}
               </div>
-            )}
-            {hp.cropSize === null && sizeStats && (
-              <p className="text-[10px] text-muted-foreground pl-1">
-                <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />Auto: padded for ±{hp.rotationPreset === "custom" ? hp.rotationCustomAngle : hp.rotationPreset === "off" ? 0 : hp.rotationPreset}° rotation
-                {hp.scaleEnabled ? ` and ${hp.scaleMax}× scale` : ""} augmentation.
-              </p>
-            )}
+              {cropWarnings.length > 0 && (
+                <div role="alert" className="rounded-md border border-orange-500/50 bg-orange-500/10 px-3 py-2 text-xs text-orange-700 dark:text-orange-300 space-y-1">
+                  {cropWarnings.map((w) => (
+                    <p key={w}>
+                      <AlertTriangle className="mr-1 inline h-3.5 w-3.5 align-[-3px]" />
+                      {w}
+                    </p>
+                  ))}
+                </div>
+              )}
+              {hp.cropSize === null && sizeStats && (
+                <p className="text-[10px] text-muted-foreground pl-1">
+                  <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />Auto: padded for ±{hp.rotationPreset === "custom" ? hp.rotationCustomAngle : hp.rotationPreset === "off" ? 0 : hp.rotationPreset}° rotation
+                  {hp.scaleEnabled ? ` and ${hp.scaleMax}× scale` : ""} augmentation.
+                </p>
+              )}
+            </CondensedSlot>
           </>
         )}
       </div>
 
-      </div>
+      </CondensedScope>
 
       <Separator className="my-5" />
 
       {/* ── 2. Augmentation ── */}
-      <div className={allLocked ? "opacity-40 pointer-events-none" : ""}>
+      <CondensedScope className={allLocked ? "opacity-40 pointer-events-none" : ""}>
       <SectionHeading {...HEAD_FIELD_DEFS.secAugmentation} />
       <div className="space-y-2">
         {/* Rotation */}
-        <div id={HEAD_FIELD_DEFS.rotation.id} data-search-field="" className="flex items-center gap-2 mb-2 scroll-mt-4">
-          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-            {HEAD_FIELD_DEFS.rotation.label}
-            <HintBubble text="Rotation augmentation range. Off: disabled. ±15°: for side-view cameras where upside-down would be unnatural. ±180°: for top-view/overhead cameras where all orientations are valid." />
-          </span>
-          <Select value={hp.rotationPreset} onValueChange={(v) => onUpdate({ rotationPreset: v as "off" | "15" | "180" | "custom" })}>
-            <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="off">Off</SelectItem>
-              <SelectItem value="15">&plusmn;15&deg;</SelectItem>
-              <SelectItem value="180">&plusmn;180&deg;</SelectItem>
-              <SelectItem value="custom">Custom</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        {hp.rotationPreset === "custom" && (
-          <div className="flex items-center gap-2 pl-6 mb-2">
-            <span className="text-sm text-muted-foreground">Angle (&plusmn;&deg;)</span>
-            <NumberInput min={1} max={180} value={hp.rotationCustomAngle} onCommit={(n) => onUpdate({ rotationCustomAngle: n })} step={1} className="h-8 text-sm w-20" />
+        <CondensedSlot id="field-rotation">
+          <div id={HEAD_FIELD_DEFS.rotation.id} data-search-field="" className="flex items-center gap-2 mb-2 scroll-mt-4">
+            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+              {HEAD_FIELD_DEFS.rotation.label}
+              <HintBubble text="Rotation augmentation range. Off: disabled. ±15°: for side-view cameras where upside-down would be unnatural. ±180°: for top-view/overhead cameras where all orientations are valid." />
+            </span>
+            <Select value={hp.rotationPreset} onValueChange={(v) => onUpdate({ rotationPreset: v as "off" | "15" | "180" | "custom" })}>
+              <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="off">Off</SelectItem>
+                <SelectItem value="15">&plusmn;15&deg;</SelectItem>
+                <SelectItem value="180">&plusmn;180&deg;</SelectItem>
+                <SelectItem value="custom">Custom</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-        )}
+          {hp.rotationPreset === "custom" && (
+            <div className="flex items-center gap-2 pl-6 mb-2">
+              <span className="text-sm text-muted-foreground">Angle (&plusmn;&deg;)</span>
+              <NumberInput min={1} max={180} value={hp.rotationCustomAngle} onCommit={(n) => onUpdate({ rotationCustomAngle: n })} step={1} className="h-8 text-sm w-20" />
+            </div>
+          )}
 
+        </CondensedSlot>
         {/* Scale */}
         <div className="space-y-2">
-          <label id={HEAD_FIELD_DEFS.scaleAug.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.scaleEnabled} onChange={(e) => onUpdate({ scaleEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.scaleAug.label} <HintBubble text="Enable random scaling augmentation. Scaling is applied independently with 100% probability when enabled." /></span>
-          </label>
-          {hp.scaleEnabled && (
-            <div className="flex items-center gap-4 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Scale Min</span>
-                <NumberInput min={0.01} value={hp.scaleMin} onCommit={(n) => onUpdate({ scaleMin: n })} step={0.05} className="h-8 text-sm w-20" />
+          <CondensedSlot id="field-scaleaug">
+            <label id={HEAD_FIELD_DEFS.scaleAug.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.scaleEnabled} onChange={(e) => onUpdate({ scaleEnabled: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.scaleAug.label} <HintBubble text="Enable random scaling augmentation. Scaling is applied independently with 100% probability when enabled." /></span>
+            </label>
+            {hp.scaleEnabled && (
+              <div className="flex items-center gap-4 pl-6">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Scale Min</span>
+                  <NumberInput min={0.01} value={hp.scaleMin} onCommit={(n) => onUpdate({ scaleMin: n })} step={0.05} className="h-8 text-sm w-20" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Scale Max</span>
+                  <NumberInput min={0.01} value={hp.scaleMax} onCommit={(n) => onUpdate({ scaleMax: n })} step={0.05} className="h-8 text-sm w-20" />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Scale Max</span>
-                <NumberInput min={0.01} value={hp.scaleMax} onCommit={(n) => onUpdate({ scaleMax: n })} step={0.05} className="h-8 text-sm w-20" />
-              </div>
-            </div>
-          )}
+            )}
+          </CondensedSlot>
 
           {/* Uniform Noise */}
-          <label id={HEAD_FIELD_DEFS.uniformNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.uniformNoiseEnabled} onChange={(e) => onUpdate({ uniformNoiseEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.uniformNoise.label} <HintBubble text="Add random noise, uniform between Min and Max, as a fraction of full brightness (0–1; 0.04 is about 10 gray levels)." /></span>
-          </label>
-          {hp.uniformNoiseEnabled && (
-            <div className="flex items-center gap-4 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Min Val</span>
-                <NumberInput min={0} max={1} value={hp.uniformNoiseMin} onCommit={(n) => onUpdate({ uniformNoiseMin: n })} step={0.01} className="h-8 text-sm w-20" />
+          <CondensedSlot id="field-uniformnoise">
+            <label id={HEAD_FIELD_DEFS.uniformNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.uniformNoiseEnabled} onChange={(e) => onUpdate({ uniformNoiseEnabled: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.uniformNoise.label} <HintBubble text="Add random noise, uniform between Min and Max, as a fraction of full brightness (0–1; 0.04 is about 10 gray levels)." /></span>
+            </label>
+            {hp.uniformNoiseEnabled && (
+              <div className="flex items-center gap-4 pl-6">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Min Val</span>
+                  <NumberInput min={0} max={1} value={hp.uniformNoiseMin} onCommit={(n) => onUpdate({ uniformNoiseMin: n })} step={0.01} className="h-8 text-sm w-20" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Max Val</span>
+                  <NumberInput min={0} max={1} value={hp.uniformNoiseMax} onCommit={(n) => onUpdate({ uniformNoiseMax: n })} step={0.01} className="h-8 text-sm w-20" />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Max Val</span>
-                <NumberInput min={0} max={1} value={hp.uniformNoiseMax} onCommit={(n) => onUpdate({ uniformNoiseMax: n })} step={0.01} className="h-8 text-sm w-20" />
-              </div>
-            </div>
-          )}
+            )}
+          </CondensedSlot>
 
           {/* Gaussian Noise */}
-          <label id={HEAD_FIELD_DEFS.gaussianNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.gaussianNoiseEnabled} onChange={(e) => onUpdate({ gaussianNoiseEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.gaussianNoise.label} <HintBubble text="Add normally distributed noise to each pixel independently. Mean and Std are fractions of full brightness (0–1; Std 0.02 is about 5 gray levels)." /></span>
-          </label>
-          {hp.gaussianNoiseEnabled && (
-            <div className="flex items-center gap-4 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Mean</span>
-                <NumberInput value={hp.gaussianNoiseMean} onCommit={(n) => onUpdate({ gaussianNoiseMean: n })} step={0.01} className="h-8 text-sm w-20" />
+          <CondensedSlot id="field-gaussiannoise">
+            <label id={HEAD_FIELD_DEFS.gaussianNoise.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.gaussianNoiseEnabled} onChange={(e) => onUpdate({ gaussianNoiseEnabled: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.gaussianNoise.label} <HintBubble text="Add normally distributed noise to each pixel independently. Mean and Std are fractions of full brightness (0–1; Std 0.02 is about 5 gray levels)." /></span>
+            </label>
+            {hp.gaussianNoiseEnabled && (
+              <div className="flex items-center gap-4 pl-6">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Mean</span>
+                  <NumberInput value={hp.gaussianNoiseMean} onCommit={(n) => onUpdate({ gaussianNoiseMean: n })} step={0.01} className="h-8 text-sm w-20" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Std Dev</span>
+                  <NumberInput min={0} value={hp.gaussianNoiseStd} onCommit={(n) => onUpdate({ gaussianNoiseStd: n })} step={0.01} className="h-8 text-sm w-20" />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Std Dev</span>
-                <NumberInput min={0} value={hp.gaussianNoiseStd} onCommit={(n) => onUpdate({ gaussianNoiseStd: n })} step={0.01} className="h-8 text-sm w-20" />
-              </div>
-            </div>
-          )}
+            )}
+          </CondensedSlot>
 
           {/* Contrast */}
-          <label id={HEAD_FIELD_DEFS.contrast.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.contrastEnabled} onChange={(e) => onUpdate({ contrastEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.contrast.label} <HintBubble text="Stretch or flatten contrast around mid-gray by a random factor between Min and Max (1 = unchanged)." /></span>
-          </label>
-          {hp.contrastEnabled && (
-            <div className="flex items-center gap-4 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Contrast Min</span>
-                <NumberInput min={0} value={hp.contrastMin} onCommit={(n) => onUpdate({ contrastMin: n })} step={0.05} className="h-8 text-sm w-20" />
+          <CondensedSlot id="field-contrast">
+            <label id={HEAD_FIELD_DEFS.contrast.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.contrastEnabled} onChange={(e) => onUpdate({ contrastEnabled: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.contrast.label} <HintBubble text="Stretch or flatten contrast around mid-gray by a random factor between Min and Max (1 = unchanged)." /></span>
+            </label>
+            {hp.contrastEnabled && (
+              <div className="flex items-center gap-4 pl-6">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Contrast Min</span>
+                  <NumberInput min={0} value={hp.contrastMin} onCommit={(n) => onUpdate({ contrastMin: n })} step={0.05} className="h-8 text-sm w-20" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Contrast Max</span>
+                  <NumberInput min={0} value={hp.contrastMax} onCommit={(n) => onUpdate({ contrastMax: n })} step={0.05} className="h-8 text-sm w-20" />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Contrast Max</span>
-                <NumberInput min={0} value={hp.contrastMax} onCommit={(n) => onUpdate({ contrastMax: n })} step={0.05} className="h-8 text-sm w-20" />
-              </div>
-            </div>
-          )}
+            )}
+          </CondensedSlot>
 
           {/* Brightness */}
-          <label id={HEAD_FIELD_DEFS.brightness.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.brightnessEnabled} onChange={(e) => onUpdate({ brightnessEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.brightness.label} <HintBubble text="Multiply every pixel by a random factor between Min and Max (1 = unchanged), to simulate illumination changes." /></span>
-          </label>
-          {hp.brightnessEnabled && (
-            <div className="flex items-center gap-4 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Brightness Min</span>
-                <NumberInput value={hp.brightnessMin} onCommit={(n) => onUpdate({ brightnessMin: n })} step={0.01} className="h-8 text-sm w-20" />
+          <CondensedSlot id="field-brightness">
+            <label id={HEAD_FIELD_DEFS.brightness.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.brightnessEnabled} onChange={(e) => onUpdate({ brightnessEnabled: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.brightness.label} <HintBubble text="Multiply every pixel by a random factor between Min and Max (1 = unchanged), to simulate illumination changes." /></span>
+            </label>
+            {hp.brightnessEnabled && (
+              <div className="flex items-center gap-4 pl-6">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Brightness Min</span>
+                  <NumberInput value={hp.brightnessMin} onCommit={(n) => onUpdate({ brightnessMin: n })} step={0.01} className="h-8 text-sm w-20" />
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Brightness Max</span>
+                  <NumberInput value={hp.brightnessMax} onCommit={(n) => onUpdate({ brightnessMax: n })} step={0.01} className="h-8 text-sm w-20" />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Brightness Max</span>
-                <NumberInput value={hp.brightnessMax} onCommit={(n) => onUpdate({ brightnessMax: n })} step={0.01} className="h-8 text-sm w-20" />
-              </div>
-            </div>
-          )}
+            )}
+          </CondensedSlot>
 
           {/* Flip */}
-          <label id={HEAD_FIELD_DEFS.flip.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.flipEnabled} onChange={(e) => onUpdate({ flipEnabled: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.flip.label} <HintBubble text="Mirror images left/right. Left and right nodes are swapped using the skeleton's symmetries, so set those up first (Skeleton panel). Without symmetries, only use this if your animal looks the same mirrored. Needs sleap-nn 0.3 or newer." /></span>
-          </label>
-          {hp.flipEnabled && (
-            <div className="flex items-center gap-4 pl-6">
-              <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">Probability</span>
-                <NumberInput min={0.01} max={1} value={hp.flipProbability} onCommit={(n) => onUpdate({ flipProbability: n })} step={0.05} className="h-8 text-sm w-20" />
+          <CondensedSlot id="field-flip">
+            <label id={HEAD_FIELD_DEFS.flip.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.flipEnabled} onChange={(e) => onUpdate({ flipEnabled: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.flip.label} <HintBubble text="Mirror images left/right. Left and right nodes are swapped using the skeleton's symmetries, so set those up first (Skeleton panel). Without symmetries, only use this if your animal looks the same mirrored. Needs sleap-nn 0.3 or newer." /></span>
+            </label>
+            {hp.flipEnabled && (
+              <div className="flex items-center gap-4 pl-6">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Probability</span>
+                  <NumberInput min={0.01} max={1} value={hp.flipProbability} onCommit={(n) => onUpdate({ flipProbability: n })} step={0.05} className="h-8 text-sm w-20" />
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </CondensedSlot>
         </div>
       </div>
-      </div>
+      </CondensedScope>
 
       <Separator className="my-5" />
 
       {/* ── 3. Optimization ── */}
-      <div className={allLocked ? "opacity-40 pointer-events-none" : ""}>
+      <CondensedScope className={allLocked ? "opacity-40 pointer-events-none" : ""}>
       <SectionHeading {...HEAD_FIELD_DEFS.secOptimization} />
       <div className="space-y-2">
         <Field {...HEAD_FIELD_DEFS.batchSize}>
@@ -1081,80 +1139,108 @@ function HeadTabContent({
         </Field>
         {hp.lrSchedulerType === "step_lr" && (
           <div className="flex items-center gap-4 flex-wrap">
-            <div id={HEAD_FIELD_DEFS.lrStepSize.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrStepSize.label}</span>
-              <NumberInput min={1} integer value={hp.stepLRStepSize} onCommit={(n) => onUpdate({ stepLRStepSize: n })} className="h-8 text-sm w-20" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrGamma.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrGamma.label}</span>
-              <NumberInput min={0} value={hp.stepLRGamma} onCommit={(n) => onUpdate({ stepLRGamma: n })} step={0.01} className="h-8 text-sm w-20" />
-            </div>
+            <CondensedSlot id="field-lrscheduler-stepsize">
+              <div id={HEAD_FIELD_DEFS.lrStepSize.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrStepSize.label}</span>
+                <NumberInput min={1} integer value={hp.stepLRStepSize} onCommit={(n) => onUpdate({ stepLRStepSize: n })} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-gamma">
+              <div id={HEAD_FIELD_DEFS.lrGamma.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrGamma.label}</span>
+                <NumberInput min={0} value={hp.stepLRGamma} onCommit={(n) => onUpdate({ stepLRGamma: n })} step={0.01} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
           </div>
         )}
         {hp.lrSchedulerType === "reduce_lr_on_plateau" && (
           <div className="flex items-center gap-4 flex-wrap">
-            <div id={HEAD_FIELD_DEFS.lrThreshold.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrThreshold.label}</span>
-              <NumberInput min={0} value={hp.reduceLRThreshold} onCommit={(n) => onUpdate({ reduceLRThreshold: n })} className="h-8 text-sm w-20" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrThresholdMode.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrThresholdMode.label}</span>
-              <Select value={hp.reduceLRThresholdMode} onValueChange={(v) => onUpdate({ reduceLRThresholdMode: v as "rel" | "abs" })}>
-                <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="abs">abs</SelectItem>
-                  <SelectItem value="rel">rel</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrCooldown.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCooldown.label}</span>
-              <NumberInput min={0} integer value={hp.reduceLRCooldown} onCommit={(n) => onUpdate({ reduceLRCooldown: n })} className="h-8 text-sm w-16" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrPatience.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrPatience.label}</span>
-              <NumberInput min={0} integer value={hp.reduceLRPatience} onCommit={(n) => onUpdate({ reduceLRPatience: n })} className="h-8 text-sm w-16" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrFactor.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrFactor.label}</span>
-              <NumberInput min={0} max={1} value={hp.reduceLRFactor} onCommit={(n) => onUpdate({ reduceLRFactor: n })} step={0.05} className="h-8 text-sm w-16" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrMinLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrMinLR.label}</span>
-              <NumberInput min={0} value={hp.reduceLRMinLR} onCommit={(n) => onUpdate({ reduceLRMinLR: n })} className="h-8 text-sm w-20" />
-            </div>
+            <CondensedSlot id="field-lrscheduler-threshold">
+              <div id={HEAD_FIELD_DEFS.lrThreshold.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrThreshold.label}</span>
+                <NumberInput min={0} value={hp.reduceLRThreshold} onCommit={(n) => onUpdate({ reduceLRThreshold: n })} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-thresholdmode">
+              <div id={HEAD_FIELD_DEFS.lrThresholdMode.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrThresholdMode.label}</span>
+                <Select value={hp.reduceLRThresholdMode} onValueChange={(v) => onUpdate({ reduceLRThresholdMode: v as "rel" | "abs" })}>
+                  <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="abs">abs</SelectItem>
+                    <SelectItem value="rel">rel</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-cooldown">
+              <div id={HEAD_FIELD_DEFS.lrCooldown.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCooldown.label}</span>
+                <NumberInput min={0} integer value={hp.reduceLRCooldown} onCommit={(n) => onUpdate({ reduceLRCooldown: n })} className="h-8 text-sm w-16" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-patience">
+              <div id={HEAD_FIELD_DEFS.lrPatience.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrPatience.label}</span>
+                <NumberInput min={0} integer value={hp.reduceLRPatience} onCommit={(n) => onUpdate({ reduceLRPatience: n })} className="h-8 text-sm w-16" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-factor">
+              <div id={HEAD_FIELD_DEFS.lrFactor.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrFactor.label}</span>
+                <NumberInput min={0} max={1} value={hp.reduceLRFactor} onCommit={(n) => onUpdate({ reduceLRFactor: n })} step={0.05} className="h-8 text-sm w-16" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-minlr">
+              <div id={HEAD_FIELD_DEFS.lrMinLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrMinLR.label}</span>
+                <NumberInput min={0} value={hp.reduceLRMinLR} onCommit={(n) => onUpdate({ reduceLRMinLR: n })} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
           </div>
         )}
         {hp.lrSchedulerType === "cosine_annealing_warmup" && (
           <div className="flex items-center gap-4 flex-wrap">
-            <div id={HEAD_FIELD_DEFS.lrCosineWarmupEpochs.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCosineWarmupEpochs.label}</span>
-              <NumberInput min={0} integer value={hp.cosineWarmupEpochs} onCommit={(n) => onUpdate({ cosineWarmupEpochs: n })} className="h-8 text-sm w-16" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrCosineWarmupStartLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCosineWarmupStartLR.label}</span>
-              <NumberInput min={0} value={hp.cosineWarmupStartLR} onCommit={(n) => onUpdate({ cosineWarmupStartLR: n })} step={0.0001} className="h-8 text-sm w-20" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrCosineEtaMin.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCosineEtaMin.label}</span>
-              <NumberInput min={0} value={hp.cosineEtaMin} onCommit={(n) => onUpdate({ cosineEtaMin: n })} step={0.0001} className="h-8 text-sm w-20" />
-            </div>
+            <CondensedSlot id="field-lrscheduler-cosine-warmupepochs">
+              <div id={HEAD_FIELD_DEFS.lrCosineWarmupEpochs.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCosineWarmupEpochs.label}</span>
+                <NumberInput min={0} integer value={hp.cosineWarmupEpochs} onCommit={(n) => onUpdate({ cosineWarmupEpochs: n })} className="h-8 text-sm w-16" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-cosine-warmupstartlr">
+              <div id={HEAD_FIELD_DEFS.lrCosineWarmupStartLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCosineWarmupStartLR.label}</span>
+                <NumberInput min={0} value={hp.cosineWarmupStartLR} onCommit={(n) => onUpdate({ cosineWarmupStartLR: n })} step={0.0001} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-cosine-etamin">
+              <div id={HEAD_FIELD_DEFS.lrCosineEtaMin.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrCosineEtaMin.label}</span>
+                <NumberInput min={0} value={hp.cosineEtaMin} onCommit={(n) => onUpdate({ cosineEtaMin: n })} step={0.0001} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
           </div>
         )}
         {hp.lrSchedulerType === "linear_warmup_linear_decay" && (
           <div className="flex items-center gap-4 flex-wrap">
-            <div id={HEAD_FIELD_DEFS.lrLinearWarmupEpochs.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrLinearWarmupEpochs.label}</span>
-              <NumberInput min={0} integer value={hp.linearWarmupEpochs} onCommit={(n) => onUpdate({ linearWarmupEpochs: n })} className="h-8 text-sm w-16" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrLinearWarmupStartLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrLinearWarmupStartLR.label}</span>
-              <NumberInput min={0} value={hp.linearWarmupStartLR} onCommit={(n) => onUpdate({ linearWarmupStartLR: n })} step={0.0001} className="h-8 text-sm w-20" />
-            </div>
-            <div id={HEAD_FIELD_DEFS.lrLinearEndLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-              <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrLinearEndLR.label}</span>
-              <NumberInput min={0} value={hp.linearEndLR} onCommit={(n) => onUpdate({ linearEndLR: n })} step={0.0001} className="h-8 text-sm w-20" />
-            </div>
+            <CondensedSlot id="field-lrscheduler-linear-warmupepochs">
+              <div id={HEAD_FIELD_DEFS.lrLinearWarmupEpochs.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrLinearWarmupEpochs.label}</span>
+                <NumberInput min={0} integer value={hp.linearWarmupEpochs} onCommit={(n) => onUpdate({ linearWarmupEpochs: n })} className="h-8 text-sm w-16" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-linear-warmupstartlr">
+              <div id={HEAD_FIELD_DEFS.lrLinearWarmupStartLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrLinearWarmupStartLR.label}</span>
+                <NumberInput min={0} value={hp.linearWarmupStartLR} onCommit={(n) => onUpdate({ linearWarmupStartLR: n })} step={0.0001} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
+            <CondensedSlot id="field-lrscheduler-linear-endlr">
+              <div id={HEAD_FIELD_DEFS.lrLinearEndLR.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                <span className="text-sm text-muted-foreground">{HEAD_FIELD_DEFS.lrLinearEndLR.label}</span>
+                <NumberInput min={0} value={hp.linearEndLR} onCommit={(n) => onUpdate({ linearEndLR: n })} step={0.0001} className="h-8 text-sm w-20" />
+              </div>
+            </CondensedSlot>
           </div>
         )}
         <Toggle {...HEAD_FIELD_DEFS.stopOnPlateau} checked={hp.stopOnPlateau} onChange={(v) => onUpdate({ stopOnPlateau: v })} />
@@ -1165,76 +1251,86 @@ function HeadTabContent({
           <NumberInput min={1} integer value={hp.earlyStoppingPatience} onCommit={(n) => onUpdate({ earlyStoppingPatience: n })} disabled={!hp.stopOnPlateau} className="h-9 text-sm" />
         </Field>
         <Toggle {...HEAD_FIELD_DEFS.onlineMining} checked={hp.onlineMining} onChange={(v) => onUpdate({ onlineMining: v })} />
-        <div className={`flex items-center gap-4 flex-wrap ${!hp.onlineMining ? "opacity-50" : ""}`}>
-          <div id={HEAD_FIELD_DEFS.minHardKeypoints.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.minHardKeypoints.label}
-              <HintBubble text="The minimum number of keypoints that will be considered as 'hard', even if they are not below the hard_to_easy_ratio." />
-            </span>
-            <NumberInput min={1} integer value={hp.minHardKeypoints} onCommit={(n) => onUpdate({ minHardKeypoints: n })} disabled={!hp.onlineMining} className="h-8 text-sm w-16" />
-          </div>
-          <div id={HEAD_FIELD_DEFS.maxHardKeypoints.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.maxHardKeypoints.label}
-              <HintBubble text="The maximum number of hard keypoints to apply scaling to. This can help when there are few very easy keypoints which may skew the ratio." />
-            </span>
-            <NumberInput min={1} integer nullable value={hp.maxHardKeypoints} onCommit={(n) => onUpdate({ maxHardKeypoints: n })} disabled={!hp.onlineMining} placeholder="None" className="h-8 text-sm w-16" />
-          </div>
-          <div id={HEAD_FIELD_DEFS.hardToEasyRatio.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.hardToEasyRatio.label}
-              <HintBubble text="The minimum ratio of an individual keypoint's loss to the lowest keypoint loss for it to be considered 'hard'. This helps switch focus across groups of keypoints during training." />
-            </span>
-            <NumberInput min={0} value={hp.hardToEasyRatio} onCommit={(n) => onUpdate({ hardToEasyRatio: n })} disabled={!hp.onlineMining} step={0.5} className="h-8 text-sm w-16" />
-          </div>
-          <div id={HEAD_FIELD_DEFS.lossScale.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.lossScale.label}
-              <HintBubble text="Factor by which the hard keypoints' losses are scaled up in the total loss." />
-            </span>
-            <NumberInput min={0} value={hp.lossScale} onCommit={(n) => onUpdate({ lossScale: n })} disabled={!hp.onlineMining} step={0.5} className="h-8 text-sm w-16" />
-          </div>
-        </div>
+        <CondensedScope className={`flex items-center gap-4 flex-wrap ${!hp.onlineMining ? "opacity-50" : ""}`} carry={!hp.onlineMining ? "opacity-50" : ""}>
+          <CondensedSlot id="field-minhardkeypoints">
+            <div id={HEAD_FIELD_DEFS.minHardKeypoints.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.minHardKeypoints.label}
+                <HintBubble text="The minimum number of keypoints that will be considered as 'hard', even if they are not below the hard_to_easy_ratio." />
+              </span>
+              <NumberInput min={1} integer value={hp.minHardKeypoints} onCommit={(n) => onUpdate({ minHardKeypoints: n })} disabled={!hp.onlineMining} className="h-8 text-sm w-16" />
+            </div>
+          </CondensedSlot>
+          <CondensedSlot id="field-maxhardkeypoints">
+            <div id={HEAD_FIELD_DEFS.maxHardKeypoints.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.maxHardKeypoints.label}
+                <HintBubble text="The maximum number of hard keypoints to apply scaling to. This can help when there are few very easy keypoints which may skew the ratio." />
+              </span>
+              <NumberInput min={1} integer nullable value={hp.maxHardKeypoints} onCommit={(n) => onUpdate({ maxHardKeypoints: n })} disabled={!hp.onlineMining} placeholder="None" className="h-8 text-sm w-16" />
+            </div>
+          </CondensedSlot>
+          <CondensedSlot id="field-hardtoeasyratio">
+            <div id={HEAD_FIELD_DEFS.hardToEasyRatio.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.hardToEasyRatio.label}
+                <HintBubble text="The minimum ratio of an individual keypoint's loss to the lowest keypoint loss for it to be considered 'hard'. This helps switch focus across groups of keypoints during training." />
+              </span>
+              <NumberInput min={0} value={hp.hardToEasyRatio} onCommit={(n) => onUpdate({ hardToEasyRatio: n })} disabled={!hp.onlineMining} step={0.5} className="h-8 text-sm w-16" />
+            </div>
+          </CondensedSlot>
+          <CondensedSlot id="field-lossscale">
+            <div id={HEAD_FIELD_DEFS.lossScale.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.lossScale.label}
+                <HintBubble text="Factor by which the hard keypoints' losses are scaled up in the total loss." />
+              </span>
+              <NumberInput min={0} value={hp.lossScale} onCommit={(n) => onUpdate({ lossScale: n })} disabled={!hp.onlineMining} step={0.5} className="h-8 text-sm w-16" />
+            </div>
+          </CondensedSlot>
+        </CondensedScope>
       </div>
-      </div>
+      </CondensedScope>
 
       <Separator className="my-5" />
 
       {/* ── 4. Model ── */}
-      <div className={modelLocked ? "opacity-40 pointer-events-none" : ""}>
+      <CondensedScope className={modelLocked ? "opacity-40 pointer-events-none" : ""}>
       <SectionHeading {...HEAD_FIELD_DEFS.secModel} />
       <div className="space-y-2">
-        <Field {...HEAD_FIELD_DEFS.backbone}>
-          <Select
-            value={hp.backbone || ""}
-            onValueChange={(v) => {
-              const backbone = v as Backbone;
-              // ImageNet weights for ConvNeXt/SwinT expect 3-channel input —
-              // nudge Convert Colors to RGB the moment one is picked with
-              // pretrained weights on (still freely overridable afterward).
-              const needsRgb = (backbone === "convnext" || backbone === "swint") && hp.pretrainedWeights;
-              onUpdate(needsRgb ? { backbone, colorMode: "rgb" as ColorMode } : { backbone });
-            }}
-          >
-            <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="From config..." /></SelectTrigger>
-            <SelectContent>
-              {BACKBONE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-              {hp.backbone === "pretrained" && (
-                <SelectItem value="pretrained">Pretrained (HuggingFace / timm)</SelectItem>
-              )}
-              {hp.backbone === "dinov2_windowed" && (
-                <SelectItem value="dinov2_windowed">DINOv2 Windowed (RF-DETR)</SelectItem>
-              )}
-            </SelectContent>
-          </Select>
-        </Field>
-        {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && (
-          <p className="text-[10px] text-muted-foreground pl-1">
-            <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
-            Backbone architecture and weights are preserved from the YAML config (requires the{" "}
-            <code className="font-mono">backbones</code> extra in Environment).
-          </p>
-        )}
+        <CondensedSlot id="field-backbone">
+          <Field {...HEAD_FIELD_DEFS.backbone}>
+            <Select
+              value={hp.backbone || ""}
+              onValueChange={(v) => {
+                const backbone = v as Backbone;
+                // ImageNet weights for ConvNeXt/SwinT expect 3-channel input —
+                // nudge Convert Colors to RGB the moment one is picked with
+                // pretrained weights on (still freely overridable afterward).
+                const needsRgb = (backbone === "convnext" || backbone === "swint") && hp.pretrainedWeights;
+                onUpdate(needsRgb ? { backbone, colorMode: "rgb" as ColorMode } : { backbone });
+              }}
+            >
+              <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="From config..." /></SelectTrigger>
+              <SelectContent>
+                {BACKBONE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                {hp.backbone === "pretrained" && (
+                  <SelectItem value="pretrained">Pretrained (HuggingFace / timm)</SelectItem>
+                )}
+                {hp.backbone === "dinov2_windowed" && (
+                  <SelectItem value="dinov2_windowed">DINOv2 Windowed (RF-DETR)</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </Field>
+          {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && (
+            <p className="text-[10px] text-muted-foreground pl-1">
+              <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
+              Backbone architecture and weights are preserved from the YAML config (requires the{" "}
+              <code className="font-mono">backbones</code> extra in Environment).
+            </p>
+          )}
+        </CondensedSlot>
         {(hp.backbone === "convnext" || hp.backbone === "swint") && (
           <>
             <Field {...HEAD_FIELD_DEFS.backboneSize}>
@@ -1250,97 +1346,113 @@ function HeadTabContent({
                 </SelectContent>
               </Select>
             </Field>
-            <label id={HEAD_FIELD_DEFS.pretrainedWeights.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-              <input
-                type="checkbox"
-                checked={hp.pretrainedWeights}
-                onChange={(e) => {
-                  const pretrainedWeights = e.target.checked;
-                  onUpdate(pretrainedWeights ? { pretrainedWeights, colorMode: "rgb" as ColorMode } : { pretrainedWeights });
-                }}
-                className="accent-primary"
-              />
-              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.pretrainedWeights.label} <HintBubble text={HEAD_FIELD_DEFS.pretrainedWeights.hint ?? ""} /></span>
-            </label>
-            <p className="text-[10px] text-muted-foreground pl-1">
-              <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
-              {hp.pretrainedWeights
-                ? `${hp.backbone === "convnext" ? "ConvNeXt" : "Swin Transformer"} ImageNet weights expect RGB — Convert Colors set to RGB. Max stride is fixed at 32.`
-                : `Training ${hp.backbone === "convnext" ? "ConvNeXt" : "Swin Transformer"} from scratch. Max stride is fixed at 32.`}
-            </p>
+            <CondensedSlot id="field-pretrainedweights">
+              <label id={HEAD_FIELD_DEFS.pretrainedWeights.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+                <input
+                  type="checkbox"
+                  checked={hp.pretrainedWeights}
+                  onChange={(e) => {
+                    const pretrainedWeights = e.target.checked;
+                    onUpdate(pretrainedWeights ? { pretrainedWeights, colorMode: "rgb" as ColorMode } : { pretrainedWeights });
+                  }}
+                  className="accent-primary"
+                />
+                <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.pretrainedWeights.label} <HintBubble text={HEAD_FIELD_DEFS.pretrainedWeights.hint ?? ""} /></span>
+              </label>
+              <p className="text-[10px] text-muted-foreground pl-1">
+                <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
+                {hp.pretrainedWeights
+                  ? `${hp.backbone === "convnext" ? "ConvNeXt" : "Swin Transformer"} ImageNet weights expect RGB — Convert Colors set to RGB. Max stride is fixed at 32.`
+                  : `Training ${hp.backbone === "convnext" ? "ConvNeXt" : "Swin Transformer"} from scratch. Max stride is fixed at 32.`}
+              </p>
+            </CondensedSlot>
           </>
         )}
         <Separator className="my-3" />
         {!isPretrainedBackbone && (
         <>
         <div className="flex items-center gap-6 flex-wrap">
-          <div id={HEAD_FIELD_DEFS.stemStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.stemStride.label}
-              <HintBubble text="If not None, controls how many stem blocks to use for initial downsampling. These are useful for learned downsampling that retains spatial information while reducing large input image sizes." />
-            </span>
-            <NumberInput min={1} integer nullable value={hp.stemStride} onCommit={(n) => onUpdate({ stemStride: n })} disabled={hp.stemStride === null} placeholder="0" className="h-8 text-sm w-16" />
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input type="checkbox" checked={hp.stemStride === null} onChange={(e) => onUpdate({ stemStride: e.target.checked ? null : 0 })} className="accent-primary" />
-              <span className="text-sm">None</span>
-            </label>
-          </div>
+          <CondensedSlot id="field-stemstride">
+            <div id={HEAD_FIELD_DEFS.stemStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.stemStride.label}
+                <HintBubble text="If not None, controls how many stem blocks to use for initial downsampling. These are useful for learned downsampling that retains spatial information while reducing large input image sizes." />
+              </span>
+              <NumberInput min={1} integer nullable value={hp.stemStride} onCommit={(n) => onUpdate({ stemStride: n })} disabled={hp.stemStride === null} placeholder="0" className="h-8 text-sm w-16" />
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input type="checkbox" checked={hp.stemStride === null} onChange={(e) => onUpdate({ stemStride: e.target.checked ? null : 0 })} className="accent-primary" />
+                <span className="text-sm">None</span>
+              </label>
+            </div>
+          </CondensedSlot>
         </div>
         <div className="flex items-center gap-6 flex-wrap">
-          <div id={HEAD_FIELD_DEFS.maxStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.maxStride.label}
-              <HintBubble text="Determines the number of downsampling blocks in the network, increasing receptive field size at the cost of network size. Auto picks a value from your labeled animals' sizes." />
-            </span>
-            <Select value={String(effectiveMaxStride)} onValueChange={(v) => onUpdate({ maxStride: Number(v) })} disabled={hp.maxStride === null}>
-              <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {[2, 4, 8, 16, 32, 64, 128].map((v) => <SelectItem key={v} value={String(v)}>{v}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={hp.maxStride === null}
-                onChange={(e) => onUpdate({ maxStride: e.target.checked ? null : effectiveMaxStride })}
-                className="accent-primary"
-              />
-              <span className="text-sm">Auto</span>
-            </label>
-          </div>
-          <div id={HEAD_FIELD_DEFS.filters.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.filters.label}
-              <HintBubble text="Base number of filters in the network." />
-            </span>
-            <NumberInput min={1} integer value={hp.filters} onCommit={(n) => onUpdate({ filters: n })} className="h-8 text-sm w-16" />
-          </div>
+          <CondensedSlot id="field-maxstride">
+            <div id={HEAD_FIELD_DEFS.maxStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.maxStride.label}
+                <HintBubble text="Determines the number of downsampling blocks in the network, increasing receptive field size at the cost of network size. Auto picks a value from your labeled animals' sizes." />
+              </span>
+              <Select value={String(effectiveMaxStride)} onValueChange={(v) => onUpdate({ maxStride: Number(v) })} disabled={hp.maxStride === null}>
+                <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {[2, 4, 8, 16, 32, 64, 128].map((v) => <SelectItem key={v} value={String(v)}>{v}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={hp.maxStride === null}
+                  onChange={(e) => onUpdate({ maxStride: e.target.checked ? null : effectiveMaxStride })}
+                  className="accent-primary"
+                />
+                <span className="text-sm">Auto</span>
+              </label>
+            </div>
+          </CondensedSlot>
+          <CondensedSlot id="field-filters">
+            <div id={HEAD_FIELD_DEFS.filters.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.filters.label}
+                <HintBubble text="Base number of filters in the network." />
+              </span>
+              <NumberInput min={1} integer value={hp.filters} onCommit={(n) => onUpdate({ filters: n })} className="h-8 text-sm w-16" />
+            </div>
+          </CondensedSlot>
         </div>
-        {hp.maxStride === null && sizeStats && (
-          <p className="text-[10px] text-muted-foreground pl-1">
-            <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />Auto: {effectiveMaxStride} — based on avg. animal size ~{Math.round(sizeStats.avgAnimalSize)}px (scaled {hp.scale}×)
-          </p>
-        )}
+        <CondensedSlot id="head-maxstride-note">
+          {hp.maxStride === null && sizeStats && (
+            <p className="text-[10px] text-muted-foreground pl-1">
+              <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />Auto: {effectiveMaxStride} — based on avg. animal size ~{Math.round(sizeStats.avgAnimalSize)}px (scaled {hp.scale}×)
+            </p>
+          )}
+        </CondensedSlot>
         </>
         )}
         <div className="flex items-center gap-6 flex-wrap">
-          <div id={HEAD_FIELD_DEFS.filtersRate.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-              {HEAD_FIELD_DEFS.filtersRate.label}
-              <HintBubble text="Factor to scale the number of filters by at each block." />
-            </span>
-            <NumberInput min={1} value={hp.filtersRate} onCommit={(n) => onUpdate({ filtersRate: n })} step={0.1} className="h-8 text-sm w-20" />
-          </div>
+          <CondensedSlot id="field-filtersrate">
+            <div id={HEAD_FIELD_DEFS.filtersRate.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+              <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                {HEAD_FIELD_DEFS.filtersRate.label}
+                <HintBubble text="Factor to scale the number of filters by at each block." />
+              </span>
+              <NumberInput min={1} value={hp.filtersRate} onCommit={(n) => onUpdate({ filtersRate: n })} step={0.1} className="h-8 text-sm w-20" />
+            </div>
+          </CondensedSlot>
           {!isPretrainedBackbone && (
-          <label id={HEAD_FIELD_DEFS.middleBlock.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.middleBlock} onChange={(e) => onUpdate({ middleBlock: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.middleBlock.label} <HintBubble text="If enabled, adds an intermediate block between the downsampling and upsampling branch for additional processing at the largest receptive field size." /></span>
-          </label>
+          <CondensedSlot id="field-middleblock">
+            <label id={HEAD_FIELD_DEFS.middleBlock.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.middleBlock} onChange={(e) => onUpdate({ middleBlock: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.middleBlock.label} <HintBubble text="If enabled, adds an intermediate block between the downsampling and upsampling branch for additional processing at the largest receptive field size." /></span>
+            </label>
+          </CondensedSlot>
           )}
-          <label id={HEAD_FIELD_DEFS.upInterpolate.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
-            <input type="checkbox" checked={hp.upInterpolate} onChange={(e) => onUpdate({ upInterpolate: e.target.checked })} className="accent-primary" />
-            <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.upInterpolate.label} <HintBubble text="If enabled, use bilinear upsampling instead of transposed convolutions. This can save computations but may lower overall accuracy." /></span>
-          </label>
+          <CondensedSlot id="field-upinterpolate">
+            <label id={HEAD_FIELD_DEFS.upInterpolate.id} data-search-field="" className="flex items-center gap-1.5 cursor-pointer scroll-mt-4">
+              <input type="checkbox" checked={hp.upInterpolate} onChange={(e) => onUpdate({ upInterpolate: e.target.checked })} className="accent-primary" />
+              <span className="text-sm flex items-center gap-1">{HEAD_FIELD_DEFS.upInterpolate.label} <HintBubble text="If enabled, use bilinear upsampling instead of transposed convolutions. This can save computations but may lower overall accuracy." /></span>
+            </label>
+          </CondensedSlot>
         </div>
         <Separator className="my-3" />
         <h4 className="text-sm font-medium text-muted-foreground mb-2">Head</h4>
@@ -1350,13 +1462,15 @@ function HeadTabContent({
             <NumberInput min={0.1} value={hp.sigma} onCommit={(n) => onUpdate({ sigma: n })} step={0.5} className="h-9 text-sm" />
           </Field>
         )}
-        <div id={HEAD_FIELD_DEFS.outputStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-            {HEAD_FIELD_DEFS.outputStride.label}
-            <HintBubble text="The stride of the output confidence maps relative to the input image. This is the reciprocal of the resolution (e.g., stride 2 = 0.5x size). Increasing this value speeds up performance and decreases memory, at the cost of spatial resolution." />
-          </span>
-          <StrideSelect value={hp.outputStride} onChange={(v) => onUpdate({ outputStride: v })} />
-        </div>
+        <CondensedSlot id="field-outputstride">
+          <div id={HEAD_FIELD_DEFS.outputStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+              {HEAD_FIELD_DEFS.outputStride.label}
+              <HintBubble text="The stride of the output confidence maps relative to the input image. This is the reciprocal of the resolution (e.g., stride 2 = 0.5x size). Increasing this value speeds up performance and decreases memory, at the cost of spatial resolution." />
+            </span>
+            <StrideSelect value={hp.outputStride} onChange={(v) => onUpdate({ outputStride: v })} />
+          </div>
+        </CondensedSlot>
         {headType === "bottomup" && (
           <>
             <Field {...HEAD_FIELD_DEFS.confmapsLossWeight} hint="Loss weight for the confidence maps head. Increase to prioritize this head during multi-head training.">
@@ -1407,7 +1521,8 @@ function HeadTabContent({
           </>
         )}
       </div>
-      </div>
+      </CondensedScope>
+      </CondensedView>
     </div>
   );
 }
@@ -1452,6 +1567,8 @@ export function TrainingConfigDialog({
   const headScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [activeTab, setActiveTab] = useState("pipeline");
   const [searchQuery, setSearchQuery] = useState("");
+  const [view] = useFullConfigView();
+  const condensed = view === "condensed";
   // TensorRT export is NVIDIA/CUDA-only — detect the GPU to gate the dropdown option.
   const [gpuBackend, setGpuBackend] = useState<string | null>(null);
   useEffect(() => {
@@ -1619,13 +1736,16 @@ export function TrainingConfigDialog({
                 ))}
               </TabsList>
             </div>
-            <span
-              className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
-              title="Edits are saved automatically as you type"
-            >
-              <Check className="h-3.5 w-3.5 text-emerald-500" />
-              All changes saved
-            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <ConfigViewToggle />
+              <span
+                className="flex items-center gap-1.5 text-xs text-muted-foreground shrink-0"
+                title="Edits are saved automatically as you type"
+              >
+                <Check className="h-3.5 w-3.5 text-emerald-500" />
+                All changes saved
+              </span>
+            </div>
           </div>
 
           {/* Field search — full-width row snug below the header */}
@@ -1655,6 +1775,8 @@ export function TrainingConfigDialog({
           </div>
 
           <div className="flex flex-1 min-h-0">
+            {/* Jump list: Full view only (Condensed shows every box at once) */}
+            {!condensed && (
             <nav className="w-[180px] border-r bg-muted/30 py-3 shrink-0">
               {navItems.map((item) => (
                 <button
@@ -1666,101 +1788,117 @@ export function TrainingConfigDialog({
                 </button>
               ))}
             </nav>
+            )}
 
             {/* ── Training Pipeline tab ── */}
             <TabsContent value="pipeline" className="flex-1 min-h-0 mt-0 overflow-hidden">
-              <div ref={pipelineScrollRef} className="h-full overflow-y-auto px-8 py-6 bg-muted/20">
+              <div ref={pipelineScrollRef} className={`h-full overflow-y-auto bg-muted/20 ${condensed ? "px-5 py-4" : "px-8 py-6"}`}>
+                <CondensedView active={condensed} layout={TRAINING_PIPELINE_LAYOUT} testId="training-pipeline-condensed">
 
                 {/* 1. Pipeline Type */}
                 <SectionHeading {...PIPELINE_FIELD_DEFS.secType} />
                 <div className="space-y-3">
-                  <Field label="Type">
-                    <span className="text-sm font-medium">{MODEL_TYPE_LABELS[modelType]}</span>
-                  </Field>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    {MODEL_TYPE_DESCRIPTIONS[modelType]}
-                  </p>
+                  <CondensedSlot id="pipeline-type-info">
+                    <Field label="Type">
+                      <span className="text-sm font-medium">{MODEL_TYPE_LABELS[modelType]}</span>
+                    </Field>
+                    <p className="text-sm text-muted-foreground leading-relaxed">
+                      {MODEL_TYPE_DESCRIPTIONS[modelType]}
+                    </p>
+                  </CondensedSlot>
                   {(modelType === "top_down" || modelType === "top_down_id") && (
                     <div className="flex items-center gap-4 flex-wrap pt-1">
                       {(() => {
                         const ciConfig = configs.find((c) => c.slot === "centered_instance");
                         return ciConfig ? (
-                          <PipelineAnchorPartField
-                            hp={ciConfig.hyperparams}
-                            onUpdate={(updates) => onUpdateSlot("centered_instance", updates)}
-                            skeletonNodes={skeletonNodes}
-                            nodeVisibility={nodeVisibility}
-                            lockedReason={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
-                          />
+                          <CondensedSlot id="field-anchorpart">
+                            <PipelineAnchorPartField
+                              hp={ciConfig.hyperparams}
+                              onUpdate={(updates) => onUpdateSlot("centered_instance", updates)}
+                              skeletonNodes={skeletonNodes}
+                              nodeVisibility={nodeVisibility}
+                              lockedReason={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
+                            />
+                          </CondensedSlot>
                         ) : null;
                       })()}
-                      <div id={PIPELINE_FIELD_DEFS.sigmaCentroids.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.sigmaCentroids.label}
-                          <HintBubble text="Gaussian spread for centroid confidence maps. Controls how wide the target peak is around each animal's center point." />
-                        </span>
-                        <NumberInput min={0.1}
-                          value={configs.find((c) => c.slot === "centroid")?.hyperparams.sigma ?? 5.0}
-                          onCommit={(n) => { const slot = configs.find((c) => c.slot === "centroid")?.slot; if (slot) onUpdateSlot(slot, { sigma: n }); }}
- step={0.5}
-                          className="h-8 text-sm w-20"
-                        />
-                      </div>
-                      <div id={PIPELINE_FIELD_DEFS.sigmaNodes.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.sigmaNodes.label}
-                          <HintBubble text="Gaussian spread for node confidence maps. Controls how wide the target peak is around each keypoint location." />
-                        </span>
-                        <NumberInput min={0.1}
-                          value={configs.find((c) => c.slot === "centered_instance")?.hyperparams.sigma ?? 5.0}
-                          onCommit={(n) => { const slot = configs.find((c) => c.slot === "centered_instance")?.slot; if (slot) onUpdateSlot(slot, { sigma: n }); }}
- step={0.5}
-                          className="h-8 text-sm w-20"
-                        />
-                      </div>
+                      <CondensedSlot id="field-sigma-centroid">
+                        <div id={PIPELINE_FIELD_DEFS.sigmaCentroids.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.sigmaCentroids.label}
+                            <HintBubble text="Gaussian spread for centroid confidence maps. Controls how wide the target peak is around each animal's center point." />
+                          </span>
+                          <NumberInput min={0.1}
+                            value={configs.find((c) => c.slot === "centroid")?.hyperparams.sigma ?? 5.0}
+                            onCommit={(n) => { const slot = configs.find((c) => c.slot === "centroid")?.slot; if (slot) onUpdateSlot(slot, { sigma: n }); }}
+   step={0.5}
+                            className="h-8 text-sm w-20"
+                          />
+                        </div>
+                      </CondensedSlot>
+                      <CondensedSlot id="field-sigma-nodes">
+                        <div id={PIPELINE_FIELD_DEFS.sigmaNodes.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.sigmaNodes.label}
+                            <HintBubble text="Gaussian spread for node confidence maps. Controls how wide the target peak is around each keypoint location." />
+                          </span>
+                          <NumberInput min={0.1}
+                            value={configs.find((c) => c.slot === "centered_instance")?.hyperparams.sigma ?? 5.0}
+                            onCommit={(n) => { const slot = configs.find((c) => c.slot === "centered_instance")?.slot; if (slot) onUpdateSlot(slot, { sigma: n }); }}
+   step={0.5}
+                            className="h-8 text-sm w-20"
+                          />
+                        </div>
+                      </CondensedSlot>
                     </div>
                   )}
                   {isBboxModelType(modelType) && (
-                    <div className="max-w-md pt-1">
-                      <BboxTrainingFields
-                        modelType={modelType}
-                        configs={configs}
-                        onUpdateSlot={onUpdateSlot}
-                        size="md"
-                        boxSettingsLockedBy={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
-                      />
-                    </div>
+                    <CondensedSlot id="pipeline-bbox-fields">
+                      <div className="max-w-md pt-1">
+                        <BboxTrainingFields
+                          modelType={modelType}
+                          configs={configs}
+                          onUpdateSlot={onUpdateSlot}
+                          size="md"
+                          boxSettingsLockedBy={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
+                        />
+                      </div>
+                    </CondensedSlot>
                   )}
                   {modelType === "single_animal" && firstHp && (
                     <div className="flex items-center gap-4 pt-1">
-                      <div id={PIPELINE_FIELD_DEFS.sigmaNodes.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          Sigma
-                          <HintBubble text="Gaussian spread for keypoint heatmaps. Smaller = more precise but harder to train. Larger = easier to train but less spatially precise." />
-                        </span>
-                        <NumberInput min={0.1}
-                          value={firstHp.sigma}
-                          onCommit={(n) => onUpdateSlot(firstConfig!.slot, { sigma: n })}
- step={0.5}
-                          className="h-8 text-sm w-20"
-                        />
-                      </div>
+                      <CondensedSlot id="field-sigma-nodes">
+                        <div id={PIPELINE_FIELD_DEFS.sigmaNodes.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            Sigma
+                            <HintBubble text="Gaussian spread for keypoint heatmaps. Smaller = more precise but harder to train. Larger = easier to train but less spatially precise." />
+                          </span>
+                          <NumberInput min={0.1}
+                            value={firstHp.sigma}
+                            onCommit={(n) => onUpdateSlot(firstConfig!.slot, { sigma: n })}
+   step={0.5}
+                            className="h-8 text-sm w-20"
+                          />
+                        </div>
+                      </CondensedSlot>
                     </div>
                   )}
                   {(modelType === "bottom_up" || modelType === "bottom_up_id") && firstHp && (
                     <div className="flex items-center gap-4 pt-1">
-                      <div id={PIPELINE_FIELD_DEFS.sigmaNodes.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          Sigma
-                          <HintBubble text="Gaussian spread for confidence maps. Controls how wide the target peak is around each keypoint." />
-                        </span>
-                        <NumberInput min={0.1}
-                          value={firstHp.sigma}
-                          onCommit={(n) => onUpdateSlot(firstConfig!.slot, { sigma: n })}
- step={0.5}
-                          className="h-8 text-sm w-20"
-                        />
-                      </div>
+                      <CondensedSlot id="field-sigma-nodes">
+                        <div id={PIPELINE_FIELD_DEFS.sigmaNodes.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            Sigma
+                            <HintBubble text="Gaussian spread for confidence maps. Controls how wide the target peak is around each keypoint." />
+                          </span>
+                          <NumberInput min={0.1}
+                            value={firstHp.sigma}
+                            onCommit={(n) => onUpdateSlot(firstConfig!.slot, { sigma: n })}
+   step={0.5}
+                            className="h-8 text-sm w-20"
+                          />
+                        </div>
+                      </CondensedSlot>
                     </div>
                   )}
                 </div>
@@ -1784,72 +1922,76 @@ export function TrainingConfigDialog({
                     {/* 2. Inference Target */}
                     <SectionHeading {...PIPELINE_FIELD_DEFS.secInference} />
                     <div className="space-y-3">
-                      <div className="flex items-center gap-4 flex-wrap">
-                        <div id={PIPELINE_FIELD_DEFS.inferenceTarget.id} data-search-field="" className="flex items-center gap-2 flex-1 min-w-0 scroll-mt-4">
-                          <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
-                            {PIPELINE_FIELD_DEFS.inferenceTarget.label}
-                            <HintBubble text="Which frames to run inference on after training completes. Predictions will be merged back into the project." />
-                          </span>
-                          <Select value={inferenceTarget} onValueChange={onInferenceTargetChange}>
-                            <SelectTrigger className="h-9 text-sm w-48"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              {POST_TRAINING_TARGET_OPTIONS.map((o) => (
-                                <SelectItem key={o.value} value={o.value} disabled={o.value === "clip" && !clipDescription}>
-                                  {o.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        {inferenceTarget === "suggestions" && (
-                          <span className="text-sm text-muted-foreground">
-                            Frames in the Labeling Suggestions list ({suggestionsCount} frames)
-                          </span>
-                        )}
-                        {inferenceTarget === "frame" && (
-                          <span className="text-sm text-muted-foreground">
-                            The frame shown when training finishes
-                          </span>
-                        )}
-                        {inferenceTarget === "clip" && (
-                          <span className={`text-sm ${clipDescription ? "text-muted-foreground" : "text-destructive"}`}>
-                            {clipDescription
-                              ? `Selected on the timeline: ${clipDescription}`
-                              : "No clip selected — drag on the timeline to select one, or inference will be skipped"}
-                          </span>
-                        )}
-                        {(inferenceTarget === "random_video" || inferenceTarget === "random") && (
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm text-muted-foreground">Sample count:</span>
-                            <NumberInput min={1} integer value={sampleCount}
-                              onCommit={(n) => onSampleCountChange(n)}
-                              className="h-8 text-sm w-24" />
+                      <CondensedSlot id="field-inferencetarget">
+                        <div className="flex items-center gap-4 flex-wrap">
+                          <div id={PIPELINE_FIELD_DEFS.inferenceTarget.id} data-search-field="" className="flex items-center gap-2 flex-1 min-w-0 scroll-mt-4">
+                            <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
+                              {PIPELINE_FIELD_DEFS.inferenceTarget.label}
+                              <HintBubble text="Which frames to run inference on after training completes. Predictions will be merged back into the project." />
+                            </span>
+                            <Select value={inferenceTarget} onValueChange={onInferenceTargetChange}>
+                              <SelectTrigger className="h-9 text-sm w-48"><SelectValue /></SelectTrigger>
+                              <SelectContent>
+                                {POST_TRAINING_TARGET_OPTIONS.map((o) => (
+                                  <SelectItem key={o.value} value={o.value} disabled={o.value === "clip" && !clipDescription}>
+                                    {o.label}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </div>
-                        )}
-                      </div>
+                          {inferenceTarget === "suggestions" && (
+                            <span className="text-sm text-muted-foreground">
+                              Frames in the Labeling Suggestions list ({suggestionsCount} frames)
+                            </span>
+                          )}
+                          {inferenceTarget === "frame" && (
+                            <span className="text-sm text-muted-foreground">
+                              The frame shown when training finishes
+                            </span>
+                          )}
+                          {inferenceTarget === "clip" && (
+                            <span className={`text-sm ${clipDescription ? "text-muted-foreground" : "text-destructive"}`}>
+                              {clipDescription
+                                ? `Selected on the timeline: ${clipDescription}`
+                                : "No clip selected — drag on the timeline to select one, or inference will be skipped"}
+                            </span>
+                          )}
+                          {(inferenceTarget === "random_video" || inferenceTarget === "random") && (
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm text-muted-foreground">Sample count:</span>
+                              <NumberInput min={1} integer value={sampleCount}
+                                onCommit={(n) => onSampleCountChange(n)}
+                                className="h-8 text-sm w-24" />
+                            </div>
+                          )}
+                        </div>
+                      </CondensedSlot>
                       <Toggle
                         {...PIPELINE_FIELD_DEFS.skipUserLabeled}
                         checked={skipUserLabeled}
                         onChange={onSkipUserLabeledChange}
                       />
-                      <div id={PIPELINE_FIELD_DEFS.existingPredictions.id} data-search-field="" className="flex items-center gap-4 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          Existing predictions:
-                          <HintBubble text="What to do with predicted instances already in the project when this run's post-training inference produces new ones. Clear all removes every existing predicted instance first. Replace overwrites predictions on frames the new inference re-runs. Keep leaves existing predictions untouched and only adds new ones." />
-                        </span>
-                        {(["clear_all", "replace", "keep"] as const).map((option) => (
-                          <label key={option} className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="radio"
-                              name="existing-predictions"
-                              checked={existingPredictions === option}
-                              onChange={() => onExistingPredictionsChange(option)}
-                              className="accent-primary"
-                            />
-                            <span className="text-sm">{option === "clear_all" ? "Clear all" : option === "replace" ? "Replace" : "Keep"}</span>
-                          </label>
-                        ))}
-                      </div>
+                      <CondensedSlot id="field-existingpredictions">
+                        <div id={PIPELINE_FIELD_DEFS.existingPredictions.id} data-search-field="" className="flex items-center gap-4 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            Existing predictions:
+                            <HintBubble text="What to do with predicted instances already in the project when this run's post-training inference produces new ones. Clear all removes every existing predicted instance first. Replace overwrites predictions on frames the new inference re-runs. Keep leaves existing predictions untouched and only adds new ones." />
+                          </span>
+                          {(["clear_all", "replace", "keep"] as const).map((option) => (
+                            <label key={option} className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name="existing-predictions"
+                                checked={existingPredictions === option}
+                                onChange={() => onExistingPredictionsChange(option)}
+                                className="accent-primary"
+                              />
+                              <span className="text-sm">{option === "clear_all" ? "Clear all" : option === "replace" ? "Replace" : "Keep"}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </CondensedSlot>
                     </div>
                   </>
                 )}
@@ -1861,105 +2003,113 @@ export function TrainingConfigDialog({
                 {firstHp ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-6 flex-wrap">
-                      <div id={PIPELINE_FIELD_DEFS.convertColors.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.convertColors.label}
-                          <HintBubble text="Convert input images to a specific channel format. Use RGB for pretrained backbones or Grayscale for single-channel videos." />
-                        </span>
-                        <Select
-                          value={firstHp.colorMode}
-                          onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { colorMode: v as ColorMode }))}
-                        >
-                          <SelectTrigger className="h-8 text-sm w-32"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="auto">Auto</SelectItem>
-                            <SelectItem value="rgb">RGB</SelectItem>
-                            <SelectItem value="grayscale">Grayscale</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
+                      <CondensedSlot id="field-ensurechannels">
+                        <div id={PIPELINE_FIELD_DEFS.convertColors.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.convertColors.label}
+                            <HintBubble text="Convert input images to a specific channel format. Use RGB for pretrained backbones or Grayscale for single-channel videos." />
+                          </span>
+                          <Select
+                            value={firstHp.colorMode}
+                            onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { colorMode: v as ColorMode }))}
+                          >
+                            <SelectTrigger className="h-8 text-sm w-32"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="auto">Auto</SelectItem>
+                              <SelectItem value="rgb">RGB</SelectItem>
+                              <SelectItem value="grayscale">Grayscale</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </CondensedSlot>
                       {/* Max Instances and Filter Overlapping Instances have no sleap-nn
                           training key: like PyQt's training dialog, they apply to the
                           inference run after training. */}
-                      <div id={PIPELINE_FIELD_DEFS.maxInstances.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${post ? "" : "opacity-50"}`}>
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.maxInstances.label}
-                          <HintBubble text="Maximum number of animal instances to detect per frame in the inference after training. Check 'No max' for no limit." />
-                        </span>
-                        <Input
-                          type="number"
-                          min={1}
-                          placeholder="1"
-                          disabled={!post || post.maxInstances === null}
-                          value={post?.maxInstances ?? ""}
-                          onChange={(e) => {
-                            const n = Math.floor(Number(e.target.value));
-                            if (post && Number.isFinite(n) && n >= 1) setPost({ maxInstances: n });
-                          }}
-                          className="h-8 text-sm w-16"
-                          aria-label="Max instances after training"
-                        />
-                      </div>
-                      <label className={`flex items-center gap-1.5 ${post ? "" : "opacity-50"}`}>
-                        <input
-                          type="checkbox"
-                          checked={!post || post.maxInstances === null}
-                          disabled={!post}
-                          onChange={(e) => setPost({ maxInstances: e.target.checked ? null : 2 })}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm">No max</span>
-                      </label>
+                      <CondensedSlot id="field-maxinstances">
+                        <div id={PIPELINE_FIELD_DEFS.maxInstances.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${post ? "" : "opacity-50"}`}>
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.maxInstances.label}
+                            <HintBubble text="Maximum number of animal instances to detect per frame in the inference after training. Check 'No max' for no limit." />
+                          </span>
+                          <Input
+                            type="number"
+                            min={1}
+                            placeholder="1"
+                            disabled={!post || post.maxInstances === null}
+                            value={post?.maxInstances ?? ""}
+                            onChange={(e) => {
+                              const n = Math.floor(Number(e.target.value));
+                              if (post && Number.isFinite(n) && n >= 1) setPost({ maxInstances: n });
+                            }}
+                            className="h-8 text-sm w-16"
+                            aria-label="Max instances after training"
+                          />
+                        </div>
+                        <label className={`flex items-center gap-1.5 ${post ? "" : "opacity-50"}`}>
+                          <input
+                            type="checkbox"
+                            checked={!post || post.maxInstances === null}
+                            disabled={!post}
+                            onChange={(e) => setPost({ maxInstances: e.target.checked ? null : 2 })}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm">No max</span>
+                        </label>
+                      </CondensedSlot>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <label id={PIPELINE_FIELD_DEFS.filterOverlapping.id} data-search-field="" className={`flex items-center gap-1.5 scroll-mt-4 ${post ? "" : "opacity-50"}`}>
-                        <input
-                          type="checkbox"
-                          checked={!!post?.filterOverlapping}
-                          disabled={!post}
-                          onChange={(e) => setPost({ filterOverlapping: e.target.checked })}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm flex items-center gap-1">
-                          {PIPELINE_FIELD_DEFS.filterOverlapping.label}
-                          <HintBubble text="In the inference after training, remove duplicate detections of the same animal by bounding-box IOU or pose OKS overlap." />
-                        </span>
-                      </label>
-                      <div className={`flex items-center gap-2 ${post?.filterOverlapping ? "" : "opacity-50"}`}>
-                        <span className="text-sm text-muted-foreground">Method:</span>
-                        <Select
-                          value={post?.filterMethod ?? "iou"}
-                          disabled={!post?.filterOverlapping}
-                          onValueChange={(v) => setPost({ filterMethod: v as "iou" | "oks" })}
-                        >
-                          <SelectTrigger className="h-8 text-sm w-36"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="iou">IOU (bounding box)</SelectItem>
-                            <SelectItem value="oks">OKS</SelectItem>
-                          </SelectContent>
-                        </Select>
+                    <CondensedSlot id="field-filteroverlap">
+                      <div className="flex items-center gap-4">
+                        <label id={PIPELINE_FIELD_DEFS.filterOverlapping.id} data-search-field="" className={`flex items-center gap-1.5 scroll-mt-4 ${post ? "" : "opacity-50"}`}>
+                          <input
+                            type="checkbox"
+                            checked={!!post?.filterOverlapping}
+                            disabled={!post}
+                            onChange={(e) => setPost({ filterOverlapping: e.target.checked })}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm flex items-center gap-1">
+                            {PIPELINE_FIELD_DEFS.filterOverlapping.label}
+                            <HintBubble text="In the inference after training, remove duplicate detections of the same animal by bounding-box IOU or pose OKS overlap." />
+                          </span>
+                        </label>
+                        <div className={`flex items-center gap-2 ${post?.filterOverlapping ? "" : "opacity-50"}`}>
+                          <span className="text-sm text-muted-foreground">Method:</span>
+                          <Select
+                            value={post?.filterMethod ?? "iou"}
+                            disabled={!post?.filterOverlapping}
+                            onValueChange={(v) => setPost({ filterMethod: v as "iou" | "oks" })}
+                          >
+                            <SelectTrigger className="h-8 text-sm w-36"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="iou">IOU (bounding box)</SelectItem>
+                              <SelectItem value="oks">OKS</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className={`flex items-center gap-2 ${post?.filterOverlapping ? "" : "opacity-50"}`}>
+                          <span className="text-sm text-muted-foreground">Threshold:</span>
+                          <Input
+                            type="number"
+                            value={post?.filterThreshold ?? 0.8}
+                            disabled={!post?.filterOverlapping}
+                            step={0.05}
+                            min={0}
+                            max={1}
+                            onChange={(e) => {
+                              const n = Number(e.target.value);
+                              if (Number.isFinite(n) && n >= 0 && n <= 1) setPost({ filterThreshold: n });
+                            }}
+                            className="h-8 text-sm w-16"
+                            aria-label="Overlap threshold after training"
+                          />
+                        </div>
                       </div>
-                      <div className={`flex items-center gap-2 ${post?.filterOverlapping ? "" : "opacity-50"}`}>
-                        <span className="text-sm text-muted-foreground">Threshold:</span>
-                        <Input
-                          type="number"
-                          value={post?.filterThreshold ?? 0.8}
-                          disabled={!post?.filterOverlapping}
-                          step={0.05}
-                          min={0}
-                          max={1}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            if (Number.isFinite(n) && n >= 0 && n <= 1) setPost({ filterThreshold: n });
-                          }}
-                          className="h-8 text-sm w-16"
-                          aria-label="Overlap threshold after training"
-                        />
-                      </div>
-                    </div>
+                    </CondensedSlot>
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Upload config files to configure preprocessing.</p>
+                  <CondensedSlot id="preproc-empty">
+                    <p className="text-sm text-muted-foreground">Upload config files to configure preprocessing.</p>
+                  </CondensedSlot>
                 )}
 
                 <Separator className="my-5" />
@@ -1968,76 +2118,88 @@ export function TrainingConfigDialog({
                 <SectionHeading {...PIPELINE_FIELD_DEFS.secPerformance} />
                 <div className="space-y-3">
                   <div className="flex items-center gap-6 flex-wrap">
-                    <div id={PIPELINE_FIELD_DEFS.dataPipeline.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.dataPipeline.label}
-                        <HintBubble text="How training data is loaded. 'Cache in Memory' is fastest but uses more RAM. 'Stream' reads from disk each epoch. 'Cache to Disk' saves processed data to disk." />
-                      </span>
-                      <Select value={firstHp?.dataPipeline ?? "memory"} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { dataPipeline: v as DataPipeline }))}>
-                        <SelectTrigger className="h-8 text-sm w-40"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="stream">Stream (no caching)</SelectItem>
-                          <SelectItem value="memory">Cache in Memory</SelectItem>
-                          <SelectItem value="disk">Cache to Disk</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div id={PIPELINE_FIELD_DEFS.dataloaderWorkers.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.dataloaderWorkers.label}
-                        <HintBubble text="Number of parallel workers for loading training data. More workers = faster data loading but more CPU/memory usage. 0 = main thread only. Only takes effect with a caching pipeline (Cache in Memory / Cache to Disk); the Stream pipeline forces 0." />
-                      </span>
-                      <NumberInput min={0} max={16} integer value={firstHp?.dataloaderWorkers ?? 0} onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { dataloaderWorkers: n }))} className="h-8 text-sm w-16" />
-                    </div>
+                    <CondensedSlot id="field-datapipeline">
+                      <div id={PIPELINE_FIELD_DEFS.dataPipeline.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.dataPipeline.label}
+                          <HintBubble text="How training data is loaded. 'Cache in Memory' is fastest but uses more RAM. 'Stream' reads from disk each epoch. 'Cache to Disk' saves processed data to disk." />
+                        </span>
+                        <Select value={firstHp?.dataPipeline ?? "memory"} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { dataPipeline: v as DataPipeline }))}>
+                          <SelectTrigger className="h-8 text-sm w-40"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="stream">Stream (no caching)</SelectItem>
+                            <SelectItem value="memory">Cache in Memory</SelectItem>
+                            <SelectItem value="disk">Cache to Disk</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </CondensedSlot>
+                    <CondensedSlot id="field-dataloaderworkers">
+                      <div id={PIPELINE_FIELD_DEFS.dataloaderWorkers.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.dataloaderWorkers.label}
+                          <HintBubble text="Number of parallel workers for loading training data. More workers = faster data loading but more CPU/memory usage. 0 = main thread only. Only takes effect with a caching pipeline (Cache in Memory / Cache to Disk); the Stream pipeline forces 0." />
+                        </span>
+                        <NumberInput min={0} max={16} integer value={firstHp?.dataloaderWorkers ?? 0} onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { dataloaderWorkers: n }))} className="h-8 text-sm w-16" />
+                      </div>
+                    </CondensedSlot>
                   </div>
                   <div className="flex items-center gap-6 flex-wrap">
-                    <div id={PIPELINE_FIELD_DEFS.accelerator.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.accelerator.label}
-                        <HintBubble text="Hardware to use for training. 'Auto' detects available hardware. Use 'cuda' for NVIDIA GPUs, 'mps' for Apple Silicon, or 'cpu' for CPU-only (slow)." />
-                      </span>
-                      <Select value={firstHp?.accelerator ?? "auto"} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { accelerator: v as "auto" | "cuda" | "mps" | "cpu" }))}>
-                        <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="auto">auto</SelectItem>
-                          <SelectItem value="cuda">cuda</SelectItem>
-                          <SelectItem value="mps">mps</SelectItem>
-                          <SelectItem value="cpu">cpu</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div id={PIPELINE_FIELD_DEFS.numDevices.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.numDevices.label}
-                        <HintBubble text="Number of GPUs/devices to use for training. Set to 1 for single-GPU training." />
-                      </span>
-                      <NumberInput min={1} max={8} integer value={firstHp?.numDevices === "auto" ? 1 : (firstHp?.numDevices ?? 1)} disabled={(firstHp?.numDevices ?? "auto") === "auto"} onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { numDevices: n }))} className="h-8 text-sm w-16" />
-                    </div>
-                    <label className="flex items-center gap-1.5 cursor-pointer">
-                      <input type="checkbox" checked={(firstHp?.numDevices ?? "auto") === "auto"} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { numDevices: e.target.checked ? "auto" : 1 }))} className="accent-primary" />
-                      <span className="text-sm">Auto</span>
-                    </label>
-                    <div id={PIPELINE_FIELD_DEFS.trainerStrategy.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.trainerStrategy.label}
-                        <HintBubble text={PIPELINE_FIELD_DEFS.trainerStrategy.hint} />
-                      </span>
-                      <Select value={firstHp?.trainerStrategy ?? "auto"} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { trainerStrategy: v as "auto" | "ddp" | "fsdp" }))} disabled={firstHp?.numDevices === "auto" || (typeof firstHp?.numDevices === "number" && firstHp.numDevices <= 1)}>
-                        <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="auto">auto</SelectItem>
-                          <SelectItem value="ddp">ddp</SelectItem>
-                          <SelectItem value="fsdp">fsdp</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div id={PIPELINE_FIELD_DEFS.deviceIndices.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.deviceIndices.label}
-                        <HintBubble text={PIPELINE_FIELD_DEFS.deviceIndices.hint} />
-                      </span>
-                      <DeviceIndicesInput value={firstHp?.deviceIndices ?? null} onCommit={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { deviceIndices: v }))} />
-                    </div>
+                    <CondensedSlot id="field-accelerator">
+                      <div id={PIPELINE_FIELD_DEFS.accelerator.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.accelerator.label}
+                          <HintBubble text="Hardware to use for training. 'Auto' detects available hardware. Use 'cuda' for NVIDIA GPUs, 'mps' for Apple Silicon, or 'cpu' for CPU-only (slow)." />
+                        </span>
+                        <Select value={firstHp?.accelerator ?? "auto"} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { accelerator: v as "auto" | "cuda" | "mps" | "cpu" }))}>
+                          <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="auto">auto</SelectItem>
+                            <SelectItem value="cuda">cuda</SelectItem>
+                            <SelectItem value="mps">mps</SelectItem>
+                            <SelectItem value="cpu">cpu</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </CondensedSlot>
+                    <CondensedSlot id="field-numdevices">
+                      <div id={PIPELINE_FIELD_DEFS.numDevices.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.numDevices.label}
+                          <HintBubble text="Number of GPUs/devices to use for training. Set to 1 for single-GPU training." />
+                        </span>
+                        <NumberInput min={1} max={8} integer value={firstHp?.numDevices === "auto" ? 1 : (firstHp?.numDevices ?? 1)} disabled={(firstHp?.numDevices ?? "auto") === "auto"} onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { numDevices: n }))} className="h-8 text-sm w-16" />
+                      </div>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input type="checkbox" checked={(firstHp?.numDevices ?? "auto") === "auto"} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { numDevices: e.target.checked ? "auto" : 1 }))} className="accent-primary" />
+                        <span className="text-sm">Auto</span>
+                      </label>
+                    </CondensedSlot>
+                    <CondensedSlot id="field-trainerstrategy">
+                      <div id={PIPELINE_FIELD_DEFS.trainerStrategy.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.trainerStrategy.label}
+                          <HintBubble text={PIPELINE_FIELD_DEFS.trainerStrategy.hint} />
+                        </span>
+                        <Select value={firstHp?.trainerStrategy ?? "auto"} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { trainerStrategy: v as "auto" | "ddp" | "fsdp" }))} disabled={firstHp?.numDevices === "auto" || (typeof firstHp?.numDevices === "number" && firstHp.numDevices <= 1)}>
+                          <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="auto">auto</SelectItem>
+                            <SelectItem value="ddp">ddp</SelectItem>
+                            <SelectItem value="fsdp">fsdp</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </CondensedSlot>
+                    <CondensedSlot id="field-deviceindices">
+                      <div id={PIPELINE_FIELD_DEFS.deviceIndices.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.deviceIndices.label}
+                          <HintBubble text={PIPELINE_FIELD_DEFS.deviceIndices.hint} />
+                        </span>
+                        <DeviceIndicesInput value={firstHp?.deviceIndices ?? null} onCommit={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { deviceIndices: v }))} />
+                      </div>
+                    </CondensedSlot>
                   </div>
                 </div>
 
@@ -2047,39 +2209,41 @@ export function TrainingConfigDialog({
                 <SectionHeading {...PIPELINE_FIELD_DEFS.secWandb} />
                 {firstHp ? (
                   <div className="space-y-3">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm text-muted-foreground">Status:</span>
-                      {wandbAuth?.authenticated ? (
-                        <>
-                          <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                          <span className="text-sm text-green-400">
-                            Authenticated{wandbAuth.source ? ` (${wandbAuth.source})` : ""}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
-                          <span className="text-sm text-red-400">Not logged in</span>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={refreshWandbAuth}
-                        title="Re-check W&B login"
-                        className="text-muted-foreground hover:text-foreground"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                      </button>
-                      {isTauri && mode !== "worker-file" && (
+                    <CondensedSlot id="wandb-status">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm text-muted-foreground">Status:</span>
+                        {wandbAuth?.authenticated ? (
+                          <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
+                            <span className="text-sm text-green-400">
+                              Authenticated{wandbAuth.source ? ` (${wandbAuth.source})` : ""}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                            <span className="text-sm text-red-400">Not logged in</span>
+                          </>
+                        )}
                         <button
                           type="button"
-                          onClick={() => openPreferences({ id: "accounts.wandb" })}
-                          className="text-xs text-primary hover:underline"
+                          onClick={refreshWandbAuth}
+                          title="Re-check W&B login"
+                          className="text-muted-foreground hover:text-foreground"
                         >
-                          {wandbAuth?.authenticated ? "Manage in Preferences…" : "Sign in in Preferences…"}
+                          <RefreshCw className="w-3 h-3" />
                         </button>
-                      )}
-                    </div>
+                        {isTauri && mode !== "worker-file" && (
+                          <button
+                            type="button"
+                            onClick={() => openPreferences({ id: "accounts.wandb" })}
+                            className="text-xs text-primary hover:underline"
+                          >
+                            {wandbAuth?.authenticated ? "Manage in Preferences…" : "Sign in in Preferences…"}
+                          </button>
+                        )}
+                      </div>
+                    </CondensedSlot>
                     <div className="flex items-center gap-4 flex-wrap">
                       <Toggle {...PIPELINE_FIELD_DEFS.wandbEnable} checked={firstHp.useWandb} onChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { useWandb: v }))} />
                       <Toggle {...PIPELINE_FIELD_DEFS.wandbOffline} checked={firstHp.wandbMode === "offline"} onChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbMode: v ? "offline" : "online" }))} disabled={!firstHp.useWandb} />
@@ -2087,52 +2251,66 @@ export function TrainingConfigDialog({
                       <Toggle {...PIPELINE_FIELD_DEFS.wandbOpenBrowser} checked={autoOpenWandb} onChange={onAutoOpenWandbChange} disabled={!firstHp.useWandb || firstHp.wandbMode === "offline"} />
                     </div>
                     <div className="flex items-center gap-6 flex-wrap">
-                      <div id={PIPELINE_FIELD_DEFS.wandbApiKey.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.wandbApiKey.label}:
-                          <HintBubble text="W&B API key from wandb.ai/authorize. Optional — leave blank if you've run 'wandb login' or set the WANDB_API_KEY environment variable." />
-                        </span>
-                        <Input type="password" autoComplete="off" value={firstHp.wandbApiKey} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbApiKey: e.target.value }))} placeholder={wandbAuth?.authenticated ? "Detected — leave blank to use it" : ""} className="h-8 text-sm w-56" disabled={!firstHp.useWandb || firstHp.wandbMode === "offline"} />
-                      </div>
-                      {firstHp.wandbMode === "offline" && (
-                        <span className="text-xs text-muted-foreground">Logged locally — run <span className="font-mono">wandb sync</span> to upload later.</span>
-                      )}
+                      <CondensedSlot id="field-wandb-apikey">
+                        <div id={PIPELINE_FIELD_DEFS.wandbApiKey.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.wandbApiKey.label}:
+                            <HintBubble text="W&B API key from wandb.ai/authorize. Optional — leave blank if you've run 'wandb login' or set the WANDB_API_KEY environment variable." />
+                          </span>
+                          <Input type="password" autoComplete="off" value={firstHp.wandbApiKey} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbApiKey: e.target.value }))} placeholder={wandbAuth?.authenticated ? "Detected — leave blank to use it" : ""} className="h-8 text-sm w-56" disabled={!firstHp.useWandb || firstHp.wandbMode === "offline"} />
+                        </div>
+                      </CondensedSlot>
+                      <CondensedSlot id="wandb-offline-note">
+                        {firstHp.wandbMode === "offline" && (
+                          <span className="text-xs text-muted-foreground">Logged locally — run <span className="font-mono">wandb sync</span> to upload later.</span>
+                        )}
+                      </CondensedSlot>
                     </div>
                     <div className="flex items-center gap-6 flex-wrap">
-                      <div id={PIPELINE_FIELD_DEFS.wandbEntity.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.wandbEntity.label}:
-                          <HintBubble text="Your W&B username or team name that owns the project this run logs to. Leave blank to use your default W&B entity." />
-                        </span>
-                        <Input type="text" value={firstHp.wandbEntity} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbEntity: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
-                      </div>
-                      <div id={PIPELINE_FIELD_DEFS.wandbProject.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.wandbProject.label}:
-                          <HintBubble text="The W&B project this run's metrics and visualizations are logged under. Created automatically if it doesn't already exist." />
-                        </span>
-                        <Input type="text" value={firstHp.wandbProject} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbProject: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
-                      </div>
+                      <CondensedSlot id="field-wandb-entity">
+                        <div id={PIPELINE_FIELD_DEFS.wandbEntity.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.wandbEntity.label}:
+                            <HintBubble text="Your W&B username or team name that owns the project this run logs to. Leave blank to use your default W&B entity." />
+                          </span>
+                          <Input type="text" value={firstHp.wandbEntity} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbEntity: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
+                        </div>
+                      </CondensedSlot>
+                      <CondensedSlot id="field-wandb-project">
+                        <div id={PIPELINE_FIELD_DEFS.wandbProject.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.wandbProject.label}:
+                            <HintBubble text="The W&B project this run's metrics and visualizations are logged under. Created automatically if it doesn't already exist." />
+                          </span>
+                          <Input type="text" value={firstHp.wandbProject} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbProject: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
+                        </div>
+                      </CondensedSlot>
                     </div>
                     <div className="flex items-center gap-6 flex-wrap">
-                      <div id={PIPELINE_FIELD_DEFS.wandbRunId.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.wandbRunId.label}:
-                          <HintBubble text="ID of a previous W&B run to resume logging into instead of starting a new one. Pair this with Resume Training so training metrics continue on the same run's timeline." />
-                        </span>
-                        <Input type="text" value={firstHp.wandbPrevRunId} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbPrevRunId: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
-                      </div>
-                      <div id={PIPELINE_FIELD_DEFS.wandbGroup.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.wandbGroup.label}:
-                          <HintBubble text="Optional label to cluster related runs together in the W&B UI, e.g. runs from the same experiment or hyperparameter sweep." />
-                        </span>
-                        <Input type="text" value={firstHp.wandbGroup} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbGroup: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
-                      </div>
+                      <CondensedSlot id="field-wandb-runid">
+                        <div id={PIPELINE_FIELD_DEFS.wandbRunId.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.wandbRunId.label}:
+                            <HintBubble text="ID of a previous W&B run to resume logging into instead of starting a new one. Pair this with Resume Training so training metrics continue on the same run's timeline." />
+                          </span>
+                          <Input type="text" value={firstHp.wandbPrevRunId} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbPrevRunId: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
+                        </div>
+                      </CondensedSlot>
+                      <CondensedSlot id="field-wandb-group">
+                        <div id={PIPELINE_FIELD_DEFS.wandbGroup.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.wandbGroup.label}:
+                            <HintBubble text="Optional label to cluster related runs together in the W&B UI, e.g. runs from the same experiment or hyperparameter sweep." />
+                          </span>
+                          <Input type="text" value={firstHp.wandbGroup} onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { wandbGroup: e.target.value }))} placeholder="" className="h-8 text-sm w-40" disabled={!firstHp.useWandb} />
+                        </div>
+                      </CondensedSlot>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Upload config files to configure W&B.</p>
+                  <CondensedSlot id="wandb-empty">
+                    <p className="text-sm text-muted-foreground">Upload config files to configure W&B.</p>
+                  </CondensedSlot>
                 )}
 
                 <Separator className="my-5" />
@@ -2146,65 +2324,73 @@ export function TrainingConfigDialog({
                       checked={firstHp?.evalEnabled ?? false}
                       onChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { evalEnabled: v }))}
                     />
-                    <div id={PIPELINE_FIELD_DEFS.evalFrequency.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${!firstHp?.evalEnabled ? "opacity-50" : ""}`}>
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.evalFrequency.label}:
-                        <HintBubble text="How often to run full evaluation. Every 1 epoch is most informative but slower. Every 5–10 epochs is a good balance." />
-                      </span>
-                      <NumberInput min={1} integer
-                        value={firstHp?.evalFrequency ?? 1}
+                    <CondensedSlot id="field-eval-frequency">
+                      <div id={PIPELINE_FIELD_DEFS.evalFrequency.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${!firstHp?.evalEnabled ? "opacity-50" : ""}`}>
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.evalFrequency.label}:
+                          <HintBubble text="How often to run full evaluation. Every 1 epoch is most informative but slower. Every 5–10 epochs is a good balance." />
+                        </span>
+                        <NumberInput min={1} integer
+                          value={firstHp?.evalFrequency ?? 1}
 
-                        disabled={!firstHp?.evalEnabled}
-                        onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalFrequency: n }))}
-                        className="h-8 text-sm w-16"
-                      />
-                    </div>
+                          disabled={!firstHp?.evalEnabled}
+                          onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalFrequency: n }))}
+                          className="h-8 text-sm w-16"
+                        />
+                      </div>
+                    </CondensedSlot>
                   </div>
-                  <div className={`flex items-center gap-4 flex-wrap ${!firstHp?.evalEnabled ? "opacity-50" : ""}`}>
-                    <div id={PIPELINE_FIELD_DEFS.evalOksStddev.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.evalOksStddev.label}
-                        <HintBubble text={PIPELINE_FIELD_DEFS.evalOksStddev.hint} />
-                      </span>
-                      <NumberInput min={0}
-                        value={firstHp?.evalOksStddev ?? 0.025}
-                        step={0.001}
+                  <CondensedScope className={`flex items-center gap-4 flex-wrap ${!firstHp?.evalEnabled ? "opacity-50" : ""}`} carry={!firstHp?.evalEnabled ? "opacity-50" : ""}>
+                    <CondensedSlot id="field-eval-oksstddev">
+                      <div id={PIPELINE_FIELD_DEFS.evalOksStddev.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.evalOksStddev.label}
+                          <HintBubble text={PIPELINE_FIELD_DEFS.evalOksStddev.hint} />
+                        </span>
+                        <NumberInput min={0}
+                          value={firstHp?.evalOksStddev ?? 0.025}
+                          step={0.001}
 
-                        disabled={!firstHp?.evalEnabled}
-                        onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalOksStddev: n }))}
-                        className="h-8 text-sm w-20"
-                      />
-                    </div>
-                    <div id={PIPELINE_FIELD_DEFS.evalOksScale.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.evalOksScale.label}
-                        <HintBubble text={PIPELINE_FIELD_DEFS.evalOksScale.hint} />
-                      </span>
-                      <NumberInput min={0} nullable
-                        value={firstHp?.evalOksScale}
-                        step={0.01}
+                          disabled={!firstHp?.evalEnabled}
+                          onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalOksStddev: n }))}
+                          className="h-8 text-sm w-20"
+                        />
+                      </div>
+                    </CondensedSlot>
+                    <CondensedSlot id="field-eval-oksscale">
+                      <div id={PIPELINE_FIELD_DEFS.evalOksScale.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.evalOksScale.label}
+                          <HintBubble text={PIPELINE_FIELD_DEFS.evalOksScale.hint} />
+                        </span>
+                        <NumberInput min={0} nullable
+                          value={firstHp?.evalOksScale}
+                          step={0.01}
 
-                        placeholder="Auto"
-                        disabled={!firstHp?.evalEnabled}
-                        onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalOksScale: n }))}
-                        className="h-8 text-sm w-20"
-                      />
-                    </div>
-                    <div id={PIPELINE_FIELD_DEFS.evalMatchThreshold.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.evalMatchThreshold.label}
-                        <HintBubble text={PIPELINE_FIELD_DEFS.evalMatchThreshold.hint} />
-                      </span>
-                      <NumberInput min={0}
-                        value={firstHp?.evalMatchThreshold ?? 50.0}
-                        step={0.5}
+                          placeholder="Auto"
+                          disabled={!firstHp?.evalEnabled}
+                          onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalOksScale: n }))}
+                          className="h-8 text-sm w-20"
+                        />
+                      </div>
+                    </CondensedSlot>
+                    <CondensedSlot id="field-eval-matchthreshold">
+                      <div id={PIPELINE_FIELD_DEFS.evalMatchThreshold.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.evalMatchThreshold.label}
+                          <HintBubble text={PIPELINE_FIELD_DEFS.evalMatchThreshold.hint} />
+                        </span>
+                        <NumberInput min={0}
+                          value={firstHp?.evalMatchThreshold ?? 50.0}
+                          step={0.5}
 
-                        disabled={!firstHp?.evalEnabled}
-                        onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalMatchThreshold: n }))}
-                        className="h-8 text-sm w-20"
-                      />
-                    </div>
-                  </div>
+                          disabled={!firstHp?.evalEnabled}
+                          onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { evalMatchThreshold: n }))}
+                          className="h-8 text-sm w-20"
+                        />
+                      </div>
+                    </CondensedSlot>
+                  </CondensedScope>
                 </div>
 
                 <Separator className="my-5" />
@@ -2219,132 +2405,148 @@ export function TrainingConfigDialog({
                     <Field {...PIPELINE_FIELD_DEFS.runsFolder}>
                       <Input type="text" value="models" disabled className="h-9 text-sm" />
                     </Field>
-                    <div id={PIPELINE_FIELD_DEFS.checkpoint.id} data-search-field="" className="flex items-center gap-6 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.checkpoint.label}:
-                        <HintBubble text={PIPELINE_FIELD_DEFS.checkpoint.hint} />
-                      </span>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={firstHp.saveBestModel}
-                          onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { saveBestModel: e.target.checked }))}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm">Best Model</span>
-                      </label>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={firstHp.saveLastModel}
-                          onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { saveLastModel: e.target.checked }))}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm">Latest Model</span>
-                      </label>
-                      <div id={PIPELINE_FIELD_DEFS.checkpointTopK.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${!firstHp.saveBestModel ? "opacity-50" : ""}`}>
+                    <CondensedSlot id="field-checkpoint">
+                      <div id={PIPELINE_FIELD_DEFS.checkpoint.id} data-search-field="" className="flex items-center gap-6 scroll-mt-4">
                         <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.checkpointTopK.label}
-                          <HintBubble text={PIPELINE_FIELD_DEFS.checkpointTopK.hint} />
+                          {PIPELINE_FIELD_DEFS.checkpoint.label}:
+                          <HintBubble text={PIPELINE_FIELD_DEFS.checkpoint.hint} />
                         </span>
-                        <NumberInput min={-1} integer
-                          value={firstHp.saveTopKCount}
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={firstHp.saveBestModel}
+                            onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { saveBestModel: e.target.checked }))}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm">Best Model</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={firstHp.saveLastModel}
+                            onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { saveLastModel: e.target.checked }))}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm">Latest Model</span>
+                        </label>
+                        <CondensedSlot id="field-checkpoint-topk">
+                          <div id={PIPELINE_FIELD_DEFS.checkpointTopK.id} data-search-field="" className={`flex items-center gap-2 scroll-mt-4 ${!firstHp.saveBestModel ? "opacity-50" : ""}`}>
+                            <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                              {PIPELINE_FIELD_DEFS.checkpointTopK.label}
+                              <HintBubble text={PIPELINE_FIELD_DEFS.checkpointTopK.hint} />
+                            </span>
+                            <NumberInput min={-1} integer
+                              value={firstHp.saveTopKCount}
 
-                          disabled={!firstHp.saveBestModel}
-                          onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { saveTopKCount: n }))}
-                          className="h-8 text-sm w-16"
-                        />
+                              disabled={!firstHp.saveBestModel}
+                              onCommit={(n) => configs.forEach((c) => onUpdateSlot(c.slot, { saveTopKCount: n }))}
+                              className="h-8 text-sm w-16"
+                            />
+                          </div>
+                        </CondensedSlot>
                       </div>
-                    </div>
+                    </CondensedSlot>
                     <div className="flex items-center gap-6 flex-wrap">
-                      <div id={PIPELINE_FIELD_DEFS.checkpointMonitor.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.checkpointMonitor.label}
-                          <HintBubble text={PIPELINE_FIELD_DEFS.checkpointMonitor.hint} />
-                        </span>
-                        <Input
-                          type="text"
-                          value={firstHp.checkpointMonitor}
-                          onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { checkpointMonitor: e.target.value }))}
-                          className="h-8 text-sm w-32"
-                        />
-                      </div>
-                      <div id={PIPELINE_FIELD_DEFS.checkpointMode.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.checkpointMode.label}
-                          <HintBubble text={PIPELINE_FIELD_DEFS.checkpointMode.hint} />
-                        </span>
-                        <Select value={firstHp.checkpointMode} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { checkpointMode: v as "min" | "max" }))}>
-                          <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="min">Min</SelectItem>
-                            <SelectItem value="max">Max</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
+                      <CondensedSlot id="field-checkpoint-monitor">
+                        <div id={PIPELINE_FIELD_DEFS.checkpointMonitor.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.checkpointMonitor.label}
+                            <HintBubble text={PIPELINE_FIELD_DEFS.checkpointMonitor.hint} />
+                          </span>
+                          <Input
+                            type="text"
+                            value={firstHp.checkpointMonitor}
+                            onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { checkpointMonitor: e.target.value }))}
+                            className="h-8 text-sm w-32"
+                          />
+                        </div>
+                      </CondensedSlot>
+                      <CondensedSlot id="field-checkpoint-mode">
+                        <div id={PIPELINE_FIELD_DEFS.checkpointMode.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.checkpointMode.label}
+                            <HintBubble text={PIPELINE_FIELD_DEFS.checkpointMode.hint} />
+                          </span>
+                          <Select value={firstHp.checkpointMode} onValueChange={(v) => configs.forEach((c) => onUpdateSlot(c.slot, { checkpointMode: v as "min" | "max" }))}>
+                            <SelectTrigger className="h-8 text-sm w-20"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="min">Min</SelectItem>
+                              <SelectItem value="max">Max</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </CondensedSlot>
                     </div>
-                    <div id={PIPELINE_FIELD_DEFS.visualization.id} data-search-field="" className="flex items-center gap-6 scroll-mt-4">
-                      <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                        {PIPELINE_FIELD_DEFS.visualization.label}:
-                        <HintBubble text={PIPELINE_FIELD_DEFS.visualization.hint} />
-                      </span>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={firstHp.visualizePredictions}
-                          onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { visualizePredictions: e.target.checked }))}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm">Visualize Predictions</span>
-                      </label>
-                      <label className={`flex items-center gap-1.5 ${firstHp.visualizePredictions ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
-                        <input
-                          type="checkbox"
-                          checked={firstHp.keepVizImages}
-                          disabled={!firstHp.visualizePredictions}
-                          onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { keepVizImages: e.target.checked }))}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm">Keep Viz Images</span>
-                      </label>
-                    </div>
+                    <CondensedSlot id="field-visualization">
+                      <div id={PIPELINE_FIELD_DEFS.visualization.id} data-search-field="" className="flex items-center gap-6 scroll-mt-4">
+                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                          {PIPELINE_FIELD_DEFS.visualization.label}:
+                          <HintBubble text={PIPELINE_FIELD_DEFS.visualization.hint} />
+                        </span>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={firstHp.visualizePredictions}
+                            onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { visualizePredictions: e.target.checked }))}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm">Visualize Predictions</span>
+                        </label>
+                        <label className={`flex items-center gap-1.5 ${firstHp.visualizePredictions ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
+                          <input
+                            type="checkbox"
+                            checked={firstHp.keepVizImages}
+                            disabled={!firstHp.visualizePredictions}
+                            onChange={(e) => configs.forEach((c) => onUpdateSlot(c.slot, { keepVizImages: e.target.checked }))}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm">Keep Viz Images</span>
+                        </label>
+                      </div>
+                    </CondensedSlot>
                     <div className="flex items-center gap-6 flex-wrap">
-                      <div id={PIPELINE_FIELD_DEFS.exportFormat.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.exportFormat.label}
-                          <HintBubble text={PIPELINE_FIELD_DEFS.exportFormat.hint} />
-                        </span>
-                        <Select value={exportFormat} onValueChange={(v) => onExportFormatChange(v as "none" | "onnx" | "tensorrt")}>
-                          <SelectTrigger className="h-8 text-sm w-36"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="none">Don't export</SelectItem>
-                            <SelectItem value="onnx">ONNX</SelectItem>
-                            {/* Shown even off CUDA so users know the format exists; disabled
-                                items get pointer-events-none, so the reason goes in the label
-                                (a hover tooltip wouldn't fire). */}
-                            <SelectItem value="tensorrt" disabled={!trtAvailable}>
-                              {trtAvailable ? "TensorRT" : "TensorRT (requires NVIDIA GPU)"}
-                            </SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                      <label id={PIPELINE_FIELD_DEFS.useExportedForInference.id} data-search-field="" className={`flex items-center gap-1.5 scroll-mt-4 ${exportFormat !== "none" ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
-                        <input
-                          type="checkbox"
-                          checked={exportFormat !== "none" && useExportedForInference}
-                          disabled={exportFormat === "none"}
-                          onChange={(e) => onUseExportedForInferenceChange(e.target.checked)}
-                          className="accent-primary"
-                        />
-                        <span className="text-sm text-muted-foreground flex items-center gap-1.5">
-                          {PIPELINE_FIELD_DEFS.useExportedForInference.label}
-                          <HintBubble text={PIPELINE_FIELD_DEFS.useExportedForInference.hint} />
-                        </span>
-                      </label>
+                      <CondensedSlot id="field-export-format">
+                        <div id={PIPELINE_FIELD_DEFS.exportFormat.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.exportFormat.label}
+                            <HintBubble text={PIPELINE_FIELD_DEFS.exportFormat.hint} />
+                          </span>
+                          <Select value={exportFormat} onValueChange={(v) => onExportFormatChange(v as "none" | "onnx" | "tensorrt")}>
+                            <SelectTrigger className="h-8 text-sm w-36"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">Don't export</SelectItem>
+                              <SelectItem value="onnx">ONNX</SelectItem>
+                              {/* Shown even off CUDA so users know the format exists; disabled
+                                  items get pointer-events-none, so the reason goes in the label
+                                  (a hover tooltip wouldn't fire). */}
+                              <SelectItem value="tensorrt" disabled={!trtAvailable}>
+                                {trtAvailable ? "TensorRT" : "TensorRT (requires NVIDIA GPU)"}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </CondensedSlot>
+                      <CondensedSlot id="field-use-exported-inference">
+                        <label id={PIPELINE_FIELD_DEFS.useExportedForInference.id} data-search-field="" className={`flex items-center gap-1.5 scroll-mt-4 ${exportFormat !== "none" ? "cursor-pointer" : "cursor-not-allowed opacity-50"}`}>
+                          <input
+                            type="checkbox"
+                            checked={exportFormat !== "none" && useExportedForInference}
+                            disabled={exportFormat === "none"}
+                            onChange={(e) => onUseExportedForInferenceChange(e.target.checked)}
+                            className="accent-primary"
+                          />
+                          <span className="text-sm text-muted-foreground flex items-center gap-1.5">
+                            {PIPELINE_FIELD_DEFS.useExportedForInference.label}
+                            <HintBubble text={PIPELINE_FIELD_DEFS.useExportedForInference.hint} />
+                          </span>
+                        </label>
+                      </CondensedSlot>
                     </div>
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Upload config files to configure output.</p>
+                  <CondensedSlot id="output-empty">
+                    <p className="text-sm text-muted-foreground">Upload config files to configure output.</p>
+                  </CondensedSlot>
                 )}
 
                 {mode !== "worker-file" && (
@@ -2352,16 +2554,20 @@ export function TrainingConfigDialog({
                     <Separator className="my-5" />
 
                     {/* 8. Remote Training */}
-                    <SectionHeading {...PIPELINE_FIELD_DEFS.secRemote} />
-                    <div className="max-w-64">
-                      <BackendPicker
-                        jobLabel="training job"
-                        remoteEnabled={remoteEnabled}
-                        onRemoteEnabledChange={onRemoteEnabledChange}
-                      />
-                    </div>
+                    <CondensedSlot id="pipeline-remote">
+                      {/* Condensed: the box's own title says it. */}
+                      {!condensed && <SectionHeading {...PIPELINE_FIELD_DEFS.secRemote} />}
+                      <div className="max-w-64">
+                        <BackendPicker
+                          jobLabel="training job"
+                          remoteEnabled={remoteEnabled}
+                          onRemoteEnabledChange={onRemoteEnabledChange}
+                        />
+                      </div>
+                    </CondensedSlot>
                   </>
                 )}
+                </CondensedView>
               </div>
             </TabsContent>
 
@@ -2386,14 +2592,16 @@ export function TrainingConfigDialog({
           </div>
           {/* Footer: reset (left) · PyQt's Copy / Save / Export package buttons · Done (right) */}
           <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-3 border-t shrink-0">
-            <button
-              type="button"
-              onClick={handleResetDefaults}
-              className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset to profile defaults…
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset to profile defaults…
+              </button>
+            </div>
             {mode !== "worker-file" && (
               <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <button

@@ -52,7 +52,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/NumberInput";
 import { Separator } from "@/components/ui/separator";
-import { HintBubble } from "@/components/HintBubble";
+import { HelpTooltip, PanelBanner, PanelFieldLabel, PanelSection } from "@/components/panels/PanelSection";
+import { inferenceRunBlocker } from "@/lib/inferenceRunBlocker";
 import { RUN_INFERENCE_STEP } from "@/lib/tutorial/steps";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -96,8 +97,6 @@ import {
   Play,
   X,
   Download,
-  ChevronDown,
-  ChevronRight,
   Copy,
   Settings2,
   Maximize2,
@@ -190,42 +189,9 @@ function formatEta(seconds: number): string {
 
 // ── Reusable widgets ──────────────────────────────────────────────────────────
 
-function Section({
-  title,
-  defaultOpen = false,
-  children,
-}: {
-  title: string;
-  defaultOpen?: boolean;
-  children: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div>
-      <button
-        className="flex items-center gap-1 w-full text-left py-1"
-        onClick={() => setOpen((v) => !v)}
-      >
-        {open ? (
-          <ChevronDown className="h-3 w-3 text-muted-foreground" />
-        ) : (
-          <ChevronRight className="h-3 w-3 text-muted-foreground" />
-        )}
-        <span className="text-xs font-medium">{title}</span>
-      </button>
-      {open && <div className="pl-4 space-y-2 pb-1">{children}</div>}
-    </div>
-  );
-}
-
 /** Label + optional hint bubble, shared by the compact field rows below. */
 function FieldLabel({ label, hint }: { label: string; hint?: string }) {
-  return (
-    <span className="text-[10px] text-muted-foreground shrink-0 flex items-center gap-1">
-      {label}
-      {hint && <HintBubble text={hint} className="h-3 w-3" />}
-    </span>
-  );
+  return <PanelFieldLabel label={label} help={hint} />;
 }
 
 function Check({
@@ -248,10 +214,10 @@ function Check({
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
         disabled={disabled}
-        className="rounded border-border"
+        className="rounded border-border accent-primary"
       />
       {label}
-      {hint && <HintBubble text={hint} className="h-3 w-3" />}
+      {hint && <HelpTooltip text={hint} />}
     </label>
   );
 }
@@ -410,7 +376,7 @@ function NodeCheckboxList({
             checked={selected.includes(i)}
             onChange={() => toggle(i)}
             disabled={disabled}
-            className="rounded border-border"
+            className="rounded border-border accent-primary"
           />
           {name}
         </label>
@@ -594,7 +560,7 @@ function TrackingFields({
           </div>
           <TrackerOptionRow field={trackerField("linkTracklets")} {...row} />
           {mot && (
-            <Section title="Advanced">
+            <PanelSection title="Advanced">
               {motInfo && (
                 <p className="text-[10px] text-muted-foreground" data-testid="tracking-mot-note">
                   Empty fields use the {motInfo.label} preset (shown in grey). The classic tracker&apos;s
@@ -609,10 +575,10 @@ function TrackingFields({
                 disabled={disabled || !motPresetSet} data-testid="tracking-mot-reset">
                 Reset to {motInfo?.label ?? "tracker"} preset
               </button>
-            </Section>
+            </PanelSection>
           )}
           {!mot && (
-          <Section title="Advanced">
+          <PanelSection title="Advanced">
             {visibleTrackerFields("classic", ctx).map((field) => (
               <TrackerOptionRow key={field.key} field={field} {...row} />
             ))}
@@ -658,7 +624,7 @@ function TrackingFields({
                 hint="IoU threshold used when culling instances above the clean-up target count after tracking."
                 min={0} max={1} step={0.05} disabled={disabled} />
             )}
-          </Section>
+          </PanelSection>
           )}
 
           {v.trackerMethod === "flow" && (
@@ -1179,7 +1145,23 @@ function InferencePanelContent() {
     : trackOnly
       ? null
       : pipelineModelsProblem(pipeline, activeModelPaths.map((p) => (remoteEnabled ? null : (modelHeads[p] ?? null))));
-  const canRun = (remoteEnabled ? (!!selectedWorkerId && connectionStatus === "connected" && !!remoteDataPath) : sleapNnAvailable) && !isRunning && !isDone && !predictOptionsV3Problem && (multiSkeleton ? !modelsProblem && !multiTargetProblem : (trackOnly || (activeModelPaths.length > 0 && !modelsProblem && !pipelineProblem))) && !customRangeInvalid && !clipMissing;
+  const runBlocker = inferenceRunBlocker({
+    remoteEnabled,
+    selectedWorkerId,
+    workerConnected: connectionStatus === "connected",
+    remoteDataPath,
+    sleapNnAvailable,
+    predictOptionsProblem: predictOptionsV3Problem,
+    multiSkeleton,
+    trackOnly,
+    modelCount: activeModelPaths.length,
+    modelsProblem,
+    pipelineProblem,
+    multiTargetProblem,
+    customRangeInvalid,
+    clipMissing,
+  });
+  const canRun = !isRunning && !isDone && runBlocker === null;
   const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
   // sleap-nn tracks poses and masks only, not a detector's boxes.
   // A Centroid Only run on a multi-node skeleton writes centroids, which
@@ -1400,8 +1382,10 @@ function InferencePanelContent() {
   const handleAddModel = async () => {
     try {
       const { open: tauriOpen } = await import("@/lib/nativeDialog");
-      const selected = await tauriOpen({ directory: true, title: "Select Model Directory" });
-      if (selected) addModelPaths([selected as string]);
+      // Several model folders at once (⌘/Ctrl- or Shift-click in the picker).
+      const selected = await tauriOpen({ directory: true, multiple: true, title: "Select Model Folders" });
+      const paths = selected == null ? [] : Array.isArray(selected) ? selected : [selected];
+      if (paths.length) addModelPaths(paths as string[]);
     } catch { /* cancelled */ }
   };
 
@@ -1511,87 +1495,94 @@ function InferencePanelContent() {
 
   return (
     <div className="flex flex-col gap-0 -m-2">
-      {/* ── Configuration (top) ────────────────────────────────────── */}
+      {!sleapNnAvailable && isTauri && (
+        <PanelBanner
+          icon={<AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5 text-yellow-500" />}
+          testId="inference-sleap-nn-missing"
+        >
+          <p className="font-medium">sleap-nn not detected</p>
+          <p>Install it from the Environment panel first.</p>
+        </PanelBanner>
+      )}
+      {/* ── Configuration ──────────────────────────────────────────── */}
       <div className="px-3 py-2 space-y-1">
-        {!sleapNnAvailable && isTauri && (
-          <div className="rounded-md border border-yellow-500/40 bg-yellow-500/10 p-2 text-[10px] text-yellow-700 dark:text-yellow-400 mb-1">
-            <p className="font-medium">sleap-nn not detected</p>
-            <p className="mt-0.5">Install via the Environment panel first.</p>
-          </div>
-        )}
+        {/* ── Model Type & Models (Training: Model Type & Configs) ─── */}
+        <PanelSection title="Model Type & Models" defaultOpen={true} testId="inference-section-model">
+          <Check
+            label="Track only"
+            hint="Run tracking on the instances already in this project (labeled or predicted) without running pose estimation. No model needed — hides model type and model selection."
+            checked={trackOnly}
+            onChange={setTrackOnly}
+            disabled={isRunning || (multiSkeleton && !trackOnly)}
+          />
+          {multiSkeleton && trackOnly && (
+            <p className="text-[10px] text-red-400">Track only with several skeletons isn&apos;t supported yet — untick it to run models.</p>
+          )}
+          {!trackOnly && (
+            <>
+              <div className="space-y-1">
+                <PanelFieldLabel
+                  label="Model Type"
+                  help="The pose-estimation pipeline the models make up. It must match the trained models: Top-Down needs a centroid and a centered-instance model, Bottom-Up one bottom-up model, and so on."
+                />
+                {multiSkeleton ? (
+                  <p className="text-[10px] text-muted-foreground" data-testid="multi-skeleton-pipeline-note">
+                    This project has several skeletons. Each model is matched to the
+                    skeleton with the same node names, and each skeleton&apos;s models run
+                    separately with the settings in its tab below (the pipeline follows
+                    from their types). Predictions are merged under their own skeleton.
+                  </p>
+                ) : (
+                  <>
+                    <Select value={pipeline} onValueChange={(v) => setPipeline(v as PipelineType)} disabled={isRunning}>
+                      <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {PIPELINE_OPTIONS.map((o) => (
+                          <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[10px] text-muted-foreground">
+                      {PIPELINE_OPTIONS.find((o) => o.value === pipeline)?.desc}
+                    </p>
+                    {pipelineProblem && (
+                      <p className="text-[10px] text-red-400" data-testid="inference-pipeline-problem">{pipelineProblem}</p>
+                    )}
+                  </>
+                )}
+              </div>
 
-        {/* ── Track only ──────────────────────────────────────────── */}
-        <Check
-          label="Track only"
-          hint="Run tracking on the instances already in this project (labeled or predicted) without running pose estimation. No model needed — hides pipeline/model selection below."
-          checked={trackOnly}
-          onChange={setTrackOnly}
-          disabled={isRunning || (multiSkeleton && !trackOnly)}
-        />
-        {multiSkeleton && trackOnly && (
-          <p className="text-[10px] text-red-400">Track only with several skeletons isn&apos;t supported yet — untick it to run models.</p>
-        )}
-
-        <Separator />
-
-        {/* ── Pipeline ────────────────────────────────────────────── */}
-        {!trackOnly && (
-          <>
-            <Section title="Pipeline" defaultOpen={true}>
-              {multiSkeleton ? (
-                <p className="text-[10px] text-muted-foreground" data-testid="multi-skeleton-pipeline-note">
-                  This project has several skeletons. Each model is matched to the
-                  skeleton with the same node names, and each skeleton&apos;s models run
-                  separately with the settings in its tab below (the pipeline follows
-                  from their types). Predictions are merged under their own skeleton.
-                </p>
-              ) : (<>
-              <Select value={pipeline} onValueChange={(v) => setPipeline(v as PipelineType)} disabled={isRunning}>
-                <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {PIPELINE_OPTIONS.map((o) => (
-                    <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-[10px] text-muted-foreground">
-                {PIPELINE_OPTIONS.find((o) => o.value === pipeline)?.desc}
-              </p>
-              {pipelineProblem && (
-                <p className="text-[10px] text-red-400" data-testid="inference-pipeline-problem">{pipelineProblem}</p>
-              )}
-              </>)}
-            </Section>
-
-            <Separator />
-
-            {/* ── Models ──────────────────────────────────────────────── */}
-            <Section title="Models" defaultOpen={true}>
-              <ModelDropzone
-                remote={remoteEnabled}
-                disabled={isRunning}
-                onBrowse={browseForModel}
-                onAdd={addModelPaths}
-              />
-              {activeModelPaths.length === 0 ? (
-                <p className="text-[10px] text-muted-foreground">
-                  {multiSkeleton
-                    ? "Add model directories — at least one per skeleton you want to predict."
-                    : pipeline === "top-down-bbox"
-                    ? "Add two directories (box detector + centered-instance)."
-                    : pipeline === "top-down-bbox-id"
-                    ? "Add two directories (box detector + multi-class top-down)."
-                    : isTopDown ? "Add two directories (centroid + centered-instance)." : "Add a model directory."}
-                </p>
-              ) : (
-                <div className="space-y-1">
-                  {/* Several skeletons: matched models are listed in their skeleton's tab. */}
-                  {activeModelPaths.filter((p) => !matchedModelPaths.has(p)).map(renderModelRow)}
-                  {modelsProblem && (
-                    <p className="text-[10px] text-red-400" data-testid="inference-models-problem">{modelsProblem}</p>
-                  )}
-                </div>
-              )}
+              <div className="space-y-1">
+                <PanelFieldLabel
+                  label="Models"
+                  help="Trained model folders (each holds a training_config and best.ckpt, or an exported model). Drop them on the box or click it to browse."
+                />
+                <ModelDropzone
+                  remote={remoteEnabled}
+                  disabled={isRunning}
+                  onBrowse={browseForModel}
+                  onAdd={addModelPaths}
+                />
+                {activeModelPaths.length === 0 ? (
+                  <p className="text-[10px] text-muted-foreground">
+                    {multiSkeleton
+                      ? "Add model directories — at least one per skeleton you want to predict."
+                      : pipeline === "top-down-bbox"
+                      ? "Add two directories (box detector + centered-instance)."
+                      : pipeline === "top-down-bbox-id"
+                      ? "Add two directories (box detector + multi-class top-down)."
+                      : isTopDown ? "Add two directories (centroid + centered-instance)." : "Add a model directory."}
+                  </p>
+                ) : (
+                  <div className="space-y-1">
+                    {/* Several skeletons: matched models are listed in their skeleton's tab. */}
+                    {activeModelPaths.filter((p) => !matchedModelPaths.has(p)).map(renderModelRow)}
+                    {modelsProblem && (
+                      <p className="text-[10px] text-red-400" data-testid="inference-models-problem">{modelsProblem}</p>
+                    )}
+                  </div>
+                )}
+              </div>
               {skeletonRuns.length > 0 && activeRun && (
                 <Tabs value={String(activeRun.skeletonIndex)} onValueChange={setActiveSkeletonTab} data-testid="skeleton-tabs">
                   <TabsList className="w-full h-7">
@@ -1605,16 +1596,50 @@ function InferencePanelContent() {
                   {skeletonRuns.map((r) => renderSkeletonTab(r))}
                 </Tabs>
               )}
-            </Section>
+            </>
+          )}
+        </PanelSection>
 
-            <Separator />
-          </>
-        )}
+        <Separator />
 
         {/* ── Data ────────────────────────────────────────────────── */}
-        <Section title="Data" defaultOpen={true}>
+        <PanelSection title="Data" defaultOpen={true} testId="inference-section-data">
+          {remoteEnabled && (
+            <div className="space-y-1">
+              <PanelFieldLabel
+                label="Inference Data (on worker)"
+                help="The .slp or video file on the worker to run the models on. The worker reads it directly (no upload)."
+              />
+              <div className="flex gap-1">
+                <Input
+                  value={remoteDataPath}
+                  readOnly
+                  className="h-7 text-xs font-mono flex-1"
+                  placeholder="Select a .slp or video file on the worker"
+                />
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="px-2"
+                  disabled={isRunning}
+                  onClick={() => {
+                    setFileBrowserMode("file");
+                    setFileBrowserCallback(() => (path: string) => {
+                      setRemoteDataPath(path);
+                    });
+                    setFileBrowserOpen(true);
+                  }}
+                >
+                  <Folder className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
           <div className="space-y-1">
-            <span className="text-[10px] text-muted-foreground">Inference Target</span>
+            <PanelFieldLabel
+              label="Inference Target"
+              help="Which frames to run inference on. Predictions are merged back into the project."
+            />
             <Select
               value={frameRange}
               onValueChange={(v) => {
@@ -1647,7 +1672,7 @@ function InferencePanelContent() {
             </Select>
             {(frameRange === "random_video" || frameRange === "random") && (
               <div className="flex items-center justify-between gap-2 mt-1">
-                <span className="text-[10px] text-muted-foreground shrink-0">Sample count</span>
+                <PanelFieldLabel label="Sample count" help="How many frames to randomly sample." />
                 <NumberInput min={1} integer value={sampleCount}
                   onCommit={(n) => setSampleCount(n)}
                   className="h-6 text-[10px] w-20" disabled={isRunning} />
@@ -1695,7 +1720,10 @@ function InferencePanelContent() {
             onChange={setExcludeUserLabeled} disabled={isRunning || trackOnly} />
           {!trackOnly && (
             <div className="space-y-1">
-              <span className="text-[10px] text-muted-foreground">Existing predictions</span>
+              <PanelFieldLabel
+                label="Existing predictions"
+                help="What to do with the predictions already in the project."
+              />
               <Select
                 value={existingPredictions}
                 onValueChange={(v) => setExistingPredictions(v as InferenceConfig["existingPredictions"])}
@@ -1723,48 +1751,19 @@ function InferencePanelContent() {
               instance keeps its geometry; only its track assignment changes.
             </p>
           )}
-          {remoteEnabled && (
-            <div className="space-y-1">
-              <label className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                Data Path (on worker)
-              </label>
-              <div className="flex gap-1">
-                <Input
-                  value={remoteDataPath}
-                  readOnly
-                  className="h-7 text-xs font-mono flex-1"
-                  placeholder="Select a .slp or video file on the worker"
-                />
-                <Button
-                  variant="outline"
-                  size="xs"
-                  className="px-2"
-                  onClick={() => {
-                    setFileBrowserMode("file");
-                    setFileBrowserCallback(() => (path: string) => {
-                      setRemoteDataPath(path);
-                    });
-                    setFileBrowserOpen(true);
-                  }}
-                >
-                  <Folder className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-          )}
-        </Section>
+        </PanelSection>
 
         <Separator />
 
         {/* ── Inference ───────────────────────────────────────────── */}
         {!trackOnly && (
           <>
-            <Section title="Inference" defaultOpen={true}>
+            <PanelSection title="Inference" testId="inference-section-inference" defaultOpen={true}>
               <NumField label="Batch size" value={batchSize} onChange={setBatchSize} min={1} max={128} disabled={isRunning} />
 
               {isTauri && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground">Device</span>
+                  <PanelFieldLabel label="Device" help="The processor sleap-nn runs the models on. Auto lets sleap-nn choose." />
                   <Select value={device} onValueChange={(v) => setDevice(v as typeof device)} disabled={isRunning}>
                     <SelectTrigger className="h-6 text-[10px] w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1776,10 +1775,7 @@ function InferencePanelContent() {
 
               {isTauri && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                    Runtime
-                    <HintBubble text="Inference engine. 'Auto' lets sleap-nn choose. 'ONNX'/'TensorRT' apply only when the selected model is an exported model directory (containing model.onnx / model.trt) — they're ignored for regular checkpoints, and require ONNX/TensorRT export support to be installed." />
-                  </span>
+                  <PanelFieldLabel label="Runtime" help="Inference engine. 'Auto' lets sleap-nn choose. 'ONNX'/'TensorRT' apply only when the selected model is an exported model directory (containing model.onnx / model.trt) — they're ignored for regular checkpoints, and require ONNX/TensorRT export support to be installed." />
                   <Select value={runtime} onValueChange={(v) => setRuntime(v as typeof runtime)} disabled={isRunning}>
                     <SelectTrigger className="h-6 text-[10px] w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1817,7 +1813,7 @@ function InferencePanelContent() {
                 </>
               )}
 
-            </Section>
+            </PanelSection>
 
             <Separator />
           </>
@@ -1826,7 +1822,7 @@ function InferencePanelContent() {
         {/* ── Tracking (several skeletons: per skeleton, in the tabs) ── */}
         {!multiSkeleton && (
           <>
-            <Section title="Tracking" defaultOpen={false}>
+            <PanelSection title="Tracking" testId="inference-section-tracking" defaultOpen={false}>
               <TrackingFields
                 v={singleTracking}
                 set={setSingleTracking}
@@ -1839,14 +1835,14 @@ function InferencePanelContent() {
                 nodeCount={skeleton?.nodes?.length}
                 kalmanNodes={<NodeCheckboxList nodes={skeletonNodeNames} selected={kfNodeIndices} onChange={setKfNodeIndices} disabled={isRunning} />}
               />
-            </Section>
+            </PanelSection>
 
             <Separator />
           </>
         )}
 
         {/* ── Post-processing ─────────────────────────────────────── */}
-        <Section title="Post-processing" defaultOpen={false}>
+        <PanelSection title="Post-processing" testId="inference-section-postprocessing" defaultOpen={false}>
           <Check label="Filter overlapping instances" checked={filterOverlapping}
             hint="Remove duplicate detections that overlap significantly, using greedy non-max suppression. Applied independently of tracking, after node-count and confidence filters."
             onChange={setFilterOverlapping} disabled={isRunning} />
@@ -1905,20 +1901,20 @@ function InferencePanelContent() {
           <ToggleNumField label="Min centroid distance" valueLabel="Distance (px)" value={filterMinCentroidDistance}
             hint="Centroid-only de-duplication radius in pixels: drops any predicted centroid within this distance of a higher-scored kept centroid. Use this instead of Filter Overlapping for centroid-only output, since bounding-box IoU/OKS are degenerate for single points."
             onChange={setFilterMinCentroidDistance} defaultValue={10} min={0} step={1} disabled={isRunning} />
-        </Section>
+        </PanelSection>
 
         {isTauri && (
           <>
             <Separator />
 
             {/* ── Remote (desktop only — web is always remote) ──────── */}
-            <Section title="Remote" defaultOpen={false}>
+            <PanelSection title="Remote" testId="inference-section-remote" defaultOpen={false}>
               <BackendPicker
                 jobLabel="inference job"
                 remoteEnabled={remoteEnabled}
                 onRemoteEnabledChange={setRemoteEnabled}
               />
-            </Section>
+            </PanelSection>
           </>
         )}
 
@@ -2000,14 +1996,39 @@ function InferencePanelContent() {
             </div>
           </div>
         )}
-        <Button
-          className="w-full h-8 text-xs"
-          onClick={handleRunInference}
-          disabled={!canRun || !!trackingProblem || (!remoteEnabled && workerGpuBusy)}
-          data-tutorial="run-inference-button"
-        >
-          <Play className="h-3.5 w-3.5 mr-1.5" /> {remoteEnabled ? "Run Remote Inference" : "Run Inference"}
-        </Button>
+        {/* Same place as Training's Start / Stop Early + Cancel: Run while
+            idle, Cancel in its place while running. */}
+        {!isRunning && (
+          <>
+            <div className="flex gap-2">
+              <Button
+                className="flex-1 h-8 text-xs"
+                onClick={handleRunInference}
+                disabled={!canRun || !!trackingProblem || (!remoteEnabled && workerGpuBusy)}
+                data-tutorial="run-inference-button"
+              >
+                <Play className="h-3.5 w-3.5 mr-1.5" /> {remoteEnabled ? "Run Remote Inference" : "Run Inference"}
+              </Button>
+            </div>
+            {!isDone && runBlocker && (
+              <p className="text-[10px] text-muted-foreground text-center mt-1" data-testid="inference-run-blocker">
+                {runBlocker}
+              </p>
+            )}
+          </>
+        )}
+        {isRunning && (
+          <div className="flex gap-2">
+            <Button
+              variant="destructive"
+              className="flex-1 h-8 text-xs"
+              onClick={() => cancelInference()}
+            >
+              <X className="h-3.5 w-3.5 mr-1" />
+              Cancel
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* ── Progress (bottom) ──────────────────────────────────────── */}
@@ -2075,12 +2096,7 @@ function InferencePanelContent() {
               </div>
             )}
 
-            {/* Inline actions (cancel while running, load results on complete) */}
-            {isRunning && (
-              <Button variant="destructive" size="sm" className="h-7 text-xs" onClick={() => cancelInference()}>
-                <X className="h-3.5 w-3.5 mr-1" /> Cancel
-              </Button>
-            )}
+            {/* Load results on complete (Cancel sits where Run was, above). */}
             {inferenceStatus === "completed" && outputPath && (
               isTauri ? (
                 <Button size="sm" className="h-7 text-xs"
@@ -2185,6 +2201,9 @@ function InferencePanelContent() {
         skeletonTabs={activeRun ? skeletonRuns.map((r) => ({ value: String(r.skeletonIndex), label: r.skeletonName })) : undefined}
         activeSkeleton={activeRun ? String(activeRun.skeletonIndex) : undefined}
         onSkeletonChange={activeRun ? setActiveSkeletonTab : undefined}
+        // Desktop: the same Backend picker as the panel's Remote section.
+        remoteEnabled={remoteEnabled}
+        onRemoteEnabledChange={isTauri ? setRemoteEnabled : undefined}
         subtitle={activeRun
           ? `${activeRun.pipeline ? SKELETON_PIPELINE_LABELS[activeRun.pipeline] : "No pipeline"}. Peak threshold, Max instances and Tracking apply to ${activeRun.skeletonName} only. Other settings apply to every skeleton.`
           : undefined}
