@@ -29,7 +29,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { ExportFormat, ExportPrecision } from "@/platform/exportArgs";
+import { Input } from "@/components/ui/input";
+import { NumberInput } from "@/components/NumberInput";
+import { isQuantizedPrecision, type ExportFormat, type ExportPrecision, type QuantizedExportOptions } from "@/platform/exportArgs";
 import { useAppStore } from "@/stores/appStore";
 import { DEFAULT_MODEL_EXPORT, sanitizeModelExportDefaults, startingExportFormat } from "@/lib/computeDefaults";
 
@@ -51,6 +53,11 @@ export function ExportModelDialog() {
   const [format, setFormat] = useState<ExportFormat>(DEFAULT_MODEL_EXPORT.format);
   const [precision, setPrecision] = useState<ExportPrecision>(DEFAULT_MODEL_EXPORT.precision);
   const [gpuBackend, setGpuBackend] = useState<string | null>(null);
+  // mxfp8 / nvfp4 (sleap-nn 0.4, experimental).
+  const [calibration, setCalibration] = useState<string[]>([]);
+  const [calibrationFrames, setCalibrationFrames] = useState<number>(16);
+  const [actAmax, setActAmax] = useState<string | null>(null);
+  const [quantTargets, setQuantTargets] = useState("");
   const logRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -76,6 +83,27 @@ export function ExportModelDialog() {
   const busy = status === "exporting" || installing;
   const missingSupport = status === "error" && logIndicatesMissingExportSupport(log);
   const shownLog = installing ? installLog : log;
+  const quantized = format !== "onnx" && isQuantizedPrecision(precision);
+  // sleap-nn exports mxfp8 / nvfp4 one model directory at a time.
+  const bundle = modelPaths.length > 1;
+  const quant: QuantizedExportOptions | undefined = quantized
+    ? {
+        calibration,
+        calibrationFrames,
+        actAmax,
+        quantTargets: quantTargets.split(/[\s,]+/).filter(Boolean),
+      }
+    : undefined;
+  const quantBlocked = quantized && bundle;
+  const pickFiles = async (title: string, extensions: string[], multiple: boolean): Promise<string[]> => {
+    try {
+      const { open: tauriOpen } = await import("@/lib/nativeDialog");
+      const selected = await tauriOpen({ multiple, title, filters: [{ name: extensions.join(", "), extensions }] });
+      return Array.isArray(selected) ? selected : selected ? [selected] : [];
+    } catch {
+      return [];
+    }
+  };
 
   const basename = (p: string) => p.split(/[/\\]+/).filter(Boolean).pop() ?? p;
   // Directory picker so the exporter is usable outside the post-training flow
@@ -167,14 +195,114 @@ export function ExportModelDialog() {
             <div className="flex items-center gap-3">
               <span className="w-20 text-sm">Precision</span>
               <Select value={precision} onValueChange={(v) => setPrecision(v as ExportPrecision)} disabled={busy}>
-                <SelectTrigger className="h-8 w-40 text-sm"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-8 w-60 text-sm"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="fp16">fp16</SelectItem>
                   <SelectItem value="bf16">bf16</SelectItem>
                   <SelectItem value="fp32">fp32</SelectItem>
                   <SelectItem value="tf32">tf32</SelectItem>
+                  {/* Disabled items can't show a tooltip: the reason goes in the label. */}
+                  <SelectItem value="mxfp8" disabled={bundle}>
+                    {bundle ? "mxfp8 (one model at a time)" : "mxfp8 (Blackwell, experimental)"}
+                  </SelectItem>
+                  <SelectItem value="nvfp4" disabled={bundle}>
+                    {bundle ? "nvfp4 (one model at a time)" : "nvfp4 (Blackwell, experimental)"}
+                  </SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+          )}
+
+          {quantized && (
+            <div className="flex min-w-0 flex-col gap-2 rounded border border-amber-500/40 bg-amber-500/5 p-2 text-xs">
+              <p className="text-amber-500">
+                Needs TensorRT 11+, an NVIDIA Blackwell GPU (compute capability 10.0+) and onnx 1.18+ in the sleap-nn
+                environment. Only a plain-ViT encoder&apos;s linear layers are quantized (validated on DINOv3 ViT-B DETR
+                detectors); check the engine against fp16 on your own data.
+              </p>
+              {quantBlocked && (
+                <p className="text-amber-500">Export one model directory at a time: remove the other one above.</p>
+              )}
+              {precision === "nvfp4" && (
+                <>
+                  <p className="text-muted-foreground">
+                    NVFP4 needs each layer&apos;s activation range: from a model trained with quantization-aware training
+                    (used automatically), from calibration frames, or from a ranges file. With none, the export stops.
+                  </p>
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="w-28 shrink-0 pt-1">Calibration labels</span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      {calibration.map((p, i) => (
+                        <div key={p} className="flex min-w-0 items-center gap-2">
+                          <span className="truncate font-mono" title={p}>{basename(p)}</span>
+                          <button
+                            type="button"
+                            className="shrink-0 text-muted-foreground hover:text-foreground"
+                            onClick={() => setCalibration(calibration.filter((_, j) => j !== i))}
+                            disabled={busy}
+                            aria-label={`Remove ${basename(p)}`}
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="self-start"
+                        disabled={busy}
+                        onClick={async () => {
+                          const picked = await pickFiles("Held-out labels to calibrate NVFP4 ranges (box detectors)", ["slp"], true);
+                          setCalibration([...new Set([...calibration, ...picked])]);
+                        }}
+                      >
+                        Add .slp…
+                      </Button>
+                      <span className="text-muted-foreground">Held-out (validation) labels; box detectors only. Ranges are measured at this export&apos;s input size.</span>
+                    </div>
+                  </div>
+                  {calibration.length > 0 && (
+                    <div className="flex items-center gap-3">
+                      <span className="w-28 shrink-0">Frames</span>
+                      <NumberInput min={1} integer value={calibrationFrames} onCommit={(n) => setCalibrationFrames(n)} className="h-7 w-20 text-xs" />
+                    </div>
+                  )}
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="w-28 shrink-0">Ranges file</span>
+                    {actAmax ? (
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-mono" title={actAmax}>{basename(actAmax)}</span>
+                        <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setActAmax(null)} disabled={busy} aria-label="Remove ranges file">
+                          ✕
+                        </button>
+                      </span>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={async () => {
+                          const [picked] = await pickFiles("Activation ranges (nvfp4_act_amax.json)", ["json"], false);
+                          if (picked) setActAmax(picked);
+                        }}
+                      >
+                        Choose .json…
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="w-28 shrink-0">Layers (optional)</span>
+                <Input
+                  aria-label="Module-name globs of the layers to quantize"
+                  value={quantTargets}
+                  onChange={(e) => setQuantTargets(e.target.value)}
+                  disabled={busy}
+                  placeholder="Default: the ViT encoder's linear layers"
+                  className="h-7 min-w-0 flex-1 font-mono text-xs"
+                />
+              </div>
             </div>
           )}
 
@@ -200,7 +328,7 @@ export function ExportModelDialog() {
                 disabled={busy}
                 onClick={async () => {
                   await installExportExtra(format !== "onnx" && trtAvailable);
-                  await startExport(format, precision);
+                  await startExport(format, precision, quant);
                 }}
               >
                 Install support &amp; retry
@@ -212,7 +340,7 @@ export function ExportModelDialog() {
             <Button variant="ghost" onClick={close} disabled={busy}>
               {status === "done" ? "Close" : "Cancel"}
             </Button>
-            <Button onClick={() => startExport(format, precision)} disabled={busy || modelPaths.length === 0}>
+            <Button onClick={() => startExport(format, precision, quant)} disabled={busy || modelPaths.length === 0 || quantBlocked}>
               {status === "exporting" ? "Exporting…" : installing ? "Installing…" : "Export"}
             </Button>
           </div>

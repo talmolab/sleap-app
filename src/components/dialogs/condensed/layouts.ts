@@ -169,6 +169,16 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
   ],
   // "Other" goes under Model and Heads, in that column.
   otherColumn: 2,
+  // sleap-nn 0.4 settings with wide controls (lists, grids, notes).
+  otherWide: [
+    "field-vit-model",
+    "vit-problems",
+    "field-prompts-nodes",
+    "field-prompts-edges",
+    "field-prompts-corruption",
+    "prompt-problems",
+    "qat-problems",
+  ],
 };
 
 /** Per-model settings PyQt's dialog doesn't have: they land in "Other". */
@@ -194,6 +204,35 @@ export const APP_ONLY_HEAD = [
   "field-lrscheduler-linear-endlr",
   "field-hardtoeasyratio",
   "field-lossscale",
+  // Pretrained (HuggingFace Hub) and DINOv2 windowed backbones (sleap-nn 0.4)
+  "field-vit-model",
+  "field-vit-weights",
+  "field-vit-freeze",
+  "field-vit-tokenstride",
+  "field-vit-decoder",
+  "field-vit-neck",
+  "field-vit-decoderchannels",
+  "field-vit-detailstem",
+  "field-vit-stemchannels",
+  "field-vit-droppath",
+  "field-vit-gradckpt",
+  "field-vit-encoderlrscale",
+  "field-vit-layerdecay",
+  // Spatial prompts (sleap-nn 0.4.0a3)
+  "field-prompts-enable",
+  "field-prompts-mode",
+  "field-prompts-nodes",
+  "field-prompts-edges",
+  "field-prompts-sigma",
+  "field-prompts-vispower",
+  "field-prompts-detectorkeypoints",
+  "field-prompts-corruption",
+  // NVFP4 quantization-aware training (sleap-nn 0.4.0a3)
+  "field-qat-enable",
+  "field-qat-targets",
+  "field-qat-amaxdecay",
+  "field-windowed-size",
+  "field-windowed-numwindows",
 ] as const;
 
 /**

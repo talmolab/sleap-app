@@ -16,10 +16,14 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { PretrainedModelIdInput } from "@/components/dialogs/PretrainedModelIdInput";
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
@@ -45,6 +49,18 @@ import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTa
 import { cropSizeWarnings, isCropHead, negativeFramesWarning, usesNegativeFrames } from "@/lib/cropWarnings";
 import { confirmDialog } from "@/stores/confirmStore";
 import { headTypeMatches } from "@/lib/bboxModels";
+import {
+  DEFAULT_VIT_SETTINGS,
+  PRETRAINED_MODELS,
+  VIT_DECODERS,
+  VIT_DECODER_LABELS,
+  WINDOWED_SIZES,
+  isPixelShuffleDecoder,
+  isPlainVit,
+  vitSettingsProblems,
+  type VitSettings,
+  type WindowedSize,
+} from "@/lib/vitBackbone";
 import { CondensedScope, CondensedSlot, CondensedView, useInCondensedSlot } from "@/components/dialogs/condensed/CondensedConfig";
 import {
   ConfigViewToggle,
@@ -52,6 +68,8 @@ import {
 } from "@/components/dialogs/condensed/ConfigViewToggle";
 import { TRAINING_HEAD_LAYOUT, TRAINING_PIPELINE_LAYOUT } from "@/components/dialogs/condensed/layouts";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
+import { SpatialPromptFields } from "@/components/dialogs/SpatialPromptFields";
+import { DEFAULT_QAT_SETTINGS, qatProblems, type QatSettings } from "@/lib/qat";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
 import { parseDeviceIndices } from "@/lib/computeDefaults";
@@ -178,7 +196,16 @@ const BACKBONE_OPTIONS: { value: Backbone; label: string }[] = [
   { value: "unet", label: "UNet" },
   { value: "convnext", label: "ConvNeXt" },
   { value: "swint", label: "Swin Transformer" },
+  { value: "pretrained", label: "Pretrained (HuggingFace Hub)" },
 ];
+
+/** A config whose `bbox_detr` head is set (a DETR box detector). */
+function isDetrConfig(cf: ConfigFile): boolean {
+  return /^\s*bbox_detr\s*:/m.test(cf.content) && !/^\s*bbox_detr\s*:\s*(?:null|~)\s*(?:#.*)?$/m.test(cf.content);
+}
+
+/** Shown in the model picker for "type another HuggingFace model id". */
+const CUSTOM_MODEL = "__custom__";
 
 // ── Searchable field registry ──────────────────────────────────────
 // Single source of truth for the search bar. Each entry's `id`, `label`
@@ -298,6 +325,35 @@ const HEAD_FIELD_DEFS = {
   backbone: { id: "field-backbone", label: "Backbone", hint: "Select the backbone architecture. UNet is the default and works well for most cases. ConvNeXt and Swin Transformer can start from ImageNet-pretrained weights, which need RGB input.", keywords: "unet convnext swin architecture" },
   backboneSize: { id: "field-backbonesize", label: "Model Size", hint: "Size of the ConvNeXt / Swin Transformer encoder. Larger sizes have more capacity but train slower and use more GPU memory. Tiny is a good default.", keywords: "convnext swin tiny small base large variant", conditional: true },
   pretrainedWeights: { id: "field-pretrainedweights", label: "Pretrained Weights (ImageNet)", hint: "Initialize the encoder from torchvision's ImageNet weights (downloaded on first use). Usually trains faster and generalizes better than from scratch. Requires RGB input — grayscale videos are converted.", keywords: "pretrained imagenet weights transfer convnext swin", conditional: true },
+  // Pretrained (HuggingFace / timm) backbones, sleap-nn >= 0.4 (lib/vitBackbone.ts).
+  vitModel: { id: "field-vit-model", label: "Pretrained Model", hint: "The pretrained encoder, downloaded from HuggingFace (timm models are the ones under timm/). Plain ViTs (DINOv2/v3, CLIP, SigLIP, ...) feed a pyramid neck and decoder; hierarchical ones (ConvNeXtV2, ResNet, Swinv2) feed the decoder directly. Needs sleap-nn 0.4 with the backbones extra; weights download on first use.", keywords: "vit dinov2 dinov3 huggingface timm transformer clip siglip eva model name backbone", conditional: true },
+  vitWeights: { id: "field-vit-weights", label: "Load Pretrained Weights", hint: "Download and load the encoder's pretrained weights. Off builds the same architecture with random weights.", keywords: "vit pretrained weights random init", conditional: true },
+  vitFreeze: { id: "field-vit-freeze", label: "Freeze Encoder", hint: "Keep the pretrained encoder fixed and train only the neck, decoder and heads. Faster and lighter; can help on very small datasets.", keywords: "vit freeze feature extraction fine-tune", conditional: true },
+  vitTokenStride: { id: "field-vit-tokenstride", label: "Token Stride", hint: "Stride of the ViT's token grid. Auto is 16 (a patch-14 model is resized to it). 8 gives a 2x finer grid at about 4x the encoder cost.", keywords: "vit token stride patch grid resolution", conditional: true },
+  vitDecoder: { id: "field-vit-decoder", label: "ViT Decoder", hint: "How the ViT's tokens become output maps. Pyramid neck + UNet decoder is the default. ViTPose classic/simple and pixel-shuffle read only the last layer, decode to Output Stride 4, and are faster; pixel-shuffle keeps TensorRT engines small.", keywords: "vit decoder vitpose classic simple pixel shuffle pixshuf neck", conditional: true },
+  vitNeck: { id: "field-vit-neck", label: "Pyramid Neck", hint: "DPT taps one ViT layer per pyramid level. SFP (ViTDet Simple Feature Pyramid) builds every level from the last layer.", keywords: "vit neck dpt sfp pyramid vitdet", conditional: true },
+  vitDecoderChannels: { id: "field-vit-decoderchannels", label: "Decoder Channels", hint: "Classic: channels of the deconv blocks. Pixel-shuffle: channels at stride 8 (the default 256 means 96).", keywords: "vit decoder channels width", conditional: true },
+  vitDetailStem: { id: "field-vit-detailstem", label: "Detail Stem", hint: "Add a light conv stream on the image whose stride-2/4/8 features join the pyramid, giving the decoder real detail below the token stride (~0.3 M parameters).", keywords: "vit detail stem skip high resolution", conditional: true },
+  vitDetailSkipChannels: { id: "field-vit-stemchannels", label: "Stride-8 Stem Channels", hint: "Width of the pixel-shuffle decoder's stride-8 image stem (at least 16).", keywords: "vit pixel shuffle stem channels detail skip", conditional: true },
+  vitDropPath: { id: "field-vit-droppath", label: "Drop Path Rate", hint: "Stochastic depth, ramped from 0 at the first block to this value at the last (0.1-0.3 is typical). Empty keeps the checkpoint's own. Ignored by CLIP, SigLIP, ViT and MAE.", keywords: "vit drop path stochastic depth regularization", conditional: true },
+  vitGradCkpt: { id: "field-vit-gradckpt", label: "Gradient Checkpointing", hint: "Recompute encoder activations in the backward pass: less GPU memory, slower steps.", keywords: "vit gradient checkpointing memory", conditional: true },
+  encoderLrScale: { id: "field-vit-encoderlrscale", label: "Encoder LR Scale", hint: "Learning-rate multiplier for the pretrained encoder (e.g. 0.1 moves it more slowly than the new neck and decoder). Empty = 1.", keywords: "vit encoder learning rate scale fine-tune optimizer", conditional: true },
+  layerDecay: { id: "field-vit-layerdecay", label: "Layer Decay", hint: "Layer-wise learning-rate decay for plain-ViT blocks: earlier blocks train more slowly (0.65-0.9 is common). Empty = off.", keywords: "vit layer decay learning rate optimizer", conditional: true },
+  // Spatial keypoint prompts (sleap-nn >= 0.4.0a3, lib/spatialPrompts.ts).
+  promptsEnabled: { id: "field-prompts-enable", label: "Spatial Prompts (experimental)", hint: "Draw the box detector's keypoints for each animal into its crop as extra input, so the model knows which animal in a crowded crop to pose. Works on UNet and Pretrained backbones (sleap-nn 0.4.0a3+), with box crops. At inference sleap-nn draws them from the detector's predicted keypoints, matched by node name; without them the model runs prompt-free.", keywords: "prompt prompts spatial keypoint hint conditioning crowded overlap hierarchical", conditional: true },
+  promptMode: { id: "field-prompts-mode", label: "Prompt", hint: "Draw this animal's prompt nodes only, or also the same nodes of the other animals overlapping the crop (twice the channels).", keywords: "prompt mode neighbours neighbors overlapping", conditional: true },
+  promptNodes: { id: "field-prompts-nodes", label: "Prompt Nodes", hint: "The nodes drawn as prompts, one channel each (a Gaussian at the point). Pick a few distinctive ones the detector predicts well.", keywords: "prompt nodes keypoints channels", conditional: true },
+  promptEdges: { id: "field-prompts-edges", label: "Prompt Lines", hint: "Optional line channels between two prompt nodes (a soft ridge along the segment).", keywords: "prompt edges lines", conditional: true },
+  promptSigma: { id: "field-prompts-sigma", label: "Prompt Sigma", hint: "Width of each prompt Gaussian in crop pixels, in training and at inference.", keywords: "prompt sigma gaussian width", conditional: true },
+  promptVisPower: { id: "field-prompts-vispower", label: "Visibility Power", hint: "At inference, the detector's keypoint visibilities are raised to this power before drawing (higher fades uncertain points).", keywords: "prompt visibility power inference", conditional: true },
+  promptDetectorKeypoints: { id: "field-prompts-detectorkeypoints", label: "Detector Predicts Prompt Nodes", hint: "Also train the DETR box detector to predict the prompt nodes (detr.keypoints). sleap-nn draws its predictions as the prompts at inference. A DETR detector with keypoints can't be exported to ONNX / TensorRT.", keywords: "prompt detr detector keypoints", conditional: true },
+  promptCorruption: { id: "field-prompts-corruption", label: "Prompt Corruption (training)", hint: "Training draws prompts from the labels and corrupts them like detector output, so the model doesn't trust them blindly: dropped prompts, dropped points, jitter, a swapped or misplaced point. sleap-nn's defaults are a good start.", keywords: "prompt dropout jitter corruption augmentation neighbours", conditional: true },
+  // NVFP4 quantization-aware training (sleap-nn >= 0.4.0a3, lib/qat.ts).
+  qatEnable: { id: "field-qat-enable", label: "NVFP4 Quantization-Aware Training", hint: "Train with the NVFP4 TensorRT engine's 4-bit rounding in the encoder's linear layers, so an nvfp4 export (Blackwell GPUs) keeps its accuracy. Use it as a short fine-tune of a trained model: init from it, learning rate ~3e-5, weight EMA, 3-4 epochs. Saves the activation ranges the export needs. Experimental, sleap-nn 0.4.0a3+.", keywords: "qat quantization aware training nvfp4 fp4 blackwell tensorrt export", conditional: true },
+  qatTargets: { id: "field-qat-targets", label: "QAT Layers", hint: "Module-name globs of the linear layers to train quantized, e.g. backbone.enc.*.mlp.fc*. Empty: every linear layer of the plain-ViT encoder, which is what the export quantizes by default; export with the same layers if you change it.", keywords: "qat targets layers globs quantization", conditional: true },
+  qatAmaxDecay: { id: "field-qat-amaxdecay", label: "QAT Range EMA Decay", hint: "Decay of each layer's running activation-range average (training quantizes with the larger of the batch's range and this average).", keywords: "qat amax ema decay activation range", conditional: true },
+  windowedSize: { id: "field-windowed-size", label: "DINOv2 Size", hint: "Size of RF-DETR's windowed DINOv2 encoder and the DINOv2 checkpoint it starts from.", keywords: "dinov2 windowed rf-detr detr size vit small base", conditional: true },
+  numWindows: { id: "field-windowed-numwindows", label: "Attention Windows", hint: "Attention windows per side in the blocks between taps (1 = global attention everywhere). Input sides are padded to a multiple of 16 x this.", keywords: "dinov2 windowed rf-detr detr attention windows", conditional: true },
   stemStride: { id: "field-stemstride", label: "Stem Stride", keywords: "downsampling stride" },
   maxStride: { id: "field-maxstride", label: "Max Stride", keywords: "downsampling receptive field stride" },
   filters: { id: "field-filters", label: "Filters", keywords: "channels" },
@@ -409,6 +465,234 @@ function ToggleRow({ label, id, hint, checked, onChange, disabled = false }: Tog
         <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${checked ? "translate-x-4" : ""}`} />
       </button>
     </div>
+  );
+}
+
+// ── Pretrained (HuggingFace / timm) backbones, sleap-nn >= 0.4 ─────────
+
+/** Output strides of the map heads a config of `headType` has (confmaps, PAFs, class maps). */
+function mapHeadStrides(headType: string, hp: ConfigHyperparams): number[] {
+  if (headType === "bottomup") return [hp.outputStride, hp.pafsOutputStride];
+  if (headType === "multi_class_bottomup") return [hp.outputStride, hp.classMapsOutputStride];
+  return [hp.outputStride];
+}
+
+/** Every map head at output stride 4 (what the direct ViT decoders decode to). */
+function allHeadsAtStride4(headType: string): Partial<ConfigHyperparams> {
+  if (headType === "bottomup") return { outputStride: 4, pafsOutputStride: 4 };
+  if (headType === "multi_class_bottomup") return { outputStride: 4, classMapsOutputStride: 4 };
+  return { outputStride: 4 };
+}
+
+function PretrainedBackboneFields({ hp, headType, onUpdate }: { hp: ConfigHyperparams; headType: string; onUpdate: (u: Partial<ConfigHyperparams>) => void }) {
+  const vit = hp.vit ?? DEFAULT_VIT_SETTINGS;
+  const setVit = (u: Partial<VitSettings>, extra: Partial<ConfigHyperparams> = {}) => onUpdate({ vit: { ...vit, ...u }, ...extra });
+  const known = PRETRAINED_MODELS.find((m) => m.id === vit.modelName);
+  const [customOpen, setCustomOpen] = useState(!known);
+  const plain = isPlainVit(vit.modelName);
+  const problems = vitSettingsProblems(vit, mapHeadStrides(headType, hp));
+  const D = HEAD_FIELD_DEFS;
+  return (
+    <>
+      <CondensedSlot id={D.vitModel.id}>
+        <FieldRow {...D.vitModel}>
+          <Select
+            value={customOpen ? CUSTOM_MODEL : vit.modelName}
+            onValueChange={(v) => {
+              if (v === CUSTOM_MODEL) {
+                setCustomOpen(true);
+                return;
+              }
+              setCustomOpen(false);
+              setVit({ modelName: v });
+            }}
+          >
+            <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">Plain ViTs</SelectLabel>
+                {PRETRAINED_MODELS.filter((m) => m.plain).map((m) => (
+                  <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                ))}
+              </SelectGroup>
+              <SelectSeparator />
+              <SelectGroup>
+                <SelectLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">Hierarchical (CNN / Swin)</SelectLabel>
+                {PRETRAINED_MODELS.filter((m) => !m.plain).map((m) => (
+                  <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                ))}
+              </SelectGroup>
+              <SelectSeparator />
+              <SelectItem value={CUSTOM_MODEL}>Other HuggingFace model…</SelectItem>
+            </SelectContent>
+          </Select>
+        </FieldRow>
+        {customOpen && (
+          <PretrainedModelIdInput value={vit.modelName} onCommit={(modelName) => setVit({ modelName })} />
+        )}
+        <p className="text-[10px] text-muted-foreground pl-1">
+          <span className="font-mono select-text">{vit.modelName}</span>
+          {" · "}
+          {plain ? "plain ViT: tapped layers → pyramid neck → decoder" : "hierarchical encoder → decoder"}
+          {known ? ` · ${known.license}` : ""}
+        </p>
+      </CondensedSlot>
+      <Toggle {...D.vitWeights} checked={vit.weights} onChange={(weights) => setVit({ weights })} />
+      <Toggle {...D.vitFreeze} checked={vit.freeze} onChange={(freeze) => setVit({ freeze })} />
+      {plain && (
+        <>
+          <Field {...D.vitDecoder}>
+            <Select
+              value={vit.decoder}
+              onValueChange={(decoder) => {
+                // The direct decoders emit one map, at output stride 4 (ViTPose's; pixel-shuffle requires it).
+                const extra = decoder !== "unet" ? allHeadsAtStride4(headType) : {};
+                setVit(isPixelShuffleDecoder(decoder) && vit.tokenStride === 8 ? { decoder, tokenStride: null } : { decoder }, extra);
+              }}
+            >
+              <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {VIT_DECODERS.map((d) => <SelectItem key={d} value={d}>{VIT_DECODER_LABELS[d]}</SelectItem>)}
+                {!(VIT_DECODERS as readonly string[]).includes(vit.decoder) && (
+                  <SelectItem value={vit.decoder}>{vit.decoder} (from config)</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field {...D.vitTokenStride}>
+            <Select
+              value={vit.tokenStride === null ? "auto" : String(vit.tokenStride)}
+              onValueChange={(v) => setVit({ tokenStride: v === "auto" ? null : Number(v) })}
+            >
+              <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="auto">Auto (16)</SelectItem>
+                <SelectItem value="16">16</SelectItem>
+                <SelectItem value="8" disabled={isPixelShuffleDecoder(vit.decoder)}>8 (~4x cost)</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          {vit.decoder === "unet" && (
+            <>
+              <Field {...D.vitNeck}>
+                <Select value={vit.neck} onValueChange={(v) => setVit({ neck: v as VitSettings["neck"] })}>
+                  <SelectTrigger className="h-8 text-sm w-28"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="dpt">DPT</SelectItem>
+                    <SelectItem value="sfp">SFP</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Toggle {...D.vitDetailStem} checked={vit.detailStem} onChange={(detailStem) => setVit({ detailStem })} />
+            </>
+          )}
+          {(vit.decoder === "classic" || isPixelShuffleDecoder(vit.decoder)) && (
+            <Field {...D.vitDecoderChannels}>
+              <NumberInput min={1} integer value={vit.decoderChannels} onCommit={(n) => setVit({ decoderChannels: n })} className="h-8 text-sm w-20" />
+            </Field>
+          )}
+          {vit.decoder === "pixshuf_s4_s8" && (
+            <Field {...D.vitDetailSkipChannels}>
+              <NumberInput min={16} integer value={vit.detailSkipChannels} onCommit={(n) => setVit({ detailSkipChannels: n })} className="h-8 text-sm w-20" />
+            </Field>
+          )}
+        </>
+      )}
+      <Field {...D.vitDropPath}>
+        <NumberInput min={0} max={1} step={0.05} nullable value={vit.dropPathRate} onCommit={(n) => setVit({ dropPathRate: n })} placeholder="Auto" className="h-8 text-sm w-20" />
+      </Field>
+      <Toggle {...D.vitGradCkpt} checked={vit.gradientCheckpointing} onChange={(gradientCheckpointing) => setVit({ gradientCheckpointing })} />
+      <Field {...D.encoderLrScale}>
+        <NumberInput min={0} step={0.05} nullable value={vit.encoderLrScale} onCommit={(n) => setVit({ encoderLrScale: n })} placeholder="1" className="h-8 text-sm w-20" />
+      </Field>
+      {plain && (
+        <Field {...D.layerDecay}>
+          <NumberInput min={0} max={1} step={0.05} nullable value={vit.layerDecay} onCommit={(n) => setVit({ layerDecay: n })} placeholder="Off" className="h-8 text-sm w-20" />
+        </Field>
+      )}
+      {problems.length > 0 && (
+        <CondensedSlot id="vit-problems">
+          {problems.map((p) => (
+            <p key={p} className="text-[11px] text-amber-500 pl-1 flex items-center gap-1">
+              <AlertTriangle className="h-3 w-3 shrink-0" /> {p}
+            </p>
+          ))}
+        </CondensedSlot>
+      )}
+    </>
+  );
+}
+
+function QatFields({ hp, onUpdate }: { hp: ConfigHyperparams; onUpdate: (u: Partial<ConfigHyperparams>) => void }) {
+  const qat = hp.qat ?? DEFAULT_QAT_SETTINGS;
+  const vit = hp.vit ?? DEFAULT_VIT_SETTINGS;
+  const setQat = (u: Partial<QatSettings>) => onUpdate({ qat: { ...qat, ...u } });
+  const [targetsText, setTargetsText] = useState((qat.targets ?? []).join(", "));
+  useEffect(() => setTargetsText((qat.targets ?? []).join(", ")), [qat.targets]);
+  const problems = qatProblems(qat, {
+    plainVit: hp.backbone === "dinov2_windowed" || isPlainVit(vit.modelName),
+    gradientCheckpointing: hp.backbone === "pretrained" && vit.gradientCheckpointing,
+  });
+  const D = HEAD_FIELD_DEFS;
+  return (
+    <>
+      <Toggle {...D.qatEnable} checked={qat.enabled} onChange={(enabled) => setQat({ enabled })} />
+      {qat.enabled && (
+        <>
+          <Field {...D.qatTargets}>
+            <Input
+              aria-label="QAT layer globs"
+              value={targetsText}
+              onChange={(e) => setTargetsText(e.target.value)}
+              onBlur={() => {
+                const targets = targetsText.split(/[\s,]+/).filter(Boolean);
+                setQat({ targets: targets.length > 0 ? targets : null });
+              }}
+              placeholder="ViT encoder's linear layers"
+              className="h-8 text-xs font-mono"
+            />
+          </Field>
+          <Field {...D.qatAmaxDecay}>
+            <NumberInput min={0} max={0.9999} step={0.01} value={qat.amaxEmaDecay} onCommit={(n) => setQat({ amaxEmaDecay: n })} className="h-8 text-sm w-20" />
+          </Field>
+          {problems.length > 0 && (
+            <CondensedSlot id="qat-problems">
+              {problems.map((p) => (
+                <p key={p} className="text-[11px] text-amber-500 pl-1 flex items-center gap-1">
+                  <AlertTriangle className="h-3 w-3 shrink-0" /> {p}
+                </p>
+              ))}
+            </CondensedSlot>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function WindowedBackboneFields({ hp, onUpdate }: { hp: ConfigHyperparams; onUpdate: (u: Partial<ConfigHyperparams>) => void }) {
+  const vit = hp.vit ?? DEFAULT_VIT_SETTINGS;
+  const setVit = (u: Partial<VitSettings>) => onUpdate({ vit: { ...vit, ...u } });
+  const D = HEAD_FIELD_DEFS;
+  return (
+    <>
+      <Field {...D.windowedSize}>
+        <Select value={vit.windowedSize} onValueChange={(v) => setVit({ windowedSize: v as WindowedSize })}>
+          <SelectTrigger className="h-9 text-sm"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {(Object.keys(WINDOWED_SIZES) as WindowedSize[]).map((s) => (
+              <SelectItem key={s} value={s}>{WINDOWED_SIZES[s].label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+      <Field {...D.numWindows}>
+        <NumberInput min={1} max={8} integer value={vit.numWindows} onCommit={(n) => setVit({ numWindows: n })} className="h-8 text-sm w-20" />
+      </Field>
+      <Field {...D.encoderLrScale}>
+        <NumberInput min={0} step={0.05} nullable value={vit.encoderLrScale} onCommit={(n) => setVit({ encoderLrScale: n })} placeholder="1" className="h-8 text-sm w-20" />
+      </Field>
+    </>
   );
 }
 
@@ -529,7 +813,9 @@ function HeadTabContent({
   configActions,
   mode = "project",
   skeletonNodes = [],
+  pairHasDetrDetector = false,
 }: {
+  pairHasDetrDetector?: boolean;
   slot: string;
   modelType: ModelType;
   configFile: ConfigFile | undefined;
@@ -554,6 +840,8 @@ function HeadTabContent({
   const labels = labelsOverride ?? storeLabels;
   const sizeStats = useMemo(() => computeInstanceSizeStats(labels), [labels]);
   const isPretrainedBackbone = !!hp.backbone && hp.backbone !== "unet";
+  const isDetrHead = headType === "bbox" && !!configFile && isDetrConfig(configFile);
+  const showPrompts = headType === "centered_instance" || headType === "centered_instance_bbox";
   const recommendedMaxStride = isPretrainedBackbone
     ? 32
     : sizeStats
@@ -1307,27 +1595,27 @@ function HeadTabContent({
                 // ImageNet weights for ConvNeXt/SwinT expect 3-channel input —
                 // nudge Convert Colors to RGB the moment one is picked with
                 // pretrained weights on (still freely overridable afterward).
-                const needsRgb = (backbone === "convnext" || backbone === "swint") && hp.pretrainedWeights;
+                const needsRgb =
+                  ((backbone === "convnext" || backbone === "swint") && hp.pretrainedWeights) ||
+                  backbone === "pretrained" ||
+                  backbone === "dinov2_windowed";
                 onUpdate(needsRgb ? { backbone, colorMode: "rgb" as ColorMode } : { backbone });
               }}
             >
               <SelectTrigger className="h-9 text-sm"><SelectValue placeholder="From config..." /></SelectTrigger>
               <SelectContent>
                 {BACKBONE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-                {hp.backbone === "pretrained" && (
-                  <SelectItem value="pretrained">Pretrained (HuggingFace / timm)</SelectItem>
-                )}
-                {hp.backbone === "dinov2_windowed" && (
+                {(hp.backbone === "dinov2_windowed" || isDetrHead) && (
                   <SelectItem value="dinov2_windowed">DINOv2 Windowed (RF-DETR)</SelectItem>
                 )}
               </SelectContent>
             </Select>
           </Field>
           {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && (
-            <p className="text-[10px] text-muted-foreground pl-1">
+            <p className={`text-[10px] pl-1 ${backbonesMissing ? "text-amber-500" : "text-muted-foreground"}`}>
               <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
-              Backbone architecture and weights are preserved from the YAML config (requires the{" "}
-              <code className="font-mono">backbones</code> extra in Environment).
+              Needs sleap-nn 0.4 with the <code className="font-mono">backbones</code> extra
+              {backbonesMissing ? ", which isn't installed (Environment ▸ Pretrained backbones)" : ""}. Input is converted to RGB.
             </p>
           )}
         </CondensedSlot>
@@ -1368,6 +1656,9 @@ function HeadTabContent({
             </CondensedSlot>
           </>
         )}
+        {hp.backbone === "pretrained" && <PretrainedBackboneFields hp={hp} headType={headType} onUpdate={onUpdate} />}
+        {hp.backbone === "dinov2_windowed" && <WindowedBackboneFields hp={hp} onUpdate={onUpdate} />}
+        {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && <QatFields hp={hp} onUpdate={onUpdate} />}
         <Separator className="my-3" />
         {!isPretrainedBackbone && (
         <>
@@ -1518,6 +1809,22 @@ function HeadTabContent({
             <Field {...HEAD_FIELD_DEFS.classMapsOutputStride}>
               <StrideSelect value={hp.classMapsOutputStride} onChange={(v) => onUpdate({ classMapsOutputStride: v })} />
             </Field>
+          </>
+        )}
+        {showPrompts && (
+          <>
+            <Separator className="my-3" />
+            <SpatialPromptFields
+              prompts={hp.prompts}
+              onChange={(prompts) => onUpdate({ prompts })}
+              backbone={hp.backbone || "unet"}
+              cropMode={hp.cropMode}
+              skeletonNodes={skeletonNodes}
+              detrDetector={pairHasDetrDetector}
+              defs={HEAD_FIELD_DEFS}
+              Row={FieldRow}
+              ToggleRow={ToggleRow}
+            />
           </>
         )}
       </div>
@@ -2586,6 +2893,7 @@ export function TrainingConfigDialog({
                   configActions={configActions}
                   mode={mode}
                   skeletonNodes={skeletonNodes}
+                  pairHasDetrDetector={sortedConfigs.some((c) => c.slot === "bbox" && isDetrConfig(c))}
                 />
               </TabsContent>
             ))}
