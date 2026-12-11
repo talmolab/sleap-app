@@ -2794,8 +2794,12 @@ job:</p>
 <td><code>sleap-nn &gt;= 0.3.5</code> and <code>bbox_inference</code> or <code>track_options_v2</code> (<code>sleap-connect &gt;= 0.1.0a0</code>)</td>
 </tr>
 <tr>
-<td><strong>DETR</strong> (<code>bbox_detr</code>), pretrained backbones, <strong>DARK</strong>/<strong>Local</strong> refinement, non-fp32 <strong>Precision</strong>, and <strong>SLP 3.0</strong> worker-file labels / output</td>
+<td><strong>DETR</strong> (<code>bbox_detr</code>), pretrained backbones, <strong>DARK</strong>/<strong>Local</strong> refinement, non-fp32 <strong>Precision</strong>, and <strong>SLP 3.0</strong> output</td>
 <td><code>sleap-nn &gt;= 0.4.0a0</code> (plus the <code>backbones</code> extra for DETR and pretrained backbones)</td>
+</tr>
+<tr>
+<td><strong>SLP 3.0</strong> labels files already on the worker</td>
+<td><code>sleap-nn &gt;= 0.4.0a5</code> (an older worker gets an SLP 2.x copy of the labels you upload)</td>
 </tr>
 <tr>
 <td><strong>BBox Visibility Beta</strong>, <strong>ProbPose Threshold</strong>, <strong>Chirality View</strong>, and <strong>Pose-NMS</strong> (when non-default)</td>
