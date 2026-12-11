@@ -34,7 +34,7 @@ import {
   pruneTrackColorOverrides,
   capTrackColorOverrides,
 } from "@/lib/trackColorOverrides";
-import type { QcMode } from "@/lib/instanceVisibility";
+import { migrateDisplayMode, type NonVisibleNodesScope } from "@/lib/instanceVisibility";
 import type { UsageDataPreference } from "@/lib/analytics/consent";
 import type { CropRect } from "@/lib/imageFeaturesCore";
 import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
@@ -563,8 +563,12 @@ export interface AppState extends PoseStyleState {
   hiddenInstances: Set<Instance>;
   viewOnlyInstance: Instance | null;
   showNonVisibleOverride: Map<Instance, boolean>;
-  // Label-QC display mode (persisted app preference)
-  qcDisplayMode: QcMode;
+  // View-wide display choices (persisted app preferences; replace PyQt's
+  // label-QC display modes, see migrateDisplayMode).
+  /** Draw only the selected instance (the frame's first until one is selected). */
+  showOnlySelectedInstance: boolean;
+  /** Whose non-visible nodes Show Non-Visible Nodes draws. */
+  nonVisibleNodesScope: NonVisibleNodesScope;
   // Desktop self-update channel (persisted app preference)
   updateChannel: UpdateChannel;
   // The branch the "dev" channel follows (persisted app preference)
@@ -924,7 +928,9 @@ export interface AppState extends PoseStyleState {
   setInstanceHidden: (instance: Instance, hidden: boolean) => void;
   setViewOnlyInstance: (instance: Instance | null) => void;
   setInstanceInvisibleOverride: (instance: Instance, value: boolean | undefined) => void;
-  setQcDisplayMode: (mode: QcMode) => void;
+  /** Pick whose non-visible nodes are drawn; turns Show Non-Visible Nodes on,
+   *  since picking whose to show only makes sense with them shown. */
+  setNonVisibleNodesScope: (scope: NonVisibleNodesScope) => void;
   setUpdateChannel: (channel: UpdateChannel) => void;
   dismissPackagesSetupNudge: () => void;
   setStableUpdateInfo: (available: boolean, version: string | null) => void;
@@ -1161,7 +1167,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "decodeAheadOnPlay",
   "imageReadAhead",
   "tiffCacheMb",
-  "qcDisplayMode",
+  "showOnlySelectedInstance",
+  "nonVisibleNodesScope",
   "updateChannel",
   "updateBranch",
   "appInstallMode",
@@ -1356,11 +1363,12 @@ export const useAppStore = create<AppState>()(
       imageReadAhead: true,
       tiffCacheMb: 256,
 
-      // Per-instance visibility (transient) + QC display mode (persisted)
+      // Per-instance visibility (transient) + view-wide display choices (persisted)
       hiddenInstances: new Set<Instance>(),
       viewOnlyInstance: null,
       showNonVisibleOverride: new Map<Instance, boolean>(),
-      qcDisplayMode: "manual",
+      showOnlySelectedInstance: false,
+      nonVisibleNodesScope: "all",
       updateChannel: "stable",
       updateBranch: DEFAULT_DEV_BRANCH,
       appInstallMode: "notify",
@@ -1757,9 +1765,10 @@ export const useAppStore = create<AppState>()(
           else state.showNonVisibleOverride.set(instance, value);
         }),
 
-      setQcDisplayMode: (mode) =>
+      setNonVisibleNodesScope: (scope) =>
         set((state) => {
-          state.qcDisplayMode = mode;
+          state.nonVisibleNodesScope = scope;
+          state.showNonVisibleNodes = true;
         }),
 
       setUpdateChannel: (channel) =>
@@ -2605,6 +2614,8 @@ export const useAppStore = create<AppState>()(
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<AppState> & {
           navigateLabeledOnly?: boolean;
+          // PyQt-style label-QC display mode, migrated into the display choices.
+          qcDisplayMode?: unknown;
           // Legacy single-open-panel field, migrated into sidebarOpenPanels.
           sidebarActivePanel?: string;
         };
@@ -2673,9 +2684,11 @@ export const useAppStore = create<AppState>()(
           ...sanitizePersistedUiState(p, current),
           // Clamped, and an old `boldLines: true` turned into the widths it drew.
           ...sanitizePoseStyle(p as Record<string, unknown>, current),
+          ...migrateDisplayMode(p, current),
         };
         delete (merged as { navigateLabeledOnly?: boolean }).navigateLabeledOnly;
         delete (merged as { boldLines?: boolean }).boldLines;
+        delete (merged as { qcDisplayMode?: unknown }).qcDisplayMode;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;
         return merged;
       },

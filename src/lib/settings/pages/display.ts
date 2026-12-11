@@ -2,7 +2,7 @@
 
 import { useAppStore } from "@/stores/appStore";
 import { PALETTE_INFO, PALETTE_KIND_LABELS, rgbToCSS } from "@/lib/colorPalettes";
-import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
+import { NON_VISIBLE_SCOPE_CHOICES } from "@/lib/instanceVisibility";
 import { MARKER_OUTLINE_COLORS, POSE_STYLE_LIMITS } from "@/lib/poseStyle";
 import { appSetting } from "../adapters";
 import type { SettingDef } from "../types";
@@ -319,6 +319,20 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     ...appSetting("showNonVisibleNodes", draw),
   },
   {
+    id: "display.nonVisibleNodesScope",
+    page: "display",
+    section: "What's drawn",
+    label: "Show non-visible nodes for",
+    description: "Whose are drawn: every instance's, or only the selected one's (the first until you select one).",
+    docs: "guides/labeling#visibility",
+    alsoIn: "View ▸ Show Non-Visible Nodes For",
+    aliases: ["occluded", "hidden nodes", "QC", "display mode"],
+    control: { kind: "select", options: NON_VISIBLE_SCOPE_CHOICES.map(([label, value]) => ({ value, label })) },
+    format: (v) => NON_VISIBLE_SCOPE_CHOICES.find(([, m]) => m === v)?.[0] ?? String(v),
+    hidden: () => !useAppStore.getState().showNonVisibleNodes,
+    ...appSetting("nonVisibleNodesScope", draw),
+  },
+  {
     id: "display.showBboxes",
     page: "display",
     section: "What's drawn",
@@ -416,16 +430,17 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     ...appSetting("poseBboxIncludePredicted", draw),
   },
   {
-    id: "display.qcDisplayMode",
+    id: "display.showOnlySelectedInstance",
     page: "display",
     section: "What's drawn",
-    label: "Label QC display mode",
-    description: "Which instances and points stay visible while you review.",
-    docs: "guides/label-qc#the-label-qc-panel",
-    alsoIn: "View ▸ Display",
-    control: { kind: "select", options: QC_MODE_CHOICES.map(([label, value]) => ({ value, label })) },
-    format: (v) => QC_MODE_CHOICES.find(([, m]) => m === v)?.[0] ?? String(v),
-    ...appSetting("qcDisplayMode", { redraw: true, write: (v) => useAppStore.getState().setQcDisplayMode(v) }),
+    label: "Show only the selected instance",
+    description: "Hides the other instances on the frame. Shows the first one until you select one.",
+    docs: "guides/labeling#visibility",
+    alsoIn: "View ▸ Show Only Selected Instance",
+    aliases: ["QC", "display mode", "solo", "focus"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("showOnlySelectedInstance", draw),
   },
   {
     id: "display.defaultToPan",

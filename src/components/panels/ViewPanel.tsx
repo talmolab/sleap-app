@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
+import { NON_VISIBLE_SCOPE_CHOICES, countPlacedNonVisibleNodes, type NonVisibleNodesScope } from "@/lib/instanceVisibility";
 import { ChevronRight, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect, useCallback } from "react";
@@ -106,7 +106,8 @@ function Toggle({
     | "showCentroids"
     | "showPoseBboxes"
     | "poseBboxIncludePredicted"
-    | "showNonVisibleNodes";
+    | "showNonVisibleNodes"
+    | "showOnlySelectedInstance";
 }) {
   const value = useAppStore((s) => s[storeKey]) as boolean;
   const toggle = useAppStore((s) => s.toggle);
@@ -192,32 +193,56 @@ function PoseBboxControls() {
   );
 }
 
-/** Label-QC display-mode selector. Overwrites the per-instance visibility
- *  columns while a non-manual mode is active (see useQcVisibility). Built from
- *  QC_MODE_CHOICES so it can never drift from the View-menu submenu. */
-function DisplayModeSelect() {
-  const qcDisplayMode = useAppStore((s) => s.qcDisplayMode);
-  const setQcDisplayMode = useAppStore((s) => s.setQcDisplayMode);
+/**
+ * Settings for Show non-visible nodes, shown while it's on: whose non-visible
+ * nodes are drawn, and a note when this frame has none that could be drawn (a
+ * node with no position never is), so the toggle never looks broken. Built from
+ * NON_VISIBLE_SCOPE_CHOICES, as the View menu and Preferences are.
+ */
+function NonVisibleNodesControls() {
+  const show = useAppStore((s) => s.showNonVisibleNodes);
+  const scope = useAppStore((s) => s.nonVisibleNodesScope);
+  const setScope = useAppStore((s) => s.setNonVisibleNodesScope);
+  const placed = useAppStore((s) => countPlacedNonVisibleNodes(s.labeledFrame?.instances ?? []));
+  if (!show) return null;
 
   return (
-    <div className="space-y-1">
-      <span className="text-xs text-muted-foreground">Display</span>
-      <Select
-        value={qcDisplayMode}
-        onValueChange={(v) => setQcDisplayMode(v as typeof qcDisplayMode)}
-      >
-        <SelectTrigger size="sm" className="h-7 text-xs w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {QC_MODE_CHOICES.map(([label, mode]) => (
-            <SelectItem key={mode} value={mode}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className="ml-5 space-y-1 text-xs">
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">For</span>
+        <Select value={scope} onValueChange={(v) => setScope(v as NonVisibleNodesScope)}>
+          <SelectTrigger size="sm" className="h-6 text-xs min-w-0 flex-1" aria-label="Show non-visible nodes for">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {NON_VISIBLE_SCOPE_CHOICES.map(([label, value]) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      {placed === 0 && (
+        <p className="text-muted-foreground">
+          None on this frame. Nodes with no position are never drawn.
+        </p>
+      )}
     </div>
+  );
+}
+
+/** Note under Show only the selected instance, while it's on: how to pick. */
+function OnlySelectedHint() {
+  const on = useAppStore((s) => s.showOnlySelectedInstance);
+  const selected = useAppStore((s) => s.instance !== null);
+  if (!on) return null;
+  return (
+    <p className="ml-5 text-xs text-muted-foreground">
+      {selected
+        ? "Pick another in the Instances panel to switch."
+        : "Showing the first instance. Click it, or pick one in the Instances panel."}
+    </p>
   );
 }
 
@@ -660,7 +685,9 @@ export function ViewPanel() {
         <Toggle label="Show boxes around poses" storeKey="showPoseBboxes" />
         <PoseBboxControls />
         <Toggle label="Show non-visible nodes" storeKey="showNonVisibleNodes" />
-        <DisplayModeSelect />
+        <NonVisibleNodesControls />
+        <Toggle label="Show only the selected instance" storeKey="showOnlySelectedInstance" />
+        <OnlySelectedHint />
         <ColorBySelect />
       </Section>
 

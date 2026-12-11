@@ -31,7 +31,8 @@ const BASE: MenuSnapshot = {
   placementMode: false,
   showInstances: true,
   showNonVisibleNodes: true,
-  qcDisplayMode: "all",
+  showOnlySelectedInstance: false,
+  nonVisibleNodesScope: "all",
   showLabels: true,
   showTrackNames: true,
   showEdges: true,
@@ -101,7 +102,8 @@ describe("buildAppMenu", () => {
       }
       for (const id of [
         "view.showEdges",
-        "view.display",
+        "view.nonVisibleNodesScope",
+        "view.showOnlySelectedInstance",
         "view.textSize",
         "go.navigationDomain",
         "labels.placementMethod",
@@ -473,5 +475,34 @@ describe("menu usage counting", () => {
     for (const node of all(buildAppMenu(BASE))) {
       if ("id" in node && node.kind !== "label") expect(isValidKey(menuUsageKey(node.id))).toBe(true);
     }
+  });
+});
+
+describe("View ▸ display choices", () => {
+  type Radio = Extract<MenuNode, { kind: "radio" }>;
+  const scopeRadio = (snap: Partial<MenuSnapshot>) =>
+    find(buildAppMenu({ ...BASE, ...snap }), "view.nonVisibleNodesScope.choice") as Radio;
+
+  it("ticks whose non-visible nodes are drawn, and nothing while they are off", () => {
+    expect(scopeRadio({ showNonVisibleNodes: true, nonVisibleNodesScope: "selected" }).value).toBe("selected");
+    expect(scopeRadio({ showNonVisibleNodes: false, nonVisibleNodesScope: "selected" }).value).toBe("");
+    expect(scopeRadio({}).options.map((o) => o.label)).toEqual(["All instances", "Selected instance only"]);
+  });
+
+  it("picking whose non-visible nodes to show turns them on", async () => {
+    const { useAppStore } = await import("@/stores/appStore");
+    useAppStore.setState({ showNonVisibleNodes: false, nonVisibleNodesScope: "all" });
+    scopeRadio({ showNonVisibleNodes: false }).select("selected");
+    expect(useAppStore.getState().showNonVisibleNodes).toBe(true);
+    expect(useAppStore.getState().nonVisibleNodesScope).toBe("selected");
+  });
+
+  it("Show Only Selected Instance is a check that toggles the saved choice", async () => {
+    const { useAppStore } = await import("@/stores/appStore");
+    useAppStore.setState({ showOnlySelectedInstance: false });
+    const node = find(buildAppMenu({ ...BASE, showOnlySelectedInstance: true }), "view.showOnlySelectedInstance");
+    expect(node).toMatchObject({ kind: "check", checked: true });
+    await (node as { run: () => void }).run();
+    expect(useAppStore.getState().showOnlySelectedInstance).toBe(true);
   });
 });

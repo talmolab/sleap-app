@@ -69,10 +69,11 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | Show Node Names / Show Edges | ++t++ / ++cmd+shift+tab++ |
 | Show Track Names | ++shift+t++ — the "Track: name" label above each tracked instance |
 | Color Predicted Instances | Off by default: predictions are drawn yellow until you turn this on |
-| **Display ▸** Manual / Only selected (with hidden points) / All instances, visible points only / All visible + selected hidden points | How much hidden geometry is drawn |
+| **Show Non-Visible Nodes For ▸** All instances / Selected instance only | Whose non-visible nodes are drawn; picking one turns Show Non-Visible Nodes on |
+| Show Only Selected Instance | Hides the other instances on the frame |
 | Magnifier When Moving Nodes | The inset that follows a dragged node |
 
-The Show …, Display, Text Size and Magnifier items are quick toggles of
+The Show …, Text Size and Magnifier items are quick toggles of
 settings that are also in **File ▸ Preferences…**. Edge style, marker and label sizes, opacity, palette, trails, the magnifier's
 size and zoom, neighboring frames and scrub copies for network videos are
 changed only there ([Display](../guides/view.md#color), [Sizing](../guides/view.md#sizing)).

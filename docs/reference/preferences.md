@@ -54,6 +54,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Show node names**](../guides/view.md#what-gets-drawn) | Node names next to each marker. | On | View ▸ Show Node Names · T | Right away. |  |
 | [**Show edges**](../guides/view.md#what-gets-drawn) | Lines between connected nodes. | On | View ▸ Show Edges | Right away. |  |
 | [**Show non-visible nodes**](../guides/labeling.md#visibility) | Draws nodes marked not visible as hollow markers. | On | View ▸ Show Non-Visible Nodes · Shift+V | Right away. |  |
+| [**Show non-visible nodes for**](../guides/labeling.md#visibility) | Whose are drawn: every instance's, or only the selected one's (the first until you select one). | All instances | View ▸ Show Non-Visible Nodes For | Right away. |  |
 | [**Show bounding boxes**](../guides/view.md#what-gets-drawn) | Boxes you drew or a model predicted. | On | — | Right away. |  |
 | [**Show centroids**](../guides/view.md#what-gets-drawn) | Drawn or predicted centroid points. | On | — | Right away. |  |
 | [**Show track names**](../guides/tracks.md#seeing-tracks) | The "Track: name" label above each tracked instance. | On | View ▸ Show Track Names · Shift+T | Right away. |  |
@@ -62,7 +63,7 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Boxes around poses**](../guides/view.md#what-gets-drawn) | Outlines each pose's points. Display only; nothing is added to the project. | Off | — | Right away. |  |
 | [**Pose box padding**](../guides/view.md#what-gets-drawn) | Space around each pose box. Also where Boxes from Poses starts. | 0 px | Labels ▸ Bounding Boxes ▸ Boxes from Poses… | Right away. |  |
 | [**Include predictions in pose boxes**](../guides/view.md#what-gets-drawn) | Outline predicted instances too. | Off | — | Right away. |  |
-| [**Label QC display mode**](../guides/label-qc.md#the-label-qc-panel) | Which instances and points stay visible while you review. | Manual | View ▸ Display | Right away. |  |
+| [**Show only the selected instance**](../guides/labeling.md#visibility) | Hides the other instances on the frame. Shows the first one until you select one. | Off | View ▸ Show Only Selected Instance | Right away. |  |
 | [**Start in pan mode**](../guides/view.md#zoom-and-pan) | Dragging the frame pans instead of selecting. P switches for the moment. | Off | View ▸ Default to Pan Mode · P | Right away. |  |
 
 ## Magnifier & trails
