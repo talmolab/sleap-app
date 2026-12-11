@@ -40,6 +40,7 @@ describe("ViewPanel controls", () => {
 
     const cases = [
       ["Show track scores", "showTrackScore"],
+      ["Show track names", "showTrackNames"],
       ["Show mean node score", "showMeanNodeScore"],
       ["Show centroids", "showCentroids"],
     ] as const;
@@ -52,6 +53,16 @@ describe("ViewPanel controls", () => {
       expect(useAppStore.getState()[key]).toBe(!before);
       expect(checkbox.checked).toBe(!before);
     }
+  });
+
+  it("greys out track scores, with the reason, while track names are hidden", () => {
+    render(<ViewPanel />);
+    const scores = screen.getByLabelText("Show track scores") as HTMLInputElement;
+    expect(scores.disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText("Show track names"));
+    expect(useAppStore.getState().showTrackNames).toBe(false);
+    expect(scores.disabled).toBe(true);
+    expect(scores.closest("label")?.title).toMatch(/Show track names/);
   });
 
   it("changes what gets a distinct color", () => {

@@ -14,6 +14,7 @@ const VIEW = {
   distinctlyColor: "track" as const,
   palette: "standard",
   showLabels: false,
+  showTrackNames: true,
   nodeLabelSize: 12,
   markerSize: 4,
   boldLines: false,

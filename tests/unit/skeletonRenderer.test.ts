@@ -313,6 +313,44 @@ describe("track label readability (#316)", () => {
   });
 });
 
+describe("showTrackNames hides track labels", () => {
+  const pred = (trackName: string, x: number) =>
+    inst({ isPredicted: true, trackName, score: 0.5, nodes: [{ x, y: x, visible: true, complete: true, name: "n" }] });
+  const names = (ctx: ReturnType<typeof mockCtxRecordingText>) =>
+    (ctx.__texts as { text: string }[]).map((t) => t.text);
+
+  it("draws no track label, for a selected instance or colored predictions, when off", () => {
+    const ctx = mockCtxRecordingText();
+    const selected = inst({ isSelected: true, trackName: "3" });
+    renderInstances(ctx, [selected, pred("1", 5), pred("2", 9)], {
+      showInstances: true,
+      colorPredicted: true,
+      showTrackScore: true,
+      showTrackNames: false,
+    });
+    expect(trackTexts(ctx)).toEqual([]);
+  });
+
+  it("still draws the poses and node names when track labels are off", () => {
+    const ctx = mockCtxRecordingText();
+    renderInstances(ctx, [inst({ isSelected: true, trackName: "3" })], {
+      showInstances: true,
+      showLabels: true,
+      showTrackNames: false,
+    });
+    expect(names(ctx)).toContain("n");
+    expect(trackTexts(ctx)).toEqual([]);
+  });
+
+  it("draws them when on, and by default", () => {
+    for (const showTrackNames of [true, undefined]) {
+      const ctx = mockCtxRecordingText();
+      renderInstances(ctx, [inst({ isSelected: true, trackName: "3" })], { showInstances: true, showTrackNames });
+      expect(trackTexts(ctx).some((t) => t.text === "Track: 3")).toBe(true);
+    }
+  });
+});
+
 /**
  * CanvasRenderingContext2D spy with a real `globalAlpha` + save/restore stack,
  * recording the alpha in effect at every arc (node), stroke/fill (edge, node)

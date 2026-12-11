@@ -18,6 +18,7 @@ const VIEW: ClipOverlayViewSettings = {
   distinctlyColor: "track",
   palette: "alphabet",
   showLabels: true,
+  showTrackNames: true,
   nodeLabelSize: 10,
   markerSize: 6,
   boldLines: false,
@@ -90,6 +91,12 @@ describe("initialClipOverlayStyle", () => {
     expect(s.palette).toBe("sleap-io/tableau10");
     expect(s.showNodeNames).toBe(true);
     expect(s.nodeLabelSize).toBe(10);
+  });
+
+  it("starts with the View's track names and passes them to the renderer", () => {
+    expect(initialClipOverlayStyle({ ...VIEW, showTrackNames: false }).showTrackNames).toBe(false);
+    const s = { ...initialClipOverlayStyle(VIEW), showTrackNames: false };
+    expect(clipOverlayRenderOptions(s).showTrackNames).toBe(false);
   });
 
   it("passes node names and their size to the renderer", () => {

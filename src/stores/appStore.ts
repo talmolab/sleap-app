@@ -348,6 +348,8 @@ export interface AppState {
   showMeanNodeScore: boolean;
   /** Draw skeleton edges and node outlines twice as thick (PyQt `bold lines`). Persisted. */
   boldLines: boolean;
+  /** Draw the "Track: <name>" label above tracked instances on the canvas. Default on. Persisted. */
+  showTrackNames: boolean;
   /** Append the ` (0.81)` prediction score to on-canvas track labels. Default off (#316). Persisted. */
   showTrackScore: boolean;
   /**
@@ -1105,6 +1107,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showNonVisibleNodes",
   "showCrosshair",
   "colorPredicted",
+  "showTrackNames",
   "showTrackScore",
   "showMeanNodeScore",
   "boldLines",
@@ -1274,6 +1277,7 @@ export const useAppStore = create<AppState>()(
       colorPredicted: false,
       showMeanNodeScore: false,
       boldLines: false,
+      showTrackNames: true,
       showTrackScore: false,
       showLabelingHints: true,
       hasSeenLabelingHintsPrompt: false,

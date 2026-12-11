@@ -67,6 +67,7 @@ Every menu and what its items do, in the order they appear in the menu bar.
 | Show Instances | ++h++ |
 | Show Non-Visible Nodes | ++shift+v++ |
 | Show Node Names / Show Edges | ++t++ / ++cmd+shift+tab++ |
+| Show Track Names | ++shift+t++ — the "Track: name" label above each tracked instance |
 | Color Predicted Instances | Off by default: predictions are drawn yellow until you turn this on |
 | **Display ▸** Manual / Only selected (with hidden points) / All instances, visible points only / All visible + selected hidden points | How much hidden geometry is drawn |
 | Magnifier When Moving Nodes | The inset that follows a dragged node |

@@ -9,6 +9,7 @@ const style = initialClipOverlayStyle({
   distinctlyColor: "auto",
   palette: "standard",
   showLabels: true,
+  showTrackNames: true,
   nodeLabelSize: 12,
   markerSize: 4,
   boldLines: false,
@@ -63,7 +64,19 @@ describe("ClipOverlaySettings", () => {
     expect(screen.getByLabelText("Label size (px)")).not.toBeDisabled();
     fireEvent.click(screen.getByLabelText("Node names"));
     expect(patches).toContainEqual({ showNodeNames: false });
+    // Track names use the same size, so it stays editable while they're on.
     rerender(<ClipOverlaySettings style={{ ...style, showNodeNames: false }} nodeNames={[]} hasTracks onChange={() => {}} />);
+    expect(screen.getByLabelText("Label size (px)")).not.toBeDisabled();
+    rerender(
+      <ClipOverlaySettings style={{ ...style, showNodeNames: false, showTrackNames: false }} nodeNames={[]} hasTracks onChange={() => {}} />
+    );
     expect(screen.getByLabelText("Label size (px)")).toBeDisabled();
+  });
+
+  it("turns track names off", () => {
+    const patches: Partial<ClipOverlayStyle>[] = [];
+    render(<ClipOverlaySettings style={style} nodeNames={[]} hasTracks onChange={(p) => patches.push(p)} />);
+    fireEvent.click(screen.getByLabelText("Track names"));
+    expect(patches).toContainEqual({ showTrackNames: false });
   });
 });

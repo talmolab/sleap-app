@@ -290,6 +290,7 @@ export function VideoPlayer() {
   const showNonVisibleOverride = useAppStore((s) => s.showNonVisibleOverride);
   const colorPredicted = useAppStore((s) => s.colorPredicted);
   const showTrackScore = useAppStore((s) => s.showTrackScore);
+  const showTrackNames = useAppStore((s) => s.showTrackNames);
   const fit = useAppStore((s) => s.fit);
   const edgeStyle = useAppStore((s) => s.edgeStyle);
   const markerSize = useAppStore((s) => s.markerSize);
@@ -2510,6 +2511,7 @@ export function VideoPlayer() {
       showNonVisibleNodes,
       colorPredicted,
       showTrackScore,
+      showTrackNames,
       boldLines,
       zoom: baseScale * zoom,
     };
@@ -2628,6 +2630,7 @@ export function VideoPlayer() {
     showNonVisibleOverride,
     colorPredicted,
     showTrackScore,
+    showTrackNames,
     edgeStyle,
     markerSize,
     poseOpacity,
