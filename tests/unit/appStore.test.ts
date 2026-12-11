@@ -3,7 +3,7 @@
  */
 
 import { describe, it, expect, beforeEach } from "../bun-test";
-import { useAppStore, PERSISTED_KEYS } from "@/stores/appStore";
+import { useAppStore, PERSISTED_KEYS, type AppState } from "@/stores/appStore";
 import { MAX_TRACK_COLOR_PROJECTS } from "@/lib/trackColorOverrides";
 import { DEFAULT_PANEL_ORDER, DEFAULT_OPEN_PANELS } from "@/lib/panelLayout";
 import type { Labels, Video, Skeleton, Instance } from "@/types";
@@ -523,20 +523,20 @@ describe("appStore", () => {
   });
 
   describe("defaultToPan", () => {
-    it("defaults to false", () => {
-      expect(useAppStore.getState().defaultToPan).toBe(false);
+    it("defaults to true (pan mode)", () => {
+      expect(useAppStore.getState().defaultToPan).toBe(true);
     });
 
     it("can be toggled", () => {
       useAppStore.getState().toggle("defaultToPan");
-      expect(useAppStore.getState().defaultToPan).toBe(true);
-      useAppStore.getState().toggle("defaultToPan");
       expect(useAppStore.getState().defaultToPan).toBe(false);
+      useAppStore.getState().toggle("defaultToPan");
+      expect(useAppStore.getState().defaultToPan).toBe(true);
     });
 
     it("can be set directly", () => {
-      useAppStore.getState().set("defaultToPan", true);
-      expect(useAppStore.getState().defaultToPan).toBe(true);
+      useAppStore.getState().set("defaultToPan", false);
+      expect(useAppStore.getState().defaultToPan).toBe(false);
     });
   });
 
@@ -881,9 +881,38 @@ describe("per-instance visibility state", () => {
     useAppStore.setState(useAppStore.getInitialState());
   });
 
-  it("qcDisplayMode is persisted and defaults to manual", () => {
-    expect(useAppStore.getState().qcDisplayMode).toBe("manual");
-    expect(PERSISTED_KEYS).toContain("qcDisplayMode");
+  it("the display choices are persisted; defaults draw everything", () => {
+    const st = useAppStore.getState();
+    expect(st.showOnlySelectedInstance).toBe(false);
+    expect(st.nonVisibleNodesScope).toBe("all");
+    expect(PERSISTED_KEYS).toContain("showOnlySelectedInstance");
+    expect(PERSISTED_KEYS).toContain("nonVisibleNodesScope");
+    expect(PERSISTED_KEYS).not.toContain("qcDisplayMode" as never);
+  });
+
+  it("picking whose non-visible nodes to show turns them on", () => {
+    useAppStore.setState({ showNonVisibleNodes: false });
+    useAppStore.getState().setNonVisibleNodesScope("selected");
+    const st = useAppStore.getState();
+    expect(st.nonVisibleNodesScope).toBe("selected");
+    expect(st.showNonVisibleNodes).toBe(true);
+  });
+
+  it("a saved qcDisplayMode migrates into the display choices on load", () => {
+    const merge = useAppStore.persist.getOptions().merge!;
+    const initial = useAppStore.getInitialState();
+    const load = (saved: object) => merge(saved, initial) as AppState & { qcDisplayMode?: unknown };
+    expect(load({ qcDisplayMode: "selected_only" }).showOnlySelectedInstance).toBe(true);
+    expect(load({ qcDisplayMode: "all_visible_only" }).showNonVisibleNodes).toBe(false);
+    expect(load({ qcDisplayMode: "all_plus_selected_invisible" }).nonVisibleNodesScope).toBe("selected");
+    const manual = load({ qcDisplayMode: "manual" });
+    expect([manual.showOnlySelectedInstance, manual.nonVisibleNodesScope, manual.showNonVisibleNodes]).toEqual([
+      false,
+      "all",
+      true,
+    ]);
+    // The old key is dropped, so it is never saved back.
+    expect("qcDisplayMode" in load({ qcDisplayMode: "selected_only" })).toBe(false);
   });
 
   it("setInstanceHidden toggles the hidden set and exits view-only", () => {
@@ -915,9 +944,9 @@ describe("per-instance visibility state", () => {
     expect(useAppStore.getState().showNonVisibleOverride.has(a)).toBe(false);
   });
 
-  it("changing frame clears the 3 transient maps but keeps qcDisplayMode", () => {
+  it("changing frame clears the 3 transient maps but keeps the display choices", () => {
     const st = useAppStore.getState();
-    st.setQcDisplayMode("selected_only");
+    useAppStore.setState({ showOnlySelectedInstance: true });
     st.setInstanceHidden(a, true);
     st.setViewOnlyInstance(b);
     st.setInstanceInvisibleOverride(a, false);
@@ -926,7 +955,7 @@ describe("per-instance visibility state", () => {
     expect(s2.hiddenInstances.size).toBe(0);
     expect(s2.viewOnlyInstance).toBeNull();
     expect(s2.showNonVisibleOverride.size).toBe(0);
-    expect(s2.qcDisplayMode).toBe("selected_only");
+    expect(s2.showOnlySelectedInstance).toBe(true);
   });
 
   it("setFrameIdx to the CURRENT (or same-after-clamp) frame preserves transients", () => {

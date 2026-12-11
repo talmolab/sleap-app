@@ -59,6 +59,14 @@ export type SavedIn = "local" | "keychain" | "notSaved";
 export interface SelectOption {
   value: string;
   label: string;
+  /** Heading to list the option under. Options sharing one should be next to each other. */
+  group?: string;
+  /** A few words after the label in the list (e.g. "colorblind-safe"); not shown once chosen. */
+  hint?: string;
+  /** CSS colors drawn as a strip before the label (a palette's colors). */
+  swatches?: string[];
+  /** Draw `swatches` as one continuous gradient instead of separate blocks. */
+  gradient?: boolean;
 }
 
 export type SettingControl =

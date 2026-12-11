@@ -130,7 +130,8 @@ export function ModelTracesStrip() {
   );
 
   if (!open || models.length === 0) return null;
-  const seek = (x: number) => useAppStore.getState().setFrameIdx(Math.max(0, Math.round(x)));
+  const seek = (x: number) =>
+    useAppStore.getState().setFrameIdx(Math.max(0, Math.round(x)), { snap: true });
 
   return (
     <div className="shrink-0 border-t border-border bg-background px-2 pb-1 pt-1 text-xs" data-testid="model-traces-strip">

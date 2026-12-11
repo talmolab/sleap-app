@@ -40,6 +40,7 @@ describe("ViewPanel controls", () => {
 
     const cases = [
       ["Show track scores", "showTrackScore"],
+      ["Show track names", "showTrackNames"],
       ["Show mean node score", "showMeanNodeScore"],
       ["Show centroids", "showCentroids"],
     ] as const;
@@ -52,6 +53,16 @@ describe("ViewPanel controls", () => {
       expect(useAppStore.getState()[key]).toBe(!before);
       expect(checkbox.checked).toBe(!before);
     }
+  });
+
+  it("greys out track scores, with the reason, while track names are hidden", () => {
+    render(<ViewPanel />);
+    const scores = screen.getByLabelText("Show track scores") as HTMLInputElement;
+    expect(scores.disabled).toBe(false);
+    fireEvent.click(screen.getByLabelText("Show track names"));
+    expect(useAppStore.getState().showTrackNames).toBe(false);
+    expect(scores.disabled).toBe(true);
+    expect(scores.closest("label")?.title).toMatch(/Show track names/);
   });
 
   it("changes what gets a distinct color", () => {
@@ -96,5 +107,46 @@ describe("ViewPanel controls", () => {
         focusId: id,
       });
     }
+  });
+});
+
+describe("ViewPanel display choices", () => {
+  /** A frame with one non-visible node: placed at (1, 1), or with no position. */
+  const frameWithNonVisibleNode = (placed: boolean) =>
+    ({
+      instances: [{ points: [{ xy: placed ? [1, 1] : [Number.NaN, Number.NaN], visible: false }] }],
+    }) as never;
+
+  it("asks whose non-visible nodes only while they are shown", () => {
+    useAppStore.setState({ showNonVisibleNodes: false });
+    render(<ViewPanel />);
+    expect(screen.queryByRole("combobox", { name: "Show non-visible nodes for" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Show non-visible nodes"));
+    expect(screen.getByRole("combobox", { name: "Show non-visible nodes for" })).toBeTruthy();
+  });
+
+  it("picks whose non-visible nodes are drawn", () => {
+    render(<ViewPanel />);
+    fireEvent.click(screen.getByRole("combobox", { name: "Show non-visible nodes for" }));
+    fireEvent.click(screen.getByRole("option", { name: "Selected instance only" }));
+    expect(useAppStore.getState().nonVisibleNodesScope).toBe("selected");
+  });
+
+  it("says when the frame has no non-visible nodes that could be drawn", () => {
+    useAppStore.setState({ labeledFrame: frameWithNonVisibleNode(false) });
+    const { unmount } = render(<ViewPanel />);
+    expect(screen.queryByText(/None on this frame/)).toBeTruthy();
+    unmount();
+    useAppStore.setState({ labeledFrame: frameWithNonVisibleNode(true) });
+    render(<ViewPanel />);
+    expect(screen.queryByText(/None on this frame/)).toBeNull();
+  });
+
+  it("toggles Show only the selected instance and says how to pick", () => {
+    render(<ViewPanel />);
+    expect(screen.queryByText(/Showing the first instance/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Show only the selected instance"));
+    expect(useAppStore.getState().showOnlySelectedInstance).toBe(true);
+    expect(screen.getByText(/Showing the first instance/)).toBeTruthy();
   });
 });

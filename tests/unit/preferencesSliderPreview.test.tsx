@@ -76,7 +76,7 @@ describe("dragging a slider", () => {
     expect(size()).toBe(20);
     expect(savedText()).toBe(before);
     // Nor does another change made meanwhile save it.
-    act(() => useAppStore.getState().set("boldLines", true));
+    act(() => useAppStore.getState().set("predictedEdgesDashed", true));
     expect(savedSize()).not.toBe(20);
 
     act(() => void fireEvent.pointerUp(root, { pointerId: 1, clientX: 200 }));
@@ -90,11 +90,11 @@ describe("dragging a slider", () => {
     openAt("display");
     drag("display.markerSize", [100, 200], false);
     const saved = JSON.parse(savedText()!);
-    saved.state.boldLines = true;
+    saved.state.predictedEdgesDashed = true;
     const newValue = JSON.stringify(saved);
     localStorage.setItem(PREFERENCES_STORAGE_KEY, newValue);
     act(() => void window.dispatchEvent(new StorageEvent("storage", { key: PREFERENCES_STORAGE_KEY, newValue })));
-    expect(useAppStore.getState().boldLines).toBe(true);
+    expect(useAppStore.getState().predictedEdgesDashed).toBe(true);
     expect(size()).toBe(20);
   });
 

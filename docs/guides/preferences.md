@@ -73,7 +73,7 @@ your labels, and **Labels ▸ Undo** never changes a preference.
 
 **Restore page defaults**, in the footer, resets every changed setting on the
 page you're on. The first click names them — *Reset Marker size, Palette and
-Bold lines?* — and a second click does it. The whole reset is one **Undo**.
+Edge width?* — and a second click does it. The whole reset is one **Undo**.
 
 **Reset all preferences**, on the **Advanced** page, resets everything. Before changing anything it lists the
 preferences that will go back to their defaults, along with anything else it

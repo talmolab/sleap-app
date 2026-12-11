@@ -66,6 +66,13 @@ export function isPlacementClick(movedPx: number, heldMs: number): boolean {
  * `modifiers` is a tinykeys-style prefix ("Alt+Shift"), "" for none.
  */
 export const CANVAS_GESTURES: { modifiers: string; gesture: string; action: string }[] = [
+  { modifiers: "", gesture: "Scroll", action: "Zoom toward the pointer (Preferences ▸ Display ▸ Scroll wheel)" },
+  { modifiers: "Shift", gesture: "Scroll", action: "Pan" },
+  { modifiers: "", gesture: "Drag on empty canvas", action: "Pan, in pan mode (P switches to select mode)" },
+  { modifiers: "", gesture: "Click", action: "Select what's under the pointer, or clear the selection" },
+  { modifiers: "Space", gesture: "Drag on empty canvas", action: "Selection box in pan mode; pan in select mode" },
+  { modifiers: "Ctrl", gesture: "Drag on empty canvas, in pan mode", action: "Zoom by dragging" },
+  { modifiers: "", gesture: "Double-click empty canvas", action: "Add an instance there" },
   { modifiers: "Shift", gesture: "Click a node", action: "Mark the whole instance complete" },
   { modifiers: "Alt+Shift", gesture: "Click a node", action: "Add or remove it from the selection" },
   { modifiers: "", gesture: "Double-click a user instance", action: "Add its missing nodes" },
