@@ -1324,6 +1324,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#predictions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Predictions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#layout" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2328,6 +2339,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#predictions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Predictions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#layout" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2650,12 +2672,18 @@ glance what still needs accepting.</p>
 <h2 id="sizing">Sizing<a class="headerlink" href="#sizing" title="Permanent link">&para;</a></h2>
 <p>Style and sizes are on Preferences ▸ <strong>Display</strong>; trails on <strong>Magnifier &amp; trails</strong>.</p>
 <ul>
-<li><strong>Node Marker Size</strong> — how big the node circles are</li>
-<li><strong>Pose Opacity</strong> — 100%, 75%, 50% or 25%, to see the animal under the pose</li>
-<li><strong>Node Label Size</strong> — how big node name text is</li>
 <li><strong>Edge Style</strong> — <strong>Line</strong> or <strong>Wedge</strong> (wedges make direction along a chain
   readable)</li>
-<li><strong>Bold Lines</strong> — edges and node outlines twice as thick</li>
+<li><strong>Marker Size</strong> — how big the node markers on your labels are</li>
+<li><strong>Marker Outline</strong> — width of the ring around each marker; <strong>0</strong> draws none</li>
+<li><strong>Marker Outline Color</strong> — the instance's own color, <strong>White</strong> or <strong>Black</strong>
+  (white or black keeps markers visible on fur of the same color)</li>
+<li><strong>Marker Fill</strong> — how solid the inside of each marker is; <strong>0%</strong> leaves a ring</li>
+<li><strong>Edge Width</strong> and <strong>Edge Opacity</strong> — the lines between your labels' nodes
+  (these replace the old <strong>Bold Lines</strong> switch: bold lines were a 4 px edge
+  width and a 2 px outline, and anyone who had it on keeps that look)</li>
+<li><strong>Node Label Size</strong> — how big node name text is</li>
+<li><strong>Pose Opacity</strong> — 100%, 75%, 50% or 25%, to see the animal under the pose</li>
 <li><strong>Trail Length</strong> — how many frames of motion history to draw behind each tracked instance</li>
 <li><strong>Trail Node</strong> — what the trail follows: <strong>Centroid</strong> (the middle of the
   visible nodes) or one skeleton node, e.g. the head</li>
@@ -2665,10 +2693,28 @@ glance what still needs accepting.</p>
 <li><strong>Trail Width</strong> — 1–8 px (default 4), in screen pixels, so it looks the same
   at any zoom</li>
 </ul>
-<p>Exported clips (<strong>File ▸ Export ▸ Clip</strong>) use the same trail and Bold Lines
-settings.
+<p>Exported clips (<strong>File ▸ Export ▸ Clip</strong>) start from the same trail settings,
+marker size, edge width and marker outline; the export dialog can change them
+for the clip alone.
 - <strong>Text Size</strong> — the whole UI's text scale (<strong>View ▸ Text Size</strong>:
   <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-equal">=</kbd></span> / <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-minus">-</kbd></span>, and <strong>Reset to Default</strong>; or Preferences ▸ General)</p>
+<h2 id="predictions">Predictions<a class="headerlink" href="#predictions" title="Permanent link">&para;</a></h2>
+<p>Predicted instances have their own marker and edge style (Preferences ▸
+<strong>Display</strong> ▸ Predictions), so a frame full of predictions stays readable and
+you can still tell them from your labels at a glance:</p>
+<ul>
+<li><strong>Prediction Marker Size</strong> — 3 px by default, smaller than your labels' 4 px</li>
+<li><strong>Prediction Marker Outline</strong> and <strong>Prediction Outline Color</strong> — a 1 px
+  black rim by default, so dots stay visible on light fur and dark backgrounds</li>
+<li><strong>Prediction Marker Fill</strong> — 90% by default: small solid dots, not rings.
+  Their color is yellow, or the track or instance color with
+  <strong>Color predicted instances</strong> on</li>
+<li><strong>Prediction Edge Width</strong> and <strong>Prediction Edge Opacity</strong> — 1 px at 50% by
+  default</li>
+<li><strong>Dashed Prediction Edges</strong> — off by default; dashes only show with the
+  <strong>Line</strong> edge style</li>
+</ul>
+<p><strong>Reset</strong> on the Display page puts all of these back to their defaults.</p>
 <h2 id="layout">Layout<a class="headerlink" href="#layout" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Side Panel</strong> — show or hide the panel column</li>
