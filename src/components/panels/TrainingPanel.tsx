@@ -39,6 +39,7 @@ import { useEnvironmentStore } from "@/stores/environmentStore";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
 import { isTrainingConfigFilename, TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
+import { detrConfigProblem } from "@/lib/detr";
 import { computeInstanceSizeStats, hasUserLabeledInstances, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, estimateHeadGpuMemory, estimateHeadCacheMemory, formatBytes, formatParamCount, type GpuMemoryLevel } from "@/lib/modelStats";
 import type { DiscoveredModel } from "@/lib/modelDiscovery";
 import { Button } from "@/components/ui/button";
@@ -1226,13 +1227,15 @@ function TrainingPanelContent() {
   // Legacy SLEAP's pre-run checks. Only when training on this window's labels:
   // a separately picked or worker-side labels file can't be read from here.
   const trainsOnOpenLabels = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
-  const pipelineProblem = !trainsOnOpenLabels
+  // sleap-nn's own checks on a DETR detector's settings (input size, scale, queries).
+  const detrSettingsProblem = config.configs.map(detrConfigProblem).find((p) => !!p) ?? null;
+  const pipelineProblem = detrSettingsProblem ?? (!trainsOnOpenLabels
     ? null
     : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id" || config.modelType === "top_down_bbox_id") && !hasIdTracks
       ? ID_NO_TRACKS_MESSAGE
       : config.modelType === "bottom_up"
         ? skeletonTreeProblem
-        : null;
+        : null);
   const canStart =
     !pipelineProblem &&
     hasAllConfigs &&
