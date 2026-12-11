@@ -6,7 +6,7 @@
  * and encodes each to an H.264 mp4 (skeleton overlay burned in; PyQt parity).
  * Range/fps/scale/background are per-video. The overlay style (markers, lines,
  * opacity, trails) applies to every clip and starts from the View settings;
- * so do Quality and the Advanced encoding options. Export runs SEQUENTIALLY
+ * so do the H.264 encoding options. Export runs SEQUENTIALLY
  * (one encoder at a time) with per-video progress, failure-isolation, and a
  * single Cancel. Desktop writes every clip into one chosen destination folder;
  * the browser downloads them per file.
@@ -59,19 +59,18 @@ import {
   CLIP_COLOR_PREDICTED,
   type ClipConfig,
   type ClipOverlayStyle,
-  type ClipQuality,
 } from "@/lib/videoExport";
 import {
-  clipEncoderSettings,
   sanitizeClipEncodeOptions,
   type ClipEncodeOptions,
+  type ClipEncoderSettings,
 } from "@/lib/clipEncode";
 import { encodedPreviewRun } from "@/lib/clipPreviewView";
 import { ClipPreview, type EncodedPreviewResult } from "./ClipPreview";
 import { ClipVideoList, type ClipJobInfo } from "./ClipVideoList";
 import { ClipSettings } from "./ClipSettings";
 import { ClipOverlaySettings } from "./ClipOverlaySettings";
-import { ClipEncodeSettings } from "./ClipEncodeSettings";
+import { ClipEncodeSettings, type ClipEncoderCaps } from "./ClipEncodeSettings";
 import { renderTrails } from "@/canvas/TrailRenderer";
 import { toastExported } from "@/lib/exportToast";
 import { sleapCmd } from "@/lib/sleapPlugin";
@@ -130,9 +129,8 @@ export function ExportClipDialog() {
   const abortRef = useRef<AbortController | null>(null);
   // Cancel was clicked and the run is unwinding (usually a moment).
   const [cancelling, setCancelling] = useState(false);
-  // Whole-export output options (PyQt's Quality group / "Open video when done").
-  // They open on the user's last choice (Preferences ▸ Files & export).
-  const [quality, setQuality] = useState<ClipQuality>(() => useAppStore.getState().clipExportQuality);
+  // Whole-export output options (encoder settings / "Open video when done").
+  // They open on the user's last choice.
   const [openWhenDone, setOpenWhenDone] = useState(() => useAppStore.getState().clipOpenWhenDone);
   const [overlay, setOverlay] = useState<ClipOverlayStyle>(() =>
     initialClipOverlayStyle(useAppStore.getState())
@@ -140,8 +138,12 @@ export function ExportClipDialog() {
   const [encodeOptions, setEncodeOptions] = useState<ClipEncodeOptions>(() =>
     sanitizeClipEncodeOptions(useAppStore.getState().clipEncodeOptions)
   );
-  // Whether the encoder holds a constant QP for the focused clip (null: probing).
-  const [qpSupported, setQpSupported] = useState<boolean | null>(null);
+  // What the encoder can do for the focused clip, and what that clip gets
+  // (null: probing).
+  const [focusedEncode, setFocusedEncode] = useState<{
+    caps: ClipEncoderCaps;
+    settings: ClipEncoderSettings;
+  } | null>(null);
   const [size, setSize] = useState({ width: layout.width, height: layout.height });
   const [settingsHeight, setSettingsHeight] = useState(layout.settingsHeight);
   const rightRef = useRef<HTMLDivElement>(null);
@@ -157,7 +159,6 @@ export function ExportClipDialog() {
     setSupportMessage("");
     setJobs(new Map());
     setOverlay(initialClipOverlayStyle(useAppStore.getState()));
-    setQuality(useAppStore.getState().clipExportQuality);
     setEncodeOptions(sanitizeClipEncodeOptions(useAppStore.getState().clipEncodeOptions));
     setOpenWhenDone(useAppStore.getState().clipOpenWhenDone);
     dispatch({
@@ -213,7 +214,7 @@ export function ExportClipDialog() {
     };
   }, [open, focused]);
 
-  // Output size of the focused clip (for the QP probe and the encoder summary).
+  // Output size of the focused clip (for the encoder probe and summary).
   const focusedOutput = useMemo(() => {
     const w = focusedConfig?.video.shape?.[2] ?? 0;
     const h = focusedConfig?.video.shape?.[1] ?? 0;
@@ -225,28 +226,20 @@ export function ExportClipDialog() {
   useEffect(() => {
     if (!open || !focusedOutput) return;
     let cancelled = false;
-    setQpSupported(null);
     (async () => {
-      const { probeClipQpSupport } = await import("@/lib/videoExportPipeline");
-      const ok = await probeClipQpSupport(
-        focusedOutput,
-        focusedFps,
-        encodeOptions.hardwareAcceleration
-      );
-      if (!cancelled) setQpSupported(ok);
+      const { resolveClipEncoder } = await import("@/lib/videoExportPipeline");
+      const r = await resolveClipEncoder(encodeOptions, focusedOutput, focusedFps);
+      if (!cancelled) {
+        setFocusedEncode({
+          caps: { qpSupported: r.qpSupported, profiles: r.profiles },
+          settings: r.settings,
+        });
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, focusedOutput, focusedFps, encodeOptions.hardwareAcceleration]);
-
-  const focusedEncoder = useMemo(
-    () =>
-      focusedOutput && qpSupported !== null
-        ? clipEncoderSettings(quality, encodeOptions, focusedOutput, focusedFps, qpSupported)
-        : null,
-    [focusedOutput, focusedFps, quality, encodeOptions, qpSupported]
-  );
+  }, [open, focusedOutput, focusedFps, encodeOptions]);
 
   const handleOpenChange = useCallback(
     (next: boolean) => {
@@ -338,12 +331,12 @@ export function ExportClipDialog() {
       };
 
       const trails = clipTrailStyle(overlay);
-      const { buildClipExportPipeline, decodeExportFrame, probeClipQpSupport } = await prep(
+      const { buildClipExportPipeline, decodeExportFrame, resolveClipEncoder } = await prep(
         import("@/lib/videoExportPipeline"),
         "Loading the encoder"
       );
-      const qp = await prep(
-        probeClipQpSupport(output, cfg.fps, encodeOptions.hardwareAcceleration),
+      const { settings: encode } = await prep(
+        resolveClipEncoder(encodeOptions, output, cfg.fps),
         "Checking the encoder"
       );
       const deps = buildClipExportPipeline({
@@ -368,7 +361,7 @@ export function ExportClipDialog() {
                   trails.style
                 )
             : undefined,
-        encode: clipEncoderSettings(quality, encodeOptions, output, cfg.fps, qp),
+        encode,
       });
       return runClipExport(
         {
@@ -399,7 +392,6 @@ export function ExportClipDialog() {
       edgeStyle,
       overlay,
       trackColorOverrides,
-      quality,
       encodeOptions,
     ]
   );
@@ -427,7 +419,6 @@ export function ExportClipDialog() {
   const encodeKey = useMemo(
     () =>
       JSON.stringify([
-        quality,
         encodeOptions,
         overlay,
         focusedConfig?.scale,
@@ -441,7 +432,7 @@ export function ExportClipDialog() {
         edgeStyle,
         trackColorOverrides,
       ]),
-    [quality, encodeOptions, overlay, focusedConfig, showNonVisibleNodes, showInstances, edgeStyle, trackColorOverrides]
+    [encodeOptions, overlay, focusedConfig, showNonVisibleNodes, showInstances, edgeStyle, trackColorOverrides]
   );
 
   const handleExportBatch = useCallback(
@@ -461,7 +452,6 @@ export function ExportClipDialog() {
       const dest = await pickClipDestination();
       if (dest.mode === "cancelled") return;
       const app = useAppStore.getState();
-      app.set("clipExportQuality", quality);
       app.set("clipEncodeOptions", encodeOptions);
       app.set("clipOpenWhenDone", openWhenDone);
       const dir = dest.mode === "dir" ? dest.dir : null;
@@ -536,7 +526,7 @@ export function ExportClipDialog() {
         setPhase((p) => (p === "encoding" ? "form" : p));
       }
     },
-    [labels, state.configs, filename, encodeOne, openWhenDone, quality, encodeOptions]
+    [labels, state.configs, filename, encodeOne, openWhenDone, encodeOptions]
   );
 
   if (!video || !labels) return null;
@@ -723,16 +713,16 @@ export function ExportClipDialog() {
                       onChange={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
                     />
                     <ClipEncodeSettings
-                      quality={quality}
-                      onQuality={setQuality}
                       options={encodeOptions}
                       onOptions={(patch) =>
                         setEncodeOptions((o) => sanitizeClipEncodeOptions({ ...o, ...patch }))
                       }
                       openWhenDone={openWhenDone}
                       onOpenWhenDone={setOpenWhenDone}
-                      qpSupported={qpSupported}
-                      resolved={focusedEncoder}
+                      caps={focusedEncode?.caps ?? { qpSupported: null, profiles: null }}
+                      resolved={focusedEncode?.settings ?? null}
+                      output={focusedOutput}
+                      fps={focusedFps}
                     />
                   </div>
                 </>

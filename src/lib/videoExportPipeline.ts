@@ -35,7 +35,14 @@ import {
   type OutputDimensions,
   type CanEncodeVideoProbe,
 } from "@/lib/videoExport";
-import type { ClipEncoderSettings } from "@/lib/clipEncode";
+import {
+  CLIP_H264_PROFILES,
+  clipCodecString,
+  clipEncoderSettings,
+  type ClipEncodeOptions,
+  type ClipEncoderSettings,
+  type ClipH264Profile,
+} from "@/lib/clipEncode";
 
 /**
  * The live `canEncodeVideo` probe, adapted to the {@link CanEncodeVideoProbe}
@@ -57,7 +64,7 @@ export function buildClipExportPipeline(params: {
   decodeFrame: (frameIdx: number) => Promise<CanvasImageSource | null>;
   overlayForFrame: (frameIdx: number) => RenderedInstance[];
   renderUnderlay?: ClipExportDeps["renderUnderlay"];
-  /** Bitrate, rate control, key frames and encoder choice ({@link clipEncoderSettings}). */
+  /** Profile/level, rate control, key frames and encoder choice ({@link clipEncoderSettings}). */
   encode: ClipEncoderSettings;
 }): ClipExportDeps {
   const canvas = document.createElement("canvas");
@@ -66,11 +73,13 @@ export function buildClipExportPipeline(params: {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Could not create a 2D canvas context for export.");
 
-  const { bitrate, bitrateMode, quantizer, keyFrameInterval, hardwareAcceleration } =
+  const { codec, bitrate, bitrateMode, quantizer, keyFrameInterval, hardwareAcceleration } =
     params.encode;
   const qp = bitrateMode === "quantizer" && quantizer !== null;
   const source = new CanvasSource(canvas, {
     codec: CLIP_EXPORT_CODEC,
+    // Profile and level (`avc1.PPCCLL`); mediabunny would always pick High.
+    fullCodecString: codec,
     bitrate,
     // mediabunny only knows VBR/CBR: switch WebCodecs to per-frame QP in the
     // encoder config it builds, and pass the QP with each frame below.
@@ -133,25 +142,94 @@ export function buildClipExportPipeline(params: {
 /**
  * Whether this environment's H.264 encoder takes a per-frame quantizer
  * (WebCodecs `bitrateMode: "quantizer"`) for a clip this size with this
- * hardware preference. Chromium/WebView2 does on its hardware path and not in
- * software (OpenH264); any error counts as no.
+ * hardware preference and codec string ({@link clipCodecString}). Chromium /
+ * WebView2 does on its hardware path and not in software (OpenH264); any error
+ * counts as no.
  */
 export async function probeClipQpSupport(
   output: OutputDimensions,
   fps: number,
-  hardwareAcceleration: ClipEncoderSettings["hardwareAcceleration"]
+  hardwareAcceleration: ClipEncoderSettings["hardwareAcceleration"],
+  codec: string = clipCodecString("high", 51)
 ): Promise<boolean> {
+  return isEncoderConfigSupported({
+    codec,
+    width: output.width,
+    height: output.height,
+    framerate: fps,
+    bitrateMode: "quantizer",
+    hardwareAcceleration,
+    avc: { format: "avc" },
+  });
+}
+
+/**
+ * Which H.264 profiles this environment's encoder accepts for a clip this
+ * size, frame rate, level and hardware preference. Any error counts as no.
+ */
+export async function probeClipProfileSupport(
+  output: OutputDimensions,
+  fps: number,
+  hardwareAcceleration: ClipEncoderSettings["hardwareAcceleration"],
+  level: number
+): Promise<Record<ClipH264Profile, boolean>> {
+  const entries = await Promise.all(
+    CLIP_H264_PROFILES.map(async (profile) => {
+      const ok = await isEncoderConfigSupported({
+        codec: clipCodecString(profile, level),
+        width: output.width,
+        height: output.height,
+        framerate: fps,
+        hardwareAcceleration,
+        avc: { format: "avc" },
+      });
+      return [profile, ok] as const;
+    })
+  );
+  return Object.fromEntries(entries) as Record<ClipH264Profile, boolean>;
+}
+
+/** What this environment's encoder can do for one clip, and the settings it gets. */
+export interface ResolvedClipEncoder {
+  settings: ClipEncoderSettings;
+  /** Whether the encoder takes a constant quantizer here. */
+  qpSupported: boolean;
+  /** Which profiles the encoder accepts here. */
+  profiles: Record<ClipH264Profile, boolean>;
+}
+
+/**
+ * Probe the encoder for one clip and resolve the options against it: the
+ * chosen profile if the encoder accepts it (else the first one it does), and a
+ * constant quantizer if it takes one (else the bitrate that QP needs).
+ */
+export async function resolveClipEncoder(
+  options: ClipEncodeOptions,
+  output: OutputDimensions,
+  fps: number
+): Promise<ResolvedClipEncoder> {
+  const { level } = clipEncoderSettings(options, output, fps, false);
+  const profiles = await probeClipProfileSupport(output, fps, options.hardwareAcceleration, level);
+  const profile = profiles[options.profile]
+    ? options.profile
+    : (CLIP_H264_PROFILES.find((p) => profiles[p]) ?? options.profile);
+  const qpSupported = await probeClipQpSupport(
+    output,
+    fps,
+    options.hardwareAcceleration,
+    clipCodecString(profile, level)
+  );
+  return {
+    settings: clipEncoderSettings(options, output, fps, qpSupported, profile),
+    qpSupported,
+    profiles,
+  };
+}
+
+async function isEncoderConfigSupported(config: VideoEncoderConfig): Promise<boolean> {
   if (typeof VideoEncoder === "undefined") return false;
   try {
-    const res = await VideoEncoder.isConfigSupported({
-      codec: "avc1.640033",
-      width: output.width,
-      height: output.height,
-      framerate: fps,
-      bitrateMode: "quantizer",
-      hardwareAcceleration,
-      avc: { format: "avc" },
-    });
+    const res = await VideoEncoder.isConfigSupported(config);
     return res.supported === true;
   } catch {
     return false;

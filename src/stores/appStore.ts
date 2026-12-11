@@ -64,7 +64,6 @@ import {
   type PackageImageOptions,
 } from "@/lib/packageImageFormat";
 import {
-  CLIP_QUALITIES,
   LEGACY_VIDEO_ANSWERS,
   PACKAGE_LEVELS,
   SLP_DROP_ANSWERS,
@@ -79,10 +78,9 @@ import {
 import type { SlpVersion } from "@talmolab/sleap-io.js";
 import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
-import type { ClipQuality } from "@/lib/videoExport";
 import {
   DEFAULT_CLIP_ENCODE_OPTIONS,
-  sanitizeClipEncodeOptions,
+  migrateClipEncodeOptions,
   type ClipEncodeOptions,
 } from "@/lib/clipEncode";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
@@ -691,9 +689,7 @@ export interface AppState extends PoseStyleState {
   exportUnlabeledAs: UnlabeledAs;
   /** Frames a labels package holds by default (Export Labels Package, Upload). */
   exportPackageLevel: ExportPackageLevel;
-  /** Export Clip's quality (bitrate) for all clips. */
-  clipExportQuality: ClipQuality;
-  /** Render Clip ▸ Advanced encoding (rate control, key frames, encoder). */
+  /** Export Clips ▸ Encoding (H.264 rate control, key frames, profile, encoder). */
   clipEncodeOptions: ClipEncodeOptions;
   /** Export Clip: open the clip (or its folder) when done (desktop). */
   clipOpenWhenDone: boolean;
@@ -1200,7 +1196,6 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "exportSlpVersion",
   "exportUnlabeledAs",
   "exportPackageLevel",
-  "clipExportQuality",
   "clipEncodeOptions",
   "clipOpenWhenDone",
   "extractClipOpenWhenDone",
@@ -1446,7 +1441,6 @@ export const useAppStore = create<AppState>()(
       exportSlpVersion: "auto" as SlpVersion,
       exportUnlabeledAs: "absent" as UnlabeledAs,
       exportPackageLevel: "training" as ExportPackageLevel,
-      clipExportQuality: "high" as ClipQuality,
       clipEncodeOptions: DEFAULT_CLIP_ENCODE_OPTIONS,
       clipOpenWhenDone: true,
       extractClipOpenWhenDone: true,
@@ -2656,6 +2650,8 @@ export const useAppStore = create<AppState>()(
           qcDisplayMode?: unknown;
           // Legacy single-open-panel field, migrated into sidebarOpenPanels.
           sidebarActivePanel?: string;
+          // Export Clip's Quality preset from earlier builds, migrated into clipEncodeOptions.
+          clipExportQuality?: string;
         };
         // A hand-edited or corrupt package frame format reads as PNG, and its
         // JPEG quality is clamped to 1-100.
@@ -2699,8 +2695,11 @@ export const useAppStore = create<AppState>()(
           exportSlpVersion: oneOf(p.exportSlpVersion, SLP_VERSIONS, current.exportSlpVersion),
           exportUnlabeledAs: oneOf(p.exportUnlabeledAs, UNLABELED_AS, current.exportUnlabeledAs),
           exportPackageLevel: oneOf(p.exportPackageLevel, PACKAGE_LEVELS, current.exportPackageLevel),
-          clipExportQuality: oneOf(p.clipExportQuality, CLIP_QUALITIES, current.clipExportQuality),
-          clipEncodeOptions: sanitizeClipEncodeOptions(p.clipEncodeOptions ?? current.clipEncodeOptions),
+          // An older build's Quality preset becomes its explicit quantizer.
+          clipEncodeOptions:
+            p.clipEncodeOptions === undefined && p.clipExportQuality === undefined
+              ? current.clipEncodeOptions
+              : migrateClipEncodeOptions(p.clipEncodeOptions, p.clipExportQuality),
           clipOpenWhenDone:
             typeof p.clipOpenWhenDone === "boolean" ? p.clipOpenWhenDone : current.clipOpenWhenDone,
           extractClipOpenWhenDone:
@@ -2732,6 +2731,7 @@ export const useAppStore = create<AppState>()(
         delete (merged as { boldLines?: boolean }).boldLines;
         delete (merged as { qcDisplayMode?: unknown }).qcDisplayMode;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;
+        delete (merged as { clipExportQuality?: string }).clipExportQuality;
         return merged;
       },
     },

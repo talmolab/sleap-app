@@ -8,7 +8,6 @@ import { describe, it, expect } from "../bun-test";
 import { renderInstances, type RenderedInstance } from "@/canvas/SkeletonRenderer";
 import {
   clipOverlayRenderOptions,
-  clipScalePreset,
   clipTrailStyle,
   initialClipOverlayStyle,
   runClipExport,
@@ -178,15 +177,6 @@ describe("renderer options used by clips", () => {
     const { ctx, lineWidths } = recordingCtx();
     renderInstances(ctx, [inst()], { ...base, showNodes: false, lineWidth: 5 });
     expect(lineWidths).toContain(5);
-  });
-});
-
-describe("clipScalePreset (PyQt's Quality presets)", () => {
-  it("names the preset a scale matches, else custom", () => {
-    expect(clipScalePreset(0.25)).toBe("preview");
-    expect(clipScalePreset(0.5)).toBe("draft");
-    expect(clipScalePreset(1)).toBe("final");
-    expect(clipScalePreset(0.7)).toBe("custom");
   });
 });
 

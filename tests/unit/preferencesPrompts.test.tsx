@@ -323,9 +323,7 @@ describe("export defaults", () => {
 
   it("the Preferences rows change what the dialogs open on", async () => {
     const st = usePreferencesStore.getState();
-    await st.applySetting("files.clipExportQuality", "low");
     await st.applySetting("files.exportPackageLevel", "user");
-    expect(useAppStore.getState().clipExportQuality).toBe("low");
     expect(useAppStore.getState().exportPackageLevel).toBe("user");
     // The unlabeled-points choice only matters for SLP 2.x.
     expect(getSetting("files.exportUnlabeledAs")!.hidden!()).toBe(true);

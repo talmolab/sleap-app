@@ -46,12 +46,6 @@ const UNLABELED: SelectOption[] = [
   { value: "absent", label: "Save as absent" },
   { value: "error", label: "Refuse to export" },
 ];
-const CLIP_QUALITY: SelectOption[] = [
-  { value: "low", label: "Low (smallest file)" },
-  { value: "medium", label: "Medium" },
-  { value: "high", label: "High" },
-  { value: "very-high", label: "Very high (largest file)" },
-];
 
 export const FILES_SETTINGS: SettingDef[] = [
   {
@@ -151,19 +145,6 @@ export const FILES_SETTINGS: SettingDef[] = [
     format: labelOf(UNLABELED),
     hidden: () => useAppStore.getState().exportSlpVersion !== "v2",
     ...appSetting("exportUnlabeledAs"),
-  },
-  {
-    id: "files.clipExportQuality",
-    page: "files",
-    section: "Clips",
-    label: "Clip quality",
-    description: "Quality of exported clips. Higher looks better and makes larger files.",
-    docs: "guides/videos#exporting-a-labeled-clip",
-    alsoIn: "File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality",
-    aliases: ["bitrate", "video export", "mp4", "export defaults"],
-    control: { kind: "select", options: CLIP_QUALITY },
-    format: labelOf(CLIP_QUALITY),
-    ...appSetting("clipExportQuality"),
   },
   {
     id: "files.clipOpenWhenDone",
