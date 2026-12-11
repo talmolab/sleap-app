@@ -114,6 +114,12 @@ import {
   PLACE_CLICK_MAX_MOVE_PX,
 } from "@/lib/canvasGestures";
 import {
+  PAN_CLICK_MAX_MOVE_PX,
+  panModePress,
+  resolveWheelGesture,
+  wheelZoomFactor,
+} from "@/lib/canvasNavigation";
+import {
   isZoomBoxGesture,
   frameToRotated,
   isZoomBoxTooSmall,
@@ -559,6 +565,17 @@ export function VideoPlayer() {
     x: number;
     y: number;
     moved: number;
+  } | null>(null);
+
+  // A pan-mode press off a user node: a drag pans, a click (no movement past
+  // PAN_CLICK_MAX_MOVE_PX) selects on release, as in select mode. x/y = scene.
+  const panClickRef = useRef<{
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+    shiftKey: boolean;
+    moved: boolean;
   } | null>(null);
 
   // Track cursor scene position for placement-mode inset
@@ -3449,20 +3466,29 @@ export function VideoPlayer() {
           instances, x, y, nt,
           showLabels ? { zoom, markerSize, nodeLabelSize } : undefined
         );
-        if (hit && !instances[hit.instanceIdx]?.isPredicted) {
-          // Node hit in pan mode — fall through to normal node drag handling below
-        } else if (isZoomBoxGesture(e)) {
+        const st = useAppStore.getState();
+        const press = panModePress({
+          onUserNode: !!hit && !instances[hit.instanceIdx]?.isPredicted,
+          // Placement clicks place nodes in pan mode too.
+          placingNodes: st.labelingMode === "place" && !!st.instance && !("score" in st.instance),
+          zoomBoxGesture: isZoomBoxGesture(e),
+        });
+        if (press === "zoom-box") {
           // Alt+drag off a node draws a zoom box in pan mode too (PyQt).
           e.preventDefault();
           setInteractionMode("zoomBox");
           setZoomBox({ x1: x, y1: y, x2: x, y2: y });
           return;
-        } else {
+        }
+        if (press === "pan") {
           e.preventDefault();
           setIsPanning(true);
           setPanStart({ x: e.clientX - panX, y: e.clientY - panY });
+          // Released without moving, it's a click: handleMouseUp selects.
+          panClickRef.current = { clientX: e.clientX, clientY: e.clientY, x, y, shiftKey: e.shiftKey, moved: false };
           return;
         }
+        // "default": a user node (drag it) or a placement click, handled below.
       }
 
       // Area-delete mode: start drawing the delete rectangle
@@ -3839,6 +3865,10 @@ export function VideoPlayer() {
 
       // Handle panning
       if (isPanning) {
+        const click = panClickRef.current;
+        if (click && Math.hypot(e.clientX - click.clientX, e.clientY - click.clientY) > PAN_CLICK_MAX_MOVE_PX) {
+          click.moved = true;
+        }
         // A placement press only pans once it moves past the click threshold.
         const pend = pendingPlace.current;
         if (pend) {
@@ -4091,6 +4121,45 @@ export function VideoPlayer() {
     [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, scaleCornerAt, fw, fh]
   );
 
+  // A click in pan mode (pressed off a user node, released without moving):
+  // select the prediction node or instance under it, or clear the selection,
+  // like the same click in select mode (minus the selection box).
+  const selectAtClick = useCallback(
+    (click: { x: number; y: number; shiftKey: boolean }) => {
+      const instances = renderedInstancesRef.current;
+      const store = useAppStore.getState();
+      const lf = store.labeledFrame;
+      if (useModelOverlayStore.getState().selected) useModelOverlayStore.getState().setSelected(null);
+      const nodeHit = hitTestNode(
+        instances, click.x, click.y, (markerSize * 2) / (baseScale * zoom),
+        showLabels ? { zoom, markerSize, nodeLabelSize } : undefined
+      );
+      if (nodeHit) {
+        setSelectedNodes(new Set([makeNodeKey(nodeHit.instanceIdx, nodeHit.nodeIdx)]));
+        if (lf) store.setInstance(lf.instances[nodeHit.instanceIdx]);
+        return;
+      }
+      const instHit = hitTestInstance(instances, click.x, click.y, 30 / (baseScale * zoom));
+      if (instHit !== null) {
+        if (lf) {
+          store.setInstance(lf.instances[instHit]);
+          const keys = new Set<string>();
+          instances[instHit].nodes.forEach((n, nIdx) => {
+            if (n.visible) keys.add(makeNodeKey(instHit, nIdx));
+          });
+          setSelectedNodes(click.shiftKey ? (prev) => new Set([...prev, ...keys]) : keys);
+        }
+        return;
+      }
+      if (!click.shiftKey) {
+        setSelectedNodes(new Set());
+        hintIfPredictionsRemain(store.instance, store.labeledFrame);
+        store.setInstance(null);
+      }
+    },
+    [markerSize, baseScale, zoom, showLabels, nodeLabelSize]
+  );
+
   const handleMouseUp = useCallback(() => {
     // Skeleton builder: end any place-drag or connect-pen gesture.
     if (useAppStore.getState().skeletonBuildMode) {
@@ -4193,6 +4262,9 @@ export function VideoPlayer() {
 
     if (isPanning) {
       setIsPanning(false);
+      const click = panClickRef.current;
+      panClickRef.current = null;
+      if (click && !click.moved) selectAtClick(click);
     }
 
     if (interactionMode === "roi" && roiStart && roiEnd) {
@@ -4280,9 +4352,9 @@ export function VideoPlayer() {
         s.bumpOverlayVersion();
       }
     }
-  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi]);
+  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi, selectAtClick]);
 
-  // Zoom with mouse wheel (towards pointer), Alt+Scroll for rotation
+  // Wheel: zoom toward the pointer or pan (Preferences ▸ Scroll wheel), Alt+Scroll rotates
   // Use native event listener with { passive: false } so preventDefault() works
   useEffect(() => {
     const container = containerRef.current;
@@ -4291,8 +4363,11 @@ export function VideoPlayer() {
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
 
+      // Rotate (Alt), zoom or pan: see resolveWheelGesture (#278/#282).
+      const gesture = resolveWheelGesture(e, useAppStore.getState().scrollWheelAction);
+
       // Alt+Scroll: rotate selected instance
-      if (e.altKey) {
+      if (gesture === "rotate") {
         const currentInstance = useAppStore.getState().instance;
         if (currentInstance && !("score" in currentInstance)) {
           // View only: nothing rotates.
@@ -4333,12 +4408,7 @@ export function VideoPlayer() {
       // Reset rotation snapshot tracking when not using alt
       rotationSnapshotTaken.current = false;
 
-      // Decide the gesture — ZOOM or PAN (#278/#282). Plain scroll PANS (mouse
-      // wheel and trackpad two-finger alike); only Ctrl+scroll ZOOMS. Fully
-      // deterministic and device-agnostic — no trying to tell a mouse wheel from
-      // a trackpad pan. A trackpad *pinch* also zooms because the browser
-      // synthesizes ctrlKey for it.
-      if (!e.ctrlKey) {
+      if (gesture === "pan") {
         // Pan by the raw scroll delta (mouse wheel / side wheel / trackpad
         // two-finger). Reuse constrainPan so the image can't be flung
         // off-canvas, matching click-drag panning.
@@ -4358,12 +4428,9 @@ export function VideoPlayer() {
         return;
       }
 
-      // ZOOM (Ctrl+scroll or trackpad pinch), anchored at the cursor.
-      // Normalize deltaY for different input devices
-      let delta = e.deltaY;
-      if (e.deltaMode === 1) delta *= 40; // line mode
-      delta = Math.max(-100, Math.min(100, delta)); // Clamp
-      const zoomFactor = Math.exp(-delta * 0.004);
+      // ZOOM toward the cursor: a plain scroll (Scroll wheel: Zoom), or
+      // Ctrl+scroll / trackpad pinch at the pinch rate.
+      const zoomFactor = wheelZoomFactor(e, e.ctrlKey);
 
       const rect = container.getBoundingClientRect();
       const mx = e.clientX - rect.left;
@@ -4636,7 +4703,7 @@ export function VideoPlayer() {
         ref={containerRef}
         className={cn(
           "flex-1 relative overflow-hidden bg-background min-h-0",
-          pickingAnchor ? "cursor-crosshair" : instanceSequencePick ? "cursor-crosshair" : skeletonBuildMode ? (skeletonBuildStage === "connect" ? "cursor-crosshair" : "cursor-cell") : imageFeatureRoiDrawActive ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : isZoomDragging ? "cursor-zoom-in" : (shouldPan && isCmdHeld) ? "cursor-zoom-in" : shouldPan ? "cursor-grab" : isDragging ? "cursor-grabbing" : areaDeleteMode ? "cursor-crosshair" : interactionMode === "marquee" ? "cursor-crosshair" : interactionMode === "zoomBox" ? "cursor-zoom-in" : isPlacingNodes ? "cursor-cell" : hoveredNode ? "cursor-pointer" : "cursor-default"
+          pickingAnchor ? "cursor-crosshair" : instanceSequencePick ? "cursor-crosshair" : skeletonBuildMode ? (skeletonBuildStage === "connect" ? "cursor-crosshair" : "cursor-cell") : imageFeatureRoiDrawActive ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : isZoomDragging ? "cursor-zoom-in" : (shouldPan && isCmdHeld) ? "cursor-zoom-in" : (shouldPan && !hoveredNode) ? "cursor-grab" : shouldPan ? "cursor-pointer" : isDragging ? "cursor-grabbing" : areaDeleteMode ? "cursor-crosshair" : interactionMode === "marquee" ? "cursor-crosshair" : interactionMode === "zoomBox" ? "cursor-zoom-in" : isPlacingNodes ? "cursor-cell" : hoveredNode ? "cursor-pointer" : "cursor-default"
         )}
         style={bboxHoverCursor && !isPanning && !shouldPan ? { cursor: bboxHoverCursor } : undefined}
         onMouseMove={crosshairActive ? handleCrosshairMove : undefined}
@@ -5039,7 +5106,7 @@ export function VideoPlayer() {
               <TooltipContent side="top">
                 <p>
                   {defaultToPan
-                    ? "Pan mode: dragging moves the view. Hold Space to select points; press P to switch."
+                    ? "Pan mode: dragging moves the view; click to select, drag a node to move it. Hold Space to draw a selection box; press P to switch."
                     : "Select mode: click and drag points. Hold Space to pan; press P to switch."}
                 </p>
               </TooltipContent>

@@ -39,8 +39,9 @@ Once you have a model, **Copy Predictions** turns labeling into correction.
   to select every node of the selected instance, then drag one of them.
 - **Rotate** the selected instance: hold ++alt++ and scroll.
 - **Select several nodes**: ++alt+shift++-click a node to add it to the
-  selection, or remove it; drag on empty canvas to draw a selection box (hold
-  ++shift++ to add to the selection).
+  selection, or remove it; hold ++space++ and drag on empty canvas to draw a
+  selection box (hold ++shift++ too to add to the selection). In select mode
+  (++p++), a plain drag on empty canvas draws the box.
 - **Add missing nodes**: double-click a user instance to give the nodes it's
   missing a position (for example after adding a node to the skeleton). They're
   placed from your other labeled instances, as non-visible nodes to drag into

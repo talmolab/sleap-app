@@ -523,20 +523,20 @@ describe("appStore", () => {
   });
 
   describe("defaultToPan", () => {
-    it("defaults to false", () => {
-      expect(useAppStore.getState().defaultToPan).toBe(false);
+    it("defaults to true (pan mode)", () => {
+      expect(useAppStore.getState().defaultToPan).toBe(true);
     });
 
     it("can be toggled", () => {
       useAppStore.getState().toggle("defaultToPan");
-      expect(useAppStore.getState().defaultToPan).toBe(true);
-      useAppStore.getState().toggle("defaultToPan");
       expect(useAppStore.getState().defaultToPan).toBe(false);
+      useAppStore.getState().toggle("defaultToPan");
+      expect(useAppStore.getState().defaultToPan).toBe(true);
     });
 
     it("can be set directly", () => {
-      useAppStore.getState().set("defaultToPan", true);
-      expect(useAppStore.getState().defaultToPan).toBe(true);
+      useAppStore.getState().set("defaultToPan", false);
+      expect(useAppStore.getState().defaultToPan).toBe(false);
     });
   });
 

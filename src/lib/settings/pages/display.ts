@@ -22,6 +22,11 @@ const COLOR_BY_OPTIONS = [
   { value: "edge", label: "Edge" },
 ];
 
+const SCROLL_WHEEL_OPTIONS = [
+  { value: "zoom", label: "Zoom" },
+  { value: "pan", label: "Pan" },
+];
+
 export const DISPLAY_SETTINGS: SettingDef[] = [
   // --- Color
   {
@@ -270,12 +275,24 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     page: "display",
     section: "Mouse",
     label: "Start in pan mode",
-    description: "Dragging the frame pans instead of selecting. P switches for the moment.",
+    description: "Dragging the frame moves the view; clicks still select. Off: dragging draws a selection box. P switches.",
     docs: "guides/view#zoom-and-pan",
     alsoIn: "View ▸ Default to Pan Mode · P",
     control: { kind: "toggle" },
     format: onOff,
     ...appSetting("defaultToPan"),
+  },
+  {
+    id: "display.scrollWheelAction",
+    page: "display",
+    section: "Mouse",
+    label: "Scroll wheel",
+    description: "Zoom: scrolling zooms at the pointer; Shift + scroll pans. Pan: scrolling pans; Ctrl + scroll zooms.",
+    docs: "guides/view#zoom-and-pan",
+    aliases: ["mouse wheel", "trackpad", "zoom", "scroll to zoom", "two-finger pan"],
+    control: { kind: "select", options: SCROLL_WHEEL_OPTIONS },
+    format: (v) => SCROLL_WHEEL_OPTIONS.find((o) => o.value === v)?.label ?? String(v),
+    ...appSetting("scrollWheelAction"),
   },
 ];
 

@@ -34,18 +34,27 @@ With the mouse and trackpad:
 
 | Gesture | Does |
 |---|---|
-| Scroll (wheel or two-finger) | Pan |
+| Scroll (wheel or two-finger) | Zoom toward the pointer |
+| ++shift++ + scroll, or scroll sideways | Pan |
 | ++ctrl++ + scroll | Zoom toward the pointer (++ctrl++ on macOS too) |
 | Trackpad pinch | Zoom, in Chrome and Edge |
+| Drag on the frame | Pan (in pan mode, the default) |
+| Click | Select the instance or prediction under the pointer, or clear the selection |
 | Middle-button drag | Pan |
-| Hold ++space++ and drag | Pan (a quick tap of ++space++ plays or pauses instead) |
-| Drag on empty canvas | Draw a selection box |
+| Hold ++space++ and drag | Draw a selection box in pan mode; pan in select mode (a quick tap of ++space++ plays or pauses instead) |
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it; ++alt++ + double-click resets the zoom. Either turns off **Fit View to Instances** |
 
-**Default to Pan Mode** (++p++) makes a plain drag pan instead of drawing a
-selection box — handy when you're reviewing rather than editing. You can still
-drag nodes in pan mode. In pan mode, ++space++-drag selects instead, ++cmd++ /
+**Pan mode** is on by default: a plain drag moves the view, a click still
+selects, and you can still drag nodes (and place them in placement mode). In
+pan mode, ++space++-drag draws a selection box instead, ++cmd++ /
 ++ctrl++-drag zooms, and double-clicking empty canvas resets the view.
+**View ▸ Default to Pan Mode** (++p++) switches to select mode, where a plain
+drag on empty canvas draws a selection box, ++space++-drag pans, and
+double-clicking empty canvas adds an instance there.
+
+Scrolling zooms by default. If you'd rather pan with a two-finger trackpad
+swipe, set **Preferences ▸ Display ▸ Scroll wheel** to **Pan**; then
+++ctrl++ + scroll (or a pinch) zooms.
 
 Two aids for precision work:
 
