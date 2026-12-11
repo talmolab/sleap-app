@@ -84,6 +84,9 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   if (c.flipTest) out.push("Flip test");
   if (c.rescore) out.push("Rescore");
   if (isBoxPipeline(c.pipeline) && c.bboxNmsIou != null) out.push("Box overlap (NMS IoU)");
+  if (c.rescore && c.rescoreThreshold != null) out.push("Rescore keypoint threshold");
+  if (isBoxPipeline(c.pipeline) && (c.inferMaxHeight != null || c.inferMaxWidth != null)) out.push("Detector input size");
+  if (isBoxPipeline(c.pipeline) && c.trimInstances === false) out.push("Trim unused instance slots: off");
   if (c.slpVersion && c.slpVersion !== D.slpVersion) out.push("Output SLP format");
   if (
     (c.pipeline === "bottom-up" || c.pipeline === "bottom-up-id") &&

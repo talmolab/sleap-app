@@ -1,0 +1,159 @@
+/**
+ * Box inference (#659): "Poses on Boxes" (sleap-nn 0.4 `predict --boxes`),
+ * the rescore threshold, a DETR's inference input size, trimming instance
+ * slots, Connect fields, and box detectors (saved with no skeleton) in
+ * multi-skeleton plans.
+ */
+import { describe, it, expect } from "../bun-test";
+import {
+  Instance,
+  LabeledFrame,
+  Labels,
+  PredictedBoundingBox,
+  PredictedInstance,
+  Skeleton,
+  UserBoundingBox,
+  Video,
+} from "@talmolab/sleap-io.js";
+import { buildInferenceArgs, givenBoxesArg } from "@/platform/inferenceArgs";
+import { buildPostTrainingInferenceConfig } from "@/stores/trainingStore";
+import { boxInferenceProblem, linkPosesToDrawnBoxes, projectWithSeedBoxes, seedBoxCount, seedEmbedPairs } from "@/lib/boxInference";
+import { knownPredictionVideos } from "@/lib/predictionVideoMatch";
+import { headTypeMatches } from "@/lib/bboxModels";
+import { pipelineModelsProblem } from "@/lib/modelDiscovery";
+import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
+import { remoteIgnoredSettings } from "@/lib/remoteInferenceSupport";
+import { planMultiSkeletonInference, pickModelsForSkeletons, type ModelInfo } from "@/lib/multiSkeletonInference";
+import { sanitizeSavedInferenceSettings } from "@/lib/inferenceSettings";
+
+const base = buildPostTrainingInferenceConfig({ modelType: "top_down_bbox", modelPaths: ["/m/ci"], inferenceTarget: "user_labeled", videoIndex: 0 });
+const args = (over: Record<string, unknown>) => buildInferenceArgs({ ...base, ...over }, { dataPath: "/p.slp", outputPath: "/o.slp" });
+
+function project() {
+  const sk = new Skeleton({ nodes: ["a", "b"], name: "s" });
+  const video = new Video({ filename: "/v/main.mp4", backendMetadata: { shape: [10, 480, 640, 1] }, openBackend: false });
+  const inst = Instance.fromArray([[10, 10], [40, 30]], sk);
+  const lf0 = new LabeledFrame({ video, frameIdx: 0, instances: [inst] });
+  lf0.bboxes.push(new UserBoundingBox({ x1: 5, y1: 5, x2: 45, y2: 35, category: "mouse", instance: inst }));
+  lf0.bboxes.push(new PredictedBoundingBox({ x1: 6, y1: 6, x2: 44, y2: 34, score: 0.8 }));
+  const lf3 = new LabeledFrame({ video, frameIdx: 3 });
+  lf3.bboxes.push(new UserBoundingBox({ x1: 100, y1: 100, x2: 150, y2: 140 }));
+  const labels = new Labels({ labeledFrames: [lf0, lf3], skeletons: [sk], videos: [video] });
+  return { labels, lf0, lf3, sk, video };
+}
+
+describe("Poses on Boxes: command line", () => {
+  it("passes the seed boxes, never a video index or frame filter", () => {
+    const gt = args({ pipeline: "pose-from-boxes", givenBoxes: "gt", excludeUserLabeled: true });
+    expect(gt.slice(gt.indexOf("--boxes"), gt.indexOf("--boxes") + 2)).toEqual(["--boxes", "gt"]);
+    for (const flag of ["--video_index", "--only_labeled_frames", "--exclude_user_labeled", "--frames"]) expect(gt).not.toContain(flag);
+    const file = args({ pipeline: "pose-from-boxes", givenBoxes: "drawn", givenBoxesPath: "/tmp/seeds.slp", boxScoreThreshold: 0.3 });
+    expect(file).toContain("/tmp/seeds.slp");
+    expect(file[file.indexOf("--box_score_threshold") + 1]).toBe("0.3");
+    expect(() => args({ pipeline: "pose-from-boxes", givenBoxes: "predicted" })).toThrow(/seed boxes/);
+    expect(givenBoxesArg({ givenBoxes: "gt" })).toBe("gt");
+  });
+
+  it("sends the rescore threshold, a DETR input size and the trim opt-out where they apply", () => {
+    const a = args({ pipeline: "top-down-bbox", modelPaths: ["/d", "/c"], rescore: true, rescoreThreshold: 0.3, inferMaxHeight: 480, inferMaxWidth: 640, trimInstances: false, precision: "fp16-encoder" });
+    expect(a[a.indexOf("--rescore_threshold") + 1]).toBe("0.3");
+    expect(a[a.indexOf("--max_height") + 1]).toBe("480");
+    expect(a).toContain("--no-trim_instances");
+    expect(a[a.indexOf("--precision") + 1]).toBe("fp16-encoder");
+    const pose = args({ pipeline: "top-down", modelPaths: ["/c", "/ci"], inferMaxHeight: 480, trimInstances: false, rescoreThreshold: 0.3 });
+    for (const flag of ["--max_height", "--no-trim_instances", "--rescore_threshold"]) expect(pose).not.toContain(flag);
+  });
+
+  it("remembers the box options, but not a run's seed file", () => {
+    const saved = sanitizeSavedInferenceSettings({ givenBoxes: "drawn", boxScoreThreshold: 0.2, trimInstances: false, givenBoxesPath: "/tmp/x.slp" });
+    expect(saved.givenBoxes).toBe("drawn");
+    expect(saved.trimInstances).toBe(false);
+    expect("givenBoxesPath" in saved).toBe(false);
+  });
+});
+
+describe("Poses on Boxes: seed boxes", () => {
+  it("seeds a copy of the project: predicted boxes as they are, drawn boxes as score-1 predicted copies", () => {
+    const { labels, lf0 } = project();
+    expect(projectWithSeedBoxes(labels, "predicted")).toBe(labels);
+    const drawn = projectWithSeedBoxes(labels, "drawn");
+    expect(drawn).not.toBe(labels);
+    expect(drawn.videos).toBe(labels.videos);
+    const f0 = drawn.labeledFrames[0];
+    // The user box stays, the old predicted box is left out, a predicted copy of the drawn box is added.
+    expect(f0.bboxes.map((b) => [b.isPredicted, b.isPredicted ? (b as PredictedBoundingBox).score : null, b.x1] as const)).toEqual([[false, null, 5], [true, 1, 5]]);
+    expect(f0.instances[0]).toBe(lf0.instances[0]);
+    // The project itself is unchanged.
+    expect(lf0.bboxes).toHaveLength(2);
+    expect(drawn.labeledFrames[1].bboxes.filter((b) => b.isPredicted)).toHaveLength(1);
+    expect([seedBoxCount(labels, "predicted"), seedBoxCount(labels, "drawn"), seedBoxCount(labels, "gt")]).toEqual([1, 2, 1]);
+  });
+
+  it("re-embeds only frames whose images live in the project", () => {
+    const { labels } = project();
+    // A video with a file of its own stays a reference.
+    expect(seedEmbedPairs(labels)).toBe(false);
+  });
+
+  it("merges a copy run's videos by position", () => {
+    const { video } = project();
+    const other = new Video({ filename: "/tmp/sleap_inference_boxes_1.slp", backendMetadata: { shape: [10, 480, 640, 1] }, openBackend: false });
+    expect(knownPredictionVideos([other], [video], "copy").get(other)).toBe(video);
+    expect(knownPredictionVideos([other], [video], "project").size).toBe(0);
+  });
+
+  it("hands each pose seeded by a drawn box to that box, and drops the copy", () => {
+    const { labels, lf3, sk } = project();
+    const pose = PredictedInstance.fromArray([[110, 110], [140, 130]], sk, 0.9);
+    lf3.instances.push(pose);
+    lf3.bboxes.push(new PredictedBoundingBox({ x1: 100, y1: 100, x2: 150, y2: 140, score: 1, instance: pose }));
+    expect(linkPosesToDrawnBoxes(labels)).toBe(1);
+    expect(lf3.bboxes).toHaveLength(1);
+    expect(lf3.bboxes[0].isPredicted).toBe(false);
+    expect(lf3.bboxes[0].instance).toBe(pose);
+    // Other predicted boxes stay.
+    expect(labels.labeledFrames[0].bboxes.filter((b) => b.isPredicted)).toHaveLength(1);
+  });
+
+  it("refuses what can't run", () => {
+    expect(boxInferenceProblem({ pipeline: "pose-from-boxes", givenBoxes: "drawn" }, { remote: true, sleapNnVersion: "0.4.0a3" })).toMatch(/this computer/);
+    expect(boxInferenceProblem({ pipeline: "pose-from-boxes", givenBoxes: "predicted" }, { remote: false, sleapNnVersion: "0.4.0a3", seedCount: 0 })).toMatch(/no predicted boxes/);
+    expect(boxInferenceProblem({ pipeline: "top-down-bbox", trimInstances: false }, { remote: false, sleapNnVersion: "0.4.0a2" })).toMatch(/0\.4\.0a3/);
+    expect(boxInferenceProblem({ pipeline: "top-down-bbox", trimInstances: false }, { remote: false, sleapNnVersion: "0.4.0a3" })).toBeNull();
+  });
+
+  it("needs one box-crop pose model", () => {
+    const box = { headKey: "centered_instance", cropMode: "bbox" as const };
+    const fixed = { headKey: "centered_instance", cropMode: "fixed" as const };
+    expect(headTypeMatches("box_crop_model", box)).toBe(true);
+    expect(headTypeMatches("box_crop_model", { headKey: "multi_class_topdown", cropMode: "bbox" as const })).toBe(true);
+    expect(headTypeMatches("box_crop_model", { ...fixed, centroidMethod: "bbox_center" })).toBe(true);
+    expect(headTypeMatches("box_crop_model", fixed)).toBe(false);
+    expect(pipelineModelsProblem("pose-from-boxes", [box])).toBeNull();
+    expect(pipelineModelsProblem("pose-from-boxes", [fixed])).toMatch(/Missing: Box-crop pose model/);
+  });
+});
+
+describe("Connect and multi-skeleton", () => {
+  it("sends the box options to a worker, listed as unapplied without full support", () => {
+    const cfg = { ...base, pipeline: "top-down-bbox" as const, modelPaths: ["/d", "/c"], rescore: true, rescoreThreshold: 0.3, inferMaxWidth: 640, trimInstances: false };
+    const ctx = { dataPath: "/w.slp", pathMappings: {}, videoFrameCounts: [10], currentFrameIdx: 0, activeVideoFrameCount: 10 };
+    const spec = buildRemoteTrackSpecs(cfg, ctx)[0];
+    expect([spec.rescore_threshold, spec.max_width, spec.trim_instances]).toEqual([0.3, 640, false]);
+    expect(remoteIgnoredSettings(cfg)).toEqual(expect.arrayContaining(["Rescore keypoint threshold", "Detector input size", "Trim unused instance slots: off"]));
+  });
+
+  it("pairs a detector saved with no skeleton with each skeleton's box-crop model", () => {
+    const mouse = new Skeleton({ nodes: ["nose", "tail"], name: "mouse" });
+    const pellet = new Skeleton({ nodes: ["center"], name: "pellet" });
+    const det: ModelInfo = { path: "/m/det", headKey: "bbox_detr", cropMode: "fixed", nodeNames: [] };
+    const ci: ModelInfo = { path: "/m/ci", headKey: "centered_instance", cropMode: "bbox", nodeNames: ["nose", "tail"] };
+    const plan = planMultiSkeletonInference([det, ci], [mouse, pellet]);
+    expect(plan.problem).toBeNull();
+    expect(plan.runs.map((r) => [r.skeletonName, r.pipeline, r.modelPaths])).toEqual([["mouse", "top-down-bbox", ["/m/det", "/m/ci"]]]);
+    expect(plan.models.map((m) => [m.path, m.skeletonName])).toEqual([["/m/det", "mouse"], ["/m/ci", "mouse"]]);
+    const alone = planMultiSkeletonInference([det], [mouse, pellet]);
+    expect(alone.models[0].reason).toMatch(/no skeleton/);
+    expect(pickModelsForSkeletons([det, ci], [mouse, pellet])).toEqual(["/m/det", "/m/ci"]);
+  });
+});

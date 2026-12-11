@@ -26,6 +26,7 @@ import {
   type PipelineType,
 } from "@/stores/inferenceStore";
 import { DEFAULT_POSE_NMS_BOX_IOU, isBoxPipeline } from "@/platform/inferenceArgs";
+import { boxInferenceProblem, seedBoxCount } from "@/lib/boxInference";
 import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
 import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
@@ -143,6 +144,7 @@ const PIPELINE_OPTIONS: { value: PipelineType; label: string; desc: string }[] =
     { value: "bottom-up-id", label: "Bottom-Up + ID", desc: "Bottom-up with identity classification." },
     { value: "bbox", label: "Box Detector", desc: "One box-detector model: a box around each animal, no poses. Needs sleap-nn 0.3.5+." },
     { value: "top-down-bbox", label: "Top-Down (Box Crops)", desc: "Two models: box detector + centered instance. Needs sleap-nn 0.3.5+." },
+    { value: "pose-from-boxes", label: "Poses on Boxes", desc: "One box-crop pose model run on boxes you already have (predicted, drawn, or around labeled poses), with no detector. Needs sleap-nn 0.4." },
     { value: "top-down-bbox-id", label: "Top-Down + ID (Box Crops)", desc: "Two models: box detector + multi-class top-down (poses and identity). Needs sleap-nn 0.3.5+." },
     { value: "centroid", label: "Centroid Only", desc: "One centroid model: one point per animal. On a 1-node skeleton that's the whole pose; on a larger skeleton the points are shown as centroids. Needs sleap-nn 0.3.5+." },
   ];
@@ -786,6 +788,13 @@ function InferencePanelContent() {
   const [flipTest, setFlipTest] = useState(DEFAULTS.flipTest ?? false);
   const [rescore, setRescore] = useState(DEFAULTS.rescore ?? false);
   const [bboxNmsIou, setBboxNmsIou] = useState<number | null>(DEFAULTS.bboxNmsIou ?? null);
+  // "Poses on Boxes" and other box options (#659).
+  const [givenBoxes, setGivenBoxes] = useState<"predicted" | "drawn" | "gt">(DEFAULTS.givenBoxes ?? "predicted");
+  const [boxScoreThreshold, setBoxScoreThreshold] = useState<number>(DEFAULTS.boxScoreThreshold ?? 0);
+  const [rescoreThreshold, setRescoreThreshold] = useState<number | null>(DEFAULTS.rescoreThreshold ?? null);
+  const [inferMaxHeight, setInferMaxHeight] = useState<number | null>(DEFAULTS.inferMaxHeight ?? null);
+  const [inferMaxWidth, setInferMaxWidth] = useState<number | null>(DEFAULTS.inferMaxWidth ?? null);
+  const [trimInstances, setTrimInstances] = useState<boolean>(DEFAULTS.trimInstances ?? true);
   const [bboxVisBeta, setBboxVisBeta] = useState<number>(DEFAULTS.bboxVisBeta ?? 0);
   const [probposeThreshold, setProbposeThreshold] = useState<number>(DEFAULTS.probposeThreshold ?? 0);
   const [chiralityView, setChiralityView] = useState<ChiralityView>(DEFAULTS.chiralityView ?? "auto");
@@ -1104,6 +1113,12 @@ function InferencePanelContent() {
     ? remotePredictOptionsV3Problem(predictV3Fields, activeWorkerInfo)
     : null;
   const predictOptionsV3Problem = remoteEnabled ? remoteV3Problem : localV3Problem;
+  // "Poses on Boxes": how many seed boxes the chosen source has.
+  const seedCount = useMemo(
+    () => (pipeline === "pose-from-boxes" ? seedBoxCount(labels, givenBoxes) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- labels are edited in place
+    [pipeline, labels, givenBoxes, editSeq, overlayVersion],
+  );
   // Shown under the pipeline as soon as it's picked, before any model is added.
   // (Several skeletons pick a pipeline per skeleton instead.)
   const pipelineProblem =
@@ -1116,7 +1131,12 @@ function InferencePanelContent() {
       : !multiSkeleton && !trackOnly && remoteEnabled && activeWorkerInfo &&
           isBoxPipeline(pipeline)
         ? (bboxRemoteProblem(activeWorkerInfo.sleapNnVersion) ?? bboxRemoteInferenceProblem(workerFeatures))
-        : null;
+        : !multiSkeleton && !trackOnly
+          ? boxInferenceProblem(
+              { pipeline, trimInstances, givenBoxes },
+              { remote: remoteEnabled, sleapNnVersion, seedCount: pipeline === "pose-from-boxes" ? seedCount : null },
+            )
+          : null;
   // A worker reads its own copy of the project, and sleap-nn (≤ 0.3.5) crashes
   // on frames mixing skeletons: refuse targets that read such frames. Random
   // samples are checked on submit (their frames are drawn then).
@@ -1207,6 +1227,12 @@ function InferencePanelContent() {
         flipTest: (v) => v != null && setFlipTest(v),
         rescore: (v) => v != null && setRescore(v),
         bboxNmsIou: (v) => setBboxNmsIou(v ?? null),
+        givenBoxes: (v) => setGivenBoxes(v ?? "predicted"),
+        boxScoreThreshold: (v) => setBoxScoreThreshold(v ?? 0),
+        rescoreThreshold: (v) => setRescoreThreshold(v ?? null),
+        inferMaxHeight: (v) => setInferMaxHeight(v ?? null),
+        inferMaxWidth: (v) => setInferMaxWidth(v ?? null),
+        trimInstances: (v) => setTrimInstances(v ?? true),
         bboxVisBeta: (v) => setBboxVisBeta(v ?? 0),
         probposeThreshold: (v) => setProbposeThreshold(v ?? 0),
         chiralityView: (v) => v && setChiralityView(v),
@@ -1317,6 +1343,7 @@ function InferencePanelContent() {
       peakThreshold,
       integralRefinement, integralPatchSize,
       precision, uploadBatches, flipTest, rescore, bboxNmsIou,
+      givenBoxes, boxScoreThreshold, rescoreThreshold, inferMaxHeight, inferMaxWidth, trimInstances,
       bboxVisBeta, probposeThreshold, chiralityView, poseNmsOksThreshold, poseNmsBoxIou,
       slpVersion,
       nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
@@ -1545,6 +1572,29 @@ function InferencePanelContent() {
                     <p className="text-[10px] text-muted-foreground">
                       {PIPELINE_OPTIONS.find((o) => o.value === pipeline)?.desc}
                     </p>
+                    {pipeline === "pose-from-boxes" && !trackOnly && (
+                      <div className="space-y-1 pt-1" data-testid="given-boxes">
+                        <PanelFieldLabel
+                          label="Boxes"
+                          help="Which boxes the pose model crops: the project's predicted boxes (from a box detector), the boxes drawn in the project, or a box around each labeled pose (re-predict poses on perfect boxes, e.g. to check the pose model alone)."
+                        />
+                        <Select value={givenBoxes} onValueChange={(v) => setGivenBoxes(v as "predicted" | "drawn" | "gt")} disabled={isRunning}>
+                          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="predicted">Predicted boxes</SelectItem>
+                            <SelectItem value="drawn">Drawn boxes</SelectItem>
+                            <SelectItem value="gt">Around labeled poses</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {givenBoxes !== "gt" && (
+                          <NumField label="Min box score" value={boxScoreThreshold} onChange={setBoxScoreThreshold}
+                            hint="Boxes scoring below this are skipped (drawn boxes score 1)." min={0} max={1} step={0.05} disabled={isRunning} />
+                        )}
+                        <p className="text-[10px] text-muted-foreground" data-testid="given-boxes-count">
+                          {seedCount === 0 ? "None in this project." : `${seedCount} ${givenBoxes === "gt" ? "labeled poses" : "boxes"}; every frame with one is predicted.`}
+                        </p>
+                      </div>
+                    )}
                     {pipelineProblem && (
                       <p className="text-[10px] text-red-400" data-testid="inference-pipeline-problem">{pipelineProblem}</p>
                     )}
@@ -1571,6 +1621,8 @@ function InferencePanelContent() {
                       ? "Add two directories (box detector + centered-instance)."
                       : pipeline === "top-down-bbox-id"
                       ? "Add two directories (box detector + multi-class top-down)."
+                      : pipeline === "pose-from-boxes"
+                      ? "Add one box-crop pose model (centered instance or multi-class top-down)."
                       : isTopDown ? "Add two directories (centroid + centered-instance)." : "Add a model directory."}
                   </p>
                 ) : (
@@ -1640,6 +1692,11 @@ function InferencePanelContent() {
               label="Inference Target"
               help="Which frames to run inference on. Predictions are merged back into the project."
             />
+            {pipeline === "pose-from-boxes" && (
+              <p className="text-[10px] text-muted-foreground" data-testid="pose-from-boxes-target-note">
+                Poses on Boxes predicts every frame that has a box from the chosen source; this target doesn't apply.
+              </p>
+            )}
             <Select
               value={frameRange}
               onValueChange={(v) => {
@@ -1788,7 +1845,8 @@ function InferencePanelContent() {
               {/* Several skeletons: set per skeleton, in the Models tabs. */}
               {!multiSkeleton && (
                 <>
-                  <NumField label="Peak threshold" value={peakThreshold} onChange={setPeakThreshold}
+                  <NumField label={pipeline === "bbox" ? "Box score threshold" : "Peak threshold"} value={peakThreshold} onChange={setPeakThreshold}
+                    hint={pipeline === "bbox" ? "A box detector keeps boxes scoring at least this (--peak_threshold)." : undefined}
                     min={0} max={1} step={0.05} disabled={isRunning} />
 
                   {isBoxPipeline(pipeline) && !trackOnly && (
@@ -1804,7 +1862,7 @@ function InferencePanelContent() {
                   )}
 
                   <div className="space-y-1">
-                    <NumField label="Max instances" value={maxInstances ?? 0}
+                    <NumField label={pipeline === "bbox" ? "Max boxes per frame" : "Max instances"} value={maxInstances ?? 0}
                       onChange={(v) => setMaxInstances(v)} min={1} max={100} disabled={isRunning || noMaxInstances} />
                     <Check label="No limit" checked={noMaxInstances}
                       onChange={(v) => { setNoMaxInstances(v); if (!v && maxInstances === null) setMaxInstances(2); }}
@@ -2218,6 +2276,11 @@ function InferencePanelContent() {
           setFlipTest(DEFAULTS.flipTest ?? false);
           setRescore(DEFAULTS.rescore ?? false);
           setBboxNmsIou(DEFAULTS.bboxNmsIou ?? null);
+          setRescoreThreshold(DEFAULTS.rescoreThreshold ?? null);
+          setInferMaxHeight(DEFAULTS.inferMaxHeight ?? null);
+          setInferMaxWidth(DEFAULTS.inferMaxWidth ?? null);
+          setTrimInstances(DEFAULTS.trimInstances ?? true);
+          setBoxScoreThreshold(DEFAULTS.boxScoreThreshold ?? 0);
           setBboxVisBeta(DEFAULTS.bboxVisBeta ?? 0);
           setProbposeThreshold(DEFAULTS.probposeThreshold ?? 0);
           setChiralityView(DEFAULTS.chiralityView ?? "auto");
@@ -2266,6 +2329,7 @@ function InferencePanelContent() {
           peakThreshold, maxInstances: noMaxInstances ? null : maxInstances,
           integralRefinement, integralPatchSize,
           precision, uploadBatches, flipTest, rescore, bboxNmsIou,
+          rescoreThreshold, inferMaxHeight, inferMaxWidth, trimInstances,
           bboxVisBeta, probposeThreshold, chiralityView, poseNmsOksThreshold, poseNmsBoxIou,
           slpVersion,
           nPoints, maxEdgeLengthRatio, distPenaltyWeight, minLineScores,
@@ -2318,6 +2382,10 @@ function InferencePanelContent() {
           if ("flipTest" in updates) setFlipTest(updates.flipTest!);
           if ("rescore" in updates) setRescore(updates.rescore!);
           if ("bboxNmsIou" in updates) setBboxNmsIou(updates.bboxNmsIou!);
+          if ("rescoreThreshold" in updates) setRescoreThreshold((updates.rescoreThreshold as number | null | undefined) ?? null);
+          if ("inferMaxHeight" in updates) setInferMaxHeight((updates.inferMaxHeight as number | null | undefined) ?? null);
+          if ("inferMaxWidth" in updates) setInferMaxWidth((updates.inferMaxWidth as number | null | undefined) ?? null);
+          if ("trimInstances" in updates) setTrimInstances((updates.trimInstances as boolean | undefined) ?? true);
           if ("bboxVisBeta" in updates) setBboxVisBeta(updates.bboxVisBeta!);
           if ("probposeThreshold" in updates) setProbposeThreshold(updates.probposeThreshold!);
           if ("chiralityView" in updates) setChiralityView(updates.chiralityView!);

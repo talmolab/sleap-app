@@ -696,13 +696,38 @@ export async function runInference(
   // none) — pointing it at the video file errors with "Tracking-only mode
   // requires --data_path to be a .slp file." Verified against a real run.
   let videoDataPath: string | null = null;
-  if (!config.trackOnly && config.videoIndex !== "all") {
+  // "Poses on Boxes" needs the .slp (sleap-nn refuses --boxes with a video file or --video_index).
+  if (!config.trackOnly && config.videoIndex !== "all" && config.pipeline !== "pose-from-boxes") {
     const { useAppStore } = await import("@/stores/appStore");
     const video = useAppStore.getState().labels?.videos[config.videoIndex] ?? null;
     const filename = video?.filename;
     if (video && !video.hasEmbeddedImages && typeof filename === "string") {
       videoDataPath = filename;
     }
+  }
+
+  // "Poses on Boxes" (#659): sleap-nn reads seed boxes from a .slp's predicted
+  // boxes. Write the project (from memory, so unsaved boxes count) to a temp
+  // .slp used as both --data_path and --boxes: as it is for predicted boxes,
+  // or with a score-1 predicted copy of each drawn box. "gt" needs no file.
+  if (config.pipeline === "pose-from-boxes" && config.givenBoxes !== "gt") {
+    const { useAppStore } = await import("@/stores/appStore");
+    const { projectWithSeedBoxes, seedEmbedPairs } = await import("@/lib/boxInference");
+    const labels = useAppStore.getState().labels;
+    if (!labels) throw new Error("No project loaded");
+    const seeded = projectWithSeedBoxes(labels, config.givenBoxes === "drawn" ? "drawn" : "predicted");
+    const { writeFile } = await import("@tauri-apps/plugin-fs");
+    const seededPath = await join(tmp, `sleap_inference_boxes_${ts}.slp`);
+    // A video embedded in the project (.pkg.slp) has no file a copy could
+    // reference: re-embed just its frames. Videos with their own file stay references.
+    const embed = seedEmbedPairs(seeded);
+    const bytes = nativeSlp3
+      ? await saveSlpToBytes(seeded, { embed })
+      : await saveSlpToBytes(seeded, legacyV2WriteOptions({ embed }));
+    await writeFile(seededPath, bytes);
+    console.log("[inference] Wrote the project with its seed boxes to %s", seededPath);
+    dataPath = seededPath;
+    config = { ...config, givenBoxesPath: seededPath };
   }
 
   // The current-frame index for frameRange === "frame" (needs the app store).

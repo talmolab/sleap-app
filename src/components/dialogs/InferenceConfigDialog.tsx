@@ -65,7 +65,14 @@ export interface InferenceConfigValues extends TrackerOptions {
   uploadBatches: boolean;
   flipTest: boolean;
   rescore: boolean;
+  /** `--rescore_threshold` (null = sleap-nn's 0.2). */
+  rescoreThreshold: number | null;
   bboxNmsIou: number | null;
+  /** Box pipelines: a smaller DETR input at inference (`--max_height` / `--max_width`). */
+  inferMaxHeight: number | null;
+  inferMaxWidth: number | null;
+  /** Box pipelines: false sends `--no-trim_instances`. */
+  trimInstances: boolean;
   bboxVisBeta: number;
   probposeThreshold: number;
   chiralityView: ChiralityView;
@@ -1106,6 +1113,7 @@ export function InferenceConfigDialog({
                   <SelectContent>
                     <SelectItem value="32">32 (fp32)</SelectItem>
                     <SelectItem value="bf16-encoder">bf16-encoder</SelectItem>
+                    <SelectItem value="fp16-encoder">fp16-encoder</SelectItem>
                     <SelectItem value="bf16">bf16</SelectItem>
                     <SelectItem value="fp16">fp16</SelectItem>
                   </SelectContent>
@@ -1132,6 +1140,24 @@ export function InferenceConfigDialog({
                 checked={v.rescore}
                 onChange={(val) => onUpdate({ rescore: val })}
               />
+              {v.rescore && (
+                <Field
+                  label="Rescore Keypoint Threshold"
+                  id="field-rescorethreshold"
+                  hint="With Rescore Instances: keypoints scoring below this don't count toward the mean (--rescore_threshold). Empty uses sleap-nn's 0.2."
+                >
+                  <NumberInput
+                    nullable
+                    value={v.rescoreThreshold}
+                    onCommit={(n) => onUpdate({ rescoreThreshold: n })}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    placeholder="0.2"
+                    className="h-9 text-sm"
+                  />
+                </Field>
+              )}
               {/* Box detectors only: the value isn't sent for other pipelines. */}
               {isBoxPipeline(pipeline as PipelineType) && (
                 <Field
@@ -1151,6 +1177,8 @@ export function InferenceConfigDialog({
                   />
                 </Field>
               )}
+              {/* Keypoint DETR detectors only, so box pipelines only. */}
+              {isBoxPipeline(pipeline as PipelineType) && (
               <Field
                 label="BBox Visibility Beta"
                 id="field-bboxvisbeta"
@@ -1164,6 +1192,31 @@ export function InferenceConfigDialog({
                   className="h-9 text-sm"
                 />
               </Field>
+              )}
+              {isBoxPipeline(pipeline as PipelineType) && (
+                <Field
+                  label="Detector Input Size (h × w)"
+                  id="field-infermaxsize"
+                  hint="Run the detector at a different input size than it trained at (--max_height / --max_width), e.g. smaller for speed with a DETR. Empty keeps the training size."
+                >
+                  <div className="flex items-center gap-2">
+                    <NumberInput nullable integer value={v.inferMaxHeight} onCommit={(n) => onUpdate({ inferMaxHeight: n })} min={32} step={32}
+                      placeholder="Trained" className="h-9 text-sm" aria-label="Detector input height" />
+                    <span className="text-sm">×</span>
+                    <NumberInput nullable integer value={v.inferMaxWidth} onCommit={(n) => onUpdate({ inferMaxWidth: n })} min={32} step={32}
+                      placeholder="Trained" className="h-9 text-sm" aria-label="Detector input width" />
+                  </div>
+                </Field>
+              )}
+              {isBoxPipeline(pipeline as PipelineType) && (
+                <Toggle
+                  label="Trim Unused Instance Slots"
+                  id="field-triminstances"
+                  hint="sleap-nn >= 0.4.0a3 carries only the instance slots in use after a detector (faster; the saved predictions are the same). Turn off for the older behavior (--no-trim_instances)."
+                  checked={v.trimInstances}
+                  onChange={(val) => onUpdate({ trimInstances: val })}
+                />
+              )}
               <Field
                 label="ProbPose Threshold"
                 id="field-probposethreshold"
