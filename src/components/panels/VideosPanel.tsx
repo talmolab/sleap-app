@@ -541,6 +541,8 @@ export function VideosPanel() {
   const commitReplace = (oldVideo: Video, newVideo: Video) => {
     if (!labels) return;
     const { trimmed } = applyVideoReplacement(labels, oldVideo, newVideo);
+    // Not an undo step, and older steps still point at the old video.
+    commandContext.reset();
     setVideo(newVideo);
     setFrameIdx(Math.min(frameIdx, (newVideo.shape?.[0] ?? 1) - 1));
     markChanged();
@@ -606,6 +608,9 @@ export function VideosPanel() {
     const wasCurrent = video === currentVideo;
     const next = nextSelectedVideo(labels.videos, video);
     labels.removeVideo(video);
+    // Not an undo step ("This can't be undone"), and older steps could bring
+    // back labels on the removed video.
+    commandContext.reset();
     if (wasCurrent) {
       // The store's `video` state is nullable; the typed `setVideo` action
       // narrows to Video, so cast when clearing after the last video is gone.

@@ -976,7 +976,7 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("blocks SLP 3.0 worker-file labels on a 0.3.5 worker for both Train and Inference, allows on 0.4.0a0", async () => {
+  it("blocks SLP 3.0 worker-file labels on a 0.3.5 worker and on 0.4.0a4 for both Train and Inference, allows on 0.4.0a5", async () => {
     const slp3Labels = makeWorkerLabels();
     slp3Labels.sourceFormat = Object.freeze({
       formatId: 3.0,
@@ -995,26 +995,32 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     });
     loadWorkerLabelsResult = slp3Labels;
 
-    // Train on 0.3.5 -> blocked
-    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.3.5") } });
-    renderWizard();
-    await loadViaBrowse();
-    await waitFor(() =>
-      expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("SLP 3.0"),
-    );
-    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
+    for (const version of ["0.3.5", "0.4.0a4"]) {
+      // Train -> blocked
+      cleanup();
+      useConnectStore.setState({ workerInfo: { [WORKER_ID]: info(version) } });
+      renderWizard();
+      await loadViaBrowse();
+      await waitFor(() =>
+        expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("SLP 3.0"),
+      );
+      expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain(
+        "Update sleap-nn to 0.4.0a5 or newer",
+      );
+      expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
 
-    // Inference on 0.3.5 -> blocked
-    switchToInference();
-    fireEvent.click(screen.getByRole("button", { name: /Browse model folder on gpu-box…/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /Pick model folder/ }));
-    await screen.findByText(MODEL_DIR_PATH);
-    expect(screen.getByTestId("wizard-bbox-inference-problem").textContent).toContain("SLP 3.0");
-    expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
+      // Inference -> blocked
+      switchToInference();
+      fireEvent.click(screen.getByRole("button", { name: /Browse model folder on gpu-box…/ }));
+      fireEvent.click(await screen.findByRole("button", { name: /Pick model folder/ }));
+      await screen.findByText(MODEL_DIR_PATH);
+      expect(screen.getByTestId("wizard-bbox-inference-problem").textContent).toContain("SLP 3.0");
+      expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
+    }
 
-    // Train on 0.4.0a0 -> allowed
+    // Train on 0.4.0a5 -> allowed
     cleanup();
-    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.4.0a0", { features: ["track_options_v2"] }) } });
+    useConnectStore.setState({ workerInfo: { [WORKER_ID]: info("0.4.0a5", { features: ["track_options_v2"] }) } });
     renderWizard();
     await loadViaBrowse();
     await waitFor(() =>

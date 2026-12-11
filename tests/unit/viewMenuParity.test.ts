@@ -50,6 +50,16 @@ describe("View menu wording and order", () => {
     expect(useAppStore.getState().sidebarOpenPanels).toContain("view");
   });
 
+  it("links to the clip renderer (also File ▸ Export ▸ Labeled Clip) once a project is open", async () => {
+    const item = node("view.renderClip");
+    expect("label" in item && item.label).toBe("Render Labeled Clip...");
+    expect("enabled" in item && item.enabled).toBe(false);
+    useAppStore.setState({ projectLoaded: true });
+    expect(node("view.renderClip")).toMatchObject({ enabled: true });
+    await click("view.renderClip");
+    expect(useAppStore.getState().exportClipDialogOpen).toBe(true);
+  });
+
   // PyQt users look for these exact labels, in this order.
   it("has PyQt's three zoom modes together, then a one-shot Zoom to Selection", () => {
     const labels = view().flatMap((n) => ("label" in n ? [n.label] : []));

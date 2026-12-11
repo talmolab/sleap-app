@@ -10,6 +10,7 @@ import { useAppStore } from "../../stores/appStore";
 import { useEnvironmentStore } from "../../stores/environmentStore";
 import { useInferenceStore } from "../../stores/inferenceStore";
 import type { InferenceConfig } from "@/stores/inferenceStore";
+import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import {
   Dialog,
   DialogContent,
@@ -96,6 +97,7 @@ export function InferenceDialog() {
       runtime: "auto",
       maxInstances: Number(maxInstances),
       peakThreshold: 0.2,
+      bboxNmsIou: null,
       integralRefinement: "auto",
       integralPatchSize: 5,
       nPoints: 10,
@@ -118,6 +120,7 @@ export function InferenceDialog() {
       trackingPreCullIouThreshold: 0,
       trackingCleanInstanceCount: null,
       trackingCleanIouThreshold: 0,
+      ...TRACKER_OPTION_DEFAULTS,
       flowImgScale: 1.0,
       flowWindowSize: 21,
       flowMaxLevels: 3,

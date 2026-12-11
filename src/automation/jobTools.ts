@@ -282,7 +282,7 @@ export const getJobsTool: Tool = {
   },
 };
 
-const MODEL_TYPES: ModelType[] = ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox"];
+const MODEL_TYPES: ModelType[] = ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id"];
 
 /** Wait (briefly) for the Training panel to load its settings for the model type. */
 async function trainingConfigsReady(ms = 5000): Promise<boolean> {

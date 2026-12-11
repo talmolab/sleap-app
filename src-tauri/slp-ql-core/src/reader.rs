@@ -8,6 +8,7 @@ use hdf5_reader::{
     dtype_element_size, ByteOrder, CompoundField, Dataset, Datatype, H5Type, Hdf5File, OpenOptions,
     SliceInfo, SliceInfoElem,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::types::{
@@ -304,7 +305,14 @@ impl SlpDocument {
             .unwrap_or("unknown")
             .to_string();
 
-        let skeletons = parse_skeletons(&meta_json);
+        // Newer files store skeletons in the `/skeletons_json` dataset and leave the
+        // `skeletons`/`nodes` keys out of the metadata JSON. When the dataset exists,
+        // it is the only source of skeletons.
+        let skeletons = if root_ds_set.contains("skeletons_json") {
+            read_skeletons_dataset(&file)?
+        } else {
+            parse_skeletons(&meta_json)
+        };
         let provenance_summary = extract_provenance_summary(&meta_json);
         let tracks = read_tracks(&file, &root_ds_set);
 
@@ -844,6 +852,55 @@ fn read_string_dataset(file: &Hdf5File, path: &str) -> Vec<String> {
         return vec![s.trim_end_matches('\0').trim().to_string()];
     }
     Vec::new()
+}
+
+/// One skeleton in the `/skeletons_json` dataset. Unknown keys are ignored.
+#[derive(Deserialize)]
+struct SkeletonJsonEntry {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    nodes: Vec<String>,
+    #[serde(default)]
+    edges: Vec<[usize; 2]>,
+    #[serde(default)]
+    symmetries: Vec<[usize; 2]>,
+}
+
+/// Read skeletons from the `/skeletons_json` dataset: a scalar string holding a
+/// JSON array with one `{name?, nodes, edges, symmetries}` object per skeleton,
+/// in skeleton-index order. Edge and symmetry entries are indices into that
+/// skeleton's own `nodes`.
+fn read_skeletons_dataset(file: &Hdf5File) -> Result<Vec<SkeletonInfo>, String> {
+    let text = file
+        .dataset("skeletons_json")
+        .and_then(|ds| ds.read_string())
+        .map_err(|e| format!("Failed reading /skeletons_json: {e}"))?;
+    parse_skeletons_json(&text)
+}
+
+fn parse_skeletons_json(text: &str) -> Result<Vec<SkeletonInfo>, String> {
+    // An in-place save may leave the value longer than its JSON, padded with NULs.
+    let entries: Vec<SkeletonJsonEntry> = serde_json::from_str(text.trim_end_matches('\0'))
+        .map_err(|e| format!("Invalid /skeletons_json: {e}"))?;
+    Ok(entries
+        .into_iter()
+        .enumerate()
+        .map(|(idx, entry)| {
+            let n = entry.nodes.len();
+            // Drop out-of-range pairs, as the legacy parser drops links to unknown nodes.
+            let in_range = |p: &[usize; 2]| p[0] < n && p[1] < n;
+            SkeletonInfo {
+                name: entry
+                    .name
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("Skeleton {}", idx + 1)),
+                edges: entry.edges.into_iter().filter(in_range).collect(),
+                symmetries: entry.symmetries.into_iter().filter(in_range).collect(),
+                nodes: entry.nodes,
+            }
+        })
+        .collect())
 }
 
 fn parse_skeletons(meta: &Value) -> Vec<SkeletonInfo> {
@@ -2090,4 +2147,119 @@ fn build_timeline_histogram(
         hist[b] = hist[b].saturating_add(1);
     }
     hist
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn fixture(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name)
+    }
+
+    fn skel(
+        name: &str,
+        nodes: &[&str],
+        edges: &[[usize; 2]],
+        symmetries: &[[usize; 2]],
+    ) -> SkeletonInfo {
+        SkeletonInfo {
+            name: name.to_string(),
+            nodes: nodes.iter().map(|s| s.to_string()).collect(),
+            edges: edges.to_vec(),
+            symmetries: symmetries.to_vec(),
+        }
+    }
+
+    fn as_json(skeletons: &[SkeletonInfo]) -> Value {
+        serde_json::to_value(skeletons).unwrap()
+    }
+
+    fn expected_fixture_skeletons() -> Vec<SkeletonInfo> {
+        vec![
+            skel(
+                "fly",
+                &["head", "thorax", "wingL", "wingR"],
+                &[[1, 0], [1, 2], [1, 3]],
+                &[[2, 3]],
+            ),
+            skel(
+                "Skeleton 2",
+                &["1e3", "0", "épaule", "頭"],
+                &[[0, 1], [1, 2], [2, 3]],
+                &[[0, 3]],
+            ),
+            skel("fly", &[], &[], &[]),
+        ]
+    }
+
+    /// `/skeletons_json` written by h5py (ASCII cset, null padding) and by h5wasm
+    /// (UTF-8 cset, space padding), plus an h5wasm value longer than its JSON and
+    /// ending in NULs, as an in-place save leaves it. None of the files has
+    /// skeletons in its metadata JSON.
+    #[test]
+    fn reads_skeletons_json_dataset() {
+        for name in [
+            "skeletons_json.slp",
+            "skeletons_json_h5wasm.slp",
+            "skeletons_json_h5wasm_nulpad.slp",
+        ] {
+            let doc = SlpDocument::open(&fixture(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                as_json(&doc.summary().skeletons),
+                as_json(&expected_fixture_skeletons()),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_metadata_skeletons_unchanged() {
+        let doc = SlpDocument::open(&fixture("minimal_instance.slp")).unwrap();
+        assert_eq!(
+            as_json(&doc.summary().skeletons),
+            as_json(&[skel("Skeleton-0", &["A", "B"], &[[0, 1]], &[])])
+        );
+
+        let doc = SlpDocument::open(&fixture("format3_minimal.slp")).unwrap();
+        assert_eq!(
+            as_json(&doc.summary().skeletons),
+            as_json(&[skel("Skeleton 1", &["head", "tail"], &[[0, 1]], &[])])
+        );
+
+        let doc = SlpDocument::open(&fixture("centered_pair.slp")).unwrap();
+        let s = &doc.summary().skeletons;
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].name, "Skeleton-3");
+        assert_eq!((s[0].nodes.len(), s[0].edges.len()), (24, 23));
+        assert_eq!(&s[0].nodes[..3], ["head", "neck", "thorax"]);
+    }
+
+    #[test]
+    fn parse_skeletons_json_edge_cases() {
+        // null and empty names fall back like the legacy parser; out-of-range pairs
+        // are dropped; missing arrays read as empty.
+        let parsed = parse_skeletons_json(
+            r#"[{"name":null,"nodes":["a","b"],"edges":[[0,1],[0,5]],"symmetries":[[1,9]]},
+                {"name":"","nodes":["x"]}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            as_json(&parsed),
+            as_json(&[
+                skel("Skeleton 1", &["a", "b"], &[[0, 1]], &[]),
+                skel("Skeleton 2", &["x"], &[], &[])
+            ])
+        );
+        assert!(parse_skeletons_json("[]").unwrap().is_empty());
+        assert_eq!(
+            as_json(&parse_skeletons_json("[{\"name\":\"a\",\"nodes\":[\"b\"]}]\0\0\0").unwrap()),
+            as_json(&[skel("a", &["b"], &[], &[])])
+        );
+        assert!(parse_skeletons_json("{\"nodes\":[]}").is_err());
+        assert!(parse_skeletons_json("not json").is_err());
+    }
 }

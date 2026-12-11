@@ -73,6 +73,11 @@ import type { SlpVersion } from "@talmolab/sleap-io.js";
 import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import type { ClipQuality } from "@/lib/videoExport";
+import {
+  DEFAULT_CLIP_ENCODE_OPTIONS,
+  sanitizeClipEncodeOptions,
+  type ClipEncodeOptions,
+} from "@/lib/clipEncode";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 export type { NavigationDomain };
@@ -493,6 +498,25 @@ export interface AppState {
    */
   scrubProxyEnabled: boolean;
 
+  // === Video memory & read-ahead (lib/videoBuffers.ts; persisted) ===
+  /**
+   * Decoded frames each open compressed video (MP4, MOV, MKV, AVI…) keeps in
+   * memory. Each is a full frame (width x height x 4 bytes), so this is the
+   * main lever on the viewer's memory use. Read when a video is opened.
+   */
+  videoFrameCacheSize: number;
+  /**
+   * Frames an MP4 reader decodes past the frame it was asked for, so stepping
+   * forward from there is a cache hit. Read when a video is opened.
+   */
+  videoDecodeLookahead: number;
+  /** While playing, keep the reader decoding ahead of the playhead. */
+  decodeAheadOnPlay: boolean;
+  /** While stepping or playing, let a reader fetch the neighboring frames early (image sequences). */
+  imageReadAhead: boolean;
+  /** Memory a TIFF stack's reader may use for decoded pages, in MB. Read when a stack is opened. */
+  tiffCacheMb: number;
+
   // === Image-features suggestions ROI (transient; session-only, NOT persisted) ===
   /**
    * Per-video crop region (source-frame pixels) used by the image-features
@@ -633,6 +657,8 @@ export interface AppState {
   exportPackageLevel: ExportPackageLevel;
   /** Export Clip's quality (bitrate) for all clips. */
   clipExportQuality: ClipQuality;
+  /** Render Clip ▸ Advanced encoding (rate control, key frames, encoder). */
+  clipEncodeOptions: ClipEncodeOptions;
   /** Export Clip: open the clip (or its folder) when done (desktop). */
   clipOpenWhenDone: boolean;
   /** Extract Clip: open the new project when done (desktop). */
@@ -1100,6 +1126,11 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showSeekbarHeader",
   "navigationDomain",
   "scrubProxyEnabled",
+  "videoFrameCacheSize",
+  "videoDecodeLookahead",
+  "decodeAheadOnPlay",
+  "imageReadAhead",
+  "tiffCacheMb",
   "qcDisplayMode",
   "updateChannel",
   "updateBranch",
@@ -1121,6 +1152,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "exportUnlabeledAs",
   "exportPackageLevel",
   "clipExportQuality",
+  "clipEncodeOptions",
   "clipOpenWhenDone",
   "extractClipOpenWhenDone",
   // Layout + scale persistence (PyQt saveState/restoreState parity).
@@ -1284,6 +1316,12 @@ export const useAppStore = create<AppState>()(
       showSeekbarHeader: true,
       navigationDomain: "all" as NavigationDomain,
       scrubProxyEnabled: false,
+      // sleap-io.js's own defaults (see lib/videoBuffers.ts).
+      videoFrameCacheSize: 120,
+      videoDecodeLookahead: 60,
+      decodeAheadOnPlay: true,
+      imageReadAhead: true,
+      tiffCacheMb: 256,
 
       // Per-instance visibility (transient) + QC display mode (persisted)
       hiddenInstances: new Set<Instance>(),
@@ -1332,6 +1370,7 @@ export const useAppStore = create<AppState>()(
       exportUnlabeledAs: "absent" as UnlabeledAs,
       exportPackageLevel: "training" as ExportPackageLevel,
       clipExportQuality: "high" as ClipQuality,
+      clipEncodeOptions: DEFAULT_CLIP_ENCODE_OPTIONS,
       clipOpenWhenDone: true,
       extractClipOpenWhenDone: true,
 
@@ -2542,6 +2581,7 @@ export const useAppStore = create<AppState>()(
           exportUnlabeledAs: oneOf(p.exportUnlabeledAs, UNLABELED_AS, current.exportUnlabeledAs),
           exportPackageLevel: oneOf(p.exportPackageLevel, PACKAGE_LEVELS, current.exportPackageLevel),
           clipExportQuality: oneOf(p.clipExportQuality, CLIP_QUALITIES, current.clipExportQuality),
+          clipEncodeOptions: sanitizeClipEncodeOptions(p.clipEncodeOptions ?? current.clipEncodeOptions),
           clipOpenWhenDone:
             typeof p.clipOpenWhenDone === "boolean" ? p.clipOpenWhenDone : current.clipOpenWhenDone,
           extractClipOpenWhenDone:

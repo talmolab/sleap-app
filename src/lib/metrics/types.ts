@@ -32,6 +32,8 @@ export interface VocMetrics {
   "oks_voc.recalls"?: number[];
   "oks_voc.recall_thresholds"?: number[];
   "oks_voc.match_score_thresholds"?: number[];
+  /** OKS of each matched instance, in the same order as `distance_metrics.dists`. */
+  "oks_voc.match_scores"?: (number | null)[];
   "pck_voc.mAP"?: number | null;
   "pck_voc.mAR"?: number | null;
   "pck_voc.AP"?: number[];
@@ -46,6 +48,8 @@ export interface VocMetrics {
  * Euclidean localization-error metrics (ground truth vs prediction).
  * `dists` is an `n_pairs × n_nodes` matrix; `null` entries mark a node that was
  * missing in the GT or prediction of that matched pair (serialized NaN).
+ * sleap-nn writes a centroid model's `dists` as a flat list, one centroid
+ * error per matched animal; it is loaded here as a one-node matrix.
  */
 export interface DistanceMetrics {
   avg: number | null;
@@ -64,6 +68,21 @@ export interface PckMetrics {
   mPCK: number | null;
   "PCK@5": number | null;
   "PCK@10": number | null;
+}
+
+/**
+ * Instance detection: how many ground-truth animals a model found
+ * (`detection_metrics`). sleap-nn reports this instead of OKS/PCK/visibility
+ * for a centroid model (`match_method="centroid"`), whose single point has no
+ * nodes to score.
+ */
+export interface DetectionMetrics {
+  precision: number | null;
+  recall: number | null;
+  f1: number | null;
+  tp: number;
+  fp: number;
+  fn: number;
 }
 
 /** Node-visibility confusion matrix + precision/recall. */
@@ -138,6 +157,8 @@ export interface ModelMetrics {
   distance?: DistanceMetrics;
   pck?: PckMetrics;
   visibility?: VisibilityMetrics;
+  /** Instance detection (centroid models, and mask models). */
+  detection?: DetectionMetrics;
   /** Box detector metrics (mode `"bbox"`). */
   bbox?: BboxMetrics;
   /** Box metrics per epoch from `training_log.csv`, when present. */
@@ -160,6 +181,8 @@ export interface MetricsSummary {
   pck10: number | null;
   visPrecision: number | null;
   visRecall: number | null;
+  detPrecision: number | null;
+  detRecall: number | null;
   distAvg: number | null;
   distP50: number | null;
   distP75: number | null;

@@ -29,6 +29,16 @@ export const SLEAP_NN_VERSION_FLOOR = "0.4.0a0";
  */
 export const MIN_SLEAP_NN_PREDICT_OPTIONS_V3_VERSION = "0.4.0a2";
 
+/**
+ * First sleap-nn version that reads the SLP 3.0 files this app writes: they
+ * list `skeletons_json` as a required feature, which sleap-nn reads from here
+ * on (it requires `sleap-io >= 0.10.0a3`). `0.4.0a0`-`0.4.0a4` refuse them.
+ */
+export const MIN_SLEAP_NN_SLP3_VERSION = "0.4.0a5";
+
+/** What to do about a sleap-nn too old for the app's SLP 3.0 files, for messages. */
+export const UPDATE_SLEAP_NN_FOR_SLP3 = `Update sleap-nn to ${MIN_SLEAP_NN_SLP3_VERSION} or newer`;
+
 /** The first sleap-nn version the app does not install. */
 export const SLEAP_NN_VERSION_CAP = "0.5";
 
@@ -308,7 +318,7 @@ export function pickLatestSleapIoVersion(
 ): string | null {
   const allow010 =
     channel === "prerelease" ||
-    (sleapNnVersion != null && sleapNnSupportsSlp3(sleapNnVersion));
+    isSleapNn04OrLater(sleapNnVersion);
   const cap = allow010 ? SLEAP_IO_VERSION_CAP : SLEAP_IO_LEGACY_CAP;
   return pickMaxVersion(versions, (v) => {
     if (!isVersionBelowCap(v, cap)) return false;
@@ -331,14 +341,25 @@ export function installedSleapNnVersion(env: {
 }
 
 /**
- * Whether the given installed `sleap-nn` version supports SLP 3.0 natively
- * (`>= 0.4.0a0`, via `sleap-io >= 0.10.0a0` and `node_loss_mask: true`).
+ * Whether `version` is on the 0.4 line or later (`>= 0.4.0a0`). `false` when
+ * unknown. This does NOT mean it reads the SLP 3.0 files the app writes: use
+ * {@link sleapNnSupportsSlp3} for that.
+ */
+export function isSleapNn04OrLater(version: string | null | undefined): boolean {
+  const cmp = comparePep440Versions(version, SLEAP_NN_VERSION_FLOOR);
+  return cmp !== null && cmp >= 0;
+}
+
+/**
+ * Whether the given `sleap-nn` version reads the SLP 3.0 files this app writes
+ * (`>= 0.4.0a5`, see {@link MIN_SLEAP_NN_SLP3_VERSION}). Every decision to send
+ * a 3.0 file to sleap-nn, or have it read the open 3.0 project file, uses this.
  *
  * Returns `false` when the version is unknown so callers stay conservative
  * (falling back to the 2.x job copy when unsure).
  */
 export function sleapNnSupportsSlp3(version: string | null | undefined): boolean {
-  const cmp = comparePep440Versions(version, SLEAP_NN_VERSION_FLOOR);
+  const cmp = comparePep440Versions(version, MIN_SLEAP_NN_SLP3_VERSION);
   return cmp !== null && cmp >= 0;
 }
 

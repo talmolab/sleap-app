@@ -8,6 +8,7 @@
 
 import { rgbToCSS, type RGB } from "../lib/colorPalettes";
 import type { EdgeStyle } from "../types";
+import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, cornerPoint, selectionBoxRect } from "../lib/instanceScaling";
 
 // Node-name label colors, matching PyQt SLEAP's QtNodeLabel.adjustStyle():
 // a label starts red ("incomplete" -- placed at a default/unconfirmed
@@ -309,7 +310,7 @@ function renderInstance(
 
   // Draw selection bounding box
   if (isSelected) {
-    renderSelectionBox(ctx, nodes, color, opts);
+    renderSelectionBox(ctx, nodes, color, opts, !isPredicted);
   }
   // Track labels are drawn in a separate pass in renderInstances (see #316).
 }
@@ -563,26 +564,30 @@ function renderSelectionBox(
   ctx: CanvasRenderingContext2D,
   nodes: RenderedNode[],
   color: RGB,
-  opts: RenderOptions
+  opts: RenderOptions,
+  scaleHandles: boolean,
 ): void {
-  const visibleNodes = nodes.filter(
-    (n) => isNodePlaced(n) && (n.visible || opts.showNonVisibleNodes)
-  );
-  if (visibleNodes.length === 0) return;
-
-  const xs = visibleNodes.map((n) => n.x);
-  const ys = visibleNodes.map((n) => n.y);
-  const pad = 10 / opts.zoom;
-  const minX = Math.min(...xs) - pad;
-  const minY = Math.min(...ys) - pad;
-  const maxX = Math.max(...xs) + pad;
-  const maxY = Math.max(...ys) + pad;
+  // Unplaced (NaN) nodes are left out, as before: selectionBoxRect only
+  // bounds finite coordinates.
+  const r = selectionBoxRect(nodes, SELECTION_BOX_PAD_PX / opts.zoom, !!opts.showNonVisibleNodes);
+  if (!r) return;
 
   ctx.setLineDash([4 / opts.zoom, 4 / opts.zoom]);
   ctx.strokeStyle = rgbToCSS(color);
   ctx.lineWidth = 1 / opts.zoom;
-  ctx.strokeRect(minX, minY, maxX - minX, maxY - minY);
+  ctx.strokeRect(r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1);
   ctx.setLineDash([]);
+
+  // Corner handles: drag one to scale the instance (VideoPlayer).
+  if (!scaleHandles) return;
+  const half = SCALE_HANDLE_HALF_PX / opts.zoom;
+  ctx.fillStyle = rgbToCSS(color, 0.8);
+  ctx.strokeStyle = "black";
+  for (const c of ["nw", "ne", "sw", "se"] as const) {
+    const [x, y] = cornerPoint(r, c);
+    ctx.fillRect(x - half, y - half, half * 2, half * 2);
+    ctx.strokeRect(x - half, y - half, half * 2, half * 2);
+  }
 }
 
 function renderTrackLabel(

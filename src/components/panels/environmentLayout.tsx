@@ -134,7 +134,7 @@ export function Hint({
             aria-label={label}
           />
         </TooltipTrigger>
-        <TooltipContent side="bottom" className="max-w-64 text-left">
+        <TooltipContent side="bottom" className="max-w-64 whitespace-pre-line break-words text-left">
           {children}
         </TooltipContent>
       </Tooltip>

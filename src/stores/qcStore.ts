@@ -951,6 +951,24 @@ export function markSelectedQcOk(): void {
     toast.info("Run Label QC first (Analyze → Label Quality Check, or the Label QC panel).");
     return;
   }
+  const target = qcOkTarget();
+  if (target) {
+    markQcOkAndAdvance(target.videoIdx, app.frameIdx, target.idx, target.kind);
+    return;
+  }
+  toast.info("Select a flagged instance or box on this frame to ignore it.");
+}
+
+/**
+ * What key 3 would mark OK on this frame: the selected instance if it is
+ * flagged, else a flagged box (see qcTargetBox). Null when Label QC hasn't run
+ * on this project or nothing here qualifies.
+ */
+export function qcOkTarget(): { kind: "instance" | "box"; videoIdx: number; idx: number } | null {
+  const app = useAppStore.getState();
+  const qc = useQcStore.getState();
+  const labels = app.labels;
+  if (!labels || qc.state !== "done" || qc.labels !== labels) return null;
   const videoIdx = app.video ? labels.videos.indexOf(app.video) : -1;
   const lf = app.video ? labels.find({ video: app.video, frameIdx: app.frameIdx })[0] : undefined;
   const instIdx = app.instance && lf ? lf.userInstances.indexOf(app.instance) : -1;
@@ -961,16 +979,9 @@ export function markSelectedQcOk(): void {
     !e.ok.includes(instIdx) &&
     (e.anomalies.some(({ a }) => a.instIdx === instIdx) ||
       e.rules.some((r) => r.instanceIdx === instIdx));
-  if (flagged) {
-    markQcOkAndAdvance(videoIdx, app.frameIdx, instIdx);
-    return;
-  }
+  if (flagged) return { kind: "instance", videoIdx, idx: instIdx };
   const box = qcTargetBox(e, lf, app.selectedBboxIdx, instIdx >= 0);
-  if (box !== null) {
-    markQcOkAndAdvance(videoIdx, app.frameIdx, box, "box");
-    return;
-  }
-  toast.info("Select a flagged instance or box on this frame to ignore it.");
+  return box !== null ? { kind: "box", videoIdx, idx: box } : null;
 }
 
 const projectKeyOf = (s: ReturnType<typeof useAppStore.getState>) =>

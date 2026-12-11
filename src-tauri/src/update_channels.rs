@@ -237,6 +237,15 @@ async fn build_updater<R: Runtime>(
         .version_comparator(move |current, release| {
             should_offer_update(&current, &release.version, allow_downgrade)
         });
+    // On Windows the plugin starts the installer and then ends the process with
+    // `std::process::exit(0)`, so `RunEvent::Exit` never fires. Do the same
+    // teardown here; otherwise sidecars outlive the app and the diagnostics
+    // sentinel stays behind, so the updated app reports a crash on its first launch.
+    let exiting = app.clone();
+    let builder = builder.on_before_exit(move || {
+        crate::managed_worker::teardown_sync(&exiting);
+        crate::cleanup_all_sidecars_sync(&exiting);
+    });
     builder.build().map_err(|e| e.to_string())
 }
 

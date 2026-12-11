@@ -16,6 +16,7 @@ import {
   type SkeletonRunSpec,
 } from "@/lib/multiSkeletonInference";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
+import { configForNodeCount, type CandidatesMethod, type MotSimilarity, type TrackerMethod } from "@/lib/trackerOptions";
 import { toast } from "@/lib/notify";
 import { isTauri } from "@/platform/index";
 import { appendLogLine, lastErrorLine, subprocessFailureMessage } from "@/lib/processLog";
@@ -40,6 +41,8 @@ export type PipelineType =
   | "bbox"
   /** Box detector + centered-instance model: poses, cropped to each predicted box. */
   | "top-down-bbox"
+  /** Box detector + multi-class top-down model: poses and identities, cropped to each predicted box. */
+  | "top-down-bbox-id"
   /**
    * A centroid model alone (sleap-nn >= 0.3.5): one point per animal. On a
    * 1-node skeleton that point is the whole pose (a predicted instance); on a
@@ -130,7 +133,11 @@ export interface InferenceConfig {
 
   // Tracking
   tracking: boolean;
-  trackerMethod: "simple" | "flow" | "kalman";
+  /**
+   * "simple" / "flow" / "kalman": the classic tracker. Any other value is a
+   * modern MOT tracker (`--tracker`, sleap-nn >= 0.3.5); see lib/trackerOptions.ts.
+   */
+  trackerMethod: TrackerMethod;
   similarityMethod: "oks" | "iou" | "centroids" | "euclidean_dist";
   matchingMethod: "hungarian" | "greedy";
   trackingWindowSize: number;
@@ -145,6 +152,37 @@ export interface InferenceConfig {
   trackingPreCullIouThreshold: number;
   trackingCleanInstanceCount: number | null;
   trackingCleanIouThreshold: number;
+
+  // MOT trackers (trackerMethod is a MOT tracker). Null = the tracker's preset.
+  /** Geometric similarity (`--scoring_method`); "auto" = the tracker's preset. */
+  motSimilarity: MotSimilarity;
+  trackBuffer: number | null;
+  minHits: number | null;
+  trackHighThreshold: number | null;
+  trackLowThreshold: number | null;
+  newTrackThreshold: number | null;
+  minMatchSimilarity: number | null;
+  /**
+   * OKS keypoint spread for a MOT tracker (`--oks_stddev`, MOT OKS similarity
+   * only); null = sleap-nn's MOT default (0.1). Kept apart from the classic
+   * tracker's `oksStddev`, whose default (0.025) is 4x smaller, so a value
+   * tuned for one family never carries over to the other.
+   */
+  motOksStddev: number | null;
+  /** Appearance trackers: a minimum cosine, "auto" (calibrated per video), or null (preset). */
+  appearanceThreshold: number | "auto" | null;
+  /** Identity linking at the end of each video (`--link_tracklets`), either tracker family. */
+  linkTracklets: boolean;
+
+  // Classic tracker additions
+  /** Candidate maker (`--candidates_method`); "auto" = sleap-nn's choice. */
+  candidatesMethod: CandidatesMethod;
+  /** OKS keypoint spread for the classic tracker (`--oks_stddev`, OKS similarity only); null = sleap-nn's default (0.025). */
+  oksStddev: number | null;
+  /** Appearance blend weight (`--appearance_weight`, Simple tracker only); 0 = geometry only. */
+  appearanceWeight: number;
+  /** Distance scale in px for the appearance blend on a distance score (`--euclidean_scale`). */
+  euclideanScale: number | null;
 
   // Optical flow
   flowImgScale: number;
@@ -695,7 +733,13 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     set({ status: "cancelled" });
   },
 
-  startInference: async (config: InferenceConfig, remoteOpts?: RemoteInferenceOptions) => {
+  startInference: async (requested: InferenceConfig, remoteOpts?: RemoteInferenceOptions) => {
+    // One skeleton of 1 node (several skeletons: configForSkeletonRun does it
+    // per run): OKS / IoU can't score a single point (sleap-nn fails), so the
+    // run uses point distance, which is what the panel shows for it.
+    const config: InferenceConfig = requested.skeletonRuns?.length
+      ? requested
+      : configForNodeCount(requested, useAppStore.getState().skeleton?.nodes?.length);
     // Several skeletons (#99): one run per skeleton (config.skeletonRuns),
     // each merged under its own skeleton. Refuse what can't run that way.
     const multiSkeleton = (() => {
@@ -756,11 +800,51 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
         }
       }
     }
+    // Tracker options (MOT trackers, identity linking, appearance blend): a
+    // sleap-nn too old for them, or settings it would refuse, stop here
+    // instead of with a CLI usage error (or, for the appearance blend, after
+    // the whole inference). Remote: only a worker that applies them
+    // ("track_options_v3") is checked; any other runs the classic tracker
+    // without them (the panel lists them as not applied).
+    {
+      const nodeCount = useAppStore.getState().skeleton?.nodes?.length;
+      let trackerProblem: string | null;
+      if (remoteOpts?.remote) {
+        const [{ useConnectStore }, { remoteTrackingRunProblem }] = await Promise.all([
+          import("@/stores/connectStore"),
+          import("@/lib/multiSkeletonInference"),
+        ]);
+        const connectState = useConnectStore.getState();
+        let wInfo = connectState.workerInfo?.[remoteOpts.workerId];
+        if (!wInfo && connectState.connectionStatus === "connected") {
+          await connectState.refreshWorkerInfo?.(remoteOpts.workerId).catch(() => {});
+          wInfo = useConnectStore.getState().workerInfo?.[remoteOpts.workerId];
+        }
+        trackerProblem = remoteTrackingRunProblem(config, wInfo, nodeCount);
+      } else {
+        const [{ useEnvironmentStore }, { installedSleapNnVersion }, { localTrackingRunProblem }] =
+          await Promise.all([
+            import("@/stores/environmentStore"),
+            import("@/lib/sleapNnVersion"),
+            import("@/lib/multiSkeletonInference"),
+          ]);
+        trackerProblem = localTrackingRunProblem(
+          config,
+          installedSleapNnVersion(useEnvironmentStore.getState()),
+          nodeCount,
+        );
+      }
+      if (trackerProblem) {
+        set({ status: "error", error: trackerProblem });
+        toast.error("Tracking settings can't run", { description: trackerProblem });
+        return;
+      }
+    }
     // The predictions come back into the project: a View only project asks
     // to allow editing first (Cancel stops the job). A local job reads a
-    // 2.x copy of the project only when sleap-nn is < 0.4.0a0 (or unknown),
+    // 2.x copy of the project only when sleap-nn is < 0.4.0a5 (or unknown),
     // in which case nodes not labeled are announced as hidden; local sleap-nn
-    // >= 0.4.0a0 reads SLP 3.0 natively, and a remote job reads its own file.
+    // >= 0.4.0a5 reads the app's SLP 3.0 files, and a remote job reads its own file.
     {
       const [{ confirmJobFromProject }, { localSleapNnSupportsSlp3 }] = await Promise.all([
         import("@/lib/slpAccess"),

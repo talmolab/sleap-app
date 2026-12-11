@@ -13,6 +13,11 @@
  *   Now the newest frame is re-read, so the frame shown always ends up matching
  *   the last one requested.
  *
+ * - Every frame read allocates a frame-sized canvas. One that was read but never
+ *   painted (superseded while loading) was simply dropped, leaving megabytes of
+ *   pixel memory to garbage collection; on WebKitGTK that grew until the kernel
+ *   killed the WebView (#658). Now each such result is handed to `discard`.
+ *
  * Loads here are fake async reads resolved by hand, so the tests are instant.
  */
 
@@ -63,17 +68,34 @@ function harness(opts?: { emptyRetries?: number; stallMs?: number; clock?: Loade
   const reads: FakeRead[] = [];
   const commits: number[] = [];
   const failures: number[] = [];
+  const empties: number[] = [];
+  const discards: string[] = [];
   let settledCount = 0;
+  // What the viewer would have up: a frame's image ("img4"); that image kept,
+  // washed out, as a stand-in for a frame whose read stayed empty
+  // ("stale:img4"); or the missing-frame placeholder ("missing5": a failed
+  // read, or an empty one with no image to keep).
+  let screen = "nothing";
   const loader = new LatestFrameLoader<string>(
     {
       commit: (frame, value) => {
         expect(value).toBe(`img${frame}`);
         commits.push(frame);
+        screen = value;
       },
-      fail: (frame) => failures.push(frame),
+      fail: (frame) => {
+        failures.push(frame);
+        screen = `missing${frame}`;
+      },
+      empty: (frame) => {
+        empties.push(frame);
+        const kept = /^(?:stale:)?(img\d+)$/.exec(screen)?.[1];
+        screen = kept ? `stale:${kept}` : `missing${frame}`;
+      },
       settled: () => {
         settledCount += 1;
       },
+      discard: (value) => discards.push(value),
     },
     // A fake clock that never advances unless a test drives it, so no real
     // watchdog timers outlive a test.
@@ -103,6 +125,9 @@ function harness(opts?: { emptyRetries?: number; stallMs?: number; clock?: Loade
     reads,
     commits,
     failures,
+    empties,
+    discards,
+    screen: () => screen,
     request,
     finish,
     settled: () => settledCount,
@@ -499,5 +524,290 @@ describe("LatestFrameLoader — the final frame is always shown", () => {
       // cares about at a time.
       if (!allowConcurrent) expect(maxLive).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe("LatestFrameLoader — a frame with no image is not passed off as another frame", () => {
+  /** Resolve every read of `frame` empty until the loader stops re-reading it. */
+  const exhaust = async (h: ReturnType<typeof harness>, frame: number) => {
+    for (let i = 0; i <= DEFAULT_EMPTY_RETRIES; i++) await h.finish(frame, null);
+  };
+
+  it("marks the image on screen stale exactly once when the newest frame stays empty", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    // Still being re-read: frame 4 stays up as it is, nothing is raised yet.
+    for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) {
+      await h.finish(5, null);
+      expect(h.empties).toEqual([]);
+      expect(h.screen()).toBe("img4");
+      expect(h.loader.busy).toBe(true);
+    }
+    // The last re-read is empty too: frame 4's image is no longer current.
+    await h.finish(5, null);
+    expect(h.empties).toEqual([5]);
+    expect(h.screen()).toBe("stale:img4");
+    expect(h.readFrames()).toEqual([4, 5, 5, 5]);
+    expect(h.loader.busy).toBe(false);
+    expect(h.failures).toEqual([]);
+    expect(h.commits).toEqual([4]);
+    // One `settled` per read, so the scrub gate is released every time.
+    expect(h.settled()).toBe(2 + DEFAULT_EMPTY_RETRIES);
+  });
+
+  it("raises nothing when a re-read comes back with the image", async () => {
+    const h = harness();
+    h.request(5);
+    for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) await h.finish(5, null);
+    await h.finish(5);
+    expect(h.empties).toEqual([]);
+    expect(h.screen()).toBe("img5");
+  });
+
+  it("a later read of a newer frame clears the stale state", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    await exhaust(h, 5);
+    expect(h.screen()).toBe("stale:img4");
+    h.request(6);
+    await h.finish(6);
+    expect(h.screen()).toBe("img6");
+    expect(h.empties).toEqual([5]);
+    // And going back re-reads the frame instead of remembering it as empty.
+    h.request(5);
+    await h.finish(5);
+    expect(h.screen()).toBe("img5");
+    expect(h.empties).toEqual([5]);
+  });
+
+  it("a forced re-read of the same frame clears the stale state", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    await exhaust(h, 5);
+    expect(h.screen()).toBe("stale:img4");
+    h.request(5, { force: true });
+    await h.finish(5);
+    expect(h.screen()).toBe("img5");
+    expect(h.empties).toEqual([5]);
+  });
+
+  it("raises nothing for an empty read that was superseded (waiting)", async () => {
+    const h = harness();
+    h.request(0);
+    await h.finish(0);
+    h.request(1);
+    h.request(2);
+    await h.finish(1, null);
+    expect(h.empties).toEqual([]);
+    expect(h.screen()).toBe("img0");
+    // Not re-read either: the newest frame goes next.
+    expect(h.readFrames()).toEqual([0, 1, 2]);
+    await h.finish(2);
+    expect(h.empties).toEqual([]);
+    expect(h.screen()).toBe("img2");
+  });
+
+  it("raises nothing for an empty read that was superseded (concurrent)", async () => {
+    const h = harness();
+    h.request(1, { concurrent: true });
+    h.request(2, { concurrent: true });
+    await h.finish(1, null);
+    expect(h.empties).toEqual([]);
+    expect(h.readFrames()).toEqual([1, 2]);
+    await h.finish(2);
+    expect(h.empties).toEqual([]);
+    expect(h.screen()).toBe("img2");
+  });
+
+  it("raises nothing for a scrub read that was aborted", async () => {
+    const h = harness();
+    h.request(10, { preempt: true });
+    h.request(20, { preempt: true });
+    // The aborted read stops early and returns nothing.
+    await h.finish(10, null);
+    expect(h.empties).toEqual([]);
+    expect(h.readFrames()).toEqual([10, 20]);
+    await h.finish(20);
+    expect(h.empties).toEqual([]);
+    expect(h.screen()).toBe("img20");
+  });
+
+  it("raises nothing when another read of the same frame already painted it", async () => {
+    const h = harness();
+    h.request(7, { concurrent: true });
+    h.request(3, { concurrent: true });
+    h.request(7, { concurrent: true });
+    // The first read of 7 lands with the image; the second was dropped by the
+    // backend and comes back empty. Frame 7 is on screen: nothing is missing.
+    h.reads[0].resolve("img7");
+    await flush();
+    h.reads[2].resolve(null);
+    await flush();
+    expect(h.screen()).toBe("img7");
+    expect(h.empties).toEqual([]);
+    expect(h.readFrames()).toEqual([7, 3, 7]);
+  });
+
+  it("an older read landing after the stale state does not paint over it", async () => {
+    const h = harness();
+    h.request(4, { concurrent: true });
+    await h.finish(4);
+    h.request(5, { concurrent: true });
+    h.request(6, { concurrent: true });
+    await exhaust(h, 6);
+    expect(h.screen()).toBe("stale:img4");
+    // Frame 5's slow decode finishes now: painted, it would look like the
+    // current frame's own image.
+    await h.finish(5);
+    expect(h.screen()).toBe("stale:img4");
+    expect(h.commits).toEqual([4]);
+    expect(h.discards).toEqual(["img5"]);
+    expect(h.empties).toEqual([6]);
+  });
+
+  it("an older read may still paint while the newest is being re-read", async () => {
+    const h = harness();
+    h.request(5, { concurrent: true });
+    h.request(6, { concurrent: true });
+    await h.finish(6, null);
+    // Playback keeps moving: 5 is newer than what is on screen.
+    await h.finish(5);
+    expect(h.screen()).toBe("img5");
+    // ...until 6 turns out to have no image at all.
+    for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) await h.finish(6, null);
+    expect(h.screen()).toBe("stale:img5");
+    expect(h.empties).toEqual([6]);
+  });
+
+  it("keeps the same image stale across empty frames in a row", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    await exhaust(h, 5);
+    h.request(6);
+    // Nothing is painted in between, so nothing clears it while 6 is read.
+    for (let i = 0; i < DEFAULT_EMPTY_RETRIES; i++) {
+      await h.finish(6, null);
+      expect(h.screen()).toBe("stale:img4");
+    }
+    await h.finish(6, null);
+    expect(h.screen()).toBe("stale:img4");
+    expect(h.empties).toEqual([5, 6]);
+    expect(h.commits).toEqual([4]);
+  });
+
+  it("raises the placeholder when there is no image on screen to keep", async () => {
+    const h = harness();
+    h.request(5);
+    await exhaust(h, 5);
+    expect(h.empties).toEqual([5]);
+    expect(h.screen()).toBe("missing5");
+  });
+
+  it("a failed read takes over from the stale image", async () => {
+    const h = harness();
+    h.request(4);
+    await h.finish(4);
+    h.request(5);
+    await exhaust(h, 5);
+    expect(h.screen()).toBe("stale:img4");
+    h.request(6);
+    h.reads[h.reads.length - 1].reject(new Error("missing image"));
+    await flush();
+    expect(h.failures).toEqual([6]);
+    expect(h.screen()).toBe("missing6");
+  });
+
+  it("raises it on the first empty read when re-reads are turned off", async () => {
+    const h = harness({ emptyRetries: 0 });
+    h.request(5);
+    await h.finish(5, null);
+    expect(h.empties).toEqual([5]);
+    expect(h.readFrames()).toEqual([5]);
+  });
+});
+
+describe("LatestFrameLoader — results that are never painted", () => {
+  it("hands a scrub read that was aborted but still returned its image to discard", async () => {
+    const h = harness();
+    h.request(1, { preempt: true });
+    h.request(2, { preempt: true });
+    expect(h.reads[0].signal.aborted).toBe(true);
+    // The backend ignored the abort and decoded frame 1 anyway.
+    h.reads[0].resolve("img1");
+    await flush();
+    expect(h.commits).toEqual([]);
+    expect(h.discards).toEqual(["img1"]);
+    await h.finish(2);
+    expect(h.commits).toEqual([2]);
+    expect(h.discards).toEqual(["img1"]);
+  });
+
+  it("hands an older overlapping read that lands after a newer paint to discard", async () => {
+    const h = harness();
+    h.request(1, { concurrent: true });
+    h.request(2, { concurrent: true });
+    h.request(3, { concurrent: true });
+    await h.finish(3);
+    await h.finish(1);
+    await h.finish(2);
+    expect(h.commits).toEqual([3]);
+    expect(h.discards).toEqual(["img1", "img2"]);
+  });
+
+  it("hands a read still in flight at cancel (unmount) to discard", async () => {
+    const h = harness();
+    h.request(5);
+    h.loader.cancel();
+    h.reads[0].resolve("img5");
+    await flush();
+    expect(h.commits).toEqual([]);
+    expect(h.discards).toEqual(["img5"]);
+  });
+
+  it("hands a read superseded by a forced re-read to discard", async () => {
+    const h = harness();
+    h.request(1);
+    h.request(1, { force: true });
+    h.reads[0].resolve("img1");
+    await flush();
+    expect(h.discards).toEqual(["img1"]);
+    h.reads[1].resolve("img1");
+    await flush();
+    expect(h.commits).toEqual([1]);
+    expect(h.discards).toEqual(["img1"]);
+  });
+
+  it("never discards a painted frame, an empty read or a failed read", async () => {
+    const h = harness({ emptyRetries: 0 });
+    h.request(1);
+    await h.finish(1);
+    h.request(2);
+    await h.finish(2, null);
+    h.request(3);
+    h.reads[2].reject(new Error("unreadable"));
+    await flush();
+    expect(h.commits).toEqual([1]);
+    expect(h.failures).toEqual([3]);
+    expect(h.discards).toEqual([]);
+  });
+
+  it("accounts for every loaded image exactly once while stepping fast", async () => {
+    const h = harness();
+    for (let f = 0; f < 50; f++) h.request(f, { concurrent: true });
+    // Reads land newest-first half the time, oldest-first the rest.
+    const order = [...h.reads.keys()].sort((a, b) => (a % 2) - (b % 2) || b - a);
+    for (const i of order) h.reads[i].resolve(`img${h.reads[i].frame}`);
+    await flush();
+    const seen = [...h.commits.map((f) => `img${f}`), ...h.discards].sort();
+    expect(seen).toEqual(h.reads.map((r) => `img${r.frame}`).sort());
+    expect(h.commits[h.commits.length - 1]).toBe(49);
   });
 });

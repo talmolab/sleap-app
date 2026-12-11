@@ -81,11 +81,14 @@ import {
 import type { PixelDtype, RawPixelFrame, Video } from "@talmolab/sleap-io.js";
 import { NativeFrameReader } from "../../lib/nativeFrames";
 import { LatestFrameLoader } from "../../lib/latestFrameLoader";
+import { dropStaleMarkOnRequest, staleFrameStyle } from "../../lib/staleFrameImage";
 import { followTiffFrameCount } from "../../lib/tiffFrameCount";
 import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
-import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle } from "@/lib/bboxEditing";
+import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys";
+import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
+import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
 import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
 import { derivePoseBboxes } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
@@ -138,7 +141,7 @@ import { toImageCoords, toSourceCoords } from "@/lib/cropTransform";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { shouldPrefetch, shouldDecodeAhead, backendDropsStaleReads } from "@/lib/videoPrefetch";
 import { expandFrameBytesToRGBA, inferFrameChannels } from "@/lib/videoExport";
-import { frameToCanvas } from "@/lib/frameCanvas";
+import { frameToCanvas, releaseCanvas } from "@/lib/frameCanvas";
 import {
   FUTURE_TINT,
   LOUPE_STEP_MS,
@@ -156,6 +159,7 @@ import {
   ensureVideoBackend,
   relocateMissingImageFrames,
   frameReadFailure,
+  EMPTY_FRAME_READ,
 } from "../../lib/resolveVideos";
 import { useVideoCheckStore } from "@/stores/videoCheckStore";
 import { toast } from "@/lib/notify";
@@ -426,7 +430,7 @@ export function VideoPlayer() {
 
   // Multi-node selection state (local/ephemeral)
   const [selectedNodes, setSelectedNodes] = useState<Set<string>>(new Set());
-  const [interactionMode, setInteractionMode] = useState<"idle" | "marquee" | "dragging" | "roi" | "zoomBox">("idle");
+  const [interactionMode, setInteractionMode] = useState<"idle" | "marquee" | "dragging" | "roi" | "zoomBox" | "scaling">("idle");
   const [marqueeStart, setMarqueeStart] = useState<{ x: number; y: number } | null>(null);
   const [marqueeEnd, setMarqueeEnd] = useState<{ x: number; y: number } | null>(null);
   // Alt+drag zoom box (PyQt SLEAP), in video-frame coords while it is drawn.
@@ -506,6 +510,14 @@ export function VideoPlayer() {
 
   // Track the last scene position during drag for delta calculations (alt-drag)
   const lastDragPos = useRef<{ x: number; y: number } | null>(null);
+  // Scaling the selected instance by a corner of its selection box: the box
+  // and the points (image coords; null = unplaced) when the drag began.
+  const scaleDragRef = useRef<{
+    instanceIdx: number;
+    corner: ScaleCorner;
+    rect: Rect;
+    points: ([number, number] | null)[];
+  } | null>(null);
 
   // Skeleton-builder transient gesture state (refs so mid-gesture updates don't
   // churn React; redraws are triggered via bumpOverlayVersion).
@@ -592,6 +604,16 @@ export function VideoPlayer() {
   // placeholder; distinct from a wholly-missing video (see isVideoMissing).
   const [frameImageMissing, setFrameImageMissing] = useState(false);
   const [frameFailure, setFrameFailure] = useState(() => frameReadFailure(null));
+  // The image on screen is not the current frame's: that frame's read came back
+  // empty on every attempt, so the last painted frame of this video is kept and
+  // shown washed out (lib/staleFrameImage.ts) until a frame is painted again.
+  const [frameImageStale, setFrameImageStale] = useState(false);
+  // When that mark was raised (performance.now()), null while there is none.
+  const frameImageStaleSinceRef = useRef<number | null>(null);
+  const clearFrameImageStale = () => {
+    frameImageStaleSinceRef.current = null;
+    setFrameImageStale(false);
+  };
   // Frame indices whose image failed to read for the CURRENT video, accumulated
   // as the user navigates. "Locate Image…" relocates exactly these against a
   // picked folder — never re-probing the frames that already resolved. Reset
@@ -628,10 +650,16 @@ export function VideoPlayer() {
   const [bboxPreview, setBboxPreview] = useState<[number, number][] | null>(null);
   const [bboxHoverCursor, setBboxHoverCursor] = useState<string | null>(null);
 
-  // Store frame as ImageBitmap so we can re-draw with transforms
+  // The shown frame, in a canvas we own, so we can re-draw with transforms.
+  // Every frame canvas is freed (releaseCanvas) the moment nothing draws from
+  // it (replaced, superseded, unmounted): its pixel memory is not left for
+  // garbage collection to find (#658).
   const frameBitmapRef = useRef<OffscreenCanvas | null>(null);
   // Frame index frameBitmapRef holds (it lags frameIdx while a read is in flight).
   const frameBitmapIdxRef = useRef<number | null>(null);
+  // Video that frame belongs to: another video's image is never kept as a
+  // stand-in for a frame of this one.
+  const frameBitmapVideoRef = useRef<unknown>(null);
   // Intensity display (lib/intensity.ts). The shown frame's native pixels (deep
   // videos only), the backend's ImageData when it gave one (8-bit pixels with
   // no canvas readback), and a version that changes with every new frame: the
@@ -676,6 +704,19 @@ export function VideoPlayer() {
 
   // Track spacebar hold for pan mode + double-tap zoom cycle
   useEffect(() => {
+    // What this effect last set, so a change is applied once (and Shift's
+    // magnifier redraws only when it really changes).
+    let held: HeldKeys = NOTHING_HELD;
+    const setHeld = (next: HeldKeys) => {
+      if (next.space !== held.space) setIsSpaceHeld(next.space);
+      if (next.cmd !== held.cmd) setIsCmdHeld(next.cmd);
+      const shiftChanged = next.shift !== held.shift;
+      held = next;
+      if (shiftChanged) {
+        setIsShiftHeld(next.shift);
+        useAppStore.getState().bumpOverlayVersion();
+      }
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space" && !e.repeat) {
         // Don't hijack space when typing in an input/textarea
@@ -762,33 +803,47 @@ export function VideoPlayer() {
         // the pending Space-release suggestion-jump (useKeyboardShortcuts.ts)
         // starts this hold with a clean slate.
         spacePanState.draggedWhileHeld = false;
-        setIsSpaceHeld(true);
+        setHeld({ ...held, space: true });
       }
       if (e.key === "Meta" || e.key === "Control") {
-        setIsCmdHeld(true);
+        setHeld({ ...held, cmd: true });
       }
       if (e.key === "Shift" && !e.repeat) {
-        setIsShiftHeld(true);
-        useAppStore.getState().bumpOverlayVersion();
+        setHeld({ ...held, shift: true });
       }
     };
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") {
-        setIsSpaceHeld(false);
+        setHeld({ ...held, space: false });
       }
       if (e.key === "Meta" || e.key === "Control") {
-        setIsCmdHeld(false);
+        setHeld({ ...held, cmd: false });
       }
       if (e.key === "Shift") {
-        setIsShiftHeld(false);
-        useAppStore.getState().bumpOverlayVersion();
+        setHeld({ ...held, shift: false });
       }
+    };
+    // A keyup the page never gets (⌘⇧4's screenshot tool, switching windows)
+    // would leave a key held, e.g. the Shift magnifier stuck on: a mouse event
+    // says which modifiers are really down, and losing focus releases all.
+    const handleMouse = (e: MouseEvent) => setHeld(reconcileWithMouse(held, e));
+    const handleBlur = () => setHeld(NOTHING_HELD);
+    const handleVisibility = () => {
+      if (document.hidden) setHeld(NOTHING_HELD);
     };
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("mousemove", handleMouse, true);
+    window.addEventListener("mousedown", handleMouse, true);
+    window.addEventListener("blur", handleBlur);
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("mousemove", handleMouse, true);
+      window.removeEventListener("mousedown", handleMouse, true);
+      window.removeEventListener("blur", handleBlur);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, []);
 
@@ -1091,6 +1146,39 @@ export function VideoPlayer() {
     ]);
   }, [cw, ch, fw, fh, baseScale, offsetX, offsetY, panX, panY, zoom, rotation]);
 
+  // Take the shown frame's canvas off screen and free it. The magnifier must
+  // not keep drawing from it (a freed canvas can't be drawn).
+  const dropShownFrame = (next: OffscreenCanvas | null) => {
+    const prev = frameBitmapRef.current;
+    frameBitmapRef.current = next;
+    if (!prev || prev === next) return;
+    if (displayFrameRef.current === prev) displayFrameRef.current = next;
+    releaseCanvas(prev);
+  };
+
+  // The current frame has no image to show and nothing can stand in for it
+  // (its read threw, or came back empty with no earlier frame of this video on
+  // screen). Blank the canvas — don't leave the previously-viewed frame up,
+  // which reads as "nothing happened" — and flag the per-frame placeholder
+  // with what went wrong.
+  const showFrameImageMissing = (failure: { title: string; detail: string }) => {
+    dropShownFrame(null);
+    frameBitmapIdxRef.current = null;
+    frameBitmapVideoRef.current = null;
+    clearFrameImageStale();
+    // Keep the video's frame size when it is known rather than collapse it to
+    // 0x0: with no size the overlays are drawn unscaled from the corner, so
+    // this frame's poses would jump away from where they sit on every other
+    // frame.
+    const shape = lastVideoRef.current?.shape;
+    const w = shape?.[2] ?? 0;
+    const h = shape?.[1] ?? 0;
+    setFrameDims((prev) => (prev[0] === w && prev[1] === h ? prev : [w, h]));
+    setBitmapVersion((v) => v + 1);
+    setFrameFailure(failure);
+    setFrameImageMissing(true);
+  };
+
   // Frame reads, latest frame wins (see lib/latestFrameLoader.ts). A read per
   // frameIdx change that ran to completion let reads pile up behind a slow
   // backend: the background froze while the overlays kept moving, and the
@@ -1098,18 +1186,23 @@ export function VideoPlayer() {
   // finished. The loader never paints an older frame over a newer one, skips
   // frames asked for while a non-mp4 read is busy, aborts a scrub read the
   // moment a newer position supersedes it, and re-reads the final frame if its
-  // read comes back empty, so the frame shown always ends up matching frameIdx.
+  // read comes back empty, so the frame shown always ends up matching frameIdx
+  // (or, when every re-read is empty too, the last painted frame stays up
+  // washed out: see `empty`).
   const [frameLoader] = useState(
     () =>
       new LatestFrameLoader<LoadedFrame>({
         commit: (idx, loaded) => {
+          // Whatever is painted now is this frame's own: no longer a stand-in.
+          clearFrameImageStale();
           if (loaded.kind === "blank") {
             // No usable backend (missing file, failed lazy open, unsupported
             // codec) — blank the canvas instead of leaving the previously
             // viewed video's frame on screen, which reads as "nothing
             // happened" when a Locate-video placeholder is the only cue.
-            frameBitmapRef.current = null;
+            dropShownFrame(null);
             frameBitmapIdxRef.current = null;
+            frameBitmapVideoRef.current = null;
             setFrameDims((prev) => (prev[0] === 0 && prev[1] === 0 ? prev : [0, 0]));
             setBitmapVersion((v) => v + 1);
             return;
@@ -1142,8 +1235,9 @@ export function VideoPlayer() {
           // It needs a full-frame getImageData (a GPU->CPU readback that costs
           // ~200-340ms in WKWebView); running it here blocked every seek. The frame
           // now paints immediately and the histogram catches up when nav settles.
-          frameBitmapRef.current = bmp;
+          dropShownFrame(bmp);
           frameBitmapIdxRef.current = idx;
+          frameBitmapVideoRef.current = v;
           setFrameDims((prev) => (prev[0] === bmp.width && prev[1] === bmp.height ? prev : [bmp.width, bmp.height]));
           setBitmapVersion((n) => n + 1);
           if (debugFlags.logSeeking) console.debug(`[seek] frame ${idx} rendered (${bmp.width}x${bmp.height}) total ${(performance.now() - loaded.t0).toFixed(1)}ms`);
@@ -1157,7 +1251,8 @@ export function VideoPlayer() {
           // From the playhead, not the frame just painted: an older read landing
           // late must not start decoding a stretch the playhead already passed.
           const st = useAppStore.getState();
-          if (shouldDecodeAhead({ isPlaying: st.isPlaying, isScrubbing: st.isScrubbing })) {
+          // Off in Preferences ▸ Navigation & playback ▸ Decode ahead while playing.
+          if (st.decodeAheadOnPlay && shouldDecodeAhead({ isPlaying: st.isPlaying, isScrubbing: st.isScrubbing })) {
             (
               v.backend as {
                 decodeAhead?: (fromFrame: number) => void;
@@ -1168,28 +1263,63 @@ export function VideoPlayer() {
         fail: (idx, err) => {
           console.error("Failed to render frame:", err);
           // A resolved backend whose individual frame file can't be read (e.g. one
-          // missing image in an otherwise-located sequence). Blank the canvas —
-          // don't leave the previously-viewed frame up, which reads as "nothing
-          // happened" — and flag the per-frame placeholder. This is the lazy,
+          // missing image in an otherwise-located sequence). This is the lazy,
           // at-view-time discovery that replaces the old eager load-time per-frame
           // existence sweep.
-          frameBitmapRef.current = null;
-          frameBitmapIdxRef.current = null;
-          setFrameDims((prev) => (prev[0] === 0 && prev[1] === 0 ? prev : [0, 0]));
-          setBitmapVersion((v) => v + 1);
-          setFrameFailure(frameReadFailure(err));
-          setFrameImageMissing(true);
+          showFrameImageMissing(frameReadFailure(err));
           // Remember this frame so a later "Locate Image…" can relocate it (and
           // any other frames found missing) without re-probing the whole list.
           missingFramesRef.current.add(idx);
+        },
+        // The read of the frame the viewer is on gave no image, even after the
+        // loader's re-reads (a decoder that produces nothing for this frame).
+        // The image on screen belongs to another frame while the overlays,
+        // seekbar and status bar already show this one. Blanking it is jarring
+        // when moving quickly through a video with many such frames, so it
+        // stays up, washed out so it is not taken for this frame's own image.
+        // Nothing is recorded in missingFramesRef: no image file is missing.
+        empty: (idx) => {
+          const shown = frameBitmapRef.current ? frameBitmapIdxRef.current : null;
+          if (shown !== null && frameBitmapVideoRef.current === lastVideoRef.current) {
+            console.warn(
+              `[video] frame ${idx}: the read returned no image; keeping frame ${shown}'s image, washed out`
+            );
+            // Not restarted by a second empty frame in a row: the mark is
+            // already showing.
+            frameImageStaleSinceRef.current ??= performance.now();
+            setFrameImageStale(true);
+            return;
+          }
+          // Nothing of this video to keep (its first read, or the view is
+          // already blank): say so instead of leaving an unexplained empty view
+          // or another video's image.
+          console.warn(`[video] frame ${idx}: the read returned no image; blanking the view`);
+          showFrameImageMissing(EMPTY_FRAME_READ);
         },
         // Release the scrub serialization gate so the seekbar drag loop can
         // issue the next frame. The gated (non-mp4) scrub loop only issues
         // while no read is loading, so there is nothing in flight to race.
         settled: () => useAppStore.getState().set("frameLoading", false),
+        // A frame that was read but will never be painted (superseded while
+        // loading, or older than what is on screen): free its canvas.
+        discard: (loaded) => {
+          if (loaded.kind === "frame") releaseCanvas(loaded.bmp);
+        },
       })
   );
-  useEffect(() => () => frameLoader.cancel(), [frameLoader]);
+  useEffect(
+    () => () => {
+      // Unmount: free the frame canvases now. Reads still in flight free
+      // theirs through the loader's discard hook when they land.
+      frameLoader.cancel();
+      dropShownFrame(null);
+      displayFrameRef.current = null;
+      const neighbors = neighborFramesRef.current;
+      for (const c of neighbors.frames.values()) releaseCanvas(c);
+      neighbors.frames = new Map();
+    },
+    [frameLoader]
+  );
   // What the last read was for, to tell a forced re-read (new video, readNonce,
   // backend swap) from an ordinary frame change.
   const readKeyRef = useRef<{ video: unknown; readNonce: number; backendSwapNonce: number } | null>(null);
@@ -1212,6 +1342,14 @@ export function VideoPlayer() {
       prevKey.readNonce !== readNonce ||
       prevKey.backendSwapNonce !== backendSwapNonce;
     readKeyRef.current = { video, readNonce, backendSwapNonce };
+
+    // Moving on before the stale-image mark has started to show (a held arrow
+    // key, playback): drop it unseen rather than pulse it over every frame
+    // that has no image. Once showing, it stays until a frame is painted.
+    if (dropStaleMarkOnRequest(frameImageStaleSinceRef.current, performance.now())) {
+      frameImageStaleSinceRef.current = null;
+      setFrameImageStale(false);
+    }
 
     // Abort-preempt (scrub-proxy v2, Thread B): a SCRUB read is aborted when a
     // newer cursor position supersedes it, so the decode chases the cursor
@@ -1242,11 +1380,14 @@ export function VideoPlayer() {
     // request as the baseline for the next one's jump-distance measurement.
     const prevFrameIdx = prevFrameIdxRef.current;
     prevFrameIdxRef.current = frameIdx;
-    const prefetch = shouldPrefetch({
-      prev: prevFrameIdx,
-      next: frameIdx,
-      isScrubbing,
-    });
+    // Off altogether in Preferences ▸ Navigation & playback ▸ Read ahead.
+    const prefetch =
+      useAppStore.getState().imageReadAhead &&
+      shouldPrefetch({
+        prev: prevFrameIdx,
+        next: frameIdx,
+        isScrubbing,
+      });
 
     const readFrame = async (signal: AbortSignal): Promise<LoadedFrame | null> => {
       // Fresh read: clear any prior per-frame "image missing" flag; a failed
@@ -1304,7 +1445,8 @@ export function VideoPlayer() {
       // close it; the old defensive `createImageBitmap(frame)` clone did that
       // but is pathologically slow in WKWebView (~300 ms for a 1280x1024 frame,
       // which dominated every seek). A drawImage into our own canvas is ~1-5 ms
-      // and leaves the backend's cache untouched.
+      // and leaves the backend's cache untouched. The canvas must be freed on
+      // every path that doesn't return it to the loader.
       let bmp: OffscreenCanvas;
       // 8-bit pixels already in hand (no canvas readback needed to adjust them).
       let frameImageData: ImageData | null = null;
@@ -1368,9 +1510,14 @@ export function VideoPlayer() {
         return null;
       }
 
+      // Superseded from here on: the canvas is freed, not handed to the loader.
+      const dropFrame = (): null => {
+        releaseCanvas(bmp);
+        return null;
+      };
       if (signal.aborted) {
         if (debugFlags.logSeeking) console.debug(`[seek] frame ${frameIdx} cancelled after decode`);
-        return null;
+        return dropFrame();
       }
 
       // A deep (>8-bit) video's native pixels: the intensity window, its
@@ -1393,16 +1540,22 @@ export function VideoPlayer() {
         } catch (err) {
           console.warn("[intensity] native frame read failed:", err);
         }
-        if (signal.aborted) return null;
+        if (signal.aborted) return dropFrame();
       }
       // A new video's default intensity window (applied on paint).
       let defaultWindow: [number, number] | null = null;
       if (intensityVideoRef.current !== video) {
-        const w =
-          dtype === "uint8"
-            ? WINDOW_8BIT
-            : await defaultIntensityWindow(video.backend, rawFrame);
-        if (signal.aborted) return null;
+        let w: readonly number[];
+        try {
+          w =
+            dtype === "uint8"
+              ? WINDOW_8BIT
+              : await defaultIntensityWindow(video.backend, rawFrame);
+        } catch (err) {
+          dropFrame();
+          throw err;
+        }
+        if (signal.aborted) return dropFrame();
         defaultWindow = [w[0], w[1]];
       }
       return {
@@ -1618,12 +1771,18 @@ export function VideoPlayer() {
   // and rerun once a missing or lazily opened video's backend comes up.
   useEffect(() => {
     const store = neighborFramesRef.current;
+    // A neighbor canvas that leaves the store is freed at once, not left for
+    // garbage collection.
+    const dropNeighbors = () => {
+      for (const c of store.frames.values()) releaseCanvas(c);
+      store.frames = new Map();
+    };
     if (store.video !== video) {
       store.video = video;
-      store.frames = new Map();
+      dropNeighbors();
     }
     if (!temporalLoupe && store.frames.size > 0) {
-      store.frames = new Map();
+      dropNeighbors();
       setNeighborVersion((v) => v + 1);
     }
     const centerIdx = frameBitmapIdxRef.current;
@@ -1635,8 +1794,10 @@ export function VideoPlayer() {
       video.shape?.[0] ?? null,
       { earlier: neighborFramesEarlier, later: neighborFramesLater }
     );
-    for (const idx of [...store.frames.keys()]) {
-      if (!wanted.includes(idx)) store.frames.delete(idx);
+    for (const [idx, canvas] of [...store.frames]) {
+      if (wanted.includes(idx)) continue;
+      store.frames.delete(idx);
+      releaseCanvas(canvas);
     }
     let cancelled = false;
     const id = setTimeout(async () => {
@@ -1649,7 +1810,10 @@ export function VideoPlayer() {
           // of the current frame, so that frame would never be painted.
           const frame = await video.getFrame(idx, { prefetch: false, pinned: true });
           const canvas = await frameToCanvas(frame, video.shape);
-          if (cancelled || store.video !== video) return;
+          if (cancelled || store.video !== video) {
+            releaseCanvas(canvas);
+            return;
+          }
           if (canvas) store.frames.set(idx, canvas);
         } catch {
           // An unreadable neighbor is just left out of the context.
@@ -3114,6 +3278,25 @@ export function VideoPlayer() {
     }
   }, [selectedInstance, frameIdx, labelingMode]);
 
+  /** The selected user instance's selection-box corner under (x, y), if any. */
+  const scaleCornerAt = useCallback(
+    (x: number, y: number) => {
+      // View only: nothing scales (as with dragging a node).
+      if (isViewOnlyLabels(useAppStore.getState().labels)) return null;
+      const instances = renderedInstancesRef.current;
+      // A hidden instance (Instances panel) can stay selected: it isn't drawn, so it can't be scaled.
+      const instanceIdx = instances.findIndex((i) => i.isSelected && !i.isPredicted && i.visible);
+      if (instanceIdx < 0) return null;
+      const z = baseScale * zoom;
+      const inst = instances[instanceIdx];
+      const rect = selectionBoxRect(inst.nodes, SELECTION_BOX_PAD_PX / z, inst.showNonVisible);
+      if (!rect) return null;
+      const corner = hitTestScaleCorner(rect, x, y, (SCALE_HANDLE_HALF_PX + 2) / z);
+      return corner ? { instanceIdx, corner, rect } : null;
+    },
+    [baseScale, zoom]
+  );
+
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
       // Middle-click panning
@@ -3353,6 +3536,26 @@ export function VideoPlayer() {
       const nodeThreshold = (markerSize * 2) / (baseScale * zoom);
       const instanceThreshold = 30 / (baseScale * zoom);
 
+      // A corner of the selected user instance's box: drag it to scale the
+      // whole instance, as in legacy SLEAP (VisibleBoundingBox).
+      const scaleHit = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ? null : scaleCornerAt(x, y);
+      const scaleTarget = scaleHit ? useAppStore.getState().labeledFrame?.instances[scaleHit.instanceIdx] : undefined;
+      if (scaleHit && scaleTarget) {
+        e.preventDefault();
+        const video = useAppStore.getState().video;
+        commandContext.execute(BeginEdit);
+        scaleDragRef.current = {
+          ...scaleHit,
+          points: scaleTarget.points.map((p) => {
+            if (isNaN(p.xy[0]) || isNaN(p.xy[1])) return null;
+            const q = toImageCoords(video, p.xy[0], p.xy[1]);
+            return [q[0], q[1]];
+          }),
+        };
+        setInteractionMode("scaling");
+        return;
+      }
+
       // Ctrl+click-and-drag on a user instance clones it and immediately
       // starts dragging the copy, mirroring PyQt SLEAP's
       // QtInstance.mousePressEvent (Ctrl+click -> duplicate_instance()).
@@ -3534,7 +3737,7 @@ export function VideoPlayer() {
       setMarqueeStart({ x, y });
       setMarqueeEnd({ x, y });
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, scaleCornerAt]
   );
 
   // Node-drag perf (#329): coalesce the overlay redraw to one per frame and
@@ -3676,13 +3879,14 @@ export function VideoPlayer() {
         const st = useAppStore.getState();
         if (st.bboxDrawMode) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
-        } else if (renderedBboxesRef.current.length > 0) {
+        } else {
           const p = canvasToScene(e.clientX, e.clientY);
-          const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx);
-          const cursor = hit ? handleCursor(hit.handle) : null;
+          const hit = renderedBboxesRef.current.length > 0
+            ? hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx)
+            : null;
+          const corner = hit || interactionMode !== "idle" ? null : scaleCornerAt(p.x, p.y)?.corner;
+          const cursor = hit ? handleCursor(hit.handle) : corner ? scaleCornerCursor(corner) : null;
           if (cursor !== bboxHoverCursor) setBboxHoverCursor(cursor);
-        } else if (bboxHoverCursor !== null) {
-          setBboxHoverCursor(null);
         }
       }
 
@@ -3705,6 +3909,34 @@ export function VideoPlayer() {
       if (interactionMode === "zoomBox") {
         const { x, y } = canvasToScene(e.clientX, e.clientY);
         setZoomBox((box) => (box ? { ...box, x2: x, y2: y } : box));
+        return;
+      }
+
+      // Scaling: stretch the instance to the dragged box, from where it began.
+      if (interactionMode === "scaling" && scaleDragRef.current) {
+        const drag = scaleDragRef.current;
+        const { x, y } = canvasToScene(e.clientX, e.clientY);
+        const st = useAppStore.getState();
+        const instance = st.labeledFrame?.instances[drag.instanceIdx];
+        if (!instance) return;
+        const minSize = (2 * SELECTION_BOX_PAD_PX + 2 * SCALE_HANDLE_HALF_PX) / (baseScale * zoom);
+        const to = dragScaleCorner(drag.rect, drag.corner, x, y, fw, fh, minSize);
+        drag.points.forEach((p, i) => {
+          const point = instance.points[i];
+          if (!p || !point) return;
+          const [sx, sy] = scalePoint(p, drag.rect, to, drag.corner, fw, fh);
+          point.xy = toSourceCoords(st.video, sx, sy);
+        });
+        if (!dragMovedRef.current) {
+          dragMovedRef.current = true;
+          setLabelsAutosaveInteracting(true);
+        }
+        if (dragRafRef.current == null) {
+          dragRafRef.current = requestAnimationFrame(() => {
+            dragRafRef.current = null;
+            useAppStore.getState().bumpOverlayVersion();
+          });
+        }
         return;
       }
 
@@ -3856,7 +4088,7 @@ export function VideoPlayer() {
         }
       }
     },
-    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose]
+    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, scaleCornerAt, fw, fh]
   );
 
   const handleMouseUp = useCallback(() => {
@@ -4017,7 +4249,9 @@ export function VideoPlayer() {
       return;
     }
 
-    if (interactionMode === "dragging" || isDragging) {
+    if (interactionMode === "scaling") scaleDragRef.current = null;
+
+    if (interactionMode === "scaling" || interactionMode === "dragging" || isDragging) {
       const endClient = lastDragClientRef.current;
       if (endClient) {
         setHoveredNode((prev) =>
@@ -4420,6 +4654,8 @@ export function VideoPlayer() {
         <canvas
           ref={frameCanvasRef}
           className="absolute inset-0"
+          data-frame-stale={frameImageStale ? "" : undefined}
+          style={staleFrameStyle(frameImageStale)}
         />
         {/* Model-output overlay (confidence-map heatmap) — above video, below skeleton */}
         <canvas
@@ -4943,7 +5179,10 @@ export function VideoPlayer() {
             surgical per-frame "Locate…" action is a follow-up. */}
         {video && !isVideoMissing(video) && frameImageMissing && (
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10">
-            <div className="flex flex-col items-center gap-2 max-w-md px-4 text-center pointer-events-auto">
+            {/* Backed by the view's own colour: invisible on an empty view, and
+                keeps the notice readable over this frame's poses, which stay
+                drawn in place. */}
+            <div className="flex flex-col items-center gap-2 max-w-md rounded-lg bg-background/85 px-5 py-4 text-center pointer-events-auto">
               <ImageOff className="h-10 w-10 text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">
                 {frameFailure.title}

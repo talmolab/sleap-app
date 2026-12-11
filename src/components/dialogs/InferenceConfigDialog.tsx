@@ -1,4 +1,4 @@
-import { useRef, useCallback, useState } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,7 +11,10 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -24,9 +27,29 @@ import {
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
+  type PipelineType,
 } from "@/stores/inferenceStore";
+import { isBoxPipeline } from "@/platform/inferenceArgs";
+import {
+  CLASSIC_TRACKER_INFO,
+  CLASSIC_TRACKER_METHODS,
+  isMotTracker,
+  MIN_SLEAP_NN_MOT_TRACKER_VERSION,
+  MOT_PRESET_KEYS,
+  MOT_TRACKER_INFO,
+  MOT_TRACKERS,
+  TRACKER_FIELDS,
+  TRACKER_METHOD_HINT,
+  trackerField,
+  trackerFieldContext,
+  visibleTrackerFields,
+  type TrackerField,
+  type TrackerFieldContext,
+  type TrackerMethod,
+  type TrackerOptions,
+} from "@/lib/trackerOptions";
 
-export interface InferenceConfigValues {
+export interface InferenceConfigValues extends TrackerOptions {
   peakThreshold: number;
   maxInstances: number | null;
   integralRefinement: IntegralRefinementMethod;
@@ -46,7 +69,7 @@ export interface InferenceConfigValues {
   maxEdgeLengthRatio: number;
   distPenaltyWeight: number;
   minLineScores: number;
-  trackerMethod: "simple" | "flow" | "kalman";
+  trackerMethod: TrackerMethod;
   similarityMethod: "oks" | "iou" | "centroids" | "euclidean_dist";
   matchingMethod: "hungarian" | "greedy";
   trackingWindowSize: number;
@@ -108,21 +131,58 @@ interface InferenceConfigDialogProps {
 const CATEGORIES = [
   { id: "inference", label: "Inference" },
   { id: "tracking", label: "Tracking" },
+  { id: "mot", label: "MOT Tracker" },
   { id: "flow", label: "Optical Flow" },
   { id: "kalman", label: "Kalman Filter" },
   { id: "advanced", label: "Advanced" },
   { id: "postprocess", label: "Post-processing" },
 ] as const;
 
-const SEARCHABLE_FIELDS = [
+interface SearchableField {
+  label: string;
+  section: string;
+  fieldId: string;
+  aliases?: readonly string[];
+  /** In the collapsed classic Advanced group: picking it opens the group. */
+  inTrackingAdvanced?: boolean;
+}
+
+/** "OKS stddev" → "OKS Stddev": the dialog's labels are title case. */
+function titleCase(label: string): string {
+  return label.replace(/(^|\s)([a-z])/g, (_m, space: string, c: string) => space + c.toUpperCase());
+}
+
+/**
+ * The newer tracker options' search entries, from their TRACKER_FIELDS entries:
+ * only those showing for the current settings (a classic option has nothing to
+ * land on under a MOT tracker, and the other way round).
+ */
+function trackerSearchFields(ctx: TrackerFieldContext, tracking: boolean): SearchableField[] {
+  if (!tracking) return [];
+  return TRACKER_FIELDS.filter((f) => f.visible(ctx) && f.key !== "motSimilarity").map((f) => ({
+    label: titleCase(f.label),
+    section: f.group === "mot" ? "mot" : "tracking",
+    fieldId: f.id,
+    aliases: f.aliases,
+    inTrackingAdvanced: f.group === "classic",
+  }));
+}
+
+const SEARCHABLE_FIELDS: SearchableField[] = [
   { label: "Peak Threshold", section: "inference", fieldId: "field-peakthreshold" },
   { label: "Max Instances", section: "inference", fieldId: "field-maxinstances" },
   { label: "Ensure Channels", section: "inference", fieldId: "field-ensurechannels" },
-  { label: "Tracker Method", section: "tracking", fieldId: "field-trackermethod" },
+  {
+    label: "Tracker Method",
+    section: "tracking",
+    fieldId: "field-trackermethod",
+    aliases: ["mot", ...[...CLASSIC_TRACKER_METHODS, ...MOT_TRACKERS].map((m) =>
+      isMotTracker(m) ? MOT_TRACKER_INFO[m].label : CLASSIC_TRACKER_INFO[m].label)],
+  },
   { label: "Similarity", section: "tracking", fieldId: "field-similarity" },
   { label: "Matching", section: "tracking", fieldId: "field-matching" },
   { label: "Window Size", section: "tracking", fieldId: "field-trackwindow" },
-  { label: "Max Tracks", section: "tracking", fieldId: "field-maxtracks" },
+  { label: "Max Tracks", section: "tracking", fieldId: "field-maxtracks", aliases: ["number of animals"] },
   { label: "Robust (quantile)", section: "tracking", fieldId: "field-robust" },
   { label: "Connect Single-Frame Breaks", section: "tracking", fieldId: "field-connectbreaks" },
   { label: "Min Match Points", section: "tracking", fieldId: "field-minmatchpoints" },
@@ -179,7 +239,24 @@ function Field({ label, id, hint, children }: { label: string; id?: string; hint
   );
 }
 
-function Toggle({ label, id, hint, checked, onChange }: { label: string; id?: string; hint?: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({
+  label,
+  id,
+  hint,
+  checked,
+  onChange,
+  disabled,
+  asSwitch,
+}: {
+  label: string;
+  id?: string;
+  hint?: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  disabled?: boolean;
+  /** Expose it as a named on/off switch (role="switch", aria-checked). */
+  asSwitch?: boolean;
+}) {
   return (
     <div id={id} className="flex items-center gap-6 py-2.5 scroll-mt-4">
       <span className="text-sm text-muted-foreground shrink-0 flex items-center gap-1.5">
@@ -187,9 +264,12 @@ function Toggle({ label, id, hint, checked, onChange }: { label: string; id?: st
         {hint && <HintBubble text={hint} />}
       </span>
       <button
-        className={`w-10 h-6 rounded-full relative transition-colors ${
+        type="button"
+        {...(asSwitch ? { role: "switch", "aria-checked": checked, "aria-label": label } : {})}
+        className={`w-10 h-6 rounded-full relative transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
           checked ? "bg-primary" : "bg-zinc-700"
         }`}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
       >
         <span
@@ -248,6 +328,61 @@ function ToggleNumberField({
         </Field>
       )}
     </>
+  );
+}
+
+/** One of the newer tracker options, drawn from its TRACKER_FIELDS entry (the Inference panel draws the same entry). */
+function TrackerOptionField({
+  field,
+  v,
+  ctx,
+  onUpdate,
+}: {
+  field: TrackerField;
+  v: InferenceConfigValues;
+  ctx: TrackerFieldContext;
+  onUpdate: (updates: Partial<InferenceConfigValues>) => void;
+}) {
+  const label = titleCase(field.label);
+  const hint = field.hint(ctx);
+  const patch = (value: unknown) => onUpdate({ [field.key]: value } as Partial<InferenceConfigValues>);
+  if (field.kind === "toggle") {
+    const implied = field.implied(ctx);
+    return (
+      <Toggle label={label} id={field.id} hint={hint} checked={Boolean(v[field.key]) || implied}
+        onChange={patch} disabled={implied} asSwitch />
+    );
+  }
+  if (field.kind === "select") {
+    const stored = String(v[field.key]);
+    return (
+      <Field label={label} id={field.id} hint={hint}>
+        <Select value={field.shown?.(stored, ctx) ?? stored} onValueChange={patch}>
+          <SelectTrigger className="h-9 text-sm" aria-label={label} data-testid={`config-${field.key}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {field.options.map((o) => (
+              <SelectItem key={o.value} value={o.value} disabled={o.disabled?.(ctx)}>{o.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+    );
+  }
+  const raw = v[field.key];
+  const value = typeof raw === "number" ? raw : null;
+  return (
+    <Field label={label} id={field.id} hint={hint}>
+      {field.nullable ? (
+        <NumberInput nullable integer={field.integer} value={value} onCommit={patch}
+          min={field.min} max={field.max} step={field.step}
+          className="h-9 text-sm" placeholder={field.placeholder?.(ctx) ?? ""} />
+      ) : (
+        <NumberInput integer={field.integer} value={value ?? 0} onCommit={patch}
+          min={field.min} max={field.max} step={field.step} className="h-9 text-sm" />
+      )}
+    </Field>
   );
 }
 
@@ -331,25 +466,54 @@ export function InferenceConfigDialog({
   const [showTrackingAdvanced, setShowTrackingAdvanced] = useState(false);
 
   const isBottomUp = pipeline === "bottom-up" || pipeline === "bottom-up-id";
+  const mot = isMotTracker(v.trackerMethod);
+  const motInfo = isMotTracker(v.trackerMethod) ? MOT_TRACKER_INFO[v.trackerMethod] : null;
+  const methodHint = motInfo?.hint ?? CLASSIC_TRACKER_INFO[v.trackerMethod as keyof typeof CLASSIC_TRACKER_INFO]?.hint;
+  const nodeCount = skeletonNodes.length > 0 ? skeletonNodes.length : undefined;
+  const motPresetSet = MOT_PRESET_KEYS.some((k) => v[k] != null);
+  // The newer tracker options are drawn from their TRACKER_FIELDS entries.
+  const ctx = trackerFieldContext(v, nodeCount);
+  const row = { v, ctx, onUpdate };
 
   const scrollTo = useCallback((id: string) => {
     const el = scrollRef.current?.querySelector(`#${id}`);
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
-  const searchResults = searchQuery.trim()
-    ? SEARCHABLE_FIELDS.filter((f) =>
-        f.label.toLowerCase().includes(searchQuery.toLowerCase())
+  const query = searchQuery.trim().toLowerCase();
+  const searchResults = query
+    ? [...SEARCHABLE_FIELDS, ...trackerSearchFields(ctx, tracking)].filter(
+        (f) =>
+          f.label.toLowerCase().includes(query) ||
+          (f.aliases ?? []).some((a) => a.toLowerCase().includes(query)),
       )
     : [];
 
-  const handleSearchSelect = (fieldId: string) => {
-    setSearchQuery("");
+  const highlight = useCallback((fieldId: string) => {
     const el = scrollRef.current?.querySelector(`#${fieldId}`);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
       el.classList.add("ring-2", "ring-primary", "rounded");
       setTimeout(() => el.classList.remove("ring-2", "ring-primary", "rounded"), 1500);
+    }
+  }, []);
+
+  // A search hit inside the collapsed classic Advanced group: the group opens
+  // first, and the field is highlighted once it has rendered.
+  const pendingAdvancedField = useRef<string | null>(null);
+  useEffect(() => {
+    if (!showTrackingAdvanced || !pendingAdvancedField.current) return;
+    highlight(pendingAdvancedField.current);
+    pendingAdvancedField.current = null;
+  }, [showTrackingAdvanced, highlight]);
+
+  const handleSearchSelect = (field: SearchableField) => {
+    setSearchQuery("");
+    if (field.inTrackingAdvanced && !showTrackingAdvanced) {
+      pendingAdvancedField.current = field.fieldId;
+      setShowTrackingAdvanced(true);
+    } else {
+      highlight(field.fieldId);
     }
   };
 
@@ -425,7 +589,7 @@ export function InferenceConfigDialog({
                 <button
                   key={r.fieldId}
                   className="w-full text-left px-3 py-2 text-sm hover:bg-accent/50 flex items-center justify-between"
-                  onClick={() => handleSearchSelect(r.fieldId)}
+                  onClick={() => handleSearchSelect(r)}
                 >
                   <span>{r.label}</span>
                   <span className="text-xs text-muted-foreground">{CATEGORIES.find((c) => c.id === r.section)?.label}</span>
@@ -440,6 +604,7 @@ export function InferenceConfigDialog({
           <nav className="w-[180px] border-r bg-muted/30 py-3 shrink-0">
             {CATEGORIES.filter(
               (cat) =>
+                (cat.id !== "mot" || (tracking && mot)) &&
                 (cat.id !== "flow" || v.trackerMethod === "flow") &&
                 (cat.id !== "kalman" || v.trackerMethod === "kalman")
             ).map((cat) => (
@@ -507,61 +672,86 @@ export function InferenceConfigDialog({
                 </p>
               ) : (
                 <>
-                  <Field label="Tracker Method" id="field-trackermethod" hint="Simple matches instances by similarity alone. Optical Flow predicts motion from pixel displacement — best for fast-moving animals. Kalman Filter predicts motion from a per-track velocity model — best for a known, fixed number of animals whose motion helps disambiguate crossings or occlusions.">
+                  <Field label="Tracker Method" id="field-trackermethod" hint={TRACKER_METHOD_HINT}>
                     <Select
                       value={v.trackerMethod}
                       onValueChange={(val) => onUpdate({ trackerMethod: val as typeof v.trackerMethod })}
                     >
-                      <SelectTrigger className="h-9 text-sm">
+                      <SelectTrigger className="h-9 text-sm" data-testid="config-tracker-method">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="simple">Simple (instance matching)</SelectItem>
-                        <SelectItem value="flow">Optical Flow</SelectItem>
-                        <SelectItem value="kalman">Kalman Filter</SelectItem>
+                        <SelectGroup>
+                          <SelectLabel>Classic tracker</SelectLabel>
+                          {CLASSIC_TRACKER_METHODS.map((m) => (
+                            <SelectItem key={m} value={m} title={CLASSIC_TRACKER_INFO[m].hint}>{CLASSIC_TRACKER_INFO[m].label}</SelectItem>
+                          ))}
+                        </SelectGroup>
+                        <SelectSeparator />
+                        <SelectGroup>
+                          <SelectLabel>MOT trackers (sleap-nn ≥ {MIN_SLEAP_NN_MOT_TRACKER_VERSION})</SelectLabel>
+                          {MOT_TRACKERS.map((m) => (
+                            <SelectItem key={m} value={m} title={MOT_TRACKER_INFO[m].hint}>{MOT_TRACKER_INFO[m].label}</SelectItem>
+                          ))}
+                        </SelectGroup>
                       </SelectContent>
                     </Select>
+                    {methodHint && <p className="text-xs text-muted-foreground pt-1.5">{methodHint}</p>}
                   </Field>
-                  <Field label="Similarity" id="field-similarity" hint="Metric for comparing instances across frames. OKS uses keypoint positions, IoU uses bounding boxes, Centroids uses center distance.">
-                    <Select
-                      value={v.similarityMethod}
-                      onValueChange={(val) => onUpdate({ similarityMethod: val as typeof v.similarityMethod })}
-                    >
-                      <SelectTrigger className="h-9 text-sm">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="oks">Object Keypoint Similarity</SelectItem>
-                        <SelectItem value="iou">IoU (bounding box)</SelectItem>
-                        <SelectItem value="centroids">Centroid distance</SelectItem>
-                        <SelectItem value="euclidean_dist">Euclidean distance</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field label="Matching" id="field-matching" hint="Algorithm for assigning detections to tracks. Hungarian finds the globally optimal assignment; Greedy is faster but may be suboptimal.">
-                    <Select
-                      value={v.matchingMethod}
-                      onValueChange={(val) => onUpdate({ matchingMethod: val as typeof v.matchingMethod })}
-                    >
-                      <SelectTrigger className="h-9 text-sm">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="hungarian">Hungarian</SelectItem>
-                        <SelectItem value="greedy">Greedy</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field label="Window Size" id="field-trackwindow" hint="Number of past frames used as matching candidates. Fixed Window (default) uses the last N frames; Local Queues (used automatically when Max Tracks is set) keeps the last N instances per track ID instead — more robust to track breaks and occlusions.">
-                    <NumberInput integer
-                      value={v.trackingWindowSize}
-                      onCommit={(n) => onUpdate({ trackingWindowSize: n })}
-                      min={1}
-                      max={100}
-                      className="h-9 text-sm"
-                    />
-                  </Field>
-                  <Field label="Max Tracks" id="field-maxtracks" hint="Maximum number of simultaneous tracks. Leave empty for no limit; set to the number of animals if known. Setting this automatically switches matching to Local Queues, since Fixed Window ignores this cap.">
+                  {mot ? (
+                    <TrackerOptionField field={trackerField("motSimilarity")} {...row} />
+                  ) : (
+                    <Field label="Similarity" id="field-similarity" hint="Metric for comparing instances across frames. OKS uses keypoint positions, IoU uses bounding boxes, Centroids uses center distance.">
+                      <Select
+                        value={v.similarityMethod}
+                        onValueChange={(val) => onUpdate({ similarityMethod: val as typeof v.similarityMethod })}
+                      >
+                        <SelectTrigger className="h-9 text-sm">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="oks">Object Keypoint Similarity</SelectItem>
+                          <SelectItem value="iou">IoU (bounding box)</SelectItem>
+                          <SelectItem value="centroids">Centroid distance</SelectItem>
+                          <SelectItem value="euclidean_dist">Euclidean distance</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                  )}
+                  {!mot && (
+                    <>
+                      <Field label="Matching" id="field-matching" hint="Algorithm for assigning detections to tracks. Hungarian finds the globally optimal assignment; Greedy is faster but may be suboptimal.">
+                        <Select
+                          value={v.matchingMethod}
+                          onValueChange={(val) => onUpdate({ matchingMethod: val as typeof v.matchingMethod })}
+                        >
+                          <SelectTrigger className="h-9 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="hungarian">Hungarian</SelectItem>
+                            <SelectItem value="greedy">Greedy</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </Field>
+                      <Field label="Window Size" id="field-trackwindow" hint="Number of past frames used as matching candidates. Fixed Window (default) uses the last N frames; Local Queues (used automatically when Max Tracks is set) keeps the last N instances per track ID instead — more robust to track breaks and occlusions.">
+                        <NumberInput integer
+                          value={v.trackingWindowSize}
+                          onCommit={(n) => onUpdate({ trackingWindowSize: n })}
+                          min={1}
+                          max={100}
+                          className="h-9 text-sm"
+                        />
+                      </Field>
+                    </>
+                  )}
+                  <Field
+                    label={mot ? "Animals (Max Tracks)" : "Max Tracks"}
+                    id="field-maxtracks"
+                    hint={mot
+                      ? "The known number of animals. Identity linking then runs at the end of each video and keeps at most this many tracks. Leave empty when the count varies."
+                      : "Maximum number of simultaneous tracks. Leave empty for no limit; set to the number of animals if known. Setting this automatically switches matching to Local Queues, since Fixed Window ignores this cap."}
+                  >
                     <NumberInput integer nullable
                       value={v.maxTracks}
                       onCommit={(n) => onUpdate({ maxTracks: n })}
@@ -571,6 +761,9 @@ export function InferenceConfigDialog({
                       placeholder="No limit"
                     />
                   </Field>
+                  <TrackerOptionField field={trackerField("linkTracklets")} {...row} />
+                  {!mot && (
+                  <>
                   <button
                     className="flex items-center gap-1 pt-2 text-sm text-muted-foreground hover:text-foreground"
                     onClick={() => setShowTrackingAdvanced((v) => !v)}
@@ -584,6 +777,9 @@ export function InferenceConfigDialog({
                   </button>
                   {showTrackingAdvanced && (
                     <>
+                      {visibleTrackerFields("classic", ctx).map((field) => (
+                        <TrackerOptionField key={field.key} field={field} {...row} />
+                      ))}
                       <Field label="Robust (quantile)" id="field-robust" hint="If between 0 and 1 (exclusive), uses a robust quantile similarity score instead of the plain max across matched keypoints — 0.95 is a good starting value. Leave at 1 to use max similarity (non-robust).">
                         <NumberInput
                           value={v.robust}
@@ -685,11 +881,40 @@ export function InferenceConfigDialog({
                       )}
                     </>
                   )}
+                  </>
+                  )}
                 </>
               )}
             </div>
 
             <Separator className="my-5" />
+
+            {tracking && motInfo && (
+              <>
+                {/* ── MOT tracker ── */}
+                <SectionHeading id="mot" label={`MOT Tracker: ${motInfo.label}`} />
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    Empty fields use the {motInfo.label} preset (shown in grey). The classic tracker&apos;s
+                    window, matching and clean-up options don&apos;t apply to it.
+                  </p>
+                  {visibleTrackerFields("mot", ctx).map((field) => (
+                    <TrackerOptionField key={field.key} field={field} {...row} />
+                  ))}
+                  <button
+                    type="button"
+                    className="flex items-center gap-1 pt-2 text-sm text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:pointer-events-none"
+                    onClick={() => onUpdate(Object.fromEntries(MOT_PRESET_KEYS.map((k) => [k, null])) as Partial<InferenceConfigValues>)}
+                    disabled={!motPresetSet}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset to {motInfo.label} preset
+                  </button>
+                </div>
+
+                <Separator className="my-5" />
+              </>
+            )}
 
             {v.trackerMethod === "flow" && (
               <>
@@ -862,22 +1087,25 @@ export function InferenceConfigDialog({
                 checked={v.rescore}
                 onChange={(val) => onUpdate({ rescore: val })}
               />
-              <Field
-                label="BBox NMS IoU"
-                id="field-bboxnmsi"
-                hint="Class-wise IoU NMS threshold for bounding-box detectors (--bbox_nms_iou). Leave empty to use the model's default (0.45 for SSD, off for CenterNet/DETR)."
-              >
-                <NumberInput
-                  nullable
-                  value={v.bboxNmsIou}
-                  onCommit={(n) => onUpdate({ bboxNmsIou: n })}
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  placeholder="Model default"
-                  className="h-9 text-sm"
-                />
-              </Field>
+              {/* Box detectors only: the value isn't sent for other pipelines. */}
+              {isBoxPipeline(pipeline as PipelineType) && (
+                <Field
+                  label="BBox NMS IoU"
+                  id="field-bboxnmsi"
+                  hint="Class-wise IoU NMS threshold for bounding-box detectors (--bbox_nms_iou). Leave empty to use the model's default (0.45 for SSD, off for CenterNet/DETR)."
+                >
+                  <NumberInput
+                    nullable
+                    value={v.bboxNmsIou}
+                    onCommit={(n) => onUpdate({ bboxNmsIou: n })}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    placeholder="Model default"
+                    className="h-9 text-sm"
+                  />
+                </Field>
+              )}
               <Field
                 label="BBox Visibility Beta"
                 id="field-bboxvisbeta"
