@@ -66,7 +66,17 @@ function params(count: number) {
     sourceWidth: 10,
     sourceHeight: 10,
     output: { width: 10, height: 10 },
-    renderOptions: { markerSize: 4, nodeLabelSize: 12, showInstances: true },
+    renderOptions: {
+      markerSize: 4,
+      nodeLabelSize: 12,
+      edgeStyle: "Line" as const,
+      showInstances: true,
+      showLabels: true,
+      showEdges: true,
+      showNonVisibleNodes: true,
+      colorPredicted: false,
+      showTrackScore: false,
+    },
   };
 }
 
@@ -222,7 +232,7 @@ describe("runClipExportBatch cancel and errors", () => {
   it("hands the save the abort signal, reports phases, and keeps the error message", async () => {
     const c = new AbortController();
     const seen: Array<{ status: string; phase?: string; error?: string }> = [];
-    let saveSignal: AbortSignal | null = null;
+    const got: { saveSignal?: AbortSignal } = {};
     await runClipExportBatch([cfg], {
       exportOne: async (_cfg, cb) => {
         cb.onPhase({ kind: "encoding" });
@@ -230,13 +240,13 @@ describe("runClipExportBatch cancel and errors", () => {
         return new Uint8Array([1]);
       },
       saveOne: async (_cfg, _bytes, signal) => {
-        saveSignal = signal;
+        got.saveSignal = signal;
         throw new Error("disk full");
       },
       onStatus: (_v, status, extra) => seen.push({ status, phase: extra?.phase?.kind, error: extra?.error }),
       signal: c.signal,
     });
-    expect(saveSignal).toBe(c.signal);
+    expect(got.saveSignal).toBe(c.signal);
     expect(seen.map((s) => s.phase ?? s.status)).toEqual(["preparing", "encoding", "encoding", "saving", "error"]);
     expect(seen.at(-1)?.error).toBe("disk full");
   });
