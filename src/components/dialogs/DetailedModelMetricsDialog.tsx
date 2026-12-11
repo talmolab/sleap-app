@@ -30,6 +30,8 @@ import { MiniLineChart, type MiniSeries } from "@/components/charts/MiniLineChar
 interface LabeledMetric {
   label: string;
   value: number | null;
+  /** A count: printed as a whole number. */
+  count?: boolean;
 }
 
 function fmt(v: number | null | undefined, digits = 5): string {
@@ -37,7 +39,7 @@ function fmt(v: number | null | undefined, digits = 5): string {
 }
 
 /** Scalar rows for a box detector (sleap-nn `bbox_*` metrics). */
-function buildBboxLabeledMetrics(b: BboxMetrics): LabeledMetric[] {
+export function buildBboxLabeledMetrics(b: BboxMetrics): LabeledMetric[] {
   const at = b.f1Threshold !== null ? ` (score ≥ ${b.f1Threshold.toFixed(2)})` : "";
   return [
     { label: "Box mAP (IoU 0.50:0.95)", value: b.mAP },
@@ -48,12 +50,12 @@ function buildBboxLabeledMetrics(b: BboxMetrics): LabeledMetric[] {
     { label: `Recall${at}`, value: b.recall },
     { label: `F1${at}`, value: b.f1 },
     { label: "Mean IoU of matched boxes", value: b.meanIoU },
-    { label: "True positives", value: b.tp },
-    { label: "False positives", value: b.fp },
-    { label: "False negatives", value: b.fn },
-    { label: "Ground-truth boxes", value: b.nGt },
-    { label: "Predicted boxes", value: b.nPred },
-    { label: "Frames evaluated", value: b.nFrames },
+    { label: "True positives", value: b.tp, count: true },
+    { label: "False positives", value: b.fp, count: true },
+    { label: "False negatives", value: b.fn, count: true },
+    { label: "Ground-truth boxes", value: b.nGt, count: true },
+    { label: "Predicted boxes", value: b.nPred, count: true },
+    { label: "Frames evaluated", value: b.nFrames, count: true },
     { label: "Inference speed (frames/s)", value: b.predictFps },
   ].filter((row) => row.value !== null && row.value !== undefined);
 }
@@ -61,9 +63,10 @@ function buildBboxLabeledMetrics(b: BboxMetrics): LabeledMetric[] {
 const SERIES_COLORS = ["#3b82f6", "#f97316", "#10b981", "#a855f7", "#ef4444", "#eab308"];
 
 /** Counts print as integers; everything else with `digits` decimals. */
-function fmtValue(label: string, v: number | null, digits = 5): string {
+export function fmtValue(row: LabeledMetric, digits = 5): string {
+  const v = row.value;
   if (typeof v !== "number" || !Number.isFinite(v)) return "—";
-  return /positives|negatives|boxes|Frames/.test(label) ? String(Math.round(v)) : v.toFixed(digits);
+  return row.count ? String(Math.round(v)) : v.toFixed(digits);
 }
 
 /** Box detector charts: AP vs IoU threshold, precision–recall, mAP per epoch. */
@@ -426,7 +429,7 @@ export function DetailedModelMetricsDialog({
                   >
                     <span className="text-muted-foreground">{row2.label}</span>
                     <span className="font-mono tabular-nums text-foreground shrink-0">
-                      {isBbox ? fmtValue(row2.label, row2.value) : fmt(row2.value)}
+                      {isBbox ? fmtValue(row2) : fmt(row2.value)}
                     </span>
                   </div>
                 ))}

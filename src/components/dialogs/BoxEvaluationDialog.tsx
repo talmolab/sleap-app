@@ -49,6 +49,19 @@ async function pickSlp(title: string): Promise<string | null> {
   }
 }
 
+/**
+ * The newest of `names` that is a `*.predictions.slp`, by the run timestamp in
+ * it (`<video_><source>[.<tag>].<YYMMDD_HHMMSS>.predictions.slp`, see
+ * formatPredictionsTimestamp). Sorting whole names would rank by the source
+ * name first, e.g. an old `video0_a.slp…` run above a new `b.slp…` one.
+ */
+export function newestPredictionsName(names: readonly string[]): string | null {
+  const stamp = (n: string) => /\.(\d{6}_\d{6})\.predictions\.slp$/.exec(n)?.[1] ?? "";
+  const runs = names.filter((n) => n.endsWith(".predictions.slp"));
+  runs.sort((a, b) => stamp(a).localeCompare(stamp(b)) || a.localeCompare(b));
+  return runs.at(-1) ?? null;
+}
+
 /** The newest `*.predictions.slp` in `<project dir>/predictions`, or null. */
 async function newestPredictions(projectPath: string): Promise<string | null> {
   try {
@@ -56,10 +69,8 @@ async function newestPredictions(projectPath: string): Promise<string | null> {
     const { readDir, exists } = await import("@tauri-apps/plugin-fs");
     const dir = joinPath(await dirname(projectPath), "predictions");
     if (!(await exists(dir))) return null;
-    const names = (await readDir(dir)).filter((e) => !e.isDirectory && e.name.endsWith(".predictions.slp")).map((e) => e.name);
-    // Names carry a sortable timestamp (formatPredictionsTimestamp).
-    names.sort();
-    const last = names.at(-1);
+    const names = (await readDir(dir)).filter((e) => !e.isDirectory).map((e) => e.name);
+    const last = newestPredictionsName(names);
     return last ? joinPath(dir, last) : null;
   } catch {
     return null;
