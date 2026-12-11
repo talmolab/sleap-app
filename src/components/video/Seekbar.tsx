@@ -66,7 +66,7 @@ import { PLAYBACK_SPEEDS, playbackFrameRate } from "@/lib/persistedUiState";
 import { isFastScrub, FAST_SCRUB_FRAMES_PER_TICK } from "@/lib/videoPrefetch";
 import { isUserLabeledFrame } from "@/lib/frameLabeling";
 import { frameHoverInfo } from "@/lib/seekbarHoverInfo";
-import { nearestFrameInDomain } from "@/lib/navigableFrames";
+import { effectiveNavigationDomain, nearestFrameInDomain } from "@/lib/navigableFrames";
 import { cachedNavigableDomain } from "@/lib/navigationDomainCache";
 import {
   createSeriesCache,
@@ -276,6 +276,7 @@ export function Seekbar() {
   const setKey = useAppStore((s) => s.set);
   const navigationDomain = useAppStore((s) => s.navigationDomain);
   const cycleNavigationDomain = useAppStore((s) => s.cycleNavigationDomain);
+  const snapToEmbeddedFrames = useAppStore((s) => s.snapToEmbeddedFrames);
 
   // Playback state — lifted into the store so any seek source (keyboard nav,
   // transport buttons) can pause playback (rule #3) and VideoPlayer can gate
@@ -334,12 +335,20 @@ export function Seekbar() {
   // series, which can lag on the debounced `editSeq`). This also drops the
   // per-drag-tick rescan overlayVersion used to trigger. The cache reuses one
   // scan across the store's `incrementFrameIdx` and the nav commands.
+  // "Skip frames without images": on a pkg.slp video whose source isn't
+  // loaded, "all" acts as "imaged" (videoRevision: a relink swaps the backend).
+  const activeDomain = useMemo(
+    () => effectiveNavigationDomain(video, navigationDomain, snapToEmbeddedFrames),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [video, navigationDomain, snapToEmbeddedFrames, videoRevision]
+  );
+  const skippingImageless = navigationDomain === "all" && activeDomain === "imaged";
   const domainIndices = useMemo(
-    () => cachedNavigableDomain(labels, video, navigationDomain, rawEditSeq) ?? [],
-    [labels, video, navigationDomain, rawEditSeq]
+    () => cachedNavigableDomain(labels, video, activeDomain, rawEditSeq) ?? [],
+    [labels, video, activeDomain, rawEditSeq]
   );
   // Confined navigation is active only when a concrete domain exists to visit.
-  const isConfined = navigationDomain !== "all" && domainIndices.length > 0;
+  const isConfined = activeDomain !== "all" && domainIndices.length > 0;
 
   // A video is "unavailable" when it has no backend and no embedded images
   // (e.g. an unresolved/missing external video) — no frame can be shown at all.
@@ -350,8 +359,9 @@ export function Seekbar() {
   // cycleable in every mode; when a confined mode has nothing to visit it's
   // inert (navigation falls through to dense), and the tooltip says why so the
   // no-op is honest rather than silent.
-  const navModeTooltip =
-    navigationDomain === "all"
+  const navModeTooltip = skippingImageless
+    ? `Navigate: frames with images only — the original video isn't loaded, so only the ${domainIndices.length} frames saved in this package can be shown. Click to change; turn off in Preferences ▸ Navigation ▸ Skip frames without images.`
+    : navigationDomain === "all"
       ? "Navigate: all frames"
       : navigationDomain === "labeled"
         ? domainIndices.length === 0
@@ -1706,12 +1716,13 @@ export function Seekbar() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                variant={navigationDomain !== "all" ? "default" : "subtle"}
+                variant={activeDomain !== "all" ? "default" : "subtle"}
                 size="icon-xs"
                 aria-label={navModeTooltip}
+                data-skipping-imageless={skippingImageless || undefined}
                 onClick={() => cycleNavigationDomain()}
               >
-                {navigationDomain === "all" ? (
+                {activeDomain === "all" ? (
                   <List />
                 ) : navigationDomain === "labeled" ? (
                   <ListFilter />
@@ -1722,7 +1733,9 @@ export function Seekbar() {
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top"><p>{navModeTooltip}</p></TooltipContent>
+            <TooltipContent side="top" className={skippingImageless ? "max-w-xs" : undefined}>
+              <p>{navModeTooltip}</p>
+            </TooltipContent>
           </Tooltip>
           <div className="w-px h-4 bg-border mx-0.5" />
           <Tooltip>
@@ -1730,7 +1743,7 @@ export function Seekbar() {
               <Button
                 variant="subtle"
                 size="icon-xs"
-                onClick={() => useAppStore.getState().setFrameIdx(0)}
+                onClick={() => useAppStore.getState().setFrameIdx(0, { snap: true })}
               >
                 <SkipBack />
               </Button>
@@ -1781,7 +1794,7 @@ export function Seekbar() {
                 onClick={() => {
                   const { video } = useAppStore.getState();
                   const total = video?.shape?.[0] ?? 0;
-                  if (total > 0) useAppStore.getState().setFrameIdx(total - 1);
+                  if (total > 0) useAppStore.getState().setFrameIdx(total - 1, { snap: true });
                 }}
               >
                 <SkipForward />

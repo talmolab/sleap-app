@@ -33,6 +33,8 @@ import {
 interface DomainSlot {
   labels: Labels;
   video: Video;
+  /** The backend the "imaged" domain was read from: relinking a video swaps it. */
+  backend: Video["backend"];
   editSeq: number;
   /** Cached `navigableDomain` result per mode (value may be `null`). */
   navigable: Map<NavigationDomain, number[] | null>;
@@ -49,9 +51,10 @@ function slotFor(labels: Labels, video: Video, editSeq: number): DomainSlot {
     !slot ||
     slot.labels !== labels ||
     slot.video !== video ||
+    slot.backend !== video.backend ||
     slot.editSeq !== editSeq
   ) {
-    slot = { labels, video, editSeq, navigable: new Map() };
+    slot = { labels, video, backend: video.backend, editSeq, navigable: new Map() };
   }
   return slot;
 }
