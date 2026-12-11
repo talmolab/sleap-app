@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { useAppStore } from "../../stores/appStore";
 import {
   saveBytesFile,
-  saveBytesToDir,
+  saveBytesToDirChunked,
   pickClipDestination,
 } from "../../commands/fileCommands";
 import { toast } from "@/lib/notify";
@@ -44,6 +44,10 @@ import {
   buildExportRenderedInstances,
   runClipExport,
   runClipExportBatch,
+  awaitClipStep,
+  describeClipExportPhase,
+  CLIP_EXPORT_TIMEOUTS,
+  type ClipExportPhase,
   clampClipScale,
   clipBackgroundColor,
   buildInitialClipConfigs,
@@ -124,6 +128,8 @@ export function ExportClipDialog() {
   // Bumped after a focused video is probed, to re-render the preview with dims.
   const [, bumpProbe] = useReducer((n: number) => n + 1, 0);
   const abortRef = useRef<AbortController | null>(null);
+  // Cancel was clicked and the run is unwinding (usually a moment).
+  const [cancelling, setCancelling] = useState(false);
   // Whole-export output options (PyQt's Quality group / "Open video when done").
   // They open on the user's last choice (Preferences ▸ Files & export).
   const [quality, setQuality] = useState<ClipQuality>(() => useAppStore.getState().clipExportQuality);
@@ -253,6 +259,7 @@ export function ExportClipDialog() {
 
   const handleCancel = useCallback(() => {
     if (phase === "encoding") {
+      setCancelling(true);
       abortRef.current?.abort();
       return;
     }
@@ -265,12 +272,24 @@ export function ExportClipDialog() {
   const encodeOne = useCallback(
     async (
       cfg: ClipConfig,
-      cb: { signal: AbortSignal; onProgress: (done: number, total: number) => void },
+      cb: {
+        signal: AbortSignal;
+        onProgress: (done: number, total: number) => void;
+        onPhase?: (phase: ClipExportPhase) => void;
+      },
       preview?: { frame: number; overlay: boolean }
     ): Promise<Uint8Array | "not-in-clip"> => {
       if (!labels) throw new Error("No project loaded.");
       const fvideo = cfg.video;
-      await ensureProbed(fvideo);
+      // Setup before the first frame can wait on the video (a slow share) or
+      // the encoder probe: keep it cancellable and bounded too.
+      const prep = <T,>(p: Promise<T>, what: string) =>
+        awaitClipStep(p, {
+          signal: cb.signal,
+          timeoutMs: CLIP_EXPORT_TIMEOUTS.decodeMs,
+          stalledMessage: `${what} took longer than ${CLIP_EXPORT_TIMEOUTS.decodeMs / 1000} s.`,
+        });
+      await prep(ensureProbed(fvideo), "Opening the video");
       const len = fvideo.shape?.[0] ?? 0;
       const srcW = fvideo.shape?.[2] ?? 0;
       const srcH = fvideo.shape?.[1] ?? 0;
@@ -319,10 +338,14 @@ export function ExportClipDialog() {
       };
 
       const trails = clipTrailStyle(overlay);
-      const { buildClipExportPipeline, decodeExportFrame, probeClipQpSupport } = await import(
-        "@/lib/videoExportPipeline"
+      const { buildClipExportPipeline, decodeExportFrame, probeClipQpSupport } = await prep(
+        import("@/lib/videoExportPipeline"),
+        "Loading the encoder"
       );
-      const qp = await probeClipQpSupport(output, cfg.fps, encodeOptions.hardwareAcceleration);
+      const qp = await prep(
+        probeClipQpSupport(output, cfg.fps, encodeOptions.hardwareAcceleration),
+        "Checking the encoder"
+      );
       const deps = buildClipExportPipeline({
         output,
         fps: cfg.fps,
@@ -366,7 +389,7 @@ export function ExportClipDialog() {
           },
         },
         deps,
-        { signal: cb.signal, onProgress: cb.onProgress }
+        { signal: cb.signal, onProgress: cb.onProgress, onPhase: cb.onPhase }
       );
     },
     [
@@ -449,8 +472,10 @@ export function ExportClipDialog() {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      setCancelling(false);
       setPhase("encoding");
       const savedPaths: string[] = [];
+      const failures: string[] = [];
       try {
         const summary = await runClipExportBatch(toExport, {
           exportOne: async (cfg, cbk) => {
@@ -458,23 +483,25 @@ export function ExportClipDialog() {
             if (bytes === "not-in-clip") throw new Error("Nothing to export.");
             return bytes;
           },
-          saveOne: async (cfg, bytes) => {
+          saveOne: async (cfg, bytes, signal) => {
             const len = cfg.video.shape?.[0] ?? 0;
             const rr = resolveClipFrameRange(cfg.start, cfg.end, len);
             const range = rr.ok ? rr.range : { start: cfg.start, end: cfg.end };
             const name = deriveClipFilename(filename, range, videoLabel(cfg.video));
             const saved = dir
-              ? await saveBytesToDir(dir, name, bytes)
+              ? await saveBytesToDirChunked(dir, name, bytes, signal)
               : await saveBytesFile(bytes, name, { name: "MP4 Video", ext: "mp4" });
             if (saved) savedPaths.push(saved);
             return saved;
           },
-          onStatus: (v, status, extra) =>
+          onStatus: (v, status, extra) => {
+            if (status === "error" && extra?.error) failures.push(extra.error);
             setJobs((prev) => {
               const m = new Map(prev);
-              m.set(v, { status, progress: extra?.progress });
+              m.set(v, { status, progress: extra?.progress, phase: extra?.phase, error: extra?.error });
               return m;
-            }),
+            });
+          },
           signal: controller.signal,
         });
 
@@ -498,10 +525,14 @@ export function ExportClipDialog() {
         } else if (cancelled > 0) {
           toast.info(`Export cancelled — ${done} done, ${cancelled} skipped`);
         } else {
-          toast.error(`Exported ${done} of ${done + failed} — ${failed} failed`);
+          const reasons = [...new Set(failures)];
+          toast.error(`Exported ${done} of ${done + failed} — ${failed} failed`, {
+            description: reasons.length ? reasons.join(" ") : undefined,
+          });
         }
       } finally {
         abortRef.current = null;
+        setCancelling(false);
         setPhase((p) => (p === "encoding" ? "form" : p));
       }
     },
@@ -616,7 +647,10 @@ export function ExportClipDialog() {
                 <div className="space-y-1 pt-1">
                   <Progress value={curPct} />
                   <p className="text-xs text-muted-foreground">
-                    Exporting video {Math.min(finished + 1, jobs.size)} of {jobs.size} ({curPct}%)
+                    Exporting video {Math.min(finished + 1, jobs.size)} of {jobs.size} ({curPct}%):{" "}
+                    {cancelling
+                      ? "cancelling…"
+                      : describeClipExportPhase(current?.phase, current?.progress)}
                   </p>
                 </div>
               ) : (
