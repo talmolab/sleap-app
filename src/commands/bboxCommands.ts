@@ -11,6 +11,7 @@
 import {
   LabeledFrame,
   PredictedBoundingBox,
+  PredictedInstance,
   UserBoundingBox,
   type BoundingBox,
   type Instance,
@@ -23,6 +24,7 @@ import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding } from "@/lib/poseBboxes";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
+import { baseName } from "@/lib/boxTools";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -339,6 +341,114 @@ export const BboxesFromPoses: Command = {
     ctx.pushUndoSnapshot(snapshot);
     touched(ctx, ctx.state.labeledFrame ?? currentFrame(ctx));
     toast.success(`Added ${n} box${n === 1 ? "" : "es"} from poses`);
+  },
+};
+
+/** Does this box come from `sleap-nn detect-boxes`? (It sets `metadata.match_iou` on every box it adds.) */
+export function isDetectBoxesBox(b: BoundingBox): boolean {
+  return b.isPredicted && !!b.metadata && Object.prototype.hasOwnProperty.call(b.metadata, "match_iou");
+}
+
+/**
+ * Merge the boxes `sleap-nn detect-boxes` added to `detected` (a copy of the
+ * saved project) into `labels`, in place:
+ *  - only the new boxes (those carrying `metadata.match_iou`) are added, as
+ *    predicted boxes keeping score, category, source and metadata;
+ *  - a box matched to a labeled pose is linked to the same instance here
+ *    (same frame, same position among the frame's instances, same node count);
+ *  - predicted boxes an earlier run of the same detector (`source`) added are
+ *    replaced, and with `replacePredicted` every predicted box goes first, as
+ *    sleap-nn did in its copy.
+ * Videos are matched by position (the copy keeps the project's order), falling
+ * back to the file name. Returns how many boxes were added and linked.
+ */
+export function mergeDetectedBboxes(
+  labels: import("@talmolab/sleap-io.js").Labels,
+  detected: import("@talmolab/sleap-io.js").Labels,
+  opts: { replacePredicted?: boolean } = {},
+): { added: number; linked: number; removed: number } {
+  const fileName = (v: { filename: string | string[] }) =>
+    baseName(Array.isArray(v.filename) ? (v.filename[0] ?? "") : v.filename);
+  const videoFor = (dv: import("@talmolab/sleap-io.js").Video) => {
+    const i = detected.videos.indexOf(dv);
+    const byIndex = i >= 0 ? labels.videos[i] : undefined;
+    if (byIndex && fileName(byIndex) === fileName(dv)) return byIndex;
+    return labels.videos.find((v) => fileName(v) === fileName(dv)) ?? byIndex ?? null;
+  };
+
+  const newBoxes = detected.labeledFrames.flatMap((lf) => lf.bboxes.filter(isDetectBoxesBox).map((b) => ({ lf, b })));
+  const sources = new Set(newBoxes.map(({ b }) => b.source).filter((x) => !!x));
+  let removed = 0;
+  for (const lf of labels.labeledFrames) {
+    const before = lf.bboxes.length;
+    // `source` (not match_iou) marks an earlier run: the project's own saves
+    // write SLP 2.x, which keeps a box's source but drops its metadata.
+    lf.bboxes = lf.bboxes.filter((b) => !b.isPredicted || (!opts.replacePredicted && !(b.source && sources.has(b.source))));
+    removed += before - lf.bboxes.length;
+  }
+
+  let added = 0;
+  let linked = 0;
+  for (const { lf: dlf, b } of newBoxes) {
+    const video = videoFor(dlf.video);
+    if (!video) continue;
+    let lf = labels.find({ video, frameIdx: dlf.frameIdx })[0];
+    if (!lf) {
+      lf = new LabeledFrame({ video, frameIdx: dlf.frameIdx });
+      labels.append(lf);
+    }
+    let instance: Instance | null = null;
+    if (b.instance) {
+      const idx = dlf.instances.indexOf(b.instance);
+      const candidate = idx >= 0 ? lf.instances[idx] : undefined;
+      if (candidate && !(candidate instanceof PredictedInstance) && candidate.points.length === b.instance.points.length) instance = candidate;
+    }
+    const box = new PredictedBoundingBox({
+      x1: b.x1,
+      y1: b.y1,
+      x2: b.x2,
+      y2: b.y2,
+      angle: b.angle,
+      score: (b as PredictedBoundingBox).score,
+      category: b.category,
+      name: b.name,
+      source: b.source,
+      metadata: { ...(b.metadata ?? {}) },
+      instance,
+    });
+    lf.bboxes.push(box);
+    added++;
+    if (instance) linked++;
+  }
+  labels.labeledFrames = labels.labeledFrames.filter(frameHasContent);
+  return { added, linked, removed };
+}
+
+/**
+ * Add the boxes from a `sleap-nn detect-boxes` run (Predict ▸ Detect Boxes…)
+ * to the project: see `mergeDetectedBboxes`. Params: `detected` (the loaded
+ * output labels), `replacePredicted`. One undo step.
+ */
+export const AddDetectedBboxes: Command = {
+  name: "AddDetectedBboxes",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const detected = params?.detected as import("@talmolab/sleap-io.js").Labels | undefined;
+    if (!labels || !detected) return;
+    const snapshot = ctx.takeAllFramesSnapshot("AddDetectedBboxes");
+    const { added, linked } = mergeDetectedBboxes(labels, detected, { replacePredicted: params?.replacePredicted === true });
+    if (added === 0) {
+      toast.info("The detector added no boxes (none scored above the threshold).");
+      return;
+    }
+    labels.reindex();
+    ctx.pushUndoSnapshot(snapshot);
+    ctx.state.set("selectedBboxIdx", null);
+    const { video, frameIdx } = ctx.state;
+    touched(ctx, video ? labels.find({ video, frameIdx })[0] ?? null : null);
+    toast.success(`Added ${added} detected box${added === 1 ? "" : "es"}, ${linked} linked to labeled poses`);
   },
 };
 
