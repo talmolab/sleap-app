@@ -22,6 +22,15 @@ import {
 } from "../../commands/exportPackageCommands";
 import type { Command } from "../../commands/types";
 import { inspectProjectFormat } from "@/lib/slpFormatStatus";
+import { exportableSkeletons, labelsToExport } from "@/lib/exportSkeletonChoice";
+import { skeletonLabel } from "@/lib/multiSkeletonInference";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -88,12 +97,23 @@ export function ExportPackageDialog({
   const [slpFormat, setSlpFormat] = useState<SlpFormatExportChoice>(
     DEFAULT_SLP_FORMAT_CHOICE,
   );
+  // Several skeletons (mice + pellets): which to package. "all" or an index
+  // into `skeletonChoices`. sleap-nn trains one skeleton per model.
+  const [skeletonChoice, setSkeletonChoice] = useState<string>("all");
+  const skeletonChoices = useMemo(
+    () => (open && labels && (labels.skeletons?.length ?? 0) > 1 ? exportableSkeletons(labels) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open, labels, editSeq],
+  );
+  const chosenSkeleton =
+    skeletonChoice === "all" ? null : (skeletonChoices[Number(skeletonChoice)] ?? null);
 
   // Open on the user's last choices (their defaults in Preferences ▸ Files & export).
   useEffect(() => {
     if (!open) return;
     setSlpFormat(savedSlpFormatChoice());
     setLevel(useAppStore.getState().exportPackageLevel);
+    setSkeletonChoice("all");
   }, [open]);
 
   const formatStatus = useMemo(
@@ -105,14 +125,13 @@ export function ExportPackageDialog({
   // Each count walks every labeled frame; only count while the dialog is open
   // (it stays mounted while closed and re-renders on every edit). Closed, it
   // keeps the last counts so the closing animation doesn't show zeros.
-  const liveCounts = useMemo(
-    () =>
-      open && labels
-        ? new Map(OPTIONS.map((opt) => [opt.level, frameCountForLevel(labels, opt.level)]))
-        : null,
+  const liveCounts = useMemo(() => {
+    if (!open || !labels) return null;
+    // Count what would be written: one skeleton's frames when one is chosen.
+    const source = labelsToExport(labels, chosenSkeleton);
+    return new Map(OPTIONS.map((opt) => [opt.level, frameCountForLevel(source, opt.level)]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, labels, editSeq],
-  );
+  }, [open, labels, editSeq, chosenSkeleton]);
   const [lastCounts, setLastCounts] = useState(liveCounts);
   if (liveCounts && liveCounts !== lastCounts) setLastCounts(liveCounts);
   const frameCounts = liveCounts ?? lastCounts;
@@ -126,6 +145,7 @@ export function ExportPackageDialog({
     // sits below dialogs, so an open dialog would hide it for the whole export.
     onOpenChange(false);
     const params: Record<string, unknown> = { image: choice };
+    if (chosenSkeleton) params.skeleton = chosenSkeleton;
     if (slpFormat.slpVersion !== "auto") {
       params.slpVersion = slpFormat.slpVersion;
       if (slpFormat.slpVersion === "v2") {
@@ -133,7 +153,7 @@ export function ExportPackageDialog({
       }
     }
     await commandContext.execute(COMMAND_BY_LEVEL[level], params);
-  }, [level, choice, valid, remember, slpFormat, onOpenChange]);
+  }, [level, choice, valid, remember, slpFormat, onOpenChange, chosenSkeleton]);
 
   if (!labels) return null;
 
@@ -185,6 +205,35 @@ export function ExportPackageDialog({
             );
           })}
         </RadioGroup>
+
+        {skeletonChoices.length > 1 && (
+          <div className="space-y-1" data-testid="pkg-skeleton-choice">
+            <label className="text-xs font-medium" htmlFor="pkg-skeleton">
+              Skeletons
+            </label>
+            <Select value={skeletonChoice} onValueChange={setSkeletonChoice}>
+              <SelectTrigger id="pkg-skeleton" className="h-8 text-xs" size="sm">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">
+                  All {skeletonChoices.length} skeletons
+                </SelectItem>
+                {skeletonChoices.map((sk, i) => (
+                  <SelectItem key={i} value={String(i)}>
+                    Only “{skeletonLabel(sk, labels.skeletons)}”
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {level === "training" && !chosenSkeleton && (
+              <p className="text-xs text-amber-500" data-testid="pkg-skeleton-training-note">
+                SLEAP trains one skeleton per model. To train on this package,
+                export one skeleton (a package per skeleton).
+              </p>
+            )}
+          </div>
+        )}
 
         <PackageImageFormatFields
           value={choice}

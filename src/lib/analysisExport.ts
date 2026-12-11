@@ -46,14 +46,17 @@ export function analysisFilename(
   projectFilename: string | null,
   labels: Labels,
   video: Video,
-  format: AnalysisFormat
+  format: AnalysisFormat,
+  /** Skeleton tag for a one-skeleton file of a multi-skeleton project. */
+  skeletonTag?: string
 ): string {
   const project = pathStem(projectFilename ?? "labels");
   const index = String(labels.videos.indexOf(video)).padStart(3, "0");
   const videoFile = Array.isArray(video.filename)
     ? (video.filename[0] ?? "")
     : video.filename;
-  return `${project}.${index}_${pathStem(videoFile)}.analysis.${format}`;
+  const tag = skeletonTag ? `.${skeletonTag}` : "";
+  return `${project}.${index}_${pathStem(videoFile)}${tag}.analysis.${format}`;
 }
 
 /** The directory part of a path (no trailing separator), or null if none. */

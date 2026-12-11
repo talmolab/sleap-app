@@ -53,6 +53,24 @@ export function ChoiceDialog() {
             <p className="text-muted-foreground whitespace-pre-line text-sm">
               {request.message}
             </p>
+            {request.layout === "list" && (
+              <div className="flex flex-col gap-1.5" role="group" aria-label={request.title ?? "Choices"}>
+                {request.options.map((o, i) => (
+                  <Button
+                    key={o.key}
+                    ref={i === 0 ? primaryRef : undefined}
+                    variant="outline"
+                    className="h-auto justify-start py-2 text-left"
+                    onClick={() => respond(o.key, always)}
+                  >
+                    <span className="flex flex-col items-start">
+                      <span>{o.label}</span>
+                      {o.detail && <span className="text-xs font-normal text-muted-foreground">{o.detail}</span>}
+                    </span>
+                  </Button>
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {request.rememberable && (
                 <AlwaysDoThisCheckbox id="choice-always" checked={always} onCheckedChange={setAlways} />
@@ -66,7 +84,7 @@ export function ChoiceDialog() {
                   {request.cancelLabel ?? "Cancel"}
                 </Button>
               )}
-              {request.options.map((o) => (
+              {request.layout !== "list" && request.options.map((o) => (
                 <Button
                   key={o.key}
                   ref={o.primary ? primaryRef : undefined}

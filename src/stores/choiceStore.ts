@@ -23,6 +23,8 @@ export interface ChoiceOption {
   label: string;
   /** Render as the primary (accent) button. */
   primary?: boolean;
+  /** Smaller second line under the label (`layout: "list"` only). */
+  detail?: string;
 }
 
 export interface ChoiceRequest {
@@ -32,6 +34,12 @@ export interface ChoiceRequest {
   message: string;
   /** Action buttons (in order). A Cancel button is shown alongside unless `hideCancel`. */
   options: ChoiceOption[];
+  /**
+   * `row` (default): buttons in a row beside Cancel. `list`: one full-width
+   * button per option, stacked, with Cancel below; for a choice among several
+   * named things (e.g. a project's skeletons), which would wrap untidily in a row.
+   */
+  layout?: "row" | "list";
   /** Cancel button label (default "Cancel"). */
   cancelLabel?: string;
   /**

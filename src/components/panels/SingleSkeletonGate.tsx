@@ -11,9 +11,133 @@
  * starting a NEW run is refused (the stores guard that too).
  */
 
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { saveSlpToBytes, type Labels, type Skeleton } from "@talmolab/sleap-io.js";
 import { useAppStore } from "../../stores/appStore";
 import { distinctSkeletonCount, multiSkeletonMessage } from "@/lib/multiSkeleton";
+import {
+  exportSkeletonTag,
+  exportableSkeletons,
+  labelsToExport,
+} from "@/lib/exportSkeletonChoice";
+import { skeletonLabel, skeletonsInUse } from "@/lib/multiSkeletonInference";
+import { saveBytesFile } from "@/commands/fileCommands";
+import { toast } from "@/lib/notify";
+import { Button } from "@/components/ui/button";
+
+/** `<project>.<skeleton>.slp` for a one-skeleton copy. */
+export function skeletonCopyName(filename: string | null, skeleton: Skeleton, skeletons: readonly Skeleton[]): string {
+  const base = (filename ?? "labels").replace(/^.*[\\/]/, "").replace(/(\.pkg)?\.slp$/i, "");
+  return `${base}.${exportSkeletonTag(skeleton, skeletons)}.slp`;
+}
+
+/**
+ * Save a copy of the project with only `skeleton`'s instances (videos,
+ * tracks and suggestions kept), to train that skeleton in its own project.
+ */
+export async function saveSkeletonCopy(
+  labels: Labels,
+  skeleton: Skeleton,
+  filename: string | null,
+): Promise<string | null> {
+  try {
+    const bytes = await saveSlpToBytes(labelsToExport(labels, skeleton));
+    const saved = await saveBytesFile(bytes, skeletonCopyName(filename, skeleton, labels.skeletons), {
+      name: "SLEAP Labels",
+      ext: "slp",
+    });
+    if (saved) {
+      toast.success(`Saved a “${skeletonLabel(skeleton, labels.skeletons)}” copy`, {
+        description: `${saved} — open it to train this skeleton.`,
+      });
+    }
+    return saved;
+  } catch (err) {
+    toast.error("Couldn't save the copy", {
+      description: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+/**
+ * What to do about it: unused skeletons to remove, and one-skeleton copies
+ * to train from (sleap-nn trains one skeleton per model).
+ */
+function GateActions({ feature }: { feature: string }) {
+  const labels = useAppStore((s) => s.labels);
+  const filename = useAppStore((s) => s.filename);
+  const [busy, setBusy] = useState(false);
+  if (!labels) return null;
+  const used = skeletonsInUse(labels);
+  const unused = labels.skeletons.filter((sk) => !used.includes(sk));
+  const trainable = exportableSkeletons(labels);
+  const count = (sk: Skeleton) => {
+    let n = 0;
+    for (const lf of labels.labeledFrames) for (const i of lf.instances) if (i.skeleton === sk) n++;
+    return n;
+  };
+  return (
+    <div className="space-y-2 pt-1" data-testid="multi-skeleton-gate-actions">
+      <ul className="text-muted-foreground">
+        {labels.skeletons.map((sk, i) => {
+          const n = count(sk);
+          return (
+            <li key={i}>
+              <span className="text-foreground">{skeletonLabel(sk, labels.skeletons)}</span>
+              {" — "}
+              {n > 0 ? `${n} instance${n === 1 ? "" : "s"}` : "no instances"}
+            </li>
+          );
+        })}
+      </ul>
+      {unused.length > 0 && (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">
+            {unused.length === 1 ? "A skeleton isn't" : `${unused.length} skeletons aren't`} used by
+            any instance. Removing {unused.length === 1 ? "it" : "them"} in the Skeleton panel may
+            leave one skeleton.
+          </p>
+          <Button
+            size="xs"
+            variant="subtle"
+            onClick={() => useAppStore.getState().openPanel("skeleton")}
+          >
+            Open Skeleton panel
+          </Button>
+        </div>
+      )}
+      {trainable.length > 1 && (
+        <div className="space-y-1">
+          <p className="text-muted-foreground">
+            To use {feature} now, save a copy with one skeleton and open it there. Inference in
+            this project runs each skeleton&apos;s model.
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {trainable.map((sk, i) => (
+              <Button
+                key={i}
+                size="xs"
+                variant="subtle"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await saveSkeletonCopy(labels, sk, filename);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Save “{skeletonLabel(sk, labels.skeletons)}” only…
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SingleSkeletonGate({
   feature,
@@ -74,6 +198,7 @@ export function SingleSkeletonGate({
         This project has {distinct} different skeletons. {feature} currently
         works on projects with one skeleton; per-skeleton support is planned.
       </p>
+      <GateActions feature={feature} />
     </div>
   );
 }

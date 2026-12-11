@@ -171,6 +171,8 @@ import { spacePanState } from "@/lib/spacePanTracking";
 import { classifySpacePress } from "@/lib/spaceTap";
 import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "@/lib/viewZoom";
 import { useFollowSelection } from "@/hooks/useFollowSelection";
+import { useSkeletonStyles } from "@/hooks/useSkeletonStyles";
+import { SkeletonLegend } from "./SkeletonLegend";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
 import { Film, Frame, Hand, ImageOff, MousePointer2, SquareDashed, Tag, ZoomIn } from "lucide-react";
@@ -1968,6 +1970,9 @@ export function VideoPlayer() {
   // per-hover overlay re-run on dense predicted / fromPredicted frames. Recomputes
   // only when the frame, its instances (overlayVersion), the video crop, colors,
   // or visibility actually change.
+  // Several skeletons (mice + pellets): each gets its own colour / marker
+  // shape. Empty on single-skeleton projects, which draw exactly as before.
+  const skeletonStyleMap = useSkeletonStyles();
   const renderedInstances = useMemo<RenderedInstance[]>(() => {
     if (!labeledFrame || !showInstances) return [];
     const tracks = labels?.tracks ?? [];
@@ -1977,18 +1982,22 @@ export function VideoPlayer() {
     return labeledFrame.instances.map((inst, idx) => {
       const isPredicted = inst instanceof PredictedInstance;
       const skeleton = inst.skeleton;
-      const color = getInstanceColor(
+      const skStyle = skeletonStyleMap.get(skeleton);
+      // A skeleton colour replaces the instance/track colour (predictions keep
+      // their grey unless "color predicted" is on, as for any colour).
+      const skColor = skStyle?.color && !(isPredicted && !colorPredicted) ? skStyle.color : null;
+      const color = skColor ?? getInstanceColor(
         palette, distinctlyColor, idx, inst.track, tracks, isPredicted, colorPredicted, projectHasTracks, frameInstanceTracks, trackColorOverrides
       );
 
       // Per-node colors when (resolved) distinctlyColor === "node"
-      const nodeColors = resolvedColorTarget === "node" && !(isPredicted && !colorPredicted)
+      const nodeColors = !skColor && resolvedColorTarget === "node" && !(isPredicted && !colorPredicted)
         ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx))
         : undefined;
 
       // Per-edge colors when (resolved) distinctlyColor === "edge"
       const edgeIndices = skeleton.edgeIndices;
-      const edgeColors = resolvedColorTarget === "edge" && !(isPredicted && !colorPredicted)
+      const edgeColors = !skColor && resolvedColorTarget === "edge" && !(isPredicted && !colorPredicted)
         ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx))
         : undefined;
 
@@ -2007,9 +2016,11 @@ export function VideoPlayer() {
         score: isPredicted ? inst.score : undefined,
         visible: instanceVisible(vis, inst),
         showNonVisible: instanceShowsNonVisible(vis, inst, showNonVisibleNodes),
+        markerShape: skStyle?.shape,
       };
     });
   }, [
+    skeletonStyleMap,
     labeledFrame,
     showInstances,
     labels,
@@ -4924,6 +4935,9 @@ export function VideoPlayer() {
             </div>
           );
         })()}
+
+        {/* Several skeletons (mice + pellets): which shape/colour is which. */}
+        <SkeletonLegend styles={skeletonStyleMap} frame={labeledFrame} />
 
         {/* Compare Model Predictions: hover label for a model pose. */}
         {!hoveredNode && !hoveredInstanceIdx && <ModelPoseHoverLabel containerRef={containerRef} />}

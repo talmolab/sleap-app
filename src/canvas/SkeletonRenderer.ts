@@ -81,6 +81,11 @@ export interface RenderedInstance {
   visible: boolean;
   /** Per-instance "show occluded nodes" (#2782), overriding the global flag. */
   showNonVisible: boolean;
+  /**
+   * Node-marker shape for this instance, overriding `RenderOptions.markerShape`
+   * (projects with several skeletons give each skeleton its own shape).
+   */
+  markerShape?: MarkerShape;
 }
 
 export interface RenderOptions {
@@ -219,6 +224,7 @@ export function renderInstances(
     renderInstance(ctx, instance, {
       ...opts,
       showNonVisibleNodes: instance.showNonVisible, // #2782 per-instance occluded
+      ...(instance.markerShape ? { markerShape: instance.markerShape } : {}),
       ...(focus && instance !== focus
         ? { poseOpacity: (opts.poseOpacity ?? 1) * FOCUS_DIM_OPACITY }
         : {}),

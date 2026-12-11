@@ -46,6 +46,7 @@ import { AiApprovalDialog } from "../dialogs/AiApprovalDialog";
 import { ConnectAiAppDialog } from "../dialogs/ConnectAiAppDialog";
 import { AiChangesDialog } from "../dialogs/AiChangesDialog";
 import { ChoiceDialog } from "../dialogs/ChoiceDialog";
+import { SkeletonCleanupDialog } from "../dialogs/SkeletonCleanupDialog";
 import { SlpFormatDialog } from "../dialogs/SlpFormatDialog";
 import { SaveSlpCopyDialog } from "../dialogs/SaveSlpCopyDialog";
 import { ViewOnlyBanner } from "./ViewOnlyBanner";
@@ -371,6 +372,7 @@ export function AppShell() {
       {isTauri && <AiChangesDialog />}
       <ConfirmDialog />
       <ChoiceDialog />
+      <SkeletonCleanupDialog />
       <SlpFormatDialog />
       <SaveSlpCopyDialog />
       <PromptDialog />
