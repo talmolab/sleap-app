@@ -134,6 +134,16 @@ describe("Poses on Boxes: seed boxes", () => {
     expect(pipelineModelsProblem("pose-from-boxes", [box])).toBeNull();
     expect(pipelineModelsProblem("pose-from-boxes", [fixed])).toMatch(/Missing: Box-crop pose model/);
   });
+
+  // sleap-nn: "pass only the crop model, not the bbox_detr model too".
+  it("refuses a box detector (or a second pose model) next to the crop model", () => {
+    const box = { headKey: "centered_instance", cropMode: "bbox" as const };
+    const detector = { headKey: "bbox_detr" };
+    expect(pipelineModelsProblem("pose-from-boxes", [detector, box])).toMatch(/Remove Box Detector/);
+    expect(pipelineModelsProblem("pose-from-boxes", [box, box])).toMatch(/Remove a second pose model/);
+    // The detector alone is still reported as the missing pose model.
+    expect(pipelineModelsProblem("pose-from-boxes", [detector])).toMatch(/Missing: Box-crop pose model/);
+  });
 });
 
 describe("Merging box predictions", () => {
