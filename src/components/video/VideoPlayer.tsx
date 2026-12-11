@@ -109,6 +109,7 @@ import {
 } from "../../commands";
 import {
   nodeClickAction,
+  nodeDragTarget,
   instanceDoubleClickAction,
   isPlacementClick,
   PLACE_CLICK_MAX_MOVE_PX,
@@ -3963,8 +3964,9 @@ export function VideoPlayer() {
         const dx = x - prev.x;
         const dy = y - prev.y;
 
-        if (e.altKey && selectedNodes.size === 0) {
-          // Alt+Drag with no selection: move entire instance
+        const dragTarget = nodeDragTarget(e.altKey, selectedNodes.size);
+        if (dragTarget === "instance") {
+          // Alt+drag a node: move the entire instance
           const instance = lf.instances[dragNodeInfo.instanceIdx];
           if (instance) {
             for (const point of instance.points) {
@@ -3973,7 +3975,7 @@ export function VideoPlayer() {
               }
             }
           }
-        } else if (selectedNodes.size > 1 || e.altKey) {
+        } else if (dragTarget === "selection") {
           // Group drag: move all selected nodes by delta
           for (const key of selectedNodes) {
             const { instanceIdx, nodeIdx } = parseNodeKey(key);
