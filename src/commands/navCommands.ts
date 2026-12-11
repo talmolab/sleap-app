@@ -130,7 +130,8 @@ export const GoToStartFrame: Command = {
   name: "GoToStartFrame",
   topics: [UpdateTopic.Frame],
   execute(ctx: CommandContext) {
-    ctx.state.setFrameIdx(0);
+    // snap: the first embedded frame when only those have images.
+    ctx.state.setFrameIdx(0, { snap: true });
   },
 };
 
@@ -143,7 +144,7 @@ export const GoToEndFrame: Command = {
     if (!video) return;
     const totalFrames = video.shape?.[0] ?? 0;
     if (totalFrames > 0) {
-      ctx.state.setFrameIdx(totalFrames - 1);
+      ctx.state.setFrameIdx(totalFrames - 1, { snap: true });
     }
   },
 };
@@ -155,7 +156,7 @@ export const GoToFrame: Command = {
   execute(ctx: CommandContext, params?: Record<string, unknown>) {
     const frameIdx = params?.frameIdx;
     if (typeof frameIdx !== "number") return;
-    ctx.state.setFrameIdx(frameIdx);
+    ctx.state.setFrameIdx(frameIdx, { snap: true });
   },
 };
 

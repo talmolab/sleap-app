@@ -130,8 +130,10 @@ describe("incrementFrameIdx (navigationDomain)", () => {
     expect(useAppStore.getState().frameIdx).toBe(10);
   });
 
-  it("uses dense stepping in the default 'all' mode", () => {
+  it("uses dense stepping in 'all' mode with Skip frames without images off", () => {
     const { labels } = makeProject([0, 5, 10], [0, 5, 10]);
+    // On by default it would step 0 -> 5 here (see embeddedFrameSnap.test.ts).
+    useAppStore.setState({ snapToEmbeddedFrames: false });
     useAppStore.getState().setLabels(labels, "test.pkg.slp");
     useAppStore.getState().setFrameIdx(0);
 
