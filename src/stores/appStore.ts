@@ -1904,6 +1904,9 @@ export const useAppStore = create<AppState>()(
       setInstance: (instance) =>
         set((state) => {
           state.instance = instance;
+          // Selecting a pose drops a box selection, so Delete Instance (which
+          // deletes a selected box first) acts on what was picked last.
+          if (instance) state.selectedBboxIdx = null;
         }),
 
       setMergePartner: (instance) =>

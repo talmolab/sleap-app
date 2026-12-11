@@ -30,6 +30,7 @@ export function pickInputs(s: AppState) {
     hasChanges: s.hasChanges,
     overlayVersion: s.overlayVersion,
     instance: s.instance,
+    selectedBboxIdx: s.selectedBboxIdx,
     clipboardInstance: s.clipboardInstance,
     skeleton: s.skeleton,
     navigationDomain: s.navigationDomain,
@@ -83,6 +84,7 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     videoNames: i.labels?.videos.map(videoName) ?? [],
     trackNames: i.labels?.tracks.map((t) => t.name) ?? [],
     hasInstance: !!i.instance,
+    hasBox: i.selectedBboxIdx !== null,
     hasClipboardInstance: !!i.clipboardInstance,
     // Instances need a skeleton with at least one node (a node-less skeleton
     // would yield a null instance).

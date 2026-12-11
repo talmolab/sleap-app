@@ -18,6 +18,7 @@ import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { useAppStore } from "../stores/appStore";
 import { toast } from "@/lib/notify";
+import { DeleteBbox } from "./bboxCommands";
 import {
   copyMetadata,
   copyPoint,
@@ -212,11 +213,23 @@ export const ToggleNegativeFrame: Command = {
   },
 };
 
-/** Remove the currently selected instance from its frame. */
+/**
+ * Remove the current selection from its frame: the selected box if there is
+ * one, else the selected instance.
+ *
+ * A box wins because it is the newer selection: clicking a pose clears the box
+ * selection (as does `setInstance`), but clicking a box keeps the pose
+ * selected. Same order as plain Delete/Backspace on the canvas.
+ */
 export const DeleteSelectedInstance: Command = {
   name: "DeleteSelectedInstance",
   topics: [UpdateTopic.Frame, UpdateTopic.Instance],
   execute(ctx: CommandContext) {
+    const box = ctx.state.selectedBboxIdx;
+    if (box !== null && box !== undefined) {
+      DeleteBbox.execute(ctx, { index: box });
+      return;
+    }
     const { labels, video, frameIdx, instance } = ctx.state;
     if (!labels || !video || !instance) return;
 

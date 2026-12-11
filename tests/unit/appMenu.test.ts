@@ -18,6 +18,7 @@ const BASE: MenuSnapshot = {
   videoNames: ["a.mp4", "b.mp4"],
   trackNames: ["mouse1", "mouse2"],
   hasInstance: true,
+  hasBox: false,
   hasClipboardInstance: true,
   skeletonHasNodes: true,
   undoLabel: "Undo Move Node",
@@ -366,6 +367,15 @@ describe("searchableCommands", () => {
     expect(item && "shortcut" in item ? item.shortcut : null).toBe("Shift+KeyM");
     const off = find(buildAppMenu({ ...BASE, hasInstance: false }), "labels.mergeInstance");
     expect(off && "enabled" in off ? off.enabled : null).toBe(false);
+  });
+
+  it("enables Labels ▸ Delete Instance for a selected box with no pose selected", () => {
+    const enabled = (snap: Partial<typeof BASE>) => {
+      const item = find(buildAppMenu({ ...BASE, ...snap }), "labels.deleteInstance");
+      return item && "enabled" in item ? item.enabled : null;
+    };
+    expect(enabled({ hasInstance: false, hasBox: false })).toBe(false);
+    expect(enabled({ hasInstance: false, hasBox: true })).toBe(true);
   });
 
   // PyQt lists Custom Instance Delete... right after Merge Instance (app.py:911).

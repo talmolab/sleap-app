@@ -15,6 +15,7 @@ import {
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
 import { AddBbox, DeleteBbox, SetBboxGeometry, SetBboxProps } from "@/commands/bboxCommands";
+import { DeleteSelectedInstance } from "@/commands/editCommands";
 import { useAppStore } from "@/stores/appStore";
 import { classifyDirty } from "@/lib/autosaveDirty";
 import { applyDeltas, buildBaseIndex, encodeFrameDelta } from "@/lib/autosaveJournal";
@@ -203,6 +204,31 @@ describe("box commands", () => {
     expect(useAppStore.getState().labeledFrame).toBeNull();
     expect(ctx.undo()).toBe(true);
     expect(labels.find({ video, frameIdx: 0 })[0].bboxes).toHaveLength(1);
+  });
+
+  it("Delete Instance deletes the selected box, in one undo step, and leaves the poses", async () => {
+    const { lf, inst } = setup();
+    lf.bboxes.push(new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }));
+    lf.bboxes.push(new UserBoundingBox({ x1: 50, y1: 50, x2: 60, y2: 60 }));
+    useAppStore.getState().set("selectedBboxIdx", 1);
+    await ctx.execute(DeleteSelectedInstance);
+    expect(lf.bboxes.map((b) => b.x1)).toEqual([0]);
+    expect(lf.instances).toEqual([inst]);
+    expect(useAppStore.getState().selectedBboxIdx).toBeNull();
+    expect(ctx.undo()).toBe(true);
+    expect(lf.bboxes).toHaveLength(2);
+  });
+
+  it("Delete Instance deletes the pose when the pose was selected after the box", async () => {
+    const { lf, inst } = setup();
+    lf.bboxes.push(new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }));
+    useAppStore.getState().set("selectedBboxIdx", 0);
+    // Picking a pose (canvas or Instances panel) drops the box selection.
+    useAppStore.getState().setInstance(inst);
+    expect(useAppStore.getState().selectedBboxIdx).toBeNull();
+    await ctx.execute(DeleteSelectedInstance);
+    expect(lf.instances).toHaveLength(0);
+    expect(lf.bboxes).toHaveLength(1);
   });
 
   // Crash recovery: the deletion of a frame's last box must be journaled, or

@@ -161,6 +161,7 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       videoNames: ["a.mp4"],
       trackNames: [],
       hasInstance: false,
+      hasBox: false,
       hasClipboardInstance: false,
       skeletonHasNodes: true,
       undoLabel: null,
