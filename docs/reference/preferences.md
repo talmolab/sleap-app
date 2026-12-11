@@ -35,23 +35,37 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Color by**](../guides/view.md#color) | What each palette color marks: instances, tracks, nodes or edges. | Auto (Node / Track) | View panel ▸ Color by | Right away. |  |
 | [**Color predicted instances**](../guides/view.md#color) | When off, predictions are grey so they stand apart from your labels. | Off | View ▸ Color Predicted Instances | Right away. |  |
 | [**Edge style**](../guides/view.md#sizing) | Wedges taper from the parent node to the child. | Line | — | Right away. |  |
-| [**Bold lines**](../guides/view.md#sizing) | Draws edges twice as thick. | Off | — | Right away. |  |
-| [**Marker size**](../guides/view.md#sizing) | Radius of each node marker, in screen pixels. | 4 px | — | Right away. |  |
+| [**Marker size**](../guides/view.md#sizing) | Radius of each node marker on your labels, in screen pixels. | 4 px | — | Right away. |  |
+| [**Marker outline**](../guides/view.md#sizing) | Width of the ring around each marker on your labels. 0 draws none. | 1 px | — | Right away. |  |
+| [**Marker outline color**](../guides/view.md#sizing) | The instance's own color, or white or black to stand out. | Match instance color | — | Right away. |  |
+| [**Marker fill**](../guides/view.md#sizing) | How solid the inside of each marker is. 0% leaves only the outline. | 50% | — | Right away. |  |
+| [**Edge width**](../guides/view.md#sizing) | Width of the lines between your labels' nodes, in screen pixels. | 2 px | — | Right away. |  |
+| [**Edge opacity**](../guides/view.md#sizing) | How solid the lines between your labels' nodes are. | 80% | — | Right away. |  |
 | [**Node label size**](../guides/view.md#sizing) | Font size of node names on the frame. | 12 px | — | Right away. |  |
 | [**Pose opacity**](../guides/view.md#sizing) | Lower values let the animal show through the pose. | 100% | — | Right away. |  |
 | [**Crosshair when zoomed**](../guides/view.md#zoom-and-pan) | A thin crosshair at the cursor while zoomed in, for precise placement. | Off | — | Right away. |  |
+| [**Prediction marker size**](../guides/view.md#predictions) | Radius of each node marker on predicted instances, in screen pixels. | 3 px | — | Right away. |  |
+| [**Prediction marker outline**](../guides/view.md#predictions) | Width of the ring around each predicted marker. 0 draws none. | 1 px | — | Right away. |  |
+| [**Prediction outline color**](../guides/view.md#predictions) | The marker's own color, or white or black to stand out. | Black | — | Right away. |  |
+| [**Prediction marker fill**](../guides/view.md#predictions) | How solid the inside of each predicted marker is. | 90% | — | Right away. |  |
+| [**Prediction edge width**](../guides/view.md#predictions) | Width of the lines between predicted nodes, in screen pixels. | 1 px | — | Right away. |  |
+| [**Prediction edge opacity**](../guides/view.md#predictions) | How solid the lines between predicted nodes are. 0% hides them. | 50% | — | Right away. |  |
+| [**Dashed prediction edges**](../guides/view.md#predictions) | Draws predicted edges as dashed lines (Line edge style only). | Off | — | Right away. |  |
 | [**Show node names**](../guides/view.md#what-gets-drawn) | Node names next to each marker. | On | View ▸ Show Node Names · T | Right away. |  |
 | [**Show edges**](../guides/view.md#what-gets-drawn) | Lines between connected nodes. | On | View ▸ Show Edges | Right away. |  |
 | [**Show non-visible nodes**](../guides/labeling.md#visibility) | Draws nodes marked not visible as hollow markers. | On | View ▸ Show Non-Visible Nodes · Shift+V | Right away. |  |
+| [**Show non-visible nodes for**](../guides/labeling.md#visibility) | Whose are drawn: every instance's, or only the selected one's (the first until you select one). | All instances | View ▸ Show Non-Visible Nodes For | Right away. |  |
 | [**Show bounding boxes**](../guides/view.md#what-gets-drawn) | Boxes you drew or a model predicted. | On | — | Right away. |  |
 | [**Show centroids**](../guides/view.md#what-gets-drawn) | Drawn or predicted centroid points. | On | — | Right away. |  |
+| [**Show track names**](../guides/tracks.md#seeing-tracks) | The "Track: name" label above each tracked instance. | On | View ▸ Show Track Names · Shift+T | Right away. |  |
 | [**Show track scores**](../guides/tracks.md#seeing-tracks) | Adds the tracking score after each track name. | Off | — | Right away. |  |
 | [**Mean node score column**](../guides/view.md#what-gets-drawn) | Adds a mean node score column to the Instances panel. | Off | — | Right away. |  |
 | [**Boxes around poses**](../guides/view.md#what-gets-drawn) | Outlines each pose's points. Display only; nothing is added to the project. | Off | — | Right away. |  |
 | [**Pose box padding**](../guides/view.md#what-gets-drawn) | Space around each pose box. Also where Boxes from Poses starts. | 0 px | Labels ▸ Bounding Boxes ▸ Boxes from Poses… | Right away. |  |
 | [**Include predictions in pose boxes**](../guides/view.md#what-gets-drawn) | Outline predicted instances too. | Off | — | Right away. |  |
-| [**Label QC display mode**](../guides/label-qc.md#the-label-qc-panel) | Which instances and points stay visible while you review. | Manual | View ▸ Display | Right away. |  |
-| [**Start in pan mode**](../guides/view.md#zoom-and-pan) | Dragging the frame pans instead of selecting. P switches for the moment. | Off | View ▸ Default to Pan Mode · P | Right away. |  |
+| [**Show only the selected instance**](../guides/labeling.md#visibility) | Hides the other instances on the frame. Shows the first one until you select one. | Off | View ▸ Show Only Selected Instance | Right away. |  |
+| [**Start in pan mode**](../guides/view.md#zoom-and-pan) | Dragging the frame moves the view; clicks still select. Off: dragging draws a selection box. P switches. | On | View ▸ Default to Pan Mode · P | Right away. |  |
+| [**Scroll wheel**](../guides/view.md#zoom-and-pan) | Zoom: scrolling zooms at the pointer; Shift + scroll pans. Pan: scrolling pans; Ctrl + scroll zooms. | Zoom | — | Right away. |  |
 
 ## Magnifier & trails
 
@@ -81,6 +95,7 @@ How far the arrow keys jump, which frames they visit, the seekbar, and how much 
 | [**Medium step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Left and Ctrl+Right (⌘ on macOS). | 10 frames | — | Right away. |  |
 | [**Large step**](../guides/navigation.md#moving-between-frames) | Frames jumped by Ctrl+Shift+Left and Ctrl+Shift+Right. | 100 frames | — | Right away. |  |
 | [**Frames to step through**](../guides/navigation.md#navigation-scope) | Which frames the arrow keys visit. | All frames | Go ▸ Navigate … · the seekbar's scope button | Right away. |  |
+| [**Skip frames without images**](../guides/navigation.md#frames-without-images) | In a .pkg.slp whose video isn't loaded, move only between saved frames. | On | — | Right away. |  |
 | [**Show seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic row above the seekbar. Hidden anyway while the video has no labels. | On | Tracks ▸ Seekbar Header ▸ Show Seekbar Graph · the graph picker's Hide Graph | Right away. |  |
 | [**Seekbar graph**](../guides/navigation.md#statistic-graphs) | The statistic drawn above the seekbar. | Instance Count | Tracks ▸ Seekbar Header · the seekbar's graph picker | Right away. |  |
 | [**Combine values per frame by**](../guides/navigation.md#statistic-graphs) | How each instance's value becomes one value per frame. | sum | The seekbar's graph picker | Right away. |  |

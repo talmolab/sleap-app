@@ -34,7 +34,7 @@ describe("settings in Search Menus", () => {
   });
 
   it("leaves out a setting whose check fails, and keeps the rest", () => {
-    const def = getSetting("display.boldLines")!;
+    const def = getSetting("display.predictedEdgesDashed")!;
     const hidden = def.hidden;
     const consoleError = console.error;
     console.error = vi.fn();
@@ -43,7 +43,7 @@ describe("settings in Search Menus", () => {
     };
     try {
       type("bold");
-      expect(screen.queryByText("Bold lines")).toBeNull();
+      expect(screen.queryByText("Dashed prediction edges")).toBeNull();
       type("marker size");
       expect(screen.getByText("Marker size")).toBeTruthy();
     } finally {
@@ -53,7 +53,7 @@ describe("settings in Search Menus", () => {
   });
 
   it("closes, leaving the app up, if the search itself fails, and can be opened again", () => {
-    const def = getSetting("display.boldLines")!;
+    const def = getSetting("display.predictedEdgesDashed")!;
     const label = Object.getOwnPropertyDescriptor(def, "label")!;
     const consoleError = console.error;
     console.error = vi.fn();

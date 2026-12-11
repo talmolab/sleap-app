@@ -89,6 +89,29 @@ describe("derivePoseBboxes", () => {
     expect(withPred.map((d) => d.instance)).toEqual([u2, p2]);
     expect(withPred[1].box.isPredicted).toBe(true);
   });
+
+  it("a box detector's predicted box doesn't hide the box around the prediction's pose", () => {
+    // Predictions from a box detector + centered-instance model: every pose
+    // has its own linked predicted box, the detector's, which is not the box
+    // around its points (the tail sticks out of it).
+    const p1 = pred([[40, 0], [50, 10], [70, 30]]);
+    const p2 = pred([[0, 40], [10, 50], [N, N]]);
+    const lf = new LabeledFrame({
+      video,
+      frameIdx: 0,
+      instances: [p1, p2],
+      bboxes: [
+        new PredictedBoundingBox({ x1: 38, y1: -2, x2: 55, y2: 14, score: 0.9, instance: p1 }),
+        new PredictedBoundingBox({ x1: 1, y1: 41, x2: 9, y2: 49, score: 0.8, instance: p2 }),
+      ],
+    });
+    const shown = derivePoseBboxes(lf, { padding: 0, includePredicted: true });
+    expect(shown.map((d) => d.instance)).toEqual([p1, p2]);
+    expect(shown.map((d) => extent(d.box))).toEqual([[40, 0, 70, 30], [0, 40, 10, 50]]);
+    // A user box linked to a prediction still says where it is.
+    lf.bboxes.push(new UserBoundingBox({ x1: 0, y1: 40, x2: 12, y2: 52, instance: p2 }));
+    expect(derivePoseBboxes(lf, { padding: 0, includePredicted: true }).map((d) => d.instance)).toEqual([p1]);
+  });
 });
 
 describe("drawnBoxCoverage", () => {
@@ -145,5 +168,17 @@ describe("BboxesFromPoses command", () => {
     expect(lf.bboxes.map((b) => b.isPredicted)).toEqual([false, true]);
     expect(ctx.undo()).toBe(true);
     expect(useAppStore.getState().labels!.labeledFrames[0].bboxes).toHaveLength(0);
+  });
+
+  it("boxes a prediction that has a detector's box, once: running it again adds nothing", async () => {
+    const p = pred([[20, 0], [24, 8], [40, 30]]);
+    const lf = setup([p]);
+    lf.bboxes.push(new PredictedBoundingBox({ x1: 18, y1: -1, x2: 26, y2: 9, score: 0.9, instance: p }));
+    await ctx.execute(BboxesFromPoses, { padding: 0, scope: "frame", includePredicted: true });
+    expect(lf.bboxes.map(extent)).toEqual([[18, -1, 26, 9], [20, 0, 40, 30]]);
+    await ctx.execute(BboxesFromPoses, { padding: 0, scope: "frame", includePredicted: true });
+    expect(lf.bboxes).toHaveLength(2);
+    // Nothing left to show either: the saved box is the box around the pose.
+    expect(derivePoseBboxes(lf, { padding: 0, includePredicted: true })).toHaveLength(0);
   });
 });

@@ -13,6 +13,8 @@ import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } fr
 import { PredictedBoundingBox, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { RGB } from "@/lib/colorPalettes";
 import { useAppStore } from "../../stores/appStore";
+import { useShallow } from "zustand/react/shallow";
+import { pickPoseStyle, poseStyleRenderOptions } from "@/lib/poseStyle";
 import { debugFlags } from "../panels/DebugPanel";
 import { Seekbar } from "./Seekbar";
 import { ContextMenu } from "./ContextMenu";
@@ -43,10 +45,9 @@ import {
   type RenderedInstance,
   type RenderedNode,
 } from "../../canvas/SkeletonRenderer";
-import { instanceVisible, instanceShowsNonVisible } from "@/lib/instanceVisibility";
+import { instanceVisible, instanceShowsNonVisible, focusedInstance } from "@/lib/instanceVisibility";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentShortcut, eventMatchesAction } from "@/lib/shortcutPrefs";
-import { useQcVisibility } from "@/hooks/useQcVisibility";
 import { useQcFrameFlags } from "@/hooks/useQcFrameFlags";
 import { useQcStore } from "@/stores/qcStore";
 import { QcReviewFrame } from "./QcReviewFrame";
@@ -113,6 +114,13 @@ import {
   isPlacementClick,
   PLACE_CLICK_MAX_MOVE_PX,
 } from "@/lib/canvasGestures";
+import {
+  PAN_CLICK_MAX_MOVE_PX,
+  panModePress,
+  type PanModePress,
+  resolveWheelGesture,
+  wheelZoomFactor,
+} from "@/lib/canvasNavigation";
 import {
   isZoomBoxGesture,
   frameToRotated,
@@ -288,8 +296,11 @@ export function VideoPlayer() {
   const hiddenInstances = useAppStore((s) => s.hiddenInstances);
   const viewOnlyInstance = useAppStore((s) => s.viewOnlyInstance);
   const showNonVisibleOverride = useAppStore((s) => s.showNonVisibleOverride);
+  const showOnlySelectedInstance = useAppStore((s) => s.showOnlySelectedInstance);
+  const nonVisibleNodesScope = useAppStore((s) => s.nonVisibleNodesScope);
   const colorPredicted = useAppStore((s) => s.colorPredicted);
   const showTrackScore = useAppStore((s) => s.showTrackScore);
+  const showTrackNames = useAppStore((s) => s.showTrackNames);
   const fit = useAppStore((s) => s.fit);
   const edgeStyle = useAppStore((s) => s.edgeStyle);
   const markerSize = useAppStore((s) => s.markerSize);
@@ -315,7 +326,8 @@ export function VideoPlayer() {
   const trailAlpha = useAppStore((s) => s.trailAlpha);
   const trailFade = useAppStore((s) => s.trailFade);
   const trailWidth = useAppStore((s) => s.trailWidth);
-  const boldLines = useAppStore((s) => s.boldLines);
+  // Marker and edge style for labels and predictions (Preferences ▸ Display).
+  const poseStyle = useAppStore(useShallow(pickPoseStyle));
   const lutMin = useAppStore((s) => s.lutMin);
   const lutMax = useAppStore((s) => s.lutMax);
   const lutGamma = useAppStore((s) => s.lutGamma);
@@ -559,6 +571,17 @@ export function VideoPlayer() {
     x: number;
     y: number;
     moved: number;
+  } | null>(null);
+
+  // A pan-mode press off a user node: a drag pans, a click (no movement past
+  // PAN_CLICK_MAX_MOVE_PX) selects on release, as in select mode. x/y = scene.
+  const panClickRef = useRef<{
+    clientX: number;
+    clientY: number;
+    x: number;
+    y: number;
+    shiftKey: boolean;
+    moved: boolean;
   } | null>(null);
 
   // Track cursor scene position for placement-mode inset
@@ -1923,11 +1946,6 @@ export function VideoPlayer() {
   // Render skeleton overlay
   const labeledFrame = useAppStore((s) => s.labeledFrame);
 
-  // Drive QC display modes: reactively write per-instance visibility flags into
-  // the transient store based on the current frame's instances. Manual mode is a
-  // no-op, leaving the per-instance columns in control.
-  useQcVisibility(labeledFrame?.instances ?? []);
-
   // Clear multi-node selection on frame change
   useEffect(() => {
     setSelectedNodes(new Set());
@@ -1978,7 +1996,11 @@ export function VideoPlayer() {
     const tracks = labels?.tracks ?? [];
     const frameInstanceTracks = labeledFrame.instances.map((i) => i.track);
     const resolvedColorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
-    const vis = { showInstances, hiddenInstances, viewOnlyInstance, showNonVisibleOverride };
+    const vis = {
+      showInstances, hiddenInstances, viewOnlyInstance, showNonVisibleOverride,
+      showOnlySelectedInstance, nonVisibleNodesScope,
+      focusInstance: focusedInstance(selectedInstance, labeledFrame.instances),
+    };
     return labeledFrame.instances.map((inst, idx) => {
       const isPredicted = inst instanceof PredictedInstance;
       const skeleton = inst.skeleton;
@@ -1992,13 +2014,13 @@ export function VideoPlayer() {
 
       // Per-node colors when (resolved) distinctlyColor === "node"
       const nodeColors = !skColor && resolvedColorTarget === "node" && !(isPredicted && !colorPredicted)
-        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx))
+        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx, skeleton.nodes.length))
         : undefined;
 
       // Per-edge colors when (resolved) distinctlyColor === "edge"
       const edgeIndices = skeleton.edgeIndices;
       const edgeColors = !skColor && resolvedColorTarget === "edge" && !(isPredicted && !colorPredicted)
-        ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx))
+        ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx, edgeIndices.length))
         : undefined;
 
       // Nodes/edges from the instance's own skeleton (several per project).
@@ -2034,6 +2056,8 @@ export function VideoPlayer() {
     viewOnlyInstance,
     showNonVisibleOverride,
     showNonVisibleNodes,
+    showOnlySelectedInstance,
+    nonVisibleNodesScope,
     video,
     overlayVersion,
   ]);
@@ -2396,6 +2420,7 @@ export function VideoPlayer() {
       if (modelLayers.length === 0) return;
       renderModelOverlay(ctx, modelLayers, skeleton?.edgeIndices ?? [], {
         markerSize,
+        poseStyle: poseStyleRenderOptions(poseStyle),
         poseOpacity: poseOpacity / 100,
         showEdges,
         edgeStyle,
@@ -2510,7 +2535,8 @@ export function VideoPlayer() {
       showNonVisibleNodes,
       colorPredicted,
       showTrackScore,
-      boldLines,
+      showTrackNames,
+      ...poseStyleRenderOptions(poseStyle),
       zoom: baseScale * zoom,
     };
 
@@ -2628,6 +2654,7 @@ export function VideoPlayer() {
     showNonVisibleOverride,
     colorPredicted,
     showTrackScore,
+    showTrackNames,
     edgeStyle,
     markerSize,
     poseOpacity,
@@ -2641,7 +2668,7 @@ export function VideoPlayer() {
     trailAlpha,
     trailFade,
     trailWidth,
-    boldLines,
+    poseStyle,
     zoom,
     panX,
     panY,
@@ -3392,8 +3419,38 @@ export function VideoPlayer() {
         return;
       }
 
-      // Cmd/Ctrl+pan-mode+left-click: zoom-drag mode
-      if (shouldPan && (isCmdHeld || e.metaKey || e.ctrlKey)) {
+      // Pan mode: route the press (panModePress). Cmd/Ctrl+drag zooms on empty
+      // canvas; on an instance it falls through to the select-mode handling, so
+      // Ctrl+drag clones in both modes.
+      let panPress: PanModePress | null = null;
+      if (shouldPan) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        const instances = renderedInstancesRef.current;
+        const nt = (markerSize * 2) / (baseScale * zoom);
+        const hit = hitTestNode(
+          instances, p.x, p.y, nt,
+          showLabels ? { zoom, markerSize, nodeLabelSize } : undefined
+        );
+        const st = useAppStore.getState();
+        const modified = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey;
+        panPress = panModePress({
+          onEditHandle:
+            (!!hit && !instances[hit.instanceIdx]?.isPredicted) ||
+            (!modified && scaleCornerAt(p.x, p.y) !== null),
+          onAnnotation:
+            !!hit ||
+            hitTestInstance(instances, p.x, p.y, 30 / (baseScale * zoom)) !== null ||
+            hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx) !== null ||
+            (e.altKey && hitModelPose(p.x, p.y, nt) !== null),
+          // Placement clicks place nodes in pan mode too.
+          placingNodes: st.labelingMode === "place" && !!st.instance && !("score" in st.instance),
+          zoomDragModifier: isCmdHeld || e.metaKey || e.ctrlKey,
+          zoomBoxGesture: isZoomBoxGesture(e),
+        });
+      }
+
+      // Cmd/Ctrl+drag on empty canvas, pan mode: zoom-drag
+      if (panPress === "zoom-drag") {
         e.preventDefault();
         const rect = containerRef.current?.getBoundingClientRect();
         const anchorX = rect ? e.clientX - rect.left - offsetX : 0;
@@ -3441,28 +3498,26 @@ export function VideoPlayer() {
         if (st.selectedBboxIdx !== null) st.set("selectedBboxIdx", null);
       }
 
-      // In pan mode, check for node hits first so nodes are still draggable
-      if (shouldPan && !areaDeleteMode) {
-        const instances = renderedInstancesRef.current;
-        const nt = (markerSize * 2) / (baseScale * zoom);
-        const hit = hitTestNode(
-          instances, x, y, nt,
-          showLabels ? { zoom, markerSize, nodeLabelSize } : undefined
-        );
-        if (hit && !instances[hit.instanceIdx]?.isPredicted) {
-          // Node hit in pan mode — fall through to normal node drag handling below
-        } else if (isZoomBoxGesture(e)) {
+      // Pan mode: a plain drag off a user node pans (routed above).
+      if (panPress && !areaDeleteMode) {
+        if (panPress === "zoom-box") {
           // Alt+drag off a node draws a zoom box in pan mode too (PyQt).
           e.preventDefault();
           setInteractionMode("zoomBox");
           setZoomBox({ x1: x, y1: y, x2: x, y2: y });
           return;
-        } else {
+        }
+        if (panPress === "pan") {
           e.preventDefault();
           setIsPanning(true);
           setPanStart({ x: e.clientX - panX, y: e.clientY - panY });
+          // Released without moving, it's a click: handleMouseUp selects.
+          panClickRef.current = { clientX: e.clientX, clientY: e.clientY, x, y, shiftKey: e.shiftKey, moved: false };
           return;
         }
+        // "default": a user node or scale corner (drag it), a placement click,
+        // or a modified press on an annotation (Ctrl+drag clones), handled
+        // below as in select mode.
       }
 
       // Area-delete mode: start drawing the delete rectangle
@@ -3839,6 +3894,13 @@ export function VideoPlayer() {
 
       // Handle panning
       if (isPanning) {
+        // A press only starts panning once it moves past the click threshold,
+        // so a click or double-click never nudges the view.
+        const click = panClickRef.current;
+        if (click && !click.moved) {
+          if (Math.hypot(e.clientX - click.clientX, e.clientY - click.clientY) <= PAN_CLICK_MAX_MOVE_PX) return;
+          click.moved = true;
+        }
         // A placement press only pans once it moves past the click threshold.
         const pend = pendingPlace.current;
         if (pend) {
@@ -4091,6 +4153,45 @@ export function VideoPlayer() {
     [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, scaleCornerAt, fw, fh]
   );
 
+  // A click in pan mode (pressed off a user node, released without moving):
+  // select the prediction node or instance under it, or clear the selection,
+  // like the same click in select mode (minus the selection box).
+  const selectAtClick = useCallback(
+    (click: { x: number; y: number; shiftKey: boolean }) => {
+      const instances = renderedInstancesRef.current;
+      const store = useAppStore.getState();
+      const lf = store.labeledFrame;
+      if (useModelOverlayStore.getState().selected) useModelOverlayStore.getState().setSelected(null);
+      const nodeHit = hitTestNode(
+        instances, click.x, click.y, (markerSize * 2) / (baseScale * zoom),
+        showLabels ? { zoom, markerSize, nodeLabelSize } : undefined
+      );
+      if (nodeHit) {
+        setSelectedNodes(new Set([makeNodeKey(nodeHit.instanceIdx, nodeHit.nodeIdx)]));
+        if (lf) store.setInstance(lf.instances[nodeHit.instanceIdx]);
+        return;
+      }
+      const instHit = hitTestInstance(instances, click.x, click.y, 30 / (baseScale * zoom));
+      if (instHit !== null) {
+        if (lf) {
+          store.setInstance(lf.instances[instHit]);
+          const keys = new Set<string>();
+          instances[instHit].nodes.forEach((n, nIdx) => {
+            if (n.visible) keys.add(makeNodeKey(instHit, nIdx));
+          });
+          setSelectedNodes(click.shiftKey ? (prev) => new Set([...prev, ...keys]) : keys);
+        }
+        return;
+      }
+      if (!click.shiftKey) {
+        setSelectedNodes(new Set());
+        hintIfPredictionsRemain(store.instance, store.labeledFrame);
+        store.setInstance(null);
+      }
+    },
+    [markerSize, baseScale, zoom, showLabels, nodeLabelSize]
+  );
+
   const handleMouseUp = useCallback(() => {
     // Skeleton builder: end any place-drag or connect-pen gesture.
     if (useAppStore.getState().skeletonBuildMode) {
@@ -4193,6 +4294,9 @@ export function VideoPlayer() {
 
     if (isPanning) {
       setIsPanning(false);
+      const click = panClickRef.current;
+      panClickRef.current = null;
+      if (click && !click.moved) selectAtClick(click);
     }
 
     if (interactionMode === "roi" && roiStart && roiEnd) {
@@ -4280,9 +4384,9 @@ export function VideoPlayer() {
         s.bumpOverlayVersion();
       }
     }
-  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi]);
+  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi, selectAtClick]);
 
-  // Zoom with mouse wheel (towards pointer), Alt+Scroll for rotation
+  // Wheel: zoom toward the pointer or pan (Preferences ▸ Scroll wheel), Alt+Scroll rotates
   // Use native event listener with { passive: false } so preventDefault() works
   useEffect(() => {
     const container = containerRef.current;
@@ -4291,8 +4395,11 @@ export function VideoPlayer() {
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
 
+      // Rotate (Alt), zoom or pan: see resolveWheelGesture (#278/#282).
+      const gesture = resolveWheelGesture(e, useAppStore.getState().scrollWheelAction);
+
       // Alt+Scroll: rotate selected instance
-      if (e.altKey) {
+      if (gesture === "rotate") {
         const currentInstance = useAppStore.getState().instance;
         if (currentInstance && !("score" in currentInstance)) {
           // View only: nothing rotates.
@@ -4333,12 +4440,7 @@ export function VideoPlayer() {
       // Reset rotation snapshot tracking when not using alt
       rotationSnapshotTaken.current = false;
 
-      // Decide the gesture — ZOOM or PAN (#278/#282). Plain scroll PANS (mouse
-      // wheel and trackpad two-finger alike); only Ctrl+scroll ZOOMS. Fully
-      // deterministic and device-agnostic — no trying to tell a mouse wheel from
-      // a trackpad pan. A trackpad *pinch* also zooms because the browser
-      // synthesizes ctrlKey for it.
-      if (!e.ctrlKey) {
+      if (gesture === "pan") {
         // Pan by the raw scroll delta (mouse wheel / side wheel / trackpad
         // two-finger). Reuse constrainPan so the image can't be flung
         // off-canvas, matching click-drag panning.
@@ -4358,12 +4460,9 @@ export function VideoPlayer() {
         return;
       }
 
-      // ZOOM (Ctrl+scroll or trackpad pinch), anchored at the cursor.
-      // Normalize deltaY for different input devices
-      let delta = e.deltaY;
-      if (e.deltaMode === 1) delta *= 40; // line mode
-      delta = Math.max(-100, Math.min(100, delta)); // Clamp
-      const zoomFactor = Math.exp(-delta * 0.004);
+      // ZOOM toward the cursor: a plain scroll (Scroll wheel: Zoom), or
+      // Ctrl+scroll / trackpad pinch at the pinch rate.
+      const zoomFactor = wheelZoomFactor(e, e.ctrlKey);
 
       const rect = container.getBoundingClientRect();
       const mx = e.clientX - rect.left;
@@ -4393,7 +4492,7 @@ export function VideoPlayer() {
     return () => container.removeEventListener("wheel", handleWheel);
   }, [offsetX, offsetY, constrainPan]);
 
-  // Double-click: convert predicted instance, or reset zoom/pan
+  // Double-click: convert predicted instance, add an instance, or (Alt) reset zoom
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent) => {
       // Skeleton builder (place stage): double-click a placed node to rename
@@ -4484,12 +4583,11 @@ export function VideoPlayer() {
         return;
       }
 
-      // Empty canvas double-click: reset zoom (Alt), reset zoom/pan (pan mode),
-      // or create a new instance centered at the clicked coordinates.
+      // Empty canvas double-click: reset zoom (Alt), or create a new instance
+      // centered at the clicked coordinates (same in pan and select mode).
       const store = useAppStore.getState();
       const emptyAction = resolveEmptyCanvasDoubleClick({
         isZoomBoxGesture: isZoomBoxGesture(e),
-        shouldPan,
         altKey: e.altKey,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
@@ -4513,21 +4611,13 @@ export function VideoPlayer() {
         return;
       }
 
-      if (emptyAction === "reset-pan-zoom") {
-        viewRef.current = { zoom: 1, panX: 0, panY: 0 };
-        setZoom(1);
-        setPanX(0);
-        setPanY(0);
-        return;
-      }
-
       if (emptyAction === "add-instance") {
         const location = toSourceCoords(store.video, x, y);
         commandContext.execute(AddInstance, { location });
         store.bumpOverlayVersion();
       }
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, shouldPan, skeletonBuildMode, skeleton, builderRI, hitModelPose, areaDeleteMode, imageFeatureRoiDrawActive, pickingAnchor, instanceSequencePick]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, zoom, baseScale, skeletonBuildMode, skeleton, builderRI, hitModelPose, areaDeleteMode, imageFeatureRoiDrawActive, pickingAnchor, instanceSequencePick]
   );
 
   // Right-click context menu
@@ -4636,9 +4726,9 @@ export function VideoPlayer() {
         ref={containerRef}
         className={cn(
           "flex-1 relative overflow-hidden bg-background min-h-0",
-          pickingAnchor ? "cursor-crosshair" : instanceSequencePick ? "cursor-crosshair" : skeletonBuildMode ? (skeletonBuildStage === "connect" ? "cursor-crosshair" : "cursor-cell") : imageFeatureRoiDrawActive ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : isZoomDragging ? "cursor-zoom-in" : (shouldPan && isCmdHeld) ? "cursor-zoom-in" : shouldPan ? "cursor-grab" : isDragging ? "cursor-grabbing" : areaDeleteMode ? "cursor-crosshair" : interactionMode === "marquee" ? "cursor-crosshair" : interactionMode === "zoomBox" ? "cursor-zoom-in" : isPlacingNodes ? "cursor-cell" : hoveredNode ? "cursor-pointer" : "cursor-default"
+          pickingAnchor ? "cursor-crosshair" : instanceSequencePick ? "cursor-crosshair" : skeletonBuildMode ? (skeletonBuildStage === "connect" ? "cursor-crosshair" : "cursor-cell") : imageFeatureRoiDrawActive ? "cursor-crosshair" : isPanning ? "cursor-grabbing" : isZoomDragging ? "cursor-zoom-in" : (shouldPan && isCmdHeld && !hoveredNode && hoveredInstanceIdx === null) ? "cursor-zoom-in" : (shouldPan && !hoveredNode) ? "cursor-grab" : shouldPan ? "cursor-pointer" : isDragging ? "cursor-grabbing" : areaDeleteMode ? "cursor-crosshair" : interactionMode === "marquee" ? "cursor-crosshair" : interactionMode === "zoomBox" ? "cursor-zoom-in" : isPlacingNodes ? "cursor-cell" : hoveredNode ? "cursor-pointer" : "cursor-default"
         )}
-        style={bboxHoverCursor && !isPanning && !shouldPan ? { cursor: bboxHoverCursor } : undefined}
+        style={bboxHoverCursor && !isPanning ? { cursor: bboxHoverCursor } : undefined}
         onMouseMove={crosshairActive ? handleCrosshairMove : undefined}
         onMouseLeave={
           crosshairActive
@@ -5039,7 +5129,7 @@ export function VideoPlayer() {
               <TooltipContent side="top">
                 <p>
                   {defaultToPan
-                    ? "Pan mode: dragging moves the view. Hold Space to select points; press P to switch."
+                    ? "Pan mode: dragging moves the view; click to select, drag a node to move it. Hold Space to draw a selection box; press P to switch."
                     : "Select mode: click and drag points. Hold Space to pan; press P to switch."}
                 </p>
               </TooltipContent>
