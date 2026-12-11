@@ -466,7 +466,9 @@ export default function App() {
 
     const onOver = (e: DragEvent) => {
       e.preventDefault(); // required to allow the drop
-      if (useAppStore.getState().projectLoaded && hasFiles(e)) setDrag(true);
+      // A drop box under the pointer takes the drag (its own highlight).
+      const overBox = (e.target as Element | null)?.closest?.("[data-file-dropzone]");
+      setDrag(useAppStore.getState().projectLoaded && hasFiles(e) && !overBox);
     };
     const onLeave = (e: DragEvent) => {
       if (!e.relatedTarget) setDrag(false); // pointer left the window
@@ -521,10 +523,17 @@ export default function App() {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
       const setDrag = (a: boolean) =>
         useAppStore.getState().setWindowDragActive(a);
+      const { windowAcceptsPaths, dropBoxAt } = await import("./lib/dropTargets");
+      // Cascade: a drop box under the pointer takes the drag (its own
+      // highlight); elsewhere the catcher shows only for a drag the window can
+      // use (.slp, media, an image folder), judged from the names as it enters.
+      let accepted = false;
       const fn = await getCurrentWebview().onDragDropEvent(async (event) => {
         const p = event.payload;
+        if (p.type === "enter") accepted = windowAcceptsPaths(p.paths);
         if (p.type === "enter" || p.type === "over") {
-          setDrag(true);
+          const dpr = window.devicePixelRatio || 1;
+          setDrag(accepted && !dropBoxAt(p.position.x / dpr, p.position.y / dpr));
           return;
         }
         if (p.type === "leave") {

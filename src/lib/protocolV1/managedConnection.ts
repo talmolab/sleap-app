@@ -42,6 +42,11 @@ export interface ManagedConnectionDeps {
   onStatus: (status: LinkStatus, route: TransportKind) => void;
   /** Fires after the initial connect, a reconnect, or a route switch — never for a client that didn't become current. */
   onConnected: (client: WorkerClient, route: TransportKind) => void;
+  /**
+   * `true` when a `start()` attempt begins, `false` when it ends either way.
+   * Lets the UI show how long an attempt has run, without a status change.
+   */
+  onAttempt?: (active: boolean) => void;
   /** Overridable for tests; defaults to `Date.now`. */
   now?: () => number;
   /** Overridable for tests; defaults to a real `setTimeout`-backed delay. */
@@ -62,6 +67,7 @@ export class ManagedConnection {
   private readonly _canFallBackToIroh: boolean;
   private readonly _onStatus: ManagedConnectionDeps["onStatus"];
   private readonly _onConnected: ManagedConnectionDeps["onConnected"];
+  private readonly _onAttempt: ManagedConnectionDeps["onAttempt"];
   private readonly _now: () => number;
   private readonly _sleep: (ms: number) => Promise<void>;
 
@@ -81,6 +87,7 @@ export class ManagedConnection {
     this._canFallBackToIroh = deps.canFallBackToIroh;
     this._onStatus = deps.onStatus;
     this._onConnected = deps.onConnected;
+    this._onAttempt = deps.onAttempt;
     this._now = deps.now ?? Date.now;
     this._sleep = deps.sleep ?? defaultSleep;
     this._route = deps.preferredRoute;
@@ -101,11 +108,14 @@ export class ManagedConnection {
    */
   async start(): Promise<WorkerClient> {
     let client: WorkerClient;
+    this._onAttempt?.(true);
     try {
       client = await this._dial(this._preferredRoute);
     } catch (err) {
       if (isUnpairedError(err)) this._markUnpaired();
       throw err;
+    } finally {
+      this._onAttempt?.(false);
     }
     this._route = this._preferredRoute;
     this._adopt(client);

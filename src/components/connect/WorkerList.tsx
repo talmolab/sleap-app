@@ -13,6 +13,7 @@ import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectSto
 import { PairWorkerForm } from "./PairWorkerForm";
 import { forgetWorkerWithConfirm } from "./forgetWorker";
 import { badgeClassName, workerExposureBadge, workerLifecycleBadge } from "./workerBadges";
+import { connectingLabel, connectionWithAttempt, useTickingNow } from "./connectingTimer";
 
 export type WorkerStatusBucket = "idle" | "busy" | "offline";
 
@@ -29,10 +30,11 @@ const IDENTITY_MISMATCH_MARKER = "identified itself as a different node";
 
 /** Pure classification of one worker's card status — directly unit-testable. */
 export function classifyWorkerStatus(
-  connection: { status: LinkStatus; route: TransportKind } | undefined,
+  connection: { status: LinkStatus; route: TransportKind; since?: number } | undefined,
   error: string | null | undefined,
   busy: boolean | undefined,
   unpaired = false,
+  now = Date.now(),
 ): WorkerStatusInfo {
   if (unpaired || connection?.status === "unpaired") {
     return {
@@ -59,7 +61,12 @@ export function classifyWorkerStatus(
     case "reconnecting":
       return { bucket: "offline", dotClass: "bg-amber-500", label: "Reconnecting…", identityMismatch: false };
     case "connecting":
-      return { bucket: "offline", dotClass: "bg-yellow-500", label: "Connecting…", identityMismatch: false };
+      return {
+        bucket: "offline",
+        dotClass: "bg-yellow-500",
+        label: connectingLabel(connection.since, now),
+        identityMismatch: false,
+      };
     default:
       return { bucket: "offline", dotClass: "bg-zinc-500", label: "Offline", identityMismatch: false };
   }
@@ -88,6 +95,7 @@ export interface WorkerListProps {
 export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
   const pairedWorkers = useConnectStore((s) => s.pairedWorkers);
   const connections = useConnectStore((s) => s.connections);
+  const connectingSince = useConnectStore((s) => s.connectingSince);
   const connectionPaths = useConnectStore((s) => s.connectionPaths);
   const trackedJobs = useConnectStore((s) => s.trackedJobs);
   const workerErrors = useConnectStore((s) => s.workerErrors);
@@ -106,21 +114,25 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
   const [showPairForm, setShowPairForm] = useState(false);
   const [repairingId, setRepairingId] = useState<string | null>(null);
 
+  const anyConnecting = pairedWorkers.some((w) => connectingSince[w.nodeId] !== undefined);
+  const now = useTickingNow(anyConnecting);
+
   const statuses = useMemo(() => {
     const map = new Map<string, WorkerStatusInfo>();
     for (const w of pairedWorkers) {
       map.set(
         w.nodeId,
         classifyWorkerStatus(
-          connections[w.nodeId],
+          connectionWithAttempt(connections[w.nodeId], connectingSince[w.nodeId]),
           workerErrors[w.nodeId],
           workerInfo[w.nodeId]?.busy,
           !!w.unpairedAt,
+          now,
         ),
       );
     }
     return map;
-  }, [pairedWorkers, connections, workerErrors, workerInfo]);
+  }, [pairedWorkers, connections, connectingSince, workerErrors, workerInfo, now]);
 
   const counts = useMemo(() => {
     const c: Record<WorkerStatusBucket, number> = { idle: 0, busy: 0, offline: 0 };

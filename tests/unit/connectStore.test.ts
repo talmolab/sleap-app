@@ -630,6 +630,29 @@ describe("connectStore", () => {
       expect(useConnectStore.getState().connectionStatus).toBe("connected");
     });
 
+    it("marks the worker as connecting only while the attempt runs, success or failure", async () => {
+      useConnectStore.setState({ pairedWorkers: [PAIRED_WORKER], connectingSince: {} });
+      const original = FakeWorkerClient.prototype.authProve;
+      const during: Array<number | undefined> = [];
+      let fail = false;
+      FakeWorkerClient.prototype.authProve = async function (this: FakeWorkerClient, ...args: unknown[]) {
+        during.push(useConnectStore.getState().connectingSince[PAIRED_WORKER.nodeId]);
+        if (fail) throw new Error("auth.untrusted");
+        return (original as (...a: unknown[]) => unknown).apply(this, args);
+      } as typeof original;
+      try {
+        await useConnectStore.getState().connectToWorker(PAIRED_WORKER.nodeId);
+        expect(useConnectStore.getState().connectingSince).toEqual({});
+        fail = true;
+        await expect(useConnectStore.getState().connectToWorker(PAIRED_WORKER.nodeId)).rejects.toThrow();
+        expect(useConnectStore.getState().connectingSince).toEqual({});
+        expect(during).toHaveLength(2);
+        expect(during.every((t) => typeof t === "number")).toBe(true);
+      } finally {
+        FakeWorkerClient.prototype.authProve = original;
+      }
+    });
+
     it("closes any previous client before dialing the new one", async () => {
       useConnectStore.setState({ pairedWorkers: [PAIRED_WORKER] });
       await useConnectStore.getState().connectToWorker(PAIRED_WORKER.nodeId);
