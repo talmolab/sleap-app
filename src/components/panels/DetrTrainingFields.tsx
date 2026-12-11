@@ -58,6 +58,7 @@ export function DetrTrainingFields({
   disabled = false,
   size = "sm",
   compact = false,
+  showBackbone = true,
 }: {
   detector: ConfigFile;
   onUpdate: (updates: Partial<ConfigHyperparams>) => void;
@@ -69,6 +70,8 @@ export function DetrTrainingFields({
    * class mapping live in Full Configuration.
    */
   compact?: boolean;
+  /** Full Configuration's Model section has its own Backbone select right above: no read-only row. */
+  showBackbone?: boolean;
 }) {
   const labels = useAppStore((s) => s.labels);
   const overlayVersion = useAppStore((s) => s.overlayVersion);
@@ -146,7 +149,7 @@ export function DetrTrainingFields({
   return (
     <div className="space-y-1.5" data-testid="detr-fields">
       <div className={`${text} font-medium`}>DETR</div>
-      {!compact && row("Backbone", "The DETR preset's backbone. Change it with Backbone (and DINOv2 Size / Attention Windows) in this window, or pick another DETR preset. Every DETR preset needs the Pretrained backbones extra (Environment).",
+      {!compact && showBackbone && row("Backbone", "The DETR preset's backbone. Change it with Backbone (and DINOv2 Size / Attention Windows) in this window, or pick another DETR preset. Every DETR preset needs the Pretrained backbones extra (Environment).",
         <span className={`${text} truncate`} data-testid="detr-backbone">{backbone.label}</span>)}
       {row("Input size (h × w)", "Frames are fitted to this size before the detector sees them. Larger finds smaller animals but trains slower. Must be a multiple of the backbone's token stride (32 for windowed DINOv2, 16 for DINOv3).",
         <div className="flex items-center gap-1">

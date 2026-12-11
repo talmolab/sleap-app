@@ -31,6 +31,7 @@ export function DetectorTrainingOptions({
   disabled = false,
   size = "sm",
   compact = false,
+  part = "all",
 }: {
   detector: ConfigFile;
   onUpdate: (updates: Partial<ConfigHyperparams>) => void;
@@ -38,6 +39,12 @@ export function DetectorTrainingOptions({
   size?: "sm" | "md";
   /** Training panel: these options live in Full Configuration; only a problem with them shows here. */
   compact?: boolean;
+  /**
+   * Full Configuration: one section's share, under that section's heading
+   * (augmentation, data: empty validation frames, optimization: Best model
+   * by). "all": every option in one block, under its own heading.
+   */
+  part?: "all" | "augmentation" | "data" | "optimization";
 }) {
   const hp = detector.hyperparams;
   const isDetr = detector.modelType === "bbox_detr";
@@ -66,9 +73,8 @@ export function DetectorTrainingOptions({
     return selectProblem ? <p className={`${text} text-yellow-400`} data-testid="best-model-problem">{selectProblem}</p> : null;
   }
 
-  return (
-    <div className="space-y-1.5" data-testid="detector-training-options">
-      <div className={`${text} font-medium`}>Detector training</div>
+  const augmentation = (
+    <>
       {hp.rotationPreset !== "off" && (
         <div className={`flex items-center justify-between gap-2 ${text} text-yellow-400`} data-testid="detector-rotation-warning">
           <span>Rotation is on: a rotated box is bigger than the animal, so the detector learns loose boxes.</span>
@@ -110,6 +116,10 @@ export function DetectorTrainingOptions({
           {check("Multi-scale", "Train each batch at a slightly different input size around the set one.", hp.detrMultiScale, (v) => onUpdate({ detrMultiScale: v }))}
         </>
       )}
+    </>
+  );
+  const data = (
+    <>
       {check(
         "Use empty frames in validation",
         "Also validate on frames marked as having no animals, so false boxes on empty frames count against the model (experimental).",
@@ -117,6 +127,10 @@ export function DetectorTrainingOptions({
         (v) => onUpdate({ valNegativeFrames: v }),
         "val-negative-frames",
       )}
+    </>
+  );
+  const optimization = (
+    <>
       {row("Best model by", "Which metric picks best.ckpt and drives early stopping. Auto: box mAP when Evaluation is on, else the validation loss. Box metrics need Evaluation on.",
         <Select value={hp.bboxSelectMetric ?? "auto"} onValueChange={(v) => onUpdate({ bboxSelectMetric: v === "auto" ? null : (v as BboxSelectMetric) })} disabled={disabled}>
           <SelectTrigger className={`${control} w-36`} data-testid="best-model-by"><SelectValue /></SelectTrigger>
@@ -128,6 +142,22 @@ export function DetectorTrainingOptions({
         <p className={`${text} text-muted-foreground`}>With Evaluation on, the best model is the one with the highest box mAP, not the lowest loss.</p>
       )}
       {selectProblem && <p className={`${text} text-yellow-400`} data-testid="best-model-problem">{selectProblem}</p>}
+    </>
+  );
+  if (part !== "all") {
+    return (
+      <div className="space-y-1.5" data-testid={`detector-${part}-options`}>
+        {part === "augmentation" ? augmentation : part === "data" ? data : optimization}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-1.5" data-testid="detector-training-options">
+      <div className={`${text} font-medium`}>Detector training</div>
+      {augmentation}
+      {data}
+      {optimization}
     </div>
   );
 }

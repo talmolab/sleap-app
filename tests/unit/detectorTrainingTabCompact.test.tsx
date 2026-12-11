@@ -69,6 +69,14 @@ describe("box detector settings: Training panel vs Full Configuration", () => {
     expect(screen.queryByTestId("detector-more-options")).toBeNull();
   });
 
+  it("Full Configuration's Pipeline Type keeps only the box settings when the sections show the rest", () => {
+    render(<BboxTrainingFields modelType="bbox" configs={[detector("baseline.bbox_detr_rfdetr_n.yaml")]} onUpdateSlot={() => {}} size="md" detectorSettings="sections" />);
+    expect(screen.queryByLabelText("DETR queries")).toBeNull();
+    expect(screen.queryByTestId("best-model-by")).toBeNull();
+    expect(screen.queryByTestId("ignore-box-category")).toBeNull();
+    expect(screen.queryByTestId("detector-more-options")).toBeNull();
+  });
+
   it("a problem with a Full Configuration setting still shows in the Training panel", () => {
     show(detector("baseline.bbox_centernet.yaml", { bboxSelectMetric: "bbox_AP50", evalEnabled: false }), "sm");
     expect(screen.getByTestId("best-model-problem")).toBeTruthy();
