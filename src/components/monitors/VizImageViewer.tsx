@@ -1,6 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import type { ModelProgress } from "@/stores/trainingStore";
 import { getPlatform } from "@/platform";
+import { Button } from "@/components/ui/button";
+import { ExternalLink } from "lucide-react";
 
 /**
  * Validation/Training visualization panel for the Loss Viewer modal
@@ -16,7 +18,8 @@ import { getPlatform } from "@/platform";
  * protocol is disabled, so convertFileSrc is not used). The web platform's
  * readFile throws, which the catch handles → placeholder.
  */
-export function VizImageViewer({ model }: { model: ModelProgress }) {
+/** `onPopOut`: show a Pop out button in the header, for these images. */
+export function VizImageViewer({ model, onPopOut }: { model: ModelProgress; onPopOut?: () => void }) {
   const [kind, setKind] = useState<"validation" | "train">("validation");
   const [url, setUrl] = useState<string | null>(null);
   const objUrlRef = useRef<string | null>(null);
@@ -83,6 +86,17 @@ export function VizImageViewer({ model }: { model: ModelProgress }) {
           <option value="validation">Validation</option>
           <option value="train">Training</option>
         </select>
+        {onPopOut && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto h-6 px-1.5 text-[10px]"
+            title="Open the visualization in a separate, resizable window (zoom + epoch scrubber)"
+            onClick={onPopOut}
+          >
+            <ExternalLink className="h-3 w-3 mr-1" /> Pop out
+          </Button>
+        )}
       </div>
       <div
         className="flex items-center justify-center rounded border border-muted-foreground/20 bg-black/20"
