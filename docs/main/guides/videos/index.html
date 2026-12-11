@@ -2952,12 +2952,63 @@ a live preview before rendering.</p>
 <li><strong>Every frame is written</strong> by default. Turn off <strong>Include unlabeled frames
   in range</strong> to write only frames with instances, back to back, as older SLEAP
   did.</li>
-<li><strong>Quality</strong> holds a constant quality where the encoder supports it (H.264
-  QP 30 / 25 / 20 / 15 for Low / Medium / High / Very high), so fast motion
-  stays sharp. Where it doesn't, Quality sets a bitrate from the clip's size
-  and frame rate. <strong>Advanced encoding</strong> sets a QP or a target bitrate
-  (variable or constant) directly, the key-frame interval, and whether to
-  prefer the GPU or software encoder.</li>
+<li><strong>Scale (%)</strong> sets the output size; the pixel size it gives is shown under
+  it. 100% (the source size) is the default.</li>
+<li>
+<p><strong>Encoding (H.264)</strong> applies to every clip. The defaults (constant QP 20,
+  High profile, a key frame every 2 s) give a clean clip without touching
+  anything. The options match ffmpeg's, and the dialog shows the ffmpeg
+  options that ask for the same thing:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ffmpeg</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rate control: <strong>Constant quality</strong></td>
+<td><code>-qp</code></td>
+<td>Every frame gets the same quantizer (0–51). Lower is sharper and larger; 18–23 looks clean</td>
+</tr>
+<tr>
+<td>Rate control: <strong>Target bitrate</strong>, VBR or CBR</td>
+<td><code>-b:v</code> (CBR: also <code>-maxrate</code>, <code>-bufsize</code>)</td>
+<td>Aim for a bitrate, varying it with the content or holding it constant</td>
+</tr>
+<tr>
+<td><strong>Key frame every (s)</strong></td>
+<td><code>-g</code> (in frames)</td>
+<td>Seconds between key frames; 0 makes every frame one</td>
+</tr>
+<tr>
+<td><strong>Profile</strong></td>
+<td><code>-profile:v</code></td>
+<td>High, Main or Baseline. The level is picked from the size, frame rate and bitrate, as ffmpeg does without <code>-level</code></td>
+</tr>
+<tr>
+<td><strong>Encoder</strong></td>
+<td><code>h264_videotoolbox</code>, <code>libopenh264</code>, …</td>
+<td>Prefer the GPU or the software encoder</td>
+</tr>
+<tr>
+<td><strong>Frame rate</strong> (per clip)</td>
+<td><code>-r</code></td>
+<td>Playback rate of the clip</td>
+</tr>
+</tbody>
+</table>
+<p>Clips are encoded by the browser's or the system's H.264 encoder (the
+same one in the desktop app), not by ffmpeg. That is why there is no
+CRF, no speed presets (<code>-preset</code>, <code>-tune</code>) and no B-frames, and why the
+output is always 8-bit 4:2:0 (<code>-pix_fmt yuv420p</code>). Some encoders can't
+hold a constant QP (the software encoder in Chrome and Edge, for
+example). There <strong>Constant quality</strong> sets the bitrate that QP typically
+needs for the clip's size and frame rate, and the dialog says so. A
+profile the encoder doesn't support can't be picked.</p>
+</li>
 </ul>
 
 
