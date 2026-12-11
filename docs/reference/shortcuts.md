@@ -31,7 +31,7 @@ undoing a move gives the key back to the action it came from.
   example ++t++ for node names and ++shift+m++ for Merge Instance).
 - Some keys can't be assigned: Undo/Redo, the text-size keys,
   ++cmd+1++–++cmd+9++ (set track), ++backspace++/++delete++ (delete selected
-  nodes) and ++space++ (hold to pan; only Play/Pause and the suggestion keys may
+  nodes) and ++space++ (hold to switch between pan and select; only Play/Pause and the suggestion keys may
   use it).
   Nor can keys the system or browser keep: ++cmd+tab++ and ++cmd+space++ on
   macOS; ++cmd+q++, ++cmd+h++, ++cmd+m++ and ++cmd+w++ in the macOS desktop
@@ -56,7 +56,7 @@ undoing a move gives the key back to the action it came from.
 
 | Action | Shortcut |
 |---|---|
-| Play / pause | ++space++ (a quick tap; holding it pans) |
+| Play / pause | ++space++ (a quick tap; holding it switches between pan and select) |
 | Next / previous frame | ++right++ / ++left++ |
 | ± 10 frames | ++cmd+right++ / ++cmd+left++ |
 | ± 100 frames | ++cmd+shift+right++ / ++cmd+shift+left++, or SLEAP's ++cmd+alt+right++ / ++cmd+alt+left++ (desktop app only on macOS: browsers there use it to switch tabs) |
@@ -149,11 +149,14 @@ Mouse and trackpad, on the video canvas.
 
 | Gesture | Action |
 |---|---|
-| Scroll / two-finger swipe | **Pan** — not zoom |
+| Scroll / two-finger swipe | **Zoom**, anchored at the cursor (**Pan** if Preferences ▸ Display ▸ Scroll wheel is set to Pan) |
+| ++shift++ + scroll, or scroll sideways | Pan |
 | ++ctrl++ + scroll | Zoom, anchored at the cursor |
 | Trackpad pinch | Zoom (in Chrome and Edge) |
+| Drag on the frame | Pan, in pan mode (the default) |
+| Click empty canvas | Clear the selection |
 | Middle-button drag | Pan |
-| Drag on empty canvas | Selection box; hold ++shift++ to add to the selection |
+| Drag on empty canvas, in select mode (++p++) | Selection box; hold ++shift++ to add to the selection |
 | Click a node | Select it |
 | ++shift++ + click a node | Mark every node of that instance complete, as in SLEAP |
 | ++alt+shift++ + click a node | Add it to the selection, or remove it |
@@ -162,6 +165,7 @@ Mouse and trackpad, on the video canvas.
 | ++alt++ + drag a node | Move the whole instance |
 | ++alt++ + drag on empty canvas | Draw a box and zoom to it, as in SLEAP |
 | ++alt++ + double-click empty canvas | Reset the zoom |
+| Double-click empty canvas | Add an instance centered there (pan and select mode alike) |
 | ++alt++ + scroll | Rotate the selected instance |
 | Drag a corner of the selected user instance's box | Stretch or shrink the whole instance, anchored at the opposite corner and kept inside the frame (as in SLEAP) |
 | Right-click a node | Flip it between visible and non-visible |
@@ -169,20 +173,23 @@ Mouse and trackpad, on the video canvas.
 | Double-click a prediction | Accept it as your label |
 | ++shift++ + double-click a prediction | Accept it with every node marked complete |
 | ++delete++ / ++backspace++ | Delete the selected instance, when all its visible nodes are selected |
-| Hold ++space++ + drag | Pan |
+| Hold ++space++ + drag | Selection box in pan mode; pan in select mode |
 | Double-tap ++space++ | Cycle zoom: free → fit instances → fit frame |
-| ++cmd++ + drag, in pan mode (++p++) | Zoom by dragging |
-| ++ctrl++ + drag a user instance | Clone it and drag the copy — ++ctrl++ on macOS too |
+| ++cmd++ / ++ctrl++ + drag on empty canvas, in pan mode | Zoom by dragging |
+| ++ctrl++ + drag a user instance | Clone it and drag the copy, in pan and select mode — ++ctrl++ on macOS too |
 
-Scrolling **pans** by default — deliberately, so a mouse wheel and a trackpad
-two-finger swipe behave identically without the app guessing which one you have.
-Hold ++ctrl++ to zoom instead. Here ++ctrl++ means ++ctrl++ on macOS as well
-(as it does for ++ctrl++ + drag to clone): ++cmd++ with the scroll wheel does not
-zoom. A trackpad pinch zooms in Chrome and Edge.
+Scrolling **zooms** by default, toward the pointer; hold ++shift++ (or scroll
+sideways) to pan. A mouse wheel and a trackpad two-finger swipe do the same thing
+— the app doesn't guess which one you have — so if you pan with two fingers on a
+trackpad, set **Preferences ▸ Display ▸ Scroll wheel** to **Pan**: scrolling then
+pans and ++ctrl++ + scroll zooms. ++ctrl++ + scroll zooms either way. Here
+++ctrl++ means ++ctrl++ on macOS as well (as it does for ++ctrl++ + drag to
+clone): ++cmd++ with the scroll wheel does not zoom. A trackpad pinch zooms in
+Chrome and Edge.
 
 ++space++ does three things. A **tap** plays or pauses — it fires on release,
 and is skipped if you held it longer than a moment or dragged while holding it. A **hold**
-pans (in pan mode, it selects instead). A **double-tap** cycles the zoom modes
+draws a selection box in pan mode (the default), or pans in select mode. A **double-tap** cycles the zoom modes
 (and leaves playback as it was). Next / previous suggestion, which were ++space++ /
 ++shift+space++ in legacy SLEAP, are ++bracket-right++ / ++bracket-left++ here.
 

@@ -8,6 +8,7 @@
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import { persist } from "zustand/middleware";
+import { SCROLL_WHEEL_ACTIONS, type ScrollWheelAction } from "@/lib/canvasNavigation";
 import { subscribeWithSelector } from "zustand/middleware";
 import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { enableMapSet, type Draft } from "immer";
@@ -388,7 +389,16 @@ export interface AppState extends PoseStyleState {
    * (reset each session); the dialog only writes a complete, valid set.
    */
   overlayModelPaths: string[];
+  /** Plain drag pans the view (P toggles). Default on; see defaultToPanFromPersisted. */
   defaultToPan: boolean;
+  /**
+   * Whether the user has changed `defaultToPan` since pan became the default
+   * (set by `toggle` / `set` on that key). Persisted, sticky; see
+   * defaultToPanFromPersisted.
+   */
+  defaultToPanExplicitlySet: boolean;
+  /** What a plain scroll does on the video: zoom toward the pointer, or pan. Persisted. */
+  scrollWheelAction: ScrollWheelAction;
   palette: string;
   distinctlyColor: ColorTarget;
   markerSize: number;
@@ -1154,6 +1164,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showInset",
   "fullConfigView",
   "defaultToPan",
+  "defaultToPanExplicitlySet",
+  "scrollWheelAction",
   "seekbarHeaderGraph",
   "seekbarHeaderReduction",
   "seekbarHeaderHeight",
@@ -1234,6 +1246,28 @@ export function navigationDomainFromPersisted(p: {
   return p.navigateLabeledOnly ? "labeled" : "all";
 }
 
+/**
+ * Resolve the persisted pan-mode preference. Pan became the default after
+ * select mode had been: every older store holds `defaultToPan` (it was saved
+ * whether or not the user touched it), so an old `false` can't be told apart
+ * from "never changed" and takes the new default, while an old `true` was a
+ * choice and stays (it's the default now anyway). Once the user changes the
+ * setting, `defaultToPanExplicitlySet` is saved with it and the stored value
+ * wins.
+ *
+ * Why a flag set on change, not a "migrated" marker set on load: a saving
+ * window only writes the fields it changed (crossWindowStorage), so a value
+ * rewritten while loading is never saved. The stale stored `false` stays in
+ * place and is read as "never changed" each launch until the user picks.
+ */
+export function defaultToPanFromPersisted(p: {
+  defaultToPan?: unknown;
+  defaultToPanExplicitlySet?: unknown;
+}): boolean {
+  if (p.defaultToPanExplicitlySet === true && typeof p.defaultToPan === "boolean") return p.defaultToPan;
+  return true;
+}
+
 export const useAppStore = create<AppState>()(
   subscribeWithSelector(
     persist(
@@ -1309,7 +1343,9 @@ export const useAppStore = create<AppState>()(
       hasSeenLabelingHintsPrompt: false,
       overlayModelOutputs: false,
       overlayModelPaths: [],
-      defaultToPan: false,
+      defaultToPan: true,
+      defaultToPanExplicitlySet: false,
+      scrollWheelAction: "zoom" as ScrollWheelAction,
       palette: "standard",
       distinctlyColor: "auto" as ColorTarget,
       markerSize: 4,
@@ -2587,11 +2623,13 @@ export const useAppStore = create<AppState>()(
           if (typeof val === "boolean") {
             (state as Record<string, unknown>)[key] = !val;
           }
+          if (key === "defaultToPan") state.defaultToPanExplicitlySet = true;
         }),
 
       set: (key, value) =>
         set((state) => {
           (state as Record<string, unknown>)[key] = value;
+          if (key === "defaultToPan") state.defaultToPanExplicitlySet = true;
         }),
 
       bumpOverlayVersion: () =>
@@ -2635,6 +2673,10 @@ export const useAppStore = create<AppState>()(
           overlayModelPaths: [],
           // Migrate the pre-tri-state #137 boolean to the navigationDomain enum.
           navigationDomain: navigationDomainFromPersisted(p),
+          // Pan became the default; see defaultToPanFromPersisted.
+          defaultToPan: defaultToPanFromPersisted(p),
+          defaultToPanExplicitlySet: p.defaultToPanExplicitlySet === true,
+          scrollWheelAction: oneOf(p.scrollWheelAction, SCROLL_WHEEL_ACTIONS, current.scrollWheelAction),
           snapToEmbeddedFrames:
             typeof p.snapToEmbeddedFrames === "boolean"
               ? p.snapToEmbeddedFrames

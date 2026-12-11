@@ -40,7 +40,6 @@ function baseCtx(
 ): EmptyCanvasDoubleClickContext {
   return {
     isZoomBoxGesture: false,
-    shouldPan: false,
     altKey: false,
     ctrlKey: false,
     metaKey: false,
@@ -70,17 +69,12 @@ describe("resolveEmptyCanvasDoubleClick pure routing", () => {
     expect(
       resolveEmptyCanvasDoubleClick(baseCtx({ isZoomBoxGesture: true, altKey: true })),
     ).toBe("reset-zoom");
-    expect(
-      resolveEmptyCanvasDoubleClick(
-        baseCtx({ isZoomBoxGesture: true, altKey: true, shouldPan: true }),
-      ),
-    ).toBe("reset-zoom");
   });
 
-  it("resets pan/zoom in pan mode instead of creating an instance", () => {
-    expect(resolveEmptyCanvasDoubleClick(baseCtx({ shouldPan: true }))).toBe(
-      "reset-pan-zoom",
-    );
+  it("has no pan-mode case: the decision doesn't depend on the mode", () => {
+    // Pan mode used to reset the view here; with pan as the default that hid
+    // double-click-to-add. The context no longer carries the mode at all.
+    expect("shouldPan" in baseCtx()).toBe(false);
   });
 
   it("returns none for every tool/modal/view-only/modifier/empty-project guard", () => {
@@ -224,11 +218,35 @@ describe("VideoPlayer empty-canvas double-click integration", () => {
     expect(labels.labeledFrames.flatMap((f) => f.instances)).toHaveLength(0);
   });
 
-  it("does not add an instance in pan mode, box draw mode, area delete mode, placement mode, or view-only mode", async () => {
+  it("adds an instance in pan mode too, after the two clicks of the double-click, without moving the view", async () => {
+    const { labels } = setupProject({ defaultToPan: true });
+    const { VideoPlayer } = await import("@/components/video/VideoPlayer");
+    const { container } = render(<VideoPlayer />);
+    const overlay = getOverlayCanvas(container);
+
+    // The real event sequence of a slightly shaky double-click: two presses
+    // (pan-mode presses) with a 2 px jitter, then dblclick.
+    // One act() per event, so each handler sees the state the last one set.
+    const step = (fire: () => void) => act(async () => fire());
+    for (let i = 0; i < 2; i++) {
+      await step(() => fireEvent.mouseDown(overlay, { button: 0, clientX: 250, clientY: 180 }));
+      await step(() => fireEvent.mouseMove(overlay, { clientX: 252, clientY: 181 }));
+      await step(() => fireEvent.mouseUp(overlay, { button: 0, clientX: 252, clientY: 181 }));
+    }
+    await step(() => fireEvent.doubleClick(overlay, { clientX: 252, clientY: 181 }));
+
+    const added = labels.labeledFrames[0]?.instances ?? [];
+    expect(added).toHaveLength(1);
+    const cx = added[0].points.reduce((s, p) => s + p.xy[0], 0) / added[0].points.length;
+    // Scene x = client x only while the view is unpanned: a jitter that
+    // panned 2 px would have put the instance at 250.
+    expect(cx).toBeCloseTo(252, 3);
+  });
+
+  it("does not add an instance in box draw mode, area delete mode, placement mode, or view-only mode", async () => {
     const { VideoPlayer } = await import("@/components/video/VideoPlayer");
 
     for (const opts of [
-      { defaultToPan: true },
       { bboxDrawMode: true },
       { areaDeleteMode: true },
       { viewOnly: true },

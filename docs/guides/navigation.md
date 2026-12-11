@@ -79,7 +79,7 @@ The bar under the video is more than a scrubber:
 - **Select a range**: ++shift++ + drag from the current frame. Several commands
   act on the selected range, such as Propagate Track Labels and
   **Labels ▸ Extract Clip and Labels…**
-- **Play / pause** with ++space++ (a quick tap: holding ++space++ still pans the view)
+- **Play / pause** with ++space++ (a quick tap: holding ++space++ still switches between pan and select)
 - **Playback speed** from 0.25× to 8×
 
 ### Statistic graphs

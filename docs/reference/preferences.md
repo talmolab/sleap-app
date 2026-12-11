@@ -64,7 +64,8 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Pose box padding**](../guides/view.md#what-gets-drawn) | Space around each pose box. Also where Boxes from Poses starts. | 0 px | Labels ▸ Bounding Boxes ▸ Boxes from Poses… | Right away. |  |
 | [**Include predictions in pose boxes**](../guides/view.md#what-gets-drawn) | Outline predicted instances too. | Off | — | Right away. |  |
 | [**Show only the selected instance**](../guides/labeling.md#visibility) | Hides the other instances on the frame. Shows the first one until you select one. | Off | View ▸ Show Only Selected Instance | Right away. |  |
-| [**Start in pan mode**](../guides/view.md#zoom-and-pan) | Dragging the frame pans instead of selecting. P switches for the moment. | Off | View ▸ Default to Pan Mode · P | Right away. |  |
+| [**Start in pan mode**](../guides/view.md#zoom-and-pan) | Dragging the frame moves the view; clicks still select. Off: dragging draws a selection box. P switches. | On | View ▸ Default to Pan Mode · P | Right away. |  |
+| [**Scroll wheel**](../guides/view.md#zoom-and-pan) | Zoom: scrolling zooms at the pointer; Shift + scroll pans. Pan: scrolling pans; Ctrl + scroll zooms. | Zoom | — | Right away. |  |
 
 ## Magnifier & trails
 
