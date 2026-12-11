@@ -9,17 +9,14 @@ import { useAppStore } from "@/stores/appStore";
 import { NO_STYLE_OVERRIDES, useSkeletonOverlayStore } from "@/stores/skeletonOverlayStore";
 import { resolveProjectKey } from "@/lib/trackColorOverrides";
 import {
-  SKELETON_COLOR_MODES,
   skeletonStyles,
   type SkeletonColorMode,
   type SkeletonStyle,
 } from "@/lib/skeletonStyle";
-import { devSwitch } from "@/lib/devSwitch";
 
-/** The colour mode in effect: the dev switch's choice, or shapes only when off. */
+/** The colour mode in effect: skeleton colours on, or shapes only when off. */
 export function skeletonColorMode(colorBySkeleton: boolean): SkeletonColorMode {
-  if (!colorBySkeleton) return "shape";
-  return devSwitch("skeletonColors", SKELETON_COLOR_MODES);
+  return colorBySkeleton ? "others" : "shape";
 }
 
 /** The open project's key for per-project picks (same as track colours'). */

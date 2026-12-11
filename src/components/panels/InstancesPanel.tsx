@@ -74,13 +74,10 @@ import {
 import { meanNodeScore } from "@/lib/meanNodeScore";
 import { BboxList } from "./BboxList";
 import {
-  INSTANCE_GROUPINGS,
   groupInstancesBySkeleton,
   projectUsesSeveralSkeletons,
   rangeInRowOrder,
 } from "@/lib/instanceGroups";
-import { skeletonDisplayName } from "@/lib/multiSkeleton";
-import { devSwitch } from "@/lib/devSwitch";
 import type { Instance, Labels } from "../../types";
 
 function isPredicted(instance: Instance): instance is PredictedInstance {
@@ -256,7 +253,6 @@ function InstanceRow({
   onToggleVisibility,
   onToggleViewOnly,
   onToggleInvisibleNodes,
-  skeletonName,
 }: {
   instance: Instance | PredictedInstance;
   index: number;
@@ -278,8 +274,6 @@ function InstanceRow({
   onToggleVisibility: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleViewOnly: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onToggleInvisibleNodes: (e: React.ChangeEvent<HTMLInputElement>) => void;
-  /** Skeleton column text (several-skeleton projects, `column` layout). */
-  skeletonName?: string;
 }) {
   const predicted = isPredicted(instance);
   const color = getInstanceColor(
@@ -368,11 +362,6 @@ function InstanceRow({
           </span>
         )}
       </TableCell>
-      {skeletonName !== undefined && (
-        <TableCell className="py-0.5 px-2 text-xs" data-testid="instance-skeleton-cell">
-          {skeletonName}
-        </TableCell>
-      )}
       <TableCell className="py-0.5 px-2 text-xs">
         <span className="inline-flex items-center gap-1">
           <Badge
@@ -802,20 +791,16 @@ export function InstancesPanel() {
   const frameInstanceTracks = instances.map((inst) => inst.track);
   const hasPredictions = instances.some(isPredicted);
 
-  // Several skeletons (mice + pellets): say which skeleton each row is, as a
-  // header per skeleton (`groups`) or a Skeleton column (`column`); dev
-  // switch `instanceGrouping` for the hand test. Single-skeleton projects
-  // (identical copies included) keep the flat list.
+  // Several skeletons (mice + pellets): a header per skeleton, its rows under
+  // it. Single-skeleton projects (identical copies included) keep the flat list.
   const severalSkeletons = useMemo(
     () => projectUsesSeveralSkeletons(labels),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [labels, editSeq],
   );
-  const grouping = devSwitch("instanceGrouping", INSTANCE_GROUPINGS);
   const skeletonGroups =
     severalSkeletons && labels ? groupInstancesBySkeleton(instances, labels.skeletons) : null;
-  const grouped = skeletonGroups !== null && grouping === "groups";
-  const skeletonColumn = skeletonGroups !== null && grouping === "column";
+  const grouped = skeletonGroups !== null;
   // Skeleton groups folded shut (by name), kept while the panel is open, so
   // stepping frames keeps e.g. pellets folded away.
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set());
@@ -984,11 +969,6 @@ export function InstancesPanel() {
                 <TableHead className="py-1 px-2 text-xs font-normal h-auto border-b">
                   Track
                 </TableHead>
-                {skeletonColumn && (
-                  <TableHead className="py-1 px-2 text-xs font-normal h-auto border-b">
-                    Skeleton
-                  </TableHead>
-                )}
                 <TableHead className="py-1 px-2 text-xs font-normal h-auto border-b">
                   Type
                 </TableHead>
@@ -1024,11 +1004,6 @@ export function InstancesPanel() {
                   return (
                     <InstanceRow
                       key={i}
-                      skeletonName={
-                        skeletonColumn && labels
-                          ? skeletonDisplayName(inst.skeleton, labels.skeletons)
-                          : undefined
-                      }
                       instance={inst}
                       index={i}
                       frameInstanceTracks={frameInstanceTracks}

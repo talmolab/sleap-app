@@ -35,7 +35,6 @@ beforeAll(() => {
 beforeEach(() => {
   cleanup();
   useAppStore.setState(useAppStore.getInitialState());
-  localStorage.removeItem("sleap.dev.instanceGrouping");
 });
 
 describe("instanceGroups helpers", () => {
@@ -84,19 +83,6 @@ describe("Instances panel", () => {
     const headers = screen.getAllByTestId("instance-skeleton-group").map((h) => h.textContent);
     expect(headers).toEqual(["mouse · 2", "pellet · 1"]);
     expect(screen.getAllByRole("row")).toHaveLength(1 + 2 + 3); // head + 2 headers + 3 rows
-  });
-
-  it("uses a Skeleton column with the dev switch", async () => {
-    localStorage.setItem("sleap.dev.instanceGrouping", "column");
-    const { labels, video } = makeTwoSkeletonProject();
-    await renderPanel(labels, video);
-    expect(screen.queryByTestId("instance-skeleton-group")).toBeNull();
-    expect(screen.getByText("Skeleton")).toBeInTheDocument();
-    expect(screen.getAllByTestId("instance-skeleton-cell").map((c) => c.textContent)).toEqual([
-      "mouse",
-      "mouse",
-      "pellet",
-    ]);
   });
 
   // Single skeleton: no headers, no column — today's list.

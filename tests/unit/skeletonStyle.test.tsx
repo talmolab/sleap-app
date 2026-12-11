@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, beforeEach, beforeAll, vi } from "../bun-test";
-import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 
 vi.mock("@/lib/notify", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -45,8 +45,6 @@ beforeEach(() => {
   cleanup();
   useAppStore.setState(useAppStore.getInitialState());
   useSkeletonOverlayStore.setState({ colorBySkeleton: true, showLegend: true, styleOverrides: {} });
-  localStorage.removeItem("sleap.dev.skeletonLegend");
-  localStorage.removeItem("sleap.dev.skeletonColors");
 });
 
 describe("skeletonStyles", () => {
@@ -72,13 +70,6 @@ describe("skeletonStyles", () => {
     const styles = skeletonStyles(labels, "others");
     expect(styles.get(mouse)).toMatchObject({ color: null, shape: "circle", instances: 3 });
     expect(styles.get(pellet)).toMatchObject({ color: SKELETON_COLORS[0], shape: "square", instances: 2 });
-  });
-
-  it("all: every skeleton gets its own colour", () => {
-    const { labels, mouse, pellet } = makeTwoSkeletonProject();
-    const styles = skeletonStyles(labels, "all");
-    expect(styles.get(mouse)!.color).toEqual(SKELETON_COLORS[0]);
-    expect(styles.get(pellet)!.color).toEqual(SKELETON_COLORS[1]);
   });
 
   it("shape: colours unchanged, shapes differ", () => {
@@ -112,8 +103,6 @@ describe("skeletonStyles", () => {
   it("colour toggle off falls back to shapes only", () => {
     expect(skeletonColorMode(false)).toBe("shape");
     expect(skeletonColorMode(true)).toBe("others");
-    localStorage.setItem("sleap.dev.skeletonColors", "all");
-    expect(skeletonColorMode(true)).toBe("all");
   });
 });
 
@@ -169,7 +158,6 @@ describe("SkeletonLegend and the status-bar marker", () => {
     render(<SkeletonLegend styles={styles} frame={f0} />);
     const rows = screen.getAllByTestId("skeleton-legend-row").map((r) => r.textContent);
     expect(rows).toEqual(["mouse2", "pellet1"]);
-    expect(screen.getByTestId("skeleton-legend").dataset.placement).toBe("top-left");
   });
 
   it("renders nothing for a single skeleton", () => {
@@ -184,16 +172,6 @@ describe("SkeletonLegend and the status-bar marker", () => {
     expect(useSkeletonOverlayStore.getState().colorBySkeleton).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Hide skeleton legend" }));
     expect(useSkeletonOverlayStore.getState().showLegend).toBe(false);
-  });
-
-  it("moves to the status bar with the dev switch", () => {
-    localStorage.setItem("sleap.dev.skeletonLegend", "status-bar");
-    const { f0, styles } = open();
-    render(<SkeletonLegend styles={styles} frame={f0} />);
-    expect(screen.queryByTestId("skeleton-legend")).toBeNull();
-    act(() => useAppStore.setState({ labeledFrame: f0 }));
-    render(<SkeletonCountMarker />);
-    expect(screen.getByTestId("skeleton-legend-inline").textContent).toContain("pellet");
   });
 
   it("status bar marks a multi-skeleton project and reopens the legend", () => {
@@ -231,8 +209,8 @@ describe("picked colours and shapes", () => {
 
   it("picking one skeleton's colour doesn't shift another's", () => {
     const { labels, pellet } = makeTwoSkeletonProject();
-    const styles = skeletonStyles(labels, "all", { mouse: { color: "#123456" } });
-    expect(styles.get(pellet)!.color).toEqual(SKELETON_COLORS[1]);
+    const styles = skeletonStyles(labels, "others", { mouse: { color: "#123456" } });
+    expect(styles.get(pellet)!.color).toEqual(SKELETON_COLORS[0]);
   });
 
   it("with skeleton colours off, picked colours wait but picked shapes apply", () => {

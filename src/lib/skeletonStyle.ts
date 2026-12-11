@@ -43,15 +43,12 @@ export interface SkeletonStyleOverride {
 }
 
 /**
- * How skeleton colours apply (dev switch `skeletonColors` for the hand test):
- * - `others`: the skeleton with the most instances keeps the usual
+ * How skeleton colours apply (the legend's palette button):
+ * - `others` (on): the skeleton with the most instances keeps the usual
  *   instance/track colours; every other skeleton is drawn in its own colour.
- * - `all`: every skeleton is drawn in its own colour (tracks are no longer
- *   told apart by colour).
- * - `shape`: colours unchanged; skeletons differ by marker shape only.
+ * - `shape` (off): colours unchanged; skeletons differ by marker shape only.
  */
-export const SKELETON_COLOR_MODES = ["others", "all", "shape"] as const;
-export type SkeletonColorMode = (typeof SKELETON_COLOR_MODES)[number];
+export type SkeletonColorMode = "others" | "shape";
 
 type LabelsLike = Pick<Labels, "skeletons"> & {
   labeledFrames: { instances: Instance[] }[];

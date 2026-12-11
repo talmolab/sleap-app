@@ -17,14 +17,6 @@ type LabelsLike = Pick<Labels, "skeletons"> & {
   labeledFrames: { instances: Instance[] }[];
 };
 
-/**
- * How the Instances panel shows skeletons (dev switch `instanceGrouping` for
- * the hand test): `groups` = a header row per skeleton with its rows under
- * it; `column` = a Skeleton column, rows in frame order.
- */
-export const INSTANCE_GROUPINGS = ["groups", "column"] as const;
-export type InstanceGrouping = (typeof INSTANCE_GROUPINGS)[number];
-
 /** Whether instances in the project use 2+ structurally different skeletons. */
 export function projectUsesSeveralSkeletons(labels: LabelsLike | null | undefined): boolean {
   if (!labels || labels.skeletons.length < 2) return false;

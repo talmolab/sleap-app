@@ -189,19 +189,6 @@ describe("offer on open", () => {
     expect(toastInfo).toHaveBeenCalledTimes(1);
   });
 
-  it("opens the dialog directly with the dev switch", () => {
-    localStorage.setItem("sleap.dev.skeletonCleanupOffer", "dialog");
-    try {
-      const { labels } = makeClutteredProject();
-      offerSkeletonCleanup(labels);
-      expect(toastInfo).not.toHaveBeenCalled();
-      expect(useSkeletonCleanupDialog.getState().open).toBe(true);
-      expect(useSkeletonCleanupDialog.getState().keepActive).toBe(false);
-    } finally {
-      localStorage.removeItem("sleap.dev.skeletonCleanupOffer");
-    }
-  });
-
   it("doesn't offer for intended mice + pellets", () => {
     expect(offerSkeletonCleanup(makeTwoSkeletonProject().labels)).toBe(false);
     expect(toastInfo).not.toHaveBeenCalled();

@@ -2,9 +2,8 @@
  * "Remove unused skeletons" (#99 item 1).
  *
  * - When a project opens with skeletons no instance uses (or identical copies
- *   of a used skeleton), offer to remove them: a toast with "Review…" by
- *   default, or this dialog straight away (dev switch
- *   `?skeletonCleanupOffer=dialog`, for the hand test).
+ *   of a used skeleton), offer to remove them: a toast with "Review…"
+ *   that opens this dialog.
  * - The Skeleton panel header links here too while there's something to remove.
  * - The dialog lists each skeleton with a checkbox (all ticked), says why it
  *   can go, and removes only the ticked ones, in one undoable step. Nothing is
@@ -27,7 +26,6 @@ import {
   type SkeletonCleanupPlan,
 } from "@/lib/skeletonCleanup";
 import { skeletonDisplayName } from "@/lib/multiSkeleton";
-import { devSwitch } from "@/lib/devSwitch";
 import { toast } from "@/lib/notify";
 import {
   Dialog,
@@ -58,9 +56,6 @@ export const useSkeletonCleanupDialog = create<CleanupDialogState>((set) => ({
   close: () => set({ open: false }),
 }));
 
-/** How the offer appears when a project opens (dev switch for the hand test). */
-export const CLEANUP_OFFER_OPTIONS = ["toast", "dialog"] as const;
-
 function namesList(names: string[], max = 3): string {
   const shown = names.slice(0, max).map((n) => `“${n}”`);
   const more = names.length - shown.length;
@@ -83,11 +78,6 @@ export function offerSkeletonCleanup(labels: Labels | null): boolean {
   offered.add(labels);
   const plan = planSkeletonCleanup(labels, null);
   if (!shouldOfferCleanupOnOpen(plan)) return false;
-  const how = devSwitch("skeletonCleanupOffer", CLEANUP_OFFER_OPTIONS);
-  if (how === "dialog") {
-    useSkeletonCleanupDialog.getState().show({ keepActive: false });
-    return true;
-  }
   const names = cleanupNames(plan, labels.skeletons);
   const n = names.length;
   const unusedNames = plan.unused.map((sk) => skeletonDisplayName(sk, labels.skeletons));

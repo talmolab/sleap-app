@@ -5,10 +5,7 @@
  * that skeleton's colour and node shape (kept per project, not in the .slp).
  * A palette button turns skeleton colours on/off (shapes stay); ✕ hides the
  * legend (the status bar's skeleton marker brings it back).
- *
- * Where it sits is a hand-test choice (dev switch `?skeletonLegend=`):
- * `top-left` (default) or `top-right` on the video, or `status-bar` (drawn
- * by the status bar instead, see {@link SkeletonLegendInline}).
+ * It sits at the top left of the video.
  *
  * Renders nothing on single-skeleton projects.
  */
@@ -27,17 +24,9 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useProjectKey } from "@/hooks/useSkeletonStyles";
 import { skeletonDisplayName } from "@/lib/multiSkeleton";
-import { devSwitch } from "@/lib/devSwitch";
 import { useSkeletonOverlayStore } from "@/stores/skeletonOverlayStore";
 import { useAppStore } from "@/stores/appStore";
 import { cn } from "@/lib/utils";
-
-export const LEGEND_PLACEMENTS = ["top-left", "top-right", "status-bar"] as const;
-export type LegendPlacement = (typeof LEGEND_PLACEMENTS)[number];
-
-export function legendPlacement(): LegendPlacement {
-  return devSwitch("skeletonLegend", LEGEND_PLACEMENTS);
-}
 
 /** A node marker of `shape`, filled with `color`, as a 10 px icon. */
 export function ShapeIcon({ shape, color }: { shape: MarkerShape; color: string }) {
@@ -165,13 +154,11 @@ function LegendRows({
   entries,
   counts,
   skeletons,
-  inline = false,
   editable = false,
 }: {
   entries: SkeletonStyle[];
   counts: Map<SkeletonStyle, number>;
   skeletons: readonly Skeleton[];
-  inline?: boolean;
   /** Each row opens its colour / shape picker. */
   editable?: boolean;
 }) {
@@ -186,7 +173,7 @@ function LegendRows({
             <span className="opacity-60 tabular-nums">{counts.get(e) ?? 0}</span>
           </>
         );
-        const cls = cn("flex items-center gap-1.5 whitespace-nowrap", inline ? "" : "leading-5");
+        const cls = "flex items-center gap-1.5 whitespace-nowrap leading-5";
         if (!editable) {
           return (
             <span key={skeletons.indexOf(e.skeleton)} className={cls} data-testid="skeleton-legend-row">
@@ -216,7 +203,7 @@ function LegendRows({
   );
 }
 
-/** The on-video legend (top-left / top-right placements). */
+/** The on-video legend, at the top left. */
 export function SkeletonLegend({
   styles,
   frame,
@@ -227,18 +214,13 @@ export function SkeletonLegend({
   const showLegend = useSkeletonOverlayStore((s) => s.showLegend);
   const colorBySkeleton = useSkeletonOverlayStore((s) => s.colorBySkeleton);
   const skeletons = useAppStore((s) => s.labels?.skeletons) ?? [];
-  const placement = legendPlacement();
-  if (styles.size === 0 || !showLegend || placement === "status-bar") return null;
+  if (styles.size === 0 || !showLegend) return null;
   const entries = legendEntries(styles);
   const counts = frameCounts(frame, styles);
   return (
     <div
-      className={cn(
-        "absolute top-2 z-20 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white/90 pointer-events-auto",
-        placement === "top-right" ? "right-2" : "left-2",
-      )}
+      className="absolute top-2 left-2 z-20 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white/90 pointer-events-auto"
       data-testid="skeleton-legend"
-      data-placement={placement}
     >
       <div className="flex items-center gap-1 pb-0.5 text-white/60">
         <span className="flex-1 uppercase tracking-wide text-[9px]">Skeletons</span>
@@ -264,27 +246,5 @@ export function SkeletonLegend({
       </div>
       <LegendRows entries={entries} counts={counts} skeletons={skeletons} editable />
     </div>
-  );
-}
-
-/** The legend drawn inline in the status bar (`status-bar` placement). */
-export function SkeletonLegendInline({
-  styles,
-  frame,
-}: {
-  styles: Map<Skeleton, SkeletonStyle>;
-  frame: LabeledFrame | null;
-}) {
-  const skeletons = useAppStore((s) => s.labels?.skeletons) ?? [];
-  if (styles.size === 0) return null;
-  return (
-    <span className="flex items-center gap-2.5" data-testid="skeleton-legend-inline">
-      <LegendRows
-        entries={legendEntries(styles)}
-        counts={frameCounts(frame, styles)}
-        skeletons={skeletons}
-        inline
-      />
-    </span>
   );
 }
