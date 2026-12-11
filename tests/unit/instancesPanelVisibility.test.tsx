@@ -164,20 +164,39 @@ describe("InstancesPanel per-instance visibility columns (Task 5)", () => {
     expect(useAppStore.getState().showNonVisibleOverride.size).toBe(1);
   });
 
-  it("the three checkboxes are disabled outside manual QC display mode", async () => {
+  it("show and solo are disabled while only the selected instance is shown; show inv is not", async () => {
     loadTwoInstanceFrame();
-    useAppStore.setState({ qcDisplayMode: "all_visible_only" });
+    useAppStore.setState({ showOnlySelectedInstance: true });
 
     const { InstancesPanel } = await import(
       "@/components/panels/InstancesPanel"
     );
     render(<InstancesPanel />);
 
-    for (const name of [/visibility/i, /view only/i, /invisible nodes/i]) {
+    for (const name of [/visibility/i, /view only/i]) {
       for (const box of screen.getAllByRole("checkbox", { name })) {
         expect(box).toBeDisabled();
       }
     }
+    for (const box of screen.getAllByRole("checkbox", { name: /invisible nodes/i })) {
+      expect(box).not.toBeDisabled();
+    }
+    // The show column says what is drawn: the first instance until one is selected.
+    const shown = screen.getAllByRole("checkbox", { name: /visibility/i });
+    expect(shown.map((b) => (b as HTMLInputElement).checked)).toEqual([true, false]);
+  });
+
+  it("show inv follows Show non-visible nodes for: selected instance only", async () => {
+    const { inst1 } = loadTwoInstanceFrame();
+    useAppStore.setState({ nonVisibleNodesScope: "selected", showNonVisibleNodes: true, instance: inst1 });
+
+    const { InstancesPanel } = await import(
+      "@/components/panels/InstancesPanel"
+    );
+    render(<InstancesPanel />);
+
+    const inv = screen.getAllByRole("checkbox", { name: /invisible nodes/i });
+    expect(inv.map((b) => (b as HTMLInputElement).checked)).toEqual([false, true]);
   });
 
   it("clicking a checkbox hides the right instance and never changes selection", async () => {

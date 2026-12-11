@@ -13,6 +13,8 @@ import { useRef, useEffect, useLayoutEffect, useCallback, useState, useMemo } fr
 import { PredictedBoundingBox, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { RGB } from "@/lib/colorPalettes";
 import { useAppStore } from "../../stores/appStore";
+import { useShallow } from "zustand/react/shallow";
+import { pickPoseStyle, poseStyleRenderOptions } from "@/lib/poseStyle";
 import { debugFlags } from "../panels/DebugPanel";
 import { Seekbar } from "./Seekbar";
 import { ContextMenu } from "./ContextMenu";
@@ -43,10 +45,9 @@ import {
   type RenderedInstance,
   type RenderedNode,
 } from "../../canvas/SkeletonRenderer";
-import { instanceVisible, instanceShowsNonVisible } from "@/lib/instanceVisibility";
+import { instanceVisible, instanceShowsNonVisible, focusedInstance } from "@/lib/instanceVisibility";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentShortcut, eventMatchesAction } from "@/lib/shortcutPrefs";
-import { useQcVisibility } from "@/hooks/useQcVisibility";
 import { useQcFrameFlags } from "@/hooks/useQcFrameFlags";
 import { useQcStore } from "@/stores/qcStore";
 import { QcReviewFrame } from "./QcReviewFrame";
@@ -295,8 +296,11 @@ export function VideoPlayer() {
   const hiddenInstances = useAppStore((s) => s.hiddenInstances);
   const viewOnlyInstance = useAppStore((s) => s.viewOnlyInstance);
   const showNonVisibleOverride = useAppStore((s) => s.showNonVisibleOverride);
+  const showOnlySelectedInstance = useAppStore((s) => s.showOnlySelectedInstance);
+  const nonVisibleNodesScope = useAppStore((s) => s.nonVisibleNodesScope);
   const colorPredicted = useAppStore((s) => s.colorPredicted);
   const showTrackScore = useAppStore((s) => s.showTrackScore);
+  const showTrackNames = useAppStore((s) => s.showTrackNames);
   const fit = useAppStore((s) => s.fit);
   const edgeStyle = useAppStore((s) => s.edgeStyle);
   const markerSize = useAppStore((s) => s.markerSize);
@@ -322,7 +326,8 @@ export function VideoPlayer() {
   const trailAlpha = useAppStore((s) => s.trailAlpha);
   const trailFade = useAppStore((s) => s.trailFade);
   const trailWidth = useAppStore((s) => s.trailWidth);
-  const boldLines = useAppStore((s) => s.boldLines);
+  // Marker and edge style for labels and predictions (Preferences ▸ Display).
+  const poseStyle = useAppStore(useShallow(pickPoseStyle));
   const lutMin = useAppStore((s) => s.lutMin);
   const lutMax = useAppStore((s) => s.lutMax);
   const lutGamma = useAppStore((s) => s.lutGamma);
@@ -1941,11 +1946,6 @@ export function VideoPlayer() {
   // Render skeleton overlay
   const labeledFrame = useAppStore((s) => s.labeledFrame);
 
-  // Drive QC display modes: reactively write per-instance visibility flags into
-  // the transient store based on the current frame's instances. Manual mode is a
-  // no-op, leaving the per-instance columns in control.
-  useQcVisibility(labeledFrame?.instances ?? []);
-
   // Clear multi-node selection on frame change
   useEffect(() => {
     setSelectedNodes(new Set());
@@ -1996,7 +1996,11 @@ export function VideoPlayer() {
     const tracks = labels?.tracks ?? [];
     const frameInstanceTracks = labeledFrame.instances.map((i) => i.track);
     const resolvedColorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
-    const vis = { showInstances, hiddenInstances, viewOnlyInstance, showNonVisibleOverride };
+    const vis = {
+      showInstances, hiddenInstances, viewOnlyInstance, showNonVisibleOverride,
+      showOnlySelectedInstance, nonVisibleNodesScope,
+      focusInstance: focusedInstance(selectedInstance, labeledFrame.instances),
+    };
     return labeledFrame.instances.map((inst, idx) => {
       const isPredicted = inst instanceof PredictedInstance;
       const skeleton = inst.skeleton;
@@ -2010,13 +2014,13 @@ export function VideoPlayer() {
 
       // Per-node colors when (resolved) distinctlyColor === "node"
       const nodeColors = !skColor && resolvedColorTarget === "node" && !(isPredicted && !colorPredicted)
-        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx))
+        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx, skeleton.nodes.length))
         : undefined;
 
       // Per-edge colors when (resolved) distinctlyColor === "edge"
       const edgeIndices = skeleton.edgeIndices;
       const edgeColors = !skColor && resolvedColorTarget === "edge" && !(isPredicted && !colorPredicted)
-        ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx))
+        ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx, edgeIndices.length))
         : undefined;
 
       // Nodes/edges from the instance's own skeleton (several per project).
@@ -2052,6 +2056,8 @@ export function VideoPlayer() {
     viewOnlyInstance,
     showNonVisibleOverride,
     showNonVisibleNodes,
+    showOnlySelectedInstance,
+    nonVisibleNodesScope,
     video,
     overlayVersion,
   ]);
@@ -2414,6 +2420,7 @@ export function VideoPlayer() {
       if (modelLayers.length === 0) return;
       renderModelOverlay(ctx, modelLayers, skeleton?.edgeIndices ?? [], {
         markerSize,
+        poseStyle: poseStyleRenderOptions(poseStyle),
         poseOpacity: poseOpacity / 100,
         showEdges,
         edgeStyle,
@@ -2528,7 +2535,8 @@ export function VideoPlayer() {
       showNonVisibleNodes,
       colorPredicted,
       showTrackScore,
-      boldLines,
+      showTrackNames,
+      ...poseStyleRenderOptions(poseStyle),
       zoom: baseScale * zoom,
     };
 
@@ -2646,6 +2654,7 @@ export function VideoPlayer() {
     showNonVisibleOverride,
     colorPredicted,
     showTrackScore,
+    showTrackNames,
     edgeStyle,
     markerSize,
     poseOpacity,
@@ -2659,7 +2668,7 @@ export function VideoPlayer() {
     trailAlpha,
     trailFade,
     trailWidth,
-    boldLines,
+    poseStyle,
     zoom,
     panX,
     panY,

@@ -39,7 +39,7 @@ describe("a saved page this version doesn't have", () => {
 });
 
 describe("an error inside the window", () => {
-  const def = getSetting("display.boldLines")!;
+  const def = getSetting("display.predictedEdgesDashed")!;
   const hidden = def.hidden;
   const consoleError = console.error;
   beforeEach(() => {

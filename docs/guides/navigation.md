@@ -44,6 +44,26 @@ Three options in the **Go** menu restrict what ++right++ / ++left++ step through
 - **Navigate Imaged Frames Only** — only frames whose pixels are actually present (useful
   in `.pkg.slp` projects with a sparse set of embedded images)
 
+### Frames without images
+
+A `.pkg.slp` usually stores images for only some frames, typically the labeled ones.
+While the package's original video isn't loaded, every other frame would be blank, so
+with **Navigate All Frames** chosen the app moves only between the frames that have an
+image:
+
+- ++right++ / ++left++ and the larger steps go to the next or previous saved frame
+  (a step of 10 moves 10 saved frames)
+- Playback plays through the saved frames only
+- Clicking or dragging the seekbar, **Go to Frame…**, and the first/last frame buttons
+  land on the nearest saved frame
+- Jumps to a particular labeled frame or suggestion still go to exactly that frame
+
+The frame number shown is always the frame's number in the original video. The scope
+button at the left of the transport controls lights up with the image icon while this is
+happening; hover it for the details. Turn it off with **Preferences ▸ Navigation ▸ Skip
+frames without images**. Once the video is linked to its original file (**Videos ▸
+Replace Video**), every frame has an image again and navigation goes back to normal.
+
 ### Marks
 
 Drop a mark on the current frame with ++cmd+m++ / ++ctrl+m++ and come back to it

@@ -148,11 +148,11 @@ describe("changing a preference", () => {
   it("undoes the last change", async () => {
     const st = usePreferencesStore.getState();
     await st.applySetting("display.edgeStyle", "Wedge");
-    await st.applySetting("display.boldLines", true);
+    await st.applySetting("display.predictedEdgesDashed", true);
     await usePreferencesStore.getState().undo();
-    expect(useAppStore.getState().boldLines).toBe(false);
+    expect(useAppStore.getState().predictedEdgesDashed).toBe(false);
     expect(useAppStore.getState().edgeStyle).toBe("Wedge");
-    expect(usePreferencesStore.getState().toast?.text).toMatch(/^Undone: Bold lines/);
+    expect(usePreferencesStore.getState().toast?.text).toMatch(/^Undone: Dashed prediction edges/);
   });
 
   it("switches AI permission levels through the AI connector store", async () => {

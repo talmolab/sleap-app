@@ -35,7 +35,7 @@ import {
   pruneTrackColorOverrides,
   capTrackColorOverrides,
 } from "@/lib/trackColorOverrides";
-import type { QcMode } from "@/lib/instanceVisibility";
+import { migrateDisplayMode, type NonVisibleNodesScope } from "@/lib/instanceVisibility";
 import type { UsageDataPreference } from "@/lib/analytics/consent";
 import type { CropRect } from "@/lib/imageFeaturesCore";
 import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
@@ -50,7 +50,13 @@ import {
   sanitizeRecentProjects,
   type RecentProject,
 } from "@/lib/recentProjects";
-import { stepLabeled, type NavigationDomain } from "@/lib/navigableFrames";
+import {
+  stepLabeled,
+  effectiveNavigationDomain,
+  embeddedSnapActive,
+  snapSeekTarget,
+  type NavigationDomain,
+} from "@/lib/navigableFrames";
 import {
   DEFAULT_PACKAGE_IMAGE,
   normalizePackageImage,
@@ -102,6 +108,7 @@ import {
   type PlaybackFps,
 } from "@/lib/persistedUiState";
 import { DEFAULT_DEV_BRANCH } from "@/lib/devBranch";
+import { POSE_STYLE_DEFAULTS, POSE_STYLE_KEYS, sanitizePoseStyle, type PoseStyleState } from "@/lib/poseStyle";
 import type { SavedInferenceSettings } from "@/lib/inferenceSettings";
 import type { QcSettings } from "@/lib/analyze/qc/settings";
 import {
@@ -149,7 +156,7 @@ export interface QuickOpenMedia {
   path: string | null;
 }
 
-export interface AppState {
+export interface AppState extends PoseStyleState {
   // === Project state ===
   labels: Labels | null;
   filename: string | null;
@@ -347,8 +354,10 @@ export interface AppState {
   colorPredicted: boolean;
   /** Instances panel shows a "Mean node score" column (PyQt `show mean node score`). Persisted. */
   showMeanNodeScore: boolean;
-  /** Draw skeleton edges and node outlines twice as thick (PyQt `bold lines`). Persisted. */
-  boldLines: boolean;
+  // Edge and marker widths, opacities and outline colors (PoseStyleState, lib/poseStyle.ts)
+  // replaced PyQt's all-or-nothing `boldLines`, which loading migrates. Persisted.
+  /** Draw the "Track: <name>" label above tracked instances on the canvas. Default on. Persisted. */
+  showTrackNames: boolean;
   /** Append the ` (0.81)` prediction score to on-canvas track labels. Default off (#316). Persisted. */
   showTrackScore: boolean;
   /**
@@ -509,6 +518,12 @@ export interface AppState {
   /** Which frames stepping/playback/seekbar are confined to (#137). */
   navigationDomain: NavigationDomain;
   /**
+   * Skip frames without images: while a `.pkg.slp` video can only show its
+   * embedded frames (source video not loaded), the "all frames" scope steps,
+   * plays and seeks between those frames only. On by default. Persisted.
+   */
+  snapToEmbeddedFrames: boolean;
+  /**
    * Create local low-res scrub proxies for network (SMB/NAS) videos so
    * scrubbing stays smooth without re-reading the remote file each frame.
    * Desktop-only feature; off by default. Persisted.
@@ -558,8 +573,12 @@ export interface AppState {
   hiddenInstances: Set<Instance>;
   viewOnlyInstance: Instance | null;
   showNonVisibleOverride: Map<Instance, boolean>;
-  // Label-QC display mode (persisted app preference)
-  qcDisplayMode: QcMode;
+  // View-wide display choices (persisted app preferences; replace PyQt's
+  // label-QC display modes, see migrateDisplayMode).
+  /** Draw only the selected instance (the frame's first until one is selected). */
+  showOnlySelectedInstance: boolean;
+  /** Whose non-visible nodes Show Non-Visible Nodes draws. */
+  nonVisibleNodesScope: NonVisibleNodesScope;
   // Desktop self-update channel (persisted app preference)
   updateChannel: UpdateChannel;
   // The branch the "dev" channel follows (persisted app preference)
@@ -904,7 +923,12 @@ export interface AppState {
   setVideo: (video: Video) => void;
   markVideoUpdated: () => void;
   bumpBackendSwapNonce: () => void;
-  setFrameIdx: (idx: number, opts?: { keepPlaying?: boolean }) => void;
+  /**
+   * `snap`: a free seek (go to frame, first/last frame) that lands on the
+   * nearest embedded frame while "Skip frames without images" applies. Jumps to
+   * a specific frame that has data (labeled frame, suggestion) leave it off.
+   */
+  setFrameIdx: (idx: number, opts?: { keepPlaying?: boolean; snap?: boolean }) => void;
   incrementFrameIdx: (step: number, opts?: { keepPlaying?: boolean }) => void;
   setIsPlaying: (playing: boolean) => void;
   togglePlay: () => void;
@@ -914,7 +938,9 @@ export interface AppState {
   setInstanceHidden: (instance: Instance, hidden: boolean) => void;
   setViewOnlyInstance: (instance: Instance | null) => void;
   setInstanceInvisibleOverride: (instance: Instance, value: boolean | undefined) => void;
-  setQcDisplayMode: (mode: QcMode) => void;
+  /** Pick whose non-visible nodes are drawn; turns Show Non-Visible Nodes on,
+   *  since picking whose to show only makes sense with them shown. */
+  setNonVisibleNodesScope: (scope: NonVisibleNodesScope) => void;
   setUpdateChannel: (channel: UpdateChannel) => void;
   dismissPackagesSetupNudge: () => void;
   setStableUpdateInfo: (available: boolean, version: string | null) => void;
@@ -1115,9 +1141,10 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "showNonVisibleNodes",
   "showCrosshair",
   "colorPredicted",
+  "showTrackNames",
   "showTrackScore",
   "showMeanNodeScore",
-  "boldLines",
+  ...POSE_STYLE_KEYS,
   "showLabelingHints",
   "hasSeenLabelingHintsPrompt",
   "trailLength",
@@ -1145,13 +1172,15 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "seekbarTracksHeight",
   "showSeekbarHeader",
   "navigationDomain",
+  "snapToEmbeddedFrames",
   "scrubProxyEnabled",
   "videoFrameCacheSize",
   "videoDecodeLookahead",
   "decodeAheadOnPlay",
   "imageReadAhead",
   "tiffCacheMb",
-  "qcDisplayMode",
+  "showOnlySelectedInstance",
+  "nonVisibleNodesScope",
   "updateChannel",
   "updateBranch",
   "appInstallMode",
@@ -1307,7 +1336,8 @@ export const useAppStore = create<AppState>()(
       userViewNonce: 0,
       colorPredicted: false,
       showMeanNodeScore: false,
-      boldLines: false,
+      ...POSE_STYLE_DEFAULTS,
+      showTrackNames: true,
       showTrackScore: false,
       showLabelingHints: true,
       hasSeenLabelingHintsPrompt: false,
@@ -1360,6 +1390,7 @@ export const useAppStore = create<AppState>()(
       seekbarTracksHeight: 0, // 0 = auto-size to track count
       showSeekbarHeader: true,
       navigationDomain: "all" as NavigationDomain,
+      snapToEmbeddedFrames: true,
       scrubProxyEnabled: false,
       // sleap-io.js's own defaults (see lib/videoBuffers.ts).
       videoFrameCacheSize: 120,
@@ -1368,11 +1399,12 @@ export const useAppStore = create<AppState>()(
       imageReadAhead: true,
       tiffCacheMb: 256,
 
-      // Per-instance visibility (transient) + QC display mode (persisted)
+      // Per-instance visibility (transient) + view-wide display choices (persisted)
       hiddenInstances: new Set<Instance>(),
       viewOnlyInstance: null,
       showNonVisibleOverride: new Map<Instance, boolean>(),
-      qcDisplayMode: "manual",
+      showOnlySelectedInstance: false,
+      nonVisibleNodesScope: "all",
       updateChannel: "stable",
       updateBranch: DEFAULT_DEV_BRANCH,
       appInstallMode: "notify",
@@ -1538,7 +1570,13 @@ export const useAppStore = create<AppState>()(
           if (labels.skeletons.length > 0) {
             state.skeleton = labels.skeletons[0];
           }
-          state.frameIdx = 0;
+          // A pkg.slp video showing only its embedded frames opens on the first.
+          state.frameIdx = snapSeekTarget(
+            labels.videos[0] ?? null,
+            state.navigationDomain,
+            state.snapToEmbeddedFrames,
+            0
+          );
           state.instance = null;
           state.labeledFrame = null;
           // setLabels sets video/frame directly (not via setVideo), so drop any
@@ -1587,7 +1625,13 @@ export const useAppStore = create<AppState>()(
               }
             }
           }
-          state.frameIdx = targetFrameIdx;
+          // A pkg.slp video showing only its embedded frames: land on one.
+          state.frameIdx = snapSeekTarget(
+            video,
+            state.navigationDomain,
+            state.snapToEmbeddedFrames,
+            targetFrameIdx
+          );
           state.instance = null;
           state.labeledFrame = null;
         }),
@@ -1621,7 +1665,11 @@ export const useAppStore = create<AppState>()(
           state.backendSwapNonce += 1;
         }),
 
-      setFrameIdx: (idx, opts) =>
+      setFrameIdx: (idx, opts) => {
+        if (opts?.snap) {
+          const { video, navigationDomain, snapToEmbeddedFrames } = get();
+          idx = snapSeekTarget(video, navigationDomain, snapToEmbeddedFrames, idx);
+        }
         set((state) => {
           // Rule #3 (scrub-proxy v2): a seek pauses playback. Every user-driven
           // seek funnels through here, so pausing centrally covers the seekbar,
@@ -1655,10 +1703,12 @@ export const useAppStore = create<AppState>()(
           } else {
             state.labeledFrame = null;
           }
-        }),
+        });
+      },
 
       incrementFrameIdx: (step, opts) => {
-        const { video, frameIdx, navigationDomain, labels, editSeq } = get();
+        const { video, frameIdx, navigationDomain, snapToEmbeddedFrames, labels, editSeq } =
+          get();
         if (!video) return;
 
         // Confined navigation (#137): in "labeled"/"imaged" mode, step within
@@ -1667,10 +1717,12 @@ export const useAppStore = create<AppState>()(
         // exhausted one falls through to dense stepping so we never trap.
         // Cached on editSeq so held arrow keys / playback ticks reuse one scan
         // instead of re-walking every frame each step (Cluster B).
+        // "Skip frames without images" turns "all" into "imaged" on a pkg.slp
+        // video whose source isn't loaded.
         const domain = cachedNavigableDomain(
           labels,
           video,
-          navigationDomain,
+          effectiveNavigationDomain(video, navigationDomain, snapToEmbeddedFrames),
           editSeq
         );
         if (domain && domain.length > 0) {
@@ -1719,7 +1771,16 @@ export const useAppStore = create<AppState>()(
         set((state) => {
           const order: NavigationDomain[] = ["all", "labeled", "suggested", "imaged"];
           const i = order.indexOf(state.navigationDomain);
-          state.navigationDomain = order[(i + 1) % order.length];
+          let next = order[(i + 1) % order.length];
+          // While "Skip frames without images" already makes "all" step through
+          // the embedded frames, "imaged" would look and act the same: skip it.
+          if (
+            next === "imaged" &&
+            embeddedSnapActive(state.video as Video | null, "all", state.snapToEmbeddedFrames)
+          ) {
+            next = "all";
+          }
+          state.navigationDomain = next;
         }),
 
       setInstanceHidden: (instance, hidden) =>
@@ -1740,9 +1801,10 @@ export const useAppStore = create<AppState>()(
           else state.showNonVisibleOverride.set(instance, value);
         }),
 
-      setQcDisplayMode: (mode) =>
+      setNonVisibleNodesScope: (scope) =>
         set((state) => {
-          state.qcDisplayMode = mode;
+          state.nonVisibleNodesScope = scope;
+          state.showNonVisibleNodes = true;
         }),
 
       setUpdateChannel: (channel) =>
@@ -2590,6 +2652,8 @@ export const useAppStore = create<AppState>()(
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<AppState> & {
           navigateLabeledOnly?: boolean;
+          // PyQt-style label-QC display mode, migrated into the display choices.
+          qcDisplayMode?: unknown;
           // Legacy single-open-panel field, migrated into sidebarOpenPanels.
           sidebarActivePanel?: string;
         };
@@ -2613,6 +2677,10 @@ export const useAppStore = create<AppState>()(
           defaultToPan: defaultToPanFromPersisted(p),
           defaultToPanExplicitlySet: p.defaultToPanExplicitlySet === true,
           scrollWheelAction: oneOf(p.scrollWheelAction, SCROLL_WHEEL_ACTIONS, current.scrollWheelAction),
+          snapToEmbeddedFrames:
+            typeof p.snapToEmbeddedFrames === "boolean"
+              ? p.snapToEmbeddedFrames
+              : current.snapToEmbeddedFrames,
           // A hand-edited or corrupt step size would make Ctrl+arrow jump
           // nowhere (or NaN frames): fall back to the default.
           mediumStepSize: isValidStepSize(p.mediumStepSize) ? p.mediumStepSize : current.mediumStepSize,
@@ -2656,8 +2724,13 @@ export const useAppStore = create<AppState>()(
           // Out-of-range or malformed values from an older build or a
           // hand-edited file fall back to the defaults.
           ...sanitizePersistedUiState(p, current),
+          // Clamped, and an old `boldLines: true` turned into the widths it drew.
+          ...sanitizePoseStyle(p as Record<string, unknown>, current),
+          ...migrateDisplayMode(p, current),
         };
         delete (merged as { navigateLabeledOnly?: boolean }).navigateLabeledOnly;
+        delete (merged as { boldLines?: boolean }).boldLines;
+        delete (merged as { qcDisplayMode?: unknown }).qcDisplayMode;
         delete (merged as { sidebarActivePanel?: string }).sidebarActivePanel;
         return merged;
       },

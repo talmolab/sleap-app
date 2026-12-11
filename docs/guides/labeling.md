@@ -74,15 +74,27 @@ part is *there*, which it isn't.
   unless more than half of them already are, in which case all become
   non-visible.
 - ++shift+v++ toggles **View ▸ Show Non-Visible Nodes**: whether non-visible
-  nodes are drawn at all.
-- **View ▸ Display** controls how much of the hidden geometry you see:
+  nodes are drawn at all, as hollow markers. Only nodes that still have a
+  position can be drawn; a node with no position (common in files from older
+  tools and in predictions) never is, so on such frames the toggle changes
+  nothing and the **View** panel says so.
+- **View ▸ Show Non-Visible Nodes For** picks whose are drawn: **All
+  instances**, or **Selected instance only**, to check one animal's occluded
+  parts without the others' cluttering the frame. Picking one turns Show
+  Non-Visible Nodes on.
+- **View ▸ Show Only Selected Instance** hides every other instance on the
+  frame, to review one animal at a time. Until you select one, the frame's
+  first instance is shown; pick another in the Instances panel to switch.
 
-    | Mode | Shows |
-    |---|---|
-    | **Manual** | Whatever you toggled by hand |
-    | **Only selected (with hidden points)** | Just the selected instance, hidden points included |
-    | **All instances, visible points only** | Every instance, visible points only |
-    | **All visible + selected hidden points** | Everything, plus the selected instance's hidden points |
+The two "selected" choices follow the selection, so they never leave anything
+hidden behind them: turn them off and the frame is drawn as before. Both are
+also in the **View** panel and in Preferences ▸ Display.
+
+The **Instances** panel has three toggles per row that override these for one
+instance until you change frame: **show** hides or shows it, **solo** shows only
+it, and **show inv** shows or hides its non-visible nodes. **show** and
+**solo** are off while Show Only Selected Instance is on, since it already
+decides what is shown.
 
 ## Selecting
 

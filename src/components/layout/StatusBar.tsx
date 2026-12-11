@@ -251,7 +251,7 @@ export function StatusBar() {
                   <V>
                     {frameRange[0].toLocaleString()}-{frameRange[1].toLocaleString()}
                   </V>{" "}
-                  selected
+                  selected (<V>{(frameRange[1] - frameRange[0] + 1).toLocaleString()}</V>)
                 </span>
               </>
             )}
