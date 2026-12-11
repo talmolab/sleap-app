@@ -252,7 +252,11 @@ export const COMPUTE_SETTINGS: SettingDef[] = [
     description: "Peak threshold, tracking, filters and about 50 more, as in Full Configuration.",
     docs: "guides/inference#advanced-full-configuration",
     alsoIn: "Inference panel ▸ Full Configuration…",
-    aliases: ["tracking", "tracker", "peak threshold", "max instances", "full configuration", "filters"],
+    aliases: [
+      "tracking", "tracker", "peak threshold", "max instances", "full configuration", "filters",
+      "mot tracker", "sort", "bytetrack", "oc-sort", "deepsort", "strongsort", "bot-sort", "deep oc-sort",
+      "identity linking", "track buffer", "appearance",
+    ],
     control: { kind: "action", buttonLabel: "Edit defaults…", run: () => useDefaultsEditorStore.getState().openEditor("inference") },
   },
   {

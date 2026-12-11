@@ -12,25 +12,62 @@
  * The app still sends every setting (named like sleap-nn's own CLI flags), so
  * a worker that learns them applies them. Such a worker advertises
  * {@link WORKER_ALL_TRACK_OPTIONS_FEATURE} in `worker.info.features`, and then
- * nothing is reported here.
+ * only the newer tracker options below can be reported.
+ *
+ * The MOT trackers, their options, identity linking and the classic tracker's
+ * candidates / OKS stddev / appearance blend came later: only a worker that
+ * advertises {@link WORKER_TRACK_OPTIONS_V3_FEATURE} applies them. Any other
+ * worker, `track_options_v2` included, treats a MOT tracker name
+ * (`tracker: "bytetrack"`) as the classic tracker and drops the rest.
  */
 import type { InferenceConfig } from "@/stores/inferenceStore";
 import { isBoxPipeline, normalizeIntegralRefinement } from "@/platform/inferenceArgs";
 import { INFERENCE_DEFAULTS as D } from "@/lib/inferenceDefaults";
+import { classicBlendsAppearance, isMotTracker, trackerLabel } from "@/lib/trackerOptions";
 
 /** `worker.info.features` entry for a worker that applies every inference field the app sends. */
 export const WORKER_ALL_TRACK_OPTIONS_FEATURE = "track_options_v2";
+
+/**
+ * `worker.info.features` entry for a worker that applies the MOT trackers
+ * (`tracker` = a MOT name), their options, identity linking and the classic
+ * tracker's candidates / OKS stddev / appearance blend (job fields named like
+ * sleap-nn's flags; see `remoteTrackSpec.ts`).
+ */
+export const WORKER_TRACK_OPTIONS_V3_FEATURE = "track_options_v3";
 
 /** `worker.info.features` entry for a worker that supports `predict_options_v3` fields (sleap-nn >= 0.4.0a2). */
 export const WORKER_PREDICT_OPTIONS_V3_FEATURE = "predict_options_v3";
 
 /**
- * Names of the settings in `config` that differ from the default but that a
- * worker without {@link WORKER_ALL_TRACK_OPTIONS_FEATURE} won't apply. Empty
- * when there are none (or the worker applies everything).
+ * The newer tracker settings in `config` that a worker without
+ * {@link WORKER_TRACK_OPTIONS_V3_FEATURE} won't apply (it runs the classic
+ * tracker without them). Empty when there are none or the worker applies them.
+ */
+function ignoredTrackerOptions(c: InferenceConfig, workerFeatures: readonly string[]): string[] {
+  if (!c.tracking || workerFeatures.includes(WORKER_TRACK_OPTIONS_V3_FEATURE)) return [];
+  const out: string[] = [];
+  if (isMotTracker(c.trackerMethod)) {
+    out.push(`${trackerLabel(c.trackerMethod)} tracker and its settings (the worker runs the classic tracker)`);
+  }
+  if (c.linkTracklets) out.push("Identity linking");
+  if (!isMotTracker(c.trackerMethod)) {
+    if ((c.candidatesMethod ?? D.candidatesMethod) !== D.candidatesMethod) out.push("Candidates method");
+    if (c.similarityMethod === "oks" && c.oksStddev != null) out.push("OKS stddev");
+    if (classicBlendsAppearance(c)) out.push("Appearance weight");
+  }
+  return out;
+}
+
+/**
+ * Names of the settings in `config` that differ from the default but that the
+ * worker won't apply: the older ones unless it advertises
+ * {@link WORKER_ALL_TRACK_OPTIONS_FEATURE}, the newer tracker options unless it
+ * advertises {@link WORKER_TRACK_OPTIONS_V3_FEATURE}. Empty when there are none.
  */
 export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: readonly string[] = []): string[] {
-  if (workerFeatures.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE)) return [];
+  const trackerOptions = ignoredTrackerOptions(config, workerFeatures);
+  if (workerFeatures.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE)) return trackerOptions;
   const out: string[] = [];
   const c = config;
   if (c.maxInstances != null) out.push("Max instances");
@@ -61,6 +98,10 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   if (c.runtime !== D.runtime) out.push("Runtime");
   if (c.tracking) {
     if (c.trackerMethod === "kalman") out.push("Kalman tracker (the worker runs the classic tracker)");
+    out.push(...trackerOptions);
+  }
+  // A MOT run sends none of the classic tracker's fields (see remoteTrackSpec.ts).
+  if (c.tracking && !isMotTracker(c.trackerMethod)) {
     if (
       c.trackerMethod === "flow" &&
       (c.flowImgScale !== D.flowImgScale || c.flowWindowSize !== D.flowWindowSize || c.flowMaxLevels !== D.flowMaxLevels)

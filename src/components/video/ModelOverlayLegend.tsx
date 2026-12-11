@@ -9,10 +9,11 @@
  * frame get dashed boxes in its colour, or the row says it has none here;
  * clicking again or Esc deselects. "–" folds the whole panel into a small
  * pill in the same corner; the models stay drawn. Hidden when no model is
- * loaded.
+ * loaded. After the evaluation window opened a frame here, "Back to
+ * evaluation" at the bottom reopens it where it was left.
  */
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, CircleHelp, Eye, EyeOff, LineChart, ListChecks, Minus, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, CircleHelp, Eye, EyeOff, LineChart, ListChecks, Minus, Plus, Undo2, X } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useAppStore } from "@/stores/appStore";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
@@ -26,6 +27,7 @@ import { formatShortcut } from "@/lib/formatShortcut";
 import { useShortcut } from "@/lib/shortcutPrefs";
 import { poseCountOn } from "@/lib/modelOverlay/poseStore";
 import { useCompareReviewStore } from "@/stores/compareReviewStore";
+import { useEvalReturnStore } from "@/stores/evalReturnStore";
 
 /** Shown under a selected model's row when it has no pose on this frame. */
 export const NO_POSES_ON_FRAME = "No predicted instances on this frame";
@@ -69,6 +71,7 @@ export function ModelOverlayLegend({ disagreementCount }: { disagreementCount: n
   const selectedModelId = useModelOverlayUiStore((s) => s.selectedModelId);
   const toggleSelectedModel = useModelOverlayUiStore((s) => s.toggleSelectedModel);
   const clearSelectedModel = useModelOverlayUiStore((s) => s.clearSelectedModel);
+  const returnToEvaluation = useEvalReturnStore((s) => s.returnToEvaluation);
   const reviewOpen = useCompareReviewStore((s) => s.open);
   const setReviewOpen = useCompareReviewStore((s) => s.setOpen);
 
@@ -321,6 +324,18 @@ export function ModelOverlayLegend({ disagreementCount }: { disagreementCount: n
         {forVideo.length > 0 && (
           <div className="pt-0.5 text-[10px] text-white/50" data-testid="model-overlay-accept-hint">
             Alt+click a model's pose to accept it
+          </div>
+        )}
+        {returnToEvaluation && (
+          <div className="border-t border-white/15 pt-1">
+            <button
+              type="button"
+              className="flex w-full items-center justify-center gap-1 rounded bg-white/15 px-1.5 py-1 text-white hover:bg-white/25"
+              onClick={returnToEvaluation}
+              title="Reopen the evaluation window on the same tab, models and filters"
+            >
+              <Undo2 className="h-3 w-3" /> Back to evaluation
+            </button>
           </div>
         )}
       </div>

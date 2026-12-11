@@ -40,7 +40,7 @@ export const MergeIntoProjectCommand: Command = {
 
     const choice = (params?.strategy as MergeStrategyChoice) ?? "smart";
 
-    const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject");
+    const snapshot = ctx.takeAllFramesSnapshot("MergeIntoProject", { projectLists: true });
     const result = await labels.merge(other, {
       ...mergeIntoProjectMatchers(),
       frame: mergeStrategyToFrameStrategy(choice),

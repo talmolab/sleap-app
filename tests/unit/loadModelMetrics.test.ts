@@ -208,26 +208,42 @@ describe("real sleap-nn JSON edge cases (reconciliation)", () => {
     expect(looksLikeMetrics(null)).toBe(false);
   });
 
-  it("centroid model → mode 'centroid' with distance metrics, oks/voc null", () => {
+  it("centroid model → mode 'centroid' with detection + distance metrics, oks/voc null", () => {
+    // sleap-nn's centroid `dists` is flat: one centroid error per matched animal.
     const centroid = {
-      detection_metrics: { precision: 0.9, recall: 0.8 },
+      detection_metrics: { precision: 0.9, recall: 0.8, f1: 0.847, n_tp: 2, n_fp: 1, n_fn: 1 },
       distance_metrics: {
         avg: 2.0,
         p95: 4.0,
-        dists: [[1.0, 2.0]],
-        frame_idxs: [0],
-        video_paths: ["/v.mp4"],
+        dists: [1.0, 3.0],
+        frame_idxs: [0, 4],
+        video_paths: ["/v.mp4", "/v.mp4"],
       },
     };
     const m = normalizeMetrics(centroid, "val");
     expect(m.mode).toBe("centroid");
     expect(m.voc).toBeUndefined();
     expect(m.distance!.avg).toBe(2.0);
-    expect(m.distance!.dists.length).toBe(1);
+    expect(m.distance!.dists).toEqual([[1.0], [3.0]]);
+    expect(m.detection).toEqual({ precision: 0.9, recall: 0.8, f1: 0.847, tp: 2, fp: 1, fn: 1 });
     const s = summarizeMetrics(m)!;
     expect(s.oksMAP).toBeNull();
     expect(s.mOKS).toBeNull();
+    expect(s.visPrecision).toBeNull();
+    expect(s.detPrecision).toBe(0.9);
+    expect(s.detRecall).toBe(0.8);
     expect(s.distAvg).toBe(2.0);
+  });
+
+  it("a NaN centroid error (serialized null) stays a missing value", () => {
+    const m = normalizeMetrics({ distance_metrics: { dists: [1.5, null] } }, "val");
+    expect(m.distance!.dists).toEqual([[1.5], [null]]);
+  });
+
+  it("keypoint metrics have no detection section", () => {
+    const m = normalizeMetrics({ voc_metrics: {}, distance_metrics: { dists: [[1, 2]] } }, "val");
+    expect(m.detection).toBeUndefined();
+    expect(summarizeMetrics(m)!.detPrecision).toBeNull();
   });
 
   it("mask model → mode 'mask' and degrades to null headline metrics without throwing", () => {
@@ -375,5 +391,37 @@ model_config:
         output_stride: 4
 `);
     expect(pretrainedInfo.architecture).toBe("Pretrained (facebook/dinov2-base), max stride: 16");
+  });
+});
+
+describe("a real sleap-nn centroid run (fixture)", () => {
+  const runDir = join(FIXTURE_DIR, "eval_centroid");
+
+  it("loads one centroid error per matched animal, named 'centroid'", async () => {
+    const row = await buildModelMetricsRow(runDir, { fs: diskFs, split: "val" });
+    const m = row.metrics!;
+    expect(m.mode).toBe("centroid");
+    // 256 validation frames × 2 flies, all found.
+    expect(m.distance!.dists.length).toBe(512);
+    expect(m.distance!.dists.every((r) => r.length === 1)).toBe(true);
+    // The config lists the fly's 13 nodes; the one error column is the centroid.
+    expect(row.nodeNames).toEqual(["centroid"]);
+    // The flat values are sleap-nn's: their mean is its stored average.
+    const vals = m.distance!.dists.map((r) => r[0] as number);
+    expect(vals.reduce((a, b) => a + b, 0) / vals.length).toBeCloseTo(m.distance!.avg!, 9);
+    const box = computeNodeBoxplots(m.distance!.dists, row.nodeNames)[0];
+    expect(box.node).toBe("centroid");
+    expect(box.median).toBeCloseTo(m.distance!.p50!, 9);
+  });
+
+  it("reports detection precision/recall and no keypoint scores", async () => {
+    const row = await buildModelMetricsRow(runDir, { fs: diskFs, split: "val" });
+    expect(row.metrics!.detection).toEqual({ precision: 1, recall: 1, f1: 1, tp: 512, fp: 0, fn: 0 });
+    const s = row.summary!;
+    expect(s.detPrecision).toBe(1);
+    expect(s.detRecall).toBe(1);
+    expect(s.oksMAP).toBeNull();
+    expect(s.visPrecision).toBeNull();
+    expect(s.distAvg).toBeCloseTo(3.2999, 4);
   });
 });

@@ -15,6 +15,13 @@
 
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { comparePep440Versions } from "@/lib/sleapNnVersion";
+import {
+  classicTrackingExtraArgs,
+  isMotTracker,
+  legacyTrackCommandProblem,
+  motTrackingArgs,
+  runTracks,
+} from "@/lib/trackerOptions";
 
 /** Whether a pipeline's first (or only) stage is a box detector (sleap-nn >= 0.3.5). */
 export function isBoxPipeline(pipeline: PipelineType | null | undefined): boolean {
@@ -248,6 +255,14 @@ export function buildInferenceArgs(
     frames,
   } = opts;
 
+  // The legacy `track` command (sleap-nn < 0.3.2) has no MOT trackers, identity
+  // linking or appearance blend. The run guard stops such a run first; never
+  // build one that would fail with a usage error, or run a different tracker.
+  if (subcommand === "track") {
+    const problem = legacyTrackCommandProblem(config);
+    if (problem) throw new Error(problem);
+  }
+
   const args = [subcommand, "--gui"];
 
   // Core I/O
@@ -423,10 +438,11 @@ export function buildInferenceArgs(
   // so a detector-only run never asks for it (track-only runs have no model).
   // A Centroid Only run that writes centroids can't be tracked either: sleap-nn
   // tracks instances ("Tracking is incompatible with emit_centroid=...").
-  const canTrack =
-    config.trackOnly ||
-    (config.pipeline !== "bbox" && !(config.pipeline === "centroid" && config.centroidOutput === "centroid"));
-  if (config.tracking && canTrack) {
+  if (runTracks(config) && isMotTracker(config.trackerMethod)) {
+    // A MOT tracker (sleap-nn >= 0.3.5) refuses every classic-tracker flag
+    // given on the command line, even at its default: send only its own.
+    args.push("--tracking", ...motTrackingArgs(config));
+  } else if (runTracks(config)) {
     args.push("--tracking");
     if (config.trackerMethod === "flow") {
       args.push("--use_flow");
@@ -483,6 +499,9 @@ export function buildInferenceArgs(
       args.push("--tracking_clean_instance_count", String(config.trackingCleanInstanceCount));
       args.push("--tracking_clean_iou_threshold", String(config.trackingCleanIouThreshold));
     }
+    // Candidate maker, OKS spread, appearance blend, identity linking: only
+    // when set, so a default run's argv is what it always was.
+    args.push(...classicTrackingExtraArgs(config));
   }
 
   // Post-processing

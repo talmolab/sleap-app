@@ -40,6 +40,20 @@ describe("canUseRemoteLabelsUrl", () => {
     });
   });
 
+  it("falls back to uploading a 3.0 file the worker's sleap-nn can't read", () => {
+    const opts = {
+      activeRemoteUrl: "https://slp.sh/zxQpuC/labels.slp",
+      hasChanges: false,
+      workerFeatures: ["labels_url"],
+      visibility: EMBEDDED,
+    };
+    expect(canUseRemoteLabelsUrl({ ...opts, workerCantReadSlp3: true })).toMatchObject({
+      eligible: false,
+      reason: "worker-slp3",
+    });
+    expect(canUseRemoteLabelsUrl({ ...opts, workerCantReadSlp3: false }).eligible).toBe(true);
+  });
+
   it("rejects unsaved edits, unsupported workers, external videos, and non-http URLs", () => {
     expect(
       canUseRemoteLabelsUrl({

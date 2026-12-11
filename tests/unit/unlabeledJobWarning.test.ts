@@ -7,7 +7,7 @@
  * The points of the stand-in instance are overridden so this runs against any
  * sleap-io.js (the pinned one has no `labeled` flag).
  */
-import { describe, it, expect, beforeEach, vi } from "../bun-test";
+import { describe, it, expect, beforeEach, afterEach, vi } from "../bun-test";
 
 vi.mock("@/lib/notify", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -16,6 +16,7 @@ vi.mock("@/lib/notify", () => ({
 import { Instance, LabeledFrame, Labels, PredictedInstance, Skeleton, Video } from "@talmolab/sleap-io.js";
 import { confirmUnlabeledAsHidden, countUnlabeledNodes } from "@/lib/slpAccess";
 import { useConfirmStore, type ConfirmRequest } from "@/stores/confirmStore";
+import { useConnectStore } from "@/stores/connectStore";
 import { useSlpFormatStore, type SlpFormatPrompt } from "@/stores/slpFormatStore";
 import { useAppStore } from "@/stores/appStore";
 import { useInferenceStore } from "@/stores/inferenceStore";
@@ -83,6 +84,7 @@ describe("nodes not labeled, before a job", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0].message).toContain("2 nodes marked as not labeled");
     expect(seen[0].message).toContain("trains on them as hidden nodes");
+    expect(seen[0].message).toContain("Update sleap-nn to 0.4.0a5 or newer");
     expect(seen[0].confirmLabel).toBe("Continue");
     expect(seen[0].cancelLabel).toBe("Cancel");
 
@@ -141,6 +143,38 @@ function cancelNextFormatPrompt(): SlpFormatPrompt[] {
   });
   return seen;
 }
+
+describe("remote training from this window", () => {
+  afterEach(() => {
+    useConnectStore.setState(useConnectStore.getInitialState());
+    useTrainingStore.getState().reset();
+  });
+
+  /** Start a remote run on a worker with sleap-nn `version`; the confirms it asks (all cancelled). */
+  async function confirmsOn(version: string | null): Promise<ConfirmRequest[]> {
+    useAppStore.getState().setLabels(project(1), "x.slp", "/data/x.slp");
+    useConnectStore.setState({
+      workerInfo: version ? { w: { sleapNnVersion: version } as never } : {},
+    });
+    const seen = answerNextConfirm(false);
+    await useTrainingStore.getState().startTraining({ remote: true, workerId: "w", labelsSource: "window" });
+    return seen;
+  }
+
+  it("asks for a worker that gets a 2.x copy (sleap-nn 0.4.0a4, or unknown)", async () => {
+    for (const version of ["0.4.0a4", null]) {
+      const seen = await confirmsOn(version);
+      expect(seen).toHaveLength(1);
+      expect(seen[0].title).toContain("count as hidden");
+    }
+  });
+
+  it("says nothing of hidden nodes for a worker that reads format 3.0 (0.4.0a5)", async () => {
+    // The run goes on to its next question (this project's video can't be read).
+    const titles = (await confirmsOn("0.4.0a5")).map((r) => r.title);
+    expect(titles.join()).not.toContain("count as hidden");
+  });
+});
 
 describe("a job on a project opened View only", () => {
   beforeEach(() => useSlpFormatStore.setState({ prompt: null }));

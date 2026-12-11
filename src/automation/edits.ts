@@ -109,6 +109,8 @@ export interface EditPlan {
   summary: string[];
   /** Frames it touches, in order. */
   frames: Where[];
+  /** Whether it adds suggestions, so its undo step records the suggestions list. */
+  changesSuggestions: boolean;
   /** Run it (inside the undo step). */
   apply(labels: Labels): void;
 }
@@ -192,6 +194,7 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
   const steps: Array<(labels: Labels) => void> = [];
   const summary: string[] = [];
   const frames: Where[] = [];
+  let changesSuggestions = false;
   const touched = new Set<Instance>();
   const touch = (t: InstanceTarget, what: string) => {
     if (touched.has(t.instance)) {
@@ -354,6 +357,7 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
         const have = new Set(labels.suggestions.filter((s) => s.video === video).map((s) => s.frameIdx));
         const add = [...new Set(op.frames)].filter((f) => !have.has(f)).sort((x, y) => x - y);
         for (const f of add) frames.push({ videoIdx: op.video, frameIdx: f });
+        if (add.length > 0) changesSuggestions = true;
         steps.push((l) => {
           l.suggestions = [...l.suggestions, ...add.map((f) => new SuggestionFrame({ video, frameIdx: f, group: "AI" }))];
         });
@@ -368,6 +372,7 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
   return {
     summary,
     frames,
+    changesSuggestions,
     apply: (l) => {
       for (const s of steps) s(l);
     },
@@ -392,6 +397,7 @@ export const ApplyAiEdits: Command = {
     const snapshot = ctx.takeEditedFramesSnapshot(
       "ApplyAiEdits",
       plan.frames.map((f) => ({ video: labels.videos[f.videoIdx], frameIdx: f.frameIdx })),
+      { suggestions: plan.changesSuggestions },
     );
     if (typeof params?.label === "string") snapshot.label = params.label;
     plan.apply(labels);
