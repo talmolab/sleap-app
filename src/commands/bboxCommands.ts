@@ -303,8 +303,8 @@ export function posesToBboxes(lf: LabeledFrame, padding: number, includePredicte
 }
 
 /**
- * Add a padded box around every pose instance that doesn't already have a
- * linked box, on the current frame (`scope: "frame"`, default) or every frame
+ * Add a padded box around every pose instance that isn't boxed yet (see
+ * `derivePoseBboxes`: a box detector's predicted box doesn't count), on the current frame (`scope: "frame"`, default) or every frame
  * (`scope: "project"`). These are the same boxes sleap-nn derives at train
  * time with `bbox_source: instances`, but saved and editable. One undo step.
  * Params: `padding` (px, default 0, at least 0), `scope`, `includePredicted`

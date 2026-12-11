@@ -58,6 +58,7 @@ import {
   SEEKBAR_RULER_PX,
   type SeekbarRows,
 } from "@/lib/seekbarLayout";
+import { drawFrameRangeSelection, selectionSpanPx } from "@/lib/seekbarSelection";
 import { inferFrameCount } from "@/lib/inferFrameCount";
 import { mainShortcut } from "@/lib/shortcuts";
 import { formatShortcut } from "@/lib/formatShortcut";
@@ -1028,7 +1029,12 @@ export function Seekbar() {
     // on top of the graph — PyQt parity + readability.
     drawHeaderFrameMarkers(ctx, totalFrames, w, h);
     if (scale) drawHeaderYScale(ctx, scale.min, scale.max, h, topPad);
-  }, [totalFrames, labels, video, seekbarHeaderGraph, headerSeries, instanceCounts, seekbarHeaderHeight]);
+
+    // The frame-range selection, carried up through the graph (same look as
+    // the bar's) so the selected span reads as one column.
+    const span = selectionSpanPx(frameRange, totalFrames, w, window.devicePixelRatio);
+    if (span) drawFrameRangeSelection(ctx, span, w, h);
+  }, [totalFrames, labels, video, seekbarHeaderGraph, headerSeries, instanceCounts, seekbarHeaderHeight, frameRange]);
 
   useEffect(() => {
     drawHeaderRef.current = drawHeader;
@@ -1189,14 +1195,6 @@ export function Seekbar() {
       drawBarRuler(ctx, totalFrames, w);
       drawFrameGridlines(ctx, totalFrames, w, h);
 
-      // Draw frame range selection
-      if (frameRange) {
-        const x1 = frameToX(frameRange[0]);
-        const x2 = frameToX(frameRange[1]);
-        ctx.fillStyle = "rgba(59, 130, 246, 0.25)";
-        ctx.fillRect(x1, RULER_PX, x2 - x1, h - RULER_PX);
-      }
-
       // Track occupancy is drawn on its OWN dedicated strip below the bar (full
       // alpha, taller lanes — see the tracks-strip render effect) instead of
       // being crammed into ≤4px 60%-alpha lanes here.
@@ -1248,6 +1246,15 @@ export function Seekbar() {
         ctx.lineTo(mx, flagTop + 7);
         ctx.closePath();
         ctx.fill();
+      }
+
+      // The frame-range selection goes over everything above (see
+      // seekbarSelection.ts): it dims what's outside it and draws crisp edges,
+      // so it reads over a solid band of marks too. The playhead and hover
+      // line are drawn on top of it each frame.
+      const span = selectionSpanPx(frameRange, totalFrames, w, window.devicePixelRatio);
+      if (span) {
+        drawFrameRangeSelection(ctx, span, w, h, { contentTop: RULER_PX, rulerPx: RULER_PX });
       }
       // `suggestions` (identity) is a dep so new suggestion flags paint at once.
     },
@@ -1351,7 +1358,11 @@ export function Seekbar() {
         ctx.fillRect(x, y, frameToX(end) + rectW - x, barH);
       }
     });
-  }, [headerData, totalFrames, palette, trackColorOverrides, labels, tracksLaneHeight, tracksCanvasHeight]);
+
+    // The frame-range selection, through every lane (same look as the bar's).
+    const span = selectionSpanPx(frameRange, totalFrames, w, window.devicePixelRatio);
+    if (span) drawFrameRangeSelection(ctx, span, w, h);
+  }, [headerData, totalFrames, palette, trackColorOverrides, labels, tracksLaneHeight, tracksCanvasHeight, frameRange]);
 
   useEffect(() => {
     drawTracksRef.current = drawTracks;
