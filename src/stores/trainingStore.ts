@@ -40,6 +40,16 @@ import {
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
 import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { isBboxHeadKey } from "@/lib/bboxModels";
+import {
+  DEFAULT_VIT_SETTINGS,
+  defaultPretrainedBlock,
+  defaultWindowedBlock,
+  readVitSettings,
+  writePretrainedBlock,
+  writeVitOptimizer,
+  writeWindowedBlock,
+  type VitSettings,
+} from "@/lib/vitBackbone";
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
@@ -356,6 +366,10 @@ export interface ConfigHyperparams {
   /** ConvNeXt/SwinT: initialize the encoder from torchvision's ImageNet
    *  weights (sleap-nn `pre_trained_weights`); ignored for UNet. */
   pretrainedWeights: boolean;
+  /** Pretrained (HuggingFace / timm) and DINOv2 windowed backbones, sleap-nn
+   *  >= 0.4: the `pretrained` / `dinov2_windowed` block and the encoder LR
+   *  keys (see lib/vitBackbone.ts); ignored for the other backbones. */
+  vit: VitSettings;
   // Model — head
   outputStride: number;
   anchorPart: string | null;
@@ -528,6 +542,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   upInterpolate: true,
   backboneSize: "tiny",
   pretrainedWeights: true,
+  vit: DEFAULT_VIT_SETTINGS,
   outputStride: 2,
   anchorPart: null,
   centroidMethod: null,
@@ -1652,10 +1667,23 @@ export function applyHyperparamsToYaml(
   const existingBlock = backboneConfig[activeBackbone];
   const block: Record<string, unknown> =
     existingBlock && typeof existingBlock === "object" ? (existingBlock as Record<string, unknown>) : {};
-  if (activeBackbone === "pretrained" || activeBackbone === "dinov2_windowed") {
-    // External HuggingFace / timm / RF-DETR windowed DINOv2 backbones: keep
-    // all YAML fields (model_name, weights, vit_decoder, out_indices, etc.)
-    // intact rather than overwriting them with UNet/ConvNeXt defaults.
+  if (activeBackbone === "pretrained") {
+    // External HuggingFace / timm backbone: write the fields the dialog edits
+    // and keep the rest of the YAML block (layers, neck_channels, image_mean,
+    // experimental vit_* knobs) as it is. Switched to from another backbone,
+    // it starts from sleap-nn 0.4's ViT sample block.
+    if (block !== existingBlock) Object.assign(block, defaultPretrainedBlock());
+    const vit = hp.vit ?? DEFAULT_VIT_SETTINGS;
+    writePretrainedBlock(block, vit, minHeadOutputStride(headConfigs) ?? hp.outputStride);
+    if (!trainer.optimizer) trainer.optimizer = {};
+    writeVitOptimizer(trainer.optimizer as Record<string, unknown>, vit);
+  } else if (activeBackbone === "dinov2_windowed") {
+    // RF-DETR's windowed DINOv2 (bbox_detr only).
+    if (block !== existingBlock) Object.assign(block, defaultWindowedBlock());
+    const vit = hp.vit ?? DEFAULT_VIT_SETTINGS;
+    writeWindowedBlock(block, vit);
+    if (!trainer.optimizer) trainer.optimizer = {};
+    writeVitOptimizer(trainer.optimizer as Record<string, unknown>, vit);
   } else if (activeBackbone === "unet") {
     if (block !== existingBlock) {
       // Switching back to UNet on a config that shipped as another backbone.
@@ -2453,6 +2481,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         pretrainedWeights: ["convnext", "swint"].includes(activeBackbone.toLowerCase())
           ? typeof unetConfig.pre_trained_weights === "string" && unetConfig.pre_trained_weights.length > 0
           : true,
+        vit: readVitSettings(backboneConfig, optimizer),
         outputStride,
         anchorPart,
         centroidMethod,

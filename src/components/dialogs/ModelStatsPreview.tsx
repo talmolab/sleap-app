@@ -293,7 +293,7 @@ export function ModelStatsPreview({ hp, maxStride, filters, filtersRate, outputS
 
           <div className="text-sm">
             <span className="font-medium">
-              {backbone === "unet" ? "UNet" : backbone === "convnext" ? "ConvNeXt" : "Swin Transformer"}:
+              {backbone === "unet" ? "UNet" : backbone === "convnext" ? "ConvNeXt" : backbone === "swint" ? "Swin Transformer" : backbone === "dinov2_windowed" ? "DINOv2 Windowed" : "Pretrained"}:
             </span>
             <br />
             <span className="font-medium">Parameters:</span> <span className="text-muted-foreground">{params}</span>
