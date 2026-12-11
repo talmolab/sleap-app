@@ -98,6 +98,7 @@ import {
   type PackageImageOptions,
 } from "@/lib/packageImageFormat";
 import { ensureWritable } from "@/lib/slpAccess";
+import type { Skeleton } from "@talmolab/sleap-io.js";
 
 /** The three PyQt package levels. */
 export type ExportPackageLevel = "user" | "training" | "full";
@@ -284,6 +285,18 @@ export function packageImageParam(
 }
 
 /**
+ * The `skeleton` package param (multi-skeleton projects): a skeleton of the
+ * open project, or undefined for every skeleton.
+ */
+export function packageSkeletonParam(
+  ctx: Pick<CommandContext, "state">,
+  params: Record<string, unknown> | undefined,
+): Skeleton | undefined {
+  const sk = params?.skeleton as Skeleton | undefined;
+  return sk && ctx.state.labels?.skeletons.includes(sk) ? sk : undefined;
+}
+
+/**
  * Extract explicit SLP layout options (`slpVersion` and `unlabeledAs`) from
  * package command params. Leaves keys undefined when absent or `"auto"` so the
  * default path writes identically to before.
@@ -391,6 +404,11 @@ export async function exportLabelsPackage(
     slpVersion?: SlpVersion;
     /** How unlabeled points are handled when `slpVersion === "v2"`. */
     unlabeledAs?: UnlabeledAs;
+    /**
+     * Only this skeleton's instances (multi-skeleton projects; sleap-nn
+     * trains one skeleton per model). Default: every skeleton.
+     */
+    skeleton?: Skeleton | null;
   } = {}
 ): Promise<string | null> {
   if (!labels) return null;
@@ -489,6 +507,7 @@ async function exportLabelsPackageNow(
     image?: PackageImageOptions;
     slpVersion?: SlpVersion;
     unlabeledAs?: UnlabeledAs;
+    skeleton?: Skeleton | null;
   }
 ): Promise<string | null> {
 
@@ -496,7 +515,18 @@ async function exportLabelsPackageNow(
   const image = options.image;
   const slpVersion = options.slpVersion;
   const unlabeledAs = slpVersion === "v2" ? options.unlabeledAs : undefined;
-  const suggestedName = options.suggestedName ?? derivePackageFilename(filename);
+  // One skeleton only (multi-skeleton projects). Loaded lazily: single-
+  // skeleton exports (and tests that stub sleap-io.js) never need it.
+  const skeleton = options.skeleton ?? null;
+  const oneSkeleton = skeleton ? await import("@/lib/exportSkeletonChoice") : null;
+  const suggestedName =
+    options.suggestedName ??
+    (skeleton && oneSkeleton
+      ? derivePackageFilename(filename).replace(
+          /\.pkg\.slp$/,
+          `.${oneSkeleton.exportSkeletonTag(skeleton, labels.skeletons)}.pkg.slp`,
+        )
+      : derivePackageFilename(filename));
   const filter = { name: "SLEAP Labels Package", ext: "slp" };
   const labelsWithLayout = labels as unknown as { _slpLayout?: unknown };
   const prevLayout = labelsWithLayout._slpLayout;
@@ -505,7 +535,11 @@ async function exportLabelsPackageNow(
     // Restrict the package to the frames this level means (predicted-only frames
     // are dropped for user/training) BEFORE serializing — `embed` alone would
     // still write every frame's metadata. See the module doc (FRAME SELECTION).
-    const exportLabels = labelsForLevel(labels, level);
+    // One skeleton only (multi-skeleton projects): its instances, first.
+    const exportLabels = labelsForLevel(
+      skeleton && oneSkeleton ? oneSkeleton.labelsToExport(labels, skeleton) : labels,
+      level,
+    );
     const embedVideos = videosToEmbed(exportLabels, level);
 
     // Already-embedded videos copy their stored images from their own file;
@@ -655,6 +689,7 @@ export const ExportUserLabelsPackageCommand: Command = {
     await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "user", {
       image: packageImageParam(params),
       ...packageSlpFormatParam(params),
+      skeleton: packageSkeletonParam(ctx, params),
     });
   },
 };
@@ -667,6 +702,7 @@ export const ExportTrainingPackageCommand: Command = {
     await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "training", {
       image: packageImageParam(params),
       ...packageSlpFormatParam(params),
+      skeleton: packageSkeletonParam(ctx, params),
     });
   },
 };
@@ -679,6 +715,7 @@ export const ExportFullPackageCommand: Command = {
     await exportLabelsPackage(ctx.state.labels, ctx.state.filename, "full", {
       image: packageImageParam(params),
       ...packageSlpFormatParam(params),
+      skeleton: packageSkeletonParam(ctx, params),
     });
   },
 };
