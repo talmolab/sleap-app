@@ -2484,6 +2484,10 @@ drag nodes in pan mode. In pan mode, <span class="keys"><kbd class="key-space">S
 <td><span class="keys"><kbd class="key-t">T</kbd></span></td>
 </tr>
 <tr>
+<td>Show track names</td>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-t">T</kbd></span></td>
+</tr>
+<tr>
 <td>Show edges</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span></td>
 </tr>
@@ -2592,8 +2596,53 @@ resets when SLEAP restarts):</p>
 </tr>
 </tbody>
 </table>
-<p><strong>Palette</strong> (Preferences ▸ Display) picks the palette: <strong>standard</strong>, <strong>five+</strong> (more distinct
-hues, for many tracks), or <strong>alphabet</strong>.</p>
+<p><strong>Palette</strong> (Preferences ▸ Display) picks the colors. The list shows each palette's colors
+and groups them by what they're good for:</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Palettes</th>
+<th>Use them for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>SLEAP</strong></td>
+<td>Standard (the default), Five+, Alphabet</td>
+<td>Matching PyQt SLEAP</td>
+</tr>
+<tr>
+<td><strong>General</strong></td>
+<td>Tableau 10, Observable 10</td>
+<td>Up to ten animals or body parts</td>
+</tr>
+<tr>
+<td><strong>Colorblind-safe</strong></td>
+<td>Okabe–Ito, Tol Bright, Tol Vibrant, Tol Muted</td>
+<td>Colors that stay apart with red–green color blindness</td>
+</tr>
+<tr>
+<td><strong>Many identities</strong></td>
+<td>Glasbey, Glasbey Light, Glasbey Dark</td>
+<td>20 or more tracks: 256 colors each, every one as different as possible from those before it. <strong>Glasbey Light</strong> is the one to use on dark video and <strong>Glasbey Dark</strong> on bright video</td>
+</tr>
+<tr>
+<td><strong>Gradients</strong></td>
+<td>Turbo, Viridis, Rainbow</td>
+<td>Coloring by <strong>Nodes</strong> or <strong>Edges</strong> along a skeleton</td>
+</tr>
+</tbody>
+</table>
+<p>When there are more tracks or instances than colors, the palette starts over from its
+first color. Gradients work differently for nodes and edges: they spread over the
+skeleton, so the first node gets one end of the gradient and the last node the other,
+however many nodes there are. For tracks and instances a gradient's colors repeat like
+any other palette's, so a track keeps its color when you add another.</p>
+<p>A labeled clip (<strong>File ▸ Export ▸ Labeled Clip (Video)…</strong>) has its own palette list,
+PyQt's, so a clip looks the same as one rendered by PyQt SLEAP. A clip starts on the palette of the same
+name when there is one (Tableau 10, Viridis, Rainbow, Glasbey), and on Tableau 10
+otherwise.</p>
 <p><strong>Color predicted instances</strong> (Preferences ▸ Display, or the quick toggle
 <strong>View ▸ Color Predicted Instances</strong>) controls whether predictions get the same
 color treatment as user labels, or are drawn distinctly so you can tell at a
