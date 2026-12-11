@@ -176,7 +176,8 @@ export function TrackColorSwatch({
     );
   }
 
-  const presets = PALETTES[palette] ?? PALETTES.standard;
+  // A palette's first 32 colors (Glasbey palettes have 256).
+  const presets = (PALETTES[palette] ?? PALETTES.standard).slice(0, 32);
   return (
     <Popover>
       <PopoverTrigger asChild onClick={(e) => e.stopPropagation()}>

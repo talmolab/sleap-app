@@ -823,13 +823,13 @@ export function buildExportRenderedInstances(
     const paint = !(isPredicted && !opts.colorPredicted);
     const nodeColors =
       resolvedColorTarget === "node" && paint
-        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(opts.palette, nIdx))
+        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(opts.palette, nIdx, skeleton.nodes.length))
         : undefined;
 
     const edgeIndices = skeleton.edgeIndices;
     const edgeColors =
       resolvedColorTarget === "edge" && paint
-        ? edgeIndices.map((_, eIdx) => getPaletteColor(opts.palette, eIdx))
+        ? edgeIndices.map((_, eIdx) => getPaletteColor(opts.palette, eIdx, edgeIndices.length))
         : undefined;
 
     const nodes: RenderedNode[] = inst.points.map((point, nIdx) => {
