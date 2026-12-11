@@ -1,7 +1,7 @@
 /** Display, and Magnifier & trails: how frames are drawn. All of these redraw the canvas. */
 
 import { useAppStore } from "@/stores/appStore";
-import { PALETTES } from "@/lib/colorPalettes";
+import { PALETTE_INFO, PALETTE_KIND_LABELS, rgbToCSS } from "@/lib/colorPalettes";
 import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
 import { appSetting } from "../adapters";
 import type { SettingDef } from "../types";
@@ -11,7 +11,15 @@ const onOff = (v: unknown) => (v ? "On" : "Off");
 const px = (v: unknown) => `${v} px`;
 const pct = (v: unknown) => `${v}%`;
 
-const titleCase = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// Every palette, grouped by kind, with its colors and a note.
+const PALETTE_OPTIONS = PALETTE_INFO.map((p) => ({
+  value: p.name,
+  label: p.label,
+  group: PALETTE_KIND_LABELS[p.kind],
+  hint: p.note,
+  swatches: (p.gradient?.stops ?? p.colors).map((c) => rgbToCSS(c)),
+  gradient: p.gradient !== undefined,
+}));
 
 // Same choices and wording as the View panel's "Color by".
 const COLOR_BY_OPTIONS = [
@@ -31,9 +39,9 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
     label: "Palette",
     description: "Colors given to instances, tracks or nodes.",
     docs: "guides/view#color",
-    aliases: ["colors", "color scheme"],
-    control: { kind: "select", options: Object.keys(PALETTES).map((name) => ({ value: name, label: titleCase(name) })) },
-    format: (v) => titleCase(String(v)),
+    aliases: ["colors", "color scheme", "colorblind", "colourblind", "color blind"],
+    control: { kind: "select", options: PALETTE_OPTIONS },
+    format: (v) => PALETTE_INFO.find((p) => p.name === v)?.label ?? String(v),
     ...appSetting("palette", draw),
   },
   {

@@ -1992,13 +1992,13 @@ export function VideoPlayer() {
 
       // Per-node colors when (resolved) distinctlyColor === "node"
       const nodeColors = !skColor && resolvedColorTarget === "node" && !(isPredicted && !colorPredicted)
-        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx))
+        ? skeleton.nodes.map((_, nIdx) => getPaletteColor(palette, nIdx, skeleton.nodes.length))
         : undefined;
 
       // Per-edge colors when (resolved) distinctlyColor === "edge"
       const edgeIndices = skeleton.edgeIndices;
       const edgeColors = !skColor && resolvedColorTarget === "edge" && !(isPredicted && !colorPredicted)
-        ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx))
+        ? edgeIndices.map((_, eIdx) => getPaletteColor(palette, eIdx, edgeIndices.length))
         : undefined;
 
       // Nodes/edges from the instance's own skeleton (several per project).

@@ -133,8 +133,27 @@ resets when SLEAP restarts):
 | **Nodes** | Body part — useful for checking a skeleton |
 | **Edges** | Connection |
 
-**Palette** (Preferences ▸ Display) picks the palette: **standard**, **five+** (more distinct
-hues, for many tracks), or **alphabet**.
+**Palette** (Preferences ▸ Display) picks the colors. The list shows each palette's colors
+and groups them by what they're good for:
+
+| Group | Palettes | Use them for |
+|---|---|---|
+| **SLEAP** | Standard (the default), Five+, Alphabet | Matching PyQt SLEAP |
+| **General** | Tableau 10, Observable 10 | Up to ten animals or body parts |
+| **Colorblind-safe** | Okabe–Ito, Tol Bright, Tol Vibrant, Tol Muted | Colors that stay apart with red–green color blindness |
+| **Many identities** | Glasbey, Glasbey Light, Glasbey Dark | 20 or more tracks: 256 colors each, every one as different as possible from those before it. **Glasbey Light** is the one to use on dark video and **Glasbey Dark** on bright video |
+| **Gradients** | Turbo, Viridis, Rainbow | Coloring by **Nodes** or **Edges** along a skeleton |
+
+When there are more tracks or instances than colors, the palette starts over from its
+first color. Gradients work differently for nodes and edges: they spread over the
+skeleton, so the first node gets one end of the gradient and the last node the other,
+however many nodes there are. For tracks and instances a gradient's colors repeat like
+any other palette's, so a track keeps its color when you add another.
+
+A labeled clip (**File ▸ Export ▸ Labeled Clip (Video)…**) has its own palette list,
+PyQt's, so a clip looks the same as one rendered by PyQt SLEAP. A clip starts on the palette of the same
+name when there is one (Tableau 10, Viridis, Rainbow, Glasbey), and on Tableau 10
+otherwise.
 
 **Color predicted instances** (Preferences ▸ Display, or the quick toggle
 **View ▸ Color Predicted Instances**) controls whether predictions get the same
