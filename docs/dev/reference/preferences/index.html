@@ -2588,17 +2588,49 @@ window works — saving, undo, resetting, badges — is in the
 <td></td>
 </tr>
 <tr>
-<td><a href="../../guides/view/#sizing"><strong>Bold lines</strong></a></td>
-<td>Draws edges twice as thick.</td>
-<td>Off</td>
+<td><a href="../../guides/view/#sizing"><strong>Marker size</strong></a></td>
+<td>Radius of each node marker on your labels, in screen pixels.</td>
+<td>4 px</td>
 <td>—</td>
 <td>Right away.</td>
 <td></td>
 </tr>
 <tr>
-<td><a href="../../guides/view/#sizing"><strong>Marker size</strong></a></td>
-<td>Radius of each node marker, in screen pixels.</td>
-<td>4 px</td>
+<td><a href="../../guides/view/#sizing"><strong>Marker outline</strong></a></td>
+<td>Width of the ring around each marker on your labels. 0 draws none.</td>
+<td>1 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Marker outline color</strong></a></td>
+<td>The instance's own color, or white or black to stand out.</td>
+<td>Match instance color</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Marker fill</strong></a></td>
+<td>How solid the inside of each marker is. 0% leaves only the outline.</td>
+<td>50%</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Edge width</strong></a></td>
+<td>Width of the lines between your labels' nodes, in screen pixels.</td>
+<td>2 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#sizing"><strong>Edge opacity</strong></a></td>
+<td>How solid the lines between your labels' nodes are.</td>
+<td>80%</td>
 <td>—</td>
 <td>Right away.</td>
 <td></td>
@@ -2622,6 +2654,62 @@ window works — saving, undo, resetting, badges — is in the
 <tr>
 <td><a href="../../guides/view/#zoom-and-pan"><strong>Crosshair when zoomed</strong></a></td>
 <td>A thin crosshair at the cursor while zoomed in, for precise placement.</td>
+<td>Off</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Prediction marker size</strong></a></td>
+<td>Radius of each node marker on predicted instances, in screen pixels.</td>
+<td>3 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Prediction marker outline</strong></a></td>
+<td>Width of the ring around each predicted marker. 0 draws none.</td>
+<td>1 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Prediction outline color</strong></a></td>
+<td>The marker's own color, or white or black to stand out.</td>
+<td>Black</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Prediction marker fill</strong></a></td>
+<td>How solid the inside of each predicted marker is.</td>
+<td>90%</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Prediction edge width</strong></a></td>
+<td>Width of the lines between predicted nodes, in screen pixels.</td>
+<td>1 px</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Prediction edge opacity</strong></a></td>
+<td>How solid the lines between predicted nodes are. 0% hides them.</td>
+<td>50%</td>
+<td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#predictions"><strong>Dashed prediction edges</strong></a></td>
+<td>Draws predicted edges as dashed lines (Line edge style only).</td>
 <td>Off</td>
 <td>—</td>
 <td>Right away.</td>
@@ -2652,6 +2740,14 @@ window works — saving, undo, resetting, badges — is in the
 <td></td>
 </tr>
 <tr>
+<td><a href="../../guides/labeling/#visibility"><strong>Show non-visible nodes for</strong></a></td>
+<td>Whose are drawn: every instance's, or only the selected one's (the first until you select one).</td>
+<td>All instances</td>
+<td>View ▸ Show Non-Visible Nodes For</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
 <td><a href="../../guides/view/#what-gets-drawn"><strong>Show bounding boxes</strong></a></td>
 <td>Boxes you drew or a model predicted.</td>
 <td>On</td>
@@ -2664,6 +2760,14 @@ window works — saving, undo, resetting, badges — is in the
 <td>Drawn or predicted centroid points.</td>
 <td>On</td>
 <td>—</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/tracks/#seeing-tracks"><strong>Show track names</strong></a></td>
+<td>The "Track: name" label above each tracked instance.</td>
+<td>On</td>
+<td>View ▸ Show Track Names · Shift+T</td>
 <td>Right away.</td>
 <td></td>
 </tr>
@@ -2708,18 +2812,26 @@ window works — saving, undo, resetting, badges — is in the
 <td></td>
 </tr>
 <tr>
-<td><a href="../../guides/label-qc/#the-label-qc-panel"><strong>Label QC display mode</strong></a></td>
-<td>Which instances and points stay visible while you review.</td>
-<td>Manual</td>
-<td>View ▸ Display</td>
+<td><a href="../../guides/labeling/#visibility"><strong>Show only the selected instance</strong></a></td>
+<td>Hides the other instances on the frame. Shows the first one until you select one.</td>
+<td>Off</td>
+<td>View ▸ Show Only Selected Instance</td>
 <td>Right away.</td>
 <td></td>
 </tr>
 <tr>
 <td><a href="../../guides/view/#zoom-and-pan"><strong>Start in pan mode</strong></a></td>
-<td>Dragging the frame pans instead of selecting. P switches for the moment.</td>
-<td>Off</td>
+<td>Dragging the frame moves the view; clicks still select. Off: dragging draws a selection box. P switches.</td>
+<td>On</td>
 <td>View ▸ Default to Pan Mode · P</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/view/#zoom-and-pan"><strong>Scroll wheel</strong></a></td>
+<td>Zoom: scrolling zooms at the pointer; Shift + scroll pans. Pan: scrolling pans; Ctrl + scroll zooms.</td>
+<td>Zoom</td>
+<td>—</td>
 <td>Right away.</td>
 <td></td>
 </tr>
@@ -2872,6 +2984,14 @@ window works — saving, undo, resetting, badges — is in the
 <td>Which frames the arrow keys visit.</td>
 <td>All frames</td>
 <td>Go ▸ Navigate … · the seekbar's scope button</td>
+<td>Right away.</td>
+<td></td>
+</tr>
+<tr>
+<td><a href="../../guides/navigation/#frames-without-images"><strong>Skip frames without images</strong></a></td>
+<td>In a .pkg.slp whose video isn't loaded, move only between saved frames.</td>
+<td>On</td>
+<td>—</td>
 <td>Right away.</td>
 <td></td>
 </tr>
@@ -3096,14 +3216,6 @@ window works — saving, undo, resetting, badges — is in the
 <td>SLP 2.x can't store unlabeled points: save them hidden, or refuse.</td>
 <td>Save as absent</td>
 <td>File ▸ Export ▸ SLP Copy…</td>
-<td>Right away.</td>
-<td></td>
-</tr>
-<tr>
-<td><a href="../../guides/videos/#exporting-a-labeled-clip"><strong>Clip quality</strong></a></td>
-<td>Quality of exported clips. Higher looks better and makes larger files.</td>
-<td>High</td>
-<td>File ▸ Export ▸ Labeled Clip (Video)… ▸ Quality</td>
 <td>Right away.</td>
 <td></td>
 </tr>
@@ -3505,6 +3617,14 @@ window works — saving, undo, resetting, badges — is in the
 <td>Off</td>
 <td>—</td>
 <td>Right away.</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><a href="../../installation/#ai-apps"><strong>AI apps</strong></a></td>
+<td>Connect an AI app, review what it suggested, and revoke apps you allowed.</td>
+<td>—</td>
+<td>Environment panel ▸ AI apps</td>
+<td>—</td>
 <td>Yes</td>
 </tr>
 <tr>

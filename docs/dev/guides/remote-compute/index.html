@@ -1434,10 +1434,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#manual-sleap1-code-fallback" class="md-nav__link">
+  <a href="#one-code-pasted-on-the-other-side" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Manual <code>sleap1</code> code fallback
+        One code, pasted on the other side
       </span>
     </span>
   </a>
@@ -2424,10 +2424,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#manual-sleap1-code-fallback" class="md-nav__link">
+  <a href="#one-code-pasted-on-the-other-side" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Manual <code>sleap1</code> code fallback
+        One code, pasted on the other side
       </span>
     </span>
   </a>
@@ -2623,13 +2623,13 @@ and from the browser where the browser allows the connection (see
 account, login, or server in between. You pair the app with a worker once, using
 a one-line code, and after that the app connects to it directly.</p>
 <h2 id="starting-and-pairing-a-worker">Starting and pairing a worker<a class="headerlink" href="#starting-and-pairing-a-worker" title="Permanent link">&para;</a></h2>
-<p>In the <strong>Connect</strong> panel (or the <strong>Connect</strong> window), choose <strong>Remote machine (anywhere)</strong> (desktop) or <strong>This computer / SSH tunnel</strong>, then copy the one-liner and run it <strong>inside your data folder</strong> on the GPU machine (requires <a href="https://docs.astral.sh/uv/getting-started/installation/"><code>uv</code></a>):</p>
+<p>Open <strong>Add Worker</strong> in the <strong>Connect</strong> panel (or the <strong>Connect</strong> window) and choose <strong>Remote machine (anywhere)</strong> (desktop) or <strong>This computer / SSH tunnel</strong>. Then copy the one-liner and run it <strong>inside your data folder</strong> on the GPU machine (requires <a href="https://docs.astral.sh/uv/getting-started/installation/"><code>uv</code></a>):</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nb">cd</span><span class="w"> </span>/path/to/your/data
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uvx<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.11<span class="w"> </span>--from<span class="w"> </span><span class="s2">"sleap-connect[nn]&gt;=0.1.0a0"</span><span class="w"> </span>--torch-backend<span class="w"> </span>auto<span class="w"> </span>sleap-connect<span class="w"> </span>serve<span class="w"> </span>--remote<span class="w"> </span>--pair<span class="w"> </span>sleap2...
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uvx<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.11<span class="w"> </span>--from<span class="w"> </span><span class="s2">"sleap-connect[nn]&gt;=0.1.0a0"</span><span class="w"> </span>--torch-backend<span class="w"> </span>auto<span class="w"> </span>sleap-connect<span class="w"> </span>serve<span class="w"> </span>--remote<span class="w"> </span>--pair<span class="w"> </span>sleap-...
 </span></code></pre></div>
 <p>The command pins <code>sleap-connect[nn]&gt;=0.1.0a0</code> (protocol v2, bundling <code>sleap-nn 0.4</code> with backbones and <code>sleap-io 0.10</code> for SLP 3.0) and ends in <code>--remote</code> (desktop app: reachable from anywhere over iroh) or <code>--local-only</code> (this computer or an SSH tunnel; always used in the browser). That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:</p>
 <ul>
-<li><strong>1-click pairing approval (<code>--pair sleap2...</code>):</strong> The worker starts (or reuses an already-running worker on that machine) and dials back to SLEAP. An <strong>Approve pairing request?</strong> card appears in the Connect panel showing the worker's name, GPU summary, transport (<code>iroh (remote)</code> or <code>local / SSH</code>), and short key fingerprint — click <strong>Approve</strong> (or <strong>Decline</strong>) to finish pairing; nothing is auto-accepted without your click. Invite codes stay valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and cancel as soon as claimed or when the setup card closes.</li>
+<li><strong>1-click pairing approval (<code>--pair sleap-...</code>):</strong> The command carries SLEAP's one-time pairing code. The worker starts (or reuses an already-running worker on that machine) and dials back to SLEAP. An <strong>Approve pairing request?</strong> card appears in the Connect panel showing the worker's name, GPU summary, transport (<code>iroh (remote)</code> or <code>local / SSH</code>), and short key fingerprint — click <strong>Approve</strong> (or <strong>Decline</strong>) to finish pairing; nothing is auto-accepted without your click. SLEAP's code stays valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and stops working once used, when you click <strong>New code</strong>, or when Add Worker closes.</li>
 <li><strong>Automatic folder sharing:</strong> The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read the worker's settings folder (<code>~/.sleap/connect</code>, formerly <code>~/.sleap-connect</code>).</li>
 <li><strong>Foreground by default:</strong> <code>serve</code> runs attached to the terminal until you press Ctrl-C, so closing the terminal stops the worker. That is also what you want inside <strong>SLURM, PBS, LSF, SGE, Run:ai, or Kubernetes</strong> jobs. To keep a worker running after you close the terminal, add <code>--background</code> (or <code>-d</code>). A background worker stops on its own once its jobs are done (<code>--until-jobs-done</code>) unless you pick another policy (<code>--idle-timeout 4h</code> or <code>--persistent</code>); <code>--max-lifetime 24h</code> adds a hard limit on top of either.</li>
 <li>
@@ -2638,7 +2638,7 @@ a one-line code, and after that the app connects to it directly.</p>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>uvx<span class="w"> </span>--python<span class="w"> </span><span class="m">3</span>.11<span class="w"> </span>--from<span class="w"> </span><span class="s2">"sleap-connect[nn]&gt;=0.1.0a0"</span><span class="w"> </span>--torch-backend<span class="w"> </span>auto<span class="w"> </span>sleap-connect<span class="w"> </span>stop
 </span></code></pre></div>
 <p>A bare <code>uvx sleap-connect ...</code> runs the newest <em>stable</em> sleap-connect on PyPI instead, which is an older 0.0.x (protocol v1) release that cannot connect to SLEAP 0.2. <code>serve --stop</code> is the same as <code>stop</code>; <code>stop --cancel-jobs</code> cancels running and queued jobs first, and <code>stop --all</code> stops every worker on the machine.
-- <strong>Parallel multi-node SLURM jobs:</strong> Pass <code>--ephemeral</code> (and optionally <code>--worker-name "GPU Node 1"</code>) to give each job an isolated runtime directory under <code>$SLURM_TMPDIR</code> while inheriting paired devices and shared folders from <code>~/.sleap/connect/protocol_v1</code>. You can also pass the invite via <code>SLEAP_CONNECT_PAIR=sleap2...</code> instead of <code>--pair</code> on shared multi-user clusters. Ephemeral workers show an <strong>Ephemeral</strong> badge in SLEAP and auto-prune once offline with no unmerged results.
+- <strong>Parallel multi-node SLURM jobs:</strong> Pass <code>--ephemeral</code> (and optionally <code>--worker-name "GPU Node 1"</code>) to give each job an isolated runtime directory under <code>$SLURM_TMPDIR</code> while inheriting paired devices and shared folders from <code>~/.sleap/connect/protocol_v1</code>. You can also pass SLEAP's code via <code>SLEAP_CONNECT_PAIR=sleap-...</code> instead of <code>--pair</code> on shared multi-user clusters. Ephemeral workers show an <strong>Ephemeral</strong> badge in SLEAP and auto-prune once offline with no unmerged results.
 - <strong>Optional persistent install:</strong> If you prefer a permanent <code>sleap-connect</code> binary on <code>PATH</code>, run <code>uv tool install --python 3.11 "sleap-connect[nn]&gt;=0.1.0a0" --torch-backend auto</code>. For an opt-in new-terminal reminder while a worker runs, run <code>sleap-connect shell-hook install</code>.</p>
 </li>
 </ul>
@@ -2659,7 +2659,7 @@ command above, and re-pair if prompted.</p>
 <li><strong>Local network / VPN</strong> — direct end-to-end encrypted QUIC on your LAN or VPN, with no relay server.</li>
 <li><strong>Remote (anywhere)</strong> — direct P2P QUIC when possible, falling back to end-to-end encrypted relay via <code>us.relay.sleap.ai</code> / <code>eu.relay.sleap.ai</code>.</li>
 <li>
-<p>Toggle <strong>Share this computer</strong> on, then click <strong>Copy pairing code</strong> and paste it in SLEAP on another device (or pair with a <code>sleap2</code> invite).</p>
+<p>Toggle <strong>Share this computer</strong> on, then click <strong>Copy pairing code</strong> and paste it into <strong>Add Worker</strong> in SLEAP on another device.</p>
 </li>
 <li>
 <p><strong>Keep sharing in the tray:</strong> Enable <strong>Keep sharing in the system tray when closing the window</strong> if you want the managed worker to keep running after closing the main window; you can stop sharing or quit from the tray icon at any time.</p>
@@ -2669,8 +2669,13 @@ command above, and re-pair if prompted.</p>
 </ol>
 <h3 id="sharing-more-folders">Sharing more folders<a class="headerlink" href="#sharing-more-folders" title="Permanent link">&para;</a></h3>
 <p>To share another root folder on a CLI worker, run <code>uvx --from "sleap-connect&gt;=0.1.0a0" sleap-connect add-folder /path/to/folder</code> (or <code>sleap-connect add-folder /path/to/folder</code> if installed via <code>uv tool install</code>). <code>folders</code> lists what's shared and <code>remove-folder</code> stops sharing one; a running worker picks up changes right away.</p>
-<h3 id="manual-sleap1-code-fallback">Manual <code>sleap1</code> code fallback<a class="headerlink" href="#manual-sleap1-code-fallback" title="Permanent link">&para;</a></h3>
-<p>If you started a worker without <code>--pair</code>, <code>serve</code> prints a one-line <code>sleap1...</code> code (<code>sleap-connect pair</code> generates a fresh one). Expand <strong>Paste a <code>sleap1</code> code instead</strong> in the Connect panel, paste it (wrapped lines and extra spaces are tolerated), and click <strong>Pair</strong>.</p>
+<h3 id="one-code-pasted-on-the-other-side">One code, pasted on the other side<a class="headerlink" href="#one-code-pasted-on-the-other-side" title="Permanent link">&para;</a></h3>
+<p>There is one kind of pairing code, <code>sleap-...</code>, and either side can make it. You always paste it on the side that didn't make it:</p>
+<ul>
+<li><strong>SLEAP's code goes to the worker:</strong> inside the command above, or, for a worker already running and asking for a code, with <strong>Copy code only</strong>.</li>
+<li><strong>A worker's code goes into SLEAP:</strong> <code>serve</code> without <code>--pair</code> prints one (valid 5 minutes). In a terminal it also asks <em>"or paste a code from SLEAP here:"</em>, so you can go either way; whichever pairs first wins, and the other code stops working. Until a device pairs, the worker prints a fresh code every 5 minutes and the old one stops working; <code>sleap-connect pair</code> prints another at any time. Paste it into <strong>Or paste the worker's code</strong> on the Add Worker screen (wrapped lines and extra spaces are tolerated) and click <strong>Pair</strong>.</li>
+</ul>
+<p>A code pasted on the wrong side says so, as does an expired or incomplete one. Codes from older releases (<code>sleap1...</code> and <code>sleap2...</code>) are still accepted for this release.</p>
 <div class="admonition note">
 <p class="admonition-title">Each device pairs on its own</p>
 <p>Pairing is per device, not per person. The app keeps its own key on this
@@ -2835,7 +2840,7 @@ panels use.</p>
 <p>Each worker card shows a status — <strong>Idle</strong>, <strong>Busy</strong>, or <strong>Offline</strong> (also
 <strong>Connecting…</strong> / <strong>Reconnecting…</strong>) — and, once known, its GPU model, memory,
 count, CUDA version and sleap-nn version. Filter chips narrow the list by
-status. <strong>+ Pair worker</strong> opens the same pairing form as the Connect panel.</p>
+status. <strong>+ Add Worker</strong> opens the same Add Worker screen as the Connect panel.</p>
 <h3 id="jobs-tab">Jobs tab<a class="headerlink" href="#jobs-tab" title="Permanent link">&para;</a></h3>
 <p>Lists every job on the selected worker, refreshed every 10 seconds. This
 project's jobs come first, marked ★. Jobs from other projects can be watched

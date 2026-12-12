@@ -1324,6 +1324,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#predictions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Predictions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#layout" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2328,6 +2339,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#predictions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Predictions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#layout" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2421,6 +2443,10 @@ are checkboxes that stay on, and only one can be on at a time:</p>
 <tbody>
 <tr>
 <td>Scroll (wheel or two-finger)</td>
+<td>Zoom toward the pointer</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd></span> + scroll, or scroll sideways</td>
 <td>Pan</td>
 </tr>
 <tr>
@@ -2432,27 +2458,43 @@ are checkboxes that stay on, and only one can be on at a time:</p>
 <td>Zoom, in Chrome and Edge</td>
 </tr>
 <tr>
+<td>Drag on the frame</td>
+<td>Pan (in pan mode, the default)</td>
+</tr>
+<tr>
+<td>Click</td>
+<td>Select the instance or prediction under the pointer, or clear the selection</td>
+</tr>
+<tr>
 <td>Middle-button drag</td>
 <td>Pan</td>
 </tr>
 <tr>
 <td>Hold <span class="keys"><kbd class="key-space">Space</kbd></span> and drag</td>
-<td>Pan (a quick tap of <span class="keys"><kbd class="key-space">Space</kbd></span> plays or pauses instead)</td>
-</tr>
-<tr>
-<td>Drag on empty canvas</td>
-<td>Draw a selection box</td>
+<td>Draw a selection box in pan mode; pan in select mode (a quick tap of <span class="keys"><kbd class="key-space">Space</kbd></span> plays or pauses instead)</td>
 </tr>
 <tr>
 <td><span class="keys"><kbd class="key-alt">Alt</kbd></span> + drag on empty canvas</td>
 <td>Draw a box and zoom to it; <span class="keys"><kbd class="key-alt">Alt</kbd></span> + double-click resets the zoom. Either turns off <strong>Fit View to Instances</strong></td>
 </tr>
+<tr>
+<td>Double-click empty canvas</td>
+<td>Add an instance there</td>
+</tr>
 </tbody>
 </table>
-<p><strong>Default to Pan Mode</strong> (<span class="keys"><kbd class="key-p">P</kbd></span>) makes a plain drag pan instead of drawing a
-selection box — handy when you're reviewing rather than editing. You can still
-drag nodes in pan mode. In pan mode, <span class="keys"><kbd class="key-space">Space</kbd></span>-drag selects instead, <span class="keys"><kbd class="key-command">Cmd</kbd></span> /
-<span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag zooms, and double-clicking empty canvas resets the view.</p>
+<p><strong>Pan mode</strong> is on by default. It changes only what a drag on empty canvas
+does: a plain drag moves the view, and <span class="keys"><kbd class="key-command">Cmd</kbd></span> / <span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag on empty canvas
+zooms by dragging. Everything else works as in select mode: a click selects,
+you drag nodes and box corners, placement clicks place nodes, <span class="keys"><kbd class="key-control">Ctrl</kbd></span>-drag on
+an instance clones it, <span class="keys"><kbd class="key-alt">Alt</kbd></span>-drag on a node moves the instance, and
+double-clicking empty canvas adds an instance. In pan mode, <span class="keys"><kbd class="key-space">Space</kbd></span>-drag
+draws a selection box. <strong>View ▸ Default to Pan Mode</strong> (<span class="keys"><kbd class="key-p">P</kbd></span>) switches to
+select mode, where a plain drag on empty canvas draws a selection box and
+<span class="keys"><kbd class="key-space">Space</kbd></span>-drag pans. To reset the view, press <span class="keys"><kbd class="key-r">R</kbd></span>.</p>
+<p>Scrolling zooms by default. If you'd rather pan with a two-finger trackpad
+swipe, set <strong>Preferences ▸ Display ▸ Scroll wheel</strong> to <strong>Pan</strong>; then
+<span class="keys"><kbd class="key-control">Ctrl</kbd></span> + scroll (or a pinch) zooms.</p>
 <p>Two aids for precision work:</p>
 <ul>
 <li><strong>Crosshair when zoomed</strong> (Preferences ▸ Display) — draws crosshairs so you can line a point up exactly</li>
@@ -2484,6 +2526,10 @@ drag nodes in pan mode. In pan mode, <span class="keys"><kbd class="key-space">S
 <td><span class="keys"><kbd class="key-t">T</kbd></span></td>
 </tr>
 <tr>
+<td>Show track names</td>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-t">T</kbd></span></td>
+</tr>
+<tr>
 <td>Show edges</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span></td>
 </tr>
@@ -2502,30 +2548,27 @@ drag nodes in pan mode. In pan mode, <span class="keys"><kbd class="key-space">S
 the model placed (nodes without a position are left out). It differs from the
 <em>Score</em> column, which is the model's confidence in the whole instance. User
 instances show "--".</p>
-<p><strong>View ▸ Display</strong> sets a coarser policy for showing occluded geometry:</p>
+<p>Two more choices narrow what is drawn while you review (also in the <strong>View</strong>
+panel and Preferences ▸ Display; see <a href="../labeling/#visibility">Visibility</a>):</p>
 <table>
 <thead>
 <tr>
-<th>Mode</th>
+<th>Choice</th>
 <th>Shows</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><strong>Manual</strong></td>
-<td>Whatever you toggled by hand</td>
+<td><strong>View ▸ Show Non-Visible Nodes For ▸ All instances</strong></td>
+<td>Every instance's non-visible nodes (the default)</td>
 </tr>
 <tr>
-<td><strong>Only selected (with hidden points)</strong></td>
-<td>Just the selected instance, hidden points included</td>
+<td><strong>View ▸ Show Non-Visible Nodes For ▸ Selected instance only</strong></td>
+<td>Only the selected instance's non-visible nodes</td>
 </tr>
 <tr>
-<td><strong>All instances, visible points only</strong></td>
-<td>Every instance, visible points only</td>
-</tr>
-<tr>
-<td><strong>All visible + selected hidden points</strong></td>
-<td>Everything, plus the selected instance's hidden points</td>
+<td><strong>View ▸ Show Only Selected Instance</strong></td>
+<td>Only the selected instance (the first one until you select one)</td>
 </tr>
 </tbody>
 </table>
@@ -2592,8 +2635,53 @@ resets when SLEAP restarts):</p>
 </tr>
 </tbody>
 </table>
-<p><strong>Palette</strong> (Preferences ▸ Display) picks the palette: <strong>standard</strong>, <strong>five+</strong> (more distinct
-hues, for many tracks), or <strong>alphabet</strong>.</p>
+<p><strong>Palette</strong> (Preferences ▸ Display) picks the colors. The list shows each palette's colors
+and groups them by what they're good for:</p>
+<table>
+<thead>
+<tr>
+<th>Group</th>
+<th>Palettes</th>
+<th>Use them for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>SLEAP</strong></td>
+<td>Standard (the default), Five+, Alphabet</td>
+<td>Matching PyQt SLEAP</td>
+</tr>
+<tr>
+<td><strong>General</strong></td>
+<td>Tableau 10, Observable 10</td>
+<td>Up to ten animals or body parts</td>
+</tr>
+<tr>
+<td><strong>Colorblind-safe</strong></td>
+<td>Okabe–Ito, Tol Bright, Tol Vibrant, Tol Muted</td>
+<td>Colors that stay apart with red–green color blindness</td>
+</tr>
+<tr>
+<td><strong>Many identities</strong></td>
+<td>Glasbey, Glasbey Light, Glasbey Dark</td>
+<td>20 or more tracks: 256 colors each, every one as different as possible from those before it. <strong>Glasbey Light</strong> is the one to use on dark video and <strong>Glasbey Dark</strong> on bright video</td>
+</tr>
+<tr>
+<td><strong>Gradients</strong></td>
+<td>Turbo, Viridis, Rainbow</td>
+<td>Coloring by <strong>Nodes</strong> or <strong>Edges</strong> along a skeleton</td>
+</tr>
+</tbody>
+</table>
+<p>When there are more tracks or instances than colors, the palette starts over from its
+first color. Gradients work differently for nodes and edges: they spread over the
+skeleton, so the first node gets one end of the gradient and the last node the other,
+however many nodes there are. For tracks and instances a gradient's colors repeat like
+any other palette's, so a track keeps its color when you add another.</p>
+<p>A labeled clip (<strong>File ▸ Export ▸ Labeled Clip (Video)…</strong>) has its own palette list,
+PyQt's, so a clip looks the same as one rendered by PyQt SLEAP. A clip starts on the palette of the same
+name when there is one (Tableau 10, Viridis, Rainbow, Glasbey), and on Tableau 10
+otherwise.</p>
 <p><strong>Color predicted instances</strong> (Preferences ▸ Display, or the quick toggle
 <strong>View ▸ Color Predicted Instances</strong>) controls whether predictions get the same
 color treatment as user labels, or are drawn distinctly so you can tell at a
@@ -2601,12 +2689,18 @@ glance what still needs accepting.</p>
 <h2 id="sizing">Sizing<a class="headerlink" href="#sizing" title="Permanent link">&para;</a></h2>
 <p>Style and sizes are on Preferences ▸ <strong>Display</strong>; trails on <strong>Magnifier &amp; trails</strong>.</p>
 <ul>
-<li><strong>Node Marker Size</strong> — how big the node circles are</li>
-<li><strong>Pose Opacity</strong> — 100%, 75%, 50% or 25%, to see the animal under the pose</li>
-<li><strong>Node Label Size</strong> — how big node name text is</li>
 <li><strong>Edge Style</strong> — <strong>Line</strong> or <strong>Wedge</strong> (wedges make direction along a chain
   readable)</li>
-<li><strong>Bold Lines</strong> — edges and node outlines twice as thick</li>
+<li><strong>Marker Size</strong> — how big the node markers on your labels are</li>
+<li><strong>Marker Outline</strong> — width of the ring around each marker; <strong>0</strong> draws none</li>
+<li><strong>Marker Outline Color</strong> — the instance's own color, <strong>White</strong> or <strong>Black</strong>
+  (white or black keeps markers visible on fur of the same color)</li>
+<li><strong>Marker Fill</strong> — how solid the inside of each marker is; <strong>0%</strong> leaves a ring</li>
+<li><strong>Edge Width</strong> and <strong>Edge Opacity</strong> — the lines between your labels' nodes
+  (these replace the old <strong>Bold Lines</strong> switch: bold lines were a 4 px edge
+  width and a 2 px outline, and anyone who had it on keeps that look)</li>
+<li><strong>Node Label Size</strong> — how big node name text is</li>
+<li><strong>Pose Opacity</strong> — 100%, 75%, 50% or 25%, to see the animal under the pose</li>
 <li><strong>Trail Length</strong> — how many frames of motion history to draw behind each tracked instance</li>
 <li><strong>Trail Node</strong> — what the trail follows: <strong>Centroid</strong> (the middle of the
   visible nodes) or one skeleton node, e.g. the head</li>
@@ -2616,10 +2710,28 @@ glance what still needs accepting.</p>
 <li><strong>Trail Width</strong> — 1–8 px (default 4), in screen pixels, so it looks the same
   at any zoom</li>
 </ul>
-<p>Exported clips (<strong>File ▸ Export ▸ Clip</strong>) use the same trail and Bold Lines
-settings.
+<p>Exported clips (<strong>File ▸ Export ▸ Clip</strong>) start from the same trail settings,
+marker size, edge width and marker outline; the export dialog can change them
+for the clip alone.
 - <strong>Text Size</strong> — the whole UI's text scale (<strong>View ▸ Text Size</strong>:
   <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-equal">=</kbd></span> / <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-minus">-</kbd></span>, and <strong>Reset to Default</strong>; or Preferences ▸ General)</p>
+<h2 id="predictions">Predictions<a class="headerlink" href="#predictions" title="Permanent link">&para;</a></h2>
+<p>Predicted instances have their own marker and edge style (Preferences ▸
+<strong>Display</strong> ▸ Predictions), so a frame full of predictions stays readable and
+you can still tell them from your labels at a glance:</p>
+<ul>
+<li><strong>Prediction Marker Size</strong> — 3 px by default, smaller than your labels' 4 px</li>
+<li><strong>Prediction Marker Outline</strong> and <strong>Prediction Outline Color</strong> — a 1 px
+  black rim by default, so dots stay visible on light fur and dark backgrounds</li>
+<li><strong>Prediction Marker Fill</strong> — 90% by default: small solid dots, not rings.
+  Their color is yellow, or the track or instance color with
+  <strong>Color predicted instances</strong> on</li>
+<li><strong>Prediction Edge Width</strong> and <strong>Prediction Edge Opacity</strong> — 1 px at 50% by
+  default</li>
+<li><strong>Dashed Prediction Edges</strong> — off by default; dashes only show with the
+  <strong>Line</strong> edge style</li>
+</ul>
+<p><strong>Reset</strong> on the Display page puts all of these back to their defaults.</p>
 <h2 id="layout">Layout<a class="headerlink" href="#layout" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Side Panel</strong> — show or hide the panel column</li>

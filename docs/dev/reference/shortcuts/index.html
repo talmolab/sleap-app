@@ -2477,7 +2477,7 @@ undoing a move gives the key back to the action it came from.</p>
   example <span class="keys"><kbd class="key-t">T</kbd></span> for node names and <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-m">M</kbd></span> for Merge Instance).</li>
 <li>Some keys can't be assigned: Undo/Redo, the text-size keys,
   <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-1">1</kbd></span>–<span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-9">9</kbd></span> (set track), <span class="keys"><kbd class="key-backspace">Backspace</kbd></span>/<span class="keys"><kbd class="key-delete">Del</kbd></span> (delete selected
-  nodes) and <span class="keys"><kbd class="key-space">Space</kbd></span> (hold to pan; only Play/Pause and the suggestion keys may
+  nodes) and <span class="keys"><kbd class="key-space">Space</kbd></span> (hold to switch between pan and select; only Play/Pause and the suggestion keys may
   use it).
   Nor can keys the system or browser keep: <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span> and <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-space">Space</kbd></span> on
   macOS; <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-q">Q</kbd></span>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-h">H</kbd></span>, <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-m">M</kbd></span> and <span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-w">W</kbd></span> in the macOS desktop
@@ -2536,7 +2536,7 @@ undoing a move gives the key back to the action it came from.</p>
 <tbody>
 <tr>
 <td>Play / pause</td>
-<td><span class="keys"><kbd class="key-space">Space</kbd></span> (a quick tap; holding it pans)</td>
+<td><span class="keys"><kbd class="key-space">Space</kbd></span> (a quick tap; holding it switches between pan and select)</td>
 </tr>
 <tr>
 <td>Next / previous frame</td>
@@ -2797,6 +2797,10 @@ undoing a move gives the key back to the action it came from.</p>
 <td><span class="keys"><kbd class="key-t">T</kbd></span>, or SLEAP's <span class="keys"><kbd class="key-control">Ctrl</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span> (the Control key on macOS too; desktop app only: browsers use it to switch tabs)</td>
 </tr>
 <tr>
+<td>Show / hide track names</td>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-t">T</kbd></span></td>
+</tr>
+<tr>
 <td>Show / hide edges</td>
 <td><span class="keys"><kbd class="key-command">Cmd</kbd><span>+</span><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-tab">Tab</kbd></span></td>
 </tr>
@@ -2834,7 +2838,11 @@ undoing a move gives the key back to the action it came from.</p>
 <tbody>
 <tr>
 <td>Scroll / two-finger swipe</td>
-<td><strong>Pan</strong> — not zoom</td>
+<td><strong>Zoom</strong>, anchored at the cursor (<strong>Pan</strong> if Preferences ▸ Display ▸ Scroll wheel is set to Pan)</td>
+</tr>
+<tr>
+<td><span class="keys"><kbd class="key-shift">Shift</kbd></span> + scroll, or scroll sideways</td>
+<td>Pan</td>
 </tr>
 <tr>
 <td><span class="keys"><kbd class="key-control">Ctrl</kbd></span> + scroll</td>
@@ -2845,11 +2853,19 @@ undoing a move gives the key back to the action it came from.</p>
 <td>Zoom (in Chrome and Edge)</td>
 </tr>
 <tr>
+<td>Drag on the frame</td>
+<td>Pan, in pan mode (the default)</td>
+</tr>
+<tr>
+<td>Click empty canvas</td>
+<td>Clear the selection</td>
+</tr>
+<tr>
 <td>Middle-button drag</td>
 <td>Pan</td>
 </tr>
 <tr>
-<td>Drag on empty canvas</td>
+<td>Drag on empty canvas, in select mode (<span class="keys"><kbd class="key-p">P</kbd></span>)</td>
 <td>Selection box; hold <span class="keys"><kbd class="key-shift">Shift</kbd></span> to add to the selection</td>
 </tr>
 <tr>
@@ -2885,6 +2901,10 @@ undoing a move gives the key back to the action it came from.</p>
 <td>Reset the zoom</td>
 </tr>
 <tr>
+<td>Double-click empty canvas</td>
+<td>Add an instance centered there (pan and select mode alike)</td>
+</tr>
+<tr>
 <td><span class="keys"><kbd class="key-alt">Alt</kbd></span> + scroll</td>
 <td>Rotate the selected instance</td>
 </tr>
@@ -2914,30 +2934,33 @@ undoing a move gives the key back to the action it came from.</p>
 </tr>
 <tr>
 <td>Hold <span class="keys"><kbd class="key-space">Space</kbd></span> + drag</td>
-<td>Pan</td>
+<td>Selection box in pan mode; pan in select mode</td>
 </tr>
 <tr>
 <td>Double-tap <span class="keys"><kbd class="key-space">Space</kbd></span></td>
 <td>Cycle zoom: free → fit instances → fit frame</td>
 </tr>
 <tr>
-<td><span class="keys"><kbd class="key-command">Cmd</kbd></span> + drag, in pan mode (<span class="keys"><kbd class="key-p">P</kbd></span>)</td>
+<td><span class="keys"><kbd class="key-command">Cmd</kbd></span> / <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + drag on empty canvas, in pan mode</td>
 <td>Zoom by dragging</td>
 </tr>
 <tr>
 <td><span class="keys"><kbd class="key-control">Ctrl</kbd></span> + drag a user instance</td>
-<td>Clone it and drag the copy — <span class="keys"><kbd class="key-control">Ctrl</kbd></span> on macOS too</td>
+<td>Clone it and drag the copy, in pan and select mode — <span class="keys"><kbd class="key-control">Ctrl</kbd></span> on macOS too</td>
 </tr>
 </tbody>
 </table>
-<p>Scrolling <strong>pans</strong> by default — deliberately, so a mouse wheel and a trackpad
-two-finger swipe behave identically without the app guessing which one you have.
-Hold <span class="keys"><kbd class="key-control">Ctrl</kbd></span> to zoom instead. Here <span class="keys"><kbd class="key-control">Ctrl</kbd></span> means <span class="keys"><kbd class="key-control">Ctrl</kbd></span> on macOS as well
-(as it does for <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + drag to clone): <span class="keys"><kbd class="key-command">Cmd</kbd></span> with the scroll wheel does not
-zoom. A trackpad pinch zooms in Chrome and Edge.</p>
+<p>Scrolling <strong>zooms</strong> by default, toward the pointer; hold <span class="keys"><kbd class="key-shift">Shift</kbd></span> (or scroll
+sideways) to pan. A mouse wheel and a trackpad two-finger swipe do the same thing
+— the app doesn't guess which one you have — so if you pan with two fingers on a
+trackpad, set <strong>Preferences ▸ Display ▸ Scroll wheel</strong> to <strong>Pan</strong>: scrolling then
+pans and <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + scroll zooms. <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + scroll zooms either way. Here
+<span class="keys"><kbd class="key-control">Ctrl</kbd></span> means <span class="keys"><kbd class="key-control">Ctrl</kbd></span> on macOS as well (as it does for <span class="keys"><kbd class="key-control">Ctrl</kbd></span> + drag to
+clone): <span class="keys"><kbd class="key-command">Cmd</kbd></span> with the scroll wheel does not zoom. A trackpad pinch zooms in
+Chrome and Edge.</p>
 <p><span class="keys"><kbd class="key-space">Space</kbd></span> does three things. A <strong>tap</strong> plays or pauses — it fires on release,
 and is skipped if you held it longer than a moment or dragged while holding it. A <strong>hold</strong>
-pans (in pan mode, it selects instead). A <strong>double-tap</strong> cycles the zoom modes
+draws a selection box in pan mode (the default), or pans in select mode. A <strong>double-tap</strong> cycles the zoom modes
 (and leaves playback as it was). Next / previous suggestion, which were <span class="keys"><kbd class="key-space">Space</kbd></span> /
 <span class="keys"><kbd class="key-shift">Shift</kbd><span>+</span><kbd class="key-space">Space</kbd></span> in legacy SLEAP, are <span class="keys"><kbd class="key-bracket-right">]</kbd></span> / <span class="keys"><kbd class="key-bracket-left">[</kbd></span> here.</p>
 <h2 id="models">Models<a class="headerlink" href="#models" title="Permanent link">&para;</a></h2>
