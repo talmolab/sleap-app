@@ -3,6 +3,9 @@
  * accepting either accepts both, in one undo step. A predicted box linked to a
  * pose that is already a user pose (Detect Boxes' boxes) stays predicted when
  * poses are accepted.
+ *
+ * The accepted predictions stay in the frame, hidden behind their labels (as
+ * in PyQt SLEAP), so most checks look at what is shown: `shown(lf)`.
  */
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
@@ -23,6 +26,7 @@ import {
   ConvertPredictionToInstance,
 } from "@/commands/editCommands";
 import { useAppStore } from "@/stores/appStore";
+import { instancesToShow, usedPredictedBoxes } from "@/lib/usedPredictions";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -56,6 +60,11 @@ function setup() {
 }
 
 const isUserBox = (b: unknown) => b instanceof UserBoundingBox;
+/** What the canvas and panels show: accepted predictions hidden. */
+const shown = (lf: LabeledFrame) => {
+  const taken = usedPredictedBoxes(lf);
+  return { instances: instancesToShow(lf), bboxes: lf.bboxes.filter((b) => !taken.has(b)) };
+};
 const isUserPose = (i: unknown) => i instanceof Instance && !(i instanceof PredictedInstance);
 
 describe("accepting a pose accepts its box", () => {
@@ -65,31 +74,40 @@ describe("accepting a pose accepts its box", () => {
     ctx = new CommandContext();
   });
 
-  it("one pose: its box becomes a user box linked to the new pose; undo reverts both", async () => {
-    const { lf } = setup();
+  it("one pose: its box gets a user copy linked to the new pose; the predictions stay; undo reverts both", async () => {
+    const { lf, p1 } = setup();
+    const predBox = lf.bboxes[1];
     await ctx.execute(ConvertPredictionToInstance, { instanceIdx: 1 });
-    expect(isUserPose(lf.instances[1])).toBe(true);
-    expect(lf.bboxes.map(isUserBox)).toEqual([false, true, false]);
-    expect(lf.bboxes[1].instance).toBe(lf.instances[1]);
-    expect([lf.bboxes[1].category, lf.bboxes[1].source]).toEqual(["mouse", "det"]);
+    const v = shown(lf);
+    expect(isUserPose(v.instances[1])).toBe(true);
+    expect(v.bboxes.map(isUserBox)).toEqual([false, true, false]);
+    expect(v.bboxes[1].instance).toBe(v.instances[1]);
+    expect([v.bboxes[1].category, v.bboxes[1].source]).toEqual(["mouse", "det"]);
+    // The prediction and its box stay on the frame, with their scores.
+    expect(lf.instances).toContain(p1);
+    expect(lf.bboxes).toContain(predBox);
+    expect(predBox.instance).toBe(p1);
     expect(ctx.undo()).toBe(true);
     const back = useAppStore.getState().labels!.labeledFrames[0];
     expect(back.bboxes.map(isUserBox)).toEqual([false, false, false]);
+    expect(back.instances).toHaveLength(3);
     expect(back.instances[1]).toBeInstanceOf(PredictedInstance);
   });
 
   it("all on the frame: every prediction's box, but not the box on the user pose", async () => {
     const { lf } = setup();
     await ctx.execute(AddInstancesFromAllPredictions);
-    expect(lf.instances.every(isUserPose)).toBe(true);
-    expect(lf.bboxes.map(isUserBox)).toEqual([false, true, true]);
-    for (const b of lf.bboxes) expect(lf.instances).toContain(b.instance!);
+    const v = shown(lf);
+    expect(v.instances.every(isUserPose)).toBe(true);
+    expect(v.bboxes.map(isUserBox)).toEqual([false, true, true]);
+    for (const b of v.bboxes) expect(v.instances).toContain(b.instance!);
+    expect(lf.instances.filter((i) => i instanceof PredictedInstance)).toHaveLength(2);
   });
 
   it("all in the project: the same", async () => {
     const { lf } = setup();
     await ctx.execute(AddInstancesFromAllPredictionsInProject);
-    expect(lf.bboxes.map(isUserBox)).toEqual([false, true, true]);
+    expect(shown(lf).bboxes.map(isUserBox)).toEqual([false, true, true]);
   });
 });
 
@@ -100,25 +118,35 @@ describe("accepting a box accepts its pose", () => {
     ctx = new CommandContext();
   });
 
-  it("one box: the prediction it's linked to becomes a user pose, and the box links to it", async () => {
-    const { lf, user } = setup();
+  it("one box: the prediction it's linked to gets a user pose, and the box's copy links to it", async () => {
+    const { lf, user, p1 } = setup();
     await ctx.execute(AcceptBbox, { index: 1 });
-    expect(lf.bboxes.map(isUserBox)).toEqual([false, true, false]);
-    expect(isUserPose(lf.instances[1])).toBe(true);
-    expect(lf.bboxes[1].instance).toBe(lf.instances[1]);
-    expect(lf.instances[2]).toBeInstanceOf(PredictedInstance);
+    let v = shown(lf);
+    expect(v.bboxes.map(isUserBox)).toEqual([false, true, false]);
+    expect(isUserPose(v.instances[1])).toBe(true);
+    expect(v.bboxes[1].instance).toBe(v.instances[1]);
+    expect(v.instances[2]).toBeInstanceOf(PredictedInstance);
+    expect(lf.instances).toContain(p1);
     // A box on a user pose: only the box changes.
     await ctx.execute(AcceptBbox, { index: 0 });
-    expect(lf.bboxes[0].instance).toBe(user);
+    v = shown(lf);
+    expect(v.bboxes[0].instance).toBe(user);
+    expect(isUserBox(v.bboxes[0])).toBe(true);
   });
 
   it("by score: only the accepted boxes' poses", async () => {
     const { lf } = setup();
     await ctx.execute(AcceptFrameBboxes, { minScore: 0.5 });
-    expect(lf.bboxes.map(isUserBox)).toEqual([true, true, false]);
-    expect(lf.instances.map(isUserPose)).toEqual([true, true, false]);
+    let v = shown(lf);
+    expect(v.bboxes.map(isUserBox)).toEqual([true, true, false]);
+    expect(v.instances.map(isUserPose)).toEqual([true, true, false]);
     await ctx.execute(AcceptAllBboxes, { minScore: 0 });
-    expect(lf.instances.every(isUserPose)).toBe(true);
-    for (const b of lf.bboxes) expect(lf.instances).toContain(b.instance!);
+    v = shown(lf);
+    expect(v.instances.every(isUserPose)).toBe(true);
+    for (const b of v.bboxes) expect(v.instances).toContain(b.instance!);
+    // Nothing left to accept: a second pass adds nothing.
+    const n = lf.bboxes.length;
+    await ctx.execute(AcceptAllBboxes, { minScore: 0 });
+    expect(lf.bboxes).toHaveLength(n);
   });
 });

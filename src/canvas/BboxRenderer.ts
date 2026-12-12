@@ -60,16 +60,18 @@ export interface BuildBboxOptions {
   selected?: BoundingBox | null;
   /** The project's ignore category (#659), if any. */
   ignoreCategory?: string | null;
+  /** Boxes not to draw: predictions a label took over (lib/usedPredictions). */
+  hidden?: ReadonlySet<BoundingBox>;
 }
 
-/** Turn a frame's boxes into image-space geometry. Empty boxes are skipped. */
+/** Turn a frame's boxes into image-space geometry. Empty and `hidden` boxes are skipped. */
 export function buildRenderedBboxes(
   boxes: readonly BoundingBox[],
   opts: BuildBboxOptions,
 ): RenderedBbox[] {
   const out: RenderedBbox[] = [];
   boxes.forEach((box, index) => {
-    if (isEmptyBbox(box)) return;
+    if (isEmptyBbox(box) || opts.hidden?.has(box)) return;
     const corners = box.corners.map(
       ([x, y]) => opts.toImage(x, y) as [number, number],
     );

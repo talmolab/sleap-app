@@ -5,11 +5,12 @@
  */
 import { useEffect, useState } from "react";
 import { Check, Tag, X } from "lucide-react";
-import { PredictedBoundingBox, type BoundingBox } from "@talmolab/sleap-io.js";
+import { PredictedBoundingBox, type BoundingBox, type PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { useSlpAccessNonce } from "@/stores/slpFormatStore";
 import { commandContext, SetRecordMetadata } from "@/commands";
 import { AcceptBbox, AcceptFrameBboxes, DeleteBbox, SetBboxProps } from "@/commands/bboxCommands";
+import { instancesToShow, usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import { isViewOnlyLabels, metadataOf } from "@/lib/slpFormat";
 import { categoryColor, ignoreCategory, isCrowdBox, projectCategories } from "@/lib/boxCategories";
 import {
@@ -33,7 +34,9 @@ import type { LabeledFrame } from "../../types";
 export function instanceOptionLabel(lf: LabeledFrame, idx: number): string {
   const inst = lf.instances[idx];
   const kind = inst instanceof Object && "score" in inst ? "pred" : "user";
-  return `${idx + 1} · ${inst?.track?.name ?? kind}`;
+  // Numbered as listed: accepted predictions stay on the frame, hidden.
+  const pos = inst ? instancesToShow(lf).indexOf(inst) : -1;
+  return `${(pos >= 0 ? pos : idx) + 1} · ${inst?.track?.name ?? kind}`;
 }
 
 /** Column headings, with a hover tip saying what each column is. */
@@ -108,12 +111,17 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
   const defaultCategory = useAppStore((s) => s.defaultBboxCategory);
   const [sourceFilter, setSourceFilter] = useState<string>("");
 
-  const boxes = labeledFrame?.bboxes ?? [];
+  const allBoxes = labeledFrame?.bboxes ?? [];
+  // An accepted predicted box stays on the frame, hidden behind its user copy
+  // (lib/usedPredictions): no row. Rows keep their index into the frame.
+  const taken = labeledFrame ? usedPredictedBoxes(labeledFrame) : new Set();
+  const boxes = allBoxes.filter((b) => !taken.has(b));
+  const usedPoses = labeledFrame ? usedPredictions(labeledFrame) : new Set<PredictedInstance>();
   if (boxes.length === 0 && !bboxDrawMode) return null;
   const tracks = labels?.tracks ?? [];
   const selectedBox =
-    selectedBboxIdx !== null && selectedBboxIdx >= 0 && selectedBboxIdx < boxes.length
-      ? boxes[selectedBboxIdx]
+    selectedBboxIdx !== null && selectedBboxIdx >= 0 && selectedBboxIdx < allBoxes.length
+      ? allBoxes[selectedBboxIdx]
       : null;
   const select = "h-6 shrink-0 rounded border border-input bg-background px-1 text-xs";
   const categories = projectCategories(labels);
@@ -121,8 +129,9 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
   // Sources on this frame, for the filter (shown once there's something to tell apart).
   const sources = Array.from(new Set(boxes.map((b) => b.source).filter((x) => !!x)));
   const filter = sourceFilter && (sourceFilter === "(none)" || sources.includes(sourceFilter)) ? sourceFilter : "";
-  const shown = boxes
+  const shown = allBoxes
     .map((box, i) => ({ box, i }))
+    .filter(({ box }) => !taken.has(box))
     .filter(({ box }) => !filter || (filter === "(none)" ? !box.source : box.source === filter));
 
   return (
@@ -212,6 +221,8 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
             </TableHeader>
             <TableBody>
               {shown.map(({ box, i }) => {
+                // Numbered as listed (hidden accepted predictions take no number).
+                const num = boxes.indexOf(box) + 1;
                 const predicted = box instanceof PredictedBoundingBox;
                 const src = sourceCell(box);
                 const linkedIdx = box.instance && labeledFrame ? labeledFrame.instances.indexOf(box.instance) : -1;
@@ -229,13 +240,13 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                         {boxMetaPreview && (
                           <span
                             title={`Metadata: ${boxMetaPreview}`}
-                            aria-label={`Box ${i + 1} has metadata`}
+                            aria-label={`Box ${num} has metadata`}
                             className="inline-flex text-muted-foreground"
                           >
                             <Tag className="h-2.5 w-2.5" />
                           </span>
                         )}
-                        {i + 1}
+                        {num}
                       </span>
                     </TableCell>
                     <TableCell className="px-1.5 py-0.5">{predicted ? "pred" : "user"}</TableCell>
@@ -251,7 +262,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                           <Button
                             variant="ghost"
                             size="icon-xs"
-                            aria-label={`Accept box ${i + 1}`}
+                            aria-label={`Accept box ${num}`}
                             title="Accept: make it a user box"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -266,7 +277,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          aria-label={`${predicted ? "Reject" : "Delete"} box ${i + 1}`}
+                          aria-label={`${predicted ? "Reject" : "Delete"} box ${num}`}
                           title={predicted ? "Reject: delete this predicted box" : "Delete box"}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -286,7 +297,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
                       <select
-                        aria-label={`Box ${i + 1} track`}
+                        aria-label={`Box ${num} track`}
                         className={select}
                         value={box.track ? tracks.indexOf(box.track) : -1}
                         onClick={(e) => e.stopPropagation()}
@@ -305,7 +316,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
                       <select
-                        aria-label={`Box ${i + 1} linked instance`}
+                        aria-label={`Box ${num} linked instance`}
                         className={select}
                         value={linkedIdx}
                         onClick={(e) => e.stopPropagation()}
@@ -318,11 +329,14 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                         }}
                       >
                         <option value={-1}>none</option>
-                        {labeledFrame?.instances.map((_, k) => (
-                          <option key={k} value={k}>
-                            {instanceOptionLabel(labeledFrame, k)}
-                          </option>
-                        ))}
+                        {labeledFrame?.instances.map((inst, k) =>
+                          // An accepted prediction is hidden; keep it only for a box already linked to it.
+                          usedPoses.has(inst as PredictedInstance) && k !== linkedIdx ? null : (
+                            <option key={k} value={k}>
+                              {instanceOptionLabel(labeledFrame, k)}
+                            </option>
+                          ),
+                        )}
                       </select>
                     </TableCell>
                   </TableRow>

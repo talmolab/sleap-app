@@ -2,6 +2,7 @@
  * Bounding boxes, part 3: reviewing predicted boxes and making boxes from
  * poses (#488). Each command is one undo step.
  */
+import { usedPredictedBoxes } from "@/lib/usedPredictions";
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
   Labels,
@@ -89,6 +90,12 @@ describe("toUserBbox", () => {
   });
 });
 
+/** Box kinds as shown: an accepted prediction stays, hidden behind its copy. */
+const shownKinds = (lf: LabeledFrame) => {
+  const taken = usedPredictedBoxes(lf);
+  return kinds({ bboxes: lf.bboxes.filter((b) => !taken.has(b)) } as LabeledFrame);
+};
+
 describe("accepting predicted boxes", () => {
   let ctx: CommandContext;
   beforeEach(() => {
@@ -96,34 +103,38 @@ describe("accepting predicted boxes", () => {
     ctx = new CommandContext();
   });
 
-  it("AcceptBbox turns one predicted box into a user box, keeping its link; undo reverts", async () => {
+  it("AcceptBbox gives one predicted box a user copy, keeping its link; the prediction stays (hidden); undo reverts", async () => {
     const { lf0, user } = setup();
+    const predicted = lf0.bboxes[0] as PredictedBoundingBox;
     await ctx.execute(AcceptBbox, { index: 0 });
-    expect(kinds(lf0)).toEqual(["user", "pred"]);
+    // The prediction stays on the frame, with its score, behind the copy.
+    expect(lf0.bboxes).toContain(predicted);
+    expect(kinds(lf0)).toEqual(["user", "pred", "pred"]);
+    expect(shownKinds(lf0)).toEqual(["user", "pred"]);
     expect(lf0.bboxes[0].instance).toBe(user);
     expect(lf0.bboxes[0].category).toBe("fly");
     expect(ctx.undo()).toBe(true);
-    expect(kinds(lf0)).toEqual(["pred", "pred"]);
+    expect(shownKinds(lf0)).toEqual(["pred", "pred"]);
   });
 
   it("AcceptFrameBboxes accepts boxes on this frame at or above the score", async () => {
     const { lf0, lf5 } = setup();
     await ctx.execute(AcceptFrameBboxes, { minScore: 0.5 });
-    expect(kinds(lf0)).toEqual(["user", "pred"]);
-    expect(kinds(lf5)).toEqual(["pred"]);
+    expect(shownKinds(lf0)).toEqual(["user", "pred"]);
+    expect(shownKinds(lf5)).toEqual(["pred"]);
     await ctx.execute(AcceptFrameBboxes);
-    expect(kinds(lf0)).toEqual(["user", "user"]);
+    expect(shownKinds(lf0)).toEqual(["user", "user"]);
   });
 
   it("AcceptAllBboxes works across frames as one undo step", async () => {
     const { labels, lf5 } = setup();
     await ctx.execute(AcceptAllBboxes, { minScore: 0.3 });
-    const all = labels.labeledFrames.flatMap(kinds);
+    const all = labels.labeledFrames.flatMap(shownKinds);
     expect(all).toEqual(["user", "user", "pred"]);
-    expect(kinds(lf5)).toEqual(["pred"]);
+    expect(shownKinds(lf5)).toEqual(["pred"]);
     expect(ctx.undoCommandName).toBe("AcceptAllBboxes");
     expect(ctx.undo()).toBe(true);
-    expect(labels.labeledFrames.flatMap(kinds)).toEqual(["pred", "pred", "pred"]);
+    expect(labels.labeledFrames.flatMap(shownKinds)).toEqual(["pred", "pred", "pred"]);
   });
 
   it("AcceptAllBboxes with nothing to accept adds no undo step", async () => {

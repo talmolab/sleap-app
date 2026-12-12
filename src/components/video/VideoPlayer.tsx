@@ -91,6 +91,7 @@ import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys"
 import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
 import { AcceptBbox, AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
+import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import { categoryColor, hexToRgb, ignoreCategory } from "@/lib/boxCategories";
 import { derivePoseBboxes, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
@@ -2002,6 +2003,9 @@ export function VideoPlayer() {
       showOnlySelectedInstance, nonVisibleNodesScope,
       focusInstance: focusedInstance(selectedInstance, labeledFrame.instances),
     };
+    // An accepted prediction stays on the frame, hidden behind its label (as
+    // in PyQt SLEAP): not drawn, not hit.
+    const used = usedPredictions(labeledFrame);
     return labeledFrame.instances.map((inst, idx) => {
       const isPredicted = inst instanceof PredictedInstance;
       const skeleton = inst.skeleton;
@@ -2037,7 +2041,7 @@ export function VideoPlayer() {
         isSelected: inst === selectedInstance,
         trackName: inst.track?.name ?? null,
         score: isPredicted ? inst.score : undefined,
-        visible: instanceVisible(vis, inst),
+        visible: instanceVisible(vis, inst) && !used.has(inst as PredictedInstance),
         showNonVisible: instanceShowsNonVisible(vis, inst, showNonVisibleNodes),
         markerShape: skStyle?.shape,
       };
@@ -2086,6 +2090,8 @@ export function VideoPlayer() {
       return catColors.get(name) ?? null;
     };
     return buildRenderedBboxes(boxes, {
+      // An accepted prediction stays on the frame, hidden behind its label.
+      hidden: usedPredictedBoxes(labeledFrame),
       selected: selectedBboxIdx !== null ? boxes[selectedBboxIdx] ?? null : null,
       toImage: (x, y) => toImageCoords(video, x, y),
       ignoreCategory: ignore,

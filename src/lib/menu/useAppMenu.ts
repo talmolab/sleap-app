@@ -3,6 +3,7 @@
  * rebuilt when anything it shows changes.
  */
 
+import { instancesToShow } from "@/lib/usedPredictions";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore, type AppState } from "@/stores/appStore";
@@ -114,7 +115,8 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     hasFrameRange: i.frameRange !== null,
     totalLabeled: i.labels?.labeledFrames.length ?? 0,
     totalInstances:
-      i.labels?.labeledFrames.reduce((sum, lf) => sum + lf.instances.length, 0) ?? 0,
+      // Accepted predictions stay on their frames, hidden: not counted.
+      i.labels?.labeledFrames.reduce((sum, lf) => sum + instancesToShow(lf).length, 0) ?? 0,
     overlayModelCount: i.overlayModelPaths.length,
     overlayModelOutputs: i.overlayModelOutputs,
     propagateTrackLabels: i.propagateTrackLabels,

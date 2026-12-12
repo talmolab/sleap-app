@@ -27,7 +27,8 @@ import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { baseName } from "@/lib/boxTools";
 import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories, newCategoryColor } from "@/lib/boxCategories";
-import { acceptPosesOfBoxes, toUserBbox } from "@/lib/acceptPredictions";
+import { acceptPredictedBoxes, toUserBbox } from "@/lib/acceptPredictions";
+import { usedPredictedBoxes } from "@/lib/usedPredictions";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -164,24 +165,21 @@ const scoreOf = (b: BoundingBox) =>
   b instanceof PredictedBoundingBox && Number.isFinite(b.score) ? b.score : -Infinity;
 
 /**
- * Accept predicted boxes on one frame: turn them into user boxes in place.
- * Returns how many changed.
+ * Accept predicted boxes on one frame: each gets a user copy right before it,
+ * and stays in the frame hidden behind it (as accepted poses do; see
+ * lib/usedPredictions). Boxes a label already took over are skipped. Returns
+ * how many were accepted.
  */
 function acceptOnFrame(lf: LabeledFrame, minScore: number, onlyIndex?: number): number {
-  const accepted: BoundingBox[] = [];
-  lf.bboxes = lf.bboxes.map((b, i) => {
-    if (!(b instanceof PredictedBoundingBox)) return b;
-    if (onlyIndex !== undefined ? i !== onlyIndex : scoreOf(b) < minScore) return b;
-    const user = toUserBbox(b);
-    accepted.push(user);
-    return user;
-  });
-  // A box and the pose linked to it are one detection: accept the pose too.
-  acceptPosesOfBoxes(lf, accepted);
-  return accepted.length;
+  const taken = usedPredictedBoxes(lf);
+  const want = lf.bboxes.filter((b, i) =>
+    b instanceof PredictedBoundingBox && !taken.has(b) && (onlyIndex !== undefined ? i === onlyIndex : scoreOf(b) >= minScore),
+  );
+  // A box and the pose linked to it are one detection: the pose is accepted too.
+  return acceptPredictedBoxes(lf, want).length;
 }
 
-/** Accept one predicted box (it becomes a user box). Params: `index`. */
+/** Accept one predicted box (a user copy of it goes in before it). Params: `index`. */
 export const AcceptBbox: Command = {
   name: "AcceptBbox",
   topics: TOPICS,

@@ -1,11 +1,14 @@
 /**
  * Accepting predictions: a predicted pose or box becomes a user one.
  *
+ * The prediction stays in the frame, hidden behind the label made from it, as
+ * in PyQt SLEAP (see lib/usedPredictions): its score stays on record.
+ *
  * A pose and the box linked to it are one detection, so accepting either one
- * accepts both: accepting a pose turns the predicted box linked to it into a
- * user box, and accepting a predicted box turns the predicted pose it is
- * linked to into a user pose. Boxes linked to poses that are already user
- * poses (e.g. Detect Boxes' boxes around labeled animals) are left alone.
+ * accepts both: accepting a pose gives the predicted box linked to it a user
+ * copy, and accepting a predicted box accepts the predicted pose it is linked
+ * to. Boxes linked to poses that are already user poses (e.g. Detect Boxes'
+ * boxes around labeled animals) are left alone.
  */
 import {
   BoundingBox,
@@ -16,7 +19,7 @@ import {
   type LabeledFrame,
 } from "@talmolab/sleap-io.js";
 import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
-import { repairBboxLinks } from "@/lib/bboxLinks";
+import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 
 /**
@@ -72,37 +75,89 @@ export function toUserBbox(box: BoundingBox): UserBoundingBox {
 }
 
 /**
- * After `poses` (predictions on `lf`) were accepted: their predicted boxes
- * become user boxes too. Call before `repairBboxLinks`, which then moves each
- * box's link to the user pose made from its prediction. Returns how many
- * boxes were accepted.
+ * Accept the predicted poses `poses` on `lf`, keeping each prediction in the
+ * frame (hidden behind its label, as in PyQt SLEAP; see lib/usedPredictions):
+ * a user pose made from each (`fromPredicted`, missing nodes filled) goes in
+ * right before it. Predictions a user pose already took over are skipped.
+ * Their predicted boxes are accepted with them. Returns the user poses made,
+ * by prediction.
  */
-export function acceptBoxesOfPoses(lf: LabeledFrame, poses: ReadonlySet<Instance>): number {
-  if (poses.size === 0) return 0;
+export function acceptPredictedPoses(
+  lf: LabeledFrame,
+  poses: Iterable<PredictedInstance>,
+  make: (p: PredictedInstance) => Instance = (p) => {
+    const user = userInstanceFromPrediction(p);
+    fillMissingPredictedNodes(user);
+    return user;
+  },
+): Map<PredictedInstance, Instance> {
+  const used = usedPredictions(lf);
+  // Boxes a label already took over, before these poses are (after, every box
+  // of theirs would count as taken).
+  const takenBoxes = usedPredictedBoxes(lf);
+  const made = new Map<PredictedInstance, Instance>();
+  for (const p of poses) {
+    if (made.has(p) || used.has(p) || !lf.instances.includes(p)) continue;
+    made.set(p, make(p));
+  }
+  if (made.size === 0) return made;
+  lf.instances = lf.instances.flatMap((inst) => {
+    const user = inst instanceof PredictedInstance ? made.get(inst) : undefined;
+    return user ? [user, inst] : [inst];
+  });
+  acceptBoxesOfPoses(lf, made, takenBoxes);
+  return made;
+}
+
+/**
+ * After the predictions in `made` were accepted: each of their predicted boxes
+ * gets a user copy linked to the user pose, right before it, and is kept
+ * (hidden behind the copy). Returns how many boxes were accepted.
+ */
+export function acceptBoxesOfPoses(
+  lf: LabeledFrame,
+  made: ReadonlyMap<Instance, Instance>,
+  taken: ReadonlySet<BoundingBox> = usedPredictedBoxes(lf),
+): number {
+  if (made.size === 0) return 0;
   let n = 0;
-  lf.bboxes = lf.bboxes.map((b) => {
-    if (!(b instanceof PredictedBoundingBox) || !b.instance || !poses.has(b.instance)) return b;
+  lf.bboxes = lf.bboxes.flatMap((b) => {
+    const user = b instanceof PredictedBoundingBox && b.instance ? made.get(b.instance) : undefined;
+    if (!user || taken.has(b)) return [b];
+    const copy = toUserBbox(b);
+    copy.instance = user;
     n++;
-    return toUserBbox(b);
+    return [copy, b];
   });
   return n;
 }
 
 /**
- * After `boxes` on `lf` were accepted: the predicted poses they're linked to
- * become user poses (missing nodes filled, as when a pose is accepted) and the
- * boxes link to them. Returns how many poses were accepted.
+ * Accept the predicted boxes `boxes` on `lf`, keeping each in the frame (hidden
+ * behind its user copy): a user copy goes in right before it. A box and the
+ * pose linked to it are one detection, so that predicted pose is accepted too
+ * and the copy links to its user pose. Returns the user boxes made.
  */
-export function acceptPosesOfBoxes(lf: LabeledFrame, boxes: Iterable<BoundingBox>): number {
-  const poses = new Set<PredictedInstance>();
-  for (const b of boxes) if (b.instance instanceof PredictedInstance && lf.instances.includes(b.instance)) poses.add(b.instance);
-  if (poses.size === 0) return 0;
-  lf.instances = lf.instances.map((inst) => {
-    if (!(inst instanceof PredictedInstance) || !poses.has(inst)) return inst;
-    const user = userInstanceFromPrediction(inst);
-    fillMissingPredictedNodes(user);
-    return user;
+export function acceptPredictedBoxes(lf: LabeledFrame, boxes: Iterable<BoundingBox>): UserBoundingBox[] {
+  const want = new Set<BoundingBox>([...boxes].filter((b) => b instanceof PredictedBoundingBox));
+  const taken = usedPredictedBoxes(lf);
+  const made: UserBoundingBox[] = [];
+  lf.bboxes = lf.bboxes.flatMap((b) => {
+    if (!want.has(b) || taken.has(b)) return [b];
+    const copy = toUserBbox(b);
+    made.push(copy);
+    return [copy, b];
   });
-  repairBboxLinks(lf);
-  return poses.size;
+  // Their poses: accept the predictions, and point each copy at the user pose
+  // (or the one that already took the prediction over).
+  const poses = made.map((c) => c.instance).filter((i): i is PredictedInstance => i instanceof PredictedInstance);
+  const userOf = acceptPredictedPoses(lf, poses);
+  for (const c of made) {
+    const p = c.instance;
+    if (!(p instanceof PredictedInstance)) continue;
+    c.instance = userOf.get(p) ?? lf.userInstances.find((u) => u.fromPredicted === p) ?? null;
+  }
+  // acceptPredictedPoses gave these poses' other predicted boxes copies; the
+  // boxes accepted here, overlapped by their copies, count as taken.
+  return made;
 }

@@ -15,6 +15,7 @@
  * preview and the settings moves; both are remembered while the app runs.
  */
 
+import { instancesToShow } from "@/lib/usedPredictions";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useAppStore } from "../../stores/appStore";
 import {
@@ -318,7 +319,7 @@ export function ExportClipDialog() {
       const overlayForFrame = (frameIdx: number) => {
         const lf = withOverlay ? frameToLf.get(frameIdx) : undefined;
         if (!lf) return [];
-        return buildExportRenderedInstances(lf.instances, {
+        return buildExportRenderedInstances(instancesToShow(lf), {
           palette: overlay.palette,
           distinctlyColor: overlay.colorBy,
           colorPredicted: CLIP_COLOR_PREDICTED,

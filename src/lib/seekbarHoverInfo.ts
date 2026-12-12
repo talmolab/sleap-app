@@ -21,6 +21,7 @@
  * Keeping this a pure function (no React, no DOM, no store) makes the semantics
  * unit-testable and keeps the Seekbar wiring thin.
  */
+import { unusedPredictions } from "@/lib/usedPredictions";
 import type { LabeledFrame } from "@talmolab/sleap-io.js";
 
 /** The subset of a LabeledFrame the formatter reads. Real frames satisfy it. */
@@ -55,7 +56,8 @@ export function frameHoverInfo(
 
   const isSuggested = options.isSuggested ?? false;
   const userCount = lf ? lf.userInstances.length : 0;
-  const predCount = lf ? lf.predictedInstances.length : 0;
+  // Accepted predictions stay on the frame, hidden behind their labels.
+  const predCount = lf ? unusedPredictions(lf).length : 0;
 
   const semantic = semanticLine({
     isNegative: lf?.isNegative ?? false,
