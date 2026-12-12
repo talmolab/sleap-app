@@ -2518,7 +2518,7 @@ export function VideoPlayer() {
       showLabels,
     });
     const selectedRb = renderedBboxes.find((b) => b.isSelected);
-    if (selectedRb && !selectedRb.isRotated && !bboxPreview) {
+    if (selectedRb && !selectedRb.isRotated && !selectedRb.isPredicted && !bboxPreview) {
       renderBboxHandles(ctx, rectOfCorners(selectedRb.corners), selectedRb.color, baseScale * zoom);
     }
     if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
@@ -3497,6 +3497,9 @@ export function VideoPlayer() {
           e.preventDefault();
           const rb = renderedBboxesRef.current.find((b) => b.index === boxHit.index)!;
           st.set("selectedBboxIdx", boxHit.index);
+          // A predicted box is the model's, like a predicted pose: it selects
+          // but doesn't move until accepted (double-click, or ✓ in the Boxes list).
+          if (rb.isPredicted) return;
           bboxGestureRef.current = {
             kind: "edit",
             start: { x, y },
@@ -3958,7 +3961,9 @@ export function VideoPlayer() {
             ? hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx)
             : null;
           const corner = hit || interactionMode !== "idle" ? null : scaleCornerAt(p.x, p.y)?.corner;
-          const cursor = hit ? handleCursor(hit.handle) : corner ? scaleCornerCursor(corner) : null;
+          // A predicted box only selects (see the press handler): no move/resize cursor.
+          const lockedBox = hit ? renderedBboxesRef.current.find((b) => b.index === hit.index)?.isPredicted : false;
+          const cursor = hit ? (lockedBox ? "pointer" : handleCursor(hit.handle)) : corner ? scaleCornerCursor(corner) : null;
           if (cursor !== bboxHoverCursor) setBboxHoverCursor(cursor);
         }
       }

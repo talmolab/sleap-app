@@ -12,6 +12,7 @@ import {
   Skeleton,
   Track,
   UserBoundingBox,
+  PredictedBoundingBox,
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
 import { AddBbox, DeleteBbox, SetBboxGeometry, SetBboxProps } from "@/commands/bboxCommands";
@@ -188,6 +189,13 @@ describe("box commands", () => {
     expect(lf.bboxes[0].angle).toBe(0.3);
     expect(ctx.undo()).toBe(true);
     expect([lf.bboxes[0].x1, lf.bboxes[0].x2]).toEqual([0, 10]);
+  });
+
+  it("SetBboxGeometry leaves a predicted box alone until it is accepted", async () => {
+    const { lf } = setup();
+    lf.bboxes.push(new PredictedBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10, score: 0.9 }));
+    await ctx.execute(SetBboxGeometry, { index: 0, x1: 5, y1: 6, x2: 25, y2: 36 });
+    expect(lf.bboxes[0].xyxy).toEqual([0, 0, 10, 10]);
   });
 
   it("DeleteBbox removes the box and clears selection; a now-empty frame is kept but shows as unlabeled", async () => {

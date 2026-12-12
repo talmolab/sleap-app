@@ -94,7 +94,8 @@ export const AddBbox: Command = {
 
 /**
  * Move or resize a box. Params: `index`, `x1, y1, x2, y2` (the pre-rotation
- * extent; a rotated box keeps its angle).
+ * extent; a rotated box keeps its angle). A predicted box is left alone, as a
+ * predicted pose is: accept it first.
  */
 export const SetBboxGeometry: Command = {
   name: "SetBboxGeometry",
@@ -102,7 +103,8 @@ export const SetBboxGeometry: Command = {
   execute(ctx, params) {
     const t = targetBox(ctx, params);
     const { x1, y1, x2, y2 } = (params ?? {}) as Record<string, number>;
-    if (!t || !finite(x1, y1, x2, y2)) return;
+    // A predicted box keeps the model's shape (and score) until it is accepted.
+    if (!t || t.box.isPredicted || !finite(x1, y1, x2, y2)) return;
     t.box.x1 = Math.min(x1, x2);
     t.box.y1 = Math.min(y1, y2);
     t.box.x2 = Math.max(x1, x2);
