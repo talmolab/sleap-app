@@ -68,6 +68,9 @@ import {
 } from "@/components/dialogs/condensed/ConfigViewToggle";
 import { TRAINING_HEAD_LAYOUT, TRAINING_PIPELINE_LAYOUT } from "@/components/dialogs/condensed/layouts";
 import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
+import { DetrTrainingFields } from "@/components/panels/DetrTrainingFields";
+import { DetectorTrainingOptions } from "@/components/panels/DetectorTrainingOptions";
+import { BoxCategoryTrainingNotes } from "@/components/panels/BoxCategoryTrainingNotes";
 import { SpatialPromptFields } from "@/components/dialogs/SpatialPromptFields";
 import { DEFAULT_QAT_SETTINGS, qatProblems, type QatSettings } from "@/lib/qat";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
@@ -169,7 +172,7 @@ const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
   bottom_up: 'This pipeline uses a single "bottom-up" model that predicts confidence maps for all body parts and part affinity fields to group them into individual animals.',
   top_down_id: 'This pipeline uses two models: a "centroid" model to locate and crop around each animal in the frame, and a "top-down identity" model that predicts node locations and classifies identity for each individual animal.',
   bottom_up_id: 'This pipeline uses a single "bottom-up identity" model that predicts confidence maps, part affinity fields for grouping, and identity classification maps.',
-  bbox: 'This pipeline uses a single "box detector" model that predicts a bounding box around each animal in the frame, with a score; it predicts no poses. Its training boxes are the boxes drawn in the project, or boxes around the labeled poses. Pick CenterNet or SSD with the config preset. Needs sleap-nn 0.3.5 or newer.',
+  bbox: 'This pipeline uses a single "box detector" model that predicts a bounding box around each animal in the frame, with a score; it predicts no poses. Its training boxes are the boxes drawn in the project, or boxes around the labeled poses. Pick CenterNet, SSD or a DETR (DINOv3 or RF-DETR) with the config preset; DETR keeps touching animals apart and needs the Pretrained backbones extra.',
   top_down_bbox: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "centered-instance confidence map" model that predicts node locations inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs sleap-nn 0.3.5 or newer.',
   top_down_bbox_id: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "top-down identity" model that predicts node locations and classifies identity inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs tracks (identities) on the labeled animals, and sleap-nn 0.3.5 or newer.',
 };
@@ -841,6 +844,9 @@ function HeadTabContent({
   const sizeStats = useMemo(() => computeInstanceSizeStats(labels), [labels]);
   const isPretrainedBackbone = !!hp.backbone && hp.backbone !== "unet";
   const isDetrHead = headType === "bbox" && !!configFile && isDetrConfig(configFile);
+  // A box detector's own settings, in this model's sections (#659); the box
+  // source / padding shared by a box pair stay under Pipeline Type.
+  const detectorConfig = headType === "bbox" && configFile ? { ...configFile, hyperparams: hp } : null;
   const showPrompts = headType === "centered_instance" || headType === "centered_instance_bbox";
   const recommendedMaxStride = isPretrainedBackbone
     ? 32
@@ -1222,6 +1228,12 @@ function HeadTabContent({
             </CondensedSlot>
           </>
         )}
+        {detectorConfig && (
+          <CondensedSlot id="head-detector-data">
+            <DetectorTrainingOptions detector={detectorConfig} onUpdate={onUpdate} size="md" part="data" />
+            <BoxCategoryTrainingNotes detector={detectorConfig} onUpdate={onUpdate} size="md" />
+          </CondensedSlot>
+        )}
       </div>
 
       </CondensedScope>
@@ -1374,6 +1386,11 @@ function HeadTabContent({
             )}
           </CondensedSlot>
         </div>
+        {detectorConfig && (
+          <CondensedSlot id="head-detector-augmentation">
+            <DetectorTrainingOptions detector={detectorConfig} onUpdate={onUpdate} size="md" part="augmentation" />
+          </CondensedSlot>
+        )}
       </div>
       </CondensedScope>
 
@@ -1577,6 +1594,11 @@ function HeadTabContent({
             </div>
           </CondensedSlot>
         </CondensedScope>
+        {detectorConfig && (
+          <CondensedSlot id="head-detector-optimization">
+            <DetectorTrainingOptions detector={detectorConfig} onUpdate={onUpdate} size="md" part="optimization" />
+          </CondensedSlot>
+        )}
       </div>
       </CondensedScope>
 
@@ -1659,6 +1681,11 @@ function HeadTabContent({
         {hp.backbone === "pretrained" && <PretrainedBackboneFields hp={hp} headType={headType} onUpdate={onUpdate} />}
         {hp.backbone === "dinov2_windowed" && <WindowedBackboneFields hp={hp} onUpdate={onUpdate} />}
         {(hp.backbone === "pretrained" || hp.backbone === "dinov2_windowed") && <QatFields hp={hp} onUpdate={onUpdate} />}
+        {detectorConfig?.modelType === "bbox_detr" && (
+          <CondensedSlot id="head-detr-model">
+            <DetrTrainingFields detector={detectorConfig} onUpdate={onUpdate} size="md" showBackbone={false} />
+          </CondensedSlot>
+        )}
         <Separator className="my-3" />
         {!isPretrainedBackbone && (
         <>
@@ -2167,6 +2194,7 @@ export function TrainingConfigDialog({
                           configs={configs}
                           onUpdateSlot={onUpdateSlot}
                           size="md"
+                          detectorSettings="sections"
                           boxSettingsLockedBy={reusePinNote(modelType, configs, (s) => getSlotLabel(s).replace(" Config", ""))}
                         />
                       </div>

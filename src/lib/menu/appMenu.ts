@@ -116,6 +116,8 @@ export interface MenuSnapshot {
   videoNames: string[];
   trackNames: string[];
   hasInstance: boolean;
+  /** A bounding box on the current frame is selected. */
+  hasBox: boolean;
   hasClipboardInstance: boolean;
   skeletonHasNodes: boolean;
   undoLabel: string | null;
@@ -590,10 +592,12 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         id: "labels.deleteInstance",
         label: "Delete Instance",
         shortcut: "$mod+Backspace",
-        enabled: s.hasInstance,
+        // Deletes the selected box when there is one (see the command).
+        enabled: s.hasInstance || s.hasBox,
         run: () => {
+          const box = store().selectedBboxIdx !== null;
           commandContext.execute(DeleteSelectedInstance);
-          toast.info("Instance deleted");
+          toast.info(box ? "Box deleted" : "Instance deleted");
         },
       },
       {
@@ -688,6 +692,7 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         items: [
           { kind: "check", id: "labels.bboxes.tool", label: "Box Tool", shortcut: "KeyB", checked: s.bboxDrawMode, enabled: loaded, run: () => store().toggle("bboxDrawMode") },
           { kind: "item", id: "labels.bboxes.fromPoses", label: "Boxes from Poses...", enabled: loaded, run: () => store().set("bboxFromPosesOpen", true) },
+          { kind: "item", id: "labels.bboxes.categories", label: "Box Categories...", enabled: loaded, run: () => store().set("boxCategoriesOpen", true) },
           SEP,
           {
             kind: "item",
@@ -819,6 +824,22 @@ function predictMenu(s: MenuSnapshot): TopMenu {
       },
       SEP,
       { kind: "item", id: "predict.metrics", label: "Evaluation Metrics for Trained Models...", run: () => store().setModelMetricsDialogOpen(true) },
+      {
+        kind: "item",
+        id: "predict.evaluateBoxes",
+        label: "Evaluate Box Predictions...",
+        enabled: s.isTauri,
+        title: "Score predicted boxes against the labels with sleap-nn eval (desktop only)",
+        run: () => store().set("boxEvaluationOpen", true),
+      },
+      {
+        kind: "item",
+        id: "predict.detectBoxes",
+        label: "Detect Boxes...",
+        enabled: s.isTauri && s.projectLoaded,
+        title: "Run a trained box detector over the labeled frames with sleap-nn detect-boxes (desktop only)",
+        run: () => store().set("detectBoxesOpen", true),
+      },
       {
         kind: "item",
         id: "predict.overlayModels",

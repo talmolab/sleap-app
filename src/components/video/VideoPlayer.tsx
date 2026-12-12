@@ -88,10 +88,12 @@ import { renderTrails } from "../../canvas/TrailRenderer";
 import { bboxColor, buildRenderedBboxes, renderBboxes, renderBboxHandles, renderBboxPreview, type RenderedBbox } from "../../canvas/BboxRenderer";
 import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "../../canvas/CentroidRenderer";
 import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys";
-import { dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
+import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
-import { AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
-import { derivePoseBboxes } from "@/lib/poseBboxes";
+import { AcceptBbox, AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
+import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
+import { categoryColor, hexToRgb, ignoreCategory } from "@/lib/boxCategories";
+import { derivePoseBboxes, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import {
   commandContext,
@@ -2001,6 +2003,9 @@ export function VideoPlayer() {
       showOnlySelectedInstance, nonVisibleNodesScope,
       focusInstance: focusedInstance(selectedInstance, labeledFrame.instances),
     };
+    // An accepted prediction stays on the frame, hidden behind its label (as
+    // in PyQt SLEAP): not drawn, not hit.
+    const used = usedPredictions(labeledFrame);
     return labeledFrame.instances.map((inst, idx) => {
       const isPredicted = inst instanceof PredictedInstance;
       const skeleton = inst.skeleton;
@@ -2036,7 +2041,7 @@ export function VideoPlayer() {
         isSelected: inst === selectedInstance,
         trackName: inst.track?.name ?? null,
         score: isPredicted ? inst.score : undefined,
-        visible: instanceVisible(vis, inst),
+        visible: instanceVisible(vis, inst) && !used.has(inst as PredictedInstance),
         showNonVisible: instanceShowsNonVisible(vis, inst, showNonVisibleNodes),
         markerShape: skStyle?.shape,
       };
@@ -2078,11 +2083,22 @@ export function VideoPlayer() {
     });
     const colorTarget = resolveColorTarget(distinctlyColor, projectHasTracks);
     const boxTrack = (b: (typeof boxes)[number]) => b.track ?? b.instance?.track ?? null;
+    const ignore = ignoreCategory(labels);
+    const catColors = new Map<string, RGB | null>();
+    const catColor = (name: string) => {
+      if (!catColors.has(name)) catColors.set(name, hexToRgb(categoryColor(labels, name)));
+      return catColors.get(name) ?? null;
+    };
     return buildRenderedBboxes(boxes, {
+      // An accepted prediction stays on the frame, hidden behind its label.
+      hidden: usedPredictedBoxes(labeledFrame),
       selected: selectedBboxIdx !== null ? boxes[selectedBboxIdx] ?? null : null,
       toImage: (x, y) => toImageCoords(video, x, y),
+      ignoreCategory: ignore,
       colorFor: (box, idx) =>
         bboxColor({
+          isIgnore: !!ignore && box.category === ignore,
+          categoryColor: box.category ? catColor(box.category) : null,
           index: idx,
           isPredicted: box instanceof PredictedBoundingBox,
           colorPredicted,
@@ -2156,6 +2172,7 @@ export function VideoPlayer() {
     const derived = derivePoseBboxes(labeledFrame, {
       padding: poseBboxPadding,
       includePredicted: poseBboxIncludePredicted,
+      labeledPoints: poseBoxesUseLabeledPoints(labels),
     });
     if (derived.length === 0) return [];
     const indexOf = new Map(labeledFrame.instances.map((inst, i) => [inst, i]));
@@ -2507,7 +2524,7 @@ export function VideoPlayer() {
       showLabels,
     });
     const selectedRb = renderedBboxes.find((b) => b.isSelected);
-    if (selectedRb && !selectedRb.isRotated && !bboxPreview) {
+    if (selectedRb && !selectedRb.isRotated && !selectedRb.isPredicted && !bboxPreview) {
       renderBboxHandles(ctx, rectOfCorners(selectedRb.corners), selectedRb.color, baseScale * zoom);
     }
     if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
@@ -2518,7 +2535,7 @@ export function VideoPlayer() {
     });
     // Boxes from Poses dialog: preview the boxes it would add on this frame.
     if (bboxPosePreviewPadding !== null && labeledFrame && video) {
-      for (const b of posesToBboxes(labeledFrame, bboxPosePreviewPadding, bboxPosePreviewIncludePredicted)) {
+      for (const b of posesToBboxes(labeledFrame, bboxPosePreviewPadding, bboxPosePreviewIncludePredicted, poseBoxesUseLabeledPoints(labels))) {
         renderBboxPreview(ctx, b.corners.map(([cx, cy]) => toImageCoords(video, cx, cy)), baseScale * zoom);
       }
     }
@@ -3486,6 +3503,9 @@ export function VideoPlayer() {
           e.preventDefault();
           const rb = renderedBboxesRef.current.find((b) => b.index === boxHit.index)!;
           st.set("selectedBboxIdx", boxHit.index);
+          // A predicted box is the model's, like a predicted pose: it selects
+          // but doesn't move until accepted (double-click, or ✓ in the Boxes list).
+          if (rb.isPredicted) return;
           bboxGestureRef.current = {
             kind: "edit",
             start: { x, y },
@@ -3947,7 +3967,9 @@ export function VideoPlayer() {
             ? hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx)
             : null;
           const corner = hit || interactionMode !== "idle" ? null : scaleCornerAt(p.x, p.y)?.corner;
-          const cursor = hit ? handleCursor(hit.handle) : corner ? scaleCornerCursor(corner) : null;
+          // A predicted box only selects (see the press handler): no move/resize cursor.
+          const lockedBox = hit ? renderedBboxesRef.current.find((b) => b.index === hit.index)?.isPredicted : false;
+          const cursor = hit ? (lockedBox ? "pointer" : handleCursor(hit.handle)) : corner ? scaleCornerCursor(corner) : null;
           if (cursor !== bboxHoverCursor) setBboxHoverCursor(cursor);
         }
       }
@@ -4228,6 +4250,8 @@ export function VideoPlayer() {
         commandContext.execute(AddBbox, {
           x1: sx1, y1: sy1, x2: sx2, y2: sy2,
           instance: inside.length === 1 ? inside[0] : null,
+          // The Boxes list's "new boxes" category (#659), if one is set.
+          category: st.defaultBboxCategory ?? "",
         });
         return;
       }
@@ -4563,6 +4587,22 @@ export function VideoPlayer() {
         return;
       }
 
+      // Double-clicking a predicted box's outline accepts it (and the predicted
+      // pose it is linked to), as the Boxes list's accept button does. Before the
+      // pose bodies: a detector's box usually surrounds a pose.
+      const boxTol = 6 / (baseScale * zoom);
+      const acceptBoxAt = (box: { index: number; isPredicted: boolean } | null | undefined): boolean => {
+        if (!box?.isPredicted) return false;
+        commandContext.execute(AcceptBbox, { index: box.index });
+        useAppStore.getState().set("selectedBboxIdx", box.index);
+        useAppStore.getState().bumpOverlayVersion();
+        return true;
+      };
+      if (!e.altKey) {
+        const edge = hitTestBbox(renderedBboxesRef.current, x, y, boxTol, null);
+        if (acceptBoxAt(edge && renderedBboxesRef.current.find((b) => b.index === edge.index))) return;
+      }
+
       // Double-clicking an instance's body (by centroid): same as its nodes.
       const instHit = hitTestInstance(instances, x, y, instanceThreshold);
       const bodyAction =
@@ -4582,6 +4622,9 @@ export function VideoPlayer() {
         }
         return;
       }
+
+      // Inside a predicted box, away from any pose: accept it too.
+      if (!e.altKey && acceptBoxAt(bboxAtPoint(renderedBboxesRef.current, x, y, boxTol))) return;
 
       // Empty canvas double-click: reset zoom (Alt), or create a new instance
       // centered at the clicked coordinates (same in pan and select mode).

@@ -174,6 +174,7 @@ export const PIPELINE_HEADS: Record<PipelineType, string[]> = {
   bbox: ["bbox"],
   "top-down-bbox": ["bbox", "centered_instance_bbox"],
   "top-down-bbox-id": ["bbox", "multi_class_topdown_bbox"],
+  "pose-from-boxes": ["box_crop_model"],
   centroid: ["centroid"],
 };
 
@@ -209,7 +210,10 @@ export async function readModelHead(
   try {
     const text = await fs.readTextFile(joinPath(runDir, "training_config.yaml"));
     const doc = yaml.load(text);
-    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(doc), centroidMethod: centroidMethodOf(doc) };
+    const exported =
+      (await fs.exists(joinPath(runDir, "model.onnx")).catch(() => false)) ||
+      (await fs.exists(joinPath(runDir, "model.trt")).catch(() => false));
+    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(doc), centroidMethod: centroidMethodOf(doc), exported };
   } catch {
     return null;
   }
@@ -239,6 +243,7 @@ const PIPELINE_LABELS: Record<PipelineType, string> = {
   bbox: "Box Detector",
   "top-down-bbox": "Top-Down (Box Crops)",
   "top-down-bbox-id": "Top-Down + ID (Box Crops)",
+  "pose-from-boxes": "Poses on Boxes",
   centroid: "Centroid Only",
 };
 
@@ -247,6 +252,7 @@ const FAMILY_LABELS: Record<string, string> = {
   bbox: "Box Detector",
   centered_instance_bbox: "Centered Instance (box crops)",
   multi_class_topdown_bbox: "Multi-Class Top-Down (box crops)",
+  box_crop_model: "Box-crop pose model (centered instance or multi-class top-down)",
 };
 
 /** A model's head and, when known, its crop mode (what a pipeline slot needs). */
@@ -254,6 +260,8 @@ export interface ModelHead {
   headKey: string | null;
   cropMode?: CropMode | null;
   centroidMethod?: string | null;
+  /** An `sleap-nn export` folder (`model.onnx` / `model.trt`), not a checkpoint run. */
+  exported?: boolean;
 }
 
 /**
@@ -281,5 +289,12 @@ export function pipelineModelsProblem(
   if (headKeys.some((h) => h == null)) return null;
   const missing = required.filter((h) => !runs.some((r) => headTypeMatches(h, r)));
   if (missing.length > 0) return `${needs} Missing: ${missing.map(label).join(", ")}.`;
+  // sleap-nn runs given boxes through the crop model alone: it refuses a box
+  // detector (or a second model) next to it.
+  if (pipeline === "pose-from-boxes" && runs.length > 1) {
+    const others = runs.filter((r) => !headTypeMatches("box_crop_model", r)).map((r) => label(r.headKey ?? "?"));
+    const extra = others.length > 0 ? others.join(", ") : "a second pose model";
+    return `${PIPELINE_LABELS[pipeline]} runs one box-crop pose model on your boxes, with no other model. Remove ${extra}.`;
+  }
   return null;
 }

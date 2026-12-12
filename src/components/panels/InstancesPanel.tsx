@@ -58,6 +58,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
+import { usedPredictions } from "@/lib/usedPredictions";
 import { instanceNamedPoints } from "@/lib/instancePoints";
 import {
   countPointStates,
@@ -797,7 +798,12 @@ export function InstancesPanel() {
   // selected instance" act on (the first row until one is selected).
   const focusInstance = focusedInstance(currentInstance, instances);
   const frameInstanceTracks = instances.map((inst) => inst.track);
-  const hasPredictions = instances.some(isPredicted);
+  // An accepted prediction stays on the frame, hidden behind its label (as in
+  // PyQt SLEAP's instance table): no row, nothing left to accept.
+  const used = labeledFrame ? usedPredictions(labeledFrame) : new Set<Instance>();
+  const isShown = (i: number) => !used.has(instances[i] as PredictedInstance);
+  const shownCount = instances.filter((_, i) => isShown(i)).length;
+  const hasPredictions = instances.some((inst, i) => isShown(i) && isPredicted(inst));
 
   // Several skeletons (mice + pellets): a header per skeleton, its rows under
   // it. Single-skeleton projects (identical copies included) keep the flat list.
@@ -822,12 +828,12 @@ export function InstancesPanel() {
   // Rows as shown, so Shift+click selects what's between on screen (never
   // the rows of a folded group).
   const rowOrder = grouped
-    ? skeletonGroups.filter((g) => !collapsedGroups.has(g.name)).flatMap((g) => g.indices)
-    : instances.map((_, i) => i);
+    ? skeletonGroups.filter((g) => !collapsedGroups.has(g.name)).flatMap((g) => g.indices.filter(isShown))
+    : instances.map((_, i) => i).filter(isShown);
 
   // Only surface the filter when there's enough to filter. When hidden its
   // value is ignored so a stale query can't hide a lone instance.
-  const showFilter = instances.length > 1;
+  const showFilter = shownCount > 1;
   const query = showFilter ? filter.trim().toLowerCase() : "";
   const matchesFilter = useMemo(() => {
     return (inst: Instance | PredictedInstance) =>
@@ -958,7 +964,7 @@ export function InstancesPanel() {
           sticky a no-op since that inner wrapper itself never scrolls. This
           div already handles both axes via overflow-auto. */}
       <div className="flex-1 min-h-24 overflow-auto [&_[data-slot=table-container]]:overflow-visible">
-        {instances.length === 0 ? (
+        {shownCount === 0 ? (
           <p className="text-xs text-muted-foreground p-2">
             No instances on this frame.
           </p>
@@ -1005,7 +1011,7 @@ export function InstancesPanel() {
                   // Filter by track name (#278). Skip non-matching rows but keep
                   // the original index `i` so selection/visibility state (both
                   // index- and identity-keyed) stays correct.
-                  if (!matchesFilter(inst)) return null;
+                  if (!isShown(i) || !matchesFilter(inst)) return null;
                   const visibilityChecked = showOnlySelectedInstance
                     ? inst === focusInstance
                     : !hiddenInstances.has(inst) &&

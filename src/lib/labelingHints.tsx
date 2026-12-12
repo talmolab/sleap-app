@@ -50,6 +50,7 @@
  * up later in ordinary labeling.
  */
 
+import { unusedPredictions } from "@/lib/usedPredictions";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Instance, LabeledFrame, Labels } from "@talmolab/sleap-io.js";
 import { Lightbulb } from "lucide-react";
@@ -286,8 +287,7 @@ export function hintIfPredictionsRemain(
   if (!deselectedInstance || deselectedInstance instanceof PredictedInstance) return;
   if (!deselectedInstance.fromPredicted) return;
   if (!frame) return;
-  const stillHasPredictions = frame.instances.some(
-    (inst) => inst instanceof PredictedInstance
-  );
+  // Accepted predictions stay on the frame (hidden): only the others remain.
+  const stillHasPredictions = unusedPredictions(frame).length > 0;
   if (stillHasPredictions) showLabelingHint("convert-remaining-predictions");
 }

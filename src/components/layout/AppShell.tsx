@@ -54,6 +54,9 @@ import { PromptDialog } from "../dialogs/PromptDialog";
 import { SelectToFrameDialog } from "../dialogs/SelectToFrameDialog";
 import { DeletePredictionsDialog } from "../dialogs/DeletePredictionsDialog";
 import { BboxesFromPosesDialog } from "../dialogs/BboxesFromPosesDialog";
+import { BoxEvaluationDialog } from "../dialogs/BoxEvaluationDialog";
+import { DetectBoxesDialog } from "../dialogs/DetectBoxesDialog";
+import { BoxCategoriesDialog } from "../dialogs/BoxCategoriesDialog";
 import { CustomInstanceDeleteDialog } from "../dialogs/CustomInstanceDeleteDialog";
 import { MergeProjectDialog } from "../dialogs/MergeProjectDialog";
 import { ExportModelDialog } from "../dialogs/ExportModelDialog";
@@ -386,6 +389,9 @@ export function AppShell() {
       <UploadToShareDialog />
       <ExportModelDialog />
       <BboxesFromPosesDialog />
+      <BoxEvaluationDialog />
+      <DetectBoxesDialog />
+      <BoxCategoriesDialog />
       <CustomInstanceDeleteDialog />
       <DeletePredictionsDialog
         open={deletePredictionsDialogOpen}

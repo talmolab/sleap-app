@@ -5,12 +5,14 @@
  */
 import { useEffect, useState } from "react";
 import { Check, Tag, X } from "lucide-react";
-import { PredictedBoundingBox, type BoundingBox } from "@talmolab/sleap-io.js";
+import { PredictedBoundingBox, type BoundingBox, type PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { useSlpAccessNonce } from "@/stores/slpFormatStore";
 import { commandContext, SetRecordMetadata } from "@/commands";
 import { AcceptBbox, AcceptFrameBboxes, DeleteBbox, SetBboxProps } from "@/commands/bboxCommands";
+import { instancesToShow, usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import { isViewOnlyLabels, metadataOf } from "@/lib/slpFormat";
+import { categoryColor, ignoreCategory, isCrowdBox, projectCategories } from "@/lib/boxCategories";
 import {
   MetadataEditor,
   formatMetadataPreview,
@@ -32,7 +34,9 @@ import type { LabeledFrame } from "../../types";
 export function instanceOptionLabel(lf: LabeledFrame, idx: number): string {
   const inst = lf.instances[idx];
   const kind = inst instanceof Object && "score" in inst ? "pred" : "user";
-  return `${idx + 1} · ${inst?.track?.name ?? kind}`;
+  // Numbered as listed: accepted predictions stay on the frame, hidden.
+  const pos = inst ? instancesToShow(lf).indexOf(inst) : -1;
+  return `${(pos >= 0 ? pos : idx) + 1} · ${inst?.track?.name ?? kind}`;
 }
 
 /** Column headings, with a hover tip saying what each column is. */
@@ -40,13 +44,17 @@ const BBOX_COLUMNS: { label: string; tip: string; right?: boolean }[] = [
   { label: "#", tip: "Box number on this frame", right: true },
   { label: "Type", tip: "user: drawn or accepted by you. pred: predicted by a model" },
   { label: "Score", tip: "Prediction score (predicted boxes only)", right: true },
+  { label: "Source", tip: "The detector that made the box (Detect Boxes, or a run that records it); hover for how well it matched a labeled animal" },
   { label: "Review", tip: "Accept (✓) turns a predicted box into a user box; ✕ rejects a predicted box or deletes a user box" },
   { label: "Category", tip: "The box's class, e.g. mouse. Used to train a multi-class detector" },
   { label: "Track", tip: "The animal's track. Sets the box's color" },
   { label: "Linked instance", tip: "The pose instance this box belongs to" },
 ];
 
-function CategoryInput({ box, index }: { box: BoundingBox; index: number }) {
+/** The `<datalist>` id the category inputs suggest from (the project's categories). */
+const CATEGORY_OPTIONS_ID = "box-category-options";
+
+function CategoryInput({ box, index, color }: { box: BoundingBox; index: number; color: string | null }) {
   const [value, setValue] = useState(box.category);
   useEffect(() => setValue(box.category), [box, box.category]);
   const commit = () => {
@@ -55,10 +63,13 @@ function CategoryInput({ box, index }: { box: BoundingBox; index: number }) {
     }
   };
   return (
+    <span className="inline-flex items-center gap-1">
+    {color && <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: color }} aria-hidden />}
     <Input
       value={value}
       placeholder="category"
       aria-label={`Box ${index + 1} category`}
+      list={CATEGORY_OPTIONS_ID}
       className="h-6 w-24 shrink-0 px-1.5 text-xs"
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
@@ -69,7 +80,23 @@ function CategoryInput({ box, index }: { box: BoundingBox; index: number }) {
       }}
       onClick={(e) => e.stopPropagation()}
     />
+    </span>
   );
+}
+
+/** A box's detector source and, from Detect Boxes, how well it matched a labeled animal. */
+function sourceCell(box: BoundingBox): { text: string; tip: string } {
+  const iou = box.metadata?.match_iou;
+  const tip = [
+    box.source ? `Made by ${box.source}` : "No detector recorded",
+    typeof iou === "number"
+      ? `matched a labeled animal at IoU ${iou.toFixed(2)}`
+      : box.metadata && "match_iou" in box.metadata
+        ? "matched no labeled animal"
+        : null,
+    isCrowdBox(box) ? "crowd box: never a training target" : null,
+  ].filter(Boolean).join("; ");
+  return { text: box.source || "—", tip };
 }
 
 export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }) {
@@ -81,22 +108,74 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
   useAppStore((s) => s.overlayVersion);
   useSlpAccessNonce((s) => s.nonce);
   const viewOnly = isViewOnlyLabels(labels);
+  const defaultCategory = useAppStore((s) => s.defaultBboxCategory);
+  const [sourceFilter, setSourceFilter] = useState<string>("");
 
-  const boxes = labeledFrame?.bboxes ?? [];
+  const allBoxes = labeledFrame?.bboxes ?? [];
+  // An accepted predicted box stays on the frame, hidden behind its user copy
+  // (lib/usedPredictions): no row. Rows keep their index into the frame.
+  const taken = labeledFrame ? usedPredictedBoxes(labeledFrame) : new Set();
+  const boxes = allBoxes.filter((b) => !taken.has(b));
+  const usedPoses = labeledFrame ? usedPredictions(labeledFrame) : new Set<PredictedInstance>();
   if (boxes.length === 0 && !bboxDrawMode) return null;
   const tracks = labels?.tracks ?? [];
   const selectedBox =
-    selectedBboxIdx !== null && selectedBboxIdx >= 0 && selectedBboxIdx < boxes.length
-      ? boxes[selectedBboxIdx]
+    selectedBboxIdx !== null && selectedBboxIdx >= 0 && selectedBboxIdx < allBoxes.length
+      ? allBoxes[selectedBboxIdx]
       : null;
   const select = "h-6 shrink-0 rounded border border-input bg-background px-1 text-xs";
+  const categories = projectCategories(labels);
+  const ignore = ignoreCategory(labels);
+  // Sources on this frame, for the filter (shown once there's something to tell apart).
+  const sources = Array.from(new Set(boxes.map((b) => b.source).filter((x) => !!x)));
+  const filter = sourceFilter && (sourceFilter === "(none)" || sources.includes(sourceFilter)) ? sourceFilter : "";
+  const shown = allBoxes
+    .map((box, i) => ({ box, i }))
+    .filter(({ box }) => !taken.has(box))
+    .filter(({ box }) => !filter || (filter === "(none)" ? !box.source : box.source === filter));
 
   return (
     <div className="shrink-0 border-t">
-      <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
-        <span>Boxes ({boxes.length})</span>
-        {bboxDrawMode && <span className="text-[11px]">Box tool on: drag on the frame</span>}
-        <span className="ml-auto flex gap-1">
+      <datalist id={CATEGORY_OPTIONS_ID}>
+        {categories.map((c) => <option key={c} value={c} />)}
+      </datalist>
+      {/* Wraps in a narrow panel instead of clipping: the controls move under the
+          count, and the Box tool hint takes its own line. */}
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
+        <span className="whitespace-nowrap">Boxes ({boxes.length})</span>
+        {bboxDrawMode && <span className="order-last basis-full text-[11px]">Box tool on: drag on the frame</span>}
+        <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {sources.length > 0 && (
+            <select
+              aria-label="Show boxes from"
+              title="Show only the boxes one detector made"
+              className={select}
+              value={filter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+            >
+              <option value="">All sources</option>
+              {sources.map((src) => <option key={src} value={src}>{src}</option>)}
+              <option value="(none)">No source</option>
+            </select>
+          )}
+          <select
+            aria-label="Category for new boxes"
+            title="Category given to boxes drawn with the Box tool"
+            className={select}
+            value={defaultCategory ?? ""}
+            onChange={(e) => useAppStore.getState().set("defaultBboxCategory", e.target.value || null)}
+          >
+            <option value="">New: no category</option>
+            {categories.map((c) => <option key={c} value={c}>New: {c}</option>)}
+          </select>
+          <Button
+            variant="subtle"
+            size="xs"
+            title="The project's box categories: colors, renaming and merging, ignore regions"
+            onClick={() => useAppStore.getState().set("boxCategoriesOpen", true)}
+          >
+            Categories…
+          </Button>
           {boxes.some((b) => b instanceof PredictedBoundingBox) && (
             <Button
               variant="subtle"
@@ -141,8 +220,11 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
               </TableRow>
             </TableHeader>
             <TableBody>
-              {boxes.map((box, i) => {
+              {shown.map(({ box, i }) => {
+                // Numbered as listed (hidden accepted predictions take no number).
+                const num = boxes.indexOf(box) + 1;
                 const predicted = box instanceof PredictedBoundingBox;
+                const src = sourceCell(box);
                 const linkedIdx = box.instance && labeledFrame ? labeledFrame.instances.indexOf(box.instance) : -1;
                 const boxMetaPreview = formatMetadataPreview(metadataOf(box));
                 return (
@@ -158,18 +240,21 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                         {boxMetaPreview && (
                           <span
                             title={`Metadata: ${boxMetaPreview}`}
-                            aria-label={`Box ${i + 1} has metadata`}
+                            aria-label={`Box ${num} has metadata`}
                             className="inline-flex text-muted-foreground"
                           >
                             <Tag className="h-2.5 w-2.5" />
                           </span>
                         )}
-                        {i + 1}
+                        {num}
                       </span>
                     </TableCell>
                     <TableCell className="px-1.5 py-0.5">{predicted ? "pred" : "user"}</TableCell>
                     <TableCell className="px-1.5 py-0.5 text-right tabular-nums">
                       {predicted ? (box as PredictedBoundingBox).score.toFixed(2) : "—"}
+                    </TableCell>
+                    <TableCell className="px-1.5 py-0.5 max-w-24 truncate text-muted-foreground" title={src.tip}>
+                      {src.text}
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
                       <span className="flex items-center">
@@ -177,7 +262,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                           <Button
                             variant="ghost"
                             size="icon-xs"
-                            aria-label={`Accept box ${i + 1}`}
+                            aria-label={`Accept box ${num}`}
                             title="Accept: make it a user box"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -192,7 +277,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                         <Button
                           variant="ghost"
                           size="icon-xs"
-                          aria-label={`${predicted ? "Reject" : "Delete"} box ${i + 1}`}
+                          aria-label={`${predicted ? "Reject" : "Delete"} box ${num}`}
                           title={predicted ? "Reject: delete this predicted box" : "Delete box"}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -204,11 +289,15 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                       </span>
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
-                      <CategoryInput box={box} index={i} />
+                      <CategoryInput
+                        box={box}
+                        index={i}
+                        color={box.category ? (box.category === ignore ? "#94a3b8" : categoryColor(labels, box.category)) : null}
+                      />
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
                       <select
-                        aria-label={`Box ${i + 1} track`}
+                        aria-label={`Box ${num} track`}
                         className={select}
                         value={box.track ? tracks.indexOf(box.track) : -1}
                         onClick={(e) => e.stopPropagation()}
@@ -227,7 +316,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
                       <select
-                        aria-label={`Box ${i + 1} linked instance`}
+                        aria-label={`Box ${num} linked instance`}
                         className={select}
                         value={linkedIdx}
                         onClick={(e) => e.stopPropagation()}
@@ -240,11 +329,14 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                         }}
                       >
                         <option value={-1}>none</option>
-                        {labeledFrame?.instances.map((_, k) => (
-                          <option key={k} value={k}>
-                            {instanceOptionLabel(labeledFrame, k)}
-                          </option>
-                        ))}
+                        {labeledFrame?.instances.map((inst, k) =>
+                          // An accepted prediction is hidden; keep it only for a box already linked to it.
+                          usedPoses.has(inst as PredictedInstance) && k !== linkedIdx ? null : (
+                            <option key={k} value={k}>
+                              {instanceOptionLabel(labeledFrame, k)}
+                            </option>
+                          ),
+                        )}
                       </select>
                     </TableCell>
                   </TableRow>

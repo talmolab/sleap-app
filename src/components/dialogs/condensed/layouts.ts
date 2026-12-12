@@ -103,6 +103,8 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
           { id: "field-cropsize", wide: true },
           { id: "field-usenegativeframes", wide: true },
           "field-negativelossweight",
+          // A box detector's own data settings (empty validation frames, classes, ignore regions).
+          { id: "head-detector-data", wide: true },
         ],
       },
       {
@@ -114,6 +116,8 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
           { id: "field-gaussiannoise", wide: true },
           { id: "field-contrast", wide: true },
           { id: "field-brightness", wide: true },
+          // A box detector's zoom-out and DETR augmentation.
+          { id: "head-detector-augmentation", wide: true },
         ],
       },
       {
@@ -128,6 +132,8 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
           "field-onlinemining",
           "field-minhardkeypoints",
           "field-maxhardkeypoints",
+          // A box detector's Best model by.
+          { id: "head-detector-optimization", wide: true },
         ],
       },
     ],
@@ -137,6 +143,8 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
         items: [
           { id: "field-backbone", wide: true },
           "field-backbonesize",
+          // A DETR detector's input size, queries, decoder and starting weights.
+          { id: "head-detr-model", wide: true },
           { id: "field-pretrainedweights", wide: true },
           "field-stemstride",
           "field-maxstride",

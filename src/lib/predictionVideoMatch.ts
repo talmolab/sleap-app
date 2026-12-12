@@ -3,9 +3,11 @@ import { VideoMatcher, type Labels, type Video } from "@talmolab/sleap-io.js";
 /**
  * Which project video(s) an inference run predicted on: one video's index, or
  * `"project"` for a run on the project .slp, whose output keeps the project's
- * video order.
+ * video order, or `"copy"` for a run on a temporary copy of the project (a
+ * "Poses on Boxes" run, #659): same order, but an embedded video's file name
+ * is the copy's, so videos pair by position alone.
  */
-export type PredictionVideoTarget = number | "project";
+export type PredictionVideoTarget = number | "project" | "copy";
 
 /** The target of a run with this `videoIndex` (a spec's `video_index`, or a config's). */
 export function videoTargetOf(videoIndex: number | "all" | undefined): PredictionVideoTarget {
@@ -27,6 +29,8 @@ export function knownPredictionVideos(
   const known = new Map<Video, Video>();
   if (typeof target === "number" && predictionVideos.length === 1 && projectVideos[target]) {
     known.set(predictionVideos[0], projectVideos[target]);
+  } else if (target === "copy" && predictionVideos.length === projectVideos.length) {
+    predictionVideos.forEach((v, i) => known.set(v, projectVideos[i]));
   } else if (predictionVideos.length === projectVideos.length) {
     predictionVideos.forEach((v, i) => {
       if (v.matchesPath(projectVideos[i], false)) known.set(v, projectVideos[i]);
@@ -65,4 +69,34 @@ export function predictionVideoMatcher(
     return byBasename(incoming, candidates, opts);
   };
   return matcher;
+}
+
+/**
+ * Drop `predictions`' frames that `project` counts as user-labeled
+ * (`LabeledFrame.isUserLabeled`: a user pose, box, centroid, mask, ROI or the
+ * negative flag), in place, before they are merged. Returns how many frames
+ * were dropped.
+ *
+ * sleap-nn's `--exclude_user_labeled` only skips frames with a user pose, so a
+ * box detector re-predicted every frame whose boxes the user had drawn.
+ */
+export async function dropPredictionsOnUserLabeledFrames(
+  predictions: Labels,
+  project: Labels,
+  target?: PredictionVideoTarget,
+): Promise<number> {
+  const m = predictionVideoMatcher(predictions, project, target);
+  const matcher = m === "basename" ? new VideoMatcher("basename") : m;
+  const videoOf = new Map<Video, Video | null>();
+  for (const v of predictions.videos) {
+    videoOf.set(v, await matcher.findMatch(v, project.videos, { labelsIncoming: predictions, labelsBase: project }));
+  }
+  const before = predictions.labeledFrames.length;
+  predictions.labeledFrames = predictions.labeledFrames.filter((lf) => {
+    const video = videoOf.get(lf.video);
+    if (!video) return true;
+    const own = project.find({ video, frameIdx: lf.frameIdx })[0];
+    return !own?.isUserLabeled;
+  });
+  return before - predictions.labeledFrames.length;
 }

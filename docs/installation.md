@@ -196,7 +196,7 @@ The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
 version), links to release notes, and offers **Update** when a newer version is
 out, and **Reinstall** at any time.
 Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
-releases `<0.5`), **Latest** (`>=0.4.0a0,<0.5` with `sleap-io >=0.10.0a0`, for
+releases `<0.5`), **Latest** (`>=0.4.0a4,<0.5` with `sleap-io >=0.10.0a0`, for
 native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
 **Dev** ([a branch](#dev-branches)). `uv` itself and `sleap-connect` can be
 updated from the same panel; `sleap-connect` has its own channel, **Latest** or

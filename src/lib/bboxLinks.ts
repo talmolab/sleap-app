@@ -9,7 +9,7 @@
  * box are no longer paired. sleap-nn's `topdown_bbox` pipeline then crops that
  * instance from its keypoints instead of from its box.
  */
-import { PredictedInstance, type Labels, type LabeledFrame } from "@talmolab/sleap-io.js";
+import { PredictedInstance, type Instance, type Labels, type LabeledFrame } from "@talmolab/sleap-io.js";
 
 /**
  * Fix links on `lf` after instances were removed or replaced. A box linked to
@@ -31,6 +31,42 @@ export function repairBboxLinks(lf: LabeledFrame): number {
     changed++;
   }
   return changed;
+}
+
+/** Whether two instances hold the same points (NaN equals NaN) and score. */
+function sameInstanceData(a: Instance, b: Instance): boolean {
+  if (a.constructor !== b.constructor || a.points.length !== b.points.length) return false;
+  if (a instanceof PredictedInstance && a.score !== (b as PredictedInstance).score) return false;
+  const same = (u: number, v: number) => u === v || (Number.isNaN(u) && Number.isNaN(v));
+  return a.points.every((p, i) => same(p.xy[0], b.points[i].xy[0]) && same(p.xy[1], b.points[i].xy[1]));
+}
+
+/**
+ * After `Labels.merge`: point boxes and centroids that came in with a merged
+ * pose at that pose's copy in the frame. The merge copies every merged-in
+ * instance but leaves the annotations linked to the originals, which are not
+ * in the project (fixed in sleap-io.js by remapping `instance` in merge; this
+ * covers released versions without it). A link whose original has no copy
+ * with the same points and score is left for {@link repairBboxLinks}.
+ * Returns how many links moved.
+ */
+export function relinkMergedAnnotations(labels: Labels): number {
+  let moved = 0;
+  for (const lf of labels.labeledFrames) {
+    if (lf.bboxes.length === 0 && lf.centroids.length === 0) continue;
+    const present = new Set<Instance>(lf.instances);
+    const taken = new Set<Instance>();
+    for (const ann of [...lf.bboxes, ...lf.centroids]) {
+      const linked = ann.instance;
+      if (!linked || present.has(linked)) continue;
+      const copy = lf.instances.find((inst) => !taken.has(inst) && sameInstanceData(inst, linked));
+      if (!copy) continue;
+      ann.instance = copy;
+      taken.add(copy);
+      moved++;
+    }
+  }
+  return moved;
 }
 
 /** {@link repairBboxLinks} on every frame of the project. */

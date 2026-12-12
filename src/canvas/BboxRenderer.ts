@@ -10,6 +10,7 @@
  */
 import { PredictedBoundingBox, type BoundingBox } from "@talmolab/sleap-io.js";
 import { getPaletteColor, getTrackColor, type RGB } from "@/lib/colorPalettes";
+import { isCrowdBox } from "@/lib/boxCategories";
 import { UNCOLORED_PREDICTED_NODE_COLOR } from "./SkeletonRenderer";
 
 /** One box, ready to draw. */
@@ -34,6 +35,10 @@ export interface RenderedBbox {
    * project: dotted, thinner, no caption, and never hit-tested.
    */
   isDerived?: boolean;
+  /** An ignore region (the project's ignore category, #659): dash-dot, no fill, "ignore" caption. */
+  isIgnore?: boolean;
+  /** A COCO crowd box (`metadata.iscrowd`): never a training target. */
+  isCrowd?: boolean;
 }
 
 /** True when any corner is NaN (sleap-io's degenerate/empty box). */
@@ -53,16 +58,20 @@ export interface BuildBboxOptions {
   colorFor: (box: BoundingBox, index: number) => RGB;
   /** Currently selected box, if any. */
   selected?: BoundingBox | null;
+  /** The project's ignore category (#659), if any. */
+  ignoreCategory?: string | null;
+  /** Boxes not to draw: predictions a label took over (lib/usedPredictions). */
+  hidden?: ReadonlySet<BoundingBox>;
 }
 
-/** Turn a frame's boxes into image-space geometry. Empty boxes are skipped. */
+/** Turn a frame's boxes into image-space geometry. Empty and `hidden` boxes are skipped. */
 export function buildRenderedBboxes(
   boxes: readonly BoundingBox[],
   opts: BuildBboxOptions,
 ): RenderedBbox[] {
   const out: RenderedBbox[] = [];
   boxes.forEach((box, index) => {
-    if (isEmptyBbox(box)) return;
+    if (isEmptyBbox(box) || opts.hidden?.has(box)) return;
     const corners = box.corners.map(
       ([x, y]) => opts.toImage(x, y) as [number, number],
     );
@@ -76,6 +85,8 @@ export function buildRenderedBboxes(
       score: isPredicted ? (box as PredictedBoundingBox).score : undefined,
       label: box.category || box.track?.name || null,
       isSelected: !!opts.selected && box === opts.selected,
+      isIgnore: !!opts.ignoreCategory && box.category === opts.ignoreCategory,
+      isCrowd: isCrowdBox(box),
     });
   });
   return out;
@@ -87,8 +98,9 @@ export function bboxCaption(box: RenderedBbox): string | null {
     box.score !== undefined && Number.isFinite(box.score)
       ? box.score.toFixed(2)
       : null;
-  if (box.label && score) return `${box.label} ${score}`;
-  return box.label ?? score;
+  const label = box.isIgnore ? `${box.label ?? ""} (ignore)`.trim() : box.isCrowd ? `${box.label ?? ""} (crowd)`.trim() : box.label;
+  if (label && score) return `${label} ${score}`;
+  return label ?? score;
 }
 
 export interface BboxRenderOptions {
@@ -131,7 +143,13 @@ export function renderBboxes(
     ctx.lineWidth = (box.isSelected ? 3 : box.isDerived ? 1.25 : 2) * px;
     ctx.strokeStyle = css(box.color, box.isDerived ? 0.8 : 1);
     ctx.setLineDash(
-      box.isDerived ? [1.5 * px, 3 * px] : box.isPredicted ? [6 * px, 4 * px] : [],
+      box.isDerived
+        ? [1.5 * px, 3 * px]
+        : box.isIgnore
+          ? [8 * px, 3 * px, 1.5 * px, 3 * px]
+          : box.isPredicted
+            ? [6 * px, 4 * px]
+            : [],
     );
     ctx.stroke();
 
@@ -204,6 +222,9 @@ export function renderBboxPreview(
   ctx.restore();
 }
 
+/** Color of ignore-region boxes (#659): a neutral grey, so they read as "not an animal". */
+export const IGNORE_BBOX_COLOR: RGB = [148, 163, 184];
+
 /** Color of every box without a track: a bright blue that stands out on greyscale video. */
 export const UNTRACKED_BBOX_COLOR: RGB = [56, 189, 248];
 
@@ -215,6 +236,8 @@ export const UNTRACKED_BBOX_COLOR: RGB = [56, 189, 248];
  * - coloring by instance: the linked pose instance's color, else the palette
  *   color for the box's position (as an unlinked instance would get);
  * - on a track (its own, or its linked instance's): the track's color;
+ * - an ignore-region box: grey ({@link IGNORE_BBOX_COLOR});
+ * - no track but a category: the category's color (#659);
  * - no track: one bright blue for every box ({@link UNTRACKED_BBOX_COLOR}).
  *   Not the grey untracked poses get: most videos are greyscale, and a thin
  *   grey outline disappears into them.
@@ -231,7 +254,12 @@ export function bboxColor(opts: {
   tracks: readonly unknown[];
   palette: string;
   trackColorOverrides?: Record<string, string> | null;
+  /** The box's category color (#659), when it has a category. */
+  categoryColor?: RGB | null;
+  /** The box is an ignore region. */
+  isIgnore?: boolean;
 }): RGB {
+  if (opts.isIgnore) return IGNORE_BBOX_COLOR;
   if (opts.isPredicted && !opts.colorPredicted) return UNCOLORED_PREDICTED_NODE_COLOR;
   if (opts.colorTarget === "instance") {
     return opts.linkedInstanceColor ?? getPaletteColor(opts.palette, opts.index);
@@ -240,5 +268,5 @@ export function bboxColor(opts: {
     const idx = opts.tracks.indexOf(opts.track);
     return getTrackColor(opts.palette, idx >= 0 ? idx : opts.index, opts.track.name ?? null, opts.trackColorOverrides);
   }
-  return UNTRACKED_BBOX_COLOR;
+  return opts.categoryColor ?? UNTRACKED_BBOX_COLOR;
 }

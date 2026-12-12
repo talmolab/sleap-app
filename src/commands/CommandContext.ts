@@ -6,7 +6,12 @@
  * to update. Includes frame-level undo/redo via instance snapshots.
  */
 
-import { LabeledFrame, type Instance } from "@talmolab/sleap-io.js";
+import { Category, LabeledFrame, type Instance, type Labels } from "@talmolab/sleap-io.js";
+
+/** The category catalog, by value (see `UndoSnapshot.categories`). */
+function captureCategories(labels: Labels): { name: string; metadata: Record<string, string> }[] {
+  return (labels.categories ?? []).map((c) => ({ name: c.name, metadata: { ...c.metadata } }));
+}
 import { useAppStore, type AppState } from "../stores/appStore";
 import { UpdateTopic } from "../types";
 import type { Skeleton, SuggestionFrame, Track, Video } from "../types";
@@ -151,6 +156,12 @@ interface UndoSnapshot {
   tracks: Track[];
   /** Track names captured by value, so a rename (SetTrackName) is undoable. */
   trackNames: string[];
+  /**
+   * The box category catalog (`Labels.categories`) captured by value (name and
+   * metadata of each entry), so adding, renaming, recoloring or removing a
+   * category is undoable (#659). Optional: snapshots taken without labels.
+   */
+  categories?: { name: string; metadata: Record<string, string> }[];
   /**
    * The project's skeletons, by reference, so undo reverts a merge or Add
    * Skeleton that added one.
@@ -388,6 +399,7 @@ export class CommandContext {
       trackRefs: null,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      categories: labels ? captureCategories(labels) : [],
       skeletons: labels ? [...labels.skeletons] : [],
       selectedIdx,
       activeVideo: video,
@@ -423,6 +435,7 @@ export class CommandContext {
       trackRefs: null,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      categories: labels ? captureCategories(labels) : [],
       skeletons: labels ? [...labels.skeletons] : [],
       ...(opts?.projectLists && labels
         ? { videos: [...labels.videos], suggestions: [...labels.suggestions] }
@@ -484,6 +497,7 @@ export class CommandContext {
       trackRefs: null,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      categories: labels ? captureCategories(labels) : [],
       skeletons: labels ? [...labels.skeletons] : [],
       selectedIdx,
       activeVideo,
@@ -537,6 +551,7 @@ export class CommandContext {
       editedFrames,
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      categories: labels ? captureCategories(labels) : [],
       skeletons: labels ? [...labels.skeletons] : [],
       ...(opts?.suggestions && labels ? { suggestions: [...labels.suggestions] } : {}),
       selectedIdx,
@@ -575,6 +590,7 @@ export class CommandContext {
       },
       tracks: labels ? [...labels.tracks] : [],
       trackNames: labels ? labels.tracks.map((t) => t.name) : [],
+      categories: labels ? captureCategories(labels) : [],
       skeletons: labels ? [...labels.skeletons] : [],
       selectedIdx,
       activeVideo: video,
@@ -674,6 +690,9 @@ export class CommandContext {
     });
     if (snapshot.videos) labels.videos = [...snapshot.videos];
     labels.skeletons = [...snapshot.skeletons];
+    if (snapshot.categories) {
+      labels.categories = snapshot.categories.map((c) => new Category({ name: c.name, metadata: { ...c.metadata } }));
+    }
     if (snapshot.suggestions) labels.suggestions = [...snapshot.suggestions];
 
     if (snapshot.allFrames) {

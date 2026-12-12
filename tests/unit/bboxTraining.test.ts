@@ -94,7 +94,12 @@ describe("box model types: slots and presets", () => {
     expect(detectors.map((p) => p.filename)).toEqual([
       "baseline.bbox_centernet.yaml",
       "baseline.bbox_ssd.yaml",
+      "baseline.bbox_detr_dinov3_s.yaml",
+      "baseline.bbox_detr_dinov3_b.yaml",
+      "baseline.bbox_detr_rfdetr_n.yaml",
+      "baseline.bbox_detr_rfdetr_s.yaml",
       "baseline.bbox_detr.yaml",
+      "baseline.bbox_detr_rfdetr_l.yaml",
     ]);
     // The detector style is picked by preset; CenterNet is the default whatever the RF tier.
     expect(getRecommendedProfileForHead("bbox", { tier: "large" } as never)?.filename).toBe("baseline.bbox_centernet.yaml");
@@ -500,7 +505,7 @@ describe("sleap-nn 0.4: bbox_detr, pretrained backbones, and per-stage export", 
       "onnx",
       "fp16",
     );
-    expect(bboxJobs).toEqual([
+    expect("jobs" in bboxJobs && bboxJobs.jobs).toEqual([
       { modelPaths: ["/m/det"], outputDir: "/m/exported/detector", format: "onnx", precision: "fp16" },
       { modelPaths: ["/m/pose"], outputDir: "/m/exported/pose", format: "onnx", precision: "fp16", networkOnly: true },
     ]);
@@ -512,8 +517,12 @@ describe("sleap-nn 0.4: bbox_detr, pretrained backbones, and per-stage export", 
       "tensorrt",
       "bf16",
     );
-    expect(classicJobs).toEqual([
+    expect("jobs" in classicJobs && classicJobs.jobs).toEqual([
       { modelPaths: ["/m/centroid", "/m/ci"], outputDir: "/m/exported", format: "tensorrt", precision: "bf16" },
     ]);
+
+    // A detector can't feed an exported multi-class top-down model yet.
+    const idJobs = planPostTrainingExports("top_down_bbox_id", ["/m/det", "/m/id"], "/m/exported", "onnx");
+    expect("problem" in idJobs && idJobs.problem).toMatch(/only a centered-instance model/);
   });
 });

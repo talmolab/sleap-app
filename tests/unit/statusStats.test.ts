@@ -5,6 +5,7 @@
 import { describe, it, expect } from "../bun-test";
 import { instancesToShowCount, computeStatusStats, formatLabeledCount } from "@/lib/statusStats";
 import type { Labels, Video, LabeledFrame } from "@/types";
+import { Instance, LabeledFrame as RealLabeledFrame, PredictedInstance, Skeleton, Track, Video as RealVideo } from "@talmolab/sleap-io.js";
 
 /** A labeled frame whose getters mimic sleap-io.js semantics. */
 function mockLF(opts: {
@@ -39,15 +40,41 @@ describe("instancesToShowCount", () => {
     expect(instancesToShowCount(null)).toBe(0);
   });
 
+  // Real frames: the rule is PyQt's get_unused_predictions (lib/usedPredictions).
+  const sk = new Skeleton({ nodes: ["a"], name: "s" });
+  const v = new RealVideo({ filename: "/v/a.mp4", backendMetadata: { shape: [5, 8, 8, 1] }, openBackend: false });
+  const pred = (track?: Track) => {
+    const p = PredictedInstance.fromArray([[1, 1]], sk, 0.9);
+    if (track) p.track = track;
+    return p;
+  };
+  const user = (from?: PredictedInstance, track?: Track) => {
+    const u = new Instance({ skeleton: sk, points: Instance.fromArray([[1, 1]], sk).points, fromPredicted: from ?? null });
+    if (track) u.track = track;
+    return u;
+  };
+
   it("counts user instances plus unused predictions", () => {
-    const lf = mockLF({ video: vidA, user: 2, unusedPred: 1 });
+    const lf = new RealLabeledFrame({ video: v, frameIdx: 0, instances: [user(), user(), pred()] });
     expect(instancesToShowCount(lf)).toBe(3);
   });
 
   it("excludes predictions superseded by a user instance (only unused counted)", () => {
-    // 1 user instance, 0 unused predictions => 1 (the superseded prediction is not counted)
-    const lf = mockLF({ video: vidA, user: 1, unusedPred: 0 });
+    const p = pred();
+    const lf = new RealLabeledFrame({ video: v, frameIdx: 0, instances: [user(p), p] });
     expect(instancesToShowCount(lf)).toBe(1);
+  });
+
+  it("counts a tracked prediction no user instance took over", () => {
+    // sleap-io.js's own getter counted this one as used (its own track).
+    const lf = new RealLabeledFrame({ video: v, frameIdx: 0, instances: [pred(new Track("a"))] });
+    expect(instancesToShowCount(lf)).toBe(1);
+  });
+
+  it("on a tracked frame, a user instance on a prediction's track takes it over", () => {
+    const t = new Track("a");
+    const lf = new RealLabeledFrame({ video: v, frameIdx: 0, instances: [user(undefined, t), pred(t), pred(new Track("b"))] });
+    expect(instancesToShowCount(lf)).toBe(2);
   });
 });
 

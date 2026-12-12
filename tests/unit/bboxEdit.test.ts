@@ -12,15 +12,17 @@ import {
   Skeleton,
   Track,
   UserBoundingBox,
+  PredictedBoundingBox,
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
 import { AddBbox, DeleteBbox, SetBboxGeometry, SetBboxProps } from "@/commands/bboxCommands";
+import { DeleteSelectedInstance } from "@/commands/editCommands";
 import { useAppStore } from "@/stores/appStore";
 import { classifyDirty } from "@/lib/autosaveDirty";
 import { applyDeltas, buildBaseIndex, encodeFrameDelta } from "@/lib/autosaveJournal";
 import { frameHasContent } from "@/lib/frameLabeling";
 import type { RenderedBbox } from "@/canvas/BboxRenderer";
-import { dragRect, handleCursor, hitTestBbox, rectFromPoints } from "@/lib/bboxEditing";
+import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, rectFromPoints } from "@/lib/bboxEditing";
 import { instanceInsideRect } from "@/lib/bboxLinking";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 
@@ -41,6 +43,17 @@ function rb(index: number, x1: number, y1: number, x2: number, y2: number, isRot
     isSelected: false,
   };
 }
+
+describe("bboxAtPoint (double-click to accept a predicted box)", () => {
+  const outer = rb(0, 0, 0, 100, 100);
+  const inner = rb(1, 20, 20, 40, 40);
+  it("finds a box by its border, or the innermost box containing the point", () => {
+    expect(bboxAtPoint([outer, inner], 100, 50, 2)?.index).toBe(0);
+    expect(bboxAtPoint([outer, inner], 30, 30, 2)?.index).toBe(1);
+    expect(bboxAtPoint([outer, inner], 70, 70, 2)?.index).toBe(0);
+    expect(bboxAtPoint([outer, inner], 150, 150, 2)).toBeNull();
+  });
+});
 
 describe("hitTestBbox", () => {
   const boxes = [rb(0, 10, 10, 50, 50), rb(1, 40, 40, 90, 90)];
@@ -178,6 +191,13 @@ describe("box commands", () => {
     expect([lf.bboxes[0].x1, lf.bboxes[0].x2]).toEqual([0, 10]);
   });
 
+  it("SetBboxGeometry leaves a predicted box alone until it is accepted", async () => {
+    const { lf } = setup();
+    lf.bboxes.push(new PredictedBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10, score: 0.9 }));
+    await ctx.execute(SetBboxGeometry, { index: 0, x1: 5, y1: 6, x2: 25, y2: 36 });
+    expect(lf.bboxes[0].xyxy).toEqual([0, 0, 10, 10]);
+  });
+
   it("DeleteBbox removes the box and clears selection; a now-empty frame is kept but shows as unlabeled", async () => {
     const { labels, lf, video } = setup();
     lf.instances = [];
@@ -192,6 +212,31 @@ describe("box commands", () => {
     expect(useAppStore.getState().labeledFrame).toBeNull();
     expect(ctx.undo()).toBe(true);
     expect(labels.find({ video, frameIdx: 0 })[0].bboxes).toHaveLength(1);
+  });
+
+  it("Delete Instance deletes the selected box, in one undo step, and leaves the poses", async () => {
+    const { lf, inst } = setup();
+    lf.bboxes.push(new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }));
+    lf.bboxes.push(new UserBoundingBox({ x1: 50, y1: 50, x2: 60, y2: 60 }));
+    useAppStore.getState().set("selectedBboxIdx", 1);
+    await ctx.execute(DeleteSelectedInstance);
+    expect(lf.bboxes.map((b) => b.x1)).toEqual([0]);
+    expect(lf.instances).toEqual([inst]);
+    expect(useAppStore.getState().selectedBboxIdx).toBeNull();
+    expect(ctx.undo()).toBe(true);
+    expect(lf.bboxes).toHaveLength(2);
+  });
+
+  it("Delete Instance deletes the pose when the pose was selected after the box", async () => {
+    const { lf, inst } = setup();
+    lf.bboxes.push(new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }));
+    useAppStore.getState().set("selectedBboxIdx", 0);
+    // Picking a pose (canvas or Instances panel) drops the box selection.
+    useAppStore.getState().setInstance(inst);
+    expect(useAppStore.getState().selectedBboxIdx).toBeNull();
+    await ctx.execute(DeleteSelectedInstance);
+    expect(lf.instances).toHaveLength(0);
+    expect(lf.bboxes).toHaveLength(1);
   });
 
   // Crash recovery: the deletion of a frame's last box must be journaled, or

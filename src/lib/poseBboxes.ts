@@ -31,6 +31,42 @@ export interface DerivePoseBboxOptions {
   padding: number;
   /** Also box predicted instances. sleap-nn's training boxes come from user instances only. */
   includePredicted?: boolean;
+  /**
+   * Also count points marked labeled but not visible (an occluded node with
+   * an estimated position, SLP format 3.0), as sleap-nn 0.4 does for
+   * `bbox_source: instances`. Off for older files: sleap-nn 0.4 clears the
+   * coordinates of their hidden points before it boxes them (see
+   * `poseBoxesUseLabeledPoints`).
+   */
+  labeledPoints?: boolean;
+}
+
+/**
+ * Whether boxes around poses count labeled-but-hidden points, as sleap-nn 0.4
+ * does for an SLP 3.0 file (its points carry separate `labeled` / `visible`
+ * flags). In an older file a hidden point is only hidden, and sleap-nn 0.4
+ * clears its coordinates, so only visible points count.
+ */
+export function poseBoxesUseLabeledPoints(labels: { sourceFormat?: { formatId?: number } | null } | null | undefined): boolean {
+  return (labels?.sourceFormat?.formatId ?? 0) >= 3;
+}
+
+/** The tight box of an instance's visible points plus its labeled hidden ones, padded; null when it has no extent. */
+function labeledPointsBox(instance: Instance, padding: number): BoundingBox | null {
+  let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+  for (const p of instance.points) {
+    const [x, y] = p.xy;
+    if (!(p.visible || p.labeled) || !Number.isFinite(x) || !Number.isFinite(y)) continue;
+    x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y);
+  }
+  if (!(x2 - x1 > 0 || y2 - y1 > 0) && !(padding > 0 && Number.isFinite(x1))) return null;
+  // Same box type and link as `toBbox` gives (user box for a user instance).
+  const box = instance.toBbox({ mode: "tight", padding: 0 });
+  box.x1 = x1 - padding;
+  box.y1 = y1 - padding;
+  box.x2 = x2 + padding;
+  box.y2 = y2 + padding;
+  return box;
 }
 
 /** Padding as sleap-nn accepts it: a finite number ≥ 0. */
@@ -68,9 +104,9 @@ export function derivePoseBboxes(lf: LabeledFrame, opts: DerivePoseBboxOptions):
     const predicted = instance instanceof PredictedInstance;
     if (predicted && !opts.includePredicted) continue;
     if (userBoxed.has(instance)) continue;
-    if (instance.isEmpty) continue;
-    const box = instance.toBbox({ mode: "tight", padding });
-    if (box.isEmpty || !(box.width > 0) || !(box.height > 0)) continue;
+    if (instance.isEmpty && !opts.labeledPoints) continue;
+    const box = opts.labeledPoints ? labeledPointsBox(instance, padding) : instance.toBbox({ mode: "tight", padding });
+    if (!box || box.isEmpty || !(box.width > 0) || !(box.height > 0)) continue;
     if (predicted && predictedBoxes.get(instance)?.some((b) => sameExtent(b, box))) continue;
     out.push({ instance, box });
   }
@@ -92,12 +128,23 @@ export interface DrawnBoxCoverage {
  * (`frame_user_bboxes`): only user boxes with width and height > 0, and only
  * user instances with a visible point.
  */
-export function drawnBoxCoverage(labels: { labeledFrames: readonly LabeledFrame[] }): DrawnBoxCoverage {
+export function drawnBoxCoverage(
+  labels: { labeledFrames: readonly LabeledFrame[] },
+  opts: {
+    /** The ignore-region category (#659): its boxes aren't animals, so they don't count. */
+    ignoreCategory?: string | null;
+    /** A detector with fixed classes counts only boxes of those categories (sleap-nn 0.4 skips the rest; no category = "object"). */
+    classes?: readonly string[] | null;
+  } = {},
+): DrawnBoxCoverage {
   let hasDrawnBoxes = false;
   let posesWithoutBoxes = 0;
   let partlyBoxed = 0;
+  const counts = (b: LabeledFrame["bboxes"][number]) =>
+    !(opts.ignoreCategory && b.category === opts.ignoreCategory) &&
+    (!opts.classes || opts.classes.length === 0 || opts.classes.includes(b.category || "object"));
   for (const lf of labels.labeledFrames) {
-    const boxes = lf.bboxes.filter((b) => !b.isPredicted && !b.isEmpty && b.width > 0 && b.height > 0).length;
+    const boxes = lf.bboxes.filter((b) => !b.isPredicted && !b.isEmpty && b.width > 0 && b.height > 0 && counts(b)).length;
     const poses = lf.instances.filter((i) => !(i instanceof PredictedInstance) && !i.isEmpty).length;
     if (boxes > 0) hasDrawnBoxes = true;
     if (poses > 0 && boxes === 0) posesWithoutBoxes++;

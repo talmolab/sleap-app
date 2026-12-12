@@ -44,6 +44,11 @@ export type PipelineType =
   /** Box detector + multi-class top-down model: poses and identities, cropped to each predicted box. */
   | "top-down-bbox-id"
   /**
+   * One box-crop pose model on boxes given to it (sleap-nn 0.4 `predict
+   * --boxes`, #659): no detector runs. See `InferenceConfig.givenBoxes`.
+   */
+  | "pose-from-boxes"
+  /**
    * A centroid model alone (sleap-nn >= 0.3.5): one point per animal. On a
    * 1-node skeleton that point is the whole pose (a predicted instance); on a
    * larger skeleton it's a `PredictedCentroid` (see `centroidOutput`).
@@ -126,6 +131,23 @@ export interface InferenceConfig {
   poseNmsBoxIou?: number | null;
   /** Output .slp file layout (`--slp_version`, sleap-nn >= 0.4.0a0). */
   slpVersion?: InferenceSlpVersion;
+  /**
+   * "Poses on Boxes" (`pose-from-boxes`): which boxes seed the pose model.
+   * "predicted": the project's predicted boxes; "drawn": the boxes drawn in
+   * the project; "gt": a box around each labeled pose (`--boxes gt`).
+   */
+  givenBoxes?: "predicted" | "drawn" | "gt";
+  /** The `.slp` holding the seed boxes, resolved when the run starts (not for "gt"). */
+  givenBoxesPath?: string | null;
+  /** `--box_score_threshold`: given boxes scoring below this are dropped. */
+  boxScoreThreshold?: number;
+  /** `--rescore_threshold`: with `--rescore`, keypoints scoring below this don't count (sleap-nn: 0.2). */
+  rescoreThreshold?: number | null;
+  /** Box pipelines: `--max_height` / `--max_width`, a smaller input for a DETR detector at inference. */
+  inferMaxHeight?: number | null;
+  inferMaxWidth?: number | null;
+  /** Box pipelines: false sends `--no-trim_instances` (sleap-nn >= 0.4.0a3 trims unused instance slots by default). */
+  trimInstances?: boolean;
   nPoints: number;
   maxEdgeLengthRatio: number;
   distPenaltyWeight: number;
@@ -281,6 +303,7 @@ interface InferenceState {
     mode?: ExistingPredictionsMode,
     trackOnly?: boolean,
     videoTarget?: PredictionVideoTarget,
+    opts?: MergeOptions,
   ) => Promise<void>;
   /** Explicit trigger for `pendingRemoteMerge` — see its own doc comment. */
   mergePendingRemoteResults: () => Promise<void>;
@@ -331,6 +354,7 @@ async function mergePredictionsIntoProject(
   trackOnly: boolean,
   videoTarget?: PredictionVideoTarget,
   skeleton?: Skeleton,
+  opts: MergeOptions = {},
 ): Promise<void> {
   console.log(
     "[inference] Loaded predictions: %d videos, %d labeled frames, %d tracks",
@@ -345,8 +369,23 @@ async function mergePredictionsIntoProject(
   if (trackOnly) {
     await commandContext.execute(MergeTracks, { retracked: predictions, videoTarget });
   } else {
-    await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skeleton });
+    await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skeleton, skipUserLabeled: opts.skipUserLabeled === true });
   }
+}
+
+/** How a run's predictions are merged, beyond the existing-predictions mode. */
+export interface MergeOptions {
+  /** Drop predictions on frames the project counts as user-labeled. */
+  skipUserLabeled?: boolean;
+}
+
+/**
+ * Merge options for `config`'s run. "Exclude user-labeled frames" on a box
+ * detector also skips the frames whose boxes the user drew: sleap-nn's
+ * `--exclude_user_labeled` only skips frames with a user pose.
+ */
+export function mergeOptionsFor(config: Pick<InferenceConfig, "excludeUserLabeled" | "pipeline" | "trackOnly">): MergeOptions {
+  return { skipUserLabeled: config.excludeUserLabeled && config.pipeline === "bbox" && !config.trackOnly };
 }
 
 /**
@@ -365,6 +404,7 @@ export async function loadAndMergePredictionBytes(
   videoTarget?: PredictionVideoTarget,
   /** Multi-skeleton run: the project skeleton these predictions belong to. */
   skeleton?: Skeleton,
+  opts: MergeOptions = {},
 ): Promise<void> {
   const predictions = await loadSlp(bytes, {
     openVideos: false,
@@ -376,7 +416,7 @@ export async function loadAndMergePredictionBytes(
     // not-labeled marks they carry, as for the project's own records.
     format3: "edit",
   });
-  await mergePredictionsIntoProject(predictions, mode, trackOnly, videoTarget, skeleton);
+  await mergePredictionsIntoProject(predictions, mode, trackOnly, videoTarget, skeleton, opts);
 }
 
 /**
@@ -644,6 +684,7 @@ async function runLocalSkeletonRuns(
             false,
             videoTargetOf(cfg.videoIndex),
             skeleton,
+            mergeOptionsFor(cfg),
           );
         }
       }
@@ -737,9 +778,15 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     // One skeleton of 1 node (several skeletons: configForSkeletonRun does it
     // per run): OKS / IoU can't score a single point (sleap-nn fails), so the
     // run uses point distance, which is what the panel shows for it.
-    const config: InferenceConfig = requested.skeletonRuns?.length
+    let config: InferenceConfig = requested.skeletonRuns?.length
       ? requested
       : configForNodeCount(requested, useAppStore.getState().skeleton?.nodes?.length);
+    // "Poses on Boxes" (#659) is one run over the project .slp: sleap-nn
+    // predicts every frame with a seed box, and refuses a video or frame
+    // selection with --boxes, so no per-video split or target applies.
+    if (config.pipeline === "pose-from-boxes") {
+      config = { ...config, videoIndex: "all", frameRange: "user_labeled", excludeUserLabeled: false };
+    }
     // Several skeletons (#99): one run per skeleton (config.skeletonRuns),
     // each merged under its own skeleton. Refuse what can't run that way.
     const multiSkeleton = (() => {
@@ -1126,6 +1173,9 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
                 result.outputPath,
                 mergeModeForRun(config.existingPredictions, merged++),
                 config.trackOnly,
+                undefined,
+                undefined,
+                mergeOptionsFor(config),
               );
             }
             if (!result.success) {
@@ -1176,6 +1226,8 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
                 mergeModeForRun(config.existingPredictions, runIndex++),
                 config.trackOnly,
                 vi,
+                undefined,
+                mergeOptionsFor(config),
               );
             }
           }
@@ -1200,7 +1252,9 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
               .loadAndMergeResults(
                 config.existingPredictions,
                 config.trackOnly,
-                videoTargetOf(config.videoIndex),
+                // "Poses on Boxes" read a temp copy of the project (same video order).
+                config.pipeline === "pose-from-boxes" && config.givenBoxes !== "gt" ? "copy" : videoTargetOf(config.videoIndex),
+                mergeOptionsFor(config),
               );
           }
         }
@@ -1220,6 +1274,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     mode: ExistingPredictionsMode = "replace",
     trackOnly = false,
     videoTarget?: PredictionVideoTarget,
+    opts: MergeOptions = {},
   ) => {
     const { outputPath } = useInferenceStore.getState();
     if (!outputPath) return;
@@ -1228,7 +1283,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       const platform = await getPlatform();
       const bytes = await platform.readFile(outputPath);
       console.log("[inference] Read predictions file: %d bytes from %s", bytes.byteLength, outputPath);
-      await loadAndMergePredictionBytes(bytes, outputPath, mode, trackOnly, videoTarget);
+      await loadAndMergePredictionBytes(bytes, outputPath, mode, trackOnly, videoTarget, undefined, opts);
 
       set({ status: "completed" });
       // Keep the "Complete" banner (checkmark, progress bar, log) on screen

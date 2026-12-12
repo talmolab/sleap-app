@@ -14,6 +14,7 @@
  * in/out handles, and the overlay/encoded toggles. Decode is coalesced to a
  * single in-flight read so scrubbing stays responsive on slow backends.
  */
+import { instancesToShow } from "@/lib/usedPredictions";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronFirst,
@@ -209,7 +210,7 @@ export function ClipPreview({
         if (frame) ctx.drawImage(frame, 0, 0, srcW, srcH, 0, 0, out.width, out.height);
         if (showOverlay && labels) {
           const lf = frameToLf.get(frameIdx);
-          const instances = buildExportRenderedInstances(lf?.instances ?? [], {
+          const instances = buildExportRenderedInstances(lf ? instancesToShow(lf) : [], {
             palette: overlay.palette,
             distinctlyColor: overlay.colorBy,
             colorPredicted: CLIP_COLOR_PREDICTED,

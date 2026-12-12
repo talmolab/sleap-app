@@ -6,9 +6,12 @@
  * SetInstancePointLocations, DeleteFramePredictions, ConvertPredictionToInstance.
  */
 
+import { unusedPredictions } from "@/lib/usedPredictions";
+import { linkPosesToDrawnBoxes, restoreSeedBoxes, snapshotSeedBoxes } from "@/lib/boxInference";
 import { frameHasContent } from "@/lib/frameLabeling";
-import { repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
-import { predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
+import { acceptPredictedPoses } from "@/lib/acceptPredictions";
+import { relinkMergedAnnotations, repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
+import { dropPredictionsOnUserLabeledFrames, predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { UpdateTopic, type InstancePlacementMethod } from "../types";
@@ -16,6 +19,7 @@ import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { useAppStore } from "../stores/appStore";
 import { toast } from "@/lib/notify";
+import { DeleteBbox } from "./bboxCommands";
 import {
   copyMetadata,
   copyPoint,
@@ -210,11 +214,23 @@ export const ToggleNegativeFrame: Command = {
   },
 };
 
-/** Remove the currently selected instance from its frame. */
+/**
+ * Remove the current selection from its frame: the selected box if there is
+ * one, else the selected instance.
+ *
+ * A box wins because it is the newer selection: clicking a pose clears the box
+ * selection (as does `setInstance`), but clicking a box keeps the pose
+ * selected. Same order as plain Delete/Backspace on the canvas.
+ */
 export const DeleteSelectedInstance: Command = {
   name: "DeleteSelectedInstance",
   topics: [UpdateTopic.Frame, UpdateTopic.Instance],
   execute(ctx: CommandContext) {
+    const box = ctx.state.selectedBboxIdx;
+    if (box !== null && box !== undefined) {
+      DeleteBbox.execute(ctx, { index: box });
+      return;
+    }
     const { labels, video, frameIdx, instance } = ctx.state;
     if (!labels || !video || !instance) return;
 
@@ -473,8 +489,9 @@ export const DeleteFramePredictions: Command = {
  *   instanceIdx: number - index of the predicted instance in the labeled frame
  *   markComplete?: boolean - mark every predicted node complete (Shift+double-click)
  *
- * Clones the predicted instance's points into a new user Instance,
- * replaces the predicted one in the frame, and selects the new instance.
+ * Clones the predicted instance's points into a new user Instance, puts it in
+ * the frame before the prediction (which stays, hidden behind it, as in PyQt
+ * SLEAP), and selects the new instance.
  */
 export const ConvertPredictionToInstance: Command = {
   name: "ConvertPredictionToInstance",
@@ -517,10 +534,11 @@ export const ConvertPredictionToInstance: Command = {
     }
     fillMissingPredictedNodes(userInstance);
 
-    // Replace the predicted instance with the user instance. A box linked to
-    // the prediction now belongs to the user instance.
-    lf.instances.splice(instanceIdx, 1, userInstance);
-    repairBboxLinks(lf);
+    // The user instance goes in before the prediction, which stays, hidden
+    // behind it, as in PyQt SLEAP (its score stays on record; see
+    // lib/usedPredictions). A predicted box linked to the prediction gets a
+    // user copy linked to the user instance.
+    if (acceptPredictedPoses(lf, [predicted], () => userInstance).size === 0) return;
 
     ctx.state.setLabeledFrame(lf);
     ctx.state.setInstance(userInstance);
@@ -712,10 +730,9 @@ export const MarkInstanceComplete: Command = {
  * Accept ALL predicted instances on the current frame as user instances in one
  * action (PyQt "Add Instances from All Predictions on Current Frame").
  *
- * REPLACE-in-place — each predicted instance is swapped for a cloned user
- * Instance at the same position — to match this app's single-instance
- * double-click accept ({@link ConvertPredictionToInstance}) rather than PyQt's
- * append-alongside. Non-predicted instances are left untouched. Provenance
+ * Each prediction no user instance took over yet gets a cloned user Instance
+ * right before it; the prediction stays, hidden behind it, as in PyQt SLEAP
+ * and the single accept ({@link ConvertPredictionToInstance}). Provenance
  * (fromPredicted) and track are preserved. Single-frame op → single-frame undo.
  */
 export const AddInstancesFromAllPredictions: Command = {
@@ -732,10 +749,9 @@ export const AddInstancesFromAllPredictions: Command = {
     if (frames.length === 0) return;
 
     const lf = frames[0];
-    const predictedCount = lf.instances.filter(
-      (inst) => inst instanceof PredictedInstance
-    ).length;
-    if (predictedCount === 0) {
+    // Predictions a user instance already took over stay as they are.
+    const pending = unusedPredictions(lf);
+    if (pending.length === 0) {
       toast.info("No predictions on this frame to accept.");
       return;
     }
@@ -744,23 +760,12 @@ export const AddInstancesFromAllPredictions: Command = {
     const snapshot = ctx.takeSnapshot("AddInstancesFromAllPredictions");
     ctx.pushUndoSnapshot(snapshot);
 
-    // Swap each predicted instance in place for a user Instance, keeping the
-    // fromPredicted link (Python-parity provenance) and track.
-    let firstConverted: Instance | null = null;
-    lf.instances = lf.instances.map((inst) => {
-      if (!(inst instanceof PredictedInstance)) return inst;
-      const userInstance = new Instance({
-        skeleton: inst.skeleton,
-        points: clonePredictedPoints(inst.points),
-        track: inst.track,
-        fromPredicted: inst,
-      });
-      copySourceMark(inst, userInstance);
-      fillMissingPredictedNodes(userInstance);
-      if (!firstConverted) firstConverted = userInstance;
-      return userInstance;
-    });
-    repairBboxLinks(lf);
+    // A user Instance before each prediction (fromPredicted link and track
+    // kept); the predictions stay, hidden behind them. Their predicted boxes
+    // get user copies.
+    const made = acceptPredictedPoses(lf, pending);
+    const predictedCount = made.size;
+    const firstConverted: Instance | null = made.values().next().value ?? null;
 
     ctx.state.setLabeledFrame(lf);
     if (firstConverted) ctx.state.setInstance(firstConverted);
@@ -782,10 +787,8 @@ export const AddInstancesFromAllPredictions: Command = {
  * `AddUserInstancesFromPredictions`; this is the per-project analogue of
  * `AddUserInstancesFromAllPredictions` in ../sleap/sleap/gui/commands.py).
  *
- * REPLACE-in-place per frame, same as the current-frame version above, for
- * internal consistency — PyQt appends the new user instance alongside the
- * prediction instead of replacing it; see that command's docstring for why
- * this app doesn't.
+ * Per frame as the current-frame version above: a user instance before each
+ * prediction, which stays hidden behind it (PyQt appends alongside likewise).
  */
 export const AddInstancesFromAllPredictionsInProject: Command = {
   name: "AddInstancesFromAllPredictionsInProject",
@@ -795,9 +798,7 @@ export const AddInstancesFromAllPredictionsInProject: Command = {
     const { labels } = ctx.state;
     if (!labels) return;
 
-    const framesWithPredictions = labels.labeledFrames.filter((lf) =>
-      lf.instances.some((inst) => inst instanceof PredictedInstance)
-    );
+    const framesWithPredictions = labels.labeledFrames.filter((lf) => unusedPredictions(lf).length > 0);
     if (framesWithPredictions.length === 0) {
       toast.info("No predictions in this project to accept.");
       return;
@@ -807,20 +808,8 @@ export const AddInstancesFromAllPredictionsInProject: Command = {
 
     let totalAccepted = 0;
     for (const lf of framesWithPredictions) {
-      lf.instances = lf.instances.map((inst) => {
-        if (!(inst instanceof PredictedInstance)) return inst;
-        const userInstance = new Instance({
-          skeleton: inst.skeleton,
-          points: clonePredictedPoints(inst.points),
-          track: inst.track,
-          fromPredicted: inst,
-        });
-        copySourceMark(inst, userInstance);
-        fillMissingPredictedNodes(userInstance);
-        totalAccepted++;
-        return userInstance;
-      });
-      repairBboxLinks(lf);
+      // As on one frame: user instances before the predictions, which stay.
+      totalAccepted += acceptPredictedPoses(lf, unusedPredictions(lf)).size;
     }
 
     ctx.pushUndoSnapshot(snapshot);
@@ -1164,6 +1153,8 @@ export type ExistingPredictionsMode = "clear_all" | "replace" | "keep";
  * "Existing predictions" mode (clear_all / replace / keep — default replace).
  * Pass `videoTarget` (the run's video, or "project") when the run is known, so
  * predictions land on the video they were made on; see predictionVideoMatcher.
+ * `skipUserLabeled`: drop the predictions on frames the project counts as
+ * user-labeled (see dropPredictionsOnUserLabeledFrames).
  */
 export const MergePredictions: Command = {
   name: "MergePredictions",
@@ -1183,6 +1174,8 @@ export const MergePredictions: Command = {
     const frame = mode === "replace" ? "replace_predictions" : "keep_both";
 
     const snapshot = ctx.takeAllFramesSnapshot("MergePredictions", { projectLists: true });
+    // "Poses on Boxes" returns its seed boxes without their source/category.
+    const seedBoxes = snapshotSeedBoxes(labels);
 
     // Several skeletons (#99): the predictions belong to the project skeleton
     // with the same node names, and the mode only touches THAT skeleton's
@@ -1217,8 +1210,12 @@ export const MergePredictions: Command = {
         mode,
         predictionVideoMatcher(predictions, labels, videoTarget),
       );
-      // Replaced or cleared predictions may have had boxes linked to them.
+      // Merged-in boxes still point at the predictions file's poses: move them
+      // to the poses' copies first, then fix links to replaced or cleared ones.
+      relinkMergedAnnotations(labels);
       repairAllBboxLinks(labels);
+      linkPosesToDrawnBoxes(labels);
+      restoreSeedBoxes(labels, seedBoxes);
       ctx.pushUndoSnapshot(snapshot);
       ctx.state.markChanged();
       ctx.state.bumpOverlayVersion();
@@ -1259,14 +1256,28 @@ export const MergePredictions: Command = {
     // sleap-nn's 1-node "centroid" skeleton but writes only centroids, and that
     // extra skeleton would make this a multi-skeleton project.
     dropUnusedSkeletons(predictions);
+    // "Exclude user-labeled frames" for a box detector: sleap-nn only skips
+    // frames with a user pose, so it also predicted the frames whose boxes the
+    // user drew. Leave those frames as they are.
+    if (params?.skipUserLabeled === true) {
+      const n = await dropPredictionsOnUserLabeledFrames(predictions, labels, videoTarget);
+      if (n > 0) console.log("[inference] Skipped %d user-labeled frame(s) the run predicted anyway", n);
+    }
 
     const result = await labels.merge(predictions, {
       track: "name",
       video: predictionVideoMatcher(predictions, labels, videoTarget),
       frame,
     });
-    // Replaced or cleared predictions may have had boxes linked to them.
+    // Merged-in boxes still point at the predictions file's poses: move them
+    // to the poses' copies first, then fix links to replaced or cleared ones.
+    relinkMergedAnnotations(labels);
     repairAllBboxLinks(labels);
+    // A "Poses on Boxes" run on drawn boxes (#659) returns each drawn box as a
+    // predicted copy linked to its pose: hand the pose to the drawn box and
+    // drop the copy. Only those copies share a drawn box's exact corners.
+    linkPosesToDrawnBoxes(labels);
+    restoreSeedBoxes(labels, seedBoxes);
     ctx.pushUndoSnapshot(snapshot);
     ctx.state.markChanged();
     // Merge mutates `labels` in place, so overlayVersion-gated consumers (the

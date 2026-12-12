@@ -11,6 +11,7 @@ import {
   findTrainedModels,
   pickModelsForPipeline,
   pipelineModelsProblem,
+  readModelHead,
   readModelHeadKey,
   type ModelFsAccess,
   type ModelDirEntry,
@@ -254,6 +255,18 @@ describe("readModelHeadKey", () => {
 
   it("is null when there is no config", async () => {
     expect(await readModelHeadKey("/m/missing", fs)).toBeNull();
+  });
+});
+
+describe("readModelHead", () => {
+  it("marks an sleap-nn export folder (model.onnx) as exported", async () => {
+    const fs = makeFs({
+      dirs: {},
+      files: { "/m/c/training_config.yaml": CENTROID_CFG, "/x/c/training_config.yaml": CENTROID_CFG, "/x/c/model.onnx": "" },
+      mtimes: {},
+    });
+    expect((await readModelHead("/m/c", fs))?.exported).toBe(false);
+    expect((await readModelHead("/x/c", fs))?.exported).toBe(true);
   });
 });
 
