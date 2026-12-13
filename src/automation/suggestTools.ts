@@ -7,12 +7,20 @@ import { changeNow, useAiChangeStore, type AiChange, type ChangeKind } from "@/s
 import { AutomationError } from "./errors";
 import { INSTANCE_ID, MAX_TRACK_NAME, NODES_SCHEMA, type EditOp, type NodePositions } from "./edits";
 import { textResult, type JsonSchema, type Tool, type ToolContext } from "./registry";
+import { editInFramePixels } from "./render";
+import { requireLabels } from "./qcFlags";
 
 export const REASON_ARG: JsonSchema = {
   type: "string",
   minLength: 1,
   maxLength: 500,
   description: "One short sentence the user will read, saying what is wrong and why this is right.",
+};
+/** Says node positions are in a picture's pixels; shared by the tools that place nodes. */
+export const RENDER_ID_ARG: JsonSchema = {
+  type: "string",
+  description:
+    "Optional: the render_id of a picture of this same frame (render_frame, render_flag or render_prediction). With it, nodes are [x, y] in THAT PICTURE'S PIXELS and the app converts them exactly; without it, nodes are in frame pixels.",
 };
 const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, maxItems: 200 };
 
@@ -32,13 +40,14 @@ export const proposeInstanceTool: Tool = {
   name: "propose_instance",
   level: "suggest",
   description:
-    "Propose a new labeled instance (pose) on a frame, e.g. an animal nobody labeled. Nodes by name in FRAME PIXELS (render_frame's origin and scale convert picture pixels: frame = origin + picture / scale). Nodes you leave out stay unplaced for the user. Optional track name (made if new).",
+    "Propose a new labeled instance (pose) on a frame, e.g. an animal nobody labeled. Nodes by name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (converted exactly). Nodes you leave out stay unplaced for the user. Optional track name (made if new).",
   inputSchema: {
     type: "object",
     properties: {
       video: { type: "integer", minimum: 0 },
       frame: { type: "integer", minimum: 0 },
       nodes: NODES_SCHEMA as unknown as JsonSchema,
+      render_id: RENDER_ID_ARG,
       track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
       reason: REASON_ARG,
     },
@@ -47,12 +56,20 @@ export const proposeInstanceTool: Tool = {
   },
   annotations: { title: "Propose an instance", ...PROPOSE },
   async handler(args, ctx) {
-    return propose(
-      "instance",
-      [{ op: "add_instance", video: args.video as number, frame: args.frame as number, nodes: args.nodes as NodePositions, track: (args.track as string) ?? null }],
-      args,
-      ctx,
+    // Stored in frame pixels, so the proposal doesn't depend on the render being remembered.
+    const op = editInFramePixels(
+      requireLabels(),
+      {
+        op: "add_instance",
+        video: args.video as number,
+        frame: args.frame as number,
+        nodes: args.nodes as NodePositions,
+        track: (args.track as string) ?? null,
+        render_id: args.render_id as string | undefined,
+      },
+      "propose_instance",
     );
+    return propose("instance", [op], args, ctx);
   },
 };
 
