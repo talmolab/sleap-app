@@ -555,6 +555,10 @@ export interface ConfigHyperparams {
    * when evaluation is on, else the validation loss).
    */
   bboxSelectMetric: BboxSelectMetric | null;
+  /** DETR: `data_config.ignore_box_category`, the box category that marks ignore regions (experimental). */
+  ignoreBoxCategory: string | null;
+  /** DETR: `data_config.ignore_box_min_cover`, how much of a predicted box must lie in an ignore box to be ignored. */
+  ignoreBoxMinCover: number;
 }
 
 /**
@@ -710,6 +714,8 @@ export const defaultHyperparams: ConfigHyperparams = {
   detrMultiScale: true,
   valNegativeFrames: false,
   bboxSelectMetric: null,
+  ignoreBoxCategory: null,
+  ignoreBoxMinCover: 0.5,
 };
 
 export interface ConfigFile {
@@ -1996,6 +2002,11 @@ export function applyHyperparamsToYaml(
     writeDetrHyperparams(hp, model, preprocessing, data, headConfigs.bbox_detr as Record<string, unknown>);
   }
   if (isDetector) writeDetectorOptions(hp, data, trainer, activeHeads.includes("bbox_detr"));
+  // Ignore regions are DETR-only in sleap-nn (anything else refuses the key).
+  if (activeHeads.includes("bbox_detr") && (hp.ignoreBoxCategory || "ignore_box_category" in data)) {
+    data.ignore_box_category = hp.ignoreBoxCategory;
+    data.ignore_box_min_cover = hp.ignoreBoxMinCover;
+  }
 
   // Spatial prompts (sleap-nn >= 0.4.0a3): drawn into a centered-instance
   // model's box crops, fed at inference by the DETR detector's keypoints.
@@ -2836,6 +2847,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           typeof preprocessing.crop_bbox_min_size === "number" ? preprocessing.crop_bbox_min_size : null,
         ...parseDetrHyperparams(modelConfig, preprocessing, headConfigs),
         ...parseDetectorOptions(dataConfig, evalConfig),
+        ignoreBoxCategory:
+          typeof dataConfig.ignore_box_category === "string" && dataConfig.ignore_box_category ? dataConfig.ignore_box_category : null,
+        ignoreBoxMinCover: typeof dataConfig.ignore_box_min_cover === "number" ? dataConfig.ignore_box_min_cover : 0.5,
       };
       // This computer's machine settings, and the default W&B entity/project
       // where the config names none (Preferences ▸ Compute).

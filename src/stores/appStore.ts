@@ -891,6 +891,10 @@ export interface AppState extends PoseStyleState {
   boxEvaluationOpen: boolean;
   /** Predict › Detect Boxes dialog (sleap-nn detect-boxes). */
   detectBoxesOpen: boolean;
+  /** Category given to boxes drawn with the Box tool (#659); null = none. */
+  defaultBboxCategory: string | null;
+  /** Labels › Bounding Boxes › Box Categories dialog. */
+  boxCategoriesOpen: boolean;
   /** While that dialog is open: the padding to preview on the canvas, else null. */
   bboxPosePreviewPadding: number | null;
   /** With `bboxPosePreviewPadding`: the dialog also boxes predicted instances. */
@@ -1530,6 +1534,8 @@ export const useAppStore = create<AppState>()(
       bboxFromPosesOpen: false,
       boxEvaluationOpen: false,
       detectBoxesOpen: false,
+      defaultBboxCategory: null,
+      boxCategoriesOpen: false,
       bboxPosePreviewPadding: null,
       bboxPosePreviewIncludePredicted: false,
 
