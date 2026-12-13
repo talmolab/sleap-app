@@ -10,6 +10,7 @@ import { enabledLevels } from "@/automation/levels";
 import { AutomationError } from "@/automation/errors";
 import { gridStep, labelDirections, MAX_EXACT_UPSCALE, pairDistances, planCrop } from "@/automation/coords";
 import {
+  autoLevels,
   clearRenders,
   clippedEqualizeLut,
   enhancePixels,
@@ -306,6 +307,42 @@ describe("levels window", () => {
     expect([mid[0], mid[10], mid[11], mid[19], mid[20], mid[255]]).toEqual([0, 0, Math.round(25.5), Math.round(229.5), 255, 255]);
     for (let v = 1; v < 256; v++) expect(mid[v]).toBeGreaterThanOrEqual(mid[v - 1]);
   });
+
+  // Why: fixed numbers fail when recordings differ in exposure; a picked window must follow the picture, give the
+  // dark and the bright group each its whole range, and ignore a few specks.
+  it("picks a window from the tones present: all of them, the darker group, or the brighter group", () => {
+    const hist = new Uint32Array(256);
+    for (let v = 20; v <= 50; v++) hist[v] = 400; // a dark animal
+    for (let v = 150; v <= 200; v++) hist[v] = 600; // a lighter floor
+    hist[0] = 3; // specks: under half a percent at each end
+    hist[255] = 3;
+    expect(autoLevels(hist, "auto")).toEqual([20, 200]);
+    expect(autoLevels(hist, "dark")).toEqual([20, 50]);
+    expect(autoLevels(hist, "bright")).toEqual([149, 200]);
+    // The same scene two stops darker gets the same treatment, which fixed numbers would not give.
+    const dim = new Uint32Array(256);
+    for (let v = 5; v <= 12; v++) dim[v] = 400;
+    for (let v = 38; v <= 50; v++) dim[v] = 600;
+    expect(autoLevels(dim, "dark")).toEqual([5, 12]);
+    expect(autoLevels(dim, "bright")).toEqual([37, 50]);
+  });
+
+  // Why: a window must always be usable (lo < hi); with nothing to spread, the picture is left as it is.
+  it("leaves a one-tone or empty picture unchanged and never returns an empty window", () => {
+    const flat = new Uint32Array(256);
+    flat[90] = 1000;
+    for (const mode of ["auto", "dark", "bright"] as const) {
+      expect(autoLevels(flat, mode)).toEqual([0, 255]);
+      expect(autoLevels(new Uint32Array(256), mode)).toEqual([0, 255]);
+    }
+    const two = new Uint32Array(256);
+    two[90] = 500;
+    two[91] = 500;
+    for (const mode of ["auto", "dark", "bright"] as const) {
+      const [lo, hi] = autoLevels(two, mode);
+      expect(lo).toBeLessThan(hi);
+    }
+  });
 });
 
 describe("marker labels", () => {
@@ -392,5 +429,11 @@ describe("render_frame crops and levels", () => {
       "RENDER_FAILED",
     );
     expect(await call({ levels: [0, 70] })).toBe("RENDER_FAILED");
+    // A picked window is accepted wherever numbers are; other words and bare numbers are not.
+    expect(await call({ levels: "dark" })).toBe("RENDER_FAILED");
+    expect(await call({ crops: [{ rect: box, levels: "bright" }, box], levels: "auto" })).toBe("RENDER_FAILED");
+    expect(await call({ levels: "darkest" })).toBe("BAD_INPUT");
+    expect(await call({ levels: 70 })).toBe("BAD_INPUT");
+    expect(await call({ levels: "dark", enhance: "local" })).toBe("BAD_INPUT");
   });
 });

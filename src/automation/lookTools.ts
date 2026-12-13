@@ -10,6 +10,7 @@ import { AutomationError } from "./errors";
 import { describeInstance, instanceId } from "./instances";
 import { listQcFlags, requireLabels } from "./qcFlags";
 import {
+  AUTO_LEVELS,
   DEFAULT_MAX_EDGE,
   ENHANCE_MODES,
   MAX_CANDIDATES,
@@ -17,7 +18,7 @@ import {
   renderFrame,
   type Enhance,
   type FrameRender,
-  type Levels,
+  type LevelsArg,
   type RenderFrameOptions,
   type RenderOverlay,
   type RenderStyle,
@@ -166,7 +167,7 @@ export const renderFrameTool: Tool = {
           maxItems: 4,
           properties: {
             rect: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
-            levels: { type: "array", items: { type: "integer", minimum: 0, maximum: 255 }, minItems: 2, maxItems: 2 },
+            levels: { type: ["array", "string"], items: { type: "integer", minimum: 0, maximum: 255 }, minItems: 2, maxItems: 2 },
             enhance: { type: "string", enum: [...ENHANCE_MODES, "none"] },
           },
           required: ["rect"],
@@ -175,7 +176,7 @@ export const renderFrameTool: Tool = {
         minItems: 1,
         maxItems: MAX_CROPS,
         description:
-          `1 to ${MAX_CROPS} rectangles [x1, y1, x2, y2] in frame pixels, each shown like crop as its own picture (same overlay, enhance or levels, grid, style, points and max_edge), e.g. the whole animal and a close-up of its head. An item can instead be {"rect": [x1, y1, x2, y2], "levels": [lo, hi]} or {"rect": ..., "enhance": "..."} to give that picture its own brightness ("none" = plain); the same rect may come twice, e.g. plain and stretched. Not with crop or instance.`,
+          `1 to ${MAX_CROPS} rectangles [x1, y1, x2, y2] in frame pixels, each shown like crop as its own picture (same overlay, enhance or levels, grid, style, points and max_edge), e.g. the whole animal and a close-up of its head. An item can instead be {"rect": [x1, y1, x2, y2], "levels": [lo, hi]} (or "levels": "dark" etc.) or {"rect": ..., "enhance": "..."} to give that picture its own brightness ("none" = plain); the same rect may come twice, e.g. plain and stretched. Not with crop or instance.`,
       },
       overlay: {
         type: "string",
@@ -189,12 +190,12 @@ export const renderFrameTool: Tool = {
           'Brighten the video before drawing on it, so detail inside a dark (or washed-out) animal shows. "shadows" lifts dark tones gently and keeps the picture natural; "local" evens out contrast region by region, good for scenes with both dark and bright parts (can add speckle and a halo around a black animal); "equalize" spreads the brightness levels of the whole region shown (strongest, noisy). When you know which tones matter, levels is usually better. Not with levels. Default: none.',
       },
       levels: {
-        type: "array",
+        type: ["array", "string"],
         items: { type: "integer", minimum: 0, maximum: 255 },
         minItems: 2,
         maxItems: 2,
         description:
-          "[lo, hi], whole numbers 0-255 with lo < hi: brightness lo and below becomes black, hi and above white, linear in between. Reach for this when you know which tones matter: [0, 70] spreads the darkest tones of a black animal over the full range, so ears, paws and outline separate. Not with enhance.",
+          `[lo, hi], whole numbers 0-255 with lo < hi: brightness lo and below becomes black, hi and above white, linear in between. Reach for this when you know which tones matter: [0, 70] spreads the darkest tones of a black animal over the full range, so ears, paws and outline separate. Or one of ${AUTO_LEVELS.map((m) => `"${m}"`).join(", ")} to have the range picked from the tones of each picture shown, which works whatever the exposure: "dark" spreads the darker tones and lets the rest go white (a dark animal on a lighter floor), "bright" spreads the brighter tones and lets the rest go black (a pale animal), "auto" spreads all of them. The result reports the [lo, hi] used, so you can adjust it with numbers. Not with enhance.`,
       },
       grid: {
         type: "boolean",
@@ -247,7 +248,7 @@ export const renderFrameTool: Tool = {
       overlay: args.overlay as RenderOverlay | undefined,
       maxEdge: args.max_edge as number | undefined,
       enhance: args.enhance as Enhance | undefined,
-      levels: args.levels as Levels | undefined,
+      levels: args.levels as LevelsArg | undefined,
       grid: args.grid as boolean | undefined,
       style: args.style as RenderStyle | undefined,
       points: args.points as RenderFrameOptions["points"],

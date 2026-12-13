@@ -314,6 +314,73 @@ export function levelsLut(lo: number, hi: number): Uint8Array {
 }
 
 /**
+ * A `levels` window picked from the picture's own tones, so it works whatever
+ * the recording's exposure: "auto" spreads all of them; "dark" spreads the
+ * darker group and lets the rest go white (a dark animal on a lighter floor);
+ * "bright" spreads the brighter group and lets the rest go black.
+ */
+export type AutoLevels = "auto" | "dark" | "bright";
+export const AUTO_LEVELS: readonly AutoLevels[] = ["auto", "dark", "bright"];
+/** render_frame's `levels` as given: numbers, or a window to pick. */
+export type LevelsArg = Levels | AutoLevels;
+/** Share of the pixels ignored at each end when picking a window, so a few specks don't set it. */
+export const AUTO_TAIL = 0.005;
+
+/**
+ * The window for an {@link AutoLevels} mode from a luminance histogram.
+ * "auto" runs from the darkest to the brightest tone present (bar
+ * {@link AUTO_TAIL} at each end). "dark" and "bright" cut that range in two
+ * where the tones separate best (Otsu's threshold) and keep one side. A
+ * picture of one tone has nothing to spread: [0, 255], which changes nothing.
+ */
+export function autoLevels(hist: ArrayLike<number>, mode: AutoLevels): Levels {
+  let total = 0;
+  for (let v = 0; v < 256; v++) total += hist[v];
+  const tail = total * AUTO_TAIL;
+  let lo = 0;
+  for (let below = 0; lo < 255; lo++) {
+    below += hist[lo];
+    if (below > tail) break;
+  }
+  let hi = 255;
+  for (let above = 0; hi > 0; hi--) {
+    above += hist[hi];
+    if (above > tail) break;
+  }
+  if (total === 0 || hi <= lo) return [0, 255];
+  if (mode === "auto") return [lo, hi];
+
+  let count = 0;
+  let sum = 0;
+  for (let v = lo; v <= hi; v++) {
+    count += hist[v];
+    sum += v * hist[v];
+  }
+  // Across an empty stretch between two groups every cut scores the same: the
+  // dark window ends at the top of the darker group, the bright one starts
+  // at the bottom of the brighter group, so neither wastes range on the gap.
+  let darkTop = lo;
+  let brightBottom = lo;
+  let best = -1;
+  let darkCount = 0;
+  let darkSum = 0;
+  for (let t = lo; t < hi; t++) {
+    darkCount += hist[t];
+    darkSum += t * hist[t];
+    const brightCount = count - darkCount;
+    if (darkCount === 0 || brightCount === 0) continue;
+    const gap = darkSum / darkCount - (sum - darkSum) / brightCount;
+    const between = darkCount * brightCount * gap * gap;
+    if (between > best) {
+      best = between;
+      darkTop = t;
+    }
+    if (between >= best) brightBottom = t;
+  }
+  return mode === "dark" ? [lo, Math.max(darkTop, lo + 1)] : [brightBottom, hi];
+}
+
+/**
  * Apply `lut` to RGBA pixels in place. One table for all three channels: grey
  * video (the usual case) stays grey, and colour keeps roughly its hue.
  */
@@ -566,6 +633,8 @@ interface CropPicture {
   transform: RenderTransform;
   width: number;
   height: number;
+  /** The brightness window the video was drawn with (a picked one resolved to numbers). */
+  levels?: Levels;
 }
 
 type DrawnBox = LabeledFrame["bboxes"][number];
@@ -600,7 +669,7 @@ async function renderCrop(
     box?: DrawnBox | null;
     exact?: boolean;
     enhance?: Enhance;
-    levels?: Levels;
+    levels?: LevelsArg;
     grid?: boolean;
     style?: RenderStyle;
     points?: Candidates;
@@ -676,11 +745,17 @@ async function renderCrop(
   if (exact) ctx.imageSmoothingQuality = "high";
   ctx.setTransform(crop.scale, 0, 0, crop.scale, -crop.originX * crop.scale, -crop.originY * crop.scale);
   ctx.drawImage(frame, 0, 0);
+  let levels: Levels | undefined;
   if (opts.enhance || opts.levels) {
     // Only the video is on the canvas yet, and every crop lies inside the frame.
     const img = ctx.getImageData(0, 0, width, height);
-    if (opts.enhance) enhancePixels(img.data, opts.enhance, width, height);
-    else applyLut(img.data, levelsLut(opts.levels![0], opts.levels![1]));
+    if (opts.enhance) {
+      enhancePixels(img.data, opts.enhance, width, height);
+    } else {
+      // A picked window comes from this picture alone, so each crop gets its own.
+      levels = typeof opts.levels === "string" ? autoLevels(luminanceHistogram(img.data), opts.levels) : opts.levels!;
+      applyLut(img.data, levelsLut(levels[0], levels[1]));
+    }
     ctx.putImageData(img, 0, 0);
   }
 
@@ -778,7 +853,7 @@ async function renderCrop(
   if (opts.grid) drawGrid(ctx, transform, width, height);
 
   const blob = await out.convertToBlob({ type: "image/png" });
-  return { png: new Uint8Array(await blob.arrayBuffer()), transform, width, height };
+  return { png: new Uint8Array(await blob.arrayBuffer()), transform, width, height, levels };
 }
 
 /** The frame as a canvas to draw from; RENDER_FAILED when it can't be read. */
@@ -885,7 +960,7 @@ export interface FrameRender extends RenderRecord {
   instanceId: string | null;
   /** The frame-pixel rectangle the picture shows, [x1, y1, x2, y2]. */
   frameRect: BBox;
-  /** The brightness setting this picture was drawn with (neither = plain). */
+  /** The brightness setting this picture was drawn with (neither = plain); a picked window as the numbers used. */
   enhance?: Enhance;
   levels?: Levels;
 }
@@ -909,7 +984,7 @@ export type PointSet = Record<string, [number, number]>;
 /** A `crops` item in its object form: a rectangle with its own brightness setting. */
 export interface CropItem {
   rect: BBox;
-  levels?: Levels;
+  levels?: LevelsArg;
   /** "none" = the plain picture, whatever the call's own setting. */
   enhance?: Enhance | "none";
 }
@@ -918,7 +993,7 @@ export interface CropItem {
 export interface PictureSpec {
   rect: BBox | null;
   enhance?: Enhance;
-  levels?: Levels;
+  levels?: LevelsArg;
 }
 
 export interface RenderFrameOptions {
@@ -930,7 +1005,7 @@ export interface RenderFrameOptions {
   /** Several exact rectangles of the frame, one picture each, optionally with their own brightness (not with crop or instanceId). */
   crops?: (BBox | CropItem)[];
   enhance?: Enhance;
-  levels?: Levels;
+  levels?: LevelsArg;
   grid?: boolean;
   style?: RenderStyle;
   /**
@@ -1010,10 +1085,14 @@ export function candidateDistances(c: Candidates, pairs: readonly (readonly [str
 }
 
 /** `levels` checked (`what` names where it came from). */
-function checkLevels(l: unknown, what: string): Levels {
+function checkLevels(l: unknown, what: string): LevelsArg {
+  if (AUTO_LEVELS.includes(l as AutoLevels)) return l as AutoLevels;
   const level = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 255;
   if (!(Array.isArray(l) && l.length === 2 && level(l[0]) && level(l[1]) && l[0] < l[1])) {
-    throw new AutomationError("BAD_INPUT", `${what}: give [lo, hi], whole numbers 0–255 with lo < hi, e.g. [0, 70] for a black animal.`);
+    throw new AutomationError(
+      "BAD_INPUT",
+      `${what}: give [lo, hi], whole numbers 0–255 with lo < hi, e.g. [0, 70] for a black animal, or one of ${AUTO_LEVELS.map((m) => `"${m}"`).join(", ")} to have it picked from the picture.`,
+    );
   }
   return l as Levels;
 }
@@ -1026,7 +1105,7 @@ const BOTH_SET = "levels and enhance both remap brightness; pick one (levels whe
  * a {rect, levels, enhance} item with either set uses its own instead
  * (`enhance: "none"` = plain). The same rectangle may come twice.
  */
-export function resolveCrops(crops: unknown, call: { enhance?: Enhance; levels?: Levels }): PictureSpec[] {
+export function resolveCrops(crops: unknown, call: { enhance?: Enhance; levels?: LevelsArg }): PictureSpec[] {
   const isRect = (b: unknown): b is BBox => Array.isArray(b) && b.length === 4 && b.every((v) => typeof v === "number" && Number.isFinite(v));
   if (!Array.isArray(crops) || crops.length < 1 || crops.length > MAX_CROPS) {
     throw new AutomationError("BAD_INPUT", `crops: give 1 to ${MAX_CROPS} rectangles, each [x1, y1, x2, y2] in frame pixels.`);
@@ -1141,7 +1220,7 @@ export async function renderFrame(videoIdx: number, frameIdx: number, opts: Rend
       instanceId: id,
       frameRect: renderFrameRect(rec),
       enhance: spec.enhance,
-      levels: spec.levels,
+      levels: pic.levels,
     });
   }
   return { pictures, distances };
