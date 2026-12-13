@@ -34,7 +34,7 @@ import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
 import { isTiffName, withoutUrlQuery } from "./mediaNames";
 import { useAppStore } from "@/stores/appStore";
-import { currentVideoBufferOptions, type VideoBufferOptions } from "@/lib/videoBuffers";
+import { DEFAULT_VIDEO_BUFFERS, currentVideoBufferOptions, type VideoBufferOptions } from "@/lib/videoBuffers";
 import {
   closeQuietly,
   forgetVideoSource,
@@ -217,6 +217,7 @@ async function applyImageSequenceLocation(
   video.filename = located;
   video.backend = await createVideoBackend(video.filename, {
     shape: video.shape ?? undefined,
+    ...currentVideoBufferOptions().factory,
   });
 }
 
@@ -277,6 +278,7 @@ export async function relocateMissingImageFrames(
   video.filename = frames;
   video.backend = await createVideoBackend(frames, {
     shape: video.shape ?? undefined,
+    ...currentVideoBufferOptions().factory,
   });
   return { located: fixedIdx, swap };
 }
@@ -1575,7 +1577,7 @@ export async function createBackendForFile(
         return TiffVideoBackend.create(file, { ...buffers.tiff, ...tiff, filename: file.name });
       case "image":
         // One image file → a 1-frame video, read from its own bytes.
-        return ImageVideoBackend.create({ filename: [file.name], files: [file] });
+        return ImageVideoBackend.create({ filename: [file.name], files: [file], ...buffers.image });
       case "mp4box":
       default:
         return new Mp4BoxVideoBackend(file, buffers.mp4);
@@ -1594,13 +1596,16 @@ export async function createBackendForFile(
  */
 export async function createImagePathBackend(
   paths: string[],
-  shape?: [number, number, number, number]
+  shape?: [number, number, number, number],
+  // The shared memory budget (lib/videoBuffers.ts), unless the caller's reader is private.
+  buffers: VideoBufferOptions = currentVideoBufferOptions()
 ): Promise<VideoBackend> {
   const reader = await nativeImageBytesReader();
   return ImageVideoBackend.create({
     filename: paths,
     ...(reader ? { reader } : {}),
     ...(shape ? { shape } : {}),
+    ...buffers.image,
   });
 }
 
@@ -2120,7 +2125,7 @@ export async function createPlainBackendForPath(path: string): Promise<VideoBack
     case "tiff":
       return TiffVideoBackend.create(await makeVideoRangeSource(path), { filename: path });
     case "image":
-      return createImagePathBackend([path]);
+      return createImagePathBackend([path], undefined, DEFAULT_VIDEO_BUFFERS);
     default:
       return new Mp4BoxVideoBackend(await makeVideoRangeSource(path), { filename: name });
   }
@@ -2672,6 +2677,8 @@ export async function assignVideoBackendFromUrl(
     () =>
       createVideoBackend(url, {
         grayscale,
+        // Cache sizes and the shared memory budget (lib/videoBuffers.ts).
+        ...currentVideoBufferOptions().factory,
         ...(headers ? { headers } : {}),
         ...(tiff.format ? { tiffFormat: tiff.format } : {}),
         ...(tiff.shape ? { shape: tiff.shape } : {}),
@@ -2860,6 +2867,7 @@ export async function buildImageSequenceVideo(
       : await ImageVideoBackend.create({
           filename: names,
           files: items.map((p) => p.file),
+          ...currentVideoBufferOptions().image,
         });
     return grayscale === undefined
       ? backend

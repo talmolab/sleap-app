@@ -14,6 +14,10 @@ const opfs = { supported: false };
 
 vi.mock("@talmolab/sleap-io.js", () => ({
   ExportCancelled,
+  // Built by @/lib/videoBuffers (imported by @/lib/slpRead); unused here.
+  FrameCacheBudget: class {
+    setMaxBytes() {}
+  },
   saveSlpToBytes: async (labels: { _slpLayout?: string | null }, opts: Opts) => {
     calls.push({ path: "memory", opts });
     // Mirror real sleap-io.js mutating `_slpLayout` during writes.

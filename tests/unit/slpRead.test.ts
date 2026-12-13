@@ -16,7 +16,18 @@ const fakeRead = async (_source: unknown, options: unknown) => {
   for (const w of nextWarnings) console.warn(w);
   return options as never;
 };
-vi.mock("@talmolab/sleap-io.js", () => ({ loadSlp: fakeRead, readSlpStreaming: fakeRead }));
+// The shared memory budget @/lib/videoBuffers builds for loadSlp's `videoCache`.
+class FakeBudget {
+  constructor(public maxBytes: number) {}
+  setMaxBytes(maxBytes: number) {
+    this.maxBytes = maxBytes;
+  }
+}
+vi.mock("@talmolab/sleap-io.js", () => ({
+  loadSlp: fakeRead,
+  readSlpStreaming: fakeRead,
+  FrameCacheBudget: FakeBudget,
+}));
 
 const { loadSlp, readSlpStreaming, pointSpanWarning, withPointSpanWarnings } = await import(
   "@/lib/slpRead"
@@ -33,8 +44,16 @@ beforeEach(() => {
 
 describe("slpRead", () => {
   it("asks sleap-io.js to repair point spans, keeping the caller's options", async () => {
-    const opts = (await loadSlp(new Uint8Array(), { openVideos: false })) as unknown as Record<string, unknown>;
+    const { videoCache, ...opts } = (await loadSlp(new Uint8Array(), { openVideos: false })) as unknown as Record<
+      string,
+      unknown
+    >;
     expect(opts).toEqual({ openVideos: false, repairPointSpans: true });
+    // A video the reader opens itself gets the saved cache sizes and the shared budget.
+    expect(videoCache).toMatchObject({ cacheSize: 120, lookahead: 60, cacheBytes: 256 * 1024 * 1024 });
+    expect((videoCache as { cacheBudget: unknown }).cacheBudget).toBeInstanceOf(FakeBudget);
+    const own = (await loadSlp(new Uint8Array(), { videoCache: { cacheSize: 8 } })) as unknown as Record<string, unknown>;
+    expect(own.videoCache).toEqual({ cacheSize: 8 });
     const streamOpts = (await readSlpStreaming("x.slp" as never)) as unknown as Record<string, unknown>;
     expect(streamOpts).toEqual({ repairPointSpans: true });
   });
