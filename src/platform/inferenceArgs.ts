@@ -208,8 +208,11 @@ export function formatFramesArg(frames: number[]): string {
 
 /**
  * The frames a single-video target covers, minus that video's user-labeled
- * frames: how "Exclude user-labeled frames" is applied when `--data_path` is the
- * raw video. `nFrames` is the video's frame count (needed for "video").
+ * frames: how "Exclude user-labeled frames" is applied when sleap-nn's own
+ * filter can't be (a raw-video `--data_path`, or labels it doesn't count).
+ * `nFrames` is the video's frame count (needed for "video"); `targetFrames`
+ * are the video's frames for a project target ("suggestions", "predicted",
+ * "user_labeled"; see projectTargetFrames).
  */
 export function framesExcludingUserLabeled(
   config: Pick<InferenceConfig, "frameRange">,
@@ -218,11 +221,14 @@ export function framesExcludingUserLabeled(
     userLabeledFrames: ReadonlySet<number>;
     currentFrameIdx?: number;
     sampledFrames?: number[];
+    targetFrames?: number[];
   },
 ): number[] {
   const { frameRange } = config;
   let target: number[];
-  if (typeof frameRange === "object") {
+  if (opts.targetFrames && typeof frameRange === "string" && PROJECT_TARGETS.has(frameRange)) {
+    target = opts.targetFrames;
+  } else if (typeof frameRange === "object") {
     const end = opts.nFrames > 0 ? Math.min(frameRange.end, opts.nFrames - 1) : frameRange.end;
     target = Array.from({ length: Math.max(0, end - frameRange.start + 1) }, (_, i) => frameRange.start + i);
   } else if (frameRange === "video") {
@@ -235,6 +241,89 @@ export function framesExcludingUserLabeled(
     throw new Error(`Cannot list the frames of the '${String(frameRange)}' target.`);
   }
   return target.filter((f) => !opts.userLabeledFrames.has(f));
+}
+
+/** Targets sleap-nn picks from the project's own records (one run over every video). */
+export const PROJECT_TARGETS: ReadonlySet<string> = new Set(["suggestions", "predicted", "user_labeled"]);
+
+/**
+ * "Exclude user-labeled frames" on a box detector run: the app lists the frames
+ * itself. sleap-nn's `--exclude_user_labeled` (and `--only_labeled_frames`)
+ * count only frames with a user pose, so a frame with only drawn boxes would be
+ * predicted again. Project targets then run once per video.
+ */
+export function listsFramesItself(config: Pick<InferenceConfig, "excludeUserLabeled" | "pipeline" | "trackOnly">): boolean {
+  return config.excludeUserLabeled && config.pipeline === "bbox" && !config.trackOnly;
+}
+
+type FramesOf = {
+  labeledFrames: readonly {
+    video: unknown;
+    frameIdx: number;
+    isUserLabeled: boolean;
+    instances: readonly unknown[];
+    bboxes: readonly { isPredicted: boolean }[];
+  }[];
+  suggestions?: readonly { video: unknown; frameIdx: number }[];
+};
+
+/** `video`'s frames the app counts as labeled (any user annotation; the status bar's count). */
+export function userLabeledFramesOf(labels: FramesOf, video: unknown): Set<number> {
+  return new Set(labels.labeledFrames.filter((lf) => lf.video === video && lf.isUserLabeled).map((lf) => lf.frameIdx));
+}
+
+/**
+ * `video`'s frames for a project target, ascending: its suggested frames, its
+ * frames with predictions (poses or boxes), or its user-labeled frames.
+ */
+export function projectTargetFrames(labels: FramesOf, video: unknown, frameRange: string): number[] {
+  let frames: number[];
+  if (frameRange === "suggestions") {
+    frames = (labels.suggestions ?? []).filter((s) => s.video === video).map((s) => s.frameIdx);
+  } else if (frameRange === "predicted") {
+    frames = labels.labeledFrames
+      .filter((lf) =>
+        lf.video === video &&
+        (lf.instances.some((i) => typeof i === "object" && i !== null && "score" in i) || lf.bboxes.some((b) => b.isPredicted)),
+      )
+      .map((lf) => lf.frameIdx);
+  } else if (frameRange === "user_labeled") {
+    frames = [...userLabeledFramesOf(labels, video)];
+  } else {
+    return [];
+  }
+  return [...new Set(frames)].sort((a, b) => a - b);
+}
+
+/**
+ * A project-wide target (suggested, labeled or predicted frames) that runs once
+ * per video, so the app can list each video's frames: a box detector excluding
+ * user-labeled frames (listsFramesItself).
+ */
+export function perVideoProjectTarget(
+  config: Pick<InferenceConfig, "excludeUserLabeled" | "pipeline" | "trackOnly" | "videoIndex" | "frameRange">,
+): boolean {
+  return (
+    listsFramesItself(config) &&
+    config.videoIndex === "all" &&
+    typeof config.frameRange === "string" &&
+    PROJECT_TARGETS.has(config.frameRange)
+  );
+}
+
+/** How a run's predictions are merged, beyond the existing-predictions mode. */
+export interface MergeOptions {
+  /** Drop predictions on frames the project counts as user-labeled. */
+  skipUserLabeled?: boolean;
+}
+
+/**
+ * Merge options for `config`'s run. "Exclude user-labeled frames" on a box
+ * detector also skips the frames whose boxes the user drew: sleap-nn's
+ * `--exclude_user_labeled` only skips frames with a user pose.
+ */
+export function mergeOptionsFor(config: Pick<InferenceConfig, "excludeUserLabeled" | "pipeline" | "trackOnly">): MergeOptions {
+  return { skipUserLabeled: config.excludeUserLabeled && config.pipeline === "bbox" && !config.trackOnly };
 }
 
 /**

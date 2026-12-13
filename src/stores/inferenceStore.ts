@@ -56,8 +56,11 @@ export type PipelineType =
   | "centroid";
 
 import {
+  mergeOptionsFor,
   normalizeIntegralRefinement,
+  perVideoProjectTarget,
   type ChiralityView,
+  type MergeOptions,
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
@@ -373,20 +376,7 @@ async function mergePredictionsIntoProject(
   }
 }
 
-/** How a run's predictions are merged, beyond the existing-predictions mode. */
-export interface MergeOptions {
-  /** Drop predictions on frames the project counts as user-labeled. */
-  skipUserLabeled?: boolean;
-}
-
-/**
- * Merge options for `config`'s run. "Exclude user-labeled frames" on a box
- * detector also skips the frames whose boxes the user drew: sleap-nn's
- * `--exclude_user_labeled` only skips frames with a user pose.
- */
-export function mergeOptionsFor(config: Pick<InferenceConfig, "excludeUserLabeled" | "pipeline" | "trackOnly">): MergeOptions {
-  return { skipUserLabeled: config.excludeUserLabeled && config.pipeline === "bbox" && !config.trackOnly };
-}
+export { mergeOptionsFor, perVideoProjectTarget, type MergeOptions } from "@/platform/inferenceArgs";
 
 /**
  * Load a predictions .slp's bytes into a Labels object and merge it into
@@ -1184,10 +1174,12 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
             }
           }
           set({ status: "completed" });
-        } else if (config.frameRange === "all_videos" && !config.trackOnly) {
+        } else if ((config.frameRange === "all_videos" || perVideoProjectTarget(config)) && !config.trackOnly) {
           // One "Entire video" run per video, as PyQt's "All videos" makes one
           // item per video: a run on the project .slp alone would predict only
-          // its already-labeled frames.
+          // its already-labeled frames. A box detector excluding labeled frames
+          // runs a project target (suggested, labeled, predicted frames) per
+          // video too, each with the frames it lists itself (listsFramesItself).
           const perVideoHandler = (event: ProcessEvent) => {
             if (event.event !== "finished") handleProcessEvent(event);
           };
@@ -1196,7 +1188,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
           for (let vi = 0; vi < nVideos; vi++) {
             set((s) => ({ progress: null, log: [...s.log, `— Video ${vi + 1}/${nVideos}...`] }));
             const result = await runInference(
-              { ...config, videoIndex: vi, frameRange: "video" },
+              { ...config, videoIndex: vi, frameRange: config.frameRange === "all_videos" ? "video" : config.frameRange },
               projectPath,
               perVideoHandler,
               labelsCopy,
@@ -1204,7 +1196,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
             if (useInferenceStore.getState().status === "cancelled") return;
             if (result.nothingToPredict) {
               set((s) => ({
-                log: [...s.log, `— Video ${vi + 1}/${nVideos}: every frame is user-labeled; skipped.`],
+                log: [...s.log, `— Video ${vi + 1}/${nVideos}: every target frame is user-labeled; skipped.`],
               }));
               continue;
             }

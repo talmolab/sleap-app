@@ -15,7 +15,15 @@ import {
   UserBoundingBox,
   Video,
 } from "@talmolab/sleap-io.js";
-import { buildInferenceArgs, givenBoxesArg } from "@/platform/inferenceArgs";
+import {
+  buildInferenceArgs,
+  framesExcludingUserLabeled,
+  givenBoxesArg,
+  listsFramesItself,
+  perVideoProjectTarget,
+  projectTargetFrames,
+  userLabeledFramesOf,
+} from "@/platform/inferenceArgs";
 import { buildPostTrainingInferenceConfig } from "@/stores/trainingStore";
 import { boxInferenceProblem, linkPosesToDrawnBoxes, projectWithSeedBoxes, restoreSeedBoxes, seedBoxCount, seedEmbedPairs, snapshotSeedBoxes } from "@/lib/boxInference";
 import { relinkMergedAnnotations, repairAllBboxLinks } from "@/lib/bboxLinks";
@@ -271,5 +279,62 @@ describe("Exclude user-labeled frames on a box detector", () => {
     expect(mergeOptionsFor({ excludeUserLabeled: false, pipeline: "bbox", trackOnly: false }).skipUserLabeled).toBe(false);
     // A pose model may still be wanted on a frame with only drawn boxes.
     expect(mergeOptionsFor({ excludeUserLabeled: true, pipeline: "top-down-bbox", trackOnly: false }).skipUserLabeled).toBe(false);
+  });
+});
+
+// sleap-nn's --exclude_user_labeled counts only frames with a user pose, so a
+// box detector run lists the frames itself: the target's frames minus the ones
+// with drawn boxes, as --video_index + --frames on the project file.
+describe("Exclude user-labeled frames: the app lists a box detector's frames", () => {
+  const video = new Video({ filename: "/v/main.mp4", backendMetadata: { shape: [3000, 480, 640, 1] }, openBackend: false });
+  const other = new Video({ filename: "/v/b.mp4", backendMetadata: { shape: [100, 480, 640, 1] }, openBackend: false });
+  function project() {
+    const drawn = (f: number) => {
+      const lf = new LabeledFrame({ video, frameIdx: f });
+      lf.bboxes.push(new UserBoundingBox({ x1: 0, y1: 0, x2: 10, y2: 10 }));
+      return lf;
+    };
+    const predictedOnly = new LabeledFrame({ video, frameIdx: 256 });
+    predictedOnly.bboxes.push(new PredictedBoundingBox({ x1: 0, y1: 0, x2: 9, y2: 9, score: 0.5 }));
+    return {
+      labeledFrames: [drawn(0), drawn(128), predictedOnly],
+      suggestions: [0, 1, 128, 129, 256, 257].map((frameIdx) => ({ video, frameIdx })).concat([{ video: other, frameIdx: 5 }]),
+    } as never;
+  }
+
+  it("lists a video's suggested frames without the ones with drawn boxes", () => {
+    const labels = project();
+    expect([...userLabeledFramesOf(labels, video)].sort((a, b) => a - b)).toEqual([0, 128]);
+    const targetFrames = projectTargetFrames(labels, video, "suggestions");
+    expect(targetFrames).toEqual([0, 1, 128, 129, 256, 257]);
+    expect(
+      framesExcludingUserLabeled({ frameRange: "suggestions" }, { nFrames: 3000, userLabeledFrames: userLabeledFramesOf(labels, video), targetFrames }),
+    ).toEqual([1, 129, 256, 257]);
+    expect(projectTargetFrames(labels, video, "predicted")).toEqual([256]);
+    expect(projectTargetFrames(labels, video, "user_labeled")).toEqual([0, 128]);
+  });
+
+  it("sends them as --video_index + --frames, without sleap-nn's own frame flags", () => {
+    const a = args({ pipeline: "bbox", frameRange: "suggestions", videoIndex: 0, excludeUserLabeled: true });
+    const withFrames = buildInferenceArgs(
+      { ...base, pipeline: "bbox", frameRange: "suggestions", videoIndex: 0, excludeUserLabeled: true },
+      { dataPath: "/p.slp", outputPath: "/o.slp", frames: [1, 129, 256, 257] },
+    );
+    expect(a).toContain("--only_suggested_frames");
+    expect(withFrames).toContain("--frames");
+    expect(withFrames[withFrames.indexOf("--frames") + 1]).toBe("1,129,256,257");
+    expect(withFrames[withFrames.indexOf("--video_index") + 1]).toBe("0");
+    expect(withFrames).not.toContain("--only_suggested_frames");
+    expect(withFrames).not.toContain("--exclude_user_labeled");
+  });
+
+  it("only for a box detector with the option on; project targets then run per video", () => {
+    const cfg = { excludeUserLabeled: true, pipeline: "bbox" as const, trackOnly: false, videoIndex: "all" as const, frameRange: "suggestions" as const };
+    expect(listsFramesItself(cfg)).toBe(true);
+    expect(perVideoProjectTarget(cfg)).toBe(true);
+    expect(perVideoProjectTarget({ ...cfg, frameRange: "video" as never })).toBe(false);
+    expect(perVideoProjectTarget({ ...cfg, excludeUserLabeled: false })).toBe(false);
+    // Pose models: sleap-nn's own filter already skips frames with user poses.
+    expect(listsFramesItself({ ...cfg, pipeline: "top-down" })).toBe(false);
   });
 });
