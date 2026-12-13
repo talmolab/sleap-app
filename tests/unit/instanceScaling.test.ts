@@ -80,3 +80,22 @@ describe("scalePoint", () => {
     expect(scalePoint([300, 300], box, to, "se", 640, 480)).toEqual([640, 480]);
   });
 });
+
+describe("unknown frame size (video file missing)", () => {
+  // With the video missing and its size not saved, the frame size is 0x0.
+  // Clamping to it squashed every point into the top-left corner.
+  it("drags the corner without clamping", () => {
+    expect(dragScaleCorner(box, "se", 210, 120, 0, 0, 5)).toEqual({ x1: 10, y1: 20, x2: 210, y2: 120 });
+    expect(dragScaleCorner(box, "nw", -40, -30, 0, 0, 5)).toEqual({ x1: -40, y1: -30, x2: 110, y2: 70 });
+  });
+
+  it("scales points with the box instead of collapsing them", () => {
+    const to = dragScaleCorner(box, "se", 210, 120, 0, 0, 5);
+    expect(scalePoint([60, 45], box, to, "se", 0, 0)).toEqual([110, 70]);
+    expect(scalePoint([110, 70], box, to, "se", 0, 0)).toEqual([210, 120]);
+  });
+
+  it("still keeps the box from flipping", () => {
+    expect(dragScaleCorner(box, "se", 0, 0, 0, 0, 5)).toEqual({ x1: 10, y1: 20, x2: 15, y2: 25 });
+  });
+});

@@ -110,9 +110,11 @@ import {
 } from "../../commands";
 import {
   nodeClickAction,
+  nodeDragKind,
   instanceDoubleClickAction,
   isPlacementClick,
   PLACE_CLICK_MAX_MOVE_PX,
+  type NodeDragKind,
 } from "@/lib/canvasGestures";
 import {
   PAN_CLICK_MAX_MOVE_PX,
@@ -522,6 +524,8 @@ export function VideoPlayer() {
 
   // Track the last scene position during drag for delta calculations (alt-drag)
   const lastDragPos = useRef<{ x: number; y: number } | null>(null);
+  // What the current node drag moves, decided at the press (nodeDragKind).
+  const nodeDragKindRef = useRef<NodeDragKind>("node");
   // Scaling the selected instance by a corner of its selection box: the box
   // and the points (image coords; null = unplaced) when the drag began.
   const scaleDragRef = useRef<{
@@ -3646,6 +3650,7 @@ export function VideoPlayer() {
           }
         });
         setSelectedNodes(keys);
+        nodeDragKindRef.current = "selection";
         setDragNodeInfo({ instanceIdx: newIdx, nodeIdx: 0 });
         setIsDragging(true);
         setInteractionMode("dragging");
@@ -3729,7 +3734,14 @@ export function VideoPlayer() {
           // (the pre-click set) is the right source here when the clicked key
           // was already in it; `setSelectedNodes` above hasn't landed yet for
           // a fresh single-node click, so fall back to just `key` then.
-          const workingKeys = alreadySelected ? selectedNodes : new Set([key]);
+          // Alt+drag moves (and so confirms) every node of the instance,
+          // whatever was selected.
+          const dragKind = nodeDragKind(e, alreadySelected, selectedNodes.size);
+          nodeDragKindRef.current = dragKind;
+          const workingKeys =
+            dragKind === "instance"
+              ? new Set((lf?.instances[nodeHit.instanceIdx]?.points ?? []).map((_, i) => makeNodeKey(nodeHit.instanceIdx, i)))
+              : alreadySelected ? selectedNodes : new Set([key]);
           for (const wKey of workingKeys) {
             const { instanceIdx: wInstIdx, nodeIdx: wNodeIdx } = parseNodeKey(wKey);
             const wPoint = lf?.instances[wInstIdx]?.points[wNodeIdx];
@@ -4025,8 +4037,9 @@ export function VideoPlayer() {
         const dx = x - prev.x;
         const dy = y - prev.y;
 
-        if (e.altKey && selectedNodes.size === 0) {
-          // Alt+Drag with no selection: move entire instance
+        const dragKind = nodeDragKindRef.current;
+        if (dragKind === "instance") {
+          // Alt+drag: move the entire instance
           const instance = lf.instances[dragNodeInfo.instanceIdx];
           if (instance) {
             for (const point of instance.points) {
@@ -4035,7 +4048,7 @@ export function VideoPlayer() {
               }
             }
           }
-        } else if (selectedNodes.size > 1 || e.altKey) {
+        } else if (dragKind === "selection") {
           // Group drag: move all selected nodes by delta
           for (const key of selectedNodes) {
             const { instanceIdx, nodeIdx } = parseNodeKey(key);
