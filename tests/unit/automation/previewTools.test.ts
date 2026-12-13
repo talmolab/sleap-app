@@ -128,6 +128,11 @@ describe("crops with their own brightness", () => {
     ]);
     // "none" is plain even when the call sets levels.
     expect(resolveCrops([{ rect: box, enhance: "none" }], { levels: [0, 70] })).toEqual([{ rect: box }]);
+    // A picked window is a setting like any other: per item, or inherited from the call.
+    expect(resolveCrops([{ rect: box, levels: "dark" }, box], { levels: "auto" })).toEqual([
+      { rect: box, levels: "dark" },
+      { rect: box, enhance: undefined, levels: "auto" },
+    ]);
   });
 
   // Why: conflicting or malformed settings on one item must be refused, naming the item, not resolved silently.
@@ -135,6 +140,7 @@ describe("crops with their own brightness", () => {
     const bad = async (crops: unknown, call = {}) => failure(() => resolveCrops(crops, call));
     expect((await bad([box, { rect: box, levels: [0, 50], enhance: "local" }]))?.message).toContain("crops[1]: levels and enhance");
     expect((await bad([{ rect: box, levels: [50, 50] }]))?.message).toContain("crops[0].levels");
+    expect((await bad([{ rect: box, levels: "darkest" }]))?.message).toContain("crops[0].levels");
     expect((await bad([{ rect: box, enhance: "sharpen" }]))?.code).toBe("BAD_INPUT");
     expect((await bad([{ rect: [1, 2, 3] }]))?.message).toContain("crops[0]");
     expect((await bad([{ levels: [0, 50] }]))?.code).toBe("BAD_INPUT");
