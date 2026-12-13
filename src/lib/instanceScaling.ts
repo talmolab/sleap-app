@@ -51,9 +51,20 @@ export function hitTestScaleCorner(r: Rect, x: number, y: number, tol: number): 
 }
 
 /**
+ * `v` kept in 0…max. A frame size of 0 or less means the size is unknown (the
+ * video file is missing and its size wasn't saved), so nothing is clamped:
+ * clamping to a 0×0 frame would squash every point into the corner.
+ */
+function clampToFrame(v: number, max: number): number {
+  if (!(max > 0)) return v;
+  return Math.min(Math.max(v, 0), max);
+}
+
+/**
  * The box after dragging corner `c` of `orig` to (x, y). The opposite corner
- * stays put; the dragged one stays inside the frame (0…frameW, 0…frameH) and
- * at least `minSize` from the opposite corner, so the box never flips.
+ * stays put; the dragged one stays inside the frame (0…frameW, 0…frameH, when
+ * the frame size is known) and at least `minSize` from the opposite corner, so
+ * the box never flips.
  */
 export function dragScaleCorner(
   orig: Rect,
@@ -65,10 +76,10 @@ export function dragScaleCorner(
   minSize: number,
 ): Rect {
   const r = { ...orig };
-  if (c.includes("w")) r.x1 = Math.min(Math.max(x, 0), orig.x2 - minSize);
-  else r.x2 = Math.max(Math.min(x, frameW), orig.x1 + minSize);
-  if (c.includes("n")) r.y1 = Math.min(Math.max(y, 0), orig.y2 - minSize);
-  else r.y2 = Math.max(Math.min(y, frameH), orig.y1 + minSize);
+  if (c.includes("w")) r.x1 = Math.min(clampToFrame(x, frameW), orig.x2 - minSize);
+  else r.x2 = Math.max(clampToFrame(x, frameW), orig.x1 + minSize);
+  if (c.includes("n")) r.y1 = Math.min(clampToFrame(y, frameH), orig.y2 - minSize);
+  else r.y2 = Math.max(clampToFrame(y, frameH), orig.y1 + minSize);
   return r;
 }
 
@@ -91,7 +102,7 @@ export function scalePoint(
   const sy = from.y2 > from.y1 ? (to.y2 - to.y1) / (from.y2 - from.y1) : 1;
   const x = ox + (p[0] - ox) * sx;
   const y = oy + (p[1] - oy) * sy;
-  return [Math.min(Math.max(x, 0), frameW), Math.min(Math.max(y, 0), frameH)];
+  return [clampToFrame(x, frameW), clampToFrame(y, frameH)];
 }
 
 /** CSS cursor for a corner. */

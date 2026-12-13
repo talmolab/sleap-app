@@ -241,7 +241,7 @@ describe("reuse review fixes (local)", () => {
 
     const { useExportStore } = await import("@/stores/exportStore");
     useExportStore.getState().openExport(st.pipelineModelDirs, { outputDir: st.pipelineExportDir! });
-    await useExportStore.getState().startExport("onnx", "fp16");
+    await useExportStore.getState().startExport({ format: "onnx", precision: "fp16" });
     expect(exportCalls.at(-1)).toMatchObject({ modelPaths: st.pipelineModelDirs, outputDir: "/data/models/exported" });
   });
 

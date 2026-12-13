@@ -282,6 +282,21 @@ export function isSleapNnBelowPredictOptionsV3(version: string | null | undefine
   return cmp !== null && cmp < 0;
 }
 
+/**
+ * First sleap-nn with the 0.4.0a3 box features: DETR UNet / CNN backbones,
+ * training previews, `--trim_instances`, and mxfp8 / nvfp4 export (#659).
+ */
+export const MIN_SLEAP_NN_A3_VERSION = "0.4.0a3";
+
+/**
+ * Whether `version` is parseable and strictly below `min`. `false` when
+ * `version` is unknown, so a missing version never hides a feature.
+ */
+export function isSleapNnBelow(version: string | null | undefined, min: string): boolean {
+  const cmp = comparePep440Versions(version, min);
+  return cmp !== null && cmp < 0;
+}
+
 /** Pick the highest PEP 440 version from `versions` matching `predicate`. */
 function pickMaxVersion(
   versions: readonly string[],

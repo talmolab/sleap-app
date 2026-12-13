@@ -182,6 +182,50 @@ export async function saveBytesToDir(
   return path;
 }
 
+/** Bytes per native write in {@link saveBytesToDirChunked}. */
+export const SAVE_TO_DIR_CHUNK = 8 * 1024 * 1024;
+
+/**
+ * {@link saveBytesToDir} for large files that must be cancellable (Export
+ * Clips, Tauri only). Writes in {@link SAVE_TO_DIR_CHUNK} pieces over the
+ * native write handle into `<name>.part`, then renames it into place. One
+ * plugin-fs `writeFile` of a whole clip (327 MB for 15,000 frames) never
+ * reached the native side on macOS: the export sat on "saving" forever.
+ * Chunks also let `signal` stop the write between pieces; a cancelled or
+ * failed write removes the partial file and throws (`ClipExportCancelled`
+ * when cancelled), so nothing half-written is left in the folder.
+ */
+export async function saveBytesToDirChunked(
+  dir: string,
+  name: string,
+  bytes: Uint8Array,
+  signal?: AbortSignal
+): Promise<string> {
+  const path = dir.replace(/[/\\]$/, "") + "/" + name;
+  const part = `${path}.part`;
+  const { withNativeWriteHandle, writeOpen, writeAt, writeClose, renameFile, removeFile } =
+    await import("@/lib/nativeWrite");
+  const { ClipExportCancelled } = await import("@/lib/videoExport");
+  console.log(`[platform] saveBytesToDirChunked: ${path} (${bytes.byteLength} bytes)`);
+  await withNativeWriteHandle(async () => {
+    await writeOpen(part);
+    try {
+      for (let off = 0; off < bytes.byteLength; off += SAVE_TO_DIR_CHUNK) {
+        if (signal?.aborted) throw new ClipExportCancelled();
+        await writeAt(off, bytes.subarray(off, off + SAVE_TO_DIR_CHUNK));
+      }
+      if (signal?.aborted) throw new ClipExportCancelled();
+      await writeClose();
+      await renameFile(part, path);
+    } catch (err) {
+      await writeClose().catch(() => {});
+      await removeFile(part).catch(() => {});
+      throw err;
+    }
+  });
+  return path;
+}
+
 /**
  * Choose where a batch of clips should go. Tauri: pick one destination FOLDER
  * (each clip is written into it — avoids N save dialogs). Browser: no folder

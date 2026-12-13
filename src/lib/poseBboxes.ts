@@ -39,27 +39,39 @@ export function normalizeBboxPadding(padding: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/** Same extent, to within float32 rounding (a saved and reloaded box). */
+function sameExtent(a: BoundingBox, b: BoundingBox): boolean {
+  const eq = (x: number, y: number) => Math.abs(x - y) <= 1e-3 * Math.max(1, Math.abs(x), Math.abs(y));
+  return eq(a.x1, b.x1) && eq(a.y1, b.y1) && eq(a.x2, b.x2) && eq(a.y2, b.y2) && a.angle === b.angle;
+}
+
 /**
- * The box around each instance on `lf` that has no stored box of its own:
- * a user instance with a linked user box, or a prediction with any linked box,
- * is skipped (its stored box already says where it is).
+ * The box around each instance on `lf` that has no stored box of its own.
+ * Skipped: an instance with a linked user box (that box says where it is,
+ * and is what sleap-nn trains on), and a prediction whose linked predicted
+ * box is this same box (Boxes from Poses already saved it). A box detector's
+ * predicted box does not skip its pose: it is the detector's guess, not the
+ * box around the pose's points, and on a project predicted by a box
+ * detector every prediction has one.
  */
 export function derivePoseBboxes(lf: LabeledFrame, opts: DerivePoseBboxOptions): PoseBbox[] {
   const padding = normalizeBboxPadding(opts.padding);
   const userBoxed = new Set<unknown>();
-  const anyBoxed = new Set<unknown>();
+  const predictedBoxes = new Map<unknown, BoundingBox[]>();
   for (const b of lf.bboxes) {
     if (!b.instance) continue;
-    anyBoxed.add(b.instance);
     if (!b.isPredicted) userBoxed.add(b.instance);
+    else predictedBoxes.set(b.instance, [...(predictedBoxes.get(b.instance) ?? []), b]);
   }
   const out: PoseBbox[] = [];
   for (const instance of lf.instances) {
     const predicted = instance instanceof PredictedInstance;
-    if (predicted ? !opts.includePredicted || anyBoxed.has(instance) : userBoxed.has(instance)) continue;
+    if (predicted && !opts.includePredicted) continue;
+    if (userBoxed.has(instance)) continue;
     if (instance.isEmpty) continue;
     const box = instance.toBbox({ mode: "tight", padding });
     if (box.isEmpty || !(box.width > 0) || !(box.height > 0)) continue;
+    if (predicted && predictedBoxes.get(instance)?.some((b) => sameExtent(b, box))) continue;
     out.push({ instance, box });
   }
   return out;

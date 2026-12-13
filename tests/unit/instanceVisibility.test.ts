@@ -3,8 +3,11 @@ import type { Instance } from "@/types";
 import {
   instanceVisible,
   instanceShowsNonVisible,
-  computeQcVisibility,
-  type QcMode,
+  focusedInstance,
+  nonVisibleNodesDefault,
+  countPlacedNonVisibleNodes,
+  migrateDisplayMode,
+  type DisplayChoices,
   type VisibilitySlice,
 } from "@/lib/instanceVisibility";
 
@@ -51,51 +54,147 @@ describe("instanceShowsNonVisible", () => {
   });
 });
 
-describe("computeQcVisibility", () => {
+describe("focusedInstance", () => {
   const all = [a, b, c];
-  it("manual returns the empty sentinel", () => {
-    expect(computeQcVisibility("manual", a, all, true).size).toBe(0);
+  it("is the selected instance when it is on the frame", () => {
+    expect(focusedInstance(b, all)).toBe(b);
   });
-  it("selected_only: only selected drawn; its occluded gated by global", () => {
-    const m = computeQcVisibility("selected_only", b, all, true);
-    expect(m.get(a)).toEqual([false, false]);
-    expect(m.get(b)).toEqual([true, true]);
-    const off = computeQcVisibility("selected_only", b, all, false);
-    expect(off.get(b)).toEqual([true, false]); // master gate off
+  it("falls back to the first instance with nothing selected (never blank)", () => {
+    expect(focusedInstance(null, all)).toBe(a);
   });
-  it("all_visible_only: everyone visible, no occluded", () => {
-    const m = computeQcVisibility("all_visible_only", b, all, true);
-    for (const i of all) expect(m.get(i)).toEqual([true, false]);
-  });
-  it("all_plus_selected_invisible: all visible + selected's occluded", () => {
-    const m = computeQcVisibility("all_plus_selected_invisible", b, all, true);
-    expect(m.get(a)).toEqual([true, false]);
-    expect(m.get(b)).toEqual([true, true]);
-  });
-  it("no valid selection falls back to the first instance (never blank)", () => {
-    const m = computeQcVisibility("selected_only", null, all, true);
-    expect(m.get(a)).toEqual([true, true]); // first instance becomes the target
-    expect(m.get(b)).toEqual([false, false]);
-  });
-  it("stale selection (not in instances) falls back to the first instance", () => {
+  it("falls back to the first instance for a stale selection", () => {
     const stale = { id: "z" } as unknown as Instance;
-    const m = computeQcVisibility("selected_only", stale, all, true);
-    expect(m.get(a)).toEqual([true, true]);
-    expect(m.get(b)).toEqual([false, false]);
-    expect(m.get(c)).toEqual([false, false]);
+    expect(focusedInstance(stale, all)).toBe(a);
   });
-  it("empty instances array yields an empty map without throwing", () => {
-    const m = computeQcVisibility("selected_only", b, [], true);
-    expect(m.size).toBe(0);
+  it("is null on an empty frame", () => {
+    expect(focusedInstance(b, [])).toBeNull();
   });
-  it("all_plus_selected_invisible with global gate off draws no occluded", () => {
-    const m = computeQcVisibility("all_plus_selected_invisible", b, all, false);
-    expect(m.get(a)).toEqual([true, false]);
-    expect(m.get(b)).toEqual([true, false]); // master gate off
-    expect(m.get(c)).toEqual([true, false]);
+});
+
+describe("Show only the selected instance", () => {
+  it("draws only the focused instance", () => {
+    const s = slice({ showOnlySelectedInstance: true, focusInstance: b });
+    expect([a, b, c].map((i) => instanceVisible(s, i))).toEqual([false, true, false]);
   });
-  it("unknown mode falls back to all-visible for every instance", () => {
-    const m = computeQcVisibility("bogus" as QcMode, b, all, true);
-    for (const i of all) expect(m.get(i)).toEqual([true, false]);
+  it("wins over the per-instance hide and solo toggles", () => {
+    const s = slice({
+      showOnlySelectedInstance: true,
+      focusInstance: b,
+      hiddenInstances: new Set([b]),
+      viewOnlyInstance: a,
+    });
+    expect([a, b, c].map((i) => instanceVisible(s, i))).toEqual([false, true, false]);
+  });
+  it("Show Instances off still hides everything", () => {
+    const s = slice({ showInstances: false, showOnlySelectedInstance: true, focusInstance: b });
+    expect(instanceVisible(s, b)).toBe(false);
+  });
+  it("does nothing for instances of other frames (no focus given)", () => {
+    const s = slice({ showOnlySelectedInstance: true });
+    expect([a, b, c].map((i) => instanceVisible(s, i))).toEqual([true, true, true]);
+  });
+  it("off: the per-instance toggles decide again (nothing left behind)", () => {
+    const s = slice({ showOnlySelectedInstance: false, focusInstance: b });
+    expect([a, b, c].map((i) => instanceVisible(s, i))).toEqual([true, true, true]);
+  });
+});
+
+describe("Show non-visible nodes for", () => {
+  it("all instances: everyone's, while Show Non-Visible Nodes is on", () => {
+    const s = slice({ nonVisibleNodesScope: "all", focusInstance: b });
+    expect([a, b, c].map((i) => instanceShowsNonVisible(s, i, true))).toEqual([true, true, true]);
+    expect([a, b, c].map((i) => instanceShowsNonVisible(s, i, false))).toEqual([false, false, false]);
+  });
+  it("selected instance only: just the focused instance's", () => {
+    const s = slice({ nonVisibleNodesScope: "selected", focusInstance: b });
+    expect([a, b, c].map((i) => instanceShowsNonVisible(s, i, true))).toEqual([false, true, false]);
+  });
+  it("selected instance only, with Show Non-Visible Nodes off: none", () => {
+    const s = slice({ nonVisibleNodesScope: "selected", focusInstance: b });
+    expect(nonVisibleNodesDefault(s, b, false)).toBe(false);
+  });
+  it("the per-instance override beats the scope both ways", () => {
+    const s = slice({
+      nonVisibleNodesScope: "selected",
+      focusInstance: b,
+      showNonVisibleOverride: new Map([
+        [a, true],
+        [b, false],
+      ]),
+    });
+    expect([a, b, c].map((i) => instanceShowsNonVisible(s, i, true))).toEqual([true, false, false]);
+    // ...and beats Show Non-Visible Nodes being off.
+    expect(instanceShowsNonVisible(s, a, false)).toBe(true);
+  });
+  it("defaults to all instances when no scope is given", () => {
+    expect(nonVisibleNodesDefault(slice({ focusInstance: b }), a, true)).toBe(true);
+  });
+});
+
+describe("countPlacedNonVisibleNodes", () => {
+  const pt = (x: number, visible: boolean) => ({ xy: [x, x], visible });
+  const inst = (...points: ReturnType<typeof pt>[]) => ({ points }) as unknown as Instance;
+  it("counts non-visible nodes that have a position", () => {
+    expect(countPlacedNonVisibleNodes([inst(pt(1, false), pt(2, true)), inst(pt(3, false))])).toBe(2);
+  });
+  it("skips nodes with no position: they can never be drawn", () => {
+    expect(countPlacedNonVisibleNodes([inst(pt(Number.NaN, false), pt(2, true))])).toBe(0);
+  });
+  it("is 0 for no instances", () => {
+    expect(countPlacedNonVisibleNodes([])).toBe(0);
+  });
+});
+
+describe("migrateDisplayMode (saved qcDisplayMode)", () => {
+  const defaults: DisplayChoices = {
+    showOnlySelectedInstance: false,
+    nonVisibleNodesScope: "all",
+    showNonVisibleNodes: true,
+  };
+  it("manual keeps the defaults", () => {
+    expect(migrateDisplayMode({ qcDisplayMode: "manual" }, defaults)).toEqual(defaults);
+  });
+  it("selected_only shows only the selected instance", () => {
+    expect(migrateDisplayMode({ qcDisplayMode: "selected_only" }, defaults)).toEqual({
+      ...defaults,
+      showOnlySelectedInstance: true,
+    });
+  });
+  it("all_visible_only turns Show Non-Visible Nodes off", () => {
+    expect(migrateDisplayMode({ qcDisplayMode: "all_visible_only" }, defaults)).toEqual({
+      ...defaults,
+      showNonVisibleNodes: false,
+    });
+  });
+  it("all_plus_selected_invisible shows the selected instance's only", () => {
+    expect(migrateDisplayMode({ qcDisplayMode: "all_plus_selected_invisible" }, defaults)).toEqual({
+      ...defaults,
+      nonVisibleNodesScope: "selected",
+    });
+  });
+  it("keeps a saved Show Non-Visible Nodes off with a mode that showed some", () => {
+    expect(
+      migrateDisplayMode({ qcDisplayMode: "all_plus_selected_invisible", showNonVisibleNodes: false }, defaults),
+    ).toEqual({ ...defaults, nonVisibleNodesScope: "selected", showNonVisibleNodes: false });
+  });
+  it("an unknown or missing mode keeps the defaults", () => {
+    expect(migrateDisplayMode({ qcDisplayMode: "bogus" }, defaults)).toEqual(defaults);
+    expect(migrateDisplayMode({}, defaults)).toEqual(defaults);
+  });
+  it("new keys, once saved, win over a leftover old mode", () => {
+    expect(
+      migrateDisplayMode(
+        { qcDisplayMode: "selected_only", showOnlySelectedInstance: false, nonVisibleNodesScope: "all" },
+        defaults,
+      ),
+    ).toEqual(defaults);
+  });
+  it("unusable saved values fall back to the defaults", () => {
+    expect(
+      migrateDisplayMode(
+        { showOnlySelectedInstance: "yes" as unknown as boolean, nonVisibleNodesScope: "some" as unknown as "all" },
+        defaults,
+      ),
+    ).toEqual(defaults);
   });
 });

@@ -146,22 +146,26 @@ describe("hit-testing honors per-instance visibility", () => {
 });
 
 describe("predicted instances use their track/instance color, not a fixed hue (#267)", () => {
-  it("renders a predicted node's stroke in its computed instance color when colorPredicted is on", () => {
+  it("renders a predicted node marker in its computed instance color when colorPredicted is on", () => {
     const ctx = mockCtxRecordingStyles();
     const predicted = inst({
       isPredicted: true,
       color: [10, 20, 30],
       nodes: [{ x: 1, y: 1, visible: true, complete: true, name: "n" }],
     });
-    renderInstances(ctx, [predicted], { showInstances: true, colorPredicted: true });
-    const strokes = ctx.__styles.strokeStyle;
-    // The node marker's stroke must be the instance's own color -- never a
-    // hardcoded color unrelated to the instance/track.
-    expect(strokes).toContain("rgb(10, 20, 30)");
-    expect(strokes.some((s) => String(s).includes("250, 204, 21"))).toBe(false);
+    renderInstances(ctx, [predicted], {
+      showInstances: true,
+      colorPredicted: true,
+      predictedMarkerOutlineColor: "match",
+    });
+    // The marker's fill and (matching) outline must be the instance's own
+    // color -- never a hardcoded color unrelated to the instance/track.
+    expect(ctx.__styles.fillStyle.map(String).some((s) => s.startsWith("rgba(10, 20, 30,"))).toBe(true);
+    expect(ctx.__styles.strokeStyle).toContain("rgb(10, 20, 30)");
+    expect(ctx.__styles.strokeStyle.some((s) => String(s).includes("250, 204, 21"))).toBe(false);
   });
 
-  it("falls back to PyQt's uncolored_prediction_color (yellow) for node strokes when colorPredicted is off", () => {
+  it("falls back to PyQt's uncolored_prediction_color (yellow) for node markers when colorPredicted is off", () => {
     const ctx = mockCtxRecordingStyles();
     const predicted = inst({
       isPredicted: true,
@@ -171,10 +175,11 @@ describe("predicted instances use their track/instance color, not a fixed hue (#
     // colorPredicted defaults to false -- matches PyQt's ColorManager:
     // `if is_predicted and not color_predicted: return uncolored_prediction_color
     // if isinstance(item, Node) else (128, 128, 128)`.
-    renderInstances(ctx, [predicted], { showInstances: true });
+    renderInstances(ctx, [predicted], { showInstances: true, predictedMarkerOutlineColor: "match" });
     const strokes = ctx.__styles.strokeStyle;
     expect(strokes).toContain("rgb(250, 250, 10)");
     expect(strokes).not.toContain("rgb(10, 20, 30)");
+    expect(ctx.__styles.fillStyle.map(String).some((s) => s.startsWith("rgba(250, 250, 10,"))).toBe(true);
   });
 
   it("renders a predicted edge in its computed instance color", () => {
@@ -310,6 +315,44 @@ describe("track label readability (#316)", () => {
     renderInstances(ctx, [a, b], { showInstances: true, colorPredicted: true });
     const fills = trackTexts(ctx).filter((t) => t.method === "fill");
     expect(fills.map((t) => t.text).sort()).toEqual(["Track: 1", "Track: 2"]);
+  });
+});
+
+describe("showTrackNames hides track labels", () => {
+  const pred = (trackName: string, x: number) =>
+    inst({ isPredicted: true, trackName, score: 0.5, nodes: [{ x, y: x, visible: true, complete: true, name: "n" }] });
+  const names = (ctx: ReturnType<typeof mockCtxRecordingText>) =>
+    (ctx.__texts as { text: string }[]).map((t) => t.text);
+
+  it("draws no track label, for a selected instance or colored predictions, when off", () => {
+    const ctx = mockCtxRecordingText();
+    const selected = inst({ isSelected: true, trackName: "3" });
+    renderInstances(ctx, [selected, pred("1", 5), pred("2", 9)], {
+      showInstances: true,
+      colorPredicted: true,
+      showTrackScore: true,
+      showTrackNames: false,
+    });
+    expect(trackTexts(ctx)).toEqual([]);
+  });
+
+  it("still draws the poses and node names when track labels are off", () => {
+    const ctx = mockCtxRecordingText();
+    renderInstances(ctx, [inst({ isSelected: true, trackName: "3" })], {
+      showInstances: true,
+      showLabels: true,
+      showTrackNames: false,
+    });
+    expect(names(ctx)).toContain("n");
+    expect(trackTexts(ctx)).toEqual([]);
+  });
+
+  it("draws them when on, and by default", () => {
+    for (const showTrackNames of [true, undefined]) {
+      const ctx = mockCtxRecordingText();
+      renderInstances(ctx, [inst({ isSelected: true, trackName: "3" })], { showInstances: true, showTrackNames });
+      expect(trackTexts(ctx).some((t) => t.text === "Track: 3")).toBe(true);
+    }
   });
 });
 

@@ -19,7 +19,7 @@ import {
 } from "@/commands/editCommands";
 import { useAppStore } from "@/stores/appStore";
 import { fillMissingUserNodes } from "@/lib/instancePlacement";
-import { nodeClickAction, instanceDoubleClickAction } from "@/lib/canvasGestures";
+import { nodeClickAction, nodeDragKind, instanceDoubleClickAction } from "@/lib/canvasGestures";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import {
   Labels,
@@ -64,6 +64,19 @@ describe("gesture bindings", () => {
     expect(nodeClickAction({ shiftKey: false, altKey: false })).toBe("select-and-drag");
     // Alt alone is still a drag (Alt+drag moves the whole instance).
     expect(nodeClickAction({ shiftKey: false, altKey: true })).toBe("select-and-drag");
+  });
+
+  it("a drag from a node: Alt moves the instance whatever is selected; else the selection or the node", () => {
+    const alt = { altKey: true };
+    const plain = { altKey: false };
+    // Alt used to move the whole instance only when nothing was selected,
+    // which never held: the press selects the node first.
+    expect(nodeDragKind(alt, false, 0)).toBe("instance");
+    expect(nodeDragKind(alt, true, 1)).toBe("instance");
+    expect(nodeDragKind(alt, true, 3)).toBe("instance");
+    expect(nodeDragKind(plain, true, 3)).toBe("selection");
+    expect(nodeDragKind(plain, false, 3)).toBe("node");
+    expect(nodeDragKind(plain, true, 1)).toBe("node");
   });
 
   it("double-click: user instance adds missing nodes; Shift accepts a prediction complete", () => {

@@ -21,7 +21,7 @@ function customize() {
   s.set("trailLength", 25);
   s.set("mediumStepSize", 7);
   s.set("largeStepSize", 70);
-  s.set("defaultToPan", true);
+  s.set("defaultToPan", false);
   s.set("uiScale", 1.25);
   s.set("panelOrder", [...DEFAULT_PANEL_ORDER].reverse());
   s.set("navigationDomain", "labeled");
@@ -83,7 +83,7 @@ describe("resetPreferencesToDefaults", () => {
     expect(s.trailLength).toBe(defaults.trailLength);
     expect(s.mediumStepSize).toBe(10);
     expect(s.largeStepSize).toBe(100);
-    expect(s.defaultToPan).toBe(false);
+    expect(s.defaultToPan).toBe(true);
     expect(s.uiScale).toBe(1);
     expect(s.panelOrder).toEqual([...DEFAULT_PANEL_ORDER]);
     expect(s.navigationDomain).toBe("all");

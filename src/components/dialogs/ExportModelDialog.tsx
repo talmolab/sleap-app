@@ -8,10 +8,18 @@
  * Rendered once near the app root (AppShell); `useExportStore.openExport(dirs)`
  * surfaces it for a given trained-model run directory (two dirs for a top-down
  * bundle: centroid + centered_instance).
+ *
+ * Box detectors (#659): a detector + centered-instance pair is exported as two
+ * models (sleap-nn can't bundle them), a detector + any other model is refused
+ * with the reason, and detectors get their own options (score threshold, max
+ * boxes; DETR input size and query features). See lib/exportPlan.ts.
  */
 
-import { useEffect, useRef, useState } from "react";
-import { useExportStore, logIndicatesMissingExportSupport } from "@/stores/exportStore";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useExportStore, logIndicatesMissingExportSupport, planFor, defaultExportOutputDir, type ExportRequest } from "@/stores/exportStore";
+import { readModelHead } from "@/lib/modelDiscovery";
+import { isBboxHeadKey } from "@/lib/bboxModels";
+import { NumberInput } from "@/components/NumberInput";
 import { useEnvironmentStore } from "@/stores/environmentStore";
 import { detectGpu } from "@/platform/backend";
 import { isTauri } from "@/platform/index";
@@ -30,7 +38,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { NumberInput } from "@/components/NumberInput";
 import { isQuantizedPrecision, type ExportFormat, type ExportPrecision, type QuantizedExportOptions } from "@/platform/exportArgs";
 import { useAppStore } from "@/stores/appStore";
 import { DEFAULT_MODEL_EXPORT, sanitizeModelExportDefaults, startingExportFormat } from "@/lib/computeDefaults";
@@ -40,6 +47,10 @@ export function ExportModelDialog() {
   const status = useExportStore((s) => s.status);
   const log = useExportStore((s) => s.log);
   const outputDir = useExportStore((s) => s.outputDir);
+  const outputDirs = useExportStore((s) => s.outputDirs);
+  const outputDirOverride = useExportStore((s) => s.outputDirOverride);
+  const heads = useExportStore((s) => s.heads);
+  const setHead = useExportStore((s) => s.setHead);
   const modelPaths = useExportStore((s) => s.modelPaths);
   const setModelPaths = useExportStore((s) => s.setModelPaths);
   const addModelPaths = useExportStore((s) => s.addModelPaths);
@@ -58,6 +69,12 @@ export function ExportModelDialog() {
   const [calibrationFrames, setCalibrationFrames] = useState<number>(16);
   const [actAmax, setActAmax] = useState<string | null>(null);
   const [quantTargets, setQuantTargets] = useState("");
+  // Box detector options; empty = sleap-nn's default.
+  const [peakThreshold, setPeakThreshold] = useState<number | null>(null);
+  const [maxInstances, setMaxInstances] = useState<number | null>(null);
+  const [inputHeight, setInputHeight] = useState<number | null>(null);
+  const [inputWidth, setInputWidth] = useState<number | null>(null);
+  const [queryFeatures, setQueryFeatures] = useState(false);
   const logRef = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
@@ -73,17 +90,21 @@ export function ExportModelDialog() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only on open, not when the GPU check lands
   }, [open]);
 
-  // Auto-scroll the log to the bottom as lines stream in.
+  // Read each picked folder's head, so a box pair can be planned (and DETR options shown).
   useEffect(() => {
-    logRef.current?.scrollTo(0, logRef.current.scrollHeight);
-  }, [log, installLog]);
+    if (!open) return;
+    for (const p of modelPaths) {
+      if (p in heads) continue;
+      readModelHead(p)
+        .then((h) => setHead(p, h?.headKey ?? null))
+        .catch(() => setHead(p, null));
+    }
+  }, [open, modelPaths, heads, setHead]);
 
-  const trtAvailable = gpuBackend === "cuda"; // TensorRT is NVIDIA/Linux/Windows only
-  const installing = installStatus === "installing";
-  const busy = status === "exporting" || installing;
-  const missingSupport = status === "error" && logIndicatesMissingExportSupport(log);
-  const shownLog = installing ? installLog : log;
-  const quantized = format !== "onnx" && isQuantizedPrecision(precision);
+  const detectorHead = modelPaths.map((p) => heads[p]).find((h) => isBboxHeadKey(h)) ?? null;
+  const isDetr = detectorHead === "bbox_detr";
+  const detectorAlone = !!detectorHead && modelPaths.length === 1;
+  const quantized = (format === "tensorrt" || format === "both") && isQuantizedPrecision(precision);
   // sleap-nn exports mxfp8 / nvfp4 one model directory at a time.
   const bundle = modelPaths.length > 1;
   const quant: QuantizedExportOptions | undefined = quantized
@@ -95,6 +116,33 @@ export function ExportModelDialog() {
       }
     : undefined;
   const quantBlocked = quantized && bundle;
+  const request: ExportRequest = {
+    format,
+    precision,
+    quant,
+    detector: { peakThreshold, maxInstances, inputHeight, inputWidth, exportQueryFeatures: queryFeatures },
+  };
+  const headsPending = modelPaths.some((p) => !(p in heads));
+  const plan = useMemo(
+    () => (modelPaths.length > 0 && !headsPending
+      ? planFor(modelPaths, heads, outputDirOverride ?? defaultExportOutputDir(modelPaths), request)
+      : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `request` is rebuilt from the state listed here
+    [modelPaths, heads, headsPending, outputDirOverride, format, precision, peakThreshold, maxInstances, inputHeight, inputWidth, queryFeatures, calibration, calibrationFrames, actAmax, quantTargets],
+  );
+  const planProblem = plan && "problem" in plan ? plan.problem : null;
+  const planNote = plan && "note" in plan ? plan.note : null;
+
+  // Auto-scroll the log to the bottom as lines stream in.
+  useEffect(() => {
+    logRef.current?.scrollTo(0, logRef.current.scrollHeight);
+  }, [log, installLog]);
+
+  const trtAvailable = gpuBackend === "cuda"; // TensorRT is NVIDIA/Linux/Windows only
+  const installing = installStatus === "installing";
+  const busy = status === "exporting" || installing;
+  const missingSupport = status === "error" && logIndicatesMissingExportSupport(log);
+  const shownLog = installing ? installLog : log;
   const pickFiles = async (title: string, extensions: string[], multiple: boolean): Promise<string[]> => {
     try {
       const { open: tauriOpen } = await import("@/lib/nativeDialog");
@@ -139,10 +187,12 @@ export function ExportModelDialog() {
         <div className="flex min-w-0 flex-col gap-4">
           <p className="text-sm text-muted-foreground">
             Convert the trained model to a portable runtime for faster inference.
-            {modelPaths.length > 1
+            {modelPaths.length > 1 && !detectorHead
               ? " Top-down bundle (centroid + centered-instance) exported together."
               : ""}
           </p>
+          {planNote && <p className="text-xs text-muted-foreground" data-testid="export-plan-note">{planNote}</p>}
+          {planProblem && <p className="text-xs text-amber-500" data-testid="export-plan-problem">{planProblem}</p>}
 
           <div className="flex items-start gap-3">
             <span className="w-20 shrink-0 pt-1 text-sm">Model</span>
@@ -187,11 +237,12 @@ export function ExportModelDialog() {
                 <SelectItem value="both" disabled={!trtAvailable}>
                   {trtAvailable ? "Both" : "Both (requires NVIDIA GPU)"}
                 </SelectItem>
+                <SelectItem value="safetensors">Weights only (safetensors)</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
-          {format !== "onnx" && (
+          {(format === "tensorrt" || format === "both") && (
             <div className="flex items-center gap-3">
               <span className="w-20 text-sm">Precision</span>
               <Select value={precision} onValueChange={(v) => setPrecision(v as ExportPrecision)} disabled={busy}>
@@ -305,6 +356,41 @@ export function ExportModelDialog() {
               </div>
             </div>
           )}
+          {detectorHead && format !== "safetensors" && (
+            <div className="flex flex-col gap-2 rounded border border-border/50 p-2" data-testid="export-detector-options">
+              <span className="text-xs font-medium">Box detector</span>
+              <div className="flex items-center gap-3">
+                <span className="w-32 text-xs text-muted-foreground">Score threshold</span>
+                <NumberInput nullable min={0} max={1} step={0.05} value={peakThreshold} onCommit={setPeakThreshold}
+                  placeholder="0.2" className="h-7 w-24 text-xs" disabled={busy} />
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="w-32 text-xs text-muted-foreground">Max boxes per frame</span>
+                <NumberInput nullable integer min={1} step={1} value={maxInstances} onCommit={setMaxInstances}
+                  placeholder="20" className="h-7 w-24 text-xs" disabled={busy} />
+              </div>
+              {isDetr && (
+                <>
+                  <div className="flex items-center gap-3">
+                    <span className="w-32 text-xs text-muted-foreground">Input size (h × w)</span>
+                    <NumberInput nullable integer min={16} step={16} value={inputHeight} onCommit={setInputHeight}
+                      placeholder="Trained" className="h-7 w-20 text-xs" disabled={busy} aria-label="Input height" />
+                    <NumberInput nullable integer min={16} step={16} value={inputWidth} onCommit={setInputWidth}
+                      placeholder="Trained" className="h-7 w-20 text-xs" disabled={busy} aria-label="Input width" />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Multiples of the backbone's token stride (16; patch × windows for windowed DINOv2). Empty keeps the training size.
+                  </p>
+                  {detectorAlone && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <input type="checkbox" checked={queryFeatures} onChange={(e) => setQueryFeatures(e.target.checked)} disabled={busy} />
+                      Also export query features (one vector per detection)
+                    </label>
+                  )}
+                </>
+              )}
+            </div>
+          )}
 
           {shownLog.length > 0 && (
             <pre
@@ -316,7 +402,9 @@ export function ExportModelDialog() {
           )}
 
           {status === "done" && (
-            <p className="text-sm text-green-500 select-text">Exported to {outputDir}</p>
+            <p className="text-sm text-green-500 select-text">
+              Exported to {outputDirs.length > 1 ? outputDirs.join(" and ") : outputDir}
+            </p>
           )}
 
           {missingSupport && (
@@ -328,7 +416,7 @@ export function ExportModelDialog() {
                 disabled={busy}
                 onClick={async () => {
                   await installExportExtra(format !== "onnx" && trtAvailable);
-                  await startExport(format, precision, quant);
+                  await startExport(request);
                 }}
               >
                 Install support &amp; retry
@@ -340,7 +428,7 @@ export function ExportModelDialog() {
             <Button variant="ghost" onClick={close} disabled={busy}>
               {status === "done" ? "Close" : "Cancel"}
             </Button>
-            <Button onClick={() => startExport(format, precision, quant)} disabled={busy || modelPaths.length === 0 || quantBlocked}>
+            <Button onClick={() => startExport(request)} disabled={busy || modelPaths.length === 0 || headsPending || !!planProblem || quantBlocked}>
               {status === "exporting" ? "Exporting…" : installing ? "Installing…" : "Export"}
             </Button>
           </div>

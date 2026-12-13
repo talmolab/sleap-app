@@ -11,6 +11,11 @@ import baselineMultiClassTopdown from "@/assets/training_profiles/baseline.multi
 import baselineBboxCenternet from "@/assets/training_profiles/baseline.bbox_centernet.yaml?raw";
 import baselineBboxSsd from "@/assets/training_profiles/baseline.bbox_ssd.yaml?raw";
 import baselineBboxDetr from "@/assets/training_profiles/baseline.bbox_detr.yaml?raw";
+import baselineBboxDetrDinov3S from "@/assets/training_profiles/baseline.bbox_detr_dinov3_s.yaml?raw";
+import baselineBboxDetrDinov3B from "@/assets/training_profiles/baseline.bbox_detr_dinov3_b.yaml?raw";
+import baselineBboxDetrRfdetrN from "@/assets/training_profiles/baseline.bbox_detr_rfdetr_n.yaml?raw";
+import baselineBboxDetrRfdetrS from "@/assets/training_profiles/baseline.bbox_detr_rfdetr_s.yaml?raw";
+import baselineBboxDetrRfdetrL from "@/assets/training_profiles/baseline.bbox_detr_rfdetr_l.yaml?raw";
 import baselineMediumRfTopdownBbox from "@/assets/training_profiles/baseline_medium_rf.topdown_bbox.yaml?raw";
 import baselineLargeRfTopdownBbox from "@/assets/training_profiles/baseline_large_rf.topdown_bbox.yaml?raw";
 import baselineMultiClassTopdownBbox from "@/assets/training_profiles/baseline.multi_class_topdown_bbox.yaml?raw";
@@ -45,7 +50,13 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
   // (CenterNet first, so it's the default).
   { filename: "baseline.bbox_centernet.yaml", headType: "bbox", label: "Preset: Box Detector (CenterNet)", content: baselineBboxCenternet },
   { filename: "baseline.bbox_ssd.yaml", headType: "bbox", label: "Preset: Box Detector (SSD)", content: baselineBboxSsd },
-  { filename: "baseline.bbox_detr.yaml", headType: "bbox", label: "Preset: Box Detector (DETR)", content: baselineBboxDetr, requiresBackbones: true },
+  // DETR presets: sleap-nn's ConfigGenerator.detr presets (DINOv3 first, its animal default).
+  { filename: "baseline.bbox_detr_dinov3_s.yaml", headType: "bbox", label: "Preset: Box Detector (DETR, DINOv3 ViT-S)", content: baselineBboxDetrDinov3S, requiresBackbones: true },
+  { filename: "baseline.bbox_detr_dinov3_b.yaml", headType: "bbox", label: "Preset: Box Detector (DETR, DINOv3 ViT-B)", content: baselineBboxDetrDinov3B, requiresBackbones: true },
+  { filename: "baseline.bbox_detr_rfdetr_n.yaml", headType: "bbox", label: "Preset: Box Detector (DETR, RF-DETR-N)", content: baselineBboxDetrRfdetrN, requiresBackbones: true },
+  { filename: "baseline.bbox_detr_rfdetr_s.yaml", headType: "bbox", label: "Preset: Box Detector (DETR, RF-DETR-S)", content: baselineBboxDetrRfdetrS, requiresBackbones: true },
+  { filename: "baseline.bbox_detr.yaml", headType: "bbox", label: "Preset: Box Detector (DETR, RF-DETR-M)", content: baselineBboxDetr, requiresBackbones: true },
+  { filename: "baseline.bbox_detr_rfdetr_l.yaml", headType: "bbox", label: "Preset: Box Detector (DETR, RF-DETR-L)", content: baselineBboxDetrRfdetrL, requiresBackbones: true },
   { filename: "baseline_medium_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Medium RF)", content: baselineMediumRfTopdownBbox },
   { filename: "baseline_large_rf.topdown_bbox.yaml", headType: "centered_instance_bbox", label: "Preset: Centered Instance, Box Crops (Large RF)", content: baselineLargeRfTopdownBbox },
   { filename: "baseline.multi_class_topdown_bbox.yaml", headType: "multi_class_topdown_bbox", label: "Preset: Multi-Class Top-Down, Box Crops", content: baselineMultiClassTopdownBbox },

@@ -6,7 +6,7 @@
  * The encoder, platform, package export and new-window opening are mocked;
  * sleap-io is real.
  */
-import { CLIP_QUALITY_QP } from "@/lib/clipEncode";
+import { DEFAULT_CLIP_QP, clipEncoderSettings } from "@/lib/clipEncode";
 import { normalizePackageImage } from "@/lib/packageImageFormat";
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
@@ -67,7 +67,11 @@ vi.mock("@/commands/exportPackageCommands", () => ({
 }));
 vi.mock("@/lib/videoExportPipeline", () => ({
   clipEncodeProbe: async () => true,
-  probeClipQpSupport: async () => true,
+  resolveClipEncoder: async (
+    options: Parameters<typeof clipEncoderSettings>[0],
+    output: { width: number; height: number },
+    fps: number
+  ) => ({ settings: clipEncoderSettings(options, output, fps, true) }),
   decodeExportFrame: async (_v: unknown, frameIdx: number) => {
     encodedFrames.push(frameIdx);
     return null;
@@ -242,9 +246,9 @@ describe("Extract Clip and Labels", () => {
     });
     expect(sub.videos[0].fps).toBe(12);
     expect(opened).toEqual([]);
-    // The new project's video is encoded at a constant High quality.
+    // The new project's video is encoded at the default constant QP.
     expect(encodeSettings).toEqual([
-      expect.objectContaining({ bitrateMode: "quantizer", quantizer: CLIP_QUALITY_QP.high }),
+      expect.objectContaining({ bitrateMode: "quantizer", quantizer: DEFAULT_CLIP_QP }),
     ]);
   });
 

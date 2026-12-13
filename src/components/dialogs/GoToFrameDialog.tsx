@@ -7,6 +7,7 @@
 
 import { useState, useCallback } from "react";
 import { useAppStore } from "../../stores/appStore";
+import { embeddedSnapActive } from "@/lib/navigableFrames";
 import {
   Dialog,
   DialogContent,
@@ -23,6 +24,9 @@ export function GoToFrameDialog() {
   const frameIdx = useAppStore((s) => s.frameIdx);
   const video = useAppStore((s) => s.video);
   const setFrameIdx = useAppStore((s) => s.setFrameIdx);
+  const snapping = useAppStore((s) =>
+    embeddedSnapActive(s.video, s.navigationDomain, s.snapToEmbeddedFrames)
+  );
 
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +58,7 @@ export function GoToFrameDialog() {
       return;
     }
     setError(null);
-    setFrameIdx(frame);
+    setFrameIdx(frame, { snap: true });
     setOpen(false);
   }, [value, maxFrame, setFrameIdx, setOpen]);
 
@@ -95,6 +99,12 @@ export function GoToFrameDialog() {
               Valid range: 0 to {maxFrame}
             </p>
           ) : null}
+          {snapping && (
+            <p className="text-xs text-muted-foreground mt-1">
+              Only frames saved in this package have images, so this goes to the
+              nearest one.
+            </p>
+          )}
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setOpen(false)}>

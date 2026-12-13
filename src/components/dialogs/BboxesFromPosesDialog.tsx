@@ -76,7 +76,7 @@ export function BboxesFromPosesDialog() {
         <DialogHeader>
           <DialogTitle>Boxes from Poses</DialogTitle>
           <DialogDescription>
-            Adds a box around each instance that doesn't have one, linked to it and on its track.
+            Adds a box around each instance that isn't boxed yet (a box detector&apos;s predicted box doesn&apos;t count), linked to it and on its track.
             With padding 0 (sleap-nn&apos;s default) these match the boxes sleap-nn makes from
             poses when a project has no drawn boxes.
           </DialogDescription>
