@@ -143,7 +143,6 @@ gives up its frames first, and decodes them again when you come back to it. The
 video you are viewing is never trimmed by the total. On a computer that runs
 short of memory, lower these under
 **Preferences ▸ Navigation & playback ▸ Memory & read-ahead**:
-**Preferences ▸ Navigation & playback ▸ Memory & read-ahead**:
 
 | Setting | Default | What it does |
 |---|---|---|

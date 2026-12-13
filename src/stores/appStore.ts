@@ -1188,7 +1188,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "decodeAheadOnPlay",
   "imageReadAhead",
   "tiffCacheMb",
-    "videoCacheBudgetMb",
+  "videoCacheBudgetMb",
   "showOnlySelectedInstance",
   "nonVisibleNodesScope",
   "updateChannel",
