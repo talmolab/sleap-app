@@ -13,6 +13,7 @@
  */
 import type { Video } from "@/types";
 import { frameToCanvas } from "@/lib/frameCanvas";
+import { withOpenVideo } from "@/lib/resolveVideos";
 
 export type FrameDrawable = OffscreenCanvas | HTMLCanvasElement;
 
@@ -61,7 +62,9 @@ export function decodeFrame(video: Video, frame: number, deps: DecodeDeps = defa
     for (let attempt = 0; attempt < DECODE_ATTEMPTS; attempt++) {
       if (attempt > 0) await deps.sleep(200 * attempt);
       try {
-        const drawable = await oneAtATime(async () => deps.toDrawable(await deps.read(video, frame), video));
+        const drawable = await oneAtATime(() =>
+          withOpenVideo(video, async () => deps.toDrawable(await deps.read(video, frame), video))
+        );
         if (drawable) {
           if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value as string);
           cache.set(key, drawable);

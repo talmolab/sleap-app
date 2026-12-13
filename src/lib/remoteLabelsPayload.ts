@@ -22,6 +22,8 @@ import { detectPrefixDiff, translatePath } from "@/lib/pathMappings";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { legacyV2WriteOptions, setSourceAccess } from "@/lib/slpFormat";
 import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
+import { prepareVideosForFrameReads } from "@/lib/resolveVideos";
+import { wasVideoOpened } from "@/lib/videoBackendPool";
 
 // Warn/block thresholds for inline-embedded `labels_content` (labeled
 // frames' pixel data, sent when the worker can't see one or more original
@@ -130,54 +132,63 @@ export async function buildRemoteLabelsPayload(
   if (opts.allowViewOnlyCopy && copy.sourceFormat?.access === "view") {
     setSourceAccess(copy, opts.slpVersion === "v3" ? "keep" : "edit");
   }
-  let hiddenCount = 0;
-  const embeddedVideos: number[] = [];
-  const unavailableVideos: number[] = [];
+  // The frames of hidden videos are read below, also of one closed while idle.
+  // One that was never viewed has no pixels to give and is reported as such.
+  const releaseVideos = await prepareVideosForFrameReads(
+    labels.videos.filter((v, i) => !visibility[i]?.visible && wasVideoOpened(v))
+  );
+  try {
+    let hiddenCount = 0;
+    const embeddedVideos: number[] = [];
+    const unavailableVideos: number[] = [];
 
-  copy.videos.forEach((nv, i) => {
-    const vis = visibility[i];
-    if (vis?.visible) {
-      // Re-point to the worker-side path and drop the backend so
-      // `saveSlpToBytes` treats it as external (never newly embeds it).
-      nv.filename = retargetFilename(nv.filename, vis.worker as string);
-      nv.backend = null;
-      // Gotcha: an existing `backendMetadata.filename` wins over `filename`
-      // on write — clear it too, or the stale local path would ride along.
-      if (nv.backendMetadata) {
-        (nv.backendMetadata as Record<string, unknown>).filename = nv.filename;
-      }
-    } else {
-      // Hidden: keep the original local filename/backend so the worker
-      // never sees (and never needs) a worker-side path for it. Only a
-      // video with a live backend has pixels to embed.
-      hiddenCount++;
-      const original = labels.videos[i];
-      nv.backend = original.backend;
-      if (!original.backend) {
-        unavailableVideos.push(i);
+    copy.videos.forEach((nv, i) => {
+      const vis = visibility[i];
+      if (vis?.visible) {
+        // Re-point to the worker-side path and drop the backend so
+        // `saveSlpToBytes` treats it as external (never newly embeds it).
+        nv.filename = retargetFilename(nv.filename, vis.worker as string);
+        nv.backend = null;
+        // Gotcha: an existing `backendMetadata.filename` wins over `filename`
+        // on write — clear it too, or the stale local path would ride along.
+        if (nv.backendMetadata) {
+          (nv.backendMetadata as Record<string, unknown>).filename = nv.filename;
+        }
       } else {
-        embeddedVideos.push(i);
+        // Hidden: keep the original local filename/backend so the worker
+        // never sees (and never needs) a worker-side path for it. Only a
+        // video with a live backend has pixels to embed.
+        hiddenCount++;
+        const original = labels.videos[i];
+        nv.backend = original.backend;
+        if (!original.backend) {
+          unavailableVideos.push(i);
+        } else {
+          embeddedVideos.push(i);
+        }
       }
-    }
-  });
+    });
 
-  // "all"/"all+suggestions" is requested whenever ANY video is hidden, even
-  // one with no backend to actually embed (planEmbedding, sleap-io.js, skips
-  // a backend-less video regardless of the mode — it just keeps riding on
-  // its unfixable local filename, which is exactly what `unavailableVideos`
-  // is for the caller to warn about).
-  const embed: boolean | string =
-    hiddenCount === 0 ? false : opts.embedFramesToPredict ? "all+suggestions" : "all";
-  const writeOpts =
-    opts.slpVersion === "v3"
-      ? { embed, slpVersion: "v3" as const }
-      : legacyV2WriteOptions({ embed });
-  const bytes = await saveSlpToBytes(copy, writeOpts);
+    // "all"/"all+suggestions" is requested whenever ANY video is hidden, even
+    // one with no backend to actually embed (planEmbedding, sleap-io.js, skips
+    // a backend-less video regardless of the mode — it just keeps riding on
+    // its unfixable local filename, which is exactly what `unavailableVideos`
+    // is for the caller to warn about).
+    const embed: boolean | string =
+      hiddenCount === 0 ? false : opts.embedFramesToPredict ? "all+suggestions" : "all";
+    const writeOpts =
+      opts.slpVersion === "v3"
+        ? { embed, slpVersion: "v3" as const }
+        : legacyV2WriteOptions({ embed });
+    const bytes = await saveSlpToBytes(copy, writeOpts);
 
-  return {
-    labelsContent: bytesToBase64(bytes),
-    bytes: bytes.byteLength,
-    embeddedVideos,
-    unavailableVideos,
-  };
+    return {
+      labelsContent: bytesToBase64(bytes),
+      bytes: bytes.byteLength,
+      embeddedVideos,
+      unavailableVideos,
+    };
+  } finally {
+    releaseVideos();
+  }
 }

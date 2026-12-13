@@ -26,6 +26,7 @@ let dialogResult: string | null;
 const platform = { isTauri: false };
 const order: string[] = [];
 const prepared: unknown[][] = [];
+const released: unknown[][] = [];
 const overlayDuringSave: Array<{ loading: boolean; message: string; progress: number }> = [];
 const toastError = vi.fn();
 const toastSuccess = vi.fn();
@@ -95,6 +96,9 @@ vi.mock("@/lib/resolveVideos", () => ({
   prepareVideosForFrameReads: async (videos: unknown[]) => {
     order.push("prepare");
     prepared.push(videos);
+    return () => {
+      released.push(videos);
+    };
   },
 }));
 vi.mock("@/lib/notify", () => ({
@@ -121,6 +125,7 @@ beforeEach(() => {
   overlayDuringSave.length = 0;
   order.length = 0;
   prepared.length = 0;
+  released.length = 0;
   toastError.mockClear();
   toastSuccess.mockClear();
   toastInfo.mockClear();
@@ -166,12 +171,14 @@ describe("exportLabelsPackage progress (in memory: browser, or already-embedded 
     saveImpl = async () => {
       // The overlay is already up while videos are prepared and read.
       expect(useAppStore.getState().isLoading).toBe(true);
+      expect(released).toEqual([]); // kept open while they are read
       return new Uint8Array([1]);
     };
     await exportLabelsPackage(withVideo, "labels.slp", "full");
 
     expect(order).toEqual(["prepare", "saveSlpToBytes", "saveBytesFile"]);
     expect(prepared).toEqual([[video]]);
+    expect(released).toEqual([[video]]); // and let go afterwards
   });
 
   it("clears the overlay when embedding fails, and reports the error", async () => {
@@ -182,6 +189,7 @@ describe("exportLabelsPackage progress (in memory: browser, or already-embedded 
 
     expect(useAppStore.getState().isLoading).toBe(false);
     expect(toastError).toHaveBeenCalledTimes(1);
+    expect(released).toHaveLength(1);
   });
 
   it("Cancel makes io's onProgress return false; nothing is saved and no error shows", async () => {

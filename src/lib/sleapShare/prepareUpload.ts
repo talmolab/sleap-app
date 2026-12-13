@@ -43,6 +43,7 @@ import {
 import { ensureProjectPreviewFrame } from "@/lib/previewCapture";
 import {
   browserVideoFile,
+  isVideoDeferred,
   getBasename,
   prepareVideosForFrameReads,
 } from "@/lib/resolveVideos";
@@ -242,8 +243,8 @@ export function estimateEmbeddedPackageBytes(
 
 /**
  * Count how many videos required by `level` cannot have their frames embedded
- * because they are external videos with neither an open decoder nor a resolved
- * desktop lazy path (or have a backend error).
+ * because they are external videos that are neither open nor known to open on
+ * demand (or have a backend error).
  */
 export function countUnembeddableVideos(
   labels: Labels,
@@ -254,10 +255,8 @@ export function countUnembeddableVideos(
   let unembeddable = 0;
   for (const video of embedVideos) {
     if (video.hasEmbeddedImages) continue;
-    const lazyPath = (video.backendMetadata as { lazyPath?: unknown } | undefined)?.lazyPath;
-    const hasLazyPath = typeof lazyPath === "string" && lazyPath.length > 0;
     const hasError = !!(video as { backendError?: unknown }).backendError;
-    if (hasError || (!video.backend && !hasLazyPath)) {
+    if (hasError || (!video.backend && !isVideoDeferred(video))) {
       unembeddable += 1;
     }
   }
@@ -521,6 +520,8 @@ export async function prepareUploadPayloads(
 
   const labelsWithLayout = labels as unknown as { _slpLayout?: unknown };
   const prevLayout = labelsWithLayout._slpLayout;
+  // The videos being embedded stay open until the upload is prepared.
+  let releaseVideos = () => {};
   const formatOpts = buildSlpWriteOptions(opts.slpVersion, opts.unlabeledAs);
   const { activeRemoteUrl, activeRemoteHeaders } = useSleapShareStore.getState();
 
@@ -677,7 +678,7 @@ export async function prepareUploadPayloads(
       const embedVideos = videosToEmbed(exportLabels, opts.packageLevel);
 
       opts.onProgress?.("Preparing video decoders…", 0);
-      await prepareVideosForFrameReads(embedVideos);
+      releaseVideos = await prepareVideosForFrameReads(embedVideos);
       if (opts.signal?.aborted) throw new UploadCancelledError();
 
       const hasEmbedded = exportLabels.videos.some((v) => v.hasEmbeddedImages);
@@ -891,5 +892,6 @@ export async function prepareUploadPayloads(
     throw err;
   } finally {
     labelsWithLayout._slpLayout = prevLayout;
+    releaseVideos();
   }
 }

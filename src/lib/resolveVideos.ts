@@ -35,6 +35,20 @@ import { nativeImageBytesReader } from "./nativeImageReader";
 import { isTiffName, withoutUrlQuery } from "./mediaNames";
 import { useAppStore } from "@/stores/appStore";
 import { currentVideoBufferOptions, type VideoBufferOptions } from "@/lib/videoBuffers";
+import {
+  closeQuietly,
+  forgetVideoSource,
+  holdVideoBackend,
+  isSourceFileGone,
+  isVideoHeld,
+  noteReopenFailed,
+  noteVideoOpened,
+  openVideos,
+  reopenWaitMs,
+  videoSource,
+  wasVideoOpened,
+  type VideoSource,
+} from "@/lib/videoBackendPool";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import {
   ensureDecodablePath,
@@ -419,8 +433,9 @@ export function markVideoRelinked(): void {
 /** Check if a video is missing its backend (unresolved external file). */
 export function isVideoMissing(video: Video): boolean {
   if (video.hasEmbeddedImages) return false;
-  // Lazily resolved: file located, decoder deferred until first view. Present.
-  if (typeof getLazyPath(video) === "string") return false;
+  // Not open, but it opens on its next use: located and never viewed, or
+  // closed while idle. Present, unless its file was gone when last tried.
+  if (deferredSource(video) && !isSourceFileGone(video)) return false;
   return video.backend === null && !isFetchableUrl(video.filename);
 }
 
@@ -431,8 +446,29 @@ function getLazyPath(video: Video): string | undefined {
   return typeof p === "string" ? p : undefined;
 }
 
+/** Where a video that isn't open now opens from: first view, or closed while idle. */
+function deferredSource(video: Video): VideoSource | null {
+  const lazyPath = getLazyPath(video);
+  return lazyPath ? { kind: "path", path: lazyPath } : videoSource(video);
+}
+
+/** True for a video with no open backend that {@link ensureVideoBackend} is expected to open. */
+export function isVideoDeferred(video: Video): boolean {
+  return !video.backend && deferredSource(video) !== null && !isSourceFileGone(video);
+}
+
+/** Opens in progress, so two callers never build two backends for one video. */
+const opening = new WeakMap<Video, Promise<boolean>>();
+
+/** True while a closed video is being opened again, and may still turn out not to open. */
+export function isVideoReopening(video: Video): boolean {
+  return opening.has(video) && videoSource(video) !== null;
+}
+
 /**
- * Open a lazily-deferred video's backend on first use. When
+ * Open a lazily-deferred video's backend on first use, or again after it was
+ * closed while idle (see videoBackendPool.ts; it keeps where the video was
+ * opened from). When
  * {@link resolveExternalVideos} runs with `lazy`, it records the resolved path
  * in `backendMetadata.lazyPath` without opening the file; this opens the decoder
  * on demand (the LUC3D pattern). No-op if already open or not deferred. Clears
@@ -447,14 +483,96 @@ function getLazyPath(video: Video): string | undefined {
  * re-introduced for the lazy path the exact OOM the range reader (#200) fixed
  * for the eager/locate paths — the lazy feature (#195) landed minutes later and
  * opened the old whole-file way.)
+ *
+ * A closed video that fails to open again keeps its source and is tried again,
+ * but not within {@link REOPEN_RETRY_MS} of the failure unless the user selects
+ * it again or `retryNow` is given (a job, which asks once).
  */
-export async function ensureVideoBackend(video: Video): Promise<boolean> {
-  const lazyPath = getLazyPath(video);
-  if (video.backend || !lazyPath) return video.backend !== null;
+export async function ensureVideoBackend(
+  video: Video,
+  { retryNow = false }: { retryNow?: boolean } = {}
+): Promise<boolean> {
+  const inProgress = opening.get(video);
+  // The backend is on the video before its first read has shown that it works.
+  // Opening again may well fail there, so wait for the outcome.
+  if (inProgress && isVideoReopening(video)) return inProgress;
+  if (video.backend) return true;
+  if (inProgress) return inProgress;
+  const source = deferredSource(video);
+  if (!source || (!retryNow && reopenWaitMs(video) > 0)) return false;
+  const reopening = videoSource(video) !== null;
+  const open = (async () => {
+    try {
+      const ok = await openFromSource(video, source, { reopening });
+      // It opened before, so a failure now is likely a passing one (a slow or
+      // reconnecting mount, a decoder out of memory): a later use tries again.
+      // While its file isn't there the video shows as missing.
+      if (!ok && reopening) {
+        const gone = await isSourceGone(source);
+        noteReopenFailed(video, gone);
+        if (gone) video.backendError = null; // "not found", not "can't be decoded"
+      }
+      return ok;
+    } finally {
+      delete (video.backendMetadata as Record<string, unknown>).lazyPath;
+      opening.delete(video);
+    }
+  })();
+  opening.set(video, open);
+  return open;
+}
+
+/** True only when the file isn't there now; an unreachable URL doesn't count. */
+async function isSourceGone(source: VideoSource): Promise<boolean> {
   try {
-    return await assignVideoBackendFromPath(video, lazyPath, { silent: true });
+    if (source.kind === "path") return !(await (await getPlatform()).exists(source.path));
+    if (source.kind === "file") await source.file.slice(0, 1).arrayBuffer();
+    return false;
+  } catch {
+    return source.kind === "file"; // the picked file was moved or deleted
+  }
+}
+
+/**
+ * A video that was open before couldn't be opened again, though its file is
+ * there. The message is the reason, empty when there is none to give.
+ */
+export class VideoReopenError extends Error {
+  constructor(reason = "") {
+    super(reason);
+    this.name = "VideoReopenError";
+  }
+}
+
+function openFromSource(
+  video: Video,
+  source: VideoSource,
+  opts: Pick<AssignBackendOptions, "reopening">
+): Promise<boolean> {
+  const all = { silent: true, ...opts };
+  switch (source.kind) {
+    case "path":
+      return assignVideoBackendFromPath(video, source.path, all);
+    case "file":
+      return assignVideoBackend(video, source.file, all);
+    case "url":
+      return assignVideoBackendFromUrl(video, source.url, { ...all, headers: source.headers });
+  }
+}
+
+/**
+ * Run `fn`, which reads `video`'s frames, with the video kept open until it is
+ * done, opened again first if it was closed while idle. Copy a frame inside
+ * `fn`: closing a backend frees the frames it returned. A video that was never
+ * viewed is not opened for this; `fn` still runs then, and its reads give null.
+ */
+export async function withOpenVideo<T>(video: Video, fn: () => Promise<T>): Promise<T> {
+  const release = holdVideoBackend(video);
+  try {
+    if (wasVideoOpened(video)) await ensureVideoBackend(video);
+    return await fn();
   } finally {
-    delete (video.backendMetadata as Record<string, unknown>).lazyPath;
+    release();
   }
 }
 
@@ -1742,6 +1860,8 @@ export async function scheduleBackgroundProxyBuild(
 
   const toastId = `scrub-proxy-${path}`;
   let cancelled = false;
+  // The video stays open until the build has swapped its proxy in, or given up.
+  const release = holdVideoBackend(video);
   void runBackgroundProxySwap(video, name, controller, {
     ensureProxy: ({ signal }) =>
       ensureScrubProxyPath(path, td, {
@@ -1793,7 +1913,7 @@ export async function scheduleBackgroundProxyBuild(
       toast("Scrub proxy build cancelled", { description: name });
       console.info(`[scrub-proxy] build cancelled for "${name}"`);
     }
-  });
+  }).finally(release);
 }
 
 /**
@@ -1820,6 +1940,7 @@ export async function scheduleWorkerDecodeUpgrade(
   if (!platform.isTauri) return "skipped"; // desktop wiring; browser is a follow-up
   const original = video.backend;
   if (!original) return "skipped";
+  const release = holdVideoBackend(video);
   return runWorkerDecodeUpgrade(original, path, name, {
     isAvailable: isWorkerDecodeAvailable,
     buildDescriptor: buildTauriByteSourceDescriptor,
@@ -1837,7 +1958,7 @@ export async function scheduleWorkerDecodeUpgrade(
     },
     onUpgraded: () =>
       console.info(`[offmain] worker decode active for "${name}"`),
-  });
+  }).finally(release);
 }
 
 /**
@@ -1848,17 +1969,49 @@ export async function scheduleWorkerDecodeUpgrade(
  * others decode on the UI thread and freeze the window for the whole export.
  * Awaited, unlike the open-time upgrade, so the export starts on the worker.
  * Each upgrade is best-effort: a video that can't upgrade keeps its backend.
+ *
+ * Every video is kept open until the returned function is called. Call it when
+ * the reads are done (in a `finally`), or they all stay open for good.
  */
 export async function prepareVideosForFrameReads(
   videos: readonly Video[]
-): Promise<void> {
+): Promise<() => void> {
   const stillOpen = (video: Video) => () =>
     useAppStore.getState().labels?.videos.includes(video) ?? false;
-  for (const video of videos) {
-    if (!(await ensureVideoBackend(video))) continue;
-    const path = Array.isArray(video.filename) ? null : video.filename;
-    if (path) await scheduleWorkerDecodeUpgrade(video, path, stillOpen(video));
+  const holds = videos.map((video) => holdVideoBackend(video));
+  const release = () => holds.forEach((releaseOne) => releaseOne());
+  try {
+    for (const video of videos) {
+      if (!(await ensureVideoBackend(video, { retryNow: true }))) continue;
+      const path = Array.isArray(video.filename) ? null : video.filename;
+      if (path) await scheduleWorkerDecodeUpgrade(video, path, stillOpen(video));
+    }
+  } catch (err) {
+    release();
+    throw err;
   }
+  return release;
+}
+
+/** Open readers, for debugging (`window.sleap.videoBackends()`). */
+export interface VideoBackendStats {
+  /** Videos with an open reader. */
+  open: number;
+  /** Of those, how many decode in a worker of their own. */
+  workers: number;
+  /** Of those, how many are held by a read, an export, ... right now. */
+  held: number;
+}
+
+export function videoBackendStats(): VideoBackendStats {
+  const videos = openVideos();
+  const reader = ({ backend }: Video) =>
+    backend instanceof GrayscaleVideoBackend ? backend.inner : backend;
+  return {
+    open: videos.length,
+    workers: videos.filter((v) => reader(v) instanceof WorkerMp4BoxBackend).length,
+    held: videos.filter(isVideoHeld).length,
+  };
 }
 
 /**
@@ -1880,6 +2033,21 @@ export async function scheduleWorkerDecodeUpgradeBrowser(
   if (backendKindForFilename(name) !== "mp4box") return;
   const platform = await getPlatform();
   if (platform.isTauri) return; // desktop uses the path-based upgrade
+  const release = holdVideoBackend(video);
+  try {
+    await upgradeBrowserVideo(video, source, name, headers);
+  } finally {
+    release();
+  }
+}
+
+/** The work of {@link scheduleWorkerDecodeUpgradeBrowser}, with the video held open. */
+async function upgradeBrowserVideo(
+  video: Video,
+  source: Blob | string,
+  name: string,
+  headers?: Record<string, string>
+): Promise<void> {
   const original = video.backend;
   if (!original) return;
 
@@ -2019,6 +2187,7 @@ async function createBackendForPath(
         const store = useTranscodeStore.getState();
         const controller = new AbortController();
         let durationMs: number | undefined;
+        let converting = false;
         try {
           const result = await ensureDecodablePath(
             path,
@@ -2033,6 +2202,7 @@ async function createBackendForPath(
                   .getState()
                   .confirm(path, name, info.codec),
               onTranscodeStart: (info) => {
+                converting = true;
                 durationMs = info.durationMs;
                 store.startJob(name, () => controller.abort());
               },
@@ -2046,7 +2216,8 @@ async function createBackendForPath(
             }
           );
           if (result.transcoded) {
-            toast.success(`Converted ${name}`);
+            // Not when the converted copy was already there (the video reopened).
+            if (converting) toast.success(`Converted ${name}`);
             return new Mp4BoxVideoBackend(
               await makeVideoRangeSource(result.path),
               { ...buffers.mp4, filename: name }
@@ -2147,6 +2318,8 @@ function persistHdf5Dataset(video: Video): void {
 /** Shared options for {@link assignVideoBackend} / {@link assignVideoBackendFromPath}. */
 export interface AssignBackendOptions {
   silent?: boolean;
+  /** The video was open before: a failure keeps where it opens from, to try again. */
+  reopening?: boolean;
   /**
    * Extra HTTP headers (e.g. `{ Authorization: "Bearer …" }`) applied when
    * streaming a remote video URL (e.g. private SLEAP Share companion videos).
@@ -2252,6 +2425,13 @@ export function frameReadFailure(err: unknown): { title: string; detail: string 
   if (name === "TiffFormatError" || name === "UnsupportedTiffError") {
     return { title: "This frame can't be read", detail: (err as Error).message };
   }
+  if (name === "VideoReopenError") {
+    const reason = (err as Error).message.replace(/[.\s]*$/, "");
+    return {
+      title: "This video couldn't be opened again",
+      detail: `${reason && `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. `}Go to another frame to try again.`,
+    };
+  }
   return {
     title: "Frame image not found",
     detail: "This frame's image file couldn't be read. Other frames are unaffected.",
@@ -2294,16 +2474,23 @@ export const EMPTY_FRAME_READ: { title: string; detail: string } = {
  * back null the moment the viewer asked for a frame, and a working video would
  * fail to open as "could not decode the first video frame".
  *
+ * The video is held open while it is probed, and counted among the open ones
+ * from then on (videoBackendPool.ts): `opts.source` is where it can be opened
+ * from again, so a video given none is never closed while idle.
+ *
  * Exported for tests.
  */
 export async function probeAndAssignBackend(
   video: Video,
   create: () => Promise<VideoBackend>,
   name: string,
-  opts?: AssignBackendOptions
+  opts?: AssignBackendOptions & { source?: VideoSource | null }
 ): Promise<boolean> {
+  const release = holdVideoBackend(video);
+  const previous = video.backend; // set when an open video is relinked
+  let backend: VideoBackend | null = null;
   try {
-    const backend = await create();
+    backend = await create();
     video.backend = backend;
     const probeIdx = await firstProbeIndex(backend);
     const frame = await backend.getFrame(probeIdx, { pinned: true });
@@ -2321,13 +2508,18 @@ export async function probeAndAssignBackend(
     if (backend.shape) video.shape = backend.shape;
     if (backend.fps) video.fps = backend.fps;
     video.backendError = null;
+    if (previous !== backend) closeQuietly(previous);
+    noteVideoOpened(video, opts?.source ?? null);
     console.log(
       `[video] Backend ready: ${video.shape?.[1]}x${video.shape?.[2]} @ ${video.fps}fps, ${video.shape?.[0]} frames`
     );
     return true;
   } catch (err) {
     console.error(`Failed to load video backend for ${name}:`, err);
+    closeQuietly(backend);
+    if (previous !== backend) closeQuietly(previous);
     video.backend = null;
+    if (!opts?.reopening) forgetVideoSource(video);
     video.backendError = classifyVideoError(err);
     // Backing out of the "which video in this package?" prompt is a choice, not
     // a failure — leave the video as it was and say nothing.
@@ -2337,7 +2529,23 @@ export async function probeAndAssignBackend(
       });
     }
     return false;
+  } finally {
+    release();
   }
+}
+
+/**
+ * `source` for a video whose reader may be closed while idle and opened again,
+ * or null for one that stays open:
+ * - HDF5 containers: their videos share one open file (hdf5VideoSource.ts), so
+ *   closing one frees nothing.
+ * - TIFF stacks and images: no decoder or worker to free, and saving a TIFF
+ *   writes the page layout its open reader knows.
+ */
+function reopenableSource(name: string, source: VideoSource): VideoSource | null {
+  if (isHdf5VideoPath(name)) return null;
+  const kind = backendKindForFilename(name);
+  return kind === "tiff" || kind === "image" ? null : source;
 }
 
 /**
@@ -2366,7 +2574,7 @@ export async function assignVideoBackend(
     video,
     () => createBackendForFile(file, grayscale, hdf5, tiff),
     file.name,
-    { ...opts, grayscale }
+    { ...opts, grayscale, source: reopenableSource(file.name, { kind: "file", file }) }
   );
   if (ok && hdf5) {
     persistHdf5Dataset(video);
@@ -2415,7 +2623,7 @@ export async function assignVideoBackendFromPath(
     video,
     () => createBackendForPath(path, grayscale, hdf5, tiff),
     getBasename(path),
-    { ...opts, grayscale }
+    { ...opts, grayscale, source: reopenableSource(getBasename(path), { kind: "path", path }) }
   );
   if (ok && hdf5) {
     persistHdf5Dataset(video);
@@ -2469,7 +2677,11 @@ export async function assignVideoBackendFromUrl(
         ...(tiff.shape ? { shape: tiff.shape } : {}),
       }),
     getBasename(url),
-    { ...opts, grayscale }
+    {
+      ...opts,
+      grayscale,
+      source: reopenableSource(withoutUrlQuery(url), { kind: "url", url, headers }),
+    }
   );
   // Browser: upgrade to off-main worker decode (the worker does ranged fetches
   // against this URL). No-ops on desktop / non-mp4. Fire-and-forget.

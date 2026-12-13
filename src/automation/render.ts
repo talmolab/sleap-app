@@ -13,6 +13,7 @@ import { buildExportRenderedInstances } from "@/lib/videoExport";
 import { FOCUS_DIM_OPACITY, renderInstances } from "@/canvas/SkeletonRenderer";
 import { frameToCanvas } from "@/lib/frameCanvas";
 import { cropOrigin, toImageCoords } from "@/lib/cropTransform";
+import { withOpenVideo } from "@/lib/resolveVideos";
 import { poseOf, type PoseSnapshot } from "@/stores/proposalStore";
 import { AutomationError } from "./errors";
 import { findQcFlag, flagTarget, requireLabels } from "./qcFlags";
@@ -126,11 +127,13 @@ async function renderCrop(
 
   let frame: OffscreenCanvas | null = null;
   try {
-    const raw = await (
-      video as unknown as { getFrame: (i: number, o?: { prefetch?: boolean }) => Promise<unknown> }
-    ).getFrame(where.frameIdx, { prefetch: false });
-    // frameToCanvas copies, so a backend that reuses its bitmap can't change it under us.
-    frame = await frameToCanvas(raw, video.shape);
+    frame = await withOpenVideo(video, async () => {
+      const raw = await (
+        video as unknown as { getFrame: (i: number, o?: { prefetch?: boolean }) => Promise<unknown> }
+      ).getFrame(where.frameIdx, { prefetch: false });
+      // frameToCanvas copies, so a backend that reuses its bitmap can't change it under us.
+      return frameToCanvas(raw, video.shape);
+    });
   } catch {
     frame = null;
   }

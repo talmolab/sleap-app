@@ -43,6 +43,7 @@ import {
   type LabelShiftPlan,
 } from "./editListShift";
 import { createPlainBackendForPath } from "./resolveVideos";
+import { onVideoBackendClose } from "./videoBackendPool";
 import { isViewOnlyLabels } from "./slpFormat";
 
 /** What is known about a video's hidden frames. */
@@ -174,6 +175,12 @@ const defaultDeps: EditListCheckDeps = {
 
 /** Detection from probing a deferred video, kept so a re-check doesn't open it again. */
 const probed = new WeakMap<Video, HiddenFrameDetection>();
+// A video closed while idle: keep what its reader knew, so a check that comes
+// after (one added with many others closes before the next check) still has it.
+onVideoBackendClose((video, backend) => {
+  const detection = detectFromBackend(backend);
+  if (detection) probed.set(video, detection);
+});
 /** Checks in progress, and checks requested meanwhile (coalesced into one more pass). */
 const running = new WeakSet<Labels>();
 const rerunRequested = new WeakSet<Labels>();

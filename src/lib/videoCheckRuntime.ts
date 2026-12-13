@@ -29,6 +29,7 @@ import {
   isTiffStackFilename,
   videoIssue,
 } from "@/lib/resolveVideos";
+import { holdVideoBackend, wasVideoOpened } from "@/lib/videoBackendPool";
 import {
   buildBlobByteSourceDescriptor,
   buildTauriByteSourceDescriptor,
@@ -69,10 +70,13 @@ export async function quickCheckVideo(video: Video): Promise<QuickCheckResult | 
   if (!kind) return null;
   let frameTimes: number[] | null = null;
   if (kind !== "images" && kind !== "seq" && video.backend) {
+    const release = holdVideoBackend(video);
     try {
       frameTimes = (await unwrap(video.backend).getFrameTimes?.()) ?? null;
     } catch {
       frameTimes = null;
+    } finally {
+      release();
     }
   }
   return quickCheck({ kind, frameTimes });
@@ -107,7 +111,7 @@ export function frameCheckUnavailable(video: Video): string | null {
   if (videoIssue(video) === "unsupported-codec") {
     return "This video can't be opened here, so its frames can't be checked.";
   }
-  if (!video.backend) return "Open the video first.";
+  if (!wasVideoOpened(video)) return "Open the video first.";
   if (!isTauri && !browserVideoFile(video)) {
     return "Reopen this video's file to check it.";
   }
