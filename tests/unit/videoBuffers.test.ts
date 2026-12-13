@@ -71,14 +71,20 @@ describe("videoBufferOptions", () => {
 
   it("clamps a saved value that is out of range or not a number", () => {
     const { frameCacheSize, tiffCacheMb } = VIDEO_BUFFER_LIMITS;
-    expect(videoBufferOptions({ videoFrameCacheSize: 1, videoDecodeLookahead: -5, tiffCacheMb: 0 }).factory).toEqual({
-      cacheSize: frameCacheSize.min,
-      lookahead: 0,
-      cacheBytes: tiffCacheMb.min * MB,
+    expect(videoBufferOptions({ videoFrameCacheSize: 1, videoDecodeLookahead: -5, tiffCacheMb: 0 })).toEqual({
+      mp4: { cacheSize: frameCacheSize.min, lookahead: 0 },
+      frameCache: { cacheSize: frameCacheSize.min },
+      tiff: { cacheBytes: tiffCacheMb.min * MB },
+      image: {},
+      factory: { cacheSize: frameCacheSize.min, lookahead: 0, cacheBytes: tiffCacheMb.min * MB },
     });
-    expect(videoBufferOptions({ videoFrameCacheSize: NaN, videoDecodeLookahead: NaN, tiffCacheMb: NaN })).toEqual(
-      DEFAULT_VIDEO_BUFFERS,
-    );
+    expect(videoBufferOptions({ videoFrameCacheSize: NaN, videoDecodeLookahead: NaN, tiffCacheMb: NaN })).toEqual({
+      mp4: { cacheSize: 120, lookahead: 60 },
+      frameCache: { cacheSize: 120 },
+      tiff: { cacheBytes: 256 * MB },
+      image: {},
+      factory: { cacheSize: 120, lookahead: 60, cacheBytes: 256 * MB },
+    });
     expect(videoBufferOptions({ videoFrameCacheSize: 1e9, videoDecodeLookahead: 1e9, tiffCacheMb: 1e9 }).mp4.cacheSize).toBe(
       frameCacheSize.max,
     );
