@@ -887,6 +887,10 @@ export interface AppState extends PoseStyleState {
   selectedBboxIdx: number | null;
   /** Labels › Bounding Boxes › Boxes from Poses dialog. */
   bboxFromPosesOpen: boolean;
+  /** Predict › Evaluate Box Predictions dialog (sleap-nn eval --match_method bbox). */
+  boxEvaluationOpen: boolean;
+  /** Predict › Detect Boxes dialog (sleap-nn detect-boxes). */
+  detectBoxesOpen: boolean;
   /** Category given to boxes drawn with the Box tool (#659); null = none. */
   defaultBboxCategory: string | null;
   /** Labels › Bounding Boxes › Box Categories dialog. */
@@ -1528,6 +1532,8 @@ export const useAppStore = create<AppState>()(
       bboxDrawMode: false,
       selectedBboxIdx: null,
       bboxFromPosesOpen: false,
+      boxEvaluationOpen: false,
+      detectBoxesOpen: false,
       defaultBboxCategory: null,
       boxCategoriesOpen: false,
       bboxPosePreviewPadding: null,

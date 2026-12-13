@@ -8,7 +8,7 @@
  */
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, isBoxPairModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, bboxSelectMetricProblem, isBoxPairModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
 import { initialRemoteEnabled, startingPostTrainingExport, type PostTrainingExport } from "@/lib/computeDefaults";
@@ -39,6 +39,7 @@ import { useEnvironmentStore } from "@/stores/environmentStore";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
 import { isTrainingConfigFilename, TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
+import { detrConfigProblem } from "@/lib/detr";
 import { computeInstanceSizeStats, hasUserLabeledInstances, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, estimateHeadGpuMemory, estimateHeadCacheMemory, formatBytes, formatParamCount, type GpuMemoryLevel } from "@/lib/modelStats";
 import type { DiscoveredModel } from "@/lib/modelDiscovery";
 import { Button } from "@/components/ui/button";
@@ -85,7 +86,7 @@ import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
 import { SingleSkeletonGate } from "./SingleSkeletonGate";
 import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
-import { headTypeMatches } from "@/lib/bboxModels";
+import { headTypeMatches, isBboxHeadKey } from "@/lib/bboxModels";
 import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
 // ── Constants ────────────────────────────────────────────────────────────────
@@ -1226,13 +1227,20 @@ function TrainingPanelContent() {
   // Legacy SLEAP's pre-run checks. Only when training on this window's labels:
   // a separately picked or worker-side labels file can't be read from here.
   const trainsOnOpenLabels = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
-  const pipelineProblem = !trainsOnOpenLabels
+  // sleap-nn's own checks on a DETR detector's settings (input size, scale, queries).
+  const detrSettingsProblem = config.configs.map(detrConfigProblem).find((p) => !!p) ?? null;
+  // sleap-nn refuses a box metric as the best-model metric with evaluation off.
+  const detectorSettingsProblem = config.configs
+    .filter((cf) => isBboxHeadKey(cf.modelType))
+    .map((cf) => bboxSelectMetricProblem(cf.hyperparams))
+    .find((p) => !!p) ?? null;
+  const pipelineProblem = detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
     ? null
     : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id" || config.modelType === "top_down_bbox_id") && !hasIdTracks
       ? ID_NO_TRACKS_MESSAGE
       : config.modelType === "bottom_up"
         ? skeletonTreeProblem
-        : null;
+        : null);
   const canStart =
     !pipelineProblem &&
     hasAllConfigs &&

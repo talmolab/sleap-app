@@ -17,6 +17,8 @@ import { NumberInput } from "@/components/NumberInput";
 import { useAppStore } from "@/stores/appStore";
 import { drawnBoxCoverage } from "@/lib/poseBboxes";
 import { HintBubble } from "@/components/HintBubble";
+import { DetrTrainingFields } from "@/components/panels/DetrTrainingFields";
+import { DetectorTrainingOptions } from "@/components/panels/DetectorTrainingOptions";
 import { BoxCategoryTrainingNotes, configDetectorClasses } from "@/components/panels/BoxCategoryTrainingNotes";
 import { ignoreCategory } from "@/lib/boxCategories";
 import {
@@ -154,6 +156,22 @@ export function BboxTrainingFields({
           The detector and the instance model were set up with different box settings; changing one here
           sets both.
         </p>
+      )}
+      {detector?.modelType === "bbox_detr" && (
+        <DetrTrainingFields
+          detector={detector}
+          onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
+          disabled={disabled}
+          size={size}
+        />
+      )}
+      {detector && (
+        <DetectorTrainingOptions
+          detector={detector}
+          onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
+          disabled={disabled}
+          size={size}
+        />
       )}
       {detector && (
         <BoxCategoryTrainingNotes

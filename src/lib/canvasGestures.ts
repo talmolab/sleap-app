@@ -32,6 +32,31 @@ export function nodeClickAction(mods: Modifiers): NodeClickAction {
   return "select-and-drag";
 }
 
+export type NodeDragKind =
+  /** Move only the pressed node. */
+  | "node"
+  /** Move every selected node by the same amount. */
+  | "selection"
+  /** Move every node of the pressed node's instance. */
+  | "instance";
+
+/**
+ * What a drag that starts on a user instance's node moves, decided at the
+ * press. Alt moves the whole instance whatever is selected (legacy SLEAP's
+ * Alt+drag); otherwise a press on a node of a multi-node selection moves the
+ * selection, and any other press moves just that node. `pressedNodeSelected`
+ * is whether the node was already selected before the press.
+ */
+export function nodeDragKind(
+  mods: Pick<Modifiers, "altKey">,
+  pressedNodeSelected: boolean,
+  selectedCount: number,
+): NodeDragKind {
+  if (mods.altKey) return "instance";
+  if (pressedNodeSelected && selectedCount > 1) return "selection";
+  return "node";
+}
+
 export type InstanceDoubleClickAction =
   | "accept-prediction"
   | "accept-prediction-complete"
