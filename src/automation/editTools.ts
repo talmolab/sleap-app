@@ -9,17 +9,25 @@ import { applyAiEdits, INSTANCE_ID, MAX_EDITS, MAX_TRACK_NAME, NODES_SCHEMA, typ
 import { instanceId } from "./instances";
 import { requireIdleView } from "./navigateTools";
 import { requireLabels } from "./qcFlags";
-import { REASON_ARG } from "./suggestTools";
+import { REASON_ARG, RENDER_ID_ARG } from "./suggestTools";
+import { editInFramePixels } from "./render";
 import { textResult, validateArgs, type JsonSchema, type Tool, type ToolContext, type ToolAnnotations } from "./registry";
 import { undoLabel } from "@/stores/proposalStore";
 
 const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, maxItems: MAX_EDITS };
 const EDIT: Omit<ToolAnnotations, "title"> = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
-async function run(ops: EditOp[], args: Record<string, unknown>, ctx: ToolContext, extra: Record<string, unknown> = {}) {
+/** An edit as a tool gives it: set_nodes and add_instance may carry a render_id. */
+type ToolEdit = EditOp & { render_id?: string };
+
+async function run(ops: ToolEdit[], args: Record<string, unknown>, ctx: ToolContext, extra: Record<string, unknown> = {}) {
   requireIdleView();
   const reason = args.reason as string;
-  const plan = await applyAiEdits(ops, { reason, client: ctx.client });
+  // Picture pixels become frame pixels once, now, with the render's exact transform.
+  const labels = requireLabels();
+  const single = ops.length === 1 && args.edits === undefined;
+  const framed = ops.map((op, n) => editInFramePixels(labels, op, single ? op.op : `edit ${n + 1} (${op.op})`));
+  const plan = await applyAiEdits(framed, { reason, client: ctx.client });
   return textResult({
     done: plan.summary,
     undo: `The user can undo this as "${undoLabel(reason, ctx.client)}" (Edit ▸ Undo).`,
@@ -30,29 +38,36 @@ async function run(ops: EditOp[], args: Record<string, unknown>, ctx: ToolContex
 export const setNodesTool: Tool = {
   name: "set_nodes",
   level: "edit",
-  description: "Move nodes of a user instance, or mark them not visible (null). Positions in FRAME PIXELS by node name. Predictions can't be edited; accept them first.",
+  description:
+    "Move nodes of a user instance, or mark them not visible (null). Positions by node name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (converted exactly). Predictions can't be edited; accept them first.",
   inputSchema: {
     type: "object",
-    properties: { instance: INSTANCE_ID, nodes: NODES_SCHEMA as unknown as JsonSchema, reason: REASON_ARG },
+    properties: { instance: INSTANCE_ID, nodes: NODES_SCHEMA as unknown as JsonSchema, render_id: RENDER_ID_ARG, reason: REASON_ARG },
     required: ["instance", "nodes", "reason"],
     additionalProperties: false,
   },
   annotations: { title: "Move nodes", ...EDIT },
   async handler(args, ctx) {
-    return run([{ op: "set_nodes", instance: args.instance as string, nodes: args.nodes as NodePositions }], args, ctx);
+    return run(
+      [{ op: "set_nodes", instance: args.instance as string, nodes: args.nodes as NodePositions, render_id: args.render_id as string | undefined }],
+      args,
+      ctx,
+    );
   },
 };
 
 export const addInstanceTool: Tool = {
   name: "add_instance",
   level: "edit",
-  description: "Add a user instance on a frame, with nodes in FRAME PIXELS by name (others stay unplaced) and an optional track name (made if new). Returns its id.",
+  description:
+    "Add a user instance on a frame, with nodes by name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (others stay unplaced), and an optional track name (made if new). Returns its id.",
   inputSchema: {
     type: "object",
     properties: {
       video: { type: "integer", minimum: 0 },
       frame: { type: "integer", minimum: 0 },
       nodes: NODES_SCHEMA as unknown as JsonSchema,
+      render_id: RENDER_ID_ARG,
       track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
       reason: REASON_ARG,
     },
@@ -64,7 +79,16 @@ export const addInstanceTool: Tool = {
     const video = args.video as number;
     const frame = args.frame as number;
     const out = await run(
-      [{ op: "add_instance", video, frame, nodes: args.nodes as NodePositions, track: (args.track as string) ?? null }],
+      [
+        {
+          op: "add_instance",
+          video,
+          frame,
+          nodes: args.nodes as NodePositions,
+          track: (args.track as string) ?? null,
+          render_id: args.render_id as string | undefined,
+        },
+      ],
       args,
       ctx,
     );
@@ -171,7 +195,7 @@ export const batchTool: Tool = {
   name: "batch",
   level: "edit",
   description:
-    'Several edits as ONE undo step (all or nothing). Each edit is an object with "op" and the same fields as the single tool, without reason: {"op":"set_nodes","instance","nodes"}, {"op":"add_instance","video","frame","nodes","track"?}, {"op":"delete_instances","instances"}, {"op":"set_track","instance","track"}, {"op":"swap_tracks","a","b"}, {"op":"accept_predictions","instances"}, {"op":"mark_negative","video","frame","negative"}. An instance may appear in only one edit. Instance ids are as before the batch; frames are as the edits before leave them (delete a frame\'s instances, then mark it negative).',
+    'Several edits as ONE undo step (all or nothing). Each edit is an object with "op" and the same fields as the single tool, without reason: {"op":"set_nodes","instance","nodes","render_id"?}, {"op":"add_instance","video","frame","nodes","track"?,"render_id"?}, {"op":"delete_instances","instances"}, {"op":"set_track","instance","track"}, {"op":"swap_tracks","a","b"}, {"op":"accept_predictions","instances"}, {"op":"mark_negative","video","frame","negative"}. An instance may appear in only one edit. Instance ids are as before the batch; frames are as the edits before leave them (delete a frame\'s instances, then mark it negative).',
   inputSchema: {
     type: "object",
     properties: {
@@ -188,7 +212,7 @@ export const batchTool: Tool = {
   },
   annotations: { title: "Batch of edits", ...EDIT },
   async handler(args, ctx) {
-    const edits = args.edits as EditOp[];
+    const edits = args.edits as ToolEdit[];
     if (edits.some((e) => !OPS.includes(e.op))) throw new AutomationError("BAD_INPUT", `Each edit's op is one of ${OPS.join(", ")}.`);
     // Each edit gets the same checks as its single tool ("negative": "false" must not mark a frame).
     edits.forEach((e, i) => {

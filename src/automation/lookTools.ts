@@ -9,7 +9,19 @@ import type { Labels, LabeledFrame } from "@/types";
 import { AutomationError } from "./errors";
 import { describeInstance, instanceId } from "./instances";
 import { listQcFlags, requireLabels } from "./qcFlags";
-import { DEFAULT_MAX_EDGE, renderFrame, type RenderOverlay } from "./render";
+import {
+  DEFAULT_MAX_EDGE,
+  ENHANCE_MODES,
+  MAX_CANDIDATES,
+  MAX_CROPS,
+  renderFrame,
+  type Enhance,
+  type FrameRender,
+  type Levels,
+  type RenderFrameOptions,
+  type RenderOverlay,
+  type RenderStyle,
+} from "./render";
 import { textResult, type JsonSchema, type Tool } from "./registry";
 import type { BBox } from "./coords";
 import { bytesToBase64 } from "./bytes";
@@ -130,7 +142,7 @@ export const renderFrameTool: Tool = {
   name: "render_frame",
   level: "look",
   description:
-    "A picture of any frame with its poses drawn and node names on. Whole frame by default; pass instance (an id from get_frame) to crop and enlarge around it with others dimmed, or crop [x1, y1, x2, y2] in frame pixels. overlay picks which poses to draw. Returns a render_id, the scale, and (with instance) its nodes IN THIS PICTURE'S PIXELS. The user's view doesn't move.",
+    `A picture of any frame with its poses drawn and node names on. Whole frame by default; pass instance (an id from get_frame) to crop and enlarge around it with others dimmed, crop [x1, y1, x2, y2] in frame pixels to see exactly that rectangle, enlarged up to 12x, or crops (up to ${MAX_CROPS} rectangles) to get one such picture per rectangle in a single call. To place nodes precisely, the quick routine is: one call with crops for the whole body and a tight box around the head, points with your candidate positions, and enhance or levels for a dark or washed-out animal; check each reticle against the pixels and the returned distances, adjust and repeat if needed, then save with add_instance. grid draws rulers in frame pixels. Returns a render_id, scale (picture pixels per frame pixel), origin and frame_rect (the frame-pixel rectangle shown: frame = origin + picture / scale), and (with instance) its nodes IN THIS PICTURE'S PIXELS; with crops, one image per rectangle in order, then pictures: [{render_id, width, height, scale, origin, frame_rect, enhance or levels when set}, ...] in the same order. Pass a render_id to add_instance, set_nodes, propose_instance or to a later render_frame's points to give positions in that picture's pixels instead. The user's view doesn't move.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -142,18 +154,84 @@ export const renderFrameTool: Tool = {
         items: { type: "number" },
         minItems: 4,
         maxItems: 4,
-        description: "[x1, y1, x2, y2] in frame pixels: show this part of the frame (padded).",
+        description:
+          "[x1, y1, x2, y2] in frame pixels: show exactly this rectangle (kept inside the frame; under 16 pixels a side, grown about its centre), enlarged to fill max_edge, at most 12x. Ignored with instance.",
+      },
+      crops: {
+        type: "array",
+        items: {
+          type: ["array", "object"],
+          items: { type: "number" },
+          minItems: 4,
+          maxItems: 4,
+          properties: {
+            rect: { type: "array", items: { type: "number" }, minItems: 4, maxItems: 4 },
+            levels: { type: "array", items: { type: "integer", minimum: 0, maximum: 255 }, minItems: 2, maxItems: 2 },
+            enhance: { type: "string", enum: [...ENHANCE_MODES, "none"] },
+          },
+          required: ["rect"],
+          additionalProperties: false,
+        },
+        minItems: 1,
+        maxItems: MAX_CROPS,
+        description:
+          `1 to ${MAX_CROPS} rectangles [x1, y1, x2, y2] in frame pixels, each shown like crop as its own picture (same overlay, enhance or levels, grid, style, points and max_edge), e.g. the whole animal and a close-up of its head. An item can instead be {"rect": [x1, y1, x2, y2], "levels": [lo, hi]} or {"rect": ..., "enhance": "..."} to give that picture its own brightness ("none" = plain); the same rect may come twice, e.g. plain and stretched. Not with crop or instance.`,
       },
       overlay: {
         type: "string",
         enum: ["both", "labels", "predictions", "none"],
         description: "Which poses to draw (default both).",
       },
+      enhance: {
+        type: "string",
+        enum: [...ENHANCE_MODES],
+        description:
+          'Brighten the video before drawing on it, so detail inside a dark (or washed-out) animal shows. "shadows" lifts dark tones gently and keeps the picture natural; "local" evens out contrast region by region, good for scenes with both dark and bright parts (can add speckle and a halo around a black animal); "equalize" spreads the brightness levels of the whole region shown (strongest, noisy). When you know which tones matter, levels is usually better. Not with levels. Default: none.',
+      },
+      levels: {
+        type: "array",
+        items: { type: "integer", minimum: 0, maximum: 255 },
+        minItems: 2,
+        maxItems: 2,
+        description:
+          "[lo, hi], whole numbers 0-255 with lo < hi: brightness lo and below becomes black, hi and above white, linear in between. Reach for this when you know which tones matter: [0, 70] spreads the darkest tones of a black animal over the full range, so ears, paws and outline separate. Not with enhance.",
+      },
+      grid: {
+        type: "boolean",
+        description: "Draw faint lines at round frame-pixel positions, numbered along the top and left edges, so positions read straight off in frame pixels.",
+      },
+      style: {
+        type: "string",
+        enum: ["pose", "precise"],
+        description:
+          '"pose" (default): skeletons with edges. "precise": each node as a reticle (four short ticks pointing at it, nothing drawn on the point itself) with its name set off to the side, no edges, so you can check a placed node against the pixels under it.',
+      },
+      points: {
+        type: ["object", "array"],
+        description:
+          `Candidate positions to draw WITHOUT saving anything: node name → [x, y] in frame pixels (or, with render_id, in that picture's pixels). Drawn like style "precise", with thin lines along skeleton edges so a flipped pose shows. The result also has distances: frame pixels between each pair of given nodes joined by a skeleton edge or a left/right symmetry pair (e.g. "left_ear - right_ear"), so proportions can be checked without arithmetic. E.g. {"nose": [212.5, 98]}. An array of 1 to ${MAX_CANDIDATES} such objects draws one candidate animal each, each in its own colour; distances is then an array in the same order.`,
+        additionalProperties: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+        items: { type: "object", additionalProperties: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 } },
+        minItems: 1,
+        maxItems: MAX_CANDIDATES,
+      },
+      point_names: {
+        type: "boolean",
+        description: "Write node names beside the points' reticles (default true); false for crowded pictures.",
+      },
+      point_edges: {
+        type: "boolean",
+        description: "Draw lines between points joined by a skeleton edge (default true).",
+      },
+      render_id: {
+        type: "string",
+        description: "A render_id of an earlier picture of this frame: points are in that picture's pixels.",
+      },
       max_edge: {
         type: "integer",
         minimum: 256,
         maximum: 1568,
-        description: `Longest side of the picture in pixels (default ${DEFAULT_MAX_EDGE}).`,
+        description: `Longest side of each picture in pixels (default ${DEFAULT_MAX_EDGE}).`,
       },
     },
     additionalProperties: false,
@@ -162,34 +240,56 @@ export const renderFrameTool: Tool = {
   async handler(args) {
     const labels = requireLabels();
     const { videoIdx, frameIdx } = resolveFrame(labels, args);
-    const r = await renderFrame(videoIdx, frameIdx, {
+    const { pictures, distances } = await renderFrame(videoIdx, frameIdx, {
       instanceId: args.instance as string | undefined,
       crop: (args.crop as BBox | undefined) ?? null,
+      crops: args.crops as RenderFrameOptions["crops"],
       overlay: args.overlay as RenderOverlay | undefined,
       maxEdge: args.max_edge as number | undefined,
+      enhance: args.enhance as Enhance | undefined,
+      levels: args.levels as Levels | undefined,
+      grid: args.grid as boolean | undefined,
+      style: args.style as RenderStyle | undefined,
+      points: args.points as RenderFrameOptions["points"],
+      pointsRenderId: args.render_id as string | undefined,
+      pointNames: args.point_names as boolean | undefined,
+      pointEdges: args.point_edges as boolean | undefined,
     });
+    const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
+    const round2 = (v: number) => Math.round(v * 100) / 100;
+    const geometry = (r: FrameRender) => ({
+      width: r.width,
+      height: r.height,
+      // Full precision: at 12x, 3 decimals put a node a few hundredths of a pixel off.
+      scale: round6(r.transform.scale),
+      // Frame pixels of the picture's top-left corner.
+      origin: [r.transform.originX + r.transform.offsetX, r.transform.originY + r.transform.offsetY],
+      frame_rect: r.frameRect.map(round2),
+      // Which brightness setting it was drawn with, so pictures of one rectangle can be told apart.
+      enhance: r.enhance,
+      levels: r.levels,
+    });
+    const info =
+      args.crops === undefined
+        ? {
+            render_id: pictures[0].renderId,
+            video: videoIdx,
+            frame: frameIdx,
+            instance: pictures[0].instanceId,
+            ...geometry(pictures[0]),
+            nodes: pictures[0].instanceId ? pictures[0].nodes : undefined,
+            distances: distances ?? undefined,
+          }
+        : {
+            video: videoIdx,
+            frame: frameIdx,
+            pictures: pictures.map((r) => ({ render_id: r.renderId, ...geometry(r) })),
+            distances: distances ?? undefined,
+          };
     return {
       content: [
-        { type: "image", data: bytesToBase64(r.png), mimeType: "image/png" },
-        {
-          type: "text",
-          text: JSON.stringify(
-            {
-              render_id: r.renderId,
-              video: videoIdx,
-              frame: frameIdx,
-              instance: r.instanceId,
-              width: r.width,
-              height: r.height,
-              scale: Math.round(r.transform.scale * 1000) / 1000,
-              // Frame pixels of the picture's top-left corner.
-              origin: [r.transform.originX + r.transform.offsetX, r.transform.originY + r.transform.offsetY],
-              nodes: r.instanceId ? r.nodes : undefined,
-            },
-            null,
-            2,
-          ),
-        },
+        ...pictures.map((r) => ({ type: "image" as const, data: bytesToBase64(r.png), mimeType: "image/png" })),
+        { type: "text", text: JSON.stringify(info, null, 2) },
       ],
     };
   },
