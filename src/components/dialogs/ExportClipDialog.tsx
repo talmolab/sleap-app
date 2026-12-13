@@ -73,6 +73,7 @@ import { ClipOverlaySettings } from "./ClipOverlaySettings";
 import { ClipEncodeSettings, type ClipEncoderCaps } from "./ClipEncodeSettings";
 import { renderTrails } from "@/canvas/TrailRenderer";
 import { toastExported } from "@/lib/exportToast";
+import { withOpenVideo } from "@/lib/resolveVideos";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -90,8 +91,10 @@ async function ensureProbed(video: Video): Promise<void> {
   const shape = video.shape;
   if ((!shape || !shape[1] || !shape[2]) && video.backend) {
     try {
-      await video.backend.getFrame(0);
-      if (video.backend.shape) video.shape = video.backend.shape;
+      await withOpenVideo(video, async () => {
+        await video.backend?.getFrame(0);
+        if (video.backend?.shape) video.shape = video.backend.shape;
+      });
     } catch {
       // Dimensions stay unavailable; the preview shows its fallback.
     }

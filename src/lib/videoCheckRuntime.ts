@@ -27,10 +27,9 @@ import {
   isHdf5MovieName,
   isImageSequenceVideo,
   isTiffStackFilename,
-  isVideoDeferred,
   videoIssue,
 } from "@/lib/resolveVideos";
-import { holdVideoBackend } from "@/lib/videoBackendPool";
+import { holdVideoBackend, wasVideoOpened } from "@/lib/videoBackendPool";
 import {
   buildBlobByteSourceDescriptor,
   buildTauriByteSourceDescriptor,
@@ -112,7 +111,7 @@ export function frameCheckUnavailable(video: Video): string | null {
   if (videoIssue(video) === "unsupported-codec") {
     return "This video can't be opened here, so its frames can't be checked.";
   }
-  if (!video.backend && !isVideoDeferred(video)) return "Open the video first.";
+  if (!wasVideoOpened(video)) return "Open the video first.";
   if (!isTauri && !browserVideoFile(video)) {
     return "Reopen this video's file to check it.";
   }

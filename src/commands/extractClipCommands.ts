@@ -42,6 +42,7 @@ import { directoryOf } from "@/lib/analysisExport";
 import { openNewInstance } from "@/lib/newInstance";
 import { toast } from "@/lib/notify";
 import { toastExported } from "@/lib/exportToast";
+import { withOpenVideo } from "@/lib/resolveVideos";
 import { useAppStore } from "@/stores/appStore";
 import { ensureWritable } from "@/lib/slpAccess";
 import type { PackageImageOptions } from "@/lib/packageImageFormat";
@@ -136,8 +137,10 @@ async function ensureShape(video: Video): Promise<boolean> {
   const has = () => !!(video.shape?.[0] && video.shape[1] && video.shape[2]);
   if (!has() && video.backend) {
     try {
-      await video.backend.getFrame(0);
-      if (video.backend.shape) video.shape = video.backend.shape;
+      await withOpenVideo(video, async () => {
+        await video.backend?.getFrame(0);
+        if (video.backend?.shape) video.shape = video.backend.shape;
+      });
     } catch {
       // Stays unknown; the caller reports it.
     }

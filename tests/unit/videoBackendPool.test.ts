@@ -1,11 +1,13 @@
 /**
  * Which videos keep an open reader (src/lib/videoBackendPool.ts): the current
- * one and the two most recently used others, never one that is being read or
+ * one and the two most recently viewed others, never one that is being read or
  * that can't be opened again. Issue #658: stepping through 20 videos left 20
  * readers open, each with its decoder, worker and frame cache.
  *
  * Readers are fakes that count `close()`; `open()` goes through the app's real
- * probe-and-assign step, the one every video is opened by.
+ * probe-and-assign step, the one every video is opened by. The holds of exports,
+ * worker upgrades and scrub proxies are tested through the real code that takes
+ * them, in videoBackendPoolWiring.test.ts.
  */
 import { describe, it, expect, beforeEach } from "../bun-test";
 import {
@@ -19,7 +21,6 @@ import {
   ensureVideoBackend,
   isVideoDeferred,
   isVideoMissing,
-  prepareVideosForFrameReads,
   probeAndAssignBackend,
   videoBackendStats,
   withOpenVideo,
@@ -27,15 +28,16 @@ import {
 import {
   RECENT_VIDEOS_KEPT_OPEN,
   closeVideoBackend,
+  discardVideo,
   holdVideoBackend,
   noteVideoOpened,
   onVideoBackendClose,
   openVideos,
+  videoReaderName,
   videoSource,
+  wasVideoOpened,
   type VideoSource,
 } from "@/lib/videoBackendPool";
-import { runBackgroundProxySwap } from "@/lib/transcode/backgroundProxySwap";
-import { runWorkerDecodeUpgrade } from "@/lib/workerDecodeUpgrade";
 import { applyGrayscaleState, captureGrayscaleState } from "@/lib/videoGrayscale";
 import { countUnembeddableVideos } from "@/lib/sleapShare/prepareUpload";
 
@@ -74,7 +76,7 @@ const newVideo = (name: string) => new Video({ filename: `/data/${name}.mp4`, op
 
 function newProject(count: number, name = "v"): { labels: Labels; videos: Video[] } {
   const videos = Array.from({ length: count }, (_, i) => newVideo(`${name}${i}`));
-  return { labels: new Labels({ videos }), videos };
+  return { labels: new Labels({ videos: [...videos] }), videos };
 }
 
 const store = () => useAppStore.getState();
@@ -147,17 +149,39 @@ describe("going through a project's videos", () => {
     expect(added.every((v) => !isVideoMissing(v))).toBe(true);
   });
 
-  it("a video taken out of the project is closed too", async () => {
-    const { labels, videos } = newProject(5);
+  it("only viewing makes a video a recent one: reads of others leave the viewed ones open", async () => {
+    const { labels, videos } = newProject(8);
     store().setLabels(labels, "p.slp");
-    store().setVideo(videos[0]);
-    const removed = await open(videos[0]);
-    labels.videos.splice(0, 1);
-    for (const video of labels.videos) {
+    const viewed: FakeBackend[] = [];
+    for (const video of videos.slice(0, 3)) {
       store().setVideo(video);
-      await open(video);
+      viewed.push(await open(video));
     }
-    expect(removed.closed).toBe(1);
+    // A job opening and reading the others (clip export, suggestions, ...).
+    for (const video of videos.slice(3)) expect((await open(video)).closed).toBe(1);
+    expect(viewed.map((f) => f.closed)).toEqual([0, 0, 0]);
+    expect(openVideos()).toEqual(videos.slice(0, 3));
+  });
+
+  it("a new video stays open until it joins the project, whatever else opens meanwhile", async () => {
+    const { labels, videos } = newProject(6);
+    store().setLabels(labels, "p.slp");
+    await open(videos[0]);
+    const added = newVideo("added");
+    const fake = await open(added);
+    // Background reads of the project's videos, some opening again.
+    for (const video of [...videos, ...videos]) await open(video);
+    expect(fake.closed).toBe(0);
+    labels.addVideo(added);
+    store().setVideo(added);
+    expect(fake.closed).toBe(0);
+  });
+
+  it("many new videos at once don't all wait open", async () => {
+    store().setLabels(new Labels(), "p.slp");
+    const fakes: FakeBackend[] = [];
+    for (let i = 0; i < 10; i++) fakes.push(await open(newVideo(`new${i}`)));
+    expect(fakes.filter((f) => f.closed === 0)).toHaveLength(3);
   });
 
   it("tells listeners before closing, while the reader still answers", async () => {
@@ -172,6 +196,69 @@ describe("going through a project's videos", () => {
     }
     stop();
     expect(seen).toEqual([[videos[0], 0]]);
+  });
+});
+
+describe("a video that leaves the project", () => {
+  it("is closed whatever its kind, and is not counted as recent any more", async () => {
+    const { labels, videos } = newProject(4);
+    store().setLabels(labels, "p.slp");
+    const fakes: FakeBackend[] = [];
+    for (const video of videos) {
+      store().setVideo(video);
+      fakes.push(await open(video));
+    }
+    const images = newVideo("images"); // e.g. an image sequence: it can't be reopened
+    const sequence = await open(images, null);
+    labels.addVideo(images);
+    store().setVideo(images);
+
+    for (const video of [videos[3], images]) labels.videos.splice(labels.videos.indexOf(video), 1);
+    store().setVideo(videos[2]);
+    discardVideo(videos[3]);
+    discardVideo(images);
+    expect([fakes[3].closed, sequence.closed]).toEqual([1, 1]);
+    expect(openVideos()).toEqual([videos[2]]);
+  });
+
+  it("is closed even when nothing said so (taken out of the list directly)", async () => {
+    const { labels, videos } = newProject(3);
+    store().setLabels(labels, "p.slp");
+    const fakes: FakeBackend[] = [];
+    for (const video of videos) {
+      store().setVideo(video);
+      fakes.push(await open(video));
+    }
+    labels.videos.splice(labels.videos.indexOf(videos[0]), 1);
+    expect(fakes[0].closed).toBe(0);
+    store().setVideo(videos[1]); // the next time the limit is applied
+    expect(fakes.map((f) => f.closed)).toEqual([1, 0, 0]);
+  });
+
+  it("closes once nothing reads it any more", async () => {
+    const { labels, videos } = newProject(1);
+    store().setLabels(labels, "p.slp");
+    const fake = await open(videos[0], null);
+    const release = holdVideoBackend(videos[0]);
+    discardVideo(videos[0]);
+    expect(fake.closed).toBe(0);
+    release();
+    expect(fake.closed).toBe(1);
+  });
+});
+
+describe("what is shown of a closed video", () => {
+  it("keeps the reader's name and that it was opened; a never-viewed one has neither", async () => {
+    class Mp4Reader {}
+    const { labels, videos } = newProject(5);
+    store().setLabels(labels, "p.slp");
+    for (const video of videos.slice(0, 4)) {
+      store().setVideo(video);
+      Object.setPrototypeOf((await open(video)).backend, Mp4Reader.prototype);
+    }
+    expect(videos[0].backend).toBeNull();
+    expect(videos.map(videoReaderName)).toEqual([...Array(4).fill("Mp4Reader"), null]);
+    expect(videos.map(wasVideoOpened)).toEqual([true, true, true, true, false]);
   });
 });
 
@@ -228,74 +315,6 @@ describe("a video in use is not closed", () => {
     finishProbe({ frame: true });
     expect(await opening).toBe(true);
   });
-
-  it("through a batch job over many videos, then only the kept ones stay open", async () => {
-    const { labels, videos } = newProject(6);
-    store().setLabels(labels, "p.slp");
-    // Open and held, as prepareVideosForFrameReads finds and leaves them.
-    const holds = videos.map(holdVideoBackend);
-    const fakes = [];
-    for (const video of videos) fakes.push(await open(video));
-    const release = await prepareVideosForFrameReads(videos);
-    holds.forEach((r) => r());
-    expect(openVideos()).toHaveLength(6);
-    expect(fakes.every((f) => f.closed === 0)).toBe(true);
-    release();
-    expect(openVideos()).toHaveLength(1 + RECENT_VIDEOS_KEPT_OPEN);
-  });
-
-  it("while a worker-decode upgrade is pending: the superseded reader closes after", async () => {
-    const { labels, videos } = newProject(5);
-    store().setLabels(labels, "p.slp");
-    store().setVideo(videos[0]);
-    const first = await open(videos[0]);
-    Object.assign(first.backend, { getParseResult: async () => ({ fileSize: 5 }) });
-    const worker = fakeBackend();
-    const starting = Promise.withResolvers<void>();
-    const ready = Promise.withResolvers<void>();
-    const release = holdVideoBackend(videos[0]); // as scheduleWorkerDecodeUpgrade does
-    const upgrade = runWorkerDecodeUpgrade(first.backend, "/data/v0.mp4", "v0.mp4", {
-      isAvailable: () => true,
-      buildDescriptor: async () => ({ size: 5 }) as never,
-      createWorkerBackend: async () => {
-        starting.resolve();
-        await ready.promise;
-        return worker.backend;
-      },
-      isStillActive: () => store().video === videos[0],
-      currentBackend: () => videos[0].backend,
-      swap: (b) => (videos[0].backend = b),
-      triggerReread: () => {},
-    }).finally(release);
-    await starting.promise;
-    await moveOn(videos);
-    expect(first.closed).toBe(0);
-    ready.resolve();
-    expect(await upgrade).toBe("superseded");
-    expect(worker.closed).toBe(1);
-    expect(first.closed).toBe(1);
-    expect(openVideos()).toHaveLength(3);
-  });
-
-  it("while a scrub-proxy swap is pending", async () => {
-    const { labels, videos } = newProject(5);
-    store().setLabels(labels, "p.slp");
-    store().setVideo(videos[0]);
-    const first = await open(videos[0]);
-    let built!: (r: { path: string; isProxy: boolean }) => void;
-    const release = holdVideoBackend(videos[0]); // as scheduleBackgroundProxyBuild does
-    const swap = runBackgroundProxySwap(videos[0] as never, "v0.mp4", new AbortController(), {
-      ensureProxy: () => new Promise((r) => (built = r)),
-      openProxyBackend: async () => fakeBackend().backend as never,
-      isStillActive: () => store().video === videos[0],
-      triggerReread: () => {},
-    }).finally(release);
-    await moveOn(videos);
-    expect(first.closed).toBe(0);
-    built({ path: "/cache/p.mp4", isProxy: true });
-    expect(await swap).toBe("video-changed");
-    expect(first.closed).toBe(1);
-  });
 });
 
 describe("a video that can't be opened again stays open", () => {
@@ -322,7 +341,10 @@ describe("another project replaces the open one", () => {
     const { labels, videos } = newProject(3, "old");
     store().setLabels(labels, "old.slp");
     const fakes = [];
-    for (const video of videos.slice(0, 2)) fakes.push(await open(video));
+    for (const video of videos.slice(0, 2)) {
+      store().setVideo(video);
+      fakes.push(await open(video));
+    }
     const embedded = fakeBackend();
     videos[2].backend = embedded.backend;
     const next = newProject(1, "new");
@@ -360,6 +382,7 @@ describe("another project replaces the open one", () => {
     const { labels, videos } = newProject(2);
     store().setLabels(labels, "p.slp");
     const sameVideo = await open(videos[0]);
+    store().setVideo(videos[1]);
     const sameReader = await open(videos[1]);
     // A restored draft renders from the original's readers (draftRestore.ts).
     const grafted = newVideo("draft");

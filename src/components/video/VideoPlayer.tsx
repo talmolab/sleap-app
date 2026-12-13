@@ -165,7 +165,10 @@ import {
   resolveVideoFile,
   videoIssue,
   ensureVideoBackend,
+  isVideoDeferred,
+  isVideoReopening,
   withOpenVideo,
+  VideoReopenError,
   relocateMissingImageFrames,
   frameReadFailure,
   EMPTY_FRAME_READ,
@@ -176,7 +179,7 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { predictionsInArea } from "@/lib/predictionDeletion";
 import { hintIfPredictionsRemain, hintIfFirstNodeConfirm } from "@/lib/labelingHints";
 import { setLabelsAutosaveInteracting } from "@/lib/labelsAutosave";
-import { holdVideoBackend } from "@/lib/videoBackendPool";
+import { hasReopenFailed, holdVideoBackend, reopenWaitMs } from "@/lib/videoBackendPool";
 import { spacePanState } from "@/lib/spacePanTracking";
 import { classifySpacePress } from "@/lib/spaceTap";
 import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "@/lib/viewZoom";
@@ -648,6 +651,21 @@ export function VideoPlayer() {
   // Bumped to force the current frame to re-read after a relocation (frameIdx is
   // unchanged, so the read effect wouldn't otherwise re-run).
   const [readNonce, setReadNonce] = useState(0);
+  // The next attempt at a video that didn't open again (see reopenWaitMs).
+  const reopenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryReopenLater = (ms: number) => {
+    reopenTimerRef.current ??= setTimeout(() => {
+      reopenTimerRef.current = null;
+      setReadNonce((n) => n + 1);
+    }, ms);
+  };
+  useEffect(
+    () => () => {
+      if (reopenTimerRef.current) clearTimeout(reopenTimerRef.current);
+      reopenTimerRef.current = null;
+    },
+    [video]
+  );
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -1286,7 +1304,10 @@ export function VideoPlayer() {
           }
         },
         fail: (idx, err) => {
-          console.error("Failed to render frame:", err);
+          // A video that didn't open again was logged when it was tried; this
+          // comes back for every frame asked for until the next attempt.
+          const notReopened = err instanceof VideoReopenError;
+          if (!notReopened) console.error("Failed to render frame:", err);
           // A resolved backend whose individual frame file can't be read (e.g. one
           // missing image in an otherwise-located sequence). This is the lazy,
           // at-view-time discovery that replaces the old eager load-time per-frame
@@ -1294,7 +1315,7 @@ export function VideoPlayer() {
           showFrameImageMissing(frameReadFailure(err));
           // Remember this frame so a later "Locate Image…" can relocate it (and
           // any other frames found missing) without re-probing the whole list.
-          missingFramesRef.current.add(idx);
+          if (!notReopened) missingFramesRef.current.add(idx);
         },
         // The read of the frame the viewer is on gave no image, even after the
         // loader's re-reads (a decoder that produces nothing for this frame).
@@ -1416,8 +1437,9 @@ export function VideoPlayer() {
 
     const readFrame = async (signal: AbortSignal): Promise<LoadedFrame | null> => {
       // Fresh read: clear any prior per-frame "image missing" flag; a failed
-      // read re-raises it (the loader's fail hook).
-      setFrameImageMissing(false);
+      // read re-raises it (the loader's fail hook). The notice of a video that
+      // didn't open again stays up until it does, rather than blink per frame.
+      if (!hasReopenFailed(video)) setFrameImageMissing(false);
       // Lazy video backends: the decoder is deferred at load (open one video,
       // not all N), and closed again once the user has moved on to other videos
       // (videoBackendPool.ts). Open it when it is viewed, then read.
@@ -1427,12 +1449,25 @@ export function VideoPlayer() {
       // miss the null→real transition and never markVideoUpdated() — leaving the
       // Seekbar's memoized totalFrames stuck (e.g. at 0 → hover always "Frame 1").
       const framesBefore = video.shape?.[0] ?? null;
-      if (!video.backend) {
+      if (!video.backend || isVideoReopening(video)) {
         // Opens by byte-range internally (RangeSource) — no whole-file read.
         // Nothing to open from (a missing video): the view stays blank.
-        await ensureVideoBackend(video);
-        if (signal.aborted) return null;
-        if (!video.backend) return { kind: "blank" };
+        const wait = reopenWaitMs(video);
+        const ok = await ensureVideoBackend(video);
+        // The user went on meanwhile: nothing to report here.
+        const now = useAppStore.getState();
+        if (signal.aborted || now.video !== video) return null;
+        if (!ok) {
+          // Too soon after a failed attempt for another one: make it once the
+          // wait is over, so the frame stopped on is not left without one.
+          if (wait > 0) retryReopenLater(wait);
+          if (now.frameIdx !== frameIdx) return null;
+          // Its file is there but it didn't open: say so.
+          if (isVideoDeferred(video)) throw new VideoReopenError(video.backendError?.message);
+          return { kind: "blank" };
+        }
+        setFrameImageMissing(false);
+        if (!video.backend) return null; // closed again already
       }
       // scrub: skip the backend's forward lookahead for scrub reads (decode
       // only keyframe→target) — the dragged-past lookahead is never seen. Built

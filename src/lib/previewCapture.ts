@@ -13,7 +13,8 @@ import {
   type LabeledFrame,
   type Video,
 } from "@talmolab/sleap-io.js";
-import { holdVideoBackend } from "@/lib/videoBackendPool";
+import { withOpenVideo } from "@/lib/resolveVideos";
+import { wasVideoOpened } from "@/lib/videoBackendPool";
 
 export interface PreviewCaptureContext {
   /** Currently viewed video in the GUI, if any. */
@@ -39,7 +40,7 @@ function pickCandidate(
   ctx?: PreviewCaptureContext,
 ): { video: Video; frameIdx: number } | null {
   const openVideos = new Set(
-    labels.videos.filter((v) => !v.hasEmbeddedImages && v.backend != null),
+    labels.videos.filter((v) => !v.hasEmbeddedImages && wasVideoOpened(v)),
   );
   if (openVideos.size === 0) return null;
 
@@ -106,29 +107,24 @@ export async function ensureProjectPreviewFrame(
   if ((labels.previewFrames?.length ?? 0) > 0) return;
 
   const candidate = pickCandidate(labels, ctx);
-  if (!candidate || !candidate.video.backend) return;
+  if (!candidate) return;
 
-  const release = holdVideoBackend(candidate.video);
+  const { video, frameIdx } = candidate;
   try {
-    const frame = await candidate.video.backend.getFrame(candidate.frameIdx, {
-      prefetch: false,
-      scrub: true,
+    await withOpenVideo(video, async () => {
+      const backend = video.backend;
+      const frame = await backend?.getFrame(frameIdx, {
+        prefetch: false,
+        scrub: true,
+      });
+      if (!backend || !frame) return;
+      const pf = await createPreviewFrameFromVideoFrame(video, frameIdx, frame, {
+        channelOrder: backend.embeddedChannelOrder,
+        rawShape: video.shape ?? backend.shape ?? undefined,
+      });
+      labels.previewFrames = [pf];
     });
-    if (!frame) return;
-    const pf = await createPreviewFrameFromVideoFrame(
-      candidate.video,
-      candidate.frameIdx,
-      frame,
-      {
-        channelOrder: candidate.video.backend.embeddedChannelOrder,
-        rawShape:
-          candidate.video.shape ?? candidate.video.backend.shape ?? undefined,
-      },
-    );
-    labels.previewFrames = [pf];
   } catch {
     // Best-effort: never block or fail a project save if preview decoding fails.
-  } finally {
-    release();
   }
 }

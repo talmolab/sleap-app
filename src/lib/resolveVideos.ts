@@ -39,11 +39,14 @@ import {
   closeQuietly,
   forgetVideoSource,
   holdVideoBackend,
+  isSourceFileGone,
   isVideoHeld,
-  markVideoUsed,
+  noteReopenFailed,
   noteVideoOpened,
   openVideos,
+  reopenWaitMs,
   videoSource,
+  wasVideoOpened,
   type VideoSource,
 } from "@/lib/videoBackendPool";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
@@ -431,8 +434,8 @@ export function markVideoRelinked(): void {
 export function isVideoMissing(video: Video): boolean {
   if (video.hasEmbeddedImages) return false;
   // Not open, but it opens on its next use: located and never viewed, or
-  // closed while idle. Present.
-  if (deferredSource(video)) return false;
+  // closed while idle. Present, unless its file was gone when last tried.
+  if (deferredSource(video) && !isSourceFileGone(video)) return false;
   return video.backend === null && !isFetchableUrl(video.filename);
 }
 
@@ -449,13 +452,18 @@ function deferredSource(video: Video): VideoSource | null {
   return lazyPath ? { kind: "path", path: lazyPath } : videoSource(video);
 }
 
-/** True for a video with no open backend that {@link ensureVideoBackend} can open. */
+/** True for a video with no open backend that {@link ensureVideoBackend} is expected to open. */
 export function isVideoDeferred(video: Video): boolean {
-  return !video.backend && deferredSource(video) !== null;
+  return !video.backend && deferredSource(video) !== null && !isSourceFileGone(video);
 }
 
 /** Opens in progress, so two callers never build two backends for one video. */
 const opening = new WeakMap<Video, Promise<boolean>>();
+
+/** True while a closed video is being opened again, and may still turn out not to open. */
+export function isVideoReopening(video: Video): boolean {
+  return opening.has(video) && videoSource(video) !== null;
+}
 
 /**
  * Open a lazily-deferred video's backend on first use, or again after it was
@@ -475,16 +483,36 @@ const opening = new WeakMap<Video, Promise<boolean>>();
  * re-introduced for the lazy path the exact OOM the range reader (#200) fixed
  * for the eager/locate paths — the lazy feature (#195) landed minutes later and
  * opened the old whole-file way.)
+ *
+ * A closed video that fails to open again keeps its source and is tried again,
+ * but not within {@link REOPEN_RETRY_MS} of the failure unless the user selects
+ * it again or `retryNow` is given (a job, which asks once).
  */
-export async function ensureVideoBackend(video: Video): Promise<boolean> {
-  if (video.backend) return true;
+export async function ensureVideoBackend(
+  video: Video,
+  { retryNow = false }: { retryNow?: boolean } = {}
+): Promise<boolean> {
   const inProgress = opening.get(video);
+  // The backend is on the video before its first read has shown that it works.
+  // Opening again may well fail there, so wait for the outcome.
+  if (inProgress && isVideoReopening(video)) return inProgress;
+  if (video.backend) return true;
   if (inProgress) return inProgress;
   const source = deferredSource(video);
-  if (!source) return false;
+  if (!source || (!retryNow && reopenWaitMs(video) > 0)) return false;
+  const reopening = videoSource(video) !== null;
   const open = (async () => {
     try {
-      return await openFromSource(video, source);
+      const ok = await openFromSource(video, source, { reopening });
+      // It opened before, so a failure now is likely a passing one (a slow or
+      // reconnecting mount, a decoder out of memory): a later use tries again.
+      // While its file isn't there the video shows as missing.
+      if (!ok && reopening) {
+        const gone = await isSourceGone(source);
+        noteReopenFailed(video, gone);
+        if (gone) video.backendError = null; // "not found", not "can't be decoded"
+      }
+      return ok;
     } finally {
       delete (video.backendMetadata as Record<string, unknown>).lazyPath;
       opening.delete(video);
@@ -494,31 +522,54 @@ export async function ensureVideoBackend(video: Video): Promise<boolean> {
   return open;
 }
 
-function openFromSource(video: Video, source: VideoSource): Promise<boolean> {
-  switch (source.kind) {
-    case "path":
-      return assignVideoBackendFromPath(video, source.path, { silent: true });
-    case "file":
-      return assignVideoBackend(video, source.file, { silent: true });
-    case "url":
-      return assignVideoBackendFromUrl(video, source.url, {
-        silent: true,
-        headers: source.headers,
-      });
+/** True only when the file isn't there now; an unreachable URL doesn't count. */
+async function isSourceGone(source: VideoSource): Promise<boolean> {
+  try {
+    if (source.kind === "path") return !(await (await getPlatform()).exists(source.path));
+    if (source.kind === "file") await source.file.slice(0, 1).arrayBuffer();
+    return false;
+  } catch {
+    return source.kind === "file"; // the picked file was moved or deleted
   }
 }
 
 /**
- * Run `fn`, which reads `video`'s frames, with the video open (opened first if
- * it was deferred or closed while idle) and kept open until it is done. Copy a
- * frame inside `fn`: closing a backend frees the frames it returned. When the
- * video can't be opened `fn` still runs, and its reads give null.
+ * A video that was open before couldn't be opened again, though its file is
+ * there. The message is the reason, empty when there is none to give.
+ */
+export class VideoReopenError extends Error {
+  constructor(reason = "") {
+    super(reason);
+    this.name = "VideoReopenError";
+  }
+}
+
+function openFromSource(
+  video: Video,
+  source: VideoSource,
+  opts: Pick<AssignBackendOptions, "reopening">
+): Promise<boolean> {
+  const all = { silent: true, ...opts };
+  switch (source.kind) {
+    case "path":
+      return assignVideoBackendFromPath(video, source.path, all);
+    case "file":
+      return assignVideoBackend(video, source.file, all);
+    case "url":
+      return assignVideoBackendFromUrl(video, source.url, { ...all, headers: source.headers });
+  }
+}
+
+/**
+ * Run `fn`, which reads `video`'s frames, with the video kept open until it is
+ * done, opened again first if it was closed while idle. Copy a frame inside
+ * `fn`: closing a backend frees the frames it returned. A video that was never
+ * viewed is not opened for this; `fn` still runs then, and its reads give null.
  */
 export async function withOpenVideo<T>(video: Video, fn: () => Promise<T>): Promise<T> {
   const release = holdVideoBackend(video);
   try {
-    markVideoUsed(video);
-    await ensureVideoBackend(video);
+    if (wasVideoOpened(video)) await ensureVideoBackend(video);
     return await fn();
   } finally {
     release();
@@ -1931,7 +1982,7 @@ export async function prepareVideosForFrameReads(
   const release = () => holds.forEach((releaseOne) => releaseOne());
   try {
     for (const video of videos) {
-      if (!(await ensureVideoBackend(video))) continue;
+      if (!(await ensureVideoBackend(video, { retryNow: true }))) continue;
       const path = Array.isArray(video.filename) ? null : video.filename;
       if (path) await scheduleWorkerDecodeUpgrade(video, path, stillOpen(video));
     }
@@ -2267,6 +2318,8 @@ function persistHdf5Dataset(video: Video): void {
 /** Shared options for {@link assignVideoBackend} / {@link assignVideoBackendFromPath}. */
 export interface AssignBackendOptions {
   silent?: boolean;
+  /** The video was open before: a failure keeps where it opens from, to try again. */
+  reopening?: boolean;
   /**
    * Extra HTTP headers (e.g. `{ Authorization: "Bearer …" }`) applied when
    * streaming a remote video URL (e.g. private SLEAP Share companion videos).
@@ -2372,6 +2425,13 @@ export function frameReadFailure(err: unknown): { title: string; detail: string 
   if (name === "TiffFormatError" || name === "UnsupportedTiffError") {
     return { title: "This frame can't be read", detail: (err as Error).message };
   }
+  if (name === "VideoReopenError") {
+    const reason = (err as Error).message.replace(/[.\s]*$/, "");
+    return {
+      title: "This video couldn't be opened again",
+      detail: `${reason && `${reason.charAt(0).toUpperCase()}${reason.slice(1)}. `}Go to another frame to try again.`,
+    };
+  }
   return {
     title: "Frame image not found",
     detail: "This frame's image file couldn't be read. Other frames are unaffected.",
@@ -2459,7 +2519,7 @@ export async function probeAndAssignBackend(
     closeQuietly(backend);
     if (previous !== backend) closeQuietly(previous);
     video.backend = null;
-    forgetVideoSource(video);
+    if (!opts?.reopening) forgetVideoSource(video);
     video.backendError = classifyVideoError(err);
     // Backing out of the "which video in this package?" prompt is a choice, not
     // a failure — leave the video as it was and say nothing.

@@ -51,6 +51,7 @@ import {
   type RawMovieDataset,
 } from "@/lib/hdf5VideoSource";
 import type { Hdf5InputFormat } from "@/lib/rawHdf5Video";
+import { discardVideo } from "@/lib/videoBackendPool";
 
 // ---------------------------------------------------------------------------
 // Routing (pure)
@@ -342,6 +343,10 @@ export async function openMediaAsProject(
         failed.push(name);
       }
     }
+  } catch (err) {
+    // The new project never opens: neither do the videos read for it.
+    for (const video of labels.videos) discardVideo(video);
+    throw err;
   } finally {
     store.setLoading(false);
   }

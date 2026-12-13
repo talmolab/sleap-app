@@ -25,7 +25,7 @@ import { toast } from "@/lib/notify";
 import { getPlatform, isTauri } from "@/platform/index";
 import { videoBasename } from "@/lib/videoFilter";
 import { buildStandaloneVideo, getBasename, videoIssue, withOpenVideo } from "@/lib/resolveVideos";
-import { closeVideoBackend } from "@/lib/videoBackendPool";
+import { discardVideo } from "@/lib/videoBackendPool";
 import { applyVideoReplacement, labeledFramesBeyond } from "@/lib/replaceVideo";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { commandContext } from "@/commands";
@@ -114,7 +114,7 @@ export function VideoCheckDialog() {
 
   const close = () => {
     controller.current?.abort();
-    if (phase.kind === "swap") closeVideoBackend(phase.newVideo);
+    if (phase.kind === "swap") discardVideo(phase.newVideo);
     closeDialog();
   };
 
@@ -270,6 +270,7 @@ export function VideoCheckDialog() {
       app.setVideo(newVideo);
       app.setFrameIdx(Math.min(app.frameIdx, (newVideo.shape?.[0] ?? 1) - 1));
     }
+    discardVideo(video);
     app.markChanged();
     app.bumpOverlayVersion();
     toast.success(`Switched to ${videoBasename(newVideo.filename)}`);

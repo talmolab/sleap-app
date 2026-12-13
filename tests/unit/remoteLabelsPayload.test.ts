@@ -96,17 +96,32 @@ describe("buildRemoteLabelsPayload", () => {
     const labels = makeLabels([
       { filename: "/local/seen.mp4", backend: null },
       { filename: "/local/hidden.mp4", backend: { kind: "mp4" } },
+      { filename: "/local/never-viewed.mp4", backend: null },
     ]);
     saveSlpToBytesMock.mockImplementationOnce(async () => {
       expect(heldReleased).toBe(0);
       return new Uint8Array([1]);
     });
-    await buildRemoteLabelsPayload(
-      labels,
-      [visible(0, "/local/seen.mp4", "/mnt/seen.mp4"), hidden(1, "/local/hidden.mp4")],
-      { embedFramesToPredict: false },
-    );
+    const visibility = [
+      visible(0, "/local/seen.mp4", "/mnt/seen.mp4"),
+      hidden(1, "/local/hidden.mp4"),
+      hidden(2, "/local/never-viewed.mp4"),
+    ];
+    const result = await buildRemoteLabelsPayload(labels, visibility, { embedFramesToPredict: false });
     expect(heldVideos).toEqual([labels.videos[1]]);
+    expect(heldReleased).toBe(1);
+    // Never viewed, so never opened for this: reported, not embedded.
+    expect(result.unavailableVideos).toEqual([2]);
+  });
+
+  it("lets the videos go when writing fails", async () => {
+    const { buildRemoteLabelsPayload } = await importSut();
+    const labels = makeLabels([{ filename: "/local/hidden.mp4", backend: { kind: "mp4" } }]);
+    saveSlpToBytesMock.mockImplementationOnce(async () => {
+      throw new Error("disk full");
+    });
+    const run = buildRemoteLabelsPayload(labels, [hidden(0, "/local/hidden.mp4")], { embedFramesToPredict: false });
+    await expect(run).rejects.toThrow("disk full");
     expect(heldReleased).toBe(1);
   });
 

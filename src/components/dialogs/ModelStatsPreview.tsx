@@ -10,7 +10,8 @@ import {
   computeAugmentationPadding,
 } from "@/lib/modelStats";
 import { frameToBitmap } from "@/lib/frameBitmap";
-import { isVideoDeferred, withOpenVideo } from "@/lib/resolveVideos";
+import { withOpenVideo } from "@/lib/resolveVideos";
+import { wasVideoOpened } from "@/lib/videoBackendPool";
 import type { ConfigHyperparams } from "@/stores/trainingStore";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { PreviewFrame } from "@/lib/workerLabels";
@@ -106,7 +107,7 @@ export function ModelStatsPreview({ hp, maxStride, filters, filtersRate, outputS
       const frameIdx = targetFrame ? targetFrame.frameIdx : 0;
       if (!video) return;
 
-      if (!video.backend && !isVideoDeferred(video)) {
+      if (!wasVideoOpened(video)) {
         if (!remoteFrame) return;
         setPlaceholder("Loading frame from worker…");
         try {
