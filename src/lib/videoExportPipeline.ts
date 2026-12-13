@@ -26,6 +26,7 @@ import type { Video } from "@/types";
 import type { RenderedInstance } from "@/canvas/SkeletonRenderer";
 import { clearFullRangeTag, isWebKitEncoder } from "@/lib/h264RangeTag";
 import { frameToCanvas } from "@/lib/frameCanvas";
+import { withOpenVideo } from "@/lib/resolveVideos";
 import {
   CLIP_EXPORT_CODEC,
   clipEncoderLatencyMode,
@@ -284,8 +285,9 @@ export async function decodeExportFrame(
   opts: { pinned?: boolean; required?: boolean } = {}
 ): Promise<OffscreenCanvas | null> {
   const pinned = opts.pinned ?? true;
-  const frame = await video.getFrame(frameIdx, { prefetch: false, pinned });
-  const canvas = await frameToCanvas(frame, video.shape);
+  const canvas = await withOpenVideo(video, async () =>
+    frameToCanvas(await video.getFrame(frameIdx, { prefetch: false, pinned }), video.shape)
+  );
   if (!canvas && opts.required) {
     throw new Error(`Couldn't decode frame ${frameIdx} of the video.`);
   }

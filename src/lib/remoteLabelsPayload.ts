@@ -22,6 +22,7 @@ import { detectPrefixDiff, translatePath } from "@/lib/pathMappings";
 import type { VideoVisibility } from "@/lib/remoteVisibility";
 import { legacyV2WriteOptions, setSourceAccess } from "@/lib/slpFormat";
 import { assertRangeBackendsValid } from "@/lib/rangeReadGuard";
+import { prepareVideosForFrameReads } from "@/lib/resolveVideos";
 
 // Warn/block thresholds for inline-embedded `labels_content` (labeled
 // frames' pixel data, sent when the worker can't see one or more original
@@ -130,6 +131,11 @@ export async function buildRemoteLabelsPayload(
   if (opts.allowViewOnlyCopy && copy.sourceFormat?.access === "view") {
     setSourceAccess(copy, opts.slpVersion === "v3" ? "keep" : "edit");
   }
+  // The frames of hidden videos are read below: open those that were never
+  // viewed or were closed while idle, and keep them open until it is written.
+  const releaseVideos = await prepareVideosForFrameReads(
+    labels.videos.filter((_, i) => !visibility[i]?.visible)
+  );
   let hiddenCount = 0;
   const embeddedVideos: number[] = [];
   const unavailableVideos: number[] = [];
@@ -172,7 +178,7 @@ export async function buildRemoteLabelsPayload(
     opts.slpVersion === "v3"
       ? { embed, slpVersion: "v3" as const }
       : legacyV2WriteOptions({ embed });
-  const bytes = await saveSlpToBytes(copy, writeOpts);
+  const bytes = await saveSlpToBytes(copy, writeOpts).finally(releaseVideos);
 
   return {
     labelsContent: bytesToBase64(bytes),

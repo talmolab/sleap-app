@@ -49,7 +49,7 @@ vi.mock("@/commands/fileCommands", () => ({
 }));
 
 vi.mock("@/lib/resolveVideos", () => ({
-  prepareVideosForFrameReads: async () => {},
+  prepareVideosForFrameReads: async () => () => {},
 }));
 
 vi.mock("@/lib/notify", () => ({

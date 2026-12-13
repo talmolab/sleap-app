@@ -15,6 +15,7 @@ import type { Instance, Track, Video } from "@/types";
 import { useAppStore } from "@/stores/appStore";
 import { renderInstances } from "@/canvas/SkeletonRenderer";
 import { hasAssignedTracks } from "@/lib/colorPalettes";
+import { withOpenVideo } from "@/lib/resolveVideos";
 import {
   buildConflictOverlay,
   computeFitTransform,
@@ -151,9 +152,10 @@ export function ConflictPreviewCanvas({
       // we still draw the poses (on black), which are the point of the preview.
       let drawable: OffscreenCanvas | null = null;
       try {
-        const frame = await video.getFrame(frameIdx);
-        if (cancelled) return;
-        if (frame) drawable = frameToDrawable(frame, video);
+        drawable = await withOpenVideo(video, async () => {
+          const frame = await video.getFrame(frameIdx);
+          return !cancelled && frame ? frameToDrawable(frame, video) : null;
+        });
       } catch {
         /* leave drawable null */
       }

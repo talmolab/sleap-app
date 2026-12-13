@@ -165,6 +165,7 @@ import {
   resolveVideoFile,
   videoIssue,
   ensureVideoBackend,
+  withOpenVideo,
   relocateMissingImageFrames,
   frameReadFailure,
   EMPTY_FRAME_READ,
@@ -175,6 +176,7 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { predictionsInArea } from "@/lib/predictionDeletion";
 import { hintIfPredictionsRemain, hintIfFirstNodeConfirm } from "@/lib/labelingHints";
 import { setLabelsAutosaveInteracting } from "@/lib/labelsAutosave";
+import { holdVideoBackend } from "@/lib/videoBackendPool";
 import { spacePanState } from "@/lib/spacePanTracking";
 import { classifySpacePress } from "@/lib/spaceTap";
 import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "@/lib/viewZoom";
@@ -1417,8 +1419,8 @@ export function VideoPlayer() {
       // read re-raises it (the loader's fail hook).
       setFrameImageMissing(false);
       // Lazy video backends: the decoder is deferred at load (open one video,
-      // not all N). Open it on first view, then read. ensureVideoBackend clears
-      // lazyPath after opening, so this whole block is skipped from then on.
+      // not all N), and closed again once the user has moved on to other videos
+      // (videoBackendPool.ts). Open it when it is viewed, then read.
       // Capture the frame count as the seekbar currently sees it BEFORE opening
       // the backend: a lazy/transcoded backend sets video.shape[0] during
       // ensureVideoBackend (not via getFrame), so reading it afterwards would
@@ -1426,13 +1428,9 @@ export function VideoPlayer() {
       // Seekbar's memoized totalFrames stuck (e.g. at 0 → hover always "Frame 1").
       const framesBefore = video.shape?.[0] ?? null;
       if (!video.backend) {
-        const meta = video.backendMetadata as
-          | Record<string, unknown>
-          | undefined;
-        if (typeof meta?.lazyPath === "string") {
-          // Opens by byte-range internally (RangeSource) — no whole-file read.
-          await ensureVideoBackend(video);
-        }
+        // Opens by byte-range internally (RangeSource) — no whole-file read.
+        // Nothing to open from (a missing video): the view stays blank.
+        await ensureVideoBackend(video);
         if (signal.aborted) return null;
         if (!video.backend) return { kind: "blank" };
       }
@@ -1606,7 +1604,16 @@ export function VideoPlayer() {
       preempt: isScrubbing,
       concurrent,
       force,
-      load: readFrame,
+      // Held for the whole read: going through videos quickly must not close
+      // this one under it.
+      load: async (signal) => {
+        const release = holdVideoBackend(video);
+        try {
+          return await readFrame(signal);
+        } finally {
+          release();
+        }
+      },
     });
   }, [video, frameIdx, readNonce, backendSwapNonce, frameLoader]);
 
@@ -1831,8 +1838,12 @@ export function VideoPlayer() {
           // pinned: a background read. Unpinned, the mp4 backend takes it as
           // the newest demand read and drops the viewer's still-queued read
           // of the current frame, so that frame would never be painted.
-          const frame = await video.getFrame(idx, { prefetch: false, pinned: true });
-          const canvas = await frameToCanvas(frame, video.shape);
+          const canvas = await withOpenVideo(video, async () =>
+            frameToCanvas(
+              await video.getFrame(idx, { prefetch: false, pinned: true }),
+              video.shape
+            )
+          );
           if (cancelled || store.video !== video) {
             releaseCanvas(canvas);
             return;

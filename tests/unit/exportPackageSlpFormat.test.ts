@@ -59,7 +59,7 @@ vi.mock("@/commands/fileCommands", () => ({
   saveBytesFile: async () => "/out/labels.pkg.slp",
 }));
 
-vi.mock("@/lib/resolveVideos", () => ({ prepareVideosForFrameReads: async () => {} }));
+vi.mock("@/lib/resolveVideos", () => ({ prepareVideosForFrameReads: async () => () => {} }));
 vi.mock("@/lib/notify", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));

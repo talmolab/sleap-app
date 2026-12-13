@@ -14,6 +14,7 @@ import { loadSlp, Mp4BoxVideoBackend } from "@talmolab/sleap-io.js";
 import { useAppStore } from "./stores/appStore";
 import { commandContext } from "./commands";
 import { loadProjectFromFile } from "./lib/loadProject";
+import { videoBackendStats, type VideoBackendStats } from "./lib/resolveVideos";
 import { initDiagnostics } from "./lib/diagnostics";
 import { isTauri } from "./platform/index";
 import { registry as automationRegistry } from "./automation/tools";
@@ -28,6 +29,8 @@ declare global {
       store: typeof useAppStore;
       commandContext: typeof commandContext;
       loadProjectFromFile: typeof loadProjectFromFile;
+      /** How many videos have an open reader (memory checks). */
+      videoBackends: () => VideoBackendStats;
       /** AI connector tools (the MCP server's): list them, or call one by name. */
       automation: {
         tools: () => ToolInfo[];
@@ -42,6 +45,7 @@ window.sleap = {
   store: useAppStore,
   commandContext,
   loadProjectFromFile,
+  videoBackends: videoBackendStats,
   automation: {
     tools: () => automationRegistry.list(),
     call: (name, args) => automationRegistry.call(name, args ?? {}),

@@ -59,6 +59,17 @@ vi.mock("@talmolab/sleap-io.js", () => ({
   saveSlpToBytes: saveSlpToBytesMock,
   setSourceAccess: setSourceAccessMock,
 }));
+/** Videos asked to be opened for the frame reads, and whether they were let go. */
+let heldVideos: unknown[] = [];
+let heldReleased = 0;
+vi.mock("@/lib/resolveVideos", () => ({
+  prepareVideosForFrameReads: async (videos: unknown[]) => {
+    heldVideos = videos;
+    return () => {
+      heldReleased += 1;
+    };
+  },
+}));
 
 async function importSut() {
   return import("@/lib/remoteLabelsPayload");
@@ -76,6 +87,27 @@ describe("buildRemoteLabelsPayload", () => {
     saveSlpToBytesMock.mockClear();
     capturedLabelsArg = null;
     capturedOptions = null;
+    heldVideos = [];
+    heldReleased = 0;
+  });
+
+  it("opens the hidden videos only, and lets them go once written", async () => {
+    const { buildRemoteLabelsPayload } = await importSut();
+    const labels = makeLabels([
+      { filename: "/local/seen.mp4", backend: null },
+      { filename: "/local/hidden.mp4", backend: { kind: "mp4" } },
+    ]);
+    saveSlpToBytesMock.mockImplementationOnce(async () => {
+      expect(heldReleased).toBe(0);
+      return new Uint8Array([1]);
+    });
+    await buildRemoteLabelsPayload(
+      labels,
+      [visible(0, "/local/seen.mp4", "/mnt/seen.mp4"), hidden(1, "/local/hidden.mp4")],
+      { embedFramesToPredict: false },
+    );
+    expect(heldVideos).toEqual([labels.videos[1]]);
+    expect(heldReleased).toBe(1);
   });
 
   it("all visible: re-points every video's filename/backendMetadata.filename, clears backend, embed: false", async () => {

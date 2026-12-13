@@ -24,7 +24,8 @@ import { useVideoCheckStore } from "@/stores/videoCheckStore";
 import { toast } from "@/lib/notify";
 import { getPlatform, isTauri } from "@/platform/index";
 import { videoBasename } from "@/lib/videoFilter";
-import { buildStandaloneVideo, getBasename, videoIssue } from "@/lib/resolveVideos";
+import { buildStandaloneVideo, getBasename, videoIssue, withOpenVideo } from "@/lib/resolveVideos";
+import { closeVideoBackend } from "@/lib/videoBackendPool";
 import { applyVideoReplacement, labeledFramesBeyond } from "@/lib/replaceVideo";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { commandContext } from "@/commands";
@@ -113,7 +114,7 @@ export function VideoCheckDialog() {
 
   const close = () => {
     controller.current?.abort();
-    if (phase.kind === "swap") phase.newVideo.backend?.close();
+    if (phase.kind === "swap") closeVideoBackend(phase.newVideo);
     closeDialog();
   };
 
@@ -125,7 +126,7 @@ export function VideoCheckDialog() {
     try {
       // Desktop MP4: decode every frame natively first. A clean pass settles
       // it; anything else goes on to the app's reader for exact frame numbers.
-      const kind = readerKindOf(video);
+      const kind = await withOpenVideo(video, async () => readerKindOf(video));
       const appFrames = video.shape?.[0] ?? 0;
       if (isTauri && kind === "mp4box" && appFrames > 0) {
         const native = await decodeAllNative(video, {

@@ -13,6 +13,7 @@ import {
   type LabeledFrame,
   type Video,
 } from "@talmolab/sleap-io.js";
+import { holdVideoBackend } from "@/lib/videoBackendPool";
 
 export interface PreviewCaptureContext {
   /** Currently viewed video in the GUI, if any. */
@@ -107,6 +108,7 @@ export async function ensureProjectPreviewFrame(
   const candidate = pickCandidate(labels, ctx);
   if (!candidate || !candidate.video.backend) return;
 
+  const release = holdVideoBackend(candidate.video);
   try {
     const frame = await candidate.video.backend.getFrame(candidate.frameIdx, {
       prefetch: false,
@@ -126,5 +128,7 @@ export async function ensureProjectPreviewFrame(
     labels.previewFrames = [pf];
   } catch {
     // Best-effort: never block or fail a project save if preview decoding fails.
+  } finally {
+    release();
   }
 }
