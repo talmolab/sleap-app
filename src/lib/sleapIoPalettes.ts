@@ -6,10 +6,12 @@
  * sleap-app's 10), so they live under their own keys ({@link sleapIoPaletteKey}).
  *
  * Like sleap-io, a palette repeats from the start when more colors are needed
- * (`_extend_palette`). PyQt also offers colorcet's glasbey palettes; those
- * aren't here.
+ * (`_extend_palette`). PyQt also offers colorcet's glasbey palettes; `glasbey`
+ * is here (sleap-app has it too), glasbey_hv, glasbey_cool and glasbey_warm
+ * aren't.
  */
 import type { RGB } from "@/lib/colorPalettes";
+import { GLASBEY, hexList } from "@/lib/glasbeyPalettes";
 
 export const SLEAP_IO_PALETTES: Record<string, RGB[]> = {
   standard: [
@@ -38,9 +40,11 @@ export const SLEAP_IO_PALETTES: Record<string, RGB[]> = {
     [68, 1, 84], [72, 40, 120], [62, 73, 137], [49, 104, 142], [38, 130, 142],
     [31, 158, 137], [53, 183, 121], [109, 205, 89], [180, 222, 44], [253, 231, 37],
   ],
+  // colorcet's glasbey, which sleap-io takes from colorcet when it's installed.
+  glasbey: hexList(GLASBEY),
 };
 
-/** PyQt's Render Clip palette list, in its order (minus glasbey). */
+/** PyQt's Render Clip palette list, in its order (of the glasbeys, only glasbey). */
 export const SLEAP_IO_PALETTE_NAMES = Object.keys(SLEAP_IO_PALETTES);
 
 /** PyQt's Render Clip default palette. */

@@ -9,8 +9,11 @@
  * Coordinates are source (full-frame) pixels.
  */
 import {
+  Category,
   LabeledFrame,
+  type Labels,
   PredictedBoundingBox,
+  PredictedInstance,
   UserBoundingBox,
   type BoundingBox,
   type Instance,
@@ -21,8 +24,10 @@ import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
-import { derivePoseBboxes, normalizeBboxPadding } from "@/lib/poseBboxes";
+import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
+import { baseName } from "@/lib/boxTools";
+import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, categoryColor } from "@/lib/boxCategories";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -298,13 +303,13 @@ export const DeletePredictedBboxes: Command = {
  * Boxes "Boxes from Poses" would add to a frame (not yet added): see
  * `derivePoseBboxes` for the rules, which match sleap-nn's.
  */
-export function posesToBboxes(lf: LabeledFrame, padding: number, includePredicted = false): BoundingBox[] {
-  return derivePoseBboxes(lf, { padding, includePredicted }).map((d) => d.box);
+export function posesToBboxes(lf: LabeledFrame, padding: number, includePredicted = false, labeledPoints = false): BoundingBox[] {
+  return derivePoseBboxes(lf, { padding, includePredicted, labeledPoints }).map((d) => d.box);
 }
 
 /**
- * Add a padded box around every pose instance that doesn't already have a
- * linked box, on the current frame (`scope: "frame"`, default) or every frame
+ * Add a padded box around every pose instance that isn't boxed yet (see
+ * `derivePoseBboxes`: a box detector's predicted box doesn't count), on the current frame (`scope: "frame"`, default) or every frame
  * (`scope: "project"`). These are the same boxes sleap-nn derives at train
  * time with `bbox_source: instances`, but saved and editable. One undo step.
  * Params: `padding` (px, default 0, at least 0), `scope`, `includePredicted`
@@ -326,7 +331,7 @@ export const BboxesFromPoses: Command = {
       : ctx.takeSnapshot("BboxesFromPoses");
     let n = 0;
     for (const lf of frames) {
-      const add = posesToBboxes(lf, pad, includePredicted);
+      const add = posesToBboxes(lf, pad, includePredicted, poseBoxesUseLabeledPoints(labels));
       lf.bboxes.push(...add);
       n += add.length;
     }
@@ -339,6 +344,251 @@ export const BboxesFromPoses: Command = {
     ctx.pushUndoSnapshot(snapshot);
     touched(ctx, ctx.state.labeledFrame ?? currentFrame(ctx));
     toast.success(`Added ${n} box${n === 1 ? "" : "es"} from poses`);
+  },
+};
+
+/** Does this box come from `sleap-nn detect-boxes`? (It sets `metadata.match_iou` on every box it adds.) */
+export function isDetectBoxesBox(b: BoundingBox): boolean {
+  return b.isPredicted && !!b.metadata && Object.prototype.hasOwnProperty.call(b.metadata, "match_iou");
+}
+
+/**
+ * Merge the boxes `sleap-nn detect-boxes` added to `detected` (a copy of the
+ * saved project) into `labels`, in place:
+ *  - only the new boxes (those carrying `metadata.match_iou`) are added, as
+ *    predicted boxes keeping score, category, source and metadata;
+ *  - a box matched to a labeled pose is linked to the same instance here
+ *    (same frame, same position among the frame's instances, same node count);
+ *  - predicted boxes an earlier run of the same detector (`source`) added are
+ *    replaced, and with `replacePredicted` every predicted box goes first, as
+ *    sleap-nn did in its copy.
+ * Videos are matched by position (the copy keeps the project's order), falling
+ * back to the file name. Returns how many boxes were added and linked.
+ */
+export function mergeDetectedBboxes(
+  labels: import("@talmolab/sleap-io.js").Labels,
+  detected: import("@talmolab/sleap-io.js").Labels,
+  opts: { replacePredicted?: boolean } = {},
+): { added: number; linked: number; removed: number } {
+  const fileName = (v: { filename: string | string[] }) =>
+    baseName(Array.isArray(v.filename) ? (v.filename[0] ?? "") : v.filename);
+  const videoFor = (dv: import("@talmolab/sleap-io.js").Video) => {
+    const i = detected.videos.indexOf(dv);
+    const byIndex = i >= 0 ? labels.videos[i] : undefined;
+    if (byIndex && fileName(byIndex) === fileName(dv)) return byIndex;
+    return labels.videos.find((v) => fileName(v) === fileName(dv)) ?? byIndex ?? null;
+  };
+
+  const newBoxes = detected.labeledFrames.flatMap((lf) => lf.bboxes.filter(isDetectBoxesBox).map((b) => ({ lf, b })));
+  const sources = new Set(newBoxes.map(({ b }) => b.source).filter((x) => !!x));
+  let removed = 0;
+  for (const lf of labels.labeledFrames) {
+    const before = lf.bboxes.length;
+    // `source` (not match_iou) marks an earlier run: the project's own saves
+    // write SLP 2.x, which keeps a box's source but drops its metadata.
+    lf.bboxes = lf.bboxes.filter((b) => !b.isPredicted || (!opts.replacePredicted && !(b.source && sources.has(b.source))));
+    removed += before - lf.bboxes.length;
+  }
+
+  let added = 0;
+  let linked = 0;
+  for (const { lf: dlf, b } of newBoxes) {
+    const video = videoFor(dlf.video);
+    if (!video) continue;
+    let lf = labels.find({ video, frameIdx: dlf.frameIdx })[0];
+    if (!lf) {
+      lf = new LabeledFrame({ video, frameIdx: dlf.frameIdx });
+      labels.append(lf);
+    }
+    let instance: Instance | null = null;
+    if (b.instance) {
+      const idx = dlf.instances.indexOf(b.instance);
+      const candidate = idx >= 0 ? lf.instances[idx] : undefined;
+      if (candidate && !(candidate instanceof PredictedInstance) && candidate.points.length === b.instance.points.length) instance = candidate;
+    }
+    const box = new PredictedBoundingBox({
+      x1: b.x1,
+      y1: b.y1,
+      x2: b.x2,
+      y2: b.y2,
+      angle: b.angle,
+      score: (b as PredictedBoundingBox).score,
+      category: b.category,
+      name: b.name,
+      source: b.source,
+      metadata: { ...(b.metadata ?? {}) },
+      instance,
+    });
+    lf.bboxes.push(box);
+    added++;
+    if (instance) linked++;
+  }
+  labels.labeledFrames = labels.labeledFrames.filter(frameHasContent);
+  return { added, linked, removed };
+}
+
+/**
+ * Add the boxes from a `sleap-nn detect-boxes` run (Predict ▸ Detect Boxes…)
+ * to the project: see `mergeDetectedBboxes`. Params: `detected` (the loaded
+ * output labels), `replacePredicted`. One undo step.
+ */
+export const AddDetectedBboxes: Command = {
+  name: "AddDetectedBboxes",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const detected = params?.detected as import("@talmolab/sleap-io.js").Labels | undefined;
+    if (!labels || !detected) return;
+    const snapshot = ctx.takeAllFramesSnapshot("AddDetectedBboxes");
+    const { added, linked } = mergeDetectedBboxes(labels, detected, { replacePredicted: params?.replacePredicted === true });
+    if (added === 0) {
+      toast.info("The detector added no boxes (none scored above the threshold).");
+      return;
+    }
+    labels.reindex();
+    ctx.pushUndoSnapshot(snapshot);
+    ctx.state.set("selectedBboxIdx", null);
+    const { video, frameIdx } = ctx.state;
+    touched(ctx, video ? labels.find({ video, frameIdx })[0] ?? null : null);
+    toast.success(`Added ${added} detected box${added === 1 ? "" : "es"}, ${linked} linked to labeled poses`);
+  },
+};
+
+// ── Box categories (#659) ─────────────────────────────────────────
+
+/** The catalog entry named `name`, added (with the next palette color) when missing. */
+function ensureCategory(labels: Labels, name: string): Category {
+  const found = labels.categories.find((c) => c.name === name);
+  if (found) return found;
+  const entry = new Category({ name, metadata: { [CATEGORY_COLOR_KEY]: categoryColor(labels, name) } });
+  labels.categories = [...labels.categories, entry];
+  return entry;
+}
+
+/** Category edits change the canvas and the project; refresh both. */
+function categoriesTouched(ctx: CommandContext): void {
+  ctx.state.bumpOverlayVersion();
+  ctx.state.markChanged();
+}
+
+/** Add a category to the project's list. Params: `name`, optional `color` (`#rrggbb`). One undo step. */
+export const AddBoxCategory: Command = {
+  name: "AddBoxCategory",
+  topics: [UpdateTopic.Labels],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const name = String(params?.name ?? "").trim();
+    if (!labels || !name || labels.categories.some((c) => c.name === name)) return;
+    const snapshot = ctx.takeSnapshot("AddBoxCategory");
+    const entry = ensureCategory(labels, name);
+    if (typeof params?.color === "string") entry.metadata = { ...entry.metadata, [CATEGORY_COLOR_KEY]: params.color };
+    ctx.pushUndoSnapshot(snapshot);
+    categoriesTouched(ctx);
+  },
+};
+
+/**
+ * Rename a category: the list entry and every box (and instance) that names it.
+ * Renaming to a category that already exists merges the two. Params: `from`,
+ * `to`. One undo step.
+ */
+export const RenameBoxCategory: Command = {
+  name: "RenameBoxCategory",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const from = String(params?.from ?? "");
+    const to = String(params?.to ?? "").trim();
+    if (!labels || !from || !to || from === to) return;
+    const snapshot = ctx.takeAllFramesSnapshot("RenameBoxCategory");
+    const merging = labels.categories.some((c) => c.name === to) && labels.categories.some((c) => c.name === from);
+    let n = 0;
+    for (const lf of labels.labeledFrames) {
+      for (const b of lf.bboxes) if (b.category === from) { b.category = to; n++; }
+      for (const inst of lf.instances) {
+        const holder = inst as unknown as { category?: string };
+        if (holder.category === from) holder.category = to;
+      }
+    }
+    if (merging) {
+      labels.categories = labels.categories.filter((c) => c.name !== from);
+    } else {
+      const entry = labels.categories.find((c) => c.name === from);
+      if (entry) entry.name = to;
+      else ensureCategory(labels, to);
+    }
+    ctx.pushUndoSnapshot(snapshot);
+    categoriesTouched(ctx);
+    if (ctx.state.defaultBboxCategory === from) ctx.state.set("defaultBboxCategory", to);
+    toast.success(merging ? `Merged "${from}" into "${to}" (${n} box${n === 1 ? "" : "es"})` : `Renamed "${from}" to "${to}"`);
+  },
+};
+
+/** Set a category's color. Params: `name`, `color` (`#rrggbb`). One undo step. */
+export const SetBoxCategoryColor: Command = {
+  name: "SetBoxCategoryColor",
+  topics: [UpdateTopic.Labels],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const name = String(params?.name ?? "");
+    const color = String(params?.color ?? "");
+    if (!labels || !name || !/^#[0-9a-f]{6}$/i.test(color)) return;
+    const snapshot = ctx.takeSnapshot("SetBoxCategoryColor");
+    const entry = ensureCategory(labels, name);
+    entry.metadata = { ...entry.metadata, [CATEGORY_COLOR_KEY]: color };
+    ctx.pushUndoSnapshot(snapshot);
+    categoriesTouched(ctx);
+  },
+};
+
+/**
+ * Mark the category whose boxes are ignore regions (or none, `name: null`).
+ * At most one category is the ignore category. One undo step.
+ */
+export const SetIgnoreBoxCategory: Command = {
+  name: "SetIgnoreBoxCategory",
+  topics: [UpdateTopic.Labels],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    if (!labels) return;
+    const name = typeof params?.name === "string" && params.name ? params.name : null;
+    const snapshot = ctx.takeSnapshot("SetIgnoreBoxCategory");
+    if (name) ensureCategory(labels, name);
+    for (const c of labels.categories) {
+      const { [CATEGORY_IGNORE_KEY]: _drop, ...rest } = c.metadata ?? {};
+      void _drop;
+      c.metadata = c.name === name ? { ...rest, [CATEGORY_IGNORE_KEY]: "true" } : rest;
+    }
+    ctx.pushUndoSnapshot(snapshot);
+    categoriesTouched(ctx);
+  },
+};
+
+/**
+ * Remove a category from the list; with `clearBoxes`, boxes that name it lose
+ * their category. Params: `name`, `clearBoxes`. One undo step.
+ */
+export const RemoveBoxCategory: Command = {
+  name: "RemoveBoxCategory",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const name = String(params?.name ?? "");
+    if (!labels || !name) return;
+    const snapshot = ctx.takeAllFramesSnapshot("RemoveBoxCategory");
+    labels.categories = labels.categories.filter((c) => c.name !== name);
+    if (params?.clearBoxes === true) {
+      for (const lf of labels.labeledFrames) for (const b of lf.bboxes) if (b.category === name) b.category = "";
+    }
+    ctx.pushUndoSnapshot(snapshot);
+    categoriesTouched(ctx);
+    if (ctx.state.defaultBboxCategory === name) ctx.state.set("defaultBboxCategory", null);
   },
 };
 

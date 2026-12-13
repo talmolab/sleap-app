@@ -76,6 +76,7 @@ export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
     "show instances",
     "show model predictions",
     "show labels",
+    "show track names",
     "show edges",
     "show non-visible nodes",
     "color predicted",

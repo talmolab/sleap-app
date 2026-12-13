@@ -14,9 +14,12 @@ const VIEW = {
   distinctlyColor: "track" as const,
   palette: "standard",
   showLabels: false,
+  showTrackNames: true,
   nodeLabelSize: 12,
   markerSize: 4,
-  boldLines: false,
+  edgeWidth: 2,
+  markerOutlineWidth: 1,
+  markerOutlineColor: "match" as const,
   showEdges: true,
   trailLength: 0,
   trailNode: "centroid",
@@ -26,10 +29,16 @@ const VIEW = {
 };
 
 describe("sleap-io palettes", () => {
-  it("lists PyQt's Render Clip palettes in its order (glasbey aside)", () => {
+  it("lists PyQt's Render Clip palettes in its order (glasbey_hv, _cool, _warm aside)", () => {
     expect(SLEAP_IO_PALETTE_NAMES).toEqual([
-      "standard", "distinct", "rainbow", "warm", "cool", "pastel", "seaborn", "tableau10", "viridis",
+      "standard", "distinct", "rainbow", "warm", "cool", "pastel", "seaborn", "tableau10", "viridis", "glasbey",
     ]);
+  });
+
+  it("has colorcet's 256-color glasbey, the same table as sleap-app's", () => {
+    expect(SLEAP_IO_PALETTES.glasbey).toHaveLength(256);
+    expect(SLEAP_IO_PALETTES.glasbey.slice(0, 3)).toEqual([[214, 0, 0], [140, 59, 255], [1, 135, 0]]);
+    expect(PALETTES.glasbey).toEqual(SLEAP_IO_PALETTES.glasbey);
   });
 
   it("has sleap-io's 7-color standard, unlike sleap-app's 10-color one", () => {
@@ -59,5 +68,13 @@ describe("sleap-io palettes", () => {
   it("starts a clip on sleap-io's palette of the View's name, else tableau10", () => {
     expect(initialClipOverlayStyle(VIEW).palette).toBe("sleap-io/standard");
     expect(initialClipOverlayStyle({ ...VIEW, palette: "alphabet" }).palette).toBe("sleap-io/tableau10");
+    // sleap-app palettes sleap-io also has carry over, with the same colors.
+    for (const name of ["tableau10", "viridis", "rainbow", "glasbey"]) {
+      const clip = initialClipOverlayStyle({ ...VIEW, palette: name }).palette;
+      expect(clip).toBe(`sleap-io/${name}`);
+      for (let i = 0; i < PALETTES[name].length; i++) {
+        expect(getPaletteColor(clip, i)).toEqual(getPaletteColor(name, i));
+      }
+    }
   });
 });

@@ -17,7 +17,6 @@
 import type { SlpVersion } from "@talmolab/sleap-io.js";
 import type { ExportPackageLevel } from "@/commands/exportPackageCommands";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
-import type { ClipQuality } from "@/lib/videoExport";
 
 /** Converting a legacy-codec video so it plays (desktop). */
 export type LegacyVideoAnswer = "ask" | "always" | "never";
@@ -33,7 +32,6 @@ export const SLP_DROP_ANSWERS: readonly SlpDropAnswer[] = ["ask", "merge", "newW
 export const SLP_VERSIONS: readonly SlpVersion[] = ["auto", "v3", "v2"];
 export const UNLABELED_AS: readonly UnlabeledAs[] = ["absent", "error"];
 export const PACKAGE_LEVELS: readonly ExportPackageLevel[] = ["user", "training", "full"];
-export const CLIP_QUALITIES: readonly ClipQuality[] = ["low", "medium", "high", "very-high"];
 
 /** The store fields that hold a remembered answer, and their registry rows. */
 export const REMEMBERED_ANSWER_KEYS = ["legacyVideoConvert", "slpFormat3OpenAs", "slpDropOnProject"] as const;

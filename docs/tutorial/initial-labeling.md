@@ -46,7 +46,8 @@ Save with ++cmd+s++ / ++ctrl+s++, and save often as you label.
 
 !!! tip "Labeling faster"
 
-    - **Zoom:** hold ++ctrl++ and scroll (++ctrl++ on macOS too).
+    - **Zoom and pan:** scroll to zoom toward the pointer, and drag the frame
+      to pan.
     - **Move a whole instance:** hold ++alt++ and drag any of its nodes, or
       press ++shift+a++ to select them all, then drag.
     - **Rotate an instance:** with it selected, hold ++alt++ and scroll.

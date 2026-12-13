@@ -49,6 +49,7 @@ export const MENU_SHORTCUT_ACTIONS: Record<string, string> = {
   "view.showInstances": "show instances",
   "view.showNonVisibleNodes": "show non-visible nodes",
   "view.showLabels": "show labels",
+  "view.showTrackNames": "show track names",
   "view.showEdges": "show edges",
   "view.colorPredicted": "color predicted",
   "labels.addInstance": "add instance",

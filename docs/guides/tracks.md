@@ -126,7 +126,11 @@ leave behind empty identities that clutter the track list and every analysis fil
   makes a swap visible instantly. Predictions are drawn yellow unless
   **View ▸ Color Predicted Instances** is on, so turn that on too when
   proofreading tracked predictions.
-- **View ▸ Show Track Scores** displays the tracker's confidence.
+- A tracked instance is labeled with its track name when it is selected, or,
+  with **Color Predicted Instances** on, when it is a prediction.
+  **View ▸ Show Track Names** (++shift+t++) hides or shows those labels.
+- **Show track scores** (View panel ▸ Overlay, or Preferences ▸ Display) adds
+  the tracker's confidence after each track name.
 - **Tracks ▸ Seekbar Header ▸ Tracking Score** (or **Min Centroid Proximity**)
   plots where tracking is likely to have gone wrong — see
   [Navigation](navigation.md).

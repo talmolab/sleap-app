@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
+import { NON_VISIBLE_SCOPE_CHOICES, countPlacedNonVisibleNodes, type NonVisibleNodesScope } from "@/lib/instanceVisibility";
 import { ChevronRight, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState, useRef, useEffect, useCallback } from "react";
@@ -81,25 +81,33 @@ function Section({
   );
 }
 
+/** Why "Show track scores" is greyed out: the score is a suffix of the track name. */
+const TRACK_SCORE_NEEDS_NAMES = "Track scores follow track names: turn on Show track names to see them.";
+
 /** Toggle row with label and checkbox. */
 function Toggle({
   label,
   storeKey,
   disabled = false,
+  title,
 }: {
   label: string;
   disabled?: boolean;
+  /** Tooltip, e.g. why the toggle is disabled. */
+  title?: string;
   storeKey:
     | "showInstances"
     | "showLabels"
     | "showEdges"
+    | "showTrackNames"
     | "showTrackScore"
     | "showMeanNodeScore"
     | "showBboxes"
     | "showCentroids"
     | "showPoseBboxes"
     | "poseBboxIncludePredicted"
-    | "showNonVisibleNodes";
+    | "showNonVisibleNodes"
+    | "showOnlySelectedInstance";
 }) {
   const value = useAppStore((s) => s[storeKey]) as boolean;
   const toggle = useAppStore((s) => s.toggle);
@@ -107,6 +115,7 @@ function Toggle({
 
   return (
     <label
+      title={title}
       className={cn(
         "flex items-center gap-2 text-xs text-foreground",
         disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"
@@ -184,32 +193,56 @@ function PoseBboxControls() {
   );
 }
 
-/** Label-QC display-mode selector. Overwrites the per-instance visibility
- *  columns while a non-manual mode is active (see useQcVisibility). Built from
- *  QC_MODE_CHOICES so it can never drift from the View-menu submenu. */
-function DisplayModeSelect() {
-  const qcDisplayMode = useAppStore((s) => s.qcDisplayMode);
-  const setQcDisplayMode = useAppStore((s) => s.setQcDisplayMode);
+/**
+ * Settings for Show non-visible nodes, shown while it's on: whose non-visible
+ * nodes are drawn, and a note when this frame has none that could be drawn (a
+ * node with no position never is), so the toggle never looks broken. Built from
+ * NON_VISIBLE_SCOPE_CHOICES, as the View menu and Preferences are.
+ */
+function NonVisibleNodesControls() {
+  const show = useAppStore((s) => s.showNonVisibleNodes);
+  const scope = useAppStore((s) => s.nonVisibleNodesScope);
+  const setScope = useAppStore((s) => s.setNonVisibleNodesScope);
+  const placed = useAppStore((s) => countPlacedNonVisibleNodes(s.labeledFrame?.instances ?? []));
+  if (!show) return null;
 
   return (
-    <div className="space-y-1">
-      <span className="text-xs text-muted-foreground">Display</span>
-      <Select
-        value={qcDisplayMode}
-        onValueChange={(v) => setQcDisplayMode(v as typeof qcDisplayMode)}
-      >
-        <SelectTrigger size="sm" className="h-7 text-xs w-full">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {QC_MODE_CHOICES.map(([label, mode]) => (
-            <SelectItem key={mode} value={mode}>
-              {label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+    <div className="ml-5 space-y-1 text-xs">
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-muted-foreground">For</span>
+        <Select value={scope} onValueChange={(v) => setScope(v as NonVisibleNodesScope)}>
+          <SelectTrigger size="sm" className="h-6 text-xs min-w-0 flex-1" aria-label="Show non-visible nodes for">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {NON_VISIBLE_SCOPE_CHOICES.map(([label, value]) => (
+              <SelectItem key={value} value={value}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </label>
+      {placed === 0 && (
+        <p className="text-muted-foreground">
+          None on this frame. Nodes with no position are never drawn.
+        </p>
+      )}
     </div>
+  );
+}
+
+/** Note under Show only the selected instance, while it's on: how to pick. */
+function OnlySelectedHint() {
+  const on = useAppStore((s) => s.showOnlySelectedInstance);
+  const selected = useAppStore((s) => s.instance !== null);
+  if (!on) return null;
+  return (
+    <p className="ml-5 text-xs text-muted-foreground">
+      {selected
+        ? "Pick another in the Instances panel to switch."
+        : "Showing the first instance. Click it, or pick one in the Instances panel."}
+    </p>
   );
 }
 
@@ -583,6 +616,7 @@ export function ViewPanel() {
   const currentColormap = useAppStore((s) => s.colormap);
   const rotation = useAppStore((s) => s.rotation);
   const set = useAppStore((s) => s.set);
+  const showTrackNames = useAppStore((s) => s.showTrackNames);
 
   return (
     <div className="flex flex-col">
@@ -638,14 +672,22 @@ export function ViewPanel() {
         <Toggle label="Show instances" storeKey="showInstances" />
         <Toggle label="Show node names" storeKey="showLabels" />
         <Toggle label="Show edges" storeKey="showEdges" />
-        <Toggle label="Show track scores" storeKey="showTrackScore" />
+        <Toggle label="Show track names" storeKey="showTrackNames" />
+        <Toggle
+          label="Show track scores"
+          storeKey="showTrackScore"
+          disabled={!showTrackNames}
+          title={showTrackNames ? undefined : TRACK_SCORE_NEEDS_NAMES}
+        />
         <Toggle label="Show mean node score" storeKey="showMeanNodeScore" />
         <Toggle label="Show bounding boxes" storeKey="showBboxes" />
         <Toggle label="Show centroids" storeKey="showCentroids" />
         <Toggle label="Show boxes around poses" storeKey="showPoseBboxes" />
         <PoseBboxControls />
         <Toggle label="Show non-visible nodes" storeKey="showNonVisibleNodes" />
-        <DisplayModeSelect />
+        <NonVisibleNodesControls />
+        <Toggle label="Show only the selected instance" storeKey="showOnlySelectedInstance" />
+        <OnlySelectedHint />
         <ColorBySelect />
       </Section>
 

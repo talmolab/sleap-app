@@ -1,5 +1,8 @@
 import { create } from "zustand";
+import { planModelExports, type ExportPlan } from "@/lib/exportPlan";
 import yaml from "js-yaml";
+import { detrCropAugmentation } from "@/lib/detr";
+import { pickBoxEpochLogs } from "@/lib/boxMonitor";
 import { cancelCommand } from "@/platform/backend";
 import { ZMQ_CONTROLLER_PORT, ZMQ_PUBLISH_PORT } from "@/platform/trainingArgs";
 import { isTauri } from "@/platform";
@@ -252,6 +255,9 @@ export type CentroidMethod = "center_of_mass" | "bbox_center" | "geometric_media
 
 /** Where box models read their ground-truth boxes (`data_config.bbox_source`). */
 export type BboxSource = "auto" | "bboxes" | "instances" | "masks";
+
+/** Metrics a box detector can select its best checkpoint on (sleap-nn `_BBOX_SELECT_METRICS` + `val_loss`). */
+export type BboxSelectMetric = "bbox_mAP" | "bbox_AP50" | "bbox_AP75" | "bbox_AR" | "bbox_f1" | "val_loss";
 
 /** How a box crop is made square (`data_config.preprocessing.crop_bbox_aspect`). */
 export type CropBboxAspect = "square" | "letterbox" | "stretch";
@@ -515,6 +521,44 @@ export interface ConfigHyperparams {
   cropBboxPadding: number;
   /** `preprocessing.crop_bbox_min_size`: smallest crop window side in pixels (`null` = set at training time). */
   cropBboxMinSize: number | null;
+  // DETR box detectors (`bbox_detr`, sleap-nn 0.4). Written only to DETR configs.
+  /** `preprocessing.max_height` / `max_width`: the DETR input size (frames are fitted to it). */
+  maxHeight: number | null;
+  maxWidth: number | null;
+  /** `preprocessing.resize_mode`: letterbox keeps proportions; squash stretches (imported RF-DETR weights). */
+  resizeMode: "letterbox" | "squash";
+  /** `bbox_detr.detr.num_queries` (and `num_select`): detections the decoder proposes per frame. */
+  detrNumQueries: number | null;
+  /** `bbox_detr.detr.dec_layers`. */
+  detrDecLayers: number | null;
+  /** `model_config.init_from.path`: start from another DETR model (e.g. an imported RF-DETR checkpoint). */
+  initFromPath: string | null;
+  /** `model_config.init_from.node_map`: new class → source class it starts from. */
+  initFromNodeMap: Record<string, string> | null;
+  // Box detector training options (sleap-nn 0.4). Written only to detector configs.
+  /** Zoom-out augmentation (`augmentation_config.detr.zoom_out_*`): shrink the frame onto a canvas so animals appear smaller. CenterNet, SSD and DETR. */
+  zoomOutEnabled: boolean;
+  zoomOutP: number;
+  zoomOutMin: number;
+  zoomOutMax: number;
+  /** What fills the canvas around a zoomed-out frame: zeros, or other parts of the frame (more animals per sample). */
+  zoomOutCanvas: "zero" | "frame";
+  /** DETR's own augmentation (`augmentation_config.detr.crop_p`, `flip_p`, `multi_scale`). */
+  detrCropP: number;
+  detrFlipP: number;
+  detrMultiScale: boolean;
+  /** `data_config.val_negative_frames`: also validate on frames marked empty (detectors only, experimental). */
+  valNegativeFrames: boolean;
+  /**
+   * `trainer_config.eval.select_metric` for a detector: which metric picks
+   * `best.ckpt` and drives early stopping. `null` = sleap-nn's default (box mAP
+   * when evaluation is on, else the validation loss).
+   */
+  bboxSelectMetric: BboxSelectMetric | null;
+  /** DETR: `data_config.ignore_box_category`, the box category that marks ignore regions (experimental). */
+  ignoreBoxCategory: string | null;
+  /** DETR: `data_config.ignore_box_min_cover`, how much of a predicted box must lie in an ignore box to be ignored. */
+  ignoreBoxMinCover: number;
 }
 
 /**
@@ -653,6 +697,25 @@ export const defaultHyperparams: ConfigHyperparams = {
   cropBboxAspect: "square",
   cropBboxPadding: 0.1,
   cropBboxMinSize: null,
+  maxHeight: null,
+  maxWidth: null,
+  resizeMode: "letterbox",
+  detrNumQueries: null,
+  detrDecLayers: null,
+  initFromPath: null,
+  initFromNodeMap: null,
+  zoomOutEnabled: false,
+  zoomOutP: 0.5,
+  zoomOutMin: 0.4,
+  zoomOutMax: 1.0,
+  zoomOutCanvas: "zero",
+  detrCropP: 0.5,
+  detrFlipP: 0.5,
+  detrMultiScale: true,
+  valNegativeFrames: false,
+  bboxSelectMetric: null,
+  ignoreBoxCategory: null,
+  ignoreBoxMinCover: 0.5,
 };
 
 export interface ConfigFile {
@@ -803,6 +866,8 @@ export interface EpochSample {
   epoch: number;
   trainLoss: number | null;
   valLoss: number | null;
+  /** A box detector's loss terms and `eval/val/bbox_*` metrics this epoch (lib/boxMonitor.ts). */
+  box?: Record<string, number>;
 }
 
 export interface BatchSample {
@@ -1220,13 +1285,11 @@ export function buildPostTrainingInferenceConfig(opts: {
 }
 
 /**
- * Plan the `sleap-nn export` invocation(s) for a post-training export.
- *
- * In sleap-nn 0.4, a bounding-box detector + box-crop centered-instance pair
- * (`top_down_bbox`) cannot be exported as one combined bundle — each stage
- * must be exported separately (with `--network-only` on the centered-instance
- * stage) and both exported directories passed to `sleap-nn predict`. Every
- * other pipeline exports in a single call.
+ * Plan the `sleap-nn export` invocation(s) for a post-training export, by
+ * `planModelExports` (lib/exportPlan.ts): a box detector + centered-instance
+ * pair (`top_down_bbox`) exports as two models, the pose one `--network-only`;
+ * a detector + multi-class top-down pair (`top_down_bbox_id`) can't be exported
+ * yet (a `problem`); every other pipeline exports in one call.
  */
 export function planPostTrainingExports(
   modelType: ModelType,
@@ -1234,32 +1297,19 @@ export function planPostTrainingExports(
   baseOutputDir: string,
   format: import("@/platform/exportArgs").ExportFormat,
   precision: import("@/platform/exportArgs").ExportPrecision = "fp16",
-): import("@/platform/exportArgs").BuildExportArgsOptions[] {
-  if (modelType === "top_down_bbox" && pipelinePaths.length >= 2) {
-    return [
-      {
-        modelPaths: [pipelinePaths[0]],
-        outputDir: `${baseOutputDir}/detector`,
-        format,
-        precision,
-      },
-      {
-        modelPaths: [pipelinePaths[1]],
-        outputDir: `${baseOutputDir}/pose`,
-        format,
-        precision,
-        networkOnly: true,
-      },
-    ];
-  }
-  return [
-    {
-      modelPaths: [...pipelinePaths],
-      outputDir: baseOutputDir,
-      format,
-      precision,
-    },
-  ];
+): ExportPlan {
+  // Only the head kinds matter to the plan; a box pair's slot order is
+  // detector first (getConfigSlots). Any detector head key stands in for "bbox".
+  const heads: (string | null)[] = isBoxPairModelType(modelType)
+    ? ["bbox_centernet", modelType === "top_down_bbox_id" ? "multi_class_topdown" : "centered_instance"]
+    : modelType === "bbox"
+      ? ["bbox_centernet"]
+      : [];
+  return planModelExports(
+    pipelinePaths.map((path, i) => ({ path, headKey: heads[i] ?? null })),
+    baseOutputDir,
+    { format, precision },
+  );
 }
 
 // ── YAML override helper ─────────────────────────────────────────
@@ -1325,6 +1375,129 @@ export function syncBoxPairCrops(modelType: ModelType, configs: ConfigFile[]): C
 /** The pair invariants every edit of a pipeline's configs goes through. */
 function syncPair(modelType: ModelType, configs: ConfigFile[], preferSlot?: string): ConfigFile[] {
   return syncBoxPairCrops(modelType, applyReusePins(modelType, syncTopDownAnchor(configs, preferSlot)));
+}
+
+/** The DETR hyperparams a config holds (defaults when it isn't a DETR detector). */
+function parseDetrHyperparams(
+  modelConfig: Record<string, unknown>,
+  preprocessing: Record<string, unknown>,
+  headConfigs: Record<string, unknown>,
+): Pick<ConfigHyperparams, "maxHeight" | "maxWidth" | "resizeMode" | "detrNumQueries" | "detrDecLayers" | "initFromPath" | "initFromNodeMap"> {
+  const detr = ((headConfigs.bbox_detr as Record<string, unknown> | null | undefined)?.detr ?? null) as Record<string, unknown> | null;
+  const initFrom = (modelConfig.init_from ?? null) as Record<string, unknown> | null;
+  const nodeMap = initFrom?.node_map;
+  const intOrNull = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    maxHeight: detr ? intOrNull(preprocessing.max_height) : null,
+    maxWidth: detr ? intOrNull(preprocessing.max_width) : null,
+    resizeMode: preprocessing.resize_mode === "squash" ? "squash" : "letterbox",
+    detrNumQueries: detr ? intOrNull(detr.num_queries) : null,
+    detrDecLayers: detr ? intOrNull(detr.dec_layers) : null,
+    initFromPath: detr && typeof initFrom?.path === "string" && initFrom.path ? initFrom.path : null,
+    initFromNodeMap:
+      detr && nodeMap && typeof nodeMap === "object" && !Array.isArray(nodeMap)
+        ? Object.fromEntries(Object.entries(nodeMap as Record<string, unknown>).filter(([, v]) => typeof v === "string")) as Record<string, string>
+        : null,
+  };
+}
+
+const BBOX_SELECT_METRICS: readonly BboxSelectMetric[] = ["bbox_mAP", "bbox_AP50", "bbox_AP75", "bbox_AR", "bbox_f1", "val_loss"];
+
+/** A detector config's training options (defaults for any other config). */
+function parseDetectorOptions(
+  dataConfig: Record<string, unknown>,
+  evalConfig: Record<string, unknown>,
+): Pick<ConfigHyperparams, "zoomOutEnabled" | "zoomOutP" | "zoomOutMin" | "zoomOutMax" | "zoomOutCanvas" | "detrCropP" | "detrFlipP" | "detrMultiScale" | "valNegativeFrames" | "bboxSelectMetric"> {
+  const aug = (dataConfig.augmentation_config ?? {}) as Record<string, unknown>;
+  const detr = (aug.detr ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
+  const zoomP = num(detr.zoom_out_p, 0);
+  const select = evalConfig.select_metric;
+  return {
+    zoomOutEnabled: zoomP > 0,
+    zoomOutP: zoomP > 0 ? zoomP : 0.5,
+    zoomOutMin: num(detr.zoom_out_min, 0.4),
+    zoomOutMax: num(detr.zoom_out_max, 1.0),
+    zoomOutCanvas: detr.zoom_out_canvas === "frame" ? "frame" : "zero",
+    detrCropP: num(detr.crop_p, 0.5),
+    detrFlipP: num(detr.flip_p, 0.5),
+    detrMultiScale: detr.multi_scale !== false,
+    valNegativeFrames: dataConfig.val_negative_frames === true,
+    bboxSelectMetric: BBOX_SELECT_METRICS.includes(select as BboxSelectMetric) ? (select as BboxSelectMetric) : null,
+  };
+}
+
+/**
+ * Write a DETR detector's input size, resize mode, queries, decoder layers and
+ * starting model. The DETR augmentation's crop branch follows the input size
+ * (sleap-nn's config generator rule).
+ */
+function writeDetrHyperparams(
+  hp: ConfigHyperparams,
+  model: Record<string, unknown>,
+  preprocessing: Record<string, unknown>,
+  data: Record<string, unknown>,
+  head: Record<string, unknown>,
+): void {
+  if (hp.maxHeight != null) preprocessing.max_height = hp.maxHeight;
+  if (hp.maxWidth != null) preprocessing.max_width = hp.maxWidth;
+  preprocessing.resize_mode = hp.resizeMode;
+  const detr = (head.detr ?? (head.detr = {})) as Record<string, unknown>;
+  if (hp.detrNumQueries != null) {
+    detr.num_queries = hp.detrNumQueries;
+    detr.num_select = hp.detrNumQueries;
+  }
+  if (hp.detrDecLayers != null) detr.dec_layers = hp.detrDecLayers;
+  const aug = (data.augmentation_config ?? null) as Record<string, unknown> | null;
+  const detrAug = (aug?.detr ?? null) as Record<string, unknown> | null;
+  if (detrAug && hp.maxHeight != null && hp.maxWidth != null) {
+    Object.assign(detrAug, detrCropAugmentation(hp.maxHeight, hp.maxWidth));
+  }
+  if (hp.initFromPath) {
+    const prev = (model.init_from && typeof model.init_from === "object" ? model.init_from : {}) as Record<string, unknown>;
+    model.init_from = { ...prev, path: hp.initFromPath, node_map: hp.initFromNodeMap ?? null };
+  } else if (model.init_from && typeof model.init_from === "object") {
+    model.init_from = null;
+  }
+}
+
+/**
+ * Write a detector's training options. The `detr` augmentation section is
+ * written for DETR (it uses every key) and, for CenterNet / SSD, only to hold
+ * zoom-out (the only keys they read), so a config that never zooms out keeps
+ * no section it doesn't need.
+ */
+function writeDetectorOptions(
+  hp: ConfigHyperparams,
+  data: Record<string, unknown>,
+  trainer: Record<string, unknown>,
+  isDetr: boolean,
+): void {
+  const aug = (data.augmentation_config ?? (data.augmentation_config = {})) as Record<string, unknown>;
+  if (isDetr || hp.zoomOutEnabled || (aug.detr && typeof aug.detr === "object")) {
+    const detr = (aug.detr && typeof aug.detr === "object" ? aug.detr : (aug.detr = {})) as Record<string, unknown>;
+    detr.zoom_out_p = hp.zoomOutEnabled ? hp.zoomOutP : 0;
+    detr.zoom_out_min = hp.zoomOutMin;
+    detr.zoom_out_max = hp.zoomOutMax;
+    detr.zoom_out_canvas = hp.zoomOutCanvas;
+    if (isDetr) {
+      detr.crop_p = hp.detrCropP;
+      detr.flip_p = hp.detrFlipP;
+      detr.multi_scale = hp.detrMultiScale;
+    }
+  }
+  if (hp.valNegativeFrames || "val_negative_frames" in data) data.val_negative_frames = hp.valNegativeFrames;
+  const evalConfig = (trainer.eval ?? (trainer.eval = {})) as Record<string, unknown>;
+  if (hp.bboxSelectMetric) evalConfig.select_metric = hp.bboxSelectMetric;
+  else if ("select_metric" in evalConfig) delete evalConfig.select_metric;
+}
+
+/** Why a detector's best-model metric can't be used, or null (sleap-nn refuses a box metric with evaluation off). */
+export function bboxSelectMetricProblem(hp: Pick<ConfigHyperparams, "bboxSelectMetric" | "evalEnabled">): string | null {
+  if (hp.bboxSelectMetric && hp.bboxSelectMetric !== "val_loss" && !hp.evalEnabled) {
+    return "Picking the best model by a box metric needs epoch-end evaluation: turn on Evaluation, or pick Validation loss.";
+  }
+  return null;
 }
 
 /** Smallest `output_stride` across every sub-head (confmaps, pafs, class
@@ -1824,6 +1997,15 @@ export function applyHyperparamsToYaml(
   if (isDetector || (isCropHead && hp.cropMode === "bbox") || "bbox_source" in data) {
     data.bbox_source = hp.bboxSource;
     data.bbox_padding = hp.bboxPadding;
+  }
+  if (activeHeads.includes("bbox_detr")) {
+    writeDetrHyperparams(hp, model, preprocessing, data, headConfigs.bbox_detr as Record<string, unknown>);
+  }
+  if (isDetector) writeDetectorOptions(hp, data, trainer, activeHeads.includes("bbox_detr"));
+  // Ignore regions are DETR-only in sleap-nn (anything else refuses the key).
+  if (activeHeads.includes("bbox_detr") && (hp.ignoreBoxCategory || "ignore_box_category" in data)) {
+    data.ignore_box_category = hp.ignoreBoxCategory;
+    data.ignore_box_min_cover = hp.ignoreBoxMinCover;
   }
 
   // Spatial prompts (sleap-nn >= 0.4.0a3): drawn into a centered-instance
@@ -2466,8 +2648,12 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const rotMax = typeof geoCfg.rotation_max === "number" ? geoCfg.rotation_max : 180;
       const affineP = typeof geoCfg.affine_p === "number" ? geoCfg.affine_p : 1.0;
 
+      // An explicit `geometric: null` means no geometric augmentation (what
+      // sleap-nn's box-detector presets write, since rotation inflates boxes);
+      // only an absent section falls back to the schema's default.
+      const geometricOff = "geometric" in augCfg && augCfg.geometric === null;
       let rotationPreset: "off" | "15" | "180" | "custom" = "180";
-      if (affineP === 0 || (rotMin === 0 && rotMax === 0)) {
+      if (geometricOff || affineP === 0 || (rotMin === 0 && rotMax === 0)) {
         rotationPreset = "off";
       } else if (Math.abs(rotMin) === 15 && Math.abs(rotMax) === 15) {
         rotationPreset = "15";
@@ -2659,6 +2845,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           typeof preprocessing.crop_bbox_padding === "number" ? preprocessing.crop_bbox_padding : 0.1,
         cropBboxMinSize:
           typeof preprocessing.crop_bbox_min_size === "number" ? preprocessing.crop_bbox_min_size : null,
+        ...parseDetrHyperparams(modelConfig, preprocessing, headConfigs),
+        ...parseDetectorOptions(dataConfig, evalConfig),
+        ignoreBoxCategory:
+          typeof dataConfig.ignore_box_category === "string" && dataConfig.ignore_box_category ? dataConfig.ignore_box_category : null,
+        ignoreBoxMinCover: typeof dataConfig.ignore_box_min_cover === "number" ? dataConfig.ignore_box_min_cover : 0.5,
       };
       // This computer's machine settings, and the default W&B entity/project
       // where the config names none (Preferences ▸ Compute).
@@ -3529,7 +3720,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             epochBatchLoss.count = 0;
             const valLoss = logs["val/loss"] ?? null;
             if (typeof data.epoch === "number") {
-              get().recordEpoch(i, { epoch: data.epoch, trainLoss, valLoss });
+              const box = pickBoxEpochLogs(logs);
+              get().recordEpoch(i, { epoch: data.epoch, trainLoss, valLoss, ...(box ? { box } : {}) });
               const previousTrainLoss = logs["train/loss"];
               if (data.epoch > 0 && typeof previousTrainLoss === "number") {
                 get().setEpochTrainLoss(i, data.epoch - 1, previousTrainLoss);
@@ -3755,7 +3947,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           // This project's models/exported — not next to the first model,
           // which may be a reused one from another project's folder.
           const outputDir = `${modelDir}/exported`;
-          const exportJobs = planPostTrainingExports(
+          const exportPlan = planPostTrainingExports(
             config.modelType,
             pipelinePaths,
             outputDir,
@@ -3763,13 +3955,17 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             // TensorRT precision: Preferences ▸ Compute (ONNX ignores it).
             sanitizeModelExportDefaults(useAppStore.getState().modelExportDefaults).precision,
           );
+          if ("problem" in exportPlan) {
+            set((s) => ({ log: appendLog(s.log, `— Export skipped: ${exportPlan.problem}`) }));
+          }
+          const exportJobs = "problem" in exportPlan ? [] : exportPlan.jobs;
           const exportLogEvent = (event: import("@/platform/backend").ProcessEvent) => {
             if (event.event === "stdout" || event.event === "stderr") {
               const line = event.data.line;
               if (line.trim()) set((s) => ({ log: appendLog(s.log, line) }));
             }
           };
-          let allExported = true;
+          let allExported = exportJobs.length > 0;
           for (const job of exportJobs) {
             const exportRunNames = job.modelPaths
               .map((d) => d.replace(/[/\\]+$/, "").split(/[/\\]/).pop())
@@ -3789,7 +3985,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           if (allExported) {
             exportedModelPaths = exportJobs.map((j) => j.outputDir);
             set((s) => ({ log: appendLog(s.log, `— Export complete: ${exportedModelPaths!.join(", ")}`) }));
-          } else {
+          } else if (exportJobs.length > 0) {
             set((s) => ({ log: appendLog(s.log, "— Export failed — continuing with the PyTorch model.") }));
           }
         }

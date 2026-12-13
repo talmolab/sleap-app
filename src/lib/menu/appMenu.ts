@@ -14,7 +14,7 @@ import { useSleapShareStore } from "@/stores/sleapShareStore";
 import { PANELS } from "@/components/layout/panelRegistry";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import { getDocsUrl } from "@/lib/docsUrl";
-import { QC_MODE_CHOICES } from "@/lib/instanceVisibility";
+import { NON_VISIBLE_SCOPE_CHOICES, type NonVisibleNodesScope } from "@/lib/instanceVisibility";
 import { toast } from "@/lib/notify";
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { confirmDialog } from "@/stores/confirmStore";
@@ -129,8 +129,10 @@ export interface MenuSnapshot {
   placementMode: boolean;
   showInstances: boolean;
   showNonVisibleNodes: boolean;
-  qcDisplayMode: string;
+  showOnlySelectedInstance: boolean;
+  nonVisibleNodesScope: string;
   showLabels: boolean;
+  showTrackNames: boolean;
   showEdges: boolean;
   bboxDrawMode: boolean;
   showInset: boolean;
@@ -496,18 +498,28 @@ function viewMenu(s: MenuSnapshot): TopMenu {
         run: toggle("showNonVisibleNodes"),
       },
       { kind: "check", id: "view.showLabels", label: "Show Node Names", shortcut: DEFAULT_SHORTCUTS["show labels"], checked: s.showLabels, run: toggle("showLabels") },
+      { kind: "check", id: "view.showTrackNames", label: "Show Track Names", shortcut: DEFAULT_SHORTCUTS["show track names"], checked: s.showTrackNames, run: toggle("showTrackNames") },
       { kind: "check", id: "view.showEdges", label: "Show Edges", checked: s.showEdges, run: toggle("showEdges") },
       { kind: "check", id: "view.colorPredicted", label: "Color Predicted Instances", checked: s.colorPredicted, run: toggle("colorPredicted") },
+      // Whose non-visible nodes are drawn. Nothing is ticked while they're off,
+      // and picking one turns Show Non-Visible Nodes on.
       sub(
-        "display",
-        "Display",
+        "nonVisibleNodesScope",
+        "Show Non-Visible Nodes For",
         radio(
-          "view.display.mode",
-          s.qcDisplayMode,
-          QC_MODE_CHOICES.map(([label, mode]) => [mode, label]),
-          (v) => store().setQcDisplayMode(v as Parameters<ReturnType<typeof store>["setQcDisplayMode"]>[0]),
+          "view.nonVisibleNodesScope.choice",
+          s.showNonVisibleNodes ? s.nonVisibleNodesScope : "",
+          NON_VISIBLE_SCOPE_CHOICES.map(([label, scope]) => [scope, label]),
+          (v) => store().setNonVisibleNodesScope(v as NonVisibleNodesScope),
         ),
       ),
+      {
+        kind: "check",
+        id: "view.showOnlySelectedInstance",
+        label: "Show Only Selected Instance",
+        checked: s.showOnlySelectedInstance,
+        run: toggle("showOnlySelectedInstance"),
+      },
       { kind: "check", id: "view.magnifier", label: "Magnifier When Moving Nodes", checked: s.showInset, run: toggle("showInset") },
     ],
   };
@@ -676,6 +688,7 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         items: [
           { kind: "check", id: "labels.bboxes.tool", label: "Box Tool", shortcut: "KeyB", checked: s.bboxDrawMode, enabled: loaded, run: () => store().toggle("bboxDrawMode") },
           { kind: "item", id: "labels.bboxes.fromPoses", label: "Boxes from Poses...", enabled: loaded, run: () => store().set("bboxFromPosesOpen", true) },
+          { kind: "item", id: "labels.bboxes.categories", label: "Box Categories...", enabled: loaded, run: () => store().set("boxCategoriesOpen", true) },
           SEP,
           {
             kind: "item",
@@ -807,6 +820,22 @@ function predictMenu(s: MenuSnapshot): TopMenu {
       },
       SEP,
       { kind: "item", id: "predict.metrics", label: "Evaluation Metrics for Trained Models...", run: () => store().setModelMetricsDialogOpen(true) },
+      {
+        kind: "item",
+        id: "predict.evaluateBoxes",
+        label: "Evaluate Box Predictions...",
+        enabled: s.isTauri,
+        title: "Score predicted boxes against the labels with sleap-nn eval (desktop only)",
+        run: () => store().set("boxEvaluationOpen", true),
+      },
+      {
+        kind: "item",
+        id: "predict.detectBoxes",
+        label: "Detect Boxes...",
+        enabled: s.isTauri && s.projectLoaded,
+        title: "Run a trained box detector over the labeled frames with sleap-nn detect-boxes (desktop only)",
+        run: () => store().set("detectBoxesOpen", true),
+      },
       {
         kind: "item",
         id: "predict.overlayModels",

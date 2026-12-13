@@ -32,25 +32,25 @@ describe("Preferences window", () => {
     expect(screen.getByRole("dialog", { name: "Preferences" })).toBeTruthy();
     expect(screen.getByText(/How poses, boxes and labels are drawn/)).toBeTruthy();
     expect(screen.getByText(/Guide: View & Display/)).toBeTruthy();
-    expect(screen.getByText("Bold lines")).toBeTruthy();
-    expect(screen.getByText("Draws edges twice as thick.")).toBeTruthy();
+    expect(screen.getByText("Dashed prediction edges")).toBeTruthy();
+    expect(screen.getByText("Draws predicted edges as dashed lines (Line edge style only).")).toBeTruthy();
   });
 
   it("applies a toggle at once, says it was saved, and offers Undo", async () => {
     openAt({ page: "display" });
-    const sw = screen.getByRole("switch", { name: "Bold lines" });
+    const sw = screen.getByRole("switch", { name: "Dashed prediction edges" });
     await act(async () => {
       fireEvent.click(sw);
     });
-    await waitFor(() => expect(useAppStore.getState().boldLines).toBe(true));
+    await waitFor(() => expect(useAppStore.getState().predictedEdgesDashed).toBe(true));
     expect(screen.getByText("✓ Saved")).toBeTruthy();
     expect(screen.getByText(/All changes saved/)).toBeTruthy();
-    expect(screen.getByText("Bold lines: Off → On")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Reset Bold lines to its default" })).toBeTruthy();
+    expect(screen.getByText("Dashed prediction edges: Off → On")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reset Dashed prediction edges to its default" })).toBeTruthy();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     });
-    expect(useAppStore.getState().boldLines).toBe(false);
+    expect(useAppStore.getState().predictedEdgesDashed).toBe(false);
   });
 
   it("refuses an invalid typed value and keeps the old one", async () => {
@@ -74,7 +74,7 @@ describe("Preferences window", () => {
   it("searches across pages", () => {
     openAt({ query: "frame step sizes" });
     expect(screen.getByText("Medium step")).toBeTruthy();
-    expect(screen.queryByText("Bold lines")).toBeNull();
+    expect(screen.queryByText("Dashed prediction edges")).toBeNull();
   });
 
   it("keeps key presses from reaching the app and closes on Esc", () => {

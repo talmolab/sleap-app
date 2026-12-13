@@ -1,29 +1,38 @@
 /**
- * Pure per-instance visibility logic (no React/canvas deps), ported from
- * SLEAP PyQt `sleap/gui/state.py` (instance_visible / instance_shows_non_visible
- * / compute_qc_visibility). Single source of truth shared by the Instances panel
- * (which sets the state) and the overlay renderer (which applies it). Keyed by
- * instance OBJECT identity, matching upstream's `id(instance)`.
+ * Pure per-instance visibility logic (no React/canvas deps). Single source of
+ * truth shared by the Instances panel (which shows and sets the per-instance
+ * toggles), the View panel, View menu and Preferences (which set the two
+ * view-wide choices) and the overlay renderer (which applies them). Per-instance
+ * state is keyed by instance OBJECT identity, matching PyQt SLEAP's `id(instance)`.
+ *
+ * Two view-wide choices decide what is drawn, both computed at draw time from
+ * the current selection (nothing is written back into the per-instance state,
+ * so turning a choice off always undoes it):
+ *
+ *  - Show only the selected instance (`showOnlySelectedInstance`): every other
+ *    instance on the frame is hidden.
+ *  - Show non-visible nodes (`showNonVisibleNodes`, Shift+V) for all instances
+ *    or for the selected instance only (`nonVisibleNodesScope`).
+ *
+ * The per-instance toggles in the Instances panel (show / solo / show inv) are
+ * overrides on top of those, kept until the frame changes.
+ *
+ * These replace PyQt SLEAP's four "label QC display modes" (persisted here as
+ * `qcDisplayMode` before); see `migrateDisplayMode` for how a saved mode maps.
  */
 import type { Instance } from "@/types";
 
-export type QcMode =
-  | "manual"
-  | "selected_only"
-  | "all_visible_only"
-  | "all_plus_selected_invisible";
+/** Whose non-visible nodes are drawn while Show Non-Visible Nodes is on. */
+export type NonVisibleNodesScope = "all" | "selected";
 
-/** (label, mode) pairs — the View-panel Select and View menu both build from
- *  this one array so the two selectors cannot drift. */
-export const QC_MODE_CHOICES: ReadonlyArray<readonly [string, QcMode]> = [
-  ["Manual", "manual"],
-  ["Only selected (with hidden points)", "selected_only"],
-  ["All instances, visible points only", "all_visible_only"],
-  ["All visible + selected hidden points", "all_plus_selected_invisible"],
+/** (label, scope) pairs: the View panel, View menu and Preferences all build
+ *  their choice from this one array so they cannot drift. */
+export const NON_VISIBLE_SCOPE_CHOICES: ReadonlyArray<readonly [string, NonVisibleNodesScope]> = [
+  ["All instances", "all"],
+  ["Selected instance only", "selected"],
 ] as const;
 
-/** [visible, showOccluded] for one instance. */
-export type QcVisibility = [visible: boolean, showOccluded: boolean];
+export const NON_VISIBLE_SCOPES: readonly NonVisibleNodesScope[] = NON_VISIBLE_SCOPE_CHOICES.map(([, v]) => v);
 
 /** The subset of store state the visibility predicates read. */
 export interface VisibilitySlice {
@@ -31,59 +40,121 @@ export interface VisibilitySlice {
   hiddenInstances: Set<Instance>;
   viewOnlyInstance: Instance | null;
   showNonVisibleOverride: Map<Instance, boolean>;
+  /** Draw only `focusInstance` (View ▸ Show Only Selected Instance). */
+  showOnlySelectedInstance?: boolean;
+  /** Whose non-visible nodes Show Non-Visible Nodes draws. Default "all". */
+  nonVisibleNodesScope?: NonVisibleNodesScope;
+  /** The instance the two "selected" choices act on (see `focusedInstance`).
+   *  Left out for instances of other frames, which the choices don't touch. */
+  focusInstance?: Instance | null;
 }
 
-/** Is the instance drawn at all? Global Hide wins; then view-only; then hidden set. */
+/**
+ * The instance the "selected" choices act on: the selected instance when it is
+ * on this frame, else the frame's first instance, so "Show only the selected
+ * instance" never blanks the canvas before anything is selected (selection is
+ * cleared on every frame change). Null on an empty frame.
+ */
+export function focusedInstance(selected: Instance | null, instances: readonly Instance[]): Instance | null {
+  if (selected && instances.includes(selected)) return selected;
+  return instances[0] ?? null;
+}
+
+/** Is the instance drawn at all? Global Hide wins; then "only the selected
+ *  instance"; then the per-instance solo; then the per-instance hidden set. */
 export function instanceVisible(s: VisibilitySlice, instance: Instance): boolean {
   if (!s.showInstances) return false;
+  if (s.showOnlySelectedInstance && s.focusInstance) return instance === s.focusInstance;
   if (s.viewOnlyInstance) return instance === s.viewOnlyInstance;
   return !s.hiddenInstances.has(instance);
 }
 
-/** Are the instance's occluded/NaN nodes drawn? Per-instance override beats global. */
-export function instanceShowsNonVisible(
-  s: Pick<VisibilitySlice, "showNonVisibleOverride">,
+/** Does Show Non-Visible Nodes (with its scope) cover this instance, before
+ *  any per-instance override? */
+export function nonVisibleNodesDefault(
+  s: Pick<VisibilitySlice, "nonVisibleNodesScope" | "focusInstance">,
   instance: Instance,
-  globalDefault: boolean,
+  showNonVisibleNodes: boolean,
+): boolean {
+  if (!showNonVisibleNodes) return false;
+  if (s.nonVisibleNodesScope === "selected") return instance === s.focusInstance;
+  return true;
+}
+
+/** Are the instance's non-visible nodes drawn? The per-instance "show inv"
+ *  override beats Show Non-Visible Nodes and its scope. */
+export function instanceShowsNonVisible(
+  s: Pick<VisibilitySlice, "showNonVisibleOverride" | "nonVisibleNodesScope" | "focusInstance">,
+  instance: Instance,
+  showNonVisibleNodes: boolean,
 ): boolean {
   const v = s.showNonVisibleOverride.get(instance);
-  return v === undefined ? globalDefault : v;
+  return v === undefined ? nonVisibleNodesDefault(s, instance, showNonVisibleNodes) : v;
+}
+
+/** How many of these instances' nodes are non-visible but still placed, i.e.
+ *  what Show Non-Visible Nodes can draw. A node with no position (NaN) is never
+ *  drawn, so it isn't counted. */
+export function countPlacedNonVisibleNodes(instances: readonly Instance[]): number {
+  let n = 0;
+  for (const inst of instances) {
+    for (const p of inst.points) {
+      if (!p.visible && Number.isFinite(p.xy[0]) && Number.isFinite(p.xy[1])) n++;
+    }
+  }
+  return n;
+}
+
+/** The three persisted display preferences these choices live in. */
+export interface DisplayChoices {
+  showOnlySelectedInstance: boolean;
+  nonVisibleNodesScope: NonVisibleNodesScope;
+  showNonVisibleNodes: boolean;
 }
 
 /**
- * Map a QC display mode + selection -> {instance: [visible, showOccluded]}.
- * Empty map = the "manual" sentinel (leave the per-instance transient state alone).
- * Global `globalShowNonVisible` is a MASTER GATE: occluded nodes only draw when it
- * is on. Selection-relative modes fall back to the first instance so the canvas
- * is never blank.
+ * Read the display choices from saved preferences, migrating the old
+ * `qcDisplayMode` (PyQt SLEAP's four label-QC display modes) when it is all
+ * that was saved:
+ *
+ *  - "manual"                      → nothing changes
+ *  - "selected_only"               → show only the selected instance
+ *  - "all_visible_only"            → Show Non-Visible Nodes off
+ *  - "all_plus_selected_invisible" → non-visible nodes of the selected instance only
+ *
+ * Once the new keys are saved they win and the old one is ignored. Values that
+ * aren't valid (hand edits, a newer build) fall back to `current`.
  */
-export function computeQcVisibility(
-  mode: QcMode,
-  selected: Instance | null,
-  instances: Instance[],
-  globalShowNonVisible: boolean,
-): Map<Instance, QcVisibility> {
-  const out = new Map<Instance, QcVisibility>();
-  if (mode === "manual") return out;
-
-  let sel: Instance | null =
-    selected && instances.includes(selected) ? selected : null;
-  if (
-    !sel &&
-    instances.length > 0 &&
-    (mode === "selected_only" || mode === "all_plus_selected_invisible")
-  ) {
-    sel = instances[0];
-  }
-
-  for (const inst of instances) {
-    const isSel = inst === sel;
-    const showSelOccluded = isSel && globalShowNonVisible;
-    if (mode === "selected_only") out.set(inst, [isSel, showSelOccluded]);
-    else if (mode === "all_visible_only") out.set(inst, [true, false]);
-    else if (mode === "all_plus_selected_invisible")
-      out.set(inst, [true, showSelOccluded]);
-    else out.set(inst, [true, false]); // unknown mode -> safe "all visible"
+export function migrateDisplayMode(
+  persisted: Partial<DisplayChoices> & { qcDisplayMode?: unknown },
+  current: DisplayChoices,
+): DisplayChoices {
+  const out: DisplayChoices = {
+    showOnlySelectedInstance:
+      typeof persisted.showOnlySelectedInstance === "boolean"
+        ? persisted.showOnlySelectedInstance
+        : current.showOnlySelectedInstance,
+    nonVisibleNodesScope: NON_VISIBLE_SCOPES.includes(persisted.nonVisibleNodesScope as NonVisibleNodesScope)
+      ? (persisted.nonVisibleNodesScope as NonVisibleNodesScope)
+      : current.nonVisibleNodesScope,
+    showNonVisibleNodes:
+      typeof persisted.showNonVisibleNodes === "boolean"
+        ? persisted.showNonVisibleNodes
+        : current.showNonVisibleNodes,
+  };
+  const alreadyMigrated =
+    persisted.showOnlySelectedInstance !== undefined || persisted.nonVisibleNodesScope !== undefined;
+  if (alreadyMigrated) return out;
+  switch (persisted.qcDisplayMode) {
+    case "selected_only":
+      out.showOnlySelectedInstance = true;
+      break;
+    case "all_visible_only":
+      out.showNonVisibleNodes = false;
+      break;
+    case "all_plus_selected_invisible":
+      out.nonVisibleNodesScope = "selected";
+      break;
   }
   return out;
 }

@@ -4,13 +4,17 @@
  * video the preview + settings show) is independent of inclusion (the checkbox).
  */
 import type { Video } from "../../types";
-import type { ClipConfig, ClipJobStatus } from "@/lib/videoExport";
+import type { ClipConfig, ClipExportPhase, ClipJobStatus } from "@/lib/videoExport";
 import { cn } from "@/lib/utils";
 
 /** Per-video runtime status shown on the right of each row during a batch export. */
 export interface ClipJobInfo {
   status: ClipJobStatus;
   progress?: { done: number; total: number };
+  /** What the running export is doing (see describeClipExportPhase). */
+  phase?: ClipExportPhase;
+  /** Why it failed (status "error"). */
+  error?: string;
 }
 
 function jobIndicator(job: ClipJobInfo): { text: string; cls: string } {
@@ -96,7 +100,11 @@ export function ClipVideoList({
               type="button"
               key={i}
               onClick={() => onFocus(c.video)}
-              title={baseName(c.video.filename)}
+              title={
+                job?.status === "error" && job.error
+                  ? `${baseName(c.video.filename)}: ${job.error}`
+                  : baseName(c.video.filename)
+              }
               className={cn(
                 "flex items-center gap-2 w-full px-2 h-8 text-left text-xs border-b border-border/40 last:border-b-0",
                 isFocused ? "bg-accent text-foreground" : "hover:bg-accent/50"
@@ -114,7 +122,12 @@ export function ClipVideoList({
                 {baseName(c.video.filename)}
               </span>
               {ind ? (
-                <span className={cn("tabular-nums shrink-0", ind.cls)}>{ind.text}</span>
+                <span
+                  className={cn("tabular-nums shrink-0", ind.cls)}
+                  aria-label={job?.status === "error" && job.error ? `Failed: ${job.error}` : undefined}
+                >
+                  {ind.text}
+                </span>
               ) : (
                 <span className="tabular-nums text-muted-foreground shrink-0">
                   {rangeSummary(c)}

@@ -9,7 +9,10 @@
  * inline SVG (uPlot has no native boxplot).
  */
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import yaml from "js-yaml";
+import { describeBoxTraining } from "@/lib/bboxModels";
+import { TrainingPreview } from "@/components/monitors/TrainingPreview";
 import {
   Dialog,
   DialogContent,
@@ -73,6 +76,13 @@ function BboxCharts({ metrics }: { metrics: ModelMetrics }) {
     y: ap,
     dots: true,
   }));
+  const arSeries: MiniSeries[] = b.arPerClass.map((ar, i) => ({
+    label: b.categories[i] ?? `class ${i}`,
+    color: SERIES_COLORS[i % SERIES_COLORS.length],
+    x: b.iouThresholds,
+    y: ar,
+    dots: true,
+  }));
   const hist = metrics.bboxHistory;
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 mb-6">
@@ -84,6 +94,19 @@ function BboxCharts({ metrics }: { metrics: ModelMetrics }) {
             series={apSeries}
             xLabel="IoU threshold"
             yLabel="AP"
+            xDomain={[0.5, 0.95]}
+            xTicks={[0.5, 0.6, 0.7, 0.8, 0.9]}
+          />
+        </div>
+      )}
+      {arSeries.some((s) => s.y.some((v) => v != null)) && b.iouThresholds.length > 0 && (
+        <div>
+          <div className="text-xs font-semibold text-foreground mb-1">AR by IoU threshold</div>
+          <MiniLineChart
+            ariaLabel="Box AR by IoU threshold"
+            series={arSeries}
+            xLabel="IoU threshold"
+            yLabel="AR"
             xDomain={[0.5, 0.95]}
             xTicks={[0.5, 0.6, 0.7, 0.8, 0.9]}
           />
@@ -331,6 +354,26 @@ export function DetailedModelMetricsDialog({
     return m;
   }, [metrics]);
   const hasSpread = hasDists && maxDist > 0;
+  // What sleap-nn resolved for a box model at training time (its saved config).
+  const [boxTraining, setBoxTraining] = useState<{ label: string; value: string }[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    setBoxTraining([]);
+    if (!open || !row?.path) return;
+    (async () => {
+      try {
+        const { getPlatform } = await import("@/platform/index");
+        const platform = await getPlatform();
+        const text = new TextDecoder().decode(await platform.readFile(`${row.path.replace(/[/\\]+$/, "")}/training_config.yaml`));
+        if (!cancelled) setBoxTraining(describeBoxTraining(yaml.load(text)));
+      } catch {
+        /* no readable config (browser, or an evaluation row) */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, row?.path]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -390,6 +433,24 @@ export function DetailedModelMetricsDialog({
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">No scalar metrics available.</p>
+            )}
+            {boxTraining.length > 0 && (
+              <div className="mt-4" data-testid="box-training-info">
+                <div className="text-xs font-semibold text-foreground mb-1">Training boxes (from the run's saved config)</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 select-text">
+                  {boxTraining.map((r) => (
+                    <div key={r.label} className="flex items-baseline justify-between gap-3 text-[12px] border-b border-border/25 pb-1">
+                      <span className="text-muted-foreground">{r.label}</span>
+                      <span className="font-mono text-foreground text-right">{r.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {open && row?.path && (
+              <div className="mt-4">
+                <TrainingPreview runDir={row.path} />
+              </div>
             )}
           </ScrollArea>
         )}

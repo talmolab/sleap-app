@@ -1,3 +1,5 @@
+# sleap-nn bbox_detr preset `rfdetr_m` (ConfigGenerator.detr, sleap-nn 0.4).
+# Input size and box padding are set from the project's animals in the app.
 data_config:
   train_labels_path: null
   val_labels_path: null
@@ -9,6 +11,8 @@ data_config:
   cache_img_path: null
   use_existing_imgs: false
   delete_cache_imgs_after_training: true
+  parallel_caching: true
+  cache_workers: 0
   preprocessing:
     ensure_rgb: true
     ensure_grayscale: false
@@ -16,41 +20,24 @@ data_config:
     max_width: 576
     scale: 1.0
     crop_size: null
-    min_crop_size: 100
+    resize_mode: letterbox
   use_augmentations_train: true
   augmentation_config:
-    intensity:
-      uniform_noise_min: 0.0
-      uniform_noise_max: 0.04
-      uniform_noise_p: 0
-      gaussian_noise_mean: 0.0
-      gaussian_noise_std: 0.02
-      gaussian_noise_p: 0
-      contrast_min: 0.9
-      contrast_max: 1.1
-      contrast_p: 0
-      brightness_min: 0.9
-      brightness_max: 1.1
-      brightness_p: 0
-    geometric:
-      rotation_min: 0
-      rotation_max: 0
-      scale_min: 0.9
-      scale_max: 1.1
-      translate_width: 0
-      translate_height: 0
-      affine_p: 1
-      erase_scale_min: 0.0001
-      erase_scale_max: 0.01
-      erase_ratio_min: 1
-      erase_ratio_max: 1
-      erase_p: 0
-      mixup_lambda_min: 0.01
-      mixup_lambda_max: 0.05
-      mixup_p: 0
-  skeletons: null
+    intensity: null
+    geometric: null
+    detr:
+      crop_p: 0.5
+      shortest_sides:
+      - 576
+      crop_range:
+      - 384
+      - 576
+      flip_p: 0.5
+      multi_scale: true
+      multi_scale_steps: 5
   bbox_source: auto
-  bbox_padding: 0
+  bbox_padding: 0.0
+  skeletons: null
 model_config:
   init_weights: default
   pretrained_backbone_weights: null
@@ -59,7 +46,6 @@ model_config:
     unet: null
     convnext: null
     swint: null
-    pretrained: null
     dinov2_windowed:
       in_channels: 3
       hidden_size: 384
@@ -69,15 +55,14 @@ model_config:
       patch_size: 16
       pos_embed_grid: 36
       out_indices:
-        - 3
-        - 6
-        - 9
-        - 12
+      - 3
+      - 6
+      - 9
+      - 12
       num_windows: 2
       window_block_indexes: null
       drop_path_rate: 0.0
       weights: facebook/dinov2-small
-      revision: null
       output_stride: 16
       max_stride: 32
   head_configs:
@@ -92,97 +77,71 @@ model_config:
         categories: null
         output_stride: 16
         hidden_dim: 256
-        num_queries: 300
+        num_queries: 100
         group_detr: 13
-        dec_layers: 3
-        sa_nheads: 8
-        ca_nheads: 16
-        dec_n_points: 2
-        dim_feedforward: 2048
-        dropout: 0.0
-        c2f_num_blocks: 3
-        c2f_expansion: 0.5
-        num_select: 300
-        cls_loss_coef: 1.0
-        bbox_loss_coef: 5.0
-        giou_loss_coef: 2.0
-        set_cost_class: 2.0
-        set_cost_bbox: 5.0
-        set_cost_giou: 2.0
-        focal_alpha: 0.25
-        focal_gamma: 2.0
+        dec_layers: 4
+        num_select: 100
         lr_component_decay: 0.7
-  total_params: null
 trainer_config:
   train_data_loader:
-    batch_size: 4
+    batch_size: 8
     shuffle: true
     num_workers: 2
   val_data_loader:
-    batch_size: 4
+    batch_size: 8
     shuffle: false
     num_workers: 2
   model_ckpt:
     save_top_k: 1
-    save_last: false
-  trainer_devices: null
-  trainer_device_indices: null
+    save_last: true
+  trainer_devices: auto
   trainer_accelerator: auto
-  profiler: null
-  trainer_strategy: auto
   enable_progress_bar: true
   min_train_steps_per_epoch: 200
-  train_steps_per_epoch: null
   visualize_preds_during_training: true
   keep_viz: false
-  max_epochs: 100
-  seed: null
+  max_epochs: 200
+  seed: 42
   use_wandb: false
   save_ckpt: true
   ckpt_dir: models
   run_name: null
   resume_ckpt_path: null
-  wandb:
-    entity: null
-    project: null
-    name: null
-    save_viz_imgs_wandb: false
-    api_key: null
-    wandb_mode: null
-    prv_runid: null
-    group: null
-    current_run_id: null
   optimizer_name: AdamW
   optimizer:
     lr: 0.0001
     amsgrad: false
+    weight_decay: 0.0001
+    encoder_lr_scale: 1.5
+    layer_decay: 0.8
   lr_scheduler:
     step_lr: null
-    reduce_lr_on_plateau:
-      threshold: 0.000001
-      threshold_mode: abs
-      cooldown: 3
-      patience: 5
-      factor: 0.5
-      min_lr: 1.e-8
+    reduce_lr_on_plateau: null
+    cosine_annealing_warmup: null
+    linear_warmup_linear_decay: null
   early_stopping:
-    min_delta: 1.e-8
-    patience: 10
-    stop_training_on_plateau: true
+    stop_training_on_plateau: false
+    min_delta: 1.0e-06
+    patience: 5
   online_hard_keypoint_mining:
     online_mining: false
-    hard_to_easy_ratio: 2
+    hard_to_easy_ratio: 2.0
     min_hard_keypoints: 2
     max_hard_keypoints: null
-    loss_scale: 5
+    loss_scale: 5.0
+  ema:
+    enabled: true
+    decay: 0.993
+    warmup_steps: 100
+  gradient_clip_val: 0.1
+  precision: bf16-mixed
+  eval:
+    enabled: true
+    frequency: 1
+    oks_stddev: 0.025
+    match_threshold: 50.0
   zmq:
     controller_port: 9000
     controller_polling_timeout: 10
     publish_port: 9001
-  eval:
-    enabled: true
-    frequency: 1
-name: ''
-description: ''
 sleap_nn_version: 0.4.0a0
-filename: ''

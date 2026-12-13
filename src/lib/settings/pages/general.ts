@@ -206,6 +206,18 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     ...appSetting("navigationDomain", { write: (v) => useAppStore.getState().setNavigationDomain(v) }),
   },
   {
+    id: "navigation.snapToEmbeddedFrames",
+    page: "navigation",
+    section: "Arrow keys",
+    label: "Skip frames without images",
+    description: "In a .pkg.slp whose video isn't loaded, move only between saved frames.",
+    docs: "guides/navigation#frames-without-images",
+    aliases: ["embedded frames", "pkg.slp", "package", "snap", "blank frames", "imaged frames"],
+    control: { kind: "toggle" },
+    format: onOff,
+    ...appSetting("snapToEmbeddedFrames"),
+  },
+  {
     id: "navigation.showSeekbarHeader",
     page: "navigation",
     section: "Seekbar",

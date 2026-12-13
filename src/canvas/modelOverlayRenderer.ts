@@ -35,6 +35,8 @@ export interface ModelOverlayLayer {
 
 export interface ModelOverlayRenderOptions {
   markerSize: number;
+  /** The user's marker and edge style; model poses take its Predictions part. */
+  poseStyle?: Partial<RenderOptions>;
   /** 0–1, the user's pose opacity. */
   poseOpacity: number;
   showEdges: boolean;
@@ -56,6 +58,7 @@ export const MODEL_DRAW_PASSES = 2;
  */
 export function modelRenderOptions(opts: ModelOverlayRenderOptions): RenderOptions {
   return {
+    ...opts.poseStyle,
     markerSize: opts.markerSize,
     nodeLabelSize: 12, // labels are off; required by RenderOptions
     poseOpacity: Math.max(1, opts.poseOpacity),
@@ -199,9 +202,9 @@ export function renderModelOverlay(
     for (const pose of layer.poses) rendered.push(modelPoseToRendered(pose, layer.color, edges, opts.toImage));
   }
   const renderOpts = modelRenderOptions(opts);
-  // Predicted style, drawn twice so the thin dashed edges and outlines read
-  // stronger than the project's own predictions (alpha 0.5 → 0.75) without a
-  // second drawing style. Never dimmed below full strength by pose opacity.
+  // The user's Predictions style, drawn twice so the edges and markers read
+  // stronger than the project's own predictions (alpha a → 1-(1-a)²) without
+  // a second drawing style. Never dimmed below full strength by pose opacity.
   for (let pass = 0; pass < MODEL_DRAW_PASSES; pass++) renderInstances(ctx, rendered, renderOpts);
 
   // Selected model (panel row): a dashed box around each of its poses.

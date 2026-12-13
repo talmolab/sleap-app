@@ -10,10 +10,20 @@ import {
 import { getConfigSlots } from "@/stores/trainingStore";
 
 describe("trainingProfiles", () => {
-  it("has 19 baseline profiles", () => {
-    // 10 pose presets + 3 box detectors (CenterNet, SSD, DETR) + 2 box-crop centered
+  it("every bundled preset saves sample predictions for the Training Monitor", () => {
+    // The monitor's sample-prediction viewer reads <run>/viz/*.png, which
+    // sleap-nn writes only with visualize_preds_during_training on (its DETR
+    // recipe turns it off; the app's presets keep it on for every model).
+    for (const p of BASELINE_PROFILES) {
+      const doc = yaml.load(p.content) as { trainer_config: { visualize_preds_during_training?: boolean } };
+      expect([p.filename, doc.trainer_config.visualize_preds_during_training]).toEqual([p.filename, true]);
+    }
+  });
+
+  it("has 24 baseline profiles", () => {
+    // 10 pose presets + 8 box detectors (CenterNet, SSD, 6 DETR) + 2 box-crop centered
     // instance + 1 box-crop multi-class top-down + 3 ViT (pretrained DINOv3) pose presets.
-    expect(BASELINE_PROFILES).toHaveLength(19);
+    expect(BASELINE_PROFILES).toHaveLength(24);
   });
 
   it("returns correct profiles for centroid", () => {

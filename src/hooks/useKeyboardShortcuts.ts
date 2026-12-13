@@ -398,6 +398,11 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         store().toggle("showLabels");
       },
+      "show track names": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        store().toggle("showTrackNames");
+      },
       "show edges": (e) => {
         if (isTextInput(e)) return;
         e.preventDefault();

@@ -47,7 +47,7 @@ describe("Esc in an open dropdown", () => {
 
 describe("releasing a key", () => {
   it("stays in the window when the key was pressed there", () => {
-    const sw = screen.getByRole("switch", { name: "Bold lines" });
+    const sw = screen.getByRole("switch", { name: "Dashed prediction edges" });
     const seen = reaching("keyup", () => {
       fireEvent.keyDown(sw, { key: " ", code: "Space" });
       fireEvent.keyUp(sw, { key: " ", code: "Space" });

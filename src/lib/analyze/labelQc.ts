@@ -4,6 +4,7 @@
  * with navigation refs (video / frame / instance). This is the only layer that
  * touches sleap-io objects; all thresholds/logic live in the tested core.
  */
+import { ignoreCategory } from "@/lib/boxCategories";
 import type { Labels, Video } from "@/types";
 import {
   detectDuplicates,
@@ -140,11 +141,13 @@ type BoxLike = {
 function plainUserBoxes(
   bboxes: BoxLike[],
   userInstances: object[],
+  ignore: string | null = null,
 ): { boxes: PlainBox[]; boxIdx: number[] } {
   const boxes: PlainBox[] = [];
   const boxIdx: number[] = [];
   bboxes.forEach((b, i) => {
-    if (b.isPredicted) return;
+    // Ignore-region boxes (#659) mark areas, not animals: no box check applies.
+    if (b.isPredicted || (ignore && b.category === ignore)) return;
     const linked = b.instance ? userInstances.indexOf(b.instance) : -1;
     const track = b.track ?? b.instance?.track ?? null;
     boxes.push({
@@ -204,6 +207,7 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
   const videos = labels.videos;
   // User boxes per frame, checked together after the instance rules.
   const boxFrames: BoxFrame<{ video: Video; videoIdx: number; frameIdx: number; raw: BoxLike[] }>[] = [];
+  const ignoreBoxes = ignoreCategory(labels);
 
   // The ordered chains for chain-order are derived once per skeleton: its
   // unbranched runs of 4+ nodes. Skeletons without one (star-shaped) skip it.
@@ -291,7 +295,7 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
 
       const rawBoxes = (lf as unknown as { bboxes?: BoxLike[] }).bboxes ?? [];
       if (rawBoxes.length > 0) {
-        const { boxes, boxIdx } = plainUserBoxes(rawBoxes, insts as unknown as object[]);
+        const { boxes, boxIdx } = plainUserBoxes(rawBoxes, insts as unknown as object[], ignoreBoxes);
         if (boxes.length > 0) {
           boxFrames.push({
             key: { video, videoIdx: v, frameIdx: lf.frameIdx, raw: rawBoxes },

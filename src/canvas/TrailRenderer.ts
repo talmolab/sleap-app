@@ -99,22 +99,20 @@ export function renderTrails(
   const alphaAt = (age: number) =>
     style.alpha * (style.fade ? Math.max(0.1, 1 - age / (trailLength + 1)) : 1);
 
-  // Get all labeled frames for this video, sorted by frame index
-  const videoFrames = labels
-    .find({ video })
-    .sort((a, b) => a.frameIdx - b.frameIdx);
-
-  if (videoFrames.length === 0) return;
+  // Look frames up one at a time through the labels' (video, frame) index:
+  // `find` with both keys is O(1), so a call costs O(trailLength), not a
+  // filter + sort + map of every labeled frame of the video (which grew with
+  // the project, and ran for every frame of playback and clip export).
+  // Cached per call: every tracked instance walks back over the same frames.
+  const seen = new Map<number, ReturnType<Labels["find"]>[number] | undefined>();
+  const frameAt = (frameIdx: number) => {
+    if (!seen.has(frameIdx)) seen.set(frameIdx, labels.find({ video, frameIdx })[0]);
+    return seen.get(frameIdx);
+  };
 
   // Find current frame's instances
-  const currentFrame = videoFrames.find((lf) => lf.frameIdx === currentFrameIdx);
+  const currentFrame = frameAt(currentFrameIdx);
   if (!currentFrame) return;
-
-  // Build a map of frameIdx -> LabeledFrame for quick lookback
-  const frameMap = new Map<number, (typeof videoFrames)[0]>();
-  for (const lf of videoFrames) {
-    frameMap.set(lf.frameIdx, lf);
-  }
 
   // For each tracked instance on the current frame, draw its trail
   for (const instance of currentFrame.instances) {
@@ -142,7 +140,7 @@ export function renderTrails(
       const prevFrameIdx = currentFrameIdx - offset;
       if (prevFrameIdx < 0) break;
 
-      const prevFrame = frameMap.get(prevFrameIdx);
+      const prevFrame = frameAt(prevFrameIdx);
       if (!prevFrame) continue;
 
       // Find the instance with the same track

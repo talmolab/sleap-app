@@ -18,7 +18,7 @@
  * the whole video. (PyQt skips the clip when the range runs to the video's
  * last frame but still renumbers the frames, which misaligns them.)
  */
-import { DEFAULT_CLIP_ENCODE_OPTIONS, clipEncoderSettings } from "@/lib/clipEncode";
+import { DEFAULT_CLIP_ENCODE_OPTIONS } from "@/lib/clipEncode";
 import {
   Labels,
   SuggestionFrame,
@@ -156,13 +156,13 @@ async function encodeRawClip(
   const sourceWidth = video.shape![2];
   const sourceHeight = video.shape![1];
   const output = computeClipOutputDimensions(sourceWidth, sourceHeight, 1);
-  const { buildClipExportPipeline, decodeExportFrame, clipEncodeProbe, probeClipQpSupport } =
+  const { buildClipExportPipeline, decodeExportFrame, clipEncodeProbe, resolveClipEncoder } =
     await import("@/lib/videoExportPipeline");
   const support = await evaluateClipEncodeSupport(clipEncodeProbe, output);
   if (!support.supported) throw new Error(support.message);
-  // The clip becomes a project's video: High quality, constant QP where the
+  // The clip becomes a project's video: the default constant QP where the
   // encoder supports it, so fast motion isn't blocky in what gets labeled.
-  const qp = await probeClipQpSupport(output, fps, DEFAULT_CLIP_ENCODE_OPTIONS.hardwareAcceleration);
+  const { settings: encode } = await resolveClipEncoder(DEFAULT_CLIP_ENCODE_OPTIONS, output, fps);
   const deps = buildClipExportPipeline({
     output,
     fps,
@@ -171,7 +171,7 @@ async function encodeRawClip(
     // won't decode fails the extract instead of writing a black frame into it.
     decodeFrame: (frameIdx) => decodeExportFrame(video, frameIdx, { required: true }),
     overlayForFrame: () => [],
-    encode: clipEncoderSettings("high", DEFAULT_CLIP_ENCODE_OPTIONS, output, fps, qp),
+    encode,
   });
   const bytes = await runClipExport(
     {

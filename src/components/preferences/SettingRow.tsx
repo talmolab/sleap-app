@@ -18,13 +18,21 @@ import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { isTauri } from "@/lib/platform";
 import { openExternal } from "@/lib/openExternal";
 import { settingDocsUrl } from "@/lib/settings/docs";
 import { formatValue, isAvailable, valuesEqual } from "@/lib/settings/registry";
-import { isValueSetting, type ApplyKind, type SettingDef, type ValueSetting } from "@/lib/settings/types";
+import { isValueSetting, type ApplyKind, type SelectOption, type SettingDef, type ValueSetting } from "@/lib/settings/types";
 import { savedValue, usePreferencesStore } from "@/stores/preferencesStore";
 import { SearchSelect } from "./SearchSelect";
 
@@ -118,6 +126,58 @@ function SettingSlider({
   );
 }
 
+/** How many of a palette's colors an option's strip shows. */
+const MAX_SWATCHES = 10;
+
+/** An option's colors: separate blocks, or one continuous gradient. */
+function OptionSwatches({ option: o }: { option: SelectOption }) {
+  const colors = o.swatches ?? [];
+  if (colors.length === 0) return null;
+  if (o.gradient) {
+    return (
+      <span
+        aria-hidden
+        className="h-3 w-20 shrink-0 rounded-sm"
+        style={{ background: `linear-gradient(to right, ${colors.join(", ")})` }}
+      />
+    );
+  }
+  return (
+    <span aria-hidden className="flex h-3 w-20 shrink-0 overflow-hidden rounded-sm">
+      {colors.slice(0, MAX_SWATCHES).map((c, i) => (
+        <span key={i} className="h-full w-2 shrink-0" style={{ backgroundColor: c }} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * An option's row in a select: swatches, label and hint. The chosen option is
+ * copied into the trigger, where the hint is hidden to keep it short.
+ */
+function OptionContent({ option: o }: { option: SelectOption }) {
+  return (
+    <>
+      <OptionSwatches option={o} />
+      <span>{o.label}</span>
+      {o.hint && (
+        <span className="text-muted-foreground in-data-[slot=select-trigger]:hidden">{o.hint}</span>
+      )}
+    </>
+  );
+}
+
+/** Options in runs of the same `group`, in their order. */
+function groupOptions(options: SelectOption[]): { group?: string; options: SelectOption[] }[] {
+  const runs: { group?: string; options: SelectOption[] }[] = [];
+  for (const o of options) {
+    const last = runs[runs.length - 1];
+    if (last && last.group === o.group) last.options.push(o);
+    else runs.push({ group: o.group, options: [o] });
+  }
+  return runs;
+}
+
 function SettingControl({
   def,
   value,
@@ -161,11 +221,24 @@ function SettingControl({
           <SelectValue placeholder="Choose…" />
         </SelectTrigger>
         <SelectContent>
-          {options.map((o) => (
-            <SelectItem key={o.value} value={o.value} className="text-xs">
-              {o.label}
-            </SelectItem>
-          ))}
+          {groupOptions(options).map((run, i) =>
+            run.group === undefined ? (
+              run.options.map((o) => (
+                <SelectItem key={o.value} value={o.value} className="text-xs">
+                  <OptionContent option={o} />
+                </SelectItem>
+              ))
+            ) : (
+              <SelectGroup key={`${run.group}-${i}`}>
+                <SelectLabel className="text-[11px]">{run.group}</SelectLabel>
+                {run.options.map((o) => (
+                  <SelectItem key={o.value} value={o.value} className="text-xs">
+                    <OptionContent option={o} />
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            ),
+          )}
         </SelectContent>
       </Select>
     );
