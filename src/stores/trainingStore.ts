@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { planModelExports, type ExportPlan } from "@/lib/exportPlan";
 import yaml from "js-yaml";
 import { cancelCommand } from "@/platform/backend";
 import { ZMQ_CONTROLLER_PORT, ZMQ_PUBLISH_PORT } from "@/platform/trainingArgs";
@@ -1220,13 +1221,11 @@ export function buildPostTrainingInferenceConfig(opts: {
 }
 
 /**
- * Plan the `sleap-nn export` invocation(s) for a post-training export.
- *
- * In sleap-nn 0.4, a bounding-box detector + box-crop centered-instance pair
- * (`top_down_bbox`) cannot be exported as one combined bundle — each stage
- * must be exported separately (with `--network-only` on the centered-instance
- * stage) and both exported directories passed to `sleap-nn predict`. Every
- * other pipeline exports in a single call.
+ * Plan the `sleap-nn export` invocation(s) for a post-training export, by
+ * `planModelExports` (lib/exportPlan.ts): a box detector + centered-instance
+ * pair (`top_down_bbox`) exports as two models, the pose one `--network-only`;
+ * a detector + multi-class top-down pair (`top_down_bbox_id`) can't be exported
+ * yet (a `problem`); every other pipeline exports in one call.
  */
 export function planPostTrainingExports(
   modelType: ModelType,
@@ -1234,32 +1233,19 @@ export function planPostTrainingExports(
   baseOutputDir: string,
   format: import("@/platform/exportArgs").ExportFormat,
   precision: import("@/platform/exportArgs").ExportPrecision = "fp16",
-): import("@/platform/exportArgs").BuildExportArgsOptions[] {
-  if (modelType === "top_down_bbox" && pipelinePaths.length >= 2) {
-    return [
-      {
-        modelPaths: [pipelinePaths[0]],
-        outputDir: `${baseOutputDir}/detector`,
-        format,
-        precision,
-      },
-      {
-        modelPaths: [pipelinePaths[1]],
-        outputDir: `${baseOutputDir}/pose`,
-        format,
-        precision,
-        networkOnly: true,
-      },
-    ];
-  }
-  return [
-    {
-      modelPaths: [...pipelinePaths],
-      outputDir: baseOutputDir,
-      format,
-      precision,
-    },
-  ];
+): ExportPlan {
+  // Only the head kinds matter to the plan; a box pair's slot order is
+  // detector first (getConfigSlots). Any detector head key stands in for "bbox".
+  const heads: (string | null)[] = isBoxPairModelType(modelType)
+    ? ["bbox_centernet", modelType === "top_down_bbox_id" ? "multi_class_topdown" : "centered_instance"]
+    : modelType === "bbox"
+      ? ["bbox_centernet"]
+      : [];
+  return planModelExports(
+    pipelinePaths.map((path, i) => ({ path, headKey: heads[i] ?? null })),
+    baseOutputDir,
+    { format, precision },
+  );
 }
 
 // ── YAML override helper ─────────────────────────────────────────
@@ -3755,7 +3741,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           // This project's models/exported — not next to the first model,
           // which may be a reused one from another project's folder.
           const outputDir = `${modelDir}/exported`;
-          const exportJobs = planPostTrainingExports(
+          const exportPlan = planPostTrainingExports(
             config.modelType,
             pipelinePaths,
             outputDir,
@@ -3763,13 +3749,17 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             // TensorRT precision: Preferences ▸ Compute (ONNX ignores it).
             sanitizeModelExportDefaults(useAppStore.getState().modelExportDefaults).precision,
           );
+          if ("problem" in exportPlan) {
+            set((s) => ({ log: appendLog(s.log, `— Export skipped: ${exportPlan.problem}`) }));
+          }
+          const exportJobs = "problem" in exportPlan ? [] : exportPlan.jobs;
           const exportLogEvent = (event: import("@/platform/backend").ProcessEvent) => {
             if (event.event === "stdout" || event.event === "stderr") {
               const line = event.data.line;
               if (line.trim()) set((s) => ({ log: appendLog(s.log, line) }));
             }
           };
-          let allExported = true;
+          let allExported = exportJobs.length > 0;
           for (const job of exportJobs) {
             const exportRunNames = job.modelPaths
               .map((d) => d.replace(/[/\\]+$/, "").split(/[/\\]/).pop())
@@ -3789,7 +3779,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           if (allExported) {
             exportedModelPaths = exportJobs.map((j) => j.outputDir);
             set((s) => ({ log: appendLog(s.log, `— Export complete: ${exportedModelPaths!.join(", ")}`) }));
-          } else {
+          } else if (exportJobs.length > 0) {
             set((s) => ({ log: appendLog(s.log, "— Export failed — continuing with the PyTorch model.") }));
           }
         }

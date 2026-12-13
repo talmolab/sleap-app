@@ -38,6 +38,21 @@ export function isBboxHeadKey(key: string | null | undefined): key is BboxHeadKe
   return key === "bbox_centernet" || key === "bbox_ssd" || key === "bbox_detr";
 }
 
+/**
+ * A trained detector's classes, as its saved `training_config.yaml` (already
+ * parsed) lists them (sleap-nn fills `categories` at training; a detector
+ * trained on boxes with no category has `["object"]`). Empty when unknown.
+ */
+export function detectorCategoriesOf(doc: unknown): string[] {
+  const heads = (doc as { model_config?: { head_configs?: Record<string, unknown> } } | null)?.model_config?.head_configs;
+  const leaves: [string, string][] = [["bbox_centernet", "center"], ["bbox_ssd", "ssd"], ["bbox_detr", "detr"]];
+  for (const [head, leaf] of leaves) {
+    const cats = ((heads?.[head] as Record<string, { categories?: unknown }> | null | undefined)?.[leaf])?.categories;
+    if (Array.isArray(cats)) return cats.filter((c): c is string => typeof c === "string");
+  }
+  return [];
+}
+
 /** How a centered-instance model cuts its crops (`preprocessing.crop_mode`). */
 export type CropMode = "fixed" | "bbox";
 
