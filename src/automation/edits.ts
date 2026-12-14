@@ -6,6 +6,8 @@
  * labeled "<AI app>: <reason>".
  *
  * Positions are frame pixels, by node name; null = mark the node not visible.
+ * (A tool given a render_id turns picture pixels into frame pixels before an
+ * edit gets here: see editInFramePixels in render.ts.)
  */
 import { Instance, LabeledFrame, PredictedInstance, SuggestionFrame, Track } from "@talmolab/sleap-io.js";
 import type { Labels, Video } from "@/types";
@@ -40,7 +42,7 @@ export const MAX_EDITS = 200;
 export const NODES_SCHEMA = {
   type: "object",
   description:
-    'Node name → [x, y] in FRAME PIXELS (as get_frame reports them), or null to mark the node not visible. Only nodes listed change. Example: {"nose": [212.5, 98], "tail": null}.',
+    'Node name → [x, y] in FRAME PIXELS (as get_frame reports them; in the picture\'s pixels when render_id is given), or null to mark the node not visible. Only nodes listed change. Example: {"nose": [212.5, 98], "tail": null}.',
   additionalProperties: { type: ["array", "null"], items: { type: "number" }, minItems: 2, maxItems: 2 },
 } as const;
 export const INSTANCE_ID = { type: "string", description: "Instance id from get_frame." } as const;

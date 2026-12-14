@@ -461,22 +461,26 @@ export async function writeLabelsPackageToPath(
   const mode = embedModeForLevel(level);
   const exportLabels = labelsForLevel(labels, level);
   const embedVideos = videosToEmbed(exportLabels, level);
-  await prepareVideosForFrameReads(embedVideos);
-  if ((await canStreamPackage()) && !exportLabels.videos.some((v) => v.hasEmbeddedImages)) {
-    await saveEmbeddedPkgStreaming(exportLabels, destPath, null, {
-      embed: mode,
-      onProgress,
-      frameReader: ffmpegFrameReader(),
-      image,
-    });
-    return embedVideos.some((v) => !v.backend);
+  const releaseVideos = await prepareVideosForFrameReads(embedVideos);
+  try {
+    if ((await canStreamPackage()) && !exportLabels.videos.some((v) => v.hasEmbeddedImages)) {
+      await saveEmbeddedPkgStreaming(exportLabels, destPath, null, {
+        embed: mode,
+        onProgress,
+        frameReader: ffmpegFrameReader(),
+        image,
+      });
+      return embedVideos.some((v) => !v.backend);
+    }
+    const bytes = await saveSlpToBytes(
+      exportLabels,
+      withImageFormat({ embed: mode, onProgress }, image)
+    );
+    await (await getPlatform()).writeFile(destPath, bytes);
+    return await packageLeavesFramesUnembedded(labels, bytes).catch(() => false);
+  } finally {
+    releaseVideos();
   }
-  const bytes = await saveSlpToBytes(
-    exportLabels,
-    withImageFormat({ embed: mode, onProgress }, image)
-  );
-  await (await getPlatform()).writeFile(destPath, bytes);
-  return packageLeavesFramesUnembedded(labels, bytes).catch(() => false);
 }
 
 /**
@@ -491,11 +495,15 @@ export async function labelsPackageBytes(
 ): Promise<Uint8Array> {
   assertRangeBackendsValid(labels);
   const exportLabels = labelsForLevel(labels, level);
-  await prepareVideosForFrameReads(videosToEmbed(exportLabels, level));
-  return saveSlpToBytes(
-    exportLabels,
-    withImageFormat({ embed: embedModeForLevel(level), onProgress }, image)
-  );
+  const releaseVideos = await prepareVideosForFrameReads(videosToEmbed(exportLabels, level));
+  try {
+    return await saveSlpToBytes(
+      exportLabels,
+      withImageFormat({ embed: embedModeForLevel(level), onProgress }, image)
+    );
+  } finally {
+    releaseVideos();
+  }
 }
 
 async function exportLabelsPackageNow(
@@ -530,6 +538,8 @@ async function exportLabelsPackageNow(
   const filter = { name: "SLEAP Labels Package", ext: "slp" };
   const labelsWithLayout = labels as unknown as { _slpLayout?: unknown };
   const prevLayout = labelsWithLayout._slpLayout;
+  // The videos being embedded stay open until the export is over.
+  let releaseVideos = () => {};
   try {
     assertRangeBackendsValid(labels);
     // Restrict the package to the frames this level means (predicted-only frames
@@ -563,7 +573,7 @@ async function exportLabelsPackageNow(
       const unembedded = await withEmbedProgress(false, async (onProgress) => {
         // Open videos that haven't been viewed yet (their frames would otherwise
         // be skipped) and decode on a worker where possible.
-        await prepareVideosForFrameReads(embedVideos);
+        releaseVideos = await prepareVideosForFrameReads(embedVideos);
         // Frames of local video files come from ffmpeg (native, all cores);
         // anything ffmpeg can't read is decoded and encoded in the app.
         const streamOpts = {
@@ -599,7 +609,7 @@ async function exportLabelsPackageNow(
         throw err;
       }
       const unembedded = await withEmbedProgress(false, async (onProgress) => {
-        await prepareVideosForFrameReads(embedVideos);
+        releaseVideos = await prepareVideosForFrameReads(embedVideos);
         const opfsOpts = {
           embed: mode,
           onProgress,
@@ -633,7 +643,7 @@ async function exportLabelsPackageNow(
       }
     }
     const bytes = await withEmbedProgress(true, async (onProgress) => {
-      await prepareVideosForFrameReads(embedVideos);
+      releaseVideos = await prepareVideosForFrameReads(embedVideos);
       const writeOpts: SlpWriteOptions = withImageFormat({ embed: mode, onProgress }, image);
       if (slpVersion) writeOpts.slpVersion = slpVersion;
       if (unlabeledAs) writeOpts.unlabeledAs = unlabeledAs;
@@ -678,6 +688,7 @@ async function exportLabelsPackageNow(
     // Exporting a package in an explicit layout (especially at level "full",
     // where exportLabels === labels) must not alter the open project's layout.
     labelsWithLayout._slpLayout = prevLayout;
+    releaseVideos();
   }
 }
 

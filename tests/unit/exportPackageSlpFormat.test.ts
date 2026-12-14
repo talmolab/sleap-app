@@ -14,6 +14,10 @@ const opfs = { supported: false };
 
 vi.mock("@talmolab/sleap-io.js", () => ({
   ExportCancelled,
+  // Built by @/lib/videoBuffers (imported by @/lib/slpRead); unused here.
+  FrameCacheBudget: class {
+    setMaxBytes() {}
+  },
   saveSlpToBytes: async (labels: { _slpLayout?: string | null }, opts: Opts) => {
     calls.push({ path: "memory", opts });
     // Mirror real sleap-io.js mutating `_slpLayout` during writes.
@@ -59,7 +63,7 @@ vi.mock("@/commands/fileCommands", () => ({
   saveBytesFile: async () => "/out/labels.pkg.slp",
 }));
 
-vi.mock("@/lib/resolveVideos", () => ({ prepareVideosForFrameReads: async () => {} }));
+vi.mock("@/lib/resolveVideos", () => ({ prepareVideosForFrameReads: async () => () => {} }));
 vi.mock("@/lib/notify", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));

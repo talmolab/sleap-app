@@ -64,6 +64,7 @@ import {
   applyVideoReplacement,
 } from "../../lib/replaceVideo";
 import { nextSelectedVideo } from "../../lib/removeVideo";
+import { discardVideo, videoReaderName, wasVideoOpened } from "@/lib/videoBackendPool";
 import {
   useVideoCheckStore,
   videoCheckWarns,
@@ -203,7 +204,7 @@ function frameCheckStatus(video: Video, entry: VideoCheckEntry | undefined): str
   }
   if (!entry?.quick || entry.quick.status === "skip") return null;
   if (entry.quick.status === "warn") return "May not show every frame correctly";
-  return video.backend ? "Not checked" : null;
+  return wasVideoOpened(video) ? "Not checked" : null;
 }
 
 function VideoDetailPanel({ video }: { video: Video }) {
@@ -234,7 +235,7 @@ function VideoDetailPanel({ video }: { video: Video }) {
 
   const meta = video.backendMetadata as Record<string, unknown>;
   const backendName =
-    video.backend?.constructor?.name ??
+    videoReaderName(video) ??
     (typeof meta.type === "string" ? meta.type : null);
   const format = typeof meta.format === "string" ? meta.format : null;
   const dataset =
@@ -546,6 +547,7 @@ export function VideosPanel() {
     // Not an undo step, and older steps still point at the old video.
     commandContext.reset();
     setVideo(newVideo);
+    discardVideo(oldVideo);
     setFrameIdx(Math.min(frameIdx, (newVideo.shape?.[0] ?? 1) - 1));
     markChanged();
     bumpOverlayVersion();
@@ -555,6 +557,12 @@ export function VideosPanel() {
         ? `Replaced video — ${trimmed} labeled frame${trimmed > 1 ? "s" : ""} removed`
         : "Replaced video"
     );
+  };
+
+  /** The replacement was turned down: it never joins the project. */
+  const cancelReplace = () => {
+    if (pendingReplace) discardVideo(pendingReplace.newVideo);
+    setPendingReplace(null);
   };
 
   /**
@@ -585,7 +593,10 @@ export function VideosPanel() {
     // A shorter video would delete labeled frames: not in View only.
     // (Pointing the project at a video file without losing frames is allowed,
     // so a missing or unreadable video can still be relinked to view it.)
-    if (orphans.length > 0 && refuseEditIfViewOnly()) return;
+    if (orphans.length > 0 && refuseEditIfViewOnly()) {
+      discardVideo(newVideo);
+      return;
+    }
     if (orphans.length > 0) {
       setPendingReplace({
         oldVideo: currentVideo,
@@ -618,6 +629,7 @@ export function VideosPanel() {
       // narrows to Video, so cast when clearing after the last video is gone.
       setVideo(next as Video);
     }
+    discardVideo(video);
     markChanged();
     bumpOverlayVersion();
     setPendingRemove(null);
@@ -847,7 +859,7 @@ export function VideosPanel() {
       <Dialog
         open={pendingReplace !== null}
         onOpenChange={(open) => {
-          if (!open) setPendingReplace(null);
+          if (!open) cancelReplace();
         }}
       >
         <DialogContent className="sm:max-w-sm">
@@ -868,7 +880,7 @@ export function VideosPanel() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => setPendingReplace(null)}
+              onClick={cancelReplace}
             >
               Cancel
             </Button>

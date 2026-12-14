@@ -49,8 +49,12 @@ export function captureGrayscaleState(video: Video): GrayscaleState {
   const override = shapeOverrideOf(video);
   return {
     video,
-    wrap:
-      backend instanceof GrayscaleVideoBackend ? backend.grayscale : undefined,
+    // Not open (never viewed, or closed while idle): what it opens with.
+    wrap: !backend
+      ? (video.backendMetadata?.grayscale as boolean | null | undefined)
+      : backend instanceof GrayscaleVideoBackend
+        ? backend.grayscale
+        : undefined,
     metadata: { ...(video.backendMetadata as Record<string, unknown>) },
     shapeOverride: override ? ([...override] as Shape) : override,
   };

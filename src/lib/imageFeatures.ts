@@ -15,6 +15,7 @@
 import type { Labels, Video, SuggestionFrame } from "@/types";
 import { sampleFrames, type SamplingMethod } from "./suggestionStrategies";
 import { mulberry32 } from "./seededRng";
+import { withOpenVideo } from "./resolveVideos";
 import { clampCropRect, capDimensions, type CropRect } from "./imageFeaturesCore";
 import { expandFrameBytesToRGBA, inferFrameChannels } from "./videoExport";
 import type {
@@ -224,10 +225,10 @@ export async function decodeFrameToBuffer(
   roi: CropRect | null,
   cap: number
 ): Promise<WorkerFrameBuffer | null> {
-  const frame = await video.getFrame(frameIdx, { prefetch: false, pinned: true });
-  if (!frame) return null;
-
-  const src = await frameToCanvas(frame, video);
+  const src = await withOpenVideo(video, async () => {
+    const frame = await video.getFrame(frameIdx, { prefetch: false, pinned: true });
+    return frame ? frameToCanvas(frame, video) : null;
+  });
   if (!src) return null;
 
   const clamped = roi ? clampCropRect(roi, src.width, src.height) : null;

@@ -11,6 +11,9 @@ import {
 } from "@talmolab/sleap-io.js";
 import { loadSlpPreview } from "@talmolab/sleap-io.js/lite";
 import { ensureProjectPreviewFrame } from "@/lib/previewCapture";
+import { assignVideoBackend } from "@/lib/resolveVideos";
+import { closeVideoBackend } from "@/lib/videoBackendPool";
+import { buildSeqFile } from "./helpers/seqFixture";
 
 function makeMockBackend(width = 160, height = 120): {
   backend: VideoBackend;
@@ -82,6 +85,28 @@ describe("ensureProjectPreviewFrame", () => {
     expect(previews[0].frameIdx).toBe(5);
     expect(previews[0].data[0]).toBe(0xff);
     expect(previews[0].data[1]).toBe(0xd8);
+  });
+
+  test("picks the same frame when its video was closed while idle, opening it for the read", async () => {
+    const skel = new Skeleton({ nodes: ["head", "tail"] });
+    const labeled = new Video({ filename: "a.seq", openBackend: false });
+    await assignVideoBackend(labeled, buildSeqFile({ name: "a.seq", width: 8, height: 6, frames: 5 }));
+    closeVideoBackend(labeled); // as when the user goes on to other videos
+    const current = new Video({ filename: "b.mp4", backend: makeMockBackend().backend, openBackend: false });
+    const never = new Video({ filename: "c.mp4", openBackend: false });
+    const frame = (video: Video, frameIdx: number) =>
+      new LabeledFrame({ video, frameIdx, instances: [Instance.fromArray([[1, 2], [3, 4]], skel)] });
+    const labels = new Labels({
+      labeledFrames: [frame(never, 1), frame(labeled, 3)],
+      videos: [never, labeled, current],
+      skeletons: [skel],
+    });
+
+    await ensureProjectPreviewFrame(labels, { currentVideo: current, currentFrameIdx: 0 });
+
+    expect(labels.previewFrames).toHaveLength(1);
+    expect(labels.previewFrames[0].frameIdx).toBe(3);
+    expect([labels.previewFrames[0].origWidth, labels.previewFrames[0].origHeight]).toEqual([8, 6]);
   });
 
   test("skips embedded .pkg.slp projects and preserves existing previews", async () => {

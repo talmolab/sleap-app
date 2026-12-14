@@ -17,15 +17,15 @@ import {
 
 export interface VideoCheckEntry {
   quick: QuickCheckResult | null;
-  /** The backend `quick` was computed from. */
-  quickBackend: unknown;
+  /** The backend `quick` was computed from. Weak: a closed one must not be kept for this. */
+  quickBackend: WeakRef<object> | null;
   full: FrameCheckResult | null;
 }
 
 interface VideoCheckStore {
   results: Map<Video, VideoCheckEntry>;
   dialogVideo: Video | null;
-  setQuick: (video: Video, backend: unknown, quick: QuickCheckResult) => void;
+  setQuick: (video: Video, backend: object | null, quick: QuickCheckResult) => void;
   setFull: (video: Video, full: FrameCheckResult) => void;
   openDialog: (video: Video) => void;
   closeDialog: () => void;
@@ -39,7 +39,7 @@ export const useVideoCheckStore = create<VideoCheckStore>((set) => ({
   setQuick: (video, backend, quick) =>
     set((s) => {
       const results = new Map(s.results);
-      results.set(video, { ...(s.results.get(video) ?? EMPTY), quick, quickBackend: backend });
+      results.set(video, { ...(s.results.get(video) ?? EMPTY), quick, quickBackend: backend && new WeakRef(backend) });
       return { results };
     }),
   setFull: (video, full) =>

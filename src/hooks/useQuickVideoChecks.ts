@@ -43,7 +43,7 @@ export function useQuickVideoChecks(): void {
         if (!backend && !video.hasEmbeddedImages) continue;
         const { results, setQuick, openDialog } = useVideoCheckStore.getState();
         const entry = results.get(video);
-        if (entry?.quick && entry.quickBackend === backend) continue;
+        if (entry?.quick && (entry.quickBackend?.deref() ?? null) === backend) continue;
         const quick = await quickCheckVideo(video);
         if (cancelled) return;
         if (!quick) continue;

@@ -5,7 +5,7 @@ import { GRAPH_SPECS, getGraphSpec, reconcileReduction, type StatisticGraphType 
 import { isValidStepSize, mainShortcut, MAX_STEP_SIZE } from "@/lib/shortcuts";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { PLAYBACK_SPEEDS } from "@/lib/persistedUiState";
-import { VIDEO_BUFFER_LIMITS, frameCacheMegabytes, maxUsefulLookahead } from "@/lib/videoBuffers";
+import { VIDEO_BUFFER_LIMITS, cacheBudgetBytes, frameCacheMegabytes, maxUsefulLookahead } from "@/lib/videoBuffers";
 import { appSetting } from "../adapters";
 import { confirmAndShowDismissedAgain } from "../dismissed";
 import type { SettingDef } from "../types";
@@ -154,6 +154,19 @@ function frameCacheNote(): string | null {
   if (!(width > 0 && height > 0)) return null;
   const mb = frameCacheMegabytes(st.videoFrameCacheSize, width, height);
   return `Up to about ${megabytes(mb)} for a ${width}×${height} video like the open one.`;
+}
+
+/** How many videos like the one on screen the total holds with their caches full. */
+function cacheBudgetNote(): string | null {
+  const st = useAppStore.getState();
+  const shape = st.video?.shape;
+  const height = shape?.[1] ?? 0;
+  const width = shape?.[2] ?? 0;
+  if (!(width > 0 && height > 0)) return null;
+  const perVideo = frameCacheMegabytes(st.videoFrameCacheSize, width, height);
+  const fits = Math.floor(cacheBudgetBytes(st.videoCacheBudgetMb) / (1024 * 1024) / perVideo);
+  if (fits < 1) return `Less than one video like the open one (${width}×${height}). The video you are viewing is never trimmed.`;
+  return `Enough for about ${fits} ${fits === 1 ? "video" : "videos"} like the open one (${width}×${height}).`;
 }
 
 /** Say so when the frame cache is too small to hold the look-ahead asked for. */
@@ -312,13 +325,25 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     description: "Decoded frames each open video keeps for instant stepping. Fewer uses less memory.",
     docs: MEMORY_DOCS,
     aliases: ["cache", "buffer", "ram", "memory use", "out of memory", "frame cache", "cache size"],
-    apply: "newProjects",
-    applyNote: "For videos opened from now on.",
     control: { kind: "number", ...VIDEO_BUFFER_LIMITS.frameCacheSize, unit: "frames" },
     validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.frameCacheSize),
     format: (v) => `${v} frames`,
     note: frameCacheNote,
     ...appSetting("videoFrameCacheSize"),
+  },
+  {
+    id: "navigation.cacheBudgetMb",
+    page: "navigation",
+    section: MEMORY_SECTION,
+    label: "Memory for all videos",
+    description: "Decoded frames kept across all open videos. Past it, the least recently viewed video's frames go first.",
+    docs: MEMORY_DOCS,
+    aliases: ["cache", "buffer", "ram", "memory use", "out of memory", "budget", "total memory", "multiple videos"],
+    control: { kind: "number", ...VIDEO_BUFFER_LIMITS.cacheBudgetMb, unit: "MB" },
+    validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.cacheBudgetMb),
+    format: (v) => megabytes(Number(v)),
+    note: cacheBudgetNote,
+    ...appSetting("videoCacheBudgetMb"),
   },
   {
     id: "navigation.decodeLookahead",
@@ -328,8 +353,6 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     description: "Frames an MP4 decodes past the one you jump to, ready for stepping forward.",
     docs: MEMORY_DOCS,
     aliases: ["lookahead", "look-ahead", "prefetch", "buffer", "preload"],
-    apply: "newProjects",
-    applyNote: "For videos opened from now on.",
     control: { kind: "number", ...VIDEO_BUFFER_LIMITS.decodeLookahead, unit: "frames" },
     validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.decodeLookahead),
     format: (v) => `${v} frames`,
@@ -368,8 +391,6 @@ export const NAVIGATION_SETTINGS: SettingDef[] = [
     description: "Memory each open TIFF stack may use for decoded pages.",
     docs: MEMORY_DOCS,
     aliases: ["tiff", "cache", "buffer", "ram"],
-    apply: "newProjects",
-    applyNote: "For stacks opened from now on.",
     control: { kind: "number", ...VIDEO_BUFFER_LIMITS.tiffCacheMb, unit: "MB" },
     validate: wholeNumberIn(VIDEO_BUFFER_LIMITS.tiffCacheMb),
     format: (v) => `${v} MB`,

@@ -43,7 +43,7 @@ vi.mock("@/commands/fileCommands", () => ({
     return "clip.pkg.slp";
   },
 }));
-vi.mock("@/lib/resolveVideos", () => ({ prepareVideosForFrameReads: async () => {} }));
+vi.mock("@/lib/resolveVideos", () => ({ prepareVideosForFrameReads: async () => () => {} }));
 const toastError = vi.fn();
 vi.mock("@/lib/notify", () => ({
   toast: { success: vi.fn(), error: toastError, warning: vi.fn(), info: vi.fn() },

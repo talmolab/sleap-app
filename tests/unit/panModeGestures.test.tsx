@@ -3,9 +3,8 @@
  * gestures that act on an instance must do the same thing in pan mode and in
  * select mode; Ctrl+drag (clone) is exercised here end to end. Cmd/Ctrl+drag
  * on empty canvas zooms in pan mode (its own gesture), and a plain drag there
- * pans. Alt+drag and box-corner scaling go through the same router
- * (panModePress, tests/unit/canvasNavigation.test.ts) but can't run here:
- * they read held-key state and the decoded frame size, which jsdom lacks.
+ * pans. jsdom decodes no frame, so the frame size is unknown here, as when
+ * the video file is missing.
  */
 
 import { describe, it, expect, beforeEach, beforeAll, vi } from "../bun-test";
@@ -113,6 +112,28 @@ describe("instance gestures are the same in pan mode and select mode", () => {
       expect(zoomBadge()).toBeNull();
     });
 
+    it(`Alt+drag a node moves the whole instance (${name})`, async () => {
+      const { lf, inst } = setup(pan);
+      const { overlay, zoomBadge } = await mount();
+      await drag(overlay, [120, 140], [170, 170], { altKey: true });
+      expect(lf.instances).toHaveLength(1);
+      // Every node moved by the drag (+50, +30), not just the pressed one.
+      const xy = inst.points.map((p) => p.xy.map((v) => Math.round(v)));
+      expect(xy).toEqual([[150, 130], [170, 170], [190, 130]]);
+      expect(zoomBadge()).toBeNull();
+    });
+
+    it(`dragging a corner of the selection box scales the instance (${name})`, async () => {
+      const { inst } = setup(pan);
+      const { overlay, zoomBadge } = await mount();
+      // Nodes span (100..140, 100..140); the box adds 10 px: its bottom-right
+      // corner is at (150, 150), the opposite one at (90, 90). Dragging the
+      // corner to (210, 210) doubles the box about (90, 90).
+      await drag(overlay, [150, 150], [210, 210]);
+      const xy = inst.points.map((p) => p.xy.map((v) => Math.round(v)));
+      expect(xy).toEqual([[110, 110], [150, 190], [190, 110]]);
+      expect(zoomBadge()).toBeNull();
+    });
   }
 });
 

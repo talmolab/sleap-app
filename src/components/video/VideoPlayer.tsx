@@ -112,9 +112,11 @@ import {
 } from "../../commands";
 import {
   nodeClickAction,
+  nodeDragKind,
   instanceDoubleClickAction,
   isPlacementClick,
   PLACE_CLICK_MAX_MOVE_PX,
+  type NodeDragKind,
 } from "@/lib/canvasGestures";
 import {
   PAN_CLICK_MAX_MOVE_PX,
@@ -167,6 +169,10 @@ import {
   resolveVideoFile,
   videoIssue,
   ensureVideoBackend,
+  isVideoDeferred,
+  isVideoReopening,
+  withOpenVideo,
+  VideoReopenError,
   relocateMissingImageFrames,
   frameReadFailure,
   EMPTY_FRAME_READ,
@@ -177,6 +183,7 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { predictionsInArea } from "@/lib/predictionDeletion";
 import { hintIfPredictionsRemain, hintIfFirstNodeConfirm } from "@/lib/labelingHints";
 import { setLabelsAutosaveInteracting } from "@/lib/labelsAutosave";
+import { hasReopenFailed, holdVideoBackend, reopenWaitMs } from "@/lib/videoBackendPool";
 import { spacePanState } from "@/lib/spacePanTracking";
 import { classifySpacePress } from "@/lib/spaceTap";
 import { actualSizeView, fitPointsView, type CanvasFit, type CanvasView } from "@/lib/viewZoom";
@@ -524,6 +531,8 @@ export function VideoPlayer() {
 
   // Track the last scene position during drag for delta calculations (alt-drag)
   const lastDragPos = useRef<{ x: number; y: number } | null>(null);
+  // What the current node drag moves, decided at the press (nodeDragKind).
+  const nodeDragKindRef = useRef<NodeDragKind>("node");
   // Scaling the selected instance by a corner of its selection box: the box
   // and the points (image coords; null = unplaced) when the drag began.
   const scaleDragRef = useRef<{
@@ -648,6 +657,21 @@ export function VideoPlayer() {
   // Bumped to force the current frame to re-read after a relocation (frameIdx is
   // unchanged, so the read effect wouldn't otherwise re-run).
   const [readNonce, setReadNonce] = useState(0);
+  // The next attempt at a video that didn't open again (see reopenWaitMs).
+  const reopenTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryReopenLater = (ms: number) => {
+    reopenTimerRef.current ??= setTimeout(() => {
+      reopenTimerRef.current = null;
+      setReadNonce((n) => n + 1);
+    }, ms);
+  };
+  useEffect(
+    () => () => {
+      if (reopenTimerRef.current) clearTimeout(reopenTimerRef.current);
+      reopenTimerRef.current = null;
+    },
+    [video]
+  );
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -1286,7 +1310,10 @@ export function VideoPlayer() {
           }
         },
         fail: (idx, err) => {
-          console.error("Failed to render frame:", err);
+          // A video that didn't open again was logged when it was tried; this
+          // comes back for every frame asked for until the next attempt.
+          const notReopened = err instanceof VideoReopenError;
+          if (!notReopened) console.error("Failed to render frame:", err);
           // A resolved backend whose individual frame file can't be read (e.g. one
           // missing image in an otherwise-located sequence). This is the lazy,
           // at-view-time discovery that replaces the old eager load-time per-frame
@@ -1294,7 +1321,7 @@ export function VideoPlayer() {
           showFrameImageMissing(frameReadFailure(err));
           // Remember this frame so a later "Locate Image…" can relocate it (and
           // any other frames found missing) without re-probing the whole list.
-          missingFramesRef.current.add(idx);
+          if (!notReopened) missingFramesRef.current.add(idx);
         },
         // The read of the frame the viewer is on gave no image, even after the
         // loader's re-reads (a decoder that produces nothing for this frame).
@@ -1416,27 +1443,37 @@ export function VideoPlayer() {
 
     const readFrame = async (signal: AbortSignal): Promise<LoadedFrame | null> => {
       // Fresh read: clear any prior per-frame "image missing" flag; a failed
-      // read re-raises it (the loader's fail hook).
-      setFrameImageMissing(false);
+      // read re-raises it (the loader's fail hook). The notice of a video that
+      // didn't open again stays up until it does, rather than blink per frame.
+      if (!hasReopenFailed(video)) setFrameImageMissing(false);
       // Lazy video backends: the decoder is deferred at load (open one video,
-      // not all N). Open it on first view, then read. ensureVideoBackend clears
-      // lazyPath after opening, so this whole block is skipped from then on.
+      // not all N), and closed again once the user has moved on to other videos
+      // (videoBackendPool.ts). Open it when it is viewed, then read.
       // Capture the frame count as the seekbar currently sees it BEFORE opening
       // the backend: a lazy/transcoded backend sets video.shape[0] during
       // ensureVideoBackend (not via getFrame), so reading it afterwards would
       // miss the null→real transition and never markVideoUpdated() — leaving the
       // Seekbar's memoized totalFrames stuck (e.g. at 0 → hover always "Frame 1").
       const framesBefore = video.shape?.[0] ?? null;
-      if (!video.backend) {
-        const meta = video.backendMetadata as
-          | Record<string, unknown>
-          | undefined;
-        if (typeof meta?.lazyPath === "string") {
-          // Opens by byte-range internally (RangeSource) — no whole-file read.
-          await ensureVideoBackend(video);
+      if (!video.backend || isVideoReopening(video)) {
+        // Opens by byte-range internally (RangeSource) — no whole-file read.
+        // Nothing to open from (a missing video): the view stays blank.
+        const wait = reopenWaitMs(video);
+        const ok = await ensureVideoBackend(video);
+        // The user went on meanwhile: nothing to report here.
+        const now = useAppStore.getState();
+        if (signal.aborted || now.video !== video) return null;
+        if (!ok) {
+          // Too soon after a failed attempt for another one: make it once the
+          // wait is over, so the frame stopped on is not left without one.
+          if (wait > 0) retryReopenLater(wait);
+          if (now.frameIdx !== frameIdx) return null;
+          // Its file is there but it didn't open: say so.
+          if (isVideoDeferred(video)) throw new VideoReopenError(video.backendError?.message);
+          return { kind: "blank" };
         }
-        if (signal.aborted) return null;
-        if (!video.backend) return { kind: "blank" };
+        setFrameImageMissing(false);
+        if (!video.backend) return null; // closed again already
       }
       // scrub: skip the backend's forward lookahead for scrub reads (decode
       // only keyframe→target) — the dragged-past lookahead is never seen. Built
@@ -1608,7 +1645,16 @@ export function VideoPlayer() {
       preempt: isScrubbing,
       concurrent,
       force,
-      load: readFrame,
+      // Held for the whole read: going through videos quickly must not close
+      // this one under it.
+      load: async (signal) => {
+        const release = holdVideoBackend(video);
+        try {
+          return await readFrame(signal);
+        } finally {
+          release();
+        }
+      },
     });
   }, [video, frameIdx, readNonce, backendSwapNonce, frameLoader]);
 
@@ -1833,8 +1879,12 @@ export function VideoPlayer() {
           // pinned: a background read. Unpinned, the mp4 backend takes it as
           // the newest demand read and drops the viewer's still-queued read
           // of the current frame, so that frame would never be painted.
-          const frame = await video.getFrame(idx, { prefetch: false, pinned: true });
-          const canvas = await frameToCanvas(frame, video.shape);
+          const canvas = await withOpenVideo(video, async () =>
+            frameToCanvas(
+              await video.getFrame(idx, { prefetch: false, pinned: true }),
+              video.shape
+            )
+          );
           if (cancelled || store.video !== video) {
             releaseCanvas(canvas);
             return;
@@ -3666,6 +3716,7 @@ export function VideoPlayer() {
           }
         });
         setSelectedNodes(keys);
+        nodeDragKindRef.current = "selection";
         setDragNodeInfo({ instanceIdx: newIdx, nodeIdx: 0 });
         setIsDragging(true);
         setInteractionMode("dragging");
@@ -3749,7 +3800,14 @@ export function VideoPlayer() {
           // (the pre-click set) is the right source here when the clicked key
           // was already in it; `setSelectedNodes` above hasn't landed yet for
           // a fresh single-node click, so fall back to just `key` then.
-          const workingKeys = alreadySelected ? selectedNodes : new Set([key]);
+          // Alt+drag moves (and so confirms) every node of the instance,
+          // whatever was selected.
+          const dragKind = nodeDragKind(e, alreadySelected, selectedNodes.size);
+          nodeDragKindRef.current = dragKind;
+          const workingKeys =
+            dragKind === "instance"
+              ? new Set((lf?.instances[nodeHit.instanceIdx]?.points ?? []).map((_, i) => makeNodeKey(nodeHit.instanceIdx, i)))
+              : alreadySelected ? selectedNodes : new Set([key]);
           for (const wKey of workingKeys) {
             const { instanceIdx: wInstIdx, nodeIdx: wNodeIdx } = parseNodeKey(wKey);
             const wPoint = lf?.instances[wInstIdx]?.points[wNodeIdx];
@@ -4047,8 +4105,9 @@ export function VideoPlayer() {
         const dx = x - prev.x;
         const dy = y - prev.y;
 
-        if (e.altKey && selectedNodes.size === 0) {
-          // Alt+Drag with no selection: move entire instance
+        const dragKind = nodeDragKindRef.current;
+        if (dragKind === "instance") {
+          // Alt+drag: move the entire instance
           const instance = lf.instances[dragNodeInfo.instanceIdx];
           if (instance) {
             for (const point of instance.points) {
@@ -4057,7 +4116,7 @@ export function VideoPlayer() {
               }
             }
           }
-        } else if (selectedNodes.size > 1 || e.altKey) {
+        } else if (dragKind === "selection") {
           // Group drag: move all selected nodes by delta
           for (const key of selectedNodes) {
             const { instanceIdx, nodeIdx } = parseNodeKey(key);
