@@ -139,6 +139,21 @@ describe("SLEAP's own code", () => {
     );
   });
 
+  it("puts SLEAP's short code, not the long one, in the start commands", async () => {
+    turnOn();
+    render(<PairWorkerForm showCancel={false} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("sleap-short-code").textContent).toMatch(/\d+-[a-z]+-[a-z]+/),
+    );
+    const short = /(\d+-[a-z]+-[a-z]+)/.exec(screen.getByTestId("sleap-short-code").textContent!)![1];
+    expect(screen.getByTestId("worker-uvx-command").textContent).toMatch(new RegExp(`--pair ${short}$`));
+    fireEvent.click(screen.getByRole("tab", { name: /Keep running in the background/ }));
+    expect(screen.getByTestId("worker-background-command").textContent).toMatch(
+      new RegExp(`serve --local-only --background --pair ${short}$`),
+    );
+    expect(document.body.textContent).not.toContain("--pair sleap-");
+  });
+
   it("withdraws the short code when the form closes", async () => {
     turnOn();
     const { unmount } = render(<PairWorkerForm showCancel={false} />);

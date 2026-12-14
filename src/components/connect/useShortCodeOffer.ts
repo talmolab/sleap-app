@@ -11,7 +11,7 @@ export type ShortCodeOfferState =
   | { status: "off" }
   | { status: "making" }
   /** On offer: the worker can type `code` at its prompt or `serve --pair`. */
-  | { status: "ready"; code: string }
+  | { status: "ready"; code: string; expiresAt: number }
   /** The worker took it; it now dials SLEAP with the long code (Approve card). */
   | { status: "sent"; code: string }
   | { status: "error"; message: string };
@@ -55,7 +55,11 @@ export function useShortCodeOffer(
             await current.cancel();
             return;
           }
-          setState({ status: "ready", code: current.code });
+          setState({
+            status: "ready",
+            code: current.code,
+            expiresAt: Date.now() / 1000 + current.expiresInSecs,
+          });
           await current.wait();
           if (!stopped) setState({ status: "sent", code: current.code });
           return;

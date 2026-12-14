@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe("WorkerQuickStart (web --local-only, SSH tunnel, shared session, 1-click approval)", () => {
-  it("always emits --local-only on web and shows exact ssh -L command in SSH tunnel mode", async () => {
+  it("always emits --local-only on web, with the exact ssh -L command for a worker elsewhere", async () => {
     render(<WorkerQuickStart enableInvite />);
 
     await waitFor(() =>
@@ -48,13 +48,11 @@ describe("WorkerQuickStart (web --local-only, SSH tunnel, shared session, 1-clic
         "sleap-connect serve --local-only --pair sleap2sharedinvite",
       ),
     );
-    expect(screen.queryByTestId("worker-ssh-command")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Remote machine \(SSH tunnel\)/i }));
+    // No location tabs on web: it only reaches this computer or an SSH tunnel.
+    expect(screen.queryByRole("tab", { name: /Remote machine/i })).not.toBeInTheDocument();
     expect(screen.getByTestId("worker-ssh-command").textContent).toBe(
       "ssh -L 9631:127.0.0.1:9631 -L 9632:127.0.0.1:9632 <user>@<host>",
     );
-    expect(screen.getByTestId("worker-uvx-command").textContent).toContain("--local-only");
     expect(screen.getByTestId("worker-uvx-command").textContent).not.toContain("--remote");
   });
 

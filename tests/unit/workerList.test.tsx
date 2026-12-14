@@ -224,7 +224,8 @@ describe("WorkerList rendering", () => {
     expect(screen.queryByTestId("worker-quick-start")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Add Worker" }));
     expect(screen.getByTestId("worker-quick-start")).toBeInTheDocument();
-    expect(screen.getByText("Or paste the worker's code")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Start Worker/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Worker already running\?/ })).toBeInTheDocument();
   });
 
   it("shows an Ephemeral badge and Clear offline action for offline ephemeral workers", () => {
