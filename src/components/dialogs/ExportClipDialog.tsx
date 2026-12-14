@@ -712,7 +712,9 @@ export function ExportClipDialog() {
                     )}
                     <ClipOverlaySettings
                       style={overlay}
-                      nodeNames={labels.skeletons[0]?.nodes.map((n) => n.name) ?? []}
+                      // Every skeleton's nodes: a trail follows the named node on
+                      // instances that have it, else their center.
+                      nodeNames={[...new Set(labels.skeletons.flatMap((sk) => sk.nodeNames))]}
                       hasTracks={hasAssignedTracks(labels)}
                       onChange={(patch) => setOverlay((o) => ({ ...o, ...patch }))}
                     />

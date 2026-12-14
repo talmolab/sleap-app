@@ -1178,8 +1178,11 @@ export async function renderFrame(videoIdx: number, frameIdx: number, opts: Rend
   if (opts.pointsRenderId !== undefined && !opts.points) {
     throw new AutomationError("BAD_INPUT", "render_id says what points are measured in; pass points with it.");
   }
-  // Point names, and the pairs measured between them, come from one skeleton.
-  const skeleton = instance?.skeleton ?? labels.skeletons[0];
+  // Point names, and the pairs measured between them, come from one skeleton:
+  // the instance's, else the active one (what a new instance would use).
+  const activeSkeleton = useAppStore.getState().skeleton;
+  const skeleton =
+    instance?.skeleton ?? (activeSkeleton && labels.skeletons.includes(activeSkeleton) ? activeSkeleton : labels.skeletons[0]);
   const names = skeleton?.nodeNames ?? [];
   const where = { videoIdx, frameIdx };
   const points = opts.points ? candidatePoints(names, where, opts.points, opts.pointsRenderId) : undefined;

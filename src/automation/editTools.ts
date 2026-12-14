@@ -60,7 +60,7 @@ export const addInstanceTool: Tool = {
   name: "add_instance",
   level: "edit",
   description:
-    "Add a user instance on a frame, with nodes by name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (others stay unplaced), and an optional track name (made if new). Returns its id.",
+    "Add a user instance on a frame, with nodes by name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (others stay unplaced), and an optional track name (made if new). In a project with several skeletons, name the skeleton (get_session lists them); without one it uses the active skeleton. Returns its id.",
   inputSchema: {
     type: "object",
     properties: {
@@ -69,6 +69,7 @@ export const addInstanceTool: Tool = {
       nodes: NODES_SCHEMA as unknown as JsonSchema,
       render_id: RENDER_ID_ARG,
       track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
+      skeleton: { type: "string", minLength: 1, description: "Skeleton name, as get_session lists it. Default: the active skeleton." },
       reason: REASON_ARG,
     },
     required: ["video", "frame", "nodes", "reason"],
@@ -86,6 +87,7 @@ export const addInstanceTool: Tool = {
           frame,
           nodes: args.nodes as NodePositions,
           track: (args.track as string) ?? null,
+          ...(args.skeleton !== undefined ? { skeleton: args.skeleton as string } : {}),
           render_id: args.render_id as string | undefined,
         },
       ],
@@ -195,7 +197,7 @@ export const batchTool: Tool = {
   name: "batch",
   level: "edit",
   description:
-    'Several edits as ONE undo step (all or nothing). Each edit is an object with "op" and the same fields as the single tool, without reason: {"op":"set_nodes","instance","nodes","render_id"?}, {"op":"add_instance","video","frame","nodes","track"?,"render_id"?}, {"op":"delete_instances","instances"}, {"op":"set_track","instance","track"}, {"op":"swap_tracks","a","b"}, {"op":"accept_predictions","instances"}, {"op":"mark_negative","video","frame","negative"}. An instance may appear in only one edit. Instance ids are as before the batch; frames are as the edits before leave them (delete a frame\'s instances, then mark it negative).',
+    'Several edits as ONE undo step (all or nothing). Each edit is an object with "op" and the same fields as the single tool, without reason: {"op":"set_nodes","instance","nodes","render_id"?}, {"op":"add_instance","video","frame","nodes","track"?,"skeleton"?,"render_id"?}, {"op":"delete_instances","instances"}, {"op":"set_track","instance","track"}, {"op":"swap_tracks","a","b"}, {"op":"accept_predictions","instances"}, {"op":"mark_negative","video","frame","negative"}. An instance may appear in only one edit. Instance ids are as before the batch; frames are as the edits before leave them (delete a frame\'s instances, then mark it negative).',
   inputSchema: {
     type: "object",
     properties: {

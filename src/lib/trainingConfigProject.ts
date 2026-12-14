@@ -37,6 +37,8 @@ export interface ProjectHeadContext {
  */
 export function projectHeadContext(labels: Labels | null | undefined): ProjectHeadContext | null {
   if (!labels || labels.skeletons.length !== 1) return null;
+  // Training reads one skeleton: on a multi-skeleton project these labels are
+  // one skeleton's copy (`labelsForSkeleton`), so the first is the one trained.
   const skeleton = labels.skeletons[0];
   return {
     edges: skeleton.edges.map((e) => [e.source.name, e.destination.name] as [string, string]),
