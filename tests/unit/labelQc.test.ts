@@ -61,6 +61,48 @@ describe("runLabelQc", () => {
     expect(inc[0]).toMatchObject({ frameIdx: 2 });
   });
 
+  it("does not flag an empty negative frame as incomplete (#489)", () => {
+    const fs = runLabelQc(
+      mockLabels(null, [
+        frame(0, [clean(0, 0), clean(50, 50)]),
+        frame(1, [clean(0, 0), clean(50, 50)]),
+        frame(7, [], true),
+      ]),
+    );
+    expect(fs.filter((f) => f.frameIdx === 7)).toEqual([]);
+  });
+
+  it("leaves negative frames out of the per-video expected count (#489)", () => {
+    // Without the negative frames the median is 2, so frame 3 (1 instance) is
+    // incomplete; counting four empty negatives would drag the median to 0.5.
+    const fs = runLabelQc(
+      mockLabels(null, [
+        frame(0, [clean(0, 0), clean(50, 50)]),
+        frame(1, [clean(0, 0), clean(50, 50)]),
+        frame(2, [clean(0, 0), clean(50, 50)]),
+        frame(3, [clean(0, 0)]),
+        frame(10, [], true),
+        frame(11, [], true),
+        frame(12, [], true),
+        frame(13, [], true),
+      ]),
+    );
+    const inc = fs.filter((f) => f.kind === "incomplete_frame");
+    expect(inc).toHaveLength(1);
+    expect(inc[0]).toMatchObject({ frameIdx: 3, message: "1 instance(s); expected ~2 for this video" });
+  });
+
+  it("still flags a negative frame with instances, not as incomplete (#489)", () => {
+    const fs = runLabelQc(
+      mockLabels(null, [
+        frame(0, [clean(0, 0), clean(50, 50), clean(100, 100)]),
+        frame(1, [clean(0, 0), clean(50, 50), clean(100, 100)]),
+        frame(5, [clean(0, 0)], true),
+      ]),
+    );
+    expect(kinds(fs.filter((f) => f.frameIdx === 5))).toEqual(["negative_frame"]);
+  });
+
   it("flags out-of-range points using the video's shape [_, h, w, _]", () => {
     const fs = runLabelQc(mockLabels([10, 100, 100, 1], [frame(0, [inst([[5, 5], [200, 5]])])]));
     expect(fs.find((f) => f.kind === "out_of_range")).toMatchObject({ frameIdx: 0, instanceIdx: 0 });
