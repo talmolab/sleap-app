@@ -84,7 +84,10 @@ import { TUTORIAL_FIRST_TRAINING_STEP_IDS } from "@/lib/tutorial/steps";
 import { projectTag } from "@/lib/projectTag";
 import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
-import { SingleSkeletonGate } from "./SingleSkeletonGate";
+import { hasMultipleSkeletons } from "@/lib/multiSkeleton";
+import { labelsForSkeleton } from "@/lib/multiSkeletonInference";
+import { buildSkeletonTrainingQueue, skeletonRunsFor } from "@/lib/skeletonTrainingQueue";
+import { SkeletonQueueSection } from "./SkeletonQueueSection";
 import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
 import { headTypeMatches, isBboxHeadKey } from "@/lib/bboxModels";
 import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
@@ -256,6 +259,8 @@ export function recommendPipeline(labels: LabelsLike | null): PipelineRecommenda
   }
 
   const ratio = maxDim > 0 ? avgBbox / maxDim : 0;
+  // One skeleton's labels: a multi-skeleton project passes one skeleton's
+  // copy (`labelsForSkeleton`), so the first skeleton is the right one.
   const numEdges = labels.skeletons[0]?.edges.length ?? 0;
   const hasTracks = labels.tracks.length > 1;
 
@@ -695,17 +700,12 @@ function HyperparamsFields({
 
 // ── Panel ────────────────────────────────────────────────────────────────────
 
-/** Gated: needs a single-skeleton project (see SingleSkeletonGate). */
+/**
+ * On a project with several skeletons, Start queues one run per skeleton
+ * (see skeletonTrainingQueue.ts and SkeletonQueueSection).
+ */
 export function TrainingPanel() {
-  // A job that's running (or finished and showing results) stays visible.
-  const busy = useTrainingStore(
-    (s) => s.status !== "idle" || s.dryRun?.status === "running"
-  );
-  return (
-    <SingleSkeletonGate feature="Training" configRequest="training" busy={busy}>
-      <TrainingPanelContent />
-    </SingleSkeletonGate>
-  );
+  return <TrainingPanelContent />;
 }
 
 function TrainingPanelContent() {
@@ -1039,10 +1039,29 @@ function TrainingPanelContent() {
   const setModelMetricsDialogOpen = useAppStore(
     (s) => s.setModelMetricsDialogOpen
   );
-  const skeletonCompat = useMemo(() => getSkeletonCompatibility(skeleton), [skeleton]);
   // Skeleton and track edits mutate in place; editSeq changes on every edit,
   // so the pre-run checks below follow edits made while this panel is open.
   const editSeq = useAppStore((s) => s.editSeq);
+  // Several different skeletons: Start trains each one in turn, on its own
+  // instances. Model-type fit is checked per skeleton in the queue section.
+  const multiSkeleton = useMemo(
+    () => hasMultipleSkeletons(labels, skeleton),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
+    [labels, skeleton, editSeq],
+  );
+  const skeletonQueueEntries = useMemo(
+    () => (multiSkeleton && labels ? buildSkeletonTrainingQueue(labels, config.modelType) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
+    [multiSkeleton, labels, config.modelType, editSeq],
+  );
+  const [unpickedSkeletons, setUnpickedSkeletons] = useState<ReadonlySet<string>>(() => new Set());
+  const pickedSkeletonEntries = skeletonQueueEntries.filter(
+    (e) => !e.problem && !unpickedSkeletons.has(e.tag),
+  );
+  const skeletonCompat = useMemo(
+    () => getSkeletonCompatibility(multiSkeleton ? null : skeleton),
+    [skeleton, multiSkeleton],
+  );
   // Skeletons with no edges are already disabled for Bottom-Up above.
   const skeletonTreeProblem = useMemo(() => {
     if (!skeleton || skeleton.edges.length === 0) return null;
@@ -1052,7 +1071,15 @@ function TrainingPanelContent() {
   }, [skeleton, editSeq]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
   const hasIdTracks = useMemo(() => hasTrackedUserInstances(labels), [labels, editSeq]);
-  const poseRec = useMemo(() => recommendPipeline(labels as LabelsLike | null), [labels]);
+  // Several skeletons: suggest for the active skeleton's instances (mixing a
+  // mouse with 1-node pellets would read as "many small animals").
+  const poseRec = useMemo(
+    () =>
+      recommendPipeline(
+        (multiSkeleton && labels && skeleton ? labelsForSkeleton(labels, skeleton) : labels) as LabelsLike | null,
+      ),
+    [labels, multiSkeleton, skeleton],
+  );
   // No ground truth to train on (or to derive any suggestion from) — e.g. a
   // `labels_pr.*.slp` from inference, which holds predictions only. Every
   // suggester returns null in that case and the config falls back to its
@@ -1241,7 +1268,21 @@ function TrainingPanelContent() {
       : config.modelType === "bottom_up"
         ? skeletonTreeProblem
         : null);
+  // Several skeletons: each picked skeleton trains on this window's labels.
+  const skeletonQueueProblem: string | null = !multiSkeleton
+    ? null
+    : remoteEnabled && labelsSource === "worker-file"
+      ? null // a worker-side file is its own project, trained as before
+      : !remoteEnabled && config.trainingLabelsPath
+        ? "Training several skeletons needs this window's labels, not a separate labels file."
+        : config.configs.some((c) => c.reuse?.model)
+          ? "Reusing a trained model isn't supported when training several skeletons."
+          : pickedSkeletonEntries.length === 0
+            ? "Pick at least one skeleton to train."
+            : null;
+  const queuesSkeletons = multiSkeleton && !(remoteEnabled && labelsSource === "worker-file");
   const canStart =
+    !skeletonQueueProblem &&
     !pipelineProblem &&
     hasAllConfigs &&
     hasData &&
@@ -1299,9 +1340,15 @@ function TrainingPanelContent() {
     }
   };
 
+  // One run, or (several skeletons) one run per picked skeleton.
+  const startSkeletonQueue = useTrainingStore((s) => s.startSkeletonQueue);
+  const skeletonQueue = useTrainingStore((s) => s.skeletonQueue);
+  const startRun = (opts: Parameters<typeof startTraining>[0]) =>
+    queuesSkeletons ? startSkeletonQueue(skeletonRunsFor(pickedSkeletonEntries), opts) : startTraining(opts);
+
   /** labelsSource "window", visibility case "all" (or re-confirmed via HiddenVideosDialog): actually submit. */
   const startRemoteWindowTraining = async (embedFramesToPredict: boolean) => {
-    await startTraining({
+    await startRun({
       remote: true,
       workerId: selectedWorkerId!,
       labelsSource: "window",
@@ -1347,7 +1394,7 @@ function TrainingPanelContent() {
       }
       return;
     }
-    await startTraining({
+    await startRun({
       inferenceTarget,
       sampleCount,
       skipUserLabeled,
@@ -1364,8 +1411,8 @@ function TrainingPanelContent() {
       ? "Training is already running."
       : dryRunning
         ? "A dry run is going."
-        : pipelineProblem
-          ? pipelineProblem
+        : skeletonQueueProblem ?? pipelineProblem
+          ? (skeletonQueueProblem ?? pipelineProblem)
           : !hasAllConfigs
             ? "The Training panel is missing a model config."
             : !hasData || !hasLabeledFrames
@@ -1388,7 +1435,7 @@ function TrainingPanelContent() {
       problem: startProblem,
       remote: remoteEnabled,
       start: (o) =>
-        startTraining({
+        startRun({
           inferenceTarget,
           sampleCount,
           skipUserLabeled,
@@ -1484,6 +1531,27 @@ function TrainingPanelContent() {
               <p className="text-[10px] text-red-400" data-testid="training-pipeline-problem">{pipelineProblem}</p>
             )}
           </div>
+
+          {multiSkeleton && (
+            <SkeletonQueueSection
+              entries={skeletonQueueEntries}
+              unpicked={unpickedSkeletons}
+              onToggle={(tag, picked) =>
+                setUnpickedSkeletons((prev) => {
+                  const next = new Set(prev);
+                  if (picked) next.delete(tag);
+                  else next.add(tag);
+                  return next;
+                })
+              }
+              queue={skeletonQueue}
+              disabled={isRunning}
+              workerFile={remoteEnabled && labelsSource === "worker-file"}
+            />
+          )}
+          {skeletonQueueProblem && (
+            <p className="text-[10px] text-red-400" data-testid="skeleton-queue-problem">{skeletonQueueProblem}</p>
+          )}
 
           {requiredSlots.map((slot) => {
             const configFile = config.configs.find((c) => c.slot === slot);
@@ -1958,8 +2026,12 @@ function TrainingPanelContent() {
                   variant="outline"
                   className="h-8 text-xs"
                   onClick={() => startDryRun()}
-                  disabled={!canStart || dryRunning}
-                  title="Check the config and data first, in seconds: setup plus one training and one validation batch per model, with your settings. Also checks it can save to the model folder; nothing is kept."
+                  disabled={!canStart || dryRunning || queuesSkeletons}
+                  title={
+                    queuesSkeletons
+                      ? "Dry runs check one skeleton's project; not available with several skeletons yet."
+                      : "Check the config and data first, in seconds: setup plus one training and one validation batch per model, with your settings. Also checks it can save to the model folder; nothing is kept."
+                  }
                 >
                   <FlaskConical className="h-3.5 w-3.5 mr-1.5" />
                   Dry run
@@ -1969,7 +2041,7 @@ function TrainingPanelContent() {
             {dryRun && !remoteEnabled && <DryRunResult dryRun={dryRun} />}
             {!canStart && (
               <p className="text-[10px] text-muted-foreground text-center mt-1">
-                {pipelineProblem
+                {skeletonQueueProblem ?? pipelineProblem
                   ? "Fix the problem under Model Type to start"
                   : remoteVersionProblem
                   ? remoteVersionProblem

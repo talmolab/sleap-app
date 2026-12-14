@@ -1,7 +1,7 @@
 /**
- * The real Training panel, gated on projects that use several different
- * skeletons: closed to new runs, but a running job stays visible, and identical
- * duplicate skeletons (old files) see the panel exactly as on main.
+ * The real Training panel on projects that use several different skeletons:
+ * no gate any more — it lists the skeletons Start trains (one run each), and
+ * identical duplicate skeletons (old files) see the panel exactly as on main.
  */
 
 import { describe, it, expect, afterEach, vi } from "../bun-test";
@@ -32,38 +32,45 @@ function renderWith(labels: Labels) {
 afterEach(() => {
   cleanup();
   useAppStore.setState(useAppStore.getInitialState());
-  useTrainingStore.setState({ status: "idle" });
+  useTrainingStore.setState({ status: "idle", skeletonQueue: null });
 });
 
 describe("Training panel on a multi-skeleton project", () => {
-  // Training reads skeletons[0]: on mice + pellets it says so instead.
-  it("shows the not-supported message instead of the panel", () => {
-    renderWith(makeTwoSkeletonProject().labels);
-    expect(screen.getByTestId("multi-skeleton-gate")).toBeTruthy();
-    expect(
-      screen.getByText("Training with several skeletons isn't supported yet."),
-    ).toBeTruthy();
-  });
-
-  // Adding a second skeleton mid-run must not hide the job or its Stop button.
-  it("keeps a running job visible, with a note, instead of unmounting it", () => {
-    useTrainingStore.setState({ status: "running" });
+  it("shows the panel with one queue row per skeleton instead of a gate", () => {
     renderWith(makeTwoSkeletonProject().labels);
     expect(screen.queryByTestId("multi-skeleton-gate")).toBeNull();
-    expect(screen.getByTestId("multi-skeleton-busy-note")).toBeTruthy();
+    expect(screen.getByTestId("skeleton-queue")).toBeTruthy();
+    expect(screen.getByTestId("skeleton-queue-mouse")).toBeTruthy();
+    expect(screen.getByTestId("skeleton-queue-pellet")).toBeTruthy();
   });
 
-  // Identical duplicate skeletons aren't "several skeletons": no gate, no note.
+  it("shows each skeleton's queue status while a queue runs", () => {
+    useTrainingStore.setState({
+      status: "running",
+      skeletonQueue: {
+        current: 0,
+        runs: [
+          { name: "mouse", tag: "mouse", status: "running", modelDirs: [] },
+          { name: "pellet", tag: "pellet", status: "pending", modelDirs: [] },
+        ],
+      },
+    });
+    renderWith(makeTwoSkeletonProject().labels);
+    expect(screen.getByTestId("skeleton-queue-status-mouse").textContent).toContain("training");
+    expect(screen.getByTestId("skeleton-queue-status-pellet").textContent).toContain("waiting");
+  });
+
+  // Identical duplicate skeletons aren't "several skeletons": no queue list.
   it("renders the panel unchanged for identical duplicate skeletons", () => {
     renderWith(makeDuplicateSkeletonProject().labels);
-    expect(screen.queryByTestId("multi-skeleton-gate")).toBeNull();
-    expect(screen.queryByTestId("multi-skeleton-busy-note")).toBeNull();
+    expect(screen.queryByTestId("skeleton-queue")).toBeNull();
   });
 });
 
 describe("store-level guard", () => {
   // The panel isn't the only way in (menu, Connect): the store refuses too.
-  it("startTraining refuses on a multi-skeleton project", async () => {
+  // A single run would read every skeleton; the queue passes `skeletonRun`.
+  it("startTraining without a skeleton run refuses on a multi-skeleton project", async () => {
     useAppStore.getState().setLabels(makeTwoSkeletonProject().labels, "p.slp");
     await useTrainingStore.getState().startTraining();
     expect(useTrainingStore.getState().status).toBe("idle");

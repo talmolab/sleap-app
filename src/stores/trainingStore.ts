@@ -65,6 +65,7 @@ import { DEFAULT_QAT_SETTINGS, readQatSettings, writeQatSettings, type QatSettin
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
+import type { SkeletonQueueRunStatus, SkeletonQueueState, SkeletonRun } from "@/lib/skeletonTrainingQueue";
 import {
   applyReusePins,
   pipelineModelPaths,
@@ -779,6 +780,8 @@ export interface RemoteTrainingOptions {
   postInference?: PostTrainingInferenceSettings;
   /** Explicit user override to allow a 5–50 MB inline upload over a relayed iroh path. */
   allowRelayedOverride?: boolean;
+  /** One skeleton's run of a multi-skeleton queue ("window" labels only); see skeletonTrainingQueue.ts. */
+  skeletonRun?: SkeletonRun;
 }
 
 export interface RelayBlockedUpload {
@@ -835,6 +838,8 @@ export interface LocalTrainingOptions {
   useExportedForInference?: boolean;
   /** Max epochs for every model of THIS run only (an AI app's request); the saved configs keep theirs. */
   maxEpochs?: number;
+  /** One skeleton's run of a multi-skeleton queue (open project only); see skeletonTrainingQueue.ts. */
+  skeletonRun?: SkeletonRun;
 }
 
 /** `config` with every model's max epochs set to `n`, for one run. */
@@ -995,6 +1000,9 @@ interface TrainingState {
   /** The last dry run (local only), or null when none has run since a reset. */
   dryRun: DryRunState | null;
 
+  /** A multi-skeleton project's queue (one run per skeleton), or null for a single run. */
+  skeletonQueue: SkeletonQueueState | null;
+
   // Actions
   setConfig: <K extends keyof TrainingConfig>(key: K, value: TrainingConfig[K]) => void;
   updateConfigHyperparams: (slot: string, updates: Partial<ConfigHyperparams>) => void;
@@ -1009,6 +1017,16 @@ interface TrainingState {
   reset: () => void;
   clearRelayBlockedUpload: () => void;
   startTraining: (opts?: RemoteTrainingOptions | LocalTrainingOptions) => Promise<void>;
+  /**
+   * Train each skeleton of a multi-skeleton project in turn: one
+   * `startTraining` run per entry of `runs`, with `opts` (post-training
+   * inference off). Stops at the first run that fails, is cancelled or is
+   * stopped early.
+   */
+  startSkeletonQueue: (
+    runs: SkeletonRun[],
+    opts?: Omit<RemoteTrainingOptions, "skeletonRun"> | Omit<LocalTrainingOptions, "skeletonRun">,
+  ) => Promise<void>;
   stopTraining: () => Promise<void>;
   cancelTraining: () => Promise<void>;
   /**
@@ -2258,6 +2276,9 @@ async function workerReadsSlp3(workerId: string): Promise<boolean> {
 
 let dryRunSeq = 0;
 
+/** Stop Early during a skeleton queue: finish this run, start no more skeletons. */
+let skeletonQueueStopRequested = false;
+
 /** One model's result in a dry run (`sleap-nn train --dry-run`). */
 export interface DryRunModel {
   label: string;
@@ -2315,6 +2336,7 @@ const initialState = {
   postTrainingInference: null as PostTrainingInference | null,
   resetSeq: 0,
   dryRun: null as DryRunState | null,
+  skeletonQueue: null as SkeletonQueueState | null,
 };
 
 // ── Store ─────────────────────────────────────────────────────────
@@ -2894,11 +2916,36 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // One sleap-nn subprocess at a time: Cancel kills whichever is running.
     if (get().dryRun?.status === "running") return;
     const remoteOpts = opts && "remote" in opts ? opts : undefined;
-    // Training reads the open project's first skeleton: refuse a project that
-    // really uses several different skeletons (a worker-side file is its own).
-    if (remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
+    // One skeleton's run of a multi-skeleton queue: trains on a copy of the
+    // project with only that skeleton's instances (see skeletonTrainingQueue.ts).
+    const skeletonRun = opts?.skeletonRun ?? null;
+    // A single run reads the whole project: refuse one that really uses
+    // several different skeletons (a worker-side file is its own).
+    if (!skeletonRun && remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
     const localOpts = opts && !("remote" in opts) ? opts as LocalTrainingOptions : undefined;
     let config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
+    const skq = skeletonRun ? await import("@/lib/skeletonTrainingQueue") : null;
+    if (skeletonRun && skq) {
+      const problem =
+        remoteOpts?.labelsSource === "worker-file" || (!remoteOpts && config.trainingLabelsPath)
+          ? "Training one skeleton at a time needs this window's labels, not a separate labels file."
+          : config.configs.some((c) => c.reuse?.model)
+            ? "Reusing a trained model isn't supported when training several skeletons: uncheck \"Use a trained model\"."
+            : null;
+      if (problem) {
+        set({ status: "error", error: problem });
+        return;
+      }
+      // An anchor node this skeleton doesn't have (a mouse "thorax" on a
+      // 1-node pellet) falls back to the instance's midpoint.
+      config = {
+        ...config,
+        configs: config.configs.map((c) => {
+          const anchorPart = skq.anchorPartForSkeleton(c.hyperparams.anchorPart, skeletonRun.skeleton);
+          return anchorPart === c.hyperparams.anchorPart ? c : { ...c, hyperparams: { ...c.hyperparams, anchorPart } };
+        }),
+      };
+    }
     // A job that uses the open project (its labels, or predictions merged back
     // into it): a View only project asks to allow editing first (Cancel stops
     // the job), and when the job reads a 2.x downgrade copy (sleap-nn < 0.4.0a5 /
@@ -2911,9 +2958,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           import("@/stores/appStore"),
           import("@/lib/jobLabelsFile"),
         ]);
-      const readsOpenProject = remoteOpts
-        ? true
-        : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
+      const readsOpenProject =
+        remoteOpts || skeletonRun
+          ? true
+          : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
       const readsSlp3 = remoteOpts
         ? await workerReadsSlp3(remoteOpts.workerId)
         : await localSleapNnSupportsSlp3();
@@ -2923,7 +2971,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
     // Local sleap-nn reads the labels file from disk; don't let it silently
     // train on a stale project file while the window holds unsaved labels.
-    if (!remoteOpts) {
+    // (A skeleton's run reads a copy written from this window's labels.)
+    if (!remoteOpts && !skeletonRun) {
       const { confirmSaveBeforeRun } = await import("@/lib/unsavedGuard");
       if (!(await confirmSaveBeforeRun(await localTrainingLabelsPath(config), "training"))) return;
     }
@@ -2941,8 +2990,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     });
     const models: ModelProgress[] = trainSlots.map((slot) => {
       const cf = config.configs.find((c) => c.slot === slot);
+      const stage = getSlotLabel(slot, config.modelType).replace(" Config", "");
       return {
-        ...emptyModelProgress(getSlotLabel(slot, config.modelType).replace(" Config", ""), cf?.hyperparams.maxEpochs ?? 100),
+        ...emptyModelProgress(skq?.skeletonModelLabel(skeletonRun, stage) ?? stage, cf?.hyperparams.maxEpochs ?? 100),
         plateauPatience: cf?.hyperparams.earlyStoppingPatience ?? null,
         plateauMinDelta: cf?.hyperparams.plateauMinDelta ?? null,
       };
@@ -2962,11 +3012,19 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       modelOutputDirs: [],
       pipelineModelDirs: [],
       pipelineExportDir: null,
-      log: reusedLines,
+      // A queue keeps one log across its skeletons' runs.
+      log: skeletonRun
+        ? appendLog(
+            skeletonRun.index > 0 ? get().log : reusedLines,
+            `── ${skeletonRun.name}: skeleton ${skeletonRun.index + 1} of ${skeletonRun.total} ──`,
+          )
+        : reusedLines,
       remoteDownload: null,
       relayBlockedUpload: null,
       postTrainingInference: null,
       dryRun: null,
+      // A single run drops a finished queue's summary.
+      ...(skeletonRun ? {} : { skeletonQueue: null }),
     });
 
     if (remoteOpts?.remote) {
@@ -3081,7 +3139,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       }
 
       const { useAppStore } = await import("@/stores/appStore");
-      const { labels, projectPath, filename } = useAppStore.getState();
+      const { labels: projectLabels, projectPath, filename } = useAppStore.getState();
+      // A skeleton's run sends (and names, sizes and counts from) a copy
+      // with only that skeleton's instances.
+      const labels =
+        skeletonRun && projectLabels
+          ? (await import("@/lib/multiSkeletonInference")).labelsForSkeleton(projectLabels, skeletonRun.skeleton)
+          : projectLabels;
 
       const { projectTag } = await import("@/lib/projectTag");
       // A browser-opened project has no path: keep its id (what "my runs"
@@ -3147,7 +3211,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         const urlDecision = canUseRemoteLabelsUrl({
           activeRemoteUrl,
           activeRemoteHeaders,
-          hasChanges,
+          // The worker can't filter a downloaded file to one skeleton: a
+          // skeleton's run always sends its own copy, like unsaved edits.
+          hasChanges: hasChanges || !!skeletonRun,
           workerFeatures: wInfo?.features,
           visibility,
           workerCantReadSlp3: projectFileIsFormat3(labels) && !sleapNnSupportsSlp3(wInfo?.sleapNnVersion),
@@ -3315,7 +3381,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             c.content,
             {
               ...c.hyperparams,
-              runName: resolveRemoteRunName(c.hyperparams, c.modelType, labels, { runTimestamp }),
+              runName: skq && skeletonRun
+                ? skq.skeletonRunName(
+                    resolveRemoteRunName(c.hyperparams, c.modelType, labels, { runTimestamp }),
+                    skeletonRun.tag,
+                    !!c.hyperparams.runName,
+                  )
+                : resolveRemoteRunName(c.hyperparams, c.modelType, labels, { runTimestamp }),
             },
             c.checkpointPath,
             resolveRemoteMaxStride(c.hyperparams, labels),
@@ -3618,17 +3690,29 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // jobLabelsFile.ts). One copy for the whole job (both heads and the
       // inference afterwards), deleted when the job ends.
       const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
-      const labelsCopy = createJobLabelsCopy("training", (line) =>
-        set((s) => ({ log: appendLog(s.log, line) })),
+      // A skeleton's run always reads its own copy: only that skeleton's
+      // instances, written from this window's labels.
+      const { useAppStore: appStoreForCopy } = await import("@/stores/appStore");
+      const projectLabelsNow = appStoreForCopy.getState().labels;
+      const skeletonLabels =
+        skeletonRun && projectLabelsNow
+          ? (await import("@/lib/multiSkeletonInference")).labelsForSkeleton(projectLabelsNow, skeletonRun.skeleton)
+          : null;
+      const labelsCopy = createJobLabelsCopy(
+        "training",
+        (line) => set((s) => ({ log: appendLog(s.log, line) })),
+        skeletonRun && skeletonLabels ? { labels: skeletonLabels, name: skeletonRun.name } : undefined,
       );
       let dataLabelsPath: string;
       try {
-        dataLabelsPath = await jobLabelsPath(labelsPath, labelsCopy);
+        dataLabelsPath = skeletonLabels ? await labelsCopy.path() : await jobLabelsPath(labelsPath, labelsCopy);
       } catch (err) {
         await labelsCopy.release();
         set({
           status: "error",
-          error: `Couldn't write a 2.x copy of the project for training: ${err instanceof Error ? err.message : String(err)}`,
+          error: skeletonLabels
+            ? `Couldn't write the “${skeletonRun?.name}” copy of the project for training: ${err instanceof Error ? err.message : String(err)}`
+            : `Couldn't write a 2.x copy of the project for training: ${err instanceof Error ? err.message : String(err)}`,
         });
         return;
       }
@@ -3771,7 +3855,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       }));
 
       const { useAppStore } = await import("@/stores/appStore");
-      const localLabels = useAppStore.getState().labels;
+      const localLabels = skeletonLabels ?? useAppStore.getState().labels;
       const localSizeStats = computeInstanceSizeStats(localLabels);
       const cancelled = () => get().error === TRAINING_CANCELLED;
 
@@ -3800,10 +3884,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
           const prepared = prepareLocalRun(cf, localLabels, localSizeStats, config);
           const { configYaml } = prepared;
-          const runName = await resolveLocalRunName(modelDir, prepared.runName);
-          if (runName !== prepared.runName) {
+          const baseRunName =
+            skq && skeletonRun
+              ? skq.skeletonRunName(prepared.runName, skeletonRun.tag, !!cf.hyperparams.runName)
+              : prepared.runName;
+          const runName = await resolveLocalRunName(modelDir, baseRunName);
+          if (runName !== baseRunName) {
             set((s) => ({
-              log: appendLog(s.log, `— models/${prepared.runName} already holds a trained model; this run is saved as models/${runName}.`),
+              log: appendLog(s.log, `— models/${baseRunName} already holds a trained model; this run is saved as models/${runName}.`),
             }));
           }
           const runDir = `${modelDir}/${runName}`;
@@ -4188,7 +4276,63 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     }
   },
 
+  startSkeletonQueue: async (runs, opts) => {
+    if (runs.length === 0 || get().status === "running" || get().dryRun?.status === "running") return;
+    skeletonQueueStopRequested = false;
+    const update = (i: number, status: SkeletonQueueRunStatus, modelDirs?: string[]) =>
+      set((s) => ({
+        skeletonQueue: s.skeletonQueue && {
+          current: i,
+          runs: s.skeletonQueue.runs.map((r, j) => (j === i ? { ...r, status, modelDirs: modelDirs ?? r.modelDirs } : r)),
+        },
+      }));
+    set({
+      skeletonQueue: {
+        current: 0,
+        runs: runs.map((r) => ({ name: r.name, tag: r.tag, status: "pending" as const, modelDirs: [] })),
+      },
+    });
+    for (let i = 0; i < runs.length; i++) {
+      update(i, "running");
+      // Post-training inference is per project, not per skeleton: off here
+      // (the Inference panel runs each skeleton's model afterwards).
+      const before = get().startedAt;
+      await get().startTraining({ ...opts, inferenceTarget: "nothing", skeletonRun: runs[i] });
+      const { modelOutputDirs, startedAt } = get();
+      // An early return (a declined confirm) leaves the previous run's status.
+      const started = startedAt !== before;
+      const status = started ? get().status : "idle";
+      if (status === "completed") {
+        update(i, "completed", modelOutputDirs);
+        if (skeletonQueueStopRequested && i < runs.length - 1) {
+          set((s) => ({
+            log: appendLog(s.log, "— Stopped early: the remaining skeletons were not trained."),
+            skeletonQueue: s.skeletonQueue && {
+              ...s.skeletonQueue,
+              runs: s.skeletonQueue.runs.map((r, j) => (j > i ? { ...r, status: "skipped" as const } : r)),
+            },
+          }));
+          break;
+        }
+        continue;
+      }
+      // Failed, cancelled, or never started (a confirm was declined, an
+      // upload was blocked): the rest of the queue doesn't run.
+      set((s) => ({
+        skeletonQueue: s.skeletonQueue && {
+          current: i,
+          runs: s.skeletonQueue.runs.map((r, j) =>
+            j === i ? { ...r, status: status === "idle" ? ("skipped" as const) : ("failed" as const) } : j > i ? { ...r, status: "skipped" as const } : r,
+          ),
+        },
+      }));
+      break;
+    }
+    skeletonQueueStopRequested = false;
+  },
+
   stopTraining: async () => {
+    if (get().skeletonQueue) skeletonQueueStopRequested = true;
     if (get()._isRemote) {
       // Remote: jobs.cancel(mode: "stop") for graceful early stop
       const { useConnectStore } = await import("@/stores/connectStore");
