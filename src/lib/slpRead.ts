@@ -29,6 +29,7 @@ import {
 } from "@talmolab/sleap-io.js";
 import { toast } from "./notify";
 import { readWithFormatChoice, type Format3Policy } from "./slpAccess";
+import { currentVideoBufferOptions } from "./videoBuffers";
 
 type LoadArgs = Parameters<typeof ioLoadSlp>;
 type StreamArgs = Parameters<typeof ioReadSlpStreaming>;
@@ -134,6 +135,9 @@ export function loadSlp(
     (access) =>
       withPointSpanWarnings(() =>
         ioLoadSlp(source, {
+          // Any video the reader opens itself (an image sequence it can
+          // resolve) gets the saved cache sizes and the shared memory budget.
+          videoCache: currentVideoBufferOptions().factory,
           ...io,
           repairPointSpans: true,
           ...(access !== undefined ? { format3: access } : {}),

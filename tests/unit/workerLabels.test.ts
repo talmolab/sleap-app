@@ -33,6 +33,10 @@ class FakeStreamingHdf5VideoBackend {
 }
 vi.mock("@talmolab/sleap-io.js", () => ({
   readSlpStreaming: readSlpStreamingMock,
+  // Built by @/lib/videoBuffers (imported by @/lib/slpRead); unused here.
+  FrameCacheBudget: class {
+    setMaxBytes() {}
+  },
   // Imported by @/lib/slpRead alongside readSlpStreaming; unused here.
   loadSlp: async () => ({ videos: [] }),
   openH5Worker: async () => {

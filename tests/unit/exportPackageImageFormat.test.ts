@@ -30,6 +30,10 @@ const saved: Uint8Array[] = [];
 
 vi.mock("@talmolab/sleap-io.js", () => ({
   ExportCancelled,
+  // Built by @/lib/videoBuffers (imported by @/lib/slpRead); unused here.
+  FrameCacheBudget: class {
+    setMaxBytes() {}
+  },
   saveSlpToBytes: async (_labels: unknown, opts: Opts) => {
     calls.push({ path: "memory", opts });
     return new Uint8Array([1]);

@@ -532,20 +532,25 @@ export interface AppState extends PoseStyleState {
   /**
    * Decoded frames each open compressed video (MP4, MOV, MKV, AVI…) keeps in
    * memory. Each is a full frame (width x height x 4 bytes), so this is the
-   * main lever on the viewer's memory use. Read when a video is opened.
+   * main lever on one video's memory use.
    */
   videoFrameCacheSize: number;
   /**
    * Frames an MP4 reader decodes past the frame it was asked for, so stepping
-   * forward from there is a cache hit. Read when a video is opened.
+   * forward from there is a cache hit.
    */
   videoDecodeLookahead: number;
   /** While playing, keep the reader decoding ahead of the playhead. */
   decodeAheadOnPlay: boolean;
   /** While stepping or playing, let a reader fetch the neighboring frames early (image sequences). */
   imageReadAhead: boolean;
-  /** Memory a TIFF stack's reader may use for decoded pages, in MB. Read when a stack is opened. */
+  /** Memory a TIFF stack's reader may use for decoded pages, in MB. */
   tiffCacheMb: number;
+  /**
+   * Memory the frame caches of all open videos may use together, in MB. Past
+   * it, the least recently viewed video's frames are freed first.
+   */
+  videoCacheBudgetMb: number;
 
   // === Image-features suggestions ROI (transient; session-only, NOT persisted) ===
   /**
@@ -1183,6 +1188,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "decodeAheadOnPlay",
   "imageReadAhead",
   "tiffCacheMb",
+  "videoCacheBudgetMb",
   "showOnlySelectedInstance",
   "nonVisibleNodesScope",
   "updateChannel",
@@ -1395,12 +1401,14 @@ export const useAppStore = create<AppState>()(
       navigationDomain: "all" as NavigationDomain,
       snapToEmbeddedFrames: true,
       scrubProxyEnabled: false,
-      // sleap-io.js's own defaults (see lib/videoBuffers.ts).
+      // The per-video sizes are sleap-io.js's own defaults; the total is this
+      // app's (see lib/videoBuffers.ts).
       videoFrameCacheSize: 120,
       videoDecodeLookahead: 60,
       decodeAheadOnPlay: true,
       imageReadAhead: true,
       tiffCacheMb: 256,
+      videoCacheBudgetMb: 2048,
 
       // Per-instance visibility (transient) + view-wide display choices (persisted)
       hiddenInstances: new Set<Instance>(),

@@ -34,6 +34,10 @@ const toastInfo = vi.fn();
 
 vi.mock("@talmolab/sleap-io.js", () => ({
   ExportCancelled,
+  // Built by @/lib/videoBuffers (imported by @/lib/slpRead); unused here.
+  FrameCacheBudget: class {
+    setMaxBytes() {}
+  },
   saveSlpToBytes: (labels: unknown, opts: SaveOpts) => {
     order.push("saveSlpToBytes");
     return saveImpl(labels, opts);
