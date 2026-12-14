@@ -28,6 +28,7 @@ import {
 import { _resetClientIdentityCache, clearClientIdentity } from "@/lib/protocolV1/identity";
 import { FakeWorkerSocket } from "./protocolV1FakeWorkerSocket";
 import { AUTH_PAIRING_EXPIRED } from "@/lib/protocolV1/errors";
+import { FEATURE_PAIR_CHECK, pairCheckDigest } from "@/lib/protocolV1/client";
 
 function bytesToB64Url(bytes: Uint8Array): string {
   let bin = "";
@@ -490,5 +491,142 @@ describe("pairInvite: local WebSocket claim", () => {
     await session.cancel();
     expect(offers).toHaveLength(0);
     expect(claims).toBe(0);
+  });
+
+  describe("a worker that answers pair.check", () => {
+    /**
+     * A local worker announcing `pair_check`. It holds SLEAP's code only once
+     * `holdsCode()` says so (the code was pasted at its prompt), and answers
+     * the check the way sleap-connect does: by the nonce-bound digest.
+     */
+    function checkingWorker(opts: {
+      secret: () => string;
+      holdsCode: () => boolean;
+      checks: string[];
+      claims: string[];
+      checkError?: () => { code: string; msg: string } | null;
+    }) {
+      return () => {
+        const socket = new FakeWorkerSocket({
+          features: [FEATURE_PAIR_CHECK],
+          handleRequest: async (method, params) => {
+            if (method === "pair.check") {
+              opts.checks.push(String(params.secret_hash));
+              const err = opts.checkError?.();
+              if (err) return { error: err };
+              const want = await pairCheckDigest(socket.workerNonce, opts.secret());
+              return { result: { pending: opts.holdsCode() && params.secret_hash === want } };
+            }
+            if (method === "pair.claim") {
+              opts.claims.push(String(params.secret));
+              return opts.holdsCode()
+                ? { result: {} }
+                : { error: { code: AUTH_PAIRING_EXPIRED, msg: "Pairing secret is invalid or already used" } };
+            }
+            if (method === "worker.info") return { result: { worker_name: "local-gpu" } };
+            return { error: { code: "proto.unknown_method", msg: method } };
+          },
+        });
+        queueMicrotask(() => socket.simulateOpen());
+        return socket;
+      };
+    }
+
+    it("never offers it until it holds SLEAP's code, then offers it and pairs", async () => {
+      let secret = "";
+      let holds = false;
+      const checks: string[] = [];
+      const claims: string[] = [];
+      const offers: PairInvitePendingOffer[] = [];
+      const paired: PairInviteAcceptedWorker[] = [];
+      const errors: string[] = [];
+      const session = await startPairInviteSession({
+        irohAvailable: false,
+        pollIntervalMs: 20,
+        onPaired: (w) => paired.push(w),
+        onOffer: (o) => offers.push(o),
+        onError: (e) => errors.push(e),
+        createSocket: checkingWorker({
+          secret: () => secret,
+          holdsCode: () => holds,
+          checks,
+          claims,
+        }),
+      });
+      secret = (await decodePairInvite(session.inviteCode)).secret;
+      session.armLocalPolling();
+
+      // Several polls ask; none shows a card or spends a claim.
+      await waitFor(() => checks.length >= 4, 10_000);
+      expect(offers).toHaveLength(0);
+      expect(claims).toHaveLength(0);
+      expect(errors).toHaveLength(0);
+      expect(checks.some((c) => c.includes(secret))).toBe(false);
+
+      // The user pastes SLEAP's code at the worker's prompt.
+      holds = true;
+      await waitFor(() => offers.length === 1, 10_000);
+      await offers[0]!.approve();
+      expect(paired).toHaveLength(1);
+      expect(paired[0]!.transport).toBe("ws");
+      expect(claims).toEqual([secret]);
+      await session.cancel();
+    });
+
+    it("shows no card when the check fails (e.g. rate limited) and keeps polling", async () => {
+      let secret = "";
+      let failing = true;
+      const checks: string[] = [];
+      const claims: string[] = [];
+      const offers: PairInvitePendingOffer[] = [];
+      const session = await startPairInviteSession({
+        irohAvailable: false,
+        pollIntervalMs: 20,
+        onPaired: () => {},
+        onOffer: (o) => offers.push(o),
+        createSocket: checkingWorker({
+          secret: () => secret,
+          holdsCode: () => true,
+          checks,
+          claims,
+          checkError: () =>
+            failing ? { code: "auth.rate_limited", msg: "Too many pairing checks" } : null,
+        }),
+      });
+      secret = (await decodePairInvite(session.inviteCode)).secret;
+      session.armLocalPolling();
+
+      await waitFor(() => checks.length >= 3, 10_000);
+      expect(offers).toHaveLength(0);
+      failing = false;
+      await waitFor(() => offers.length === 1, 10_000);
+      expect(claims).toHaveLength(0);
+      await session.cancel();
+    });
+
+    it("an older worker (no pair_check) is still offered without being asked", async () => {
+      const offers: PairInvitePendingOffer[] = [];
+      const methods: string[] = [];
+      const session = await startPairInviteSession({
+        irohAvailable: false,
+        pollIntervalMs: 20,
+        onPaired: () => {},
+        onOffer: (o) => offers.push(o),
+        createSocket: () => {
+          const socket = new FakeWorkerSocket({
+            handleRequest: async (method) => {
+              methods.push(method);
+              return { error: { code: "proto.unknown_method", msg: method } };
+            },
+          });
+          queueMicrotask(() => socket.simulateOpen());
+          return socket;
+        },
+      });
+      session.armLocalPolling();
+      await waitFor(() => offers.length === 1, 10_000);
+      expect(methods).not.toContain("pair.check");
+      await session.cancel();
+    });
   });
 });

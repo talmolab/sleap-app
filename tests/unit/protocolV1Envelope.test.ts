@@ -90,6 +90,28 @@ describe("protocolV1 envelope", () => {
       }
     });
 
+    it("parses hello.features, dropping non-string entries; absent on older workers", () => {
+      const base = {
+        v: 2,
+        type: "hello",
+        proto: { min: 2, max: 2 },
+        agent: AGENT,
+        node_id: "worker-node-id",
+        nonce: "worker-nonce",
+      };
+      const withFeatures = parseEnvelope(
+        JSON.stringify({ ...base, features: ["pair_check", 3, null] }),
+      );
+      const older = parseEnvelope(JSON.stringify(base));
+      const unusable = parseEnvelope(JSON.stringify({ ...base, features: "pair_check" }));
+      if (withFeatures.type !== "hello" || older.type !== "hello" || unusable.type !== "hello") {
+        throw new Error("expected hello frames");
+      }
+      expect(withFeatures.features).toEqual(["pair_check"]);
+      expect(older.features).toBeUndefined();
+      expect(unusable.features).toBeUndefined();
+    });
+
     it("parses a req frame, defaulting missing params to {}", () => {
       const raw = JSON.stringify({ v: 1, type: "req", id: 3, method: "fs.mounts" });
       const frame = parseEnvelope(raw);
