@@ -2751,9 +2751,12 @@ is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
 <p>To make stepping and playback instant, each open video keeps recently decoded
 frames in memory and decodes a little ahead of where you are. A decoded frame
 is uncompressed (4 bytes per pixel), so this is where most of the viewer's
-memory goes: 120 frames of a 1600×960 video is about 700 MB, and every video you
-have viewed in a project keeps its own. On a computer that runs short of memory,
-lower these under <strong>Preferences ▸ Navigation &amp; playback ▸ Memory &amp; read-ahead</strong>:</p>
+memory goes: 120 frames of a 1600×960 video is about 700 MB, and every open video
+keeps its own. SLEAP keeps the video you are viewing and the two you viewed
+before it open, and closes the others; a closed one opens again when you go back
+to it. (Image sequences, TIFF stacks and embedded frames stay open.) On a
+computer that runs short of memory, lower these under
+<strong>Preferences ▸ Navigation &amp; playback ▸ Memory &amp; read-ahead</strong>:</p>
 <table>
 <thead>
 <tr>
