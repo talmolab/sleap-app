@@ -145,6 +145,10 @@ export interface MenuSnapshot {
   /** A box on the current frame is selected. */
   hasSelectedBbox: boolean;
   polygonToolMode: boolean;
+  /** The polygon tool makes masks (else ROIs). */
+  polygonDrawsMasks: boolean;
+  /** The mask brush or eraser is on. */
+  maskPaintTool: "brush" | "eraser" | null;
   /** The polygon tool draws polylines (else polygons). */
   roiPolyline: boolean;
   /** New ROIs go on the whole video (else on the current frame). */
@@ -759,6 +763,9 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         label: "ROIs and Masks",
         items: [
           { kind: "check", id: "labels.masks.polygon", label: "Polygon Tool", shortcut: "KeyL", checked: s.polygonToolMode, enabled: loaded, run: () => store().toggle("polygonToolMode") },
+          { kind: "check", id: "labels.masks.polygonMasks", label: "Polygons Make Masks", checked: s.polygonDrawsMasks, run: () => store().toggle("polygonDrawsMasks") },
+          { kind: "check", id: "labels.masks.brush", label: "Mask Brush", shortcut: "KeyD", checked: s.maskPaintTool === "brush", enabled: loaded, run: () => store().set("maskPaintTool", s.maskPaintTool === "brush" ? null : "brush") },
+          { kind: "check", id: "labels.masks.eraser", label: "Mask Eraser", shortcut: "KeyE", checked: s.maskPaintTool === "eraser", enabled: loaded, run: () => store().set("maskPaintTool", s.maskPaintTool === "eraser" ? null : "eraser") },
           {
             kind: "check",
             id: "labels.rois.polyline",

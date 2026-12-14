@@ -368,3 +368,44 @@ export function renderPolygonPreview(
   });
   ctx.restore();
 }
+
+/**
+ * Brush / eraser preview: the stroke being painted (a band `radius` wide each
+ * side of its path, round ends) and a ring at the pointer showing the brush
+ * size. Red for the eraser. Image coordinates; assumes the image transform is
+ * applied.
+ */
+export function renderBrushPreview(
+  ctx: CanvasRenderingContext2D,
+  stroke: readonly [number, number][] | null,
+  cursor: [number, number] | null,
+  radius: number,
+  opts: { zoom: number; erase?: boolean },
+): void {
+  const px = 1 / Math.max(opts.zoom, 1e-6);
+  const rgb = opts.erase ? "248, 113, 113" : "255, 255, 255";
+  ctx.save();
+  if (stroke && stroke.length > 0) {
+    ctx.beginPath();
+    ctx.moveTo(stroke[0][0], stroke[0][1]);
+    // A lone point still draws a disc (round caps on a zero-length line).
+    if (stroke.length === 1) ctx.lineTo(stroke[0][0] + 1e-3, stroke[0][1]);
+    for (let i = 1; i < stroke.length; i++) ctx.lineTo(stroke[i][0], stroke[i][1]);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = radius * 2;
+    ctx.strokeStyle = `rgba(${rgb}, 0.35)`;
+    ctx.stroke();
+  }
+  if (cursor) {
+    ctx.beginPath();
+    ctx.arc(cursor[0], cursor[1], radius, 0, Math.PI * 2);
+    ctx.lineWidth = 1.5 * px;
+    ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
+    ctx.stroke();
+    ctx.lineWidth = 0.75 * px;
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.stroke();
+  }
+  ctx.restore();
+}

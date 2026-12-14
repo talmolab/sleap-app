@@ -103,6 +103,8 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   "BboxesFromPoses",
   // Mask edits (maskCommands.ts): one mask on the current frame.
   "EditMaskPolygon",
+  "AddMaskPolygon",
+  "PaintMask",
   "DeleteMask",
   "SetMaskProps",
   "AcceptMask",

@@ -90,6 +90,12 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "box tool": "KeyB",
   // L: mask polygon (lasso) tool — click to outline a mask (Enter / first point closes).
   "polygon tool": "KeyL",
+  // D / E: mask brush and eraser — drag to paint into / erase from a mask.
+  "mask brush": "KeyD",
+  "mask eraser": "KeyE",
+  // , / . : brush and eraser size (smaller / bigger). [ and ] step suggestions.
+  "brush smaller": "Comma",
+  "brush bigger": "Period",
   "toggle place mode": "Shift+KeyN",
 
   // Tracks

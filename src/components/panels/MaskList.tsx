@@ -87,12 +87,21 @@ export function polygonHint(selected: number): string {
   return `Shift adds a polygon to mask ${selected + 1}, Alt cuts one from it`;
 }
 
+/** What a brush or eraser stroke will change, shown above the list while the tool is on. */
+export function paintHint(tool: "brush" | "eraser", selected: number | null): string {
+  if (tool === "brush") {
+    return selected !== null ? `Brush paints into mask ${selected + 1}` : "Brush: start on a mask to add to it, elsewhere to start a new one";
+  }
+  return selected !== null ? `Eraser erases from mask ${selected + 1}` : "Eraser: start on a mask to erase from it";
+}
+
 const NEW_TRACK = -2;
 
 export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }) {
   const labels = useAppStore((s) => s.labels);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
+  const maskPaintTool = useAppStore((s) => s.maskPaintTool);
   const swatches = useAppStore((s) => s.maskSwatches);
   // Re-render after in-place edits.
   useAppStore((s) => s.editSeq);
@@ -111,6 +120,7 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
         {polygonToolMode && selectedMaskIdx !== null && (
           <span className="truncate text-[11px]">{polygonHint(selectedMaskIdx)}</span>
         )}
+        {maskPaintTool && <span className="truncate text-[11px]">{paintHint(maskPaintTool, selectedMaskIdx)}</span>}
       </div>
       {(
         <div

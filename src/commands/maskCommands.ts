@@ -18,6 +18,7 @@ import {
   LabeledFrame,
   PredictedSegmentationMask,
   Track,
+  UserSegmentationMask,
   encodeRle,
   type BoundingBox,
   type Instance,
@@ -34,6 +35,7 @@ import {
   combineRasters,
   isEmptyRaster,
   polygonRaster,
+  strokeRaster,
   type MaskGrid,
   type Pt,
 } from "@/lib/maskPolygon";
@@ -114,6 +116,112 @@ export const EditMaskPolygon: Command = {
     }
     const target: SegmentationMask =
       mask instanceof PredictedSegmentationMask ? mask.toUser(false) : mask;
+    target.rleCounts = encodeRle(next, mask.height, mask.width);
+    lf.masks[index] = target;
+    ctx.state.set("selectedMaskIdx", index);
+    touched(ctx, lf);
+  },
+};
+
+/** The displayed frame's grid from `params.height` / `width` / `offset`, or null. */
+function frameGridParam(params?: Record<string, unknown>): MaskGrid | null {
+  const height = Math.round(Number(params?.height));
+  const width = Math.round(Number(params?.width));
+  if (!(height > 0) || !(width > 0)) return null;
+  const off = params?.offset as [number, number] | undefined;
+  const offset: [number, number] =
+    off && Number.isFinite(off[0]) && Number.isFinite(off[1]) ? [off[0], off[1]] : [0, 0];
+  return { height, width, scale: [1, 1], offset };
+}
+
+/**
+ * Add a new user mask filled from a polygon (the polygon tool with "Polygons
+ * Make Masks" on). Params: `points` (source coordinates), `height` / `width` /
+ * `offset` (the displayed frame's grid; a crop's origin as offset), optional
+ * `instance` (the pose the polygon encloses). The new mask is selected.
+ */
+export const AddMaskPolygon: Command = {
+  name: "AddMaskPolygon",
+  topics: TOPICS,
+  execute(ctx, params) {
+    const points = polygonParam(params);
+    const grid = frameGridParam(params);
+    if (!points || !grid) return;
+    const raster = polygonRaster(points, grid);
+    if (isEmptyRaster(raster)) {
+      toast.info("That polygon covers no pixel of this frame.");
+      return;
+    }
+    const lf = currentFrame(ctx, true);
+    if (!lf) return;
+    const instance = params?.instance as Instance | null | undefined;
+    lf.masks.push(
+      UserSegmentationMask.fromArray(raster, grid.height, grid.width, {
+        offset: grid.offset,
+        instance: instance && lf.instances.includes(instance) ? instance : null,
+        track: instance?.track ?? null,
+        source: "polygon",
+      }),
+    );
+    ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
+    touched(ctx, lf);
+  },
+};
+
+/**
+ * One brush or eraser stroke. Params: `points` (the stroke's path, source
+ * coordinates), `radius` (source pixels), `op` ("add" | "cut"), `index` (the
+ * mask to paint, or null), and the displayed frame's `height` / `width` /
+ * `offset` for a new mask.
+ *
+ * Painting ("add") with no mask given starts a new user mask, selected so the
+ * next strokes add to it. Painting or erasing a predicted mask makes it a user
+ * mask, as polygon edits do; erasing a mask down to nothing deletes it. One
+ * undo step per stroke.
+ */
+export const PaintMask: Command = {
+  name: "PaintMask",
+  topics: TOPICS,
+  execute(ctx, params) {
+    const raw = params?.points;
+    const points =
+      Array.isArray(raw) && raw.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        ? (raw as Pt[]).map(([x, y]) => [x, y] as Pt)
+        : null;
+    const radius = Number(params?.radius);
+    const op = params?.op === "cut" ? "cut" : params?.op === "add" ? "add" : null;
+    if (!points || points.length === 0 || !(radius > 0) || !op) return;
+    const index = params?.index === null || params?.index === undefined ? null : Number(params.index);
+
+    if (index === null) {
+      if (op === "cut") return;
+      const grid = frameGridParam(params);
+      if (!grid) return;
+      const raster = strokeRaster(points, radius, grid);
+      if (isEmptyRaster(raster)) return;
+      const lf = currentFrame(ctx, true);
+      if (!lf) return;
+      lf.masks.push(
+        UserSegmentationMask.fromArray(raster, grid.height, grid.width, { offset: grid.offset, source: "brush" }),
+      );
+      ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
+      touched(ctx, lf);
+      return;
+    }
+
+    const lf = currentFrame(ctx);
+    const mask = lf && Number.isInteger(index) ? lf.masks[index] : undefined;
+    if (!lf || !mask) return;
+    const shape = strokeRaster(points, radius, gridOf(mask));
+    if (isEmptyRaster(shape)) return;
+    const next = combineRasters(mask.data, shape, op);
+    if (isEmptyRaster(next)) {
+      lf.masks.splice(index, 1);
+      ctx.state.set("selectedMaskIdx", null);
+      touched(ctx, lf);
+      return;
+    }
+    const target: SegmentationMask = mask instanceof PredictedSegmentationMask ? mask.toUser(false) : mask;
     target.rleCounts = encodeRle(next, mask.height, mask.width);
     lf.masks[index] = target;
     ctx.state.set("selectedMaskIdx", index);

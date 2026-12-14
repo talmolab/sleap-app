@@ -904,6 +904,18 @@ export interface AppState extends PoseStyleState {
   // === Segmentation masks ===
   /** Polygon tool: clicks on the canvas outline a polygon that becomes, or edits, a mask. */
   polygonToolMode: boolean;
+  /**
+   * The polygon tool's closed polygons become new masks directly, instead of
+   * vector ROIs (polylines stay ROIs). Persisted.
+   */
+  polygonDrawsMasks: boolean;
+  /**
+   * Mask brush or eraser: dragging on the canvas paints into, or erases from,
+   * the selected mask (the brush starts a new mask when none is selected).
+   */
+  maskPaintTool: "brush" | "eraser" | null;
+  /** Brush / eraser diameter, in frame pixels. Persisted. */
+  brushSize: number;
   /** Index into the current frame's `masks` of the selected mask, or null. */
   selectedMaskIdx: number | null;
   /** Mask under the pointer in the Masks list, highlighted on the canvas. */
@@ -1187,6 +1199,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "roiShape",
   "roiWholeVideo",
   "samForBoxes",
+  "polygonDrawsMasks",
+  "brushSize",
   "nodeLabelSize",
   "showLabels",
   "showEdges",
@@ -1602,6 +1616,9 @@ export const useAppStore = create<AppState>()(
       selectedBboxIdx: null,
       samForBoxes: false,
       polygonToolMode: false,
+      polygonDrawsMasks: false,
+      maskPaintTool: null,
+      brushSize: 16,
       selectedMaskIdx: null,
       hoveredMaskIdx: null,
       maskSwatches: [],

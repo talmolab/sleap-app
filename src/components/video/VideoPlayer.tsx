@@ -90,9 +90,9 @@ import { buildRenderedCentroids, renderCentroids, type RenderedCentroid } from "
 import { NOTHING_HELD, reconcileWithMouse, type HeldKeys } from "@/lib/heldKeys";
 import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFromPoints, rectOfCorners, type BboxHandle, type Rect } from "@/lib/bboxEditing";
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
-import { buildRenderedMasks, maskColor, renderMasks, renderPolygonPreview, type RenderedMask } from "../../canvas/MaskRenderer";
+import { buildRenderedMasks, maskColor, renderBrushPreview, renderMasks, renderPolygonPreview, type RenderedMask } from "../../canvas/MaskRenderer";
 import { AcceptBbox, AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
-import { DeleteMask, EditMaskPolygon } from "@/commands/maskCommands";
+import { AddMaskPolygon, DeleteMask, EditMaskPolygon, PaintMask } from "@/commands/maskCommands";
 import { AddRoi, DeleteRoi, SetRoiGeometry, staticRoisFor } from "@/commands/roiCommands";
 import { buildRenderedRois, renderRois, withDraggedVertex, type RenderedRoi } from "../../canvas/RoiRenderer";
 import {
@@ -219,7 +219,7 @@ import { useSkeletonStyles } from "@/hooks/useSkeletonStyles";
 import { SkeletonLegend } from "./SkeletonLegend";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Film, Frame, Hand, ImageOff, MousePointer2, Pentagon, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
 import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
@@ -305,6 +305,15 @@ type LoadedFrame =
       /** When the read was requested (for the logSeeking timing). */
       t0: number;
     };
+
+/** Tooltip for the mask brush / eraser buttons. */
+export function maskToolHint(tool: "brush" | "eraser", on: boolean, size: number, key: string): string {
+  const sizeNote = `Size ${size} px (, and . to change)`;
+  if (!on) return tool === "brush" ? `Paint masks (${key})` : `Erase from masks (${key})`;
+  return tool === "brush"
+    ? `Brush on: drag to paint into the selected mask, or the mask you start on; elsewhere a new mask starts. ${sizeNote} (${key} or Esc to stop)`
+    : `Eraser on: drag to erase from the selected mask, or the mask you start on. ${sizeNote} (${key} or Esc to stop)`;
+}
 
 export function VideoPlayer() {
   const frameCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -441,6 +450,9 @@ export function VideoPlayer() {
   const samPendingBoxes = useSamQueueStore((s) => s.pending);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
+  const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
+  const maskPaintTool = useAppStore((s) => s.maskPaintTool);
+  const brushSize = useAppStore((s) => s.brushSize);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   const hoveredMaskIdx = useAppStore((s) => s.hoveredMaskIdx);
   const showRois = useAppStore((s) => s.showRois);
@@ -761,6 +773,16 @@ export function VideoPlayer() {
     setMaskPolygonState(next);
   }, []);
   const [polygonCursor, setPolygonCursor] = useState<Pt | null>(null);
+  // Mask brush / eraser: the stroke being painted (image coords), the mask it
+  // paints (null: a new one), and the pointer, for the brush-size ring.
+  const [brushStroke, setBrushStrokeState] = useState<Pt[] | null>(null);
+  const brushStrokeRef = useRef<Pt[] | null>(null);
+  const brushTargetRef = useRef<number | null>(null);
+  const setBrushStroke = useCallback((next: Pt[] | null) => {
+    brushStrokeRef.current = next;
+    setBrushStrokeState(next);
+  }, []);
+  const [brushCursor, setBrushCursor] = useState<Pt | null>(null);
   const renderedMasksRef = useRef<RenderedMask[]>([]);
   // Set every render (see below): closes the polygon and runs the command.
   const commitMaskPolygonRef = useRef<() => void>(() => {});
@@ -2508,8 +2530,9 @@ export function VideoPlayer() {
     setPolygonCursor(null);
   }, [frameIdx, video, setMaskPolygon]);
 
-  // One drawing tool at a time: turning on the polygon tool turns off the box
-  // tool and vice versa. Leaving the polygon tool drops an unfinished polygon.
+  // One drawing tool at a time (box, polygon, mask brush / eraser): turning
+  // one on turns the others off. Leaving the polygon tool drops an unfinished
+  // polygon; leaving the brush, an unfinished stroke.
   useEffect(() => {
     if (!polygonToolMode) {
       setMaskPolygon(null);
@@ -2518,11 +2541,24 @@ export function VideoPlayer() {
     }
     const st = useAppStore.getState();
     if (st.bboxDrawMode) st.set("bboxDrawMode", false);
+    if (st.maskPaintTool) st.set("maskPaintTool", null);
   }, [polygonToolMode, setMaskPolygon]);
   useEffect(() => {
+    if (!bboxDrawMode) return;
     const st = useAppStore.getState();
-    if (bboxDrawMode && st.polygonToolMode) st.set("polygonToolMode", false);
+    if (st.polygonToolMode) st.set("polygonToolMode", false);
+    if (st.maskPaintTool) st.set("maskPaintTool", null);
   }, [bboxDrawMode]);
+  useEffect(() => {
+    if (!maskPaintTool) {
+      setBrushStroke(null);
+      setBrushCursor(null);
+      return;
+    }
+    const st = useAppStore.getState();
+    if (st.bboxDrawMode) st.set("bboxDrawMode", false);
+    if (st.polygonToolMode) st.set("polygonToolMode", false);
+  }, [maskPaintTool, setBrushStroke]);
 
   // Finish the shape being drawn. As in labelroi, each shape is its own ROI
   // (see below); with a mask selected, a polygon drawn with Alt cuts from /
@@ -2535,7 +2571,7 @@ export function VideoPlayer() {
     if (!poly || !st.video) return;
     const video = st.video;
     const pts = dedupePolygon(poly.points, 0.5);
-    const polyline = st.roiShape === "polyline";
+    const polyline = st.roiShape === "polyline" && !st.polygonDrawsMasks;
     if (pts.length < (polyline ? MIN_POLYLINE_VERTICES : MIN_POLYGON_POINTS)) return;
     const src = pts.map(([x, y]) => toSourceCoords(video, x, y) as Pt);
     const lf = st.labeledFrame;
@@ -2554,6 +2590,19 @@ export function VideoPlayer() {
     // Otherwise a new vector ROI, as in labelroi: on the whole video (shown on
     // every frame) or on this frame only, linked to the pose a frame polygon
     // encloses (if exactly one).
+    // "Polygons Make Masks": a new mask on this frame instead of an ROI.
+    if (st.polygonDrawsMasks) {
+      const inside = (lf?.instances ?? []).filter((inst) => instanceInsidePolygon(inst, src));
+      const [w, h] = st.displayedFrameSize;
+      commandContext.execute(AddMaskPolygon, {
+        points: src,
+        height: h,
+        width: w,
+        offset: toSourceCoords(video, 0, 0),
+        instance: inside.length === 1 ? inside[0] : null,
+      });
+      return;
+    }
     const geometry = shapeGeometry(st.roiShape, src);
     if (!geometry) return;
     const wholeVideo = st.roiWholeVideo;
@@ -2710,7 +2759,12 @@ export function VideoPlayer() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       const st = useAppStore.getState();
-      if (maskPolygonRef.current) {
+      if (brushStrokeRef.current) {
+        // First Esc drops the stroke being painted; the next leaves the tool.
+        setBrushStroke(null);
+      } else if (st.maskPaintTool) {
+        st.set("maskPaintTool", null);
+      } else if (maskPolygonRef.current) {
         // First Esc drops the unfinished polygon; the next leaves the tool.
         setMaskPolygon(null);
         setPolygonCursor(null);
@@ -2730,7 +2784,7 @@ export function VideoPlayer() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setMaskPolygon]);
+  }, [setMaskPolygon, setBrushStroke]);
 
   // Neighbor-frame poses for the magnifier: each neighbor frame's poses,
   // colored the way that frame would color them, drawn by the loupe over the
@@ -2904,10 +2958,19 @@ export function VideoPlayer() {
       renderPolygonPreview(ctx, maskPolygon.points, {
         zoom: baseScale * zoom,
         cursor: polygonCursor,
-        cut: maskPolygon.cut && roiShape !== "polyline",
-        open: roiShape === "polyline",
+        cut: maskPolygon.cut && (roiShape !== "polyline" || polygonDrawsMasks),
+        open: roiShape === "polyline" && !polygonDrawsMasks,
         canClose:
           !!polygonCursor && closesPolygon(maskPolygon.points, polygonCursor, 8 / (baseScale * zoom)),
+      });
+    };
+
+    // Mask brush / eraser: the stroke being painted and the brush-size ring.
+    const paintBrush = () => {
+      if (!maskPaintTool) return;
+      renderBrushPreview(ctx, brushStroke, brushCursor, brushSize / 2, {
+        zoom: baseScale * zoom,
+        erase: maskPaintTool === "eraser",
       });
     };
 
@@ -2981,8 +3044,9 @@ export function VideoPlayer() {
         if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
         // New instances AI apps proposed here (usually a frame with no labels yet).
         if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize, showLabels, nodeLabelSize });
-        // A mask polygon being drawn on a frame with no labels yet.
+        // A mask polygon or brush stroke on a frame with no labels yet.
         paintMaskPolygon();
+        paintBrush();
         ctx.restore();
       }
       return;
@@ -3062,6 +3126,7 @@ export function VideoPlayer() {
     }
     if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
     paintMaskPolygon();
+    paintBrush();
     renderCentroids(ctx, renderedCentroids, {
       zoom: baseScale * zoom,
       opacity: poseOpacity / 100,
@@ -3198,6 +3263,11 @@ export function VideoPlayer() {
     maskOpacity,
     maskPolygon,
     polygonCursor,
+    polygonDrawsMasks,
+    maskPaintTool,
+    brushStroke,
+    brushCursor,
+    brushSize,
     renderedRois,
     roiDrag,
     roiHoverVertex,
@@ -4048,6 +4118,26 @@ export function VideoPlayer() {
         const st = useAppStore.getState();
         // Mask polygon tool: each click adds a point; a click on the first
         // point, a double-click, or Enter closes the polygon.
+        // Mask brush / eraser: a press starts a stroke on the selected mask,
+        // else on the mask under the pointer; the brush otherwise starts a
+        // new mask. One undo step per stroke (on release).
+        if (st.maskPaintTool && st.labels && st.video) {
+          e.preventDefault();
+          const masks = st.labeledFrame?.masks ?? [];
+          const [sx, sy] = toSourceCoords(st.video, x, y);
+          const target =
+            st.selectedMaskIdx !== null && masks[st.selectedMaskIdx]
+              ? st.selectedMaskIdx
+              : maskIndexAt(masks, sx, sy);
+          if (st.maskPaintTool === "eraser" && target === null) {
+            toast.info("Nothing to erase here: select a mask, or start on one.");
+            return;
+          }
+          brushTargetRef.current = target;
+          setBrushStroke([[x, y]]);
+          setBrushCursor([x, y]);
+          return;
+        }
         if (st.polygonToolMode && st.labels && st.video) {
           e.preventDefault();
           const p: Pt = [x, y];
@@ -4056,7 +4146,8 @@ export function VideoPlayer() {
             setMaskPolygon({ points: [p], cut: e.altKey, add: e.shiftKey });
           } else if (
             e.detail >= 2 ||
-            (st.roiShape !== "polyline" && closesPolygon(poly.points, p, 8 / (baseScale * zoom)))
+            ((st.roiShape !== "polyline" || st.polygonDrawsMasks) &&
+              closesPolygon(poly.points, p, 8 / (baseScale * zoom)))
           ) {
             commitMaskPolygonRef.current();
           } else {
@@ -4431,7 +4522,7 @@ export function VideoPlayer() {
       setMarqueeStart({ x, y });
       setMarqueeEnd({ x, y });
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, scaleCornerAt, setMaskPolygon]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, scaleCornerAt, setMaskPolygon, setBrushStroke]
   );
 
   // Node-drag perf (#329): coalesce the overlay redraw to one per frame and
@@ -4570,6 +4661,20 @@ export function VideoPlayer() {
         return;
       }
 
+      // Mask brush / eraser: the size ring follows the pointer; a stroke in
+      // progress extends (points closer than an eighth of the brush skipped).
+      if (useAppStore.getState().maskPaintTool) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        setBrushCursor([p.x, p.y]);
+        const stroke = brushStrokeRef.current;
+        if (stroke) {
+          const last = stroke[stroke.length - 1];
+          const step = Math.max(0.5, useAppStore.getState().brushSize / 8);
+          if (Math.hypot(p.x - last[0], p.y - last[1]) >= step) setBrushStroke([...stroke, [p.x, p.y]]);
+          return;
+        }
+      }
+
       // Polygon tool: the rubber-band edge follows the cursor.
       if (maskPolygonRef.current) {
         const p = canvasToScene(e.clientX, e.clientY);
@@ -4610,7 +4715,7 @@ export function VideoPlayer() {
         const st = useAppStore.getState();
         // An ROI vertex under the pointer: grow it, show its coordinates, and
         // a move cursor (a press drags it; a right-click removes it).
-        const vp = renderedRoisRef.current.length > 0 && !st.bboxDrawMode && !st.polygonToolMode
+        const vp = renderedRoisRef.current.length > 0 && !st.bboxDrawMode && !st.polygonToolMode && !st.maskPaintTool
           ? canvasToScene(e.clientX, e.clientY)
           : null;
         const vhit = vp ? roiVertexAt(renderedRoisRef.current, vp.x, vp.y, 8 / (baseScale * zoom), st.selectedRoiKey) : null;
@@ -4622,7 +4727,7 @@ export function VideoPlayer() {
         } else if (hadVertex) {
           setVertexTip(null);
         }
-        if (st.bboxDrawMode || st.polygonToolMode) {
+        if (st.bboxDrawMode || st.polygonToolMode || st.maskPaintTool) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
         } else if (vhit) {
           if (bboxHoverCursor !== "move") setBboxHoverCursor("move");
@@ -4838,7 +4943,7 @@ export function VideoPlayer() {
         }
       }
     },
-    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, scaleCornerAt, fw, fh, showVertexTip, setRoiHoverVertex]
+    [bboxHoverCursor, isDragging, isPanning, isZoomDragging, dragNodeInfo, canvasToScene, panStart, constrainPan, zoom, baseScale, interactionMode, selectedNodes, markerSize, nodeLabelSize, showLabels, hoveredNode, hoveredInstanceIdx, offsetX, offsetY, isPlacingNodes, isShiftHeld, isAreaDeleting, areaDeleteStart, skeletonBuildMode, skeleton, builderRI, hoverModelPose, scaleCornerAt, fw, fh, showVertexTip, setRoiHoverVertex, setBrushStroke]
   );
 
   // A click in pan mode (pressed off a user node, released without moving):
@@ -4884,6 +4989,26 @@ export function VideoPlayer() {
     // End dragging a proposed node.
     if (ghostDragRef.current) {
       ghostDragRef.current = null;
+      return;
+    }
+    // Mask brush / eraser: the stroke ends; paint it as one undo step.
+    const stroke = brushStrokeRef.current;
+    if (stroke) {
+      setBrushStroke(null);
+      const st = useAppStore.getState();
+      if (st.video && st.maskPaintTool) {
+        const v = st.video;
+        const [w, h] = st.displayedFrameSize;
+        commandContext.execute(PaintMask, {
+          points: stroke.map(([x, y]) => toSourceCoords(v, x, y) as Pt),
+          radius: st.brushSize / 2,
+          op: st.maskPaintTool === "eraser" ? "cut" : "add",
+          index: brushTargetRef.current,
+          height: h,
+          width: w,
+          offset: toSourceCoords(v, 0, 0),
+        });
+      }
       return;
     }
     // Skeleton builder: end any place-drag or connect-pen gesture.
@@ -5109,7 +5234,7 @@ export function VideoPlayer() {
         s.bumpOverlayVersion();
       }
     }
-  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi, selectAtClick]);
+  }, [bboxPreview, isDragging, isPanning, isZoomDragging, interactionMode, marqueeStart, marqueeEnd, zoomBox, rotation, fw, fh, baseScale, zoom, containerSize, offsetX, offsetY, isAreaDeleting, areaDeleteStart, areaDeleteEnd, roiStart, roiEnd, setImageFeatureRoi, selectAtClick, setBrushStroke]);
 
   // Wheel: zoom toward the pointer or pan (Preferences ▸ Scroll wheel), Alt+Scroll rotates
   // Use native event listener with { passive: false } so preventDefault() works
@@ -5529,7 +5654,7 @@ export function VideoPlayer() {
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
-          onMouseLeave={() => { pendingPlace.current = null; handleMouseUp(); setHoveredNode(null); setHoveredInstanceIdx(null); useModelOverlayUiStore.getState().setHover(null); cursorScene.current = null; }}
+          onMouseLeave={() => { pendingPlace.current = null; handleMouseUp(); setBrushCursor(null); setHoveredNode(null); setHoveredInstanceIdx(null); useModelOverlayUiStore.getState().setHover(null); cursorScene.current = null; }}
           onDoubleClick={handleDoubleClick}
           onContextMenu={handleContextMenu}
         />
@@ -5889,10 +6014,43 @@ export function VideoPlayer() {
               </TooltipTrigger>
               <TooltipContent side="top">
                 <p>
-                  {polygonToolMode ? roiToolHint(roiShape, roiWholeVideo) : "Draw ROIs: polygons and polylines (L)"}
+                  {polygonToolMode
+                    ? roiToolHint(roiShape, roiWholeVideo, polygonDrawsMasks)
+                    : polygonDrawsMasks
+                      ? "Draw masks with polygons (L)"
+                      : "Draw ROIs: polygons and polylines (L)"}
                 </p>
               </TooltipContent>
             </Tooltip>
+            {/* Mask brush (D) and eraser (E): drag to paint into / erase from a mask. */}
+            {([
+              ["brush", Paintbrush, "Mask brush", "D"],
+              ["eraser", Eraser, "Mask eraser", "E"],
+            ] as const).map(([tool, Icon, name, key]) => (
+              <Tooltip key={tool}>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="icon-xs"
+                    className={cn(
+                      "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
+                      maskPaintTool === tool ? "text-white ring-1 ring-white/70" : "text-white/40",
+                    )}
+                    aria-label={name}
+                    aria-pressed={maskPaintTool === tool}
+                    onClick={() => {
+                      const st = useAppStore.getState();
+                      st.set("maskPaintTool", st.maskPaintTool === tool ? null : tool);
+                    }}
+                  >
+                    <Icon />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  <p>{maskToolHint(tool, maskPaintTool === tool, brushSize, key)}</p>
+                </TooltipContent>
+              </Tooltip>
+            ))}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

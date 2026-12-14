@@ -59,7 +59,10 @@ const ROI_COLUMNS: { label: string; tip: string; right?: boolean }[] = [
 ];
 
 /** What the polygon tool does now, for its tooltip and the list header. */
-export function roiToolHint(shape: RoiShape, wholeVideo: boolean): string {
+export function roiToolHint(shape: RoiShape, wholeVideo: boolean, drawsMasks = false): string {
+  if (drawsMasks) {
+    return "Polygon tool on (masks): click points, then click the first point or press Enter to close. Each polygon is a new mask on this frame; with a mask selected, Shift adds the polygon to it and Alt cuts it out (L or Esc to stop)";
+  }
   const where = wholeVideo ? "on the whole video" : "on this frame";
   return shape === "polyline"
     ? `Polyline tool on: click points, then double-click, right-click or press Enter to finish. Each polyline is a new ROI ${where} (L or Esc to stop)`
@@ -75,6 +78,7 @@ export function RoiList({ labeledFrame }: { labeledFrame: LabeledFrame | null })
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const roiShape = useAppStore((s) => s.roiShape);
   const roiWholeVideo = useAppStore((s) => s.roiWholeVideo);
+  const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
   const swatches = useAppStore((s) => s.roiSwatches);
   const frameSize = useAppStore((s) => s.displayedFrameSize);
   // Re-render after in-place edits.
@@ -113,6 +117,22 @@ export function RoiList({ labeledFrame }: { labeledFrame: LabeledFrame | null })
       <div className="flex flex-wrap items-center gap-1.5 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
         <span>ROIs ({rows.length})</span>
         <span className="ml-auto flex flex-wrap items-center gap-1">
+          <span className="inline-flex rounded-md border" role="group" aria-label="What the polygon tool makes">
+            {([false, true] as const).map((masks) => (
+              <Button
+                key={String(masks)}
+                variant={polygonDrawsMasks === masks ? "default" : "ghost"}
+                size="xs"
+                aria-pressed={polygonDrawsMasks === masks}
+                title={masks ? "Each polygon becomes a new mask on this frame" : "Each polygon or polyline becomes a vector ROI"}
+                onClick={() => st().set("polygonDrawsMasks", masks)}
+              >
+                {masks ? "Masks" : "ROIs"}
+              </Button>
+            ))}
+          </span>
+          {!polygonDrawsMasks && (
+          <>
           <span className="inline-flex rounded-md border" role="group" aria-label="Shape the polygon tool draws">
             {(["polygon", "polyline"] as const).map((shape) => (
               <Button
@@ -146,11 +166,13 @@ export function RoiList({ labeledFrame }: { labeledFrame: LabeledFrame | null })
               </Button>
             ))}
           </span>
+          </>
+          )}
           <Button
             variant={polygonToolMode ? "default" : "subtle"}
             size="xs"
             aria-pressed={polygonToolMode}
-            title="Polygon tool (L): click points on the frame to draw an ROI"
+            title={polygonDrawsMasks ? "Polygon tool (L): click points on the frame to draw a mask" : "Polygon tool (L): click points on the frame to draw an ROI"}
             onClick={() => st().toggle("polygonToolMode")}
           >
             <Pentagon /> Draw
@@ -158,7 +180,7 @@ export function RoiList({ labeledFrame }: { labeledFrame: LabeledFrame | null })
         </span>
       </div>
       {polygonToolMode && (
-        <p className="px-2 pb-1 text-[11px] text-muted-foreground">{roiToolHint(roiShape, roiWholeVideo)}</p>
+        <p className="px-2 pb-1 text-[11px] text-muted-foreground">{roiToolHint(roiShape, roiWholeVideo, polygonDrawsMasks)}</p>
       )}
       {rows.length === 0 ? (
         <p className="px-2 pb-2 text-xs text-muted-foreground">No ROIs on this frame.</p>
