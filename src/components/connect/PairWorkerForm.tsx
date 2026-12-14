@@ -27,12 +27,21 @@ import {
   type PairingCodeInfo,
   type PairingPlan,
 } from "@/lib/protocolV1/pairingPlan";
+import {
+  CodesClient,
+  getCodesUrl,
+  isShortCode,
+  MSG_SHORT_CODES_OFF,
+  parseShortCode,
+  ShortCodeError,
+} from "@/lib/protocolV1/shortCode";
 import { irohTransportAvailable, parseTicketIroh } from "@/lib/protocolV1/transport";
 import {
   buildSshTunnelCommand,
   buildWorkerUvxCommand,
 } from "@/lib/workerCommand";
 import { useConnectStore } from "@/stores/connectStore";
+import { useShortCodeOffer } from "./useShortCodeOffer";
 
 /** Default one-liner (without `--pair`) to start a local-only sleap-connect worker via uvx. */
 export const WORKER_UVX_COMMAND = buildWorkerUvxCommand({
@@ -174,6 +183,13 @@ export function WorkerQuickStart({
   });
 
   const docsHref = remoteComputeDocsUrl(docsUrl);
+  const shortOffer = useShortCodeOffer(sleapCode, inviteSession?.expiresAt ?? null);
+  const [copiedShort, setCopiedShort] = useState(false);
+  useEffect(() => {
+    if (!copiedShort) return;
+    const timer = setTimeout(() => setCopiedShort(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedShort]);
 
   const armPollingIfLocalMode = useCallback(() => {
     if (!enableInvite || !inviteSession || inviteExpired) return;
@@ -203,6 +219,23 @@ export function WorkerQuickStart({
       // Clipboard unavailable.
     }
   };
+
+  const handleCopyShort = async () => {
+    armPollingIfLocalMode();
+    if (shortOffer.status !== "ready" || !navigator.clipboard?.writeText) return;
+    try {
+      await navigator.clipboard.writeText(shortOffer.code);
+      setCopiedShort(true);
+    } catch {
+      // Clipboard unavailable: the code is short enough to type.
+    }
+  };
+
+  // Once the worker has SLEAP's code it dials back; in "This computer" mode
+  // that needs local polling, which otherwise starts on a copy.
+  useEffect(() => {
+    if (shortOffer.status === "sent") armPollingIfLocalMode();
+  }, [shortOffer.status, armPollingIfLocalMode]);
 
   const handleCopySsh = async () => {
     armPollingIfLocalMode();
@@ -468,6 +501,52 @@ export function WorkerQuickStart({
         </div>
       )}
 
+      {sleapCode && shortOffer.status !== "off" && (
+        <div data-testid="sleap-short-code" className="text-[10px] text-muted-foreground space-y-0.5">
+          {shortOffer.status === "making" && (
+            <p className="flex items-center gap-1.5">
+              <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+              Making a short code…
+            </p>
+          )}
+          {shortOffer.status === "ready" && (
+            <div className="flex items-center gap-1.5">
+              <span>Or type this short code there:</span>
+              <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-[11px] text-foreground select-all">
+                {shortOffer.code}
+              </code>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="h-5 w-5 shrink-0"
+                title={copiedShort ? "Copied" : "Copy short code"}
+                aria-label={copiedShort ? "Copied short code" : "Copy short code"}
+                onClick={() => void handleCopyShort()}
+              >
+                {copiedShort ? (
+                  <Check className="h-2.5 w-2.5 text-green-500" />
+                ) : (
+                  <Copy className="h-2.5 w-2.5" />
+                )}
+              </Button>
+            </div>
+          )}
+          {shortOffer.status === "sent" && (
+            <p className="flex items-center gap-1.5 text-green-400">
+              <CheckCircle2 className="h-3 w-3 shrink-0" />
+              The worker took the short code and is connecting.
+            </p>
+          )}
+          {shortOffer.status === "error" && (
+            <p className="flex items-start gap-1.5 text-amber-400">
+              <AlertTriangle className="h-3 w-3 shrink-0 mt-px" />
+              <span>{shortOffer.message}</span>
+            </p>
+          )}
+        </div>
+      )}
+
         </>
       )}
 
@@ -582,15 +661,23 @@ export function WorkerQuickStart({
   );
 }
 
-type CodeRead = { info: PairingCodeInfo } | { error: string };
+type CodeRead = { info: PairingCodeInfo } | { error: string } | { short: string };
 
 /**
- * What pasted text says about reaching the worker — a worker's pairing code
- * or a legacy JSON ticket — or why it can't be used (SLEAP's own code, an
- * incomplete paste, not a code at all).
+ * What pasted text says about reaching the worker — a worker's pairing code,
+ * a short code standing for one, or a legacy JSON ticket — or why it can't be
+ * used (SLEAP's own code, an incomplete paste, a misspelled word, not a code).
  */
 async function readCodeInfo(text: string): Promise<CodeRead> {
   const trimmed = text.trim();
+  if (isShortCode(trimmed)) {
+    if (!getCodesUrl()) return { error: MSG_SHORT_CODES_OFF };
+    try {
+      return { short: parseShortCode(trimmed).code };
+    } catch (err) {
+      return { error: err instanceof ShortCodeError ? err.message : NOT_A_CODE };
+    }
+  }
   if (isPairCode(trimmed)) {
     try {
       const t = await decodePairCode(trimmed);
@@ -619,6 +706,34 @@ async function readCodeInfo(text: string): Promise<CodeRead> {
   } catch {
     return { error: NOT_A_CODE };
   }
+}
+
+/**
+ * How to reach the worker behind a long code a short code stood for: the
+ * same decision the box makes for a pasted code, including the web app's
+ * same-machine probe.
+ */
+async function planForLongCode(
+  text: string,
+  opts: { irohAvailable: boolean; addrText: string },
+): Promise<PairingPlan> {
+  const read = await readCodeInfo(text);
+  if ("error" in read) return { kind: "error", message: read.error };
+  if (!("info" in read)) return { kind: "error", message: NOT_A_CODE };
+  const info = read.info;
+  const probe =
+    !opts.irohAvailable &&
+    info.addrs.length === 0 &&
+    info.hasRelay &&
+    info.nodeId &&
+    !opts.addrText.trim()
+      ? await probeLocalWorker(info.nodeId)
+      : null;
+  return planPairing(info, {
+    irohAvailable: opts.irohAvailable,
+    addrOverride: opts.addrText,
+    localProbeUrl: probe,
+  });
 }
 
 function PlanLine({ plan }: { plan: PairingPlan }) {
@@ -715,33 +830,60 @@ export function PairWorkerForm({
     };
   }, [irohAvailable, codeInfo, addrText]);
 
+  const shortCode = codeRead && "short" in codeRead ? codeRead.short : null;
   const plan: PairingPlan | null =
     codeRead === undefined
       ? null
       : "error" in codeRead
         ? { kind: "error", message: codeRead.error }
-        : planPairing(codeRead.info, { irohAvailable, addrOverride: addrText, localProbeUrl });
-  const showAddress = advancedOpen || (plan?.kind === "needs-address" && !probingLocal);
+        : "short" in codeRead
+          ? {
+              kind: "ready",
+              transport: irohAvailable ? "iroh" : "ws",
+              detail: "Short code: Pair fetches the worker's full code, then connects.",
+            }
+          : planPairing(codeRead.info, { irohAvailable, addrOverride: addrText, localProbeUrl });
+  const showAddress =
+    !shortCode && (advancedOpen || (plan?.kind === "needs-address" && !probingLocal));
+
+  const finishPair = async (text: string, ready: Extract<PairingPlan, { kind: "ready" }>) => {
+    const resolvedAddr = addrText.trim() || ready.resolvedAddr || undefined;
+    await pairWithTicket(text.trim(), resolvedAddr, { transport: ready.transport });
+    setTicketText("");
+    setAddrText("");
+    setAdvancedOpen(false);
+    onPaired?.();
+  };
 
   const handlePair = async () => {
     if (plan?.kind !== "ready") return;
     setPairing(true);
     setPairError(null);
     try {
-      const resolvedAddr = addrText.trim() || plan.resolvedAddr || undefined;
-      await pairWithTicket(ticketText.trim(), resolvedAddr, {
-        transport: plan.transport,
-      });
-      setTicketText("");
-      setAddrText("");
-      setAdvancedOpen(false);
-      onPaired?.();
+      if (shortCode) {
+        const url = getCodesUrl();
+        if (!url) throw new ShortCodeError(MSG_SHORT_CODES_OFF, "off");
+        // The short code is used up now, whatever happens next; the long code
+        // it stood for stays valid for its own few minutes.
+        const longCode = await new CodesClient(url).redeem(shortCode);
+        const longPlan = await planForLongCode(longCode, { irohAvailable, addrText });
+        if (longPlan.kind !== "ready") {
+          // Show the long code and why it can't connect as-is (e.g. the
+          // address box), exactly as if it had been pasted.
+          setTicketText(longCode);
+          return;
+        }
+        await finishPair(longCode, longPlan);
+      } else {
+        await finishPair(ticketText, plan);
+      }
     } catch (err) {
       setPairError(err instanceof Error ? err.message : "Failed to pair with worker");
     } finally {
       setPairing(false);
     }
   };
+  const codesOn = getCodesUrl() !== null;
 
   return (
     <div className="space-y-2">
@@ -761,7 +903,7 @@ export function PairWorkerForm({
               <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
                 sleap-connect serve
               </code>{" "}
-              printed on the worker. For a fresh one, run{" "}
+              printed on the worker{codesOn ? ", or its short code" : ""}. For a fresh one, run{" "}
               <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">
                 sleap-connect pair
               </code>{" "}
@@ -772,7 +914,7 @@ export function PairWorkerForm({
               spellCheck={false}
               value={ticketText}
               onChange={(e) => setTicketText(e.target.value)}
-              placeholder="sleap-…"
+              placeholder={codesOn ? "sleap-… or 7-guitarist-revenge" : "sleap-…"}
               aria-label="Worker's pairing code"
               className="w-full resize-none rounded-md border border-border bg-zinc-900 px-2 py-1.5 text-xs font-mono break-all focus:outline-none focus:ring-1 focus:ring-ring"
             />
@@ -783,7 +925,7 @@ export function PairWorkerForm({
               </p>
             )}
             {!probingLocal && plan && <PlanLine plan={plan} />}
-            {plan?.kind !== "needs-address" && (
+            {plan?.kind !== "needs-address" && !shortCode && (
               <button
                 type="button"
                 className="flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground"

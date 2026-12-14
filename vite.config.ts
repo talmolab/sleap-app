@@ -42,10 +42,16 @@ const pkgVersion = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, "package.json"), "utf-8"),
 ).version as string;
 
+// Short pairing codes' service (declared in src/globals.d.ts, read by
+// src/lib/protocolV1/shortCode.ts). Unset = short codes off; the long code
+// always works. e.g. `SLEAP_CODES_URL=http://127.0.0.1:9650 bun run tauri:dev`.
+const codesUrl = process.env.SLEAP_CODES_URL || process.env.VITE_SLEAP_CODES_URL || "";
+
 export default defineConfig({
   base: process.env.VITE_BASE_PATH || "/",
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
+    __SLEAP_CODES_URL__: JSON.stringify(codesUrl),
   },
   plugins: [react(), tailwindcss()],
 
