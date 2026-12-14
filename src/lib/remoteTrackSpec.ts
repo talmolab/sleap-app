@@ -106,6 +106,11 @@ function trackOptionFields(config: InferenceConfig) {
     upload_batches: config.uploadBatches || undefined,
     flip_test: config.flipTest || undefined,
     rescore: config.rescore || undefined,
+    rescore_threshold: config.rescore && config.rescoreThreshold != null ? config.rescoreThreshold : undefined,
+    // Box pipelines (#659): a smaller DETR input, and the trim-instances opt-out.
+    max_height: isBoxPipeline(config.pipeline) && config.inferMaxHeight != null ? config.inferMaxHeight : undefined,
+    max_width: isBoxPipeline(config.pipeline) && config.inferMaxWidth != null ? config.inferMaxWidth : undefined,
+    trim_instances: isBoxPipeline(config.pipeline) && config.trimInstances === false ? false : undefined,
     bbox_nms_iou: isBoxPipeline(config.pipeline) && config.bboxNmsIou != null ? config.bboxNmsIou : undefined,
     ...(hasNonDefaultBboxVisBeta(config.bboxVisBeta)
       ? { bbox_vis_beta: config.bboxVisBeta }

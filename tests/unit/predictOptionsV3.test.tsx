@@ -271,6 +271,10 @@ describe("InferenceConfigDialog — predict_options_v3 controls", () => {
     flipTest: false,
     rescore: false,
     bboxNmsIou: null,
+    rescoreThreshold: null,
+    inferMaxHeight: null,
+    inferMaxWidth: null,
+    trimInstances: true,
     bboxVisBeta: 0,
     probposeThreshold: 0,
     chiralityView: "auto" as const,
@@ -424,9 +428,10 @@ describe("InferencePanel — predict_options_v3 UI, reset, and version/capabilit
     expect(runBtn().disabled).toBe(false);
 
     // Setting a non-default v3 option shows warning and disables Run
-    await editDialogInput("field-bboxvisbeta", "0.5");
+    // BBox visibility beta is shown for box pipelines only (#659): use ProbPose here.
+    await editDialogInput("field-probposethreshold", "0.5");
     const warn = await screen.findByTestId("local-version-warning");
-    expect(warn.textContent).toContain("BBox visibility beta (0.5)");
+    expect(warn.textContent).toContain("ProbPose threshold (0.5)");
     expect(warn.textContent).toContain("sleap-nn >= 0.4.0a2");
     expect(warn.textContent).toContain("0.4.0a1");
     expect(runBtn().disabled).toBe(true);
@@ -469,7 +474,6 @@ describe("InferencePanel — predict_options_v3 UI, reset, and version/capabilit
     render(<InferencePanel />);
     fireEvent.click(screen.getByLabelText("Track only"));
 
-    await editDialogInput("field-bboxvisbeta", "0.5");
     await editDialogInput("field-probposethreshold", "0.25");
     await editDialogInput("field-posenmsoksthreshold", "0.7");
     await editDialogInput("field-posenmsboxiou", "0.5");
@@ -481,7 +485,6 @@ describe("InferencePanel — predict_options_v3 UI, reset, and version/capabilit
     fireEvent.click(runBtn);
     await waitFor(() => expect(startInferenceMock).toHaveBeenCalledTimes(1));
     const submitted = startInferenceMock.mock.calls[0][0] as InferenceConfig;
-    expect(submitted.bboxVisBeta).toBe(0.5);
     expect(submitted.probposeThreshold).toBe(0.25);
     expect(submitted.chiralityView).toBe("auto");
     expect(submitted.poseNmsOksThreshold).toBe(0.7);

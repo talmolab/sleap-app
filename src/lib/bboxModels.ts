@@ -129,6 +129,11 @@ export function headTypeMatches(
   run: { headKey: string | null; cropMode?: CropMode | null; centroidMethod?: string | null },
 ): boolean {
   const cropMode = run.cropMode ?? null;
+  // "Poses on Boxes" (#659): either crop model trained to follow boxes.
+  if (headType === "box_crop_model") {
+    return (run.headKey === "centered_instance" || run.headKey === "multi_class_topdown") &&
+      (cropMode !== "fixed" || run.centroidMethod === "bbox_center");
+  }
   const boxFamilyHead = BOX_CROP_FAMILIES[headType];
   if (boxFamilyHead) {
     return run.headKey === boxFamilyHead && (cropMode !== "fixed" || run.centroidMethod === "bbox_center");

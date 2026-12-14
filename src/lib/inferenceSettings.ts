@@ -11,7 +11,7 @@ import { TRACKER_VALUE_CHECKS } from "@/lib/trackerOptions";
 
 type PanelSettings = Omit<
   InferenceConfig,
-  "modelPaths" | "videoIndex" | "frameRange" | "trackOnly" | "centroidOutput" | "skeletonRuns"
+  "modelPaths" | "videoIndex" | "frameRange" | "trackOnly" | "centroidOutput" | "skeletonRuns" | "givenBoxesPath"
 >;
 
 export interface SavedInferenceSettings extends Partial<PanelSettings> {
