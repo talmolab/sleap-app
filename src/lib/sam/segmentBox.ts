@@ -13,7 +13,7 @@ import { cropOrigin } from "@/lib/cropTransform";
 import { toast } from "@/lib/notify";
 import { useAppStore } from "@/stores/appStore";
 import { samFrameKey, segmentWithSam } from "./samClient";
-import { clampBox, type SamBox } from "./samMask";
+import { SAM_NO_WEBGPU, clampBox, type SamBox } from "./samMask";
 
 /** What the video player is showing: the decoded frame and which one it is. */
 export interface DisplayedFrame {
@@ -84,7 +84,10 @@ export async function segmentBoxWithSam(box: BoundingBox): Promise<void> {
       score: r.score,
     });
   } catch (err) {
-    toast.error(`SAM failed: ${err instanceof Error ? err.message : String(err)}`);
+    const message = err instanceof Error ? err.message : String(err);
+    toast.error(message.startsWith("SAM ") ? message : `SAM failed: ${message}`);
+    // Without WebGPU every new box would fail the same way: stop trying.
+    if (message === SAM_NO_WEBGPU) useAppStore.getState().set("samForBoxes", false);
   } finally {
     inFlight.delete(box);
   }

@@ -98,3 +98,24 @@ export function maskArea(mask: ArrayLike<number>): number {
   for (let i = 0; i < mask.length; i++) if (mask[i]) n++;
   return n;
 }
+
+/**
+ * Shown when there is no WebGPU. SAM runs only on the GPU: on the CPU one
+ * frame takes minutes, too slow to annotate with.
+ */
+export const SAM_NO_WEBGPU =
+  "SAM needs WebGPU, which this browser or window doesn't have. Chrome and Edge have it.";
+
+/**
+ * The message for a SAM failure at `stage`: loading the model, or running it
+ * (on the GPU). The underlying error is kept, shortened, for bug reports;
+ * SAM's own messages (e.g. {@link SAM_NO_WEBGPU}) pass through.
+ */
+export function samFailureMessage(stage: "load" | "run", err: unknown): string {
+  const detail = err instanceof Error ? err.message : String(err);
+  if (detail.startsWith("SAM ")) return detail;
+  const short = detail.length > 200 ? `${detail.slice(0, 200)}…` : detail;
+  return stage === "load"
+    ? `SAM couldn't load its model: ${short}`
+    : `SAM couldn't run on the GPU here: ${short}`;
+}

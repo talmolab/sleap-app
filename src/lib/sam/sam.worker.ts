@@ -10,13 +10,22 @@
  *   embedding is cached by `frameKey`, so more boxes on the same frame skip
  *   the encoder, the slow step.
  * - out `{ type: "progress", loaded, total, file }` while downloading,
- *   `{ type: "ready", device }` once loaded, `{ type: "result", id, mask,
+ *   `{ type: "ready" }` once loaded, `{ type: "result", id, mask,
  *   height, width, score }`, or `{ type: "error", id, message }`.
  */
 import { AutoProcessor, RawImage, Sam3TrackerModel, Tensor, env } from "@huggingface/transformers";
 import ortMjsUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url";
 import ortWasmUrl from "onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url";
-import { SAM_MODEL_ID, bestMaskIndex, boxToModel, extractMask, unpackSize, type SamBox } from "./samMask";
+import {
+  SAM_MODEL_ID,
+  SAM_NO_WEBGPU,
+  bestMaskIndex,
+  boxToModel,
+  extractMask,
+  samFailureMessage,
+  unpackSize,
+  type SamBox,
+} from "./samMask";
 /** Vision encoder precision: q4 is the smallest download (~350 MB) the vibes app found usable. */
 const ENCODER_DTYPE = "q4";
 /** Frames whose embeddings are kept (each is a few MB). */
@@ -47,7 +56,7 @@ interface Embedded {
   processed: Processed;
 }
 
-let loading: Promise<{ model: Sam3TrackerModel; processor: SamProcessor; device: string }> | null = null;
+let loading: Promise<{ model: Sam3TrackerModel; processor: SamProcessor }> | null = null;
 const embeddings = new Map<string, Promise<Embedded>>();
 
 const post = (msg: unknown, transfer: Transferable[] = []) =>
@@ -69,15 +78,19 @@ function load() {
     post({ type: "progress", loaded, total, file: p.file.split("/").pop() });
   };
   loading = (async () => {
-    const device = (self.navigator as Navigator & { gpu?: unknown }).gpu ? "webgpu" : "wasm";
+    // WebGPU only, checked before anything downloads: on the CPU (WASM) one
+    // frame takes minutes.
+    const gpu = (self.navigator as Navigator & { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+    const adapter = gpu ? await gpu.requestAdapter().catch(() => null) : null;
+    if (!adapter) throw new Error(SAM_NO_WEBGPU);
     const model = (await Sam3TrackerModel.from_pretrained(SAM_MODEL_ID, {
       dtype: { vision_encoder: ENCODER_DTYPE, prompt_encoder_mask_decoder: "fp32" },
-      device,
+      device: "webgpu",
       progress_callback,
     })) as Sam3TrackerModel;
     const processor = (await AutoProcessor.from_pretrained(SAM_MODEL_ID, {})) as unknown as SamProcessor;
-    post({ type: "ready", device });
-    return { model, processor, device };
+    post({ type: "ready" });
+    return { model, processor };
   })();
   // A failed load can be retried.
   loading.catch(() => {
@@ -105,7 +118,21 @@ async function embed(frameKey: string, image: ImageData): Promise<Embedded> {
 }
 
 async function segment(frameKey: string, image: ImageData, box: SamBox) {
-  const { model, processor } = await load();
+  let model: Sam3TrackerModel;
+  let processor: SamProcessor;
+  try {
+    ({ model, processor } = await load());
+  } catch (err) {
+    throw new Error(samFailureMessage("load", err));
+  }
+  try {
+    return await run(model, processor, frameKey, image, box);
+  } catch (err) {
+    throw new Error(samFailureMessage("run", err));
+  }
+}
+
+async function run(model: Sam3TrackerModel, processor: SamProcessor, frameKey: string, image: ImageData, box: SamBox) {
   const { embeddings: emb, processed } = await embed(frameKey, image);
   const original = unpackSize(processed.original_sizes);
   const reshaped = unpackSize(processed.reshaped_input_sizes);

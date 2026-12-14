@@ -23,7 +23,7 @@ function getWorker(): Worker {
   worker.onmessage = (e: MessageEvent) => {
     const msg = e.data as
       | { type: "progress"; loaded: number; total: number }
-      | { type: "ready"; device: string }
+      | { type: "ready" }
       | ({ type: "result"; id: number } & SamMaskResult)
       | { type: "error"; id: number; message: string };
     if (msg.type === "progress") {
@@ -33,10 +33,7 @@ function getWorker(): Worker {
       });
     } else if (msg.type === "ready") {
       ready = true;
-      toast.success(
-        msg.device === "webgpu" ? "SAM is ready." : "SAM is ready (no WebGPU here, so it runs on the CPU and is slower).",
-        { id: MODEL_TOAST },
-      );
+      toast.success("SAM is ready.", { id: MODEL_TOAST });
     } else if (msg.type === "result" || msg.type === "error") {
       const p = pending.get(msg.id);
       if (!p) return;

@@ -25,6 +25,8 @@ import {
   clampBox,
   extractMask,
   maskArea,
+  SAM_NO_WEBGPU,
+  samFailureMessage,
   unpackSize,
 } from "@/lib/sam/samMask";
 
@@ -149,5 +151,24 @@ describe("SegmentBoxWithSAM", () => {
   it("is a frame-level edit for the incremental autosave", () => {
     setup();
     expect(classifyDirty(ctx.takeSnapshot("SegmentBoxWithSAM")).kind).toBe("frames");
+  });
+});
+
+describe("SAM failure messages", () => {
+  it("say whether loading or running (on the GPU) failed, keeping the cause", () => {
+    expect(samFailureMessage("load", new Error("Could not locate file"))).toBe(
+      "SAM couldn't load its model: Could not locate file",
+    );
+    expect(samFailureMessage("run", new Error("failed to call OrtRun()"))).toBe(
+      "SAM couldn't run on the GPU here: failed to call OrtRun()",
+    );
+    expect(samFailureMessage("run", "plain string")).toBe("SAM couldn't run on the GPU here: plain string");
+  });
+
+  it("pass SAM's own messages through, and shorten long causes", () => {
+    expect(samFailureMessage("load", new Error(SAM_NO_WEBGPU))).toBe(SAM_NO_WEBGPU);
+    const long = samFailureMessage("run", new Error("x".repeat(500)));
+    expect(long.length).toBeLessThan(260);
+    expect(long.endsWith("…")).toBe(true);
   });
 });
