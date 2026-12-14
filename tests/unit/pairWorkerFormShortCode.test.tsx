@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "../bun-test";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useConnectStore, type ConnectOptions } from "@/stores/connectStore";
+import { __resetSharedInviteSession, useConnectStore, type ConnectOptions } from "@/stores/connectStore";
 import { PairWorkerForm } from "@/components/connect/PairWorkerForm";
 import {
   CODES_URL_STORAGE_KEY,
@@ -27,6 +27,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // A code a worker took stays alive (pinned) after the form closes: end it.
+  __resetSharedInviteSession();
   localStorage.removeItem(CODES_URL_STORAGE_KEY);
   globalThis.fetch = realFetch;
 });

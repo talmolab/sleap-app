@@ -10,7 +10,6 @@ import {
   Info,
   Loader2,
   RefreshCw,
-  ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -26,7 +25,7 @@ import {
   type WorkerOs,
 } from "@/lib/workerCommand";
 import { useConnectStore } from "@/stores/connectStore";
-import { useShortCodeOffer } from "./useShortCodeOffer";
+import { PairingApprovalCard } from "./PairingApprovalCard";
 
 /** "Docs ↗" to the Remote Compute guide. */
 export function DocsLink({ href }: { href: string }) {
@@ -267,9 +266,12 @@ export function WorkerQuickStart({
   const disarmInviteLocalPolling = useConnectStore((s) => s.disarmInviteLocalPolling);
   const approveInviteOffer = useConnectStore((s) => s.approveInviteOffer);
   const declineInviteOffer = useConnectStore((s) => s.declineInviteOffer);
+  const shortOffer = useConnectStore((s) => s.inviteShortCode);
+  const pinInviteSession = useConnectStore((s) => s.pinInviteSession);
+  const chosenLocation = useConnectStore((s) => s.addWorkerLocation);
+  const setLocation = useConnectStore((s) => s.setAddWorkerLocation);
 
   const irohAvailable = irohTransportAvailable();
-  const [chosenLocation, setLocation] = useState<Location>("remote");
   const location: Location = irohAvailable ? chosenLocation : "local";
   const thisOs: WorkerOs = navigator.userAgent.includes("Windows") ? "windows" : "unix";
   const [osPick, setOsPick] = useState<WorkerOs | null>(null);
@@ -278,7 +280,6 @@ export function WorkerQuickStart({
   const [runKind, setRunKind] = useState<RunKind>("once");
   const [startOpen, setStartOpen] = useState(true);
   const [runningOpen, setRunningOpen] = useState(false);
-  const [started, setStarted] = useState(false);
   const [approving, setApproving] = useState(false);
   const [nowSecs, setNowSecs] = useState(() => Date.now() / 1000);
   const [copiedCode, copyCode] = useCopy();
@@ -310,7 +311,6 @@ export function WorkerQuickStart({
   ]);
 
   const sleapCode = enableInvite && !inviteExpired ? (inviteSession?.inviteCode ?? null) : null;
-  const shortOffer = useShortCodeOffer(sleapCode, inviteSession?.expiresAt ?? null);
   const shortCodeNow = shortOffer.status === "ready" ? shortOffer.code : null;
 
   // Restart the minutes counter whenever the code shown changes.
@@ -324,11 +324,14 @@ export function WorkerQuickStart({
   // short codes are off, still being made, or unavailable.
   const pairCode = shortOffer.status === "ready" ? shortOffer.code : sleapCode;
 
+  // Copying a command or code means a worker is about to use SLEAP's code:
+  // keep listening for it even if this panel closes.
+  const started = !!inviteSession?.pinned;
   const markStarted = useCallback(() => {
-    setStarted(true);
     if (!enableInvite || !inviteSession || inviteExpired) return;
+    pinInviteSession();
     if (location === "local" && !inviteSession.localPollingArmed) armInviteLocalPolling();
-  }, [enableInvite, inviteSession, inviteExpired, location, armInviteLocalPolling]);
+  }, [enableInvite, inviteSession, inviteExpired, location, armInviteLocalPolling, pinInviteSession]);
 
   // Once the worker has SLEAP's code it dials back; in local mode that needs polling.
   useEffect(() => {
@@ -470,56 +473,12 @@ export function WorkerQuickStart({
       )}
 
       {enableInvite && pendingInviteOffer && (
-        <div
-          data-testid="pairing-approval-card"
-          className="rounded-md border border-primary/50 bg-primary/10 p-2.5 space-y-2"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
-            <span>Approve pairing request?</span>
-          </div>
-          <div className="space-y-0.5 text-[10px]">
-            <div className="flex items-center gap-1.5">
-              <span className="font-medium text-foreground truncate">{pendingInviteOffer.workerName}</span>
-              {pendingInviteOffer.ephemeral && (
-                <span className="rounded bg-zinc-700/80 px-1 py-0.25 text-[9px] text-muted-foreground">
-                  Ephemeral
-                </span>
-              )}
-              <span className="ml-auto rounded bg-zinc-800 px-1.5 py-0.25 text-[9px] text-muted-foreground border border-border">
-                {pendingInviteOffer.transport === "iroh" ? "iroh (remote)" : "local / SSH"}
-              </span>
-            </div>
-            {pendingInviteOffer.gpuSummary && (
-              <div className="font-mono text-muted-foreground truncate">{pendingInviteOffer.gpuSummary}</div>
-            )}
-            <div className="text-muted-foreground font-mono">
-              Key fingerprint: <span className="text-foreground/90">{pendingInviteOffer.fingerprint}</span>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 pt-0.5">
-            <Button
-              type="button"
-              size="xs"
-              className="flex-1 h-6 text-[11px]"
-              disabled={approving}
-              onClick={() => void handleApprove()}
-            >
-              {approving && <Loader2 className="h-3 w-3 mr-1 animate-spin" />}
-              Approve
-            </Button>
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              className="h-6 text-[11px]"
-              disabled={approving}
-              onClick={() => void declineInviteOffer()}
-            >
-              Decline
-            </Button>
-          </div>
-        </div>
+        <PairingApprovalCard
+          offer={pendingInviteOffer}
+          approving={approving}
+          onApprove={() => void handleApprove()}
+          onDecline={() => void declineInviteOffer()}
+        />
       )}
 
       {irohAvailable ? (
