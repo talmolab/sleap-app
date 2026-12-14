@@ -1,25 +1,27 @@
 // Why: AI-assisted labeling (arXiv 2612.13460's workflow, through the connector) only saves time if the
-// keypoint descriptions reach every AI app, unsure nodes are what the user looks at first, batches arrive
-// whole or not at all, and the accuracy test can't peek at the labels it scores against.
+// keypoint descriptions reach every AI app, unsure nodes are what the user looks at first, and batches
+// arrive whole or not at all.
 import { describe, it, expect, beforeEach } from "../../bun-test";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
+import { Labels, Skeleton, SuggestionFrame, Video } from "@talmolab/sleap-io.js";
+import { generateFramesToLabel, splitEvenly } from "@/lib/aiReview";
+import { hitGhostNode } from "@/canvas/newInstanceGhost";
+import { useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { useAppStore } from "@/stores/appStore";
-import { canAcceptSureOnly, changeState, leastSure, unsureNodes, useAiChangeStore } from "@/stores/aiChangeStore";
+import { changeState, leastSure, pickedNodes, unsureNodes, useAiChangeStore } from "@/stores/aiChangeStore";
 import { commandContext } from "@/commands/CommandContext";
 import { registry } from "@/automation/tools";
 import { enabledLevels } from "@/automation/levels";
 import { AutomationError } from "@/automation/errors";
-import { AiChangesDialog, startReview } from "@/components/dialogs/AiChangesDialog";
-import { nextPendingInstance } from "@/components/video/AiInstanceReviewBar";
-import { instanceGhost, pendingInstancesOn } from "@/hooks/useAiInstanceProposals";
+import { AiLabelingContent } from "@/components/panels/AiLabelingPanel";
+import { AI_LABELING_PANEL_ID, decideFrameAndNext, handleAiReviewKey, neighbourFrame, startReview } from "@/lib/aiReview";
+import { instanceGhost } from "@/hooks/useAiInstanceProposals";
 import {
   protocolFor,
   protocolIn,
   protocolMarkdown,
   useLabelingProtocolStore,
 } from "@/stores/labelingProtocolStore";
-import { isHiddenFromAi, spreadPick, useAccuracyTestStore } from "@/stores/accuracyTestStore";
-import { animalSize, matchPoses, scoreAccuracy, type AiPose } from "@/lib/poseAccuracy";
 import { loadFixtureWithOneInstance } from "../helpers/automationFixture";
 
 let project: ReturnType<typeof loadFixtureWithOneInstance>;
@@ -45,7 +47,6 @@ beforeEach(async () => {
   useAiChangeStore.getState().clear();
   useAiChangeStore.getState().setThreshold(0.7);
   useLabelingProtocolStore.setState({ bySkeleton: {} });
-  useAccuracyTestStore.getState().clear();
   await Promise.resolve();
 });
 
@@ -113,25 +114,29 @@ describe("confidence on proposed instances", () => {
     expect(useAiChangeStore.getState().changes).toHaveLength(0);
   });
 
-  it("'Sure nodes only' leaves the unsure ones unplaced, as one undo step", async () => {
+  it("starts with the sure nodes picked; accepting places only the picked ones, as one undo step", async () => {
     await propose({ nose: [10, 10], head: [20, 20], tail: [30, 30] }, { nose: 0.9, head: 0.8, tail: 0.2 });
     const c = useAiChangeStore.getState().changes[0];
-    expect(canAcceptSureOnly(c, 0.7)).toBe(true);
-    await useAiChangeStore.getState().accept(c.id, undefined, { onlySure: true });
+    expect(pickedNodes(c, 0.7, {})).toEqual(["nose", "head"]);
+    // The user unpicks head and picks the unsure tail.
+    useAiChangeStore.getState().setPicked(c, "head", false);
+    useAiChangeStore.getState().setPicked(c, "tail", true);
+    const keep = pickedNodes(c, 0.7, useAiChangeStore.getState().picks);
+    expect(keep).toEqual(["nose", "tail"]);
+    await useAiChangeStore.getState().accept(c.id, undefined, { nodes: keep });
     const inst = frame(50).instances[0];
     expect(inst.points[0].xy).toEqual([10, 10]);
-    expect(inst.points[1].xy).toEqual([20, 20]);
-    expect(Number.isNaN(inst.points[2].xy[0])).toBe(true);
+    expect(Number.isNaN(inst.points[1].xy[0])).toBe(true);
+    expect(inst.points[2].xy).toEqual([30, 30]);
     commandContext.undo();
     expect(frame(50)).toBeUndefined();
   });
 
-  it("can't accept sure nodes only when every placed node is unsure", async () => {
+  it("can't accept with no node picked", async () => {
     await propose({ nose: [10, 10] }, { nose: 0.1 });
     const c = useAiChangeStore.getState().changes[0];
-    // So the button isn't offered.
-    expect(canAcceptSureOnly(c, 0.7)).toBe(false);
-    expect(await code(() => useAiChangeStore.getState().accept(c.id, undefined, { onlySure: true }))).toBe("BAD_INPUT");
+    expect(pickedNodes(c, 0.7, {})).toEqual([]);
+    expect(await code(() => useAiChangeStore.getState().accept(c.id, undefined, { nodes: [] }))).toBe("BAD_INPUT");
     expect(changeState(c)).toBe("pending");
   });
 });
@@ -175,147 +180,321 @@ describe("propose_instances", () => {
   });
 });
 
-describe("reviewing proposals on the canvas", () => {
-  it("lists the frame's pending instances and finds the next frame with one", async () => {
-    for (const f of [30, 60, 90]) await registry.call("propose_instance", { video: 0, frame: f, nodes: { nose: [5, 5] }, reason: "r" }, SUGGEST);
-    const changes = useAiChangeStore.getState().changes;
-    expect(pendingInstancesOn(changes, project.video, 60).map((c) => c.frameIdx)).toEqual([60]);
-    expect(nextPendingInstance(changes, project.video, 60)?.frameIdx).toBe(90);
-    // Wraps to the first.
-    expect(nextPendingInstance(changes, project.video, 90)?.frameIdx).toBe(30);
-    useAiChangeStore.getState().reject(changes[1].id);
-    expect(pendingInstancesOn(useAiChangeStore.getState().changes, project.video, 60)).toEqual([]);
+describe("setting up a project for AI labeling", () => {
+  /** A new project: one video, an empty skeleton (as File ▸ New makes). */
+  const emptyProject = () => {
+    const video = new Video({ filename: "clip.mp4", openBackend: false, backendMetadata: { shape: [100, 480, 640, 1] } });
+    const labels = new Labels({ videos: [video], skeletons: [new Skeleton({ nodes: [], name: "skeleton" })] });
+    useAppStore.getState().setLabels(labels, undefined);
+    useAppStore.getState().setVideo(video);
+    return labels;
+  };
+  const SKELETON = {
+    nodes: [{ name: "snout", description: "tip of the nose" }, { name: "ear_left" }, { name: "ear_right" }, { name: "tail_base", description: "where the tail starts" }],
+    edges: [
+      ["snout", "ear_left"],
+      ["snout", "ear_right"],
+      ["snout", "tail_base"],
+    ],
+    symmetries: [["ear_left", "ear_right"]],
+    notes: "Leave hidden ears unplaced.",
+    reason: "As agreed",
+  };
+
+  it("propose_skeleton is only for a project with no skeleton yet", async () => {
+    expect(await code(() => registry.call("propose_skeleton", SKELETON, SUGGEST))).toBe("BAD_INPUT");
   });
 
-  it("draws a proposal's ghost with its node names, marking the unsure ones", async () => {
+  it("refuses a skeleton whose edges name unknown nodes, or a node twice", async () => {
+    emptyProject();
+    expect(await code(() => registry.call("propose_skeleton", { ...SKELETON, edges: [["snout", "paw"]] }, SUGGEST))).toBe("BAD_INPUT");
+    expect(await code(() => registry.call("propose_skeleton", { ...SKELETON, nodes: [{ name: "a" }, { name: "a" }] }, SUGGEST))).toBe("BAD_INPUT");
+    expect(useAiChangeStore.getState().changes).toHaveLength(0);
+  });
+
+  it("accepting it creates the skeleton (one undo step) and saves its descriptions", async () => {
+    const labels = emptyProject();
+    render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-banner-skeleton")).toBeTruthy();
+    await act(async () => {
+      await registry.call("propose_skeleton", SKELETON, SUGGEST);
+    });
+    // The proposal replaces the banner until it's decided.
+    expect(screen.queryByTestId("ai-banner-skeleton")).toBeNull();
+    expect(screen.getByTestId("ai-skeleton-proposal").textContent).toContain("snout: tip of the nose");
+    await act(async () => {
+      fireEvent.click(screen.getByText("Accept"));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    const sk = labels.skeletons[0];
+    expect(sk.nodeNames).toEqual(["snout", "ear_left", "ear_right", "tail_base"]);
+    expect(sk.edgeIndices).toEqual([
+      [0, 1],
+      [0, 2],
+      [0, 3],
+    ]);
+    expect(sk.symmetryNames).toEqual([["ear_left", "ear_right"]]);
+    expect(protocolFor(sk)).toEqual({ nodes: { snout: "tip of the nose", tail_base: "where the tail starts" }, notes: "Leave hidden ears unplaced." });
+    // Now there's a skeleton: the frames banner takes over.
+    expect(screen.getByTestId("ai-banner-frames")).toBeTruthy();
+    commandContext.undo();
+    expect(labels.skeletons[0].nodes).toHaveLength(0);
+  });
+
+  it("a skeleton proposal goes out of date once the project has nodes", async () => {
+    const labels = emptyProject();
+    await registry.call("propose_skeleton", SKELETON, SUGGEST);
+    labels.skeletons[0].nodes = [new (await import("@talmolab/sleap-io.js")).Node("x")];
+    expect(changeState(useAiChangeStore.getState().changes[0])).toBe("outdated");
+  });
+
+  it("Generate frames spreads them over the videos, skipping ones already suggested", async () => {
+    expect(splitEvenly(20, 3)).toEqual([7, 7, 6]);
+    expect(splitEvenly(20, 1)).toEqual([20]);
+    project.labels.suggestions = [new SuggestionFrame({ video: project.video, frameIdx: 0 })];
+    expect(await generateFramesToLabel()).toBe(20);
+    expect(project.labels.suggestions).toHaveLength(21);
+    expect(new Set(project.labels.suggestions.map((s) => s.frameIdx)).size).toBe(21);
+  });
+
+  it("descriptions aren't borrowed from another skeleton that only shares its name", () => {
+    useLabelingProtocolStore.getState().update({ name: "skeleton", nodeNames: ["node_0", "node_1"] }, { node_0: "snout" }, "old notes");
+    expect(protocolIn(useLabelingProtocolStore.getState().bySkeleton, { name: "skeleton", nodeNames: ["head", "torso"] })).toEqual({
+      nodes: {},
+      notes: "",
+    });
+  });
+});
+
+describe("correcting a proposal before accepting", () => {
+  it("moving a node puts it where the user put it, keeps it, and makes it no longer unsure", async () => {
     await registry.call(
       "propose_instance",
-      { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, confidence: { nose: 0.9, tail: 0.2 }, reason: "r" },
+      { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, confidence: { nose: 0.95, tail: 0.3 }, reason: "r" },
       SUGGEST,
     );
-    const g = instanceGhost(useAiChangeStore.getState().changes[0], project.labels, project.video, 0.7);
-    expect(g?.names).toEqual(["nose", "head", "tail"]);
-    expect(g?.nodes).toEqual([{ x: 10, y: 10, unsure: false }, null, { x: 30, y: 30, unsure: true }]);
+    const id = useAiChangeStore.getState().changes[0].id;
+    expect(unsureNodes(useAiChangeStore.getState().changes[0], 0.7)).toEqual(["tail"]);
+    useAiChangeStore.getState().moveProposalNode(id, "tail", [42, 41]);
+    const c = useAiChangeStore.getState().changes[0];
+    expect(c.edited).toEqual(["tail"]);
+    expect(unsureNodes(c, 0.7)).toEqual([]);
+    expect(pickedNodes(c, 0.7, {})).toEqual(["nose", "tail"]);
+    await useAiChangeStore.getState().accept(id, undefined, { nodes: pickedNodes(c, 0.7, {}) });
+    expect(frame(50).instances[0].points[2].xy).toEqual([42, 41]);
   });
 
-  it("Review starts on the main frame at the first new instance; with none, it opens the list", async () => {
-    await registry.call("propose_labeling_protocol", { descriptions: { nose: "snout" }, reason: "r" }, SUGGEST);
+  it("a moved node joins hand-picked nodes too", async () => {
+    await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, reason: "r" }, SUGGEST);
+    const c0 = useAiChangeStore.getState().changes[0];
+    useAiChangeStore.getState().setPicked(c0, "tail", false);
+    useAiChangeStore.getState().moveProposalNode(c0.id, "tail", [35, 35]);
+    expect(pickedNodes(useAiChangeStore.getState().changes[0], 0.7, useAiChangeStore.getState().picks)).toEqual(["nose", "tail"]);
+  });
+
+  it("finds the proposed node under the pointer, nearest first", () => {
+    const ghost = {
+      id: "c9",
+      names: ["nose", "head", "tail"],
+      edges: [] as Array<[number, number]>,
+      nodes: [{ x: 10, y: 10, unsure: false }, null, { x: 14, y: 10, unsure: true }],
+    };
+    expect(hitGhostNode([ghost], 13, 10, 5)).toEqual({ id: "c9", node: "tail" });
+    expect(hitGhostNode([ghost], 9, 10, 5)).toEqual({ id: "c9", node: "nose" });
+    expect(hitGhostNode([ghost], 40, 40, 5)).toBeNull();
+  });
+});
+
+describe("reviewing frame by frame", () => {
+  const proposeOn = async (frames: number[]) => {
+    for (const f of frames) {
+      await registry.call(
+        "propose_instance",
+        { video: 0, frame: f, nodes: { nose: [5, 5], tail: [9, 9] }, confidence: { nose: 0.9, tail: 0.3 }, reason: "r" },
+        SUGGEST,
+      );
+    }
+  };
+  const at = (f: number) => ({ video: project.video, frameIdx: f });
+
+  it("goes to the next and previous frame with proposals, wrapping", async () => {
+    await proposeOn([30, 60, 90]);
+    const changes = useAiChangeStore.getState().changes;
+    expect(neighbourFrame(changes, at(60), 1)?.frameIdx).toBe(90);
+    expect(neighbourFrame(changes, at(90), 1)?.frameIdx).toBe(30);
+    expect(neighbourFrame(changes, at(30), -1)?.frameIdx).toBe(90);
+    expect(neighbourFrame(changes, at(45), 1)?.frameIdx).toBe(60);
+  });
+
+  it("Accept & next keeps each animal's picked nodes and goes on; one with none picked is dropped", async () => {
+    await proposeOn([30, 30, 60]);
+    const [a, b] = useAiChangeStore.getState().changes;
+    // b: unpick its only sure node, so nothing is left.
+    useAiChangeStore.getState().setPicked(b, "nose", false);
+    useAppStore.getState().setFrameIdx(30);
+    expect(await decideFrameAndNext("accept")).toBe(true);
+    expect(frame(30).instances).toHaveLength(1);
+    expect(Number.isNaN(frame(30).instances[0].points[2].xy[0])).toBe(true); // unsure tail left unplaced
+    const now = useAiChangeStore.getState().changes;
+    expect(changeState(now.find((c) => c.id === a.id)!)).toBe("accepted");
+    expect(changeState(now.find((c) => c.id === b.id)!)).toBe("rejected");
+    expect(useAppStore.getState().frameIdx).toBe(60);
+    expect(await decideFrameAndNext("reject")).toBe(true);
+    expect(frame(60)).toBeUndefined();
+  });
+
+  it("A / X work only with the AI labeling panel open and proposals on the frame", async () => {
+    await proposeOn([30]);
+    useAppStore.getState().setFrameIdx(30);
+    useAppStore.setState({ sidebarOpenPanels: [] });
+    expect(handleAiReviewKey("accept")).toBe(false);
+    useAppStore.setState({ sidebarOpenPanels: [AI_LABELING_PANEL_ID] });
+    expect(handleAiReviewKey("reject")).toBe(true);
+    await Promise.resolve();
+    expect(handleAiReviewKey("reject")).toBe(false);
+  });
+
+  it("Review opens the panel at the first frame with proposals", async () => {
+    await proposeOn([70, 30]);
+    useAppStore.getState().setFrameIdx(10);
     startReview();
-    expect(useAiChangeStore.getState().open).toBe(true);
-    useAiChangeStore.getState().setOpen(false);
-    for (const f of [70, 30]) await registry.call("propose_instance", { video: 0, frame: f, nodes: { nose: [5, 5] }, reason: "r" }, SUGGEST);
-    startReview();
-    expect(useAiChangeStore.getState().open).toBe(false);
     expect(useAppStore.getState().frameIdx).toBe(30);
+    expect(useAppStore.getState().sidebarOpenPanels).toContain(AI_LABELING_PANEL_ID);
   });
 
-  it("the dialog accepts every fully sure new instance at once", async () => {
+  it("draws a proposal's ghost with its node names, unpicked and pointed-at nodes marked", async () => {
+    await proposeOn([50]);
+    const c = useAiChangeStore.getState().changes[0];
+    const g = instanceGhost(c, project.labels, project.video, 0.7, { picks: {}, hover: { id: c.id, node: "nose" } });
+    expect(g?.names).toEqual(["nose", "head", "tail"]);
+    expect(g?.nodes).toEqual([{ x: 5, y: 5, unsure: false, picked: true, hover: true }, null, { x: 9, y: 9, unsure: true, picked: false }]);
+  });
+});
+
+describe("AI labeling panel", () => {
+  it("with no frames to label, shows the frames banner; Generate adds them and the prompt appears", async () => {
+    const { unmount } = render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-banner-frames")).toBeTruthy();
+    expect(screen.queryByTestId("ai-banner-skeleton")).toBeNull();
+    expect(screen.queryByText("Copy labeling prompt")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("ai-generate-frames"));
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(project.labels.suggestions).toHaveLength(20);
+    expect(screen.queryByTestId("ai-banner-frames")).toBeNull();
+    expect(screen.getByText("Copy labeling prompt")).toBeTruthy();
+    unmount();
+    // Frame 10 is labeled already; 50 and 60 aren't.
+    project.labels.suggestions = [];
+    project.labels.suggestions = [10, 50, 60].map((f) => new SuggestionFrame({ video: project.video, frameIdx: f }));
+    render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-review-empty").textContent).toContain("2 suggested frames to label");
+    expect(screen.getByText("Copy labeling prompt")).toBeTruthy();
+  });
+
+  it("says when the AI app is working", () => {
+    useAiConnectorStore.setState({ activity: { claude: { label: "Claude", lastSeen: Date.now() } } });
+    const { unmount } = render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-working").textContent).toBe("Claude is working…");
+    unmount();
+    useAiConnectorStore.setState({ activity: { claude: { label: "Claude", lastSeen: Date.now() - 120_000 } } });
+    render(<AiLabelingContent />);
+    expect(screen.queryByTestId("ai-working")).toBeNull();
+    useAiConnectorStore.setState({ activity: {} });
+  });
+
+  it("shows a node the user moved as moved, not by its confidence", async () => {
+    await registry.call(
+      "propose_instance",
+      { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, confidence: { nose: 0.95, tail: 0.3 }, reason: "r" },
+      SUGGEST,
+    );
+    useAppStore.getState().setFrameIdx(50);
+    const c = useAiChangeStore.getState().changes[0];
+    useAiChangeStore.getState().moveProposalNode(c.id, "tail", [33, 31]);
+    render(<AiLabelingContent />);
+    expect(screen.getAllByTestId("ai-node").map((r) => r.textContent)).toEqual(["nose0.95", "tailmoved"]);
+    expect((screen.getAllByTestId("ai-node").map((r) => r.querySelector("input")!) as HTMLInputElement[]).map((b) => b.checked)).toEqual([true, true]);
+  });
+
+  it("lists each animal's keypoints with confidence, and Accept & next places the checked ones", async () => {
     await registry.call(
       "propose_instances",
       {
         instances: [
-          { video: 0, frame: 50, nodes: { nose: [10, 10] }, confidence: { nose: 0.95 } },
-          { video: 0, frame: 60, nodes: { nose: [10, 10] }, confidence: { nose: 0.3 } },
+          { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, confidence: { nose: 0.95, tail: 0.3 } },
+          { video: 0, frame: 60, nodes: { nose: [10, 10] }, confidence: { nose: 0.9 } },
         ],
         reason: "r",
       },
       SUGGEST,
     );
-    useAiChangeStore.getState().setOpen(true);
-    render(<AiChangesDialog />);
-    expect(screen.getAllByTestId("ai-change-unsure")).toHaveLength(1);
-    const button = screen.getByTestId("ai-changes-accept-sure");
-    expect(button.textContent).toBe("Accept 1 fully sure");
+    useAppStore.getState().setFrameIdx(50);
+    render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-review-status").textContent).toContain("2 frames to review");
+    const rows = screen.getAllByTestId("ai-node");
+    expect(rows.map((r) => r.textContent)).toEqual(["nose0.95", "tail0.30"]);
+    const boxes = screen.getAllByTestId("ai-node").map((r) => r.querySelector("input")!) as HTMLInputElement[];
+    expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+    // Keep the unsure tail too.
+    fireEvent.click(boxes[1]);
     await act(async () => {
-      fireEvent.click(button);
+      fireEvent.click(screen.getByTestId("ai-accept-next"));
     });
-    expect(frame(50)?.instances).toHaveLength(1);
-    expect(frame(60)).toBeUndefined();
-  });
-});
-
-describe("accuracy scoring", () => {
-  const mouse = { nodes: { nose: [0, 0] as [number, number], tail: [100, 0] as [number, number] } };
-
-  it("scores within 10% of the animal's size as a hit", () => {
-    expect(animalSize(mouse)).toBe(100);
-    const r = scoreAccuracy([{ labeled: [mouse], ai: [{ nodes: { nose: [5, 0], tail: [120, 0] } }] }], ["nose", "tail"]);
-    expect(r.overall).toMatchObject({ scored: 2, hits: 1, pck: 0.5 });
-    expect(r.byNode.find((n) => n.node === "tail")?.medianErrorPx).toBe(20);
+    expect(frame(50).instances[0].points[2].xy).toEqual([30, 30]);
+    expect(useAppStore.getState().frameIdx).toBe(60);
+    expect(screen.getByTestId("ai-review-status").textContent).toContain("1 frame to review");
   });
 
-  it("matches poses to animals by position, not order, and counts misses", () => {
-    const far = { nodes: { nose: [500, 0] as [number, number], tail: [600, 0] as [number, number] } };
-    const ai: AiPose[] = [{ nodes: { nose: [500, 0], tail: [600, 0] } }, { nodes: { nose: [0, 0], tail: null } }];
-    // Labeled mouse 0 is AI pose 1, labeled mouse 1 is AI pose 0.
-    expect(matchPoses([mouse, far], ai).sort((x, y) => x[0] - y[0])).toEqual([
-      [0, 1],
-      [1, 0],
-    ]);
-    const r = scoreAccuracy([{ labeled: [mouse, far], ai }, { labeled: [mouse], ai: null }], ["nose", "tail"]);
-    expect(r.overall).toMatchObject({ scored: 4, hits: 3 });
-    expect(r.byNode.find((n) => n.node === "tail")?.notPlaced).toBe(1);
-    expect(r.framesWithoutAnswer).toBe(1);
-    expect(r.animals).toEqual({ labeled: 2, found: 2, extra: 0 });
-  });
-
-  it("splits accuracy by the AI app's confidence", () => {
-    const r = scoreAccuracy(
-      [{ labeled: [mouse], ai: [{ nodes: { nose: [1, 0], tail: [150, 0] }, confidence: { nose: 0.9, tail: 0.2 } }] }],
-      ["nose", "tail"],
-      { sureThreshold: 0.7 },
-    );
-    expect(r.confidence?.sure).toEqual({ scored: 1, hits: 1, pck: 1 });
-    expect(r.confidence?.unsure).toEqual({ scored: 1, hits: 0, pck: 0 });
-  });
-
-  it("spreads the picked frames over the labeled ones", () => {
-    expect(spreadPick([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], 3)).toEqual([2, 6, 9]);
-    expect(spreadPick([1, 2], 5)).toEqual([1, 2]);
-  });
-});
-
-describe("accuracy test", () => {
-  it("hides the test frames' poses from AI apps until it ends, then scores them", async () => {
-    const [id10] = json(await registry.call("get_frame", { frame: 10 })).instances.map((i: { id: string }) => i.id);
-    const start = json(await registry.call("start_accuracy_test", { frames: 5 }, SUGGEST));
-    expect(start.frames.map((f: { frame: number }) => f.frame)).toEqual([10, 20]);
-    expect(isHiddenFromAi(project.video, 10)).toBe(true);
-
-    const seen = json(await registry.call("get_frame", { frame: 10 }));
-    expect(seen.instances).toEqual([]);
-    expect(seen.hidden).toContain("accuracy test");
-    expect(await code(() => registry.call("render_frame", { frame: 10, instance: id10 }))).toBe("HIDDEN_FOR_TEST");
-
-    // Frame 10: exact. Frame 20: one of two mice, nose off by a lot.
+  it("the animal's checkbox keeps all its keypoints or none, and shows half-ticked for some", async () => {
     await registry.call(
-      "submit_test_poses",
-      { test_id: start.test_id, video: 0, frame: 10, poses: [{ nodes: { nose: [100, 100], head: [110, 110], tail: [130, 120] } }] },
+      "propose_instances",
+      {
+        instances: [
+          { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, confidence: { nose: 0.95, tail: 0.3 } },
+          { video: 0, frame: 50, nodes: { nose: [100, 100], tail: [130, 130] }, confidence: { nose: 0.9, tail: 0.9 } },
+        ],
+        reason: "r",
+      },
       SUGGEST,
     );
-    await registry.call(
-      "submit_test_poses",
-      { test_id: start.test_id, video: 0, frame: 20, poses: [{ nodes: { nose: [300, 300], head: [110, 110], tail: [130, 120] } }] },
-      SUGGEST,
-    );
-    expect(await code(() => registry.call("submit_test_poses", { test_id: start.test_id, video: 0, frame: 30, poses: [] }, SUGGEST))).toBe(
-      "BAD_INPUT",
-    );
-    const report = json(await registry.call("finish_accuracy_test", { test_id: start.test_id }, SUGGEST));
-    // 3 animals x 3 nodes labeled; 5 hits (frame 10's three, frame 20's head and tail).
-    expect(report.overall.nodes_scored).toBe(9);
-    expect(report.overall.pck).toBe(Math.round((5 / 9) * 1000) / 1000);
-    expect(report.animals).toEqual({ labeled: 3, found: 2, extra: 0 });
-    expect(isHiddenFromAi(project.video, 10)).toBe(false);
-    expect(json(await registry.call("get_frame", { frame: 10 })).instances).toHaveLength(1);
-    // Nothing in the project changed.
-    expect(useAppStore.getState().hasChanges).toBe(false);
-    expect(await code(() => registry.call("finish_accuracy_test", { test_id: start.test_id }, SUGGEST))).toBe("UNKNOWN_TEST");
+    useAppStore.getState().setFrameIdx(50);
+    render(<AiLabelingContent />);
+    const [first, second] = screen.getAllByTestId("ai-animal-keep") as HTMLInputElement[];
+    // First: nose kept, unsure tail not → half-ticked.
+    expect([first.checked, first.indeterminate]).toEqual([false, true]);
+    fireEvent.click(first);
+    expect([first.checked, first.indeterminate]).toEqual([true, false]);
+    // Second: drop the whole animal.
+    expect(second.checked).toBe(true);
+    fireEvent.click(second);
+    expect(second.checked).toBe(false);
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("ai-accept-next"));
+    });
+    expect(frame(50).instances).toHaveLength(1);
+    expect(frame(50).instances[0].points[2].xy).toEqual([30, 30]);
+    const states = useAiChangeStore.getState().changes.map((c) => changeState(c));
+    expect(states).toEqual(["accepted", "rejected"]);
   });
 
-  it("stopping it shows the frames again", async () => {
-    await registry.call("start_accuracy_test", {}, SUGGEST);
-    useAccuracyTestStore.getState().stop();
-    expect(isHiddenFromAi(project.video, 10)).toBe(false);
+  it("shows proposed descriptions to accept at the top", async () => {
+    await registry.call("propose_labeling_protocol", { descriptions: { nose: "tip of the snout" }, reason: "r" }, SUGGEST);
+    render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-protocol-proposal").textContent).toContain("tip of the snout");
+    await act(async () => {
+      fireEvent.click(screen.getByText("Accept"));
+    });
+    expect(screen.queryByTestId("ai-protocol-proposal")).toBeNull();
+    expect(protocolFor(project.skeleton).nodes).toEqual({ nose: "tip of the snout" });
+  });
+
+  it("keeps the threshold and keypoint descriptions under More", async () => {
+    render(<AiLabelingContent />);
+    expect(screen.queryByTestId("ai-more")).toBeNull();
+    fireEvent.click(screen.getByText("More"));
+    expect(screen.getByTestId("ai-more").textContent).toContain("Keypoint descriptions");
+    expect(screen.getByTestId("ai-threshold")).toBeTruthy();
   });
 });

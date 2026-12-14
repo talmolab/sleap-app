@@ -11,7 +11,6 @@ import type { Instance, Labels, LabeledFrame, Video } from "@/types";
 import { poseFingerprint } from "@/stores/proposalStore";
 import { AutomationError } from "./errors";
 import { makePredictionId, poseHash } from "./predictions";
-import { isHiddenFromAi } from "@/stores/accuracyTestStore";
 
 const ID = /^v(\d+):f(\d+):([ip])(\d+):([0-9a-f]{6})$/;
 
@@ -52,12 +51,6 @@ export function findInstance(labels: Labels, id: string): InstanceTarget {
   const hashOf = (i: Instance) => poseHash(poseFingerprint(i));
   let at = list[idx] && hashOf(list[idx]) === hash ? idx : -1;
   if (at < 0) at = list.findIndex((i) => hashOf(i) === hash);
-  if (video && isHiddenFromAi(video, frameIdx)) {
-    throw new AutomationError(
-      "HIDDEN_FOR_TEST",
-      `Video ${videoIdx} frame ${frameIdx} is in a running accuracy test: its poses are hidden until the test ends.`,
-    );
-  }
   if (!lf || !video || at < 0) {
     throw new AutomationError(
       "UNKNOWN_INSTANCE",

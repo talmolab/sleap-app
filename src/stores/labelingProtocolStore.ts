@@ -9,9 +9,9 @@
  * `.slp` — so every project with that skeleton shares it. The key is the
  * skeleton's name plus its node set (`skeletonSettingsKey`, as the per-skeleton
  * inference settings use). A skeleton with no exact entry borrows the
- * descriptions of an entry with the same name for the nodes it still has, so
- * adding or removing a node doesn't lose the rest; the next save writes them
- * under the new key.
+ * descriptions of an entry with the same name that describes at least one of
+ * its nodes, for the nodes it still has, so adding or removing a node doesn't
+ * lose the rest; the next save writes them under the new key.
  *
  * Saved like the other preferences (crossWindowStorage): every window follows,
  * and on desktop it is mirrored into ~/.sleap/app/preferences.json.
@@ -59,8 +59,13 @@ export function protocolIn(bySkeleton: Record<string, SkeletonProtocol>, skeleto
   const key = skeletonSettingsKey(skeleton);
   const exact = bySkeleton[key];
   const name = nameOfKey(key);
-  // Same name, other node set: the most recently saved one.
-  const borrowed = exact ?? Object.entries(bySkeleton).reverse().find(([k]) => nameOfKey(k) === name)?.[1];
+  // Same name, other node set: the most recently saved one that describes one of
+  // these nodes (a common name like "skeleton" alone says nothing about the animal).
+  const borrowed =
+    exact ??
+    Object.entries(bySkeleton)
+      .reverse()
+      .find(([k, p]) => nameOfKey(k) === name && skeleton.nodeNames.some((n) => p.nodes[n]))?.[1];
   if (!borrowed) return EMPTY;
   const nodes: Record<string, string> = {};
   for (const n of skeleton.nodeNames) if (borrowed.nodes[n]) nodes[n] = borrowed.nodes[n];

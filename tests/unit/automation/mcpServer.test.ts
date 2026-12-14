@@ -296,8 +296,8 @@ describe("AI app approval and attribution", () => {
       "review-qc-flags",
       "correct-low-confidence-predictions",
       "describe-keypoints",
+      "set-up-skeleton",
       "label-suggested-frames",
-      "test-labeling-accuracy",
     ]);
     const got = await client.getPrompt({ name: "review-qc-flags", arguments: { batch: "3" } });
     expect((got.messages[0].content as { text: string }).text).toContain("up to 3 Label QC flags");

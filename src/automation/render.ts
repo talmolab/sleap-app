@@ -35,7 +35,6 @@ import {
 } from "./coords";
 import { findInstance, isPredicted } from "./instances";
 import type { EditOp, NodePositions } from "./edits";
-import { isHiddenFromAi } from "@/stores/accuracyTestStore";
 
 /** Long-edge budget: the AI app's vision downsizes anything larger. */
 export const DEFAULT_MAX_EDGE = 1092;
@@ -1161,9 +1160,7 @@ export async function renderFrame(videoIdx: number, frameIdx: number, opts: Rend
     throw new AutomationError("BAD_INPUT", `Video ${videoIdx} has frames 0–${(frames ?? 1) - 1}; there is no frame ${frameIdx}.`);
   }
   const specs = checkFrameOptions(opts);
-  // A frame in a running accuracy test is drawn bare: its poses are what's being tested.
-  let lf: Pick<LabeledFrame, "video" | "instances"> =
-    (isHiddenFromAi(video, frameIdx) ? undefined : labels.find({ video, frameIdx })[0]) ?? { video, instances: [] };
+  let lf: Pick<LabeledFrame, "video" | "instances"> = labels.find({ video, frameIdx })[0] ?? { video, instances: [] };
   let instance: Instance | null = null;
   let id: string | null = null;
   if (opts.instanceId) {

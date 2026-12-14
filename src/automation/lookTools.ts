@@ -27,7 +27,6 @@ import { textResult, type JsonSchema, type Tool } from "./registry";
 import type { BBox } from "./coords";
 import { bytesToBase64 } from "./bytes";
 import { protocolFor } from "@/stores/labelingProtocolStore";
-import { isHiddenFromAi } from "@/stores/accuracyTestStore";
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -130,14 +129,6 @@ export const getFrameTool: Tool = {
     const { videoIdx, video, frameIdx } = resolveFrame(labels, args);
     const lf: LabeledFrame | undefined = labels.find({ video, frameIdx })[0];
     const qc = qcFlagsByFrame(labels);
-    if (isHiddenFromAi(video, frameIdx)) {
-      return textResult({
-        video: videoIdx,
-        frame: frameIdx,
-        instances: [],
-        hidden: "This frame is in a running accuracy test: its poses are hidden until the test ends.",
-      });
-    }
     return textResult({
       video: videoIdx,
       frame: frameIdx,

@@ -11,6 +11,7 @@ import {
   type AiChange,
   type ChangeKind,
   type ProposeExtras,
+  skeletonIsEmpty,
 } from "@/stores/aiChangeStore";
 import { MAX_DESCRIPTION, MAX_NOTES } from "@/stores/labelingProtocolStore";
 import { AutomationError } from "./errors";
@@ -54,7 +55,7 @@ export const CONFIDENCE_ARG: JsonSchema = {
 };
 
 /** Check a confidence map against the nodes it describes. */
-export function checkConfidence(raw: unknown, nodes: NodePositions, what: string): Record<string, number> | undefined {
+function checkConfidence(raw: unknown, nodes: NodePositions, what: string): Record<string, number> | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new AutomationError("BAD_INPUT", `${what}: confidence should be an object of node name → number.`);
@@ -311,7 +312,78 @@ export function describeChange(c: AiChange, state: string) {
   };
 }
 
+/** Most nodes a proposed skeleton may have. */
+export const MAX_SKELETON_NODES = 60;
+const PAIRS: JsonSchema = {
+  type: "array",
+  items: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2 },
+  maxItems: 200,
+};
+
+export const proposeSkeletonTool: Tool = {
+  name: "propose_skeleton",
+  level: "suggest",
+  description: `Propose the project's skeleton, when it has none yet (get_skeleton shows no nodes): the keypoints, in order, each with a short description of where it goes, the edges between them, and left/right pairs. Work it out with the user: ask what animal and view it is and which body parts they want tracked, suggest a skeleton (keypoints they can find on every frame), and show it before proposing. Once the user accepts, it becomes the project's skeleton and the descriptions its labeling protocol. Node names: short, lowercase, no spaces (e.g. "snout", "ear_left", "tail_base"). At most ${MAX_SKELETON_NODES} nodes.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      nodes: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_SKELETON_NODES,
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: 60 },
+            description: { type: "string", maxLength: MAX_DESCRIPTION },
+          },
+          required: ["name"],
+          additionalProperties: false,
+        },
+      },
+      edges: { ...PAIRS, description: "Pairs of node names to join, e.g. [[\"snout\", \"head\"], [\"head\", \"tail_base\"]]." },
+      symmetries: { ...PAIRS, description: "Optional left/right pairs of node names, e.g. [[\"ear_left\", \"ear_right\"]]." },
+      notes: { type: "string", maxLength: MAX_NOTES, description: "Optional: notes on labeling with it (hidden or out-of-frame parts)." },
+      reason: REASON_ARG,
+    },
+    required: ["nodes", "reason"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Propose a skeleton", ...PROPOSE },
+  async handler(args, ctx) {
+    const labels = requireLabels();
+    if (!skeletonIsEmpty(labels)) {
+      throw new AutomationError(
+        "BAD_INPUT",
+        "The project already has a skeleton (see get_skeleton). Describe its keypoints with propose_labeling_protocol instead; changing a skeleton is up to the user, in SLEAP.",
+      );
+    }
+    const raw = args.nodes as Array<{ name: string; description?: string }>;
+    const names = raw.map((n) => n.name.trim());
+    if (names.some((n) => !n)) throw new AutomationError("BAD_INPUT", "A node name can't be empty.");
+    const dup = names.find((n, i) => names.indexOf(n) !== i);
+    if (dup) throw new AutomationError("BAD_INPUT", `Node "${dup}" is listed twice.`);
+    const pairs = (v: unknown, what: string): Array<[string, string]> =>
+      ((v as Array<[string, string]> | undefined) ?? []).map(([a, b]) => {
+        if (!names.includes(a) || !names.includes(b)) {
+          throw new AutomationError("BAD_INPUT", `${what} [${a}, ${b}]: both must be nodes. Nodes: ${names.join(", ")}.`);
+        }
+        if (a === b) throw new AutomationError("BAD_INPUT", `${what} [${a}, ${b}]: a node can't pair with itself.`);
+        return [a, b];
+      });
+    const edges = pairs(args.edges, "edge");
+    const symmetries = pairs(args.symmetries, "symmetry");
+    const descriptions: Record<string, string> = {};
+    raw.forEach((n, i) => {
+      if (n.description?.trim()) descriptions[names[i]] = n.description.trim();
+    });
+    const notes = args.notes as string | undefined;
+    return propose("skeleton", [], args, ctx, { skeleton: { nodes: names, edges, symmetries, descriptions, notes } });
+  },
+};
+
 export const SUGGEST_TOOLS: Tool[] = [
+  proposeSkeletonTool,
   proposeInstanceTool,
   proposeInstancesTool,
   proposeTrackFixTool,

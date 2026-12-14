@@ -9,9 +9,11 @@
  * loads.
  *
  * A new instance may say how sure the AI app is of each node (0–1). Nodes
- * below the review threshold are "unsure": the dialog and the canvas mark
- * them, the list can put the least sure first, and "Accept sure nodes" leaves
- * the unsure ones unplaced for the user to place.
+ * below the review threshold are "unsure": the review marks them, and they
+ * start unpicked. The user picks which nodes to keep (`picks`); accepting
+ * places only those, leaving the rest unplaced to place by hand. Before
+ * accepting, the user can drag a proposed node to where it belongs
+ * (`moveProposalNode`): it is then theirs (`edited`), kept and never unsure.
  *
  * A "protocol" proposal describes keypoints instead of editing labels
  * (labelingProtocolStore.ts): it has no edits and no frame, and accepting it
@@ -27,7 +29,17 @@ import { useAppStore } from "@/stores/appStore";
 import { useLabelingProtocolStore } from "@/stores/labelingProtocolStore";
 import type { Labels, Skeleton, Video } from "@/types";
 
-export type ChangeKind = "instance" | "track_fix" | "delete" | "frames_to_label" | "protocol";
+export type ChangeKind = "instance" | "track_fix" | "delete" | "frames_to_label" | "protocol" | "skeleton";
+
+/** A skeleton an AI app proposes for a project whose skeleton has no nodes yet. */
+export interface SkeletonDraft {
+  nodes: string[];
+  edges: Array<[string, string]>;
+  symmetries: Array<[string, string]>;
+  /** Node name → where it goes (saved as the labeling protocol). */
+  descriptions: Record<string, string>;
+  notes?: string;
+}
 
 /** Keypoint descriptions (and notes) a "protocol" proposal would set, for one skeleton. */
 export interface ProtocolChange {
@@ -61,11 +73,22 @@ export interface AiChange {
   confidence?: Record<string, number>;
   /** A protocol change: the descriptions it sets. */
   protocol?: ProtocolChange;
+  /** A new instance's nodes the user moved before accepting. */
+  edited?: string[];
+  /** A skeleton proposal: the skeleton it creates. */
+  skeleton?: SkeletonDraft;
 }
 
 export interface ProposeExtras {
   confidence?: Record<string, number>;
   protocol?: ProtocolChange;
+  skeleton?: SkeletonDraft;
+}
+
+/** Whether the project's skeleton has no nodes yet (what a skeleton proposal needs). */
+export function skeletonIsEmpty(labels: Labels | null | undefined): boolean {
+  const sk = labels?.skeletons[0];
+  return !!labels && (!sk || sk.nodes.length === 0);
 }
 
 export type ChangeStanding = AiChange["status"] | "outdated";
@@ -80,14 +103,24 @@ interface AiChangeState {
   setThreshold: (t: number) => void;
   /** Check the edits and store them as a pending proposal (throws if they can't apply). */
   propose: (kind: ChangeKind, ops: EditOp[], reason: string, client?: string, extras?: ProposeExtras) => AiChange;
-  /** Apply it. With `onlySure`, a new instance's unsure nodes are left unplaced. */
-  accept: (id: string, ctx?: CommandContext, opts?: { onlySure?: boolean }) => Promise<void>;
+  /** Apply it. With `nodes`, a new instance places only those nodes (the rest stay unplaced). */
+  accept: (id: string, ctx?: CommandContext, opts?: { nodes?: readonly string[] }) => Promise<void>;
+  /** The nodes the user picked to keep, by proposal; none recorded = its sure nodes (pickedNodes). */
+  picks: Record<string, string[]>;
+  setPicked: (c: AiChange, node: string, on: boolean) => void;
+  /** Keep all of a new instance's placed nodes, or none (then accepting drops it). */
+  setAllPicked: (c: AiChange, on: boolean) => void;
+  /** The node the user points at in the review list, for the canvas to highlight. */
+  hover: { id: string; node: string } | null;
+  setHover: (hover: { id: string; node: string } | null) => void;
+  /** Move one node of a pending new instance (frame pixels), before it is accepted. */
+  moveProposalNode: (id: string, node: string, xy: [number, number]) => void;
   reject: (id: string) => void;
   clear: () => void;
 }
 
 /** The nodes a new instance places (not null), by name. */
-function placedNodes(c: AiChange): string[] {
+export function placedNodes(c: AiChange): string[] {
   const op = c.ops[0];
   if (c.kind !== "instance" || op?.op !== "add_instance") return [];
   return Object.entries(op.nodes)
@@ -102,7 +135,8 @@ function placedNodes(c: AiChange): string[] {
 export function unsureNodes(c: AiChange, threshold: number): string[] {
   if (!c.confidence) return [];
   const conf = c.confidence;
-  return placedNodes(c).filter((n) => !(n in conf) || conf[n] < threshold);
+  const mine = new Set(c.edited ?? []);
+  return placedNodes(c).filter((n) => !mine.has(n) && (!(n in conf) || conf[n] < threshold));
 }
 
 /** Pending new instances, in video then frame order: what reviewing on the frame goes through. */
@@ -113,10 +147,13 @@ export function pendingInstances(changes: readonly AiChange[]): AiChange[] {
     .sort((a, b) => videos.indexOf(a.video!) - videos.indexOf(b.video!) || a.frameIdx - b.frameIdx);
 }
 
-/** Whether "Sure nodes only" would keep something: some placed nodes are unsure, not all. */
-export function canAcceptSureOnly(c: AiChange, threshold: number): boolean {
-  const n = unsureNodes(c, threshold).length;
-  return n > 0 && n < placedNodes(c).length;
+/** The nodes accepting it keeps: the user's picks, else every placed node it is sure of. */
+export function pickedNodes(c: AiChange, threshold: number, picks: Record<string, string[]>): string[] {
+  const placed = placedNodes(c);
+  const mine = picks[c.id];
+  if (mine) return placed.filter((n) => mine.includes(n));
+  const unsure = new Set(unsureNodes(c, threshold));
+  return placed.filter((n) => !unsure.has(n));
 }
 
 /** The lowest confidence among a new instance's placed nodes (missing = 0), or null with none given. */
@@ -127,14 +164,14 @@ export function leastSure(c: AiChange): number | null {
   return Math.min(...placed.map((n) => c.confidence?.[n] ?? 0));
 }
 
-/** The edits without the unsure nodes (they stay unplaced). Throws if no sure node is left. */
-function onlySureOps(ops: EditOp[], c: AiChange, threshold: number): EditOp[] {
-  const unsure = new Set(unsureNodes(c, threshold));
+/** The edits placing only `keep` of a new instance's nodes (the rest stay unplaced). Throws if none is left. */
+function keepOnlyOps(ops: EditOp[], keep: readonly string[]): EditOp[] {
+  const wanted = new Set(keep);
   return ops.map((op) => {
     if (op.op !== "add_instance") return op;
-    const nodes = Object.fromEntries(Object.entries(op.nodes).filter(([k]) => !unsure.has(k)));
+    const nodes = Object.fromEntries(Object.entries(op.nodes).filter(([k, v]) => v === null || wanted.has(k)));
     if (!Object.values(nodes).some((v) => v !== null)) {
-      throw new AutomationError("BAD_INPUT", "Every node it placed is unsure, so nothing would be left. Accept it whole, or reject it.");
+      throw new AutomationError("BAD_INPUT", "No node is picked, so nothing would be placed. Pick some, or reject it.");
     }
     return { ...op, nodes };
   });
@@ -178,6 +215,8 @@ export function changeState(c: AiChange): ChangeStanding {
   const labels = useAppStore.getState().labels;
   if (!labels) return "outdated";
   if (c.kind === "protocol") return "pending";
+  // A skeleton proposal is for an empty skeleton only.
+  if (c.kind === "skeleton") return skeletonIsEmpty(labels) ? "pending" : "outdated";
   try {
     planEdits(labels, currentOps(labels, c));
     return "pending";
@@ -207,6 +246,28 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
     propose: (kind, ops, reason, client, extras) => {
       const labels = useAppStore.getState().labels;
       if (!labels) throw new AutomationError("NO_PROJECT", "No project is open in SLEAP. Open one first.");
+      if (kind === "skeleton") {
+        const draft = extras?.skeleton;
+        if (!draft) throw new AutomationError("BAD_INPUT", "No skeleton given.");
+        const change: AiChange = {
+          id: `c${++seq}`,
+          kind,
+          ops: [],
+          videos: new Map(),
+          reason,
+          summary: [
+            `Create the skeleton: ${draft.nodes.length} node(s), ${draft.edges.length} edge(s)${draft.symmetries.length ? `, ${draft.symmetries.length} left/right pair(s)` : ""}`,
+            ...(Object.keys(draft.descriptions).length ? [`Describe ${Object.keys(draft.descriptions).length} keypoint(s)`] : []),
+          ],
+          video: null,
+          frameIdx: 0,
+          client,
+          status: "pending",
+          skeleton: draft,
+        };
+        set({ changes: [...get().changes, change] });
+        return change;
+      }
       if (kind === "protocol") {
         if (!extras?.protocol) throw new AutomationError("BAD_INPUT", "No descriptions given.");
         const change: AiChange = {
@@ -253,18 +314,40 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         throw new AutomationError("OUTDATED", `The labels or videos changed after ${c.client || "the AI app"}'s suggestion, so it can't be applied. Ask it to look again.`);
       }
       if (st !== "pending") throw new AutomationError("NOT_PENDING", `Proposal "${id}" was already ${st}.`);
+      if (c.kind === "skeleton" && c.skeleton) {
+        const d = c.skeleton;
+        const { Skeleton } = await import("@talmolab/sleap-io.js");
+        const { OpenSkeletonCommand, installSkeletonUndoInterceptor } = await import("@/commands/skeletonCommands");
+        const cc = ctx ?? (await import("@/commands/CommandContext")).commandContext;
+        // So Undo puts the empty skeleton back even if the Skeleton panel never mounted.
+        installSkeletonUndoInterceptor(cc);
+        // Re-check after the imports: the user may have added nodes meanwhile.
+        if (!skeletonIsEmpty(useAppStore.getState().labels)) {
+          throw new AutomationError("OUTDATED", "The project has a skeleton now, so this one can't be applied.");
+        }
+        if (!useAppStore.getState().skeleton) {
+          throw new AutomationError("BAD_INPUT", "The project has no skeleton to fill in. Create one in the Skeleton panel.");
+        }
+        setStatus(id, "accepted");
+        const name = useAppStore.getState().skeleton?.name ?? "skeleton";
+        await cc.execute(OpenSkeletonCommand, { newSkeleton: new Skeleton({ nodes: d.nodes, edges: d.edges, symmetries: d.symmetries, name }) });
+        const applied = useAppStore.getState().skeleton;
+        if (applied && (Object.keys(d.descriptions).length > 0 || d.notes !== undefined)) {
+          useLabelingProtocolStore.getState().update(applied, d.descriptions, d.notes);
+        }
+        return;
+      }
       if (c.kind === "protocol" && c.protocol) {
         const p = c.protocol;
         useLabelingProtocolStore.getState().update(p.skeleton, p.descriptions, p.notes);
         setStatus(id, "accepted");
         return;
       }
-      const threshold = get().threshold;
       const ops = (labels: Labels) => {
         const now = currentOps(labels, c);
-        return opts?.onlySure ? onlySureOps(now, c, threshold) : now;
+        return opts?.nodes ? keepOnlyOps(now, opts.nodes) : now;
       };
-      // Fail before marking it accepted when nothing sure is left.
+      // Fail before marking it accepted when nothing is picked.
       ops(requireLabels());
       // Mark first so a double click can't apply it twice.
       setStatus(id, "accepted");
@@ -282,8 +365,37 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       setStatus(id, "rejected");
     },
 
+    picks: {},
+    setPicked: (c, node, on) => {
+      const now = pickedNodes(c, get().threshold, get().picks);
+      const next = on ? [...new Set([...now, node])] : now.filter((n) => n !== node);
+      set({ picks: { ...get().picks, [c.id]: next } });
+    },
+    moveProposalNode: (id, node, xy) => {
+      const c = get().changes.find((x) => x.id === id);
+      const op = c?.ops[0];
+      if (!c || c.status !== "pending" || op?.op !== "add_instance" || !(node in op.nodes)) return;
+      const moved: AiChange = {
+        ...c,
+        ops: [{ ...op, nodes: { ...op.nodes, [node]: [xy[0], xy[1]] } }],
+        edited: c.edited?.includes(node) ? c.edited : [...(c.edited ?? []), node],
+      };
+      const picks = get().picks[id];
+      set({
+        changes: get().changes.map((x) => (x.id === id ? moved : x)),
+        // Moved = wanted: keep it if the user had picked nodes by hand.
+        ...(picks && !picks.includes(node) ? { picks: { ...get().picks, [id]: [...picks, node] } } : {}),
+      });
+    },
+    setAllPicked: (c, on) => set({ picks: { ...get().picks, [c.id]: on ? placedNodes(c) : [] } }),
+    hover: null,
+    setHover: (hover) => {
+      const h = get().hover;
+      if (h?.id !== hover?.id || h?.node !== hover?.node) set({ hover });
+    },
+
     clear: () => {
-      if (get().changes.length > 0 || get().open) set({ changes: [], open: false });
+      if (get().changes.length > 0 || get().open) set({ changes: [], open: false, picks: {}, hover: null });
     },
   };
 });

@@ -262,39 +262,61 @@ to this window** to take over.
 #### Labeling frames with an AI app
 
 An AI app that can see images can propose poses for you to check, following the
-approach of [Kawakita (2026)](https://arxiv.org/abs/2612.13460): describe each
-keypoint in plain words, let the AI app place them with how sure it is of each
-one, and look first at the ones it is unsure of. Each step is a prompt the AI app
-shows as a slash command:
+approach of [Kawakita (2026)](https://arxiv.org/abs/2612.13460) and its Keypoint
+Draft tool: the AI app places each keypoint with how sure it is, and you check
+the unsure ones before accepting.
 
-1. **Describe the keypoints** (`describe-keypoints`). The AI app drafts a
-   sentence for each node ("tail_base: where the fur ends and the tail starts")
-   and notes on hidden or out-of-frame parts, with you. Once you accept them,
-   SLEAP keeps them for that skeleton in its own settings on this computer, so
-   every project with the skeleton uses them, and every AI app reads them before
-   placing a node. They show under each node in the
-   [Skeleton panel](guides/skeletons.md), where **Export as Markdown…** saves
-   them as a document and **Clear** removes them. They aren't saved in the `.slp`.
-2. **Test labeling accuracy** (`test-labeling-accuracy`). Before relying on it,
-   the AI app labels frames you already labeled, without seeing your labels:
-   while the test runs, AI apps get no poses on those frames. SLEAP then scores it
-   against your labels and shows the result in **AI suggested changes**: the share
-   of your keypoints it placed within 10% of the animal's size (the diagonal of the
-   box around the animal's labeled nodes), per keypoint, and whether the nodes it
-   was sure of were more accurate than the ones it wasn't. Nothing in the project
-   changes.
-3. **Label suggested frames** (`label-suggested-frames`). The AI app proposes a
-   pose for each animal on frames in the Suggestions list, many frames per call.
-   **Review** on SLEAP's "suggested N changes" notice takes you to the first of
-   them on the video. Each shows on its frame as an orange ghost; nodes it is
-   unsure of (below 0.7 by default) have a rose ring and a **?**. Over the video,
-   with a count of those left, **Accept** takes the
-   pose, **Sure nodes only** takes it with the unsure nodes left for you to place,
-   **Reject** drops it, and **Next** goes to the next frame with one (the bar stays
-   as a single line while other frames still have suggestions). **Sure nodes
-   only** shows when some, but not all, of a pose's nodes are unsure.
-   **All** opens **AI suggested changes**, which lists them all, can put the least sure first, sets the
-   threshold, and has **Accept N fully sure** for every pose with no unsure node.
+Open the **AI labeling** panel. Its top line says whether an AI app is connected
+(**Set up** if not). Two banners say what's missing before the AI app can start:
+
+- **No skeleton yet.** **Create skeleton** opens the [Skeleton panel](guides/skeletons.md).
+  Or click **Copy setup prompt**, paste it into your AI app's chat and describe
+  your animal after it ("mouse, top view: snout, both ears, tail base"). The AI
+  app works out a skeleton with you — keypoints, the edges between them,
+  left/right pairs, and where each keypoint goes — and proposes it at the top of
+  the panel to **Accept** (one Undo step) or **Reject**.
+- **No frames to label.** The AI app labels the frames in the
+  [Suggestions](guides/suggestions.md) list that you haven't labeled. **Generate
+  20 frames** adds 20, spread evenly over your videos; **Open Suggestions** lets
+  you pick them another way.
+
+Then:
+
+1. **Label.** Click **Copy labeling prompt** and paste it into your AI app's chat
+   (many AI apps also list it as a slash command, `/label-suggested-frames`).
+   While the AI app is working, the panel says so, and its poses show up as they
+   arrive.
+2. **Review.** The panel shows the frame on screen: each proposed animal with
+   its keypoints, one row each, with a checkbox, the keypoint's name, and how sure
+   the AI app is (a bar and the number, rose below the threshold, 0.7 by
+   default). On the video each pose is drawn as an orange ghost with its node
+   names; unsure nodes have a larger rose ring and a **?** after their name.
+   Unsure keypoints start unchecked; pointing at a row rings that keypoint on the
+   video (and pointing at a keypoint on the video highlights its row), and
+   unchecking one fades it. To correct a keypoint, drag it on the video: it shows
+   as **moved**, stays checked, and is placed where you put it.
+3. **Accept.** **Accept & next** (++a++) places each animal's checked keypoints
+   (unchecked ones stay unplaced, for you to place; an animal with none checked is
+   dropped) and goes to the next frame with proposals. **Reject & next** (++x++)
+   drops them all. Each animal also has a checkbox beside its name: unticked, the
+   whole animal is dropped (half-ticked means only some of its keypoints are kept);
+   **×** drops it at once. **‹ ›** move between the frames with
+   proposals. Each accepted animal is its own Undo step. ++a++ and ++x++ work while
+   the panel is open.
+
+Under **More**:
+
+- **Unsure below** sets the threshold, and **Accept N fully sure poses** takes
+  every pose with no unsure keypoint at once.
+- **Keypoint descriptions**: a sentence for each node ("tail_base: where the fur
+  ends and the tail starts") and notes on hidden or out-of-frame parts, which every
+  AI app reads before placing a node. **Copy prompt** gets the AI app to draft them
+  with you; its proposal shows at the top of the panel to **Accept** or **Reject**.
+  They're kept for that skeleton in SLEAP's own settings on this computer (not in
+  the `.slp`), and show under each node in the [Skeleton panel](guides/skeletons.md).
+  **Export as Markdown…** saves them as a document; **Clear** removes them.
+- Other suggestions (track fixes, deletions, frames to label) open **AI suggested
+  changes**, the list of everything AI apps proposed.
 
 ### Accounts
 

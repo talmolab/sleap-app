@@ -75,30 +75,34 @@ export const PROMPTS: PromptDef[] = [
 4. When I agree, propose_labeling_protocol with the descriptions and notes. Remind me to accept it in SLEAP (AI suggested changes); it is then kept for this skeleton and shown in the Skeleton panel.`,
   },
   {
-    name: "label-suggested-frames",
-    title: "Label suggested frames",
-    description: "Go through frames on the suggestions list and propose poses for the animals on them, with how sure you are of each node, for the user to accept in SLEAP.",
+    name: "set-up-skeleton",
+    title: "Set up the skeleton",
+    description: "Work out the project's skeleton with the user from a description of their animal, and propose it (with where each keypoint goes) for the user to accept in SLEAP.",
     level: "suggest",
-    arguments: [{ name: "batch", description: "How many frames to go through (default 5)." }],
-    text: (a) =>
-      `Help me label up to ${count(a.batch, 5)} suggested frames in SLEAP.
-1. Call get_skeleton for the node names and the labeling protocol (descriptions and labeling_notes): place every node by its description. If there is none, say so and suggest the describe-keypoints prompt first. Then list_frames with filter "suggested". Prefer frames with no user labels yet.
-2. For each frame: get_frame (existing labels and predictions), then render_frame to see it (crops around each animal, levels for a dark one). If a prediction is close, propose_correction is better than starting over (find it with list_predictions_to_review).
-3. Otherwise pose each unlabeled animal, with a confidence per node: how likely it is within about a tenth of the animal's length of the right spot. Be honest: low for hidden, blurry or ambiguous nodes; SLEAP shows those to me first. Leave out nodes you can't see at all. Send several frames' poses together with propose_instances (positions in frame pixels, or a render_id with positions in that picture's pixels).
-4. Don't guess whole animals: if one is too blurry or occluded, skip it and say so.
-5. Finish with a short table: frame, animals proposed, unsure nodes. Remind me the proposals are on those frames in SLEAP as orange ghosts, unsure nodes marked, with Accept / Sure nodes only / Reject over the video.`,
+    arguments: [],
+    text: () =>
+      `Help me set up the skeleton for this SLEAP project, so you can then label frames for me.
+1. get_skeleton. If it already has nodes, stop and tell me (changing a skeleton is up to me, in SLEAP).
+2. render_frame on a frame or two (list_videos for frame counts) to see the animals and the camera view.
+3. Ask me what I want to track, unless I said so below. Then suggest a skeleton: keypoints that can be found on every frame (e.g. snout, ears, tail base), short lowercase names with no spaces, edges joining them, left/right pairs, and one sentence each on where the keypoint goes. Keep it small unless I ask for more.
+4. Show it to me as a table and let me change it. When I agree, propose_skeleton. Remind me to accept it at the top of SLEAP's AI labeling panel.
+
+My animal and what I want to track:`,
   },
   {
-    name: "test-labeling-accuracy",
-    title: "Test labeling accuracy",
-    description: "Label frames the user already labeled, without seeing their labels, and get scored against them: how far to trust your poses on this project.",
+    name: "label-suggested-frames",
+    title: "Label suggested frames",
+    description: "Propose a pose for each animal on the suggested frames, with how sure you are of each keypoint, for the user to review and accept in SLEAP's AI labeling panel.",
     level: "suggest",
-    arguments: [{ name: "frames", description: "How many frames (default 10)." }],
+    arguments: [{ name: "batch", description: "How many frames to go through (default 20)." }],
     text: (a) =>
-      `Test how accurately you label this SLEAP project.
-1. get_skeleton for the nodes and the labeling protocol (follow the descriptions), then start_accuracy_test with frames ${count(a.frames, 10)}. Its frames' poses are hidden from you; don't try to look them up.
-2. For each frame: render_frame (crops around each animal, levels for a dark one), then submit_test_poses with one pose per animal and an honest confidence per node.
-3. finish_accuracy_test, then tell me plainly: the overall score, the keypoints you got wrong most, and whether your confidence was meaningful (were your sure nodes more accurate than your unsure ones?). Say whether you'd trust yourself to prelabel this project, and for which keypoints I should check every frame.`,
+      `Label up to ${count(a.batch, 20)} suggested frames in SLEAP for me to review.
+1. get_skeleton: the keypoints to place and how (descriptions, labeling_notes). If it has no nodes, stop and tell me to set one up in SLEAP's AI labeling panel.
+2. list_frames with filter "suggested"; take the frames with no user labels. If there are none, stop and tell me to generate frames in SLEAP's AI labeling panel.
+3. For each frame: render_frame with grid true to see it and read positions in frame pixels (crops or levels when an animal is small or dark). Find every animal and place each keypoint by its description.
+4. Give each keypoint a confidence: how likely it is within about a tenth of the animal's length of the right spot. Be honest; low for hidden, blurry, overlapping or ambiguous keypoints (which end is the head?). I review the unsure ones first. Leave out keypoints you can't see at all, and skip an animal you can't make out (say so).
+5. Send the poses with propose_instances, several frames per call, positions in frame pixels; give an animal that needs a look a short reason.
+6. Finish with a short table (frame, animals, unsure keypoints), then tell me they're waiting in SLEAP's AI labeling panel, frame by frame: drag a point to fix it, tick the keypoints to keep, Accept & next (A).`,
   },
   {
     name: "train-and-evaluate",

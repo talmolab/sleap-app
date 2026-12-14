@@ -4,8 +4,10 @@
  * of, and a larger rose ring on each node it is unsure of, so the nodes that
  * need a look stand out before accepting. Each node is named beside it, as on
  * a pose (same size, same View switch), so the placement can be checked node
- * by node; an unsure node's name is rose and ends in "?". Nothing here is a
- * pose: the ghost can't be selected or dragged.
+ * by node; an unsure node's name is rose and ends in "?". A node the user
+ * unpicked (it won't be placed) is faded; the one they point at in the review
+ * list gets a white ring. Nothing here is a pose: the ghost can't be selected
+ * or dragged.
  */
 import { PROPOSAL_COLOR } from "./proposalGhost";
 
@@ -13,11 +15,31 @@ import { PROPOSAL_COLOR } from "./proposalGhost";
 export const UNSURE_COLOR = "#f43f5e";
 
 export interface NewInstanceGhost {
+  /** The proposal it draws. */
+  id: string;
   /** Per skeleton node, in image coords; null = not placed. */
-  nodes: Array<{ x: number; y: number; unsure: boolean } | null>;
+  nodes: Array<{ x: number; y: number; unsure: boolean; picked?: boolean; hover?: boolean } | null>;
   edges: Array<[number, number]>;
   /** Node names, in skeleton order. */
   names: string[];
+}
+
+/** The ghost node within `threshold` (image coords) of (x, y), nearest first; null if none. */
+export function hitGhostNode(ghosts: readonly NewInstanceGhost[], x: number, y: number, threshold: number): { id: string; node: string } | null {
+  let best: { id: string; node: string } | null = null;
+  let bestD = threshold;
+  for (const g of ghosts) {
+    for (let i = 0; i < g.nodes.length; i++) {
+      const n = g.nodes[i];
+      if (!n) continue;
+      const d = Math.hypot(n.x - x, n.y - y);
+      if (d <= bestD) {
+        bestD = d;
+        best = { id: g.id, node: g.names[i] };
+      }
+    }
+  }
+  return best;
 }
 
 export function renderNewInstanceGhosts(
@@ -44,14 +66,22 @@ export function renderNewInstanceGhosts(
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    ctx.globalAlpha = 0.95;
     for (const n of g.nodes) {
       if (!n) continue;
+      ctx.globalAlpha = n.picked === false ? 0.35 : 0.95;
       ctx.strokeStyle = n.unsure ? UNSURE_COLOR : PROPOSAL_COLOR;
       ctx.lineWidth = (n.unsure ? 2.5 : 2) / z;
       ctx.beginPath();
       ctx.arc(n.x, n.y, n.unsure ? r * 1.5 : r, 0, Math.PI * 2);
       ctx.stroke();
+      if (n.hover) {
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2 / z;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, (n.unsure ? r * 1.5 : r) + 4 / z, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
     if (opts.showLabels !== false) {
       const fontSize = (opts.nodeLabelSize ?? 12) / z;
@@ -65,7 +95,7 @@ export function renderNewInstanceGhosts(
         // Beside the ring, like a pose's node name, on a dark backing so it reads on bright footage.
         const x = n.x + (n.unsure ? r * 1.5 : r) + pad;
         const y = n.y - pad;
-        ctx.globalAlpha = 1;
+        ctx.globalAlpha = n.picked === false ? 0.45 : 1;
         ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
         ctx.fillRect(x - pad, y - fontSize - pad, ctx.measureText(text).width + pad * 2, fontSize + pad * 2);
         ctx.fillStyle = n.unsure ? UNSURE_COLOR : PROPOSAL_COLOR;

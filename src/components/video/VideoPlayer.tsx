@@ -195,9 +195,9 @@ import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backe
 import { Film, Frame, Hand, ImageOff, MousePointer2, SquareDashed, Tag, ZoomIn } from "lucide-react";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
-import { renderNewInstanceGhosts } from "@/canvas/newInstanceGhost";
+import { hitGhostNode, renderNewInstanceGhosts } from "@/canvas/newInstanceGhost";
+import { useAiChangeStore } from "@/stores/aiChangeStore";
 import { useAiInstanceProposals } from "@/hooks/useAiInstanceProposals";
-import { AiInstanceReviewBar } from "./AiInstanceReviewBar";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { isUnlabeledPoint, isViewOnlyLabels, markPointLabeled } from "@/lib/slpFormat";
 import {
@@ -357,8 +357,13 @@ export function VideoPlayer() {
   const qcOverlay = useQcFrameFlags();
   // the AI app's pending fixes on this frame (QC Review), drawn as ghost poses.
   const proposalGhosts = useProposalGhosts();
-  // New instances AI apps proposed for this frame, drawn as ghosts with a review bar.
-  const { proposals: aiInstanceProposals, ghosts: aiInstanceGhosts } = useAiInstanceProposals();
+  // New instances AI apps proposed for this frame, drawn as ghosts (reviewed in the AI labeling panel).
+  const { ghosts: aiInstanceGhosts } = useAiInstanceProposals();
+  // For the mouse handlers, without adding to their dependencies.
+  const aiGhostsRef = useRef(aiInstanceGhosts);
+  aiGhostsRef.current = aiInstanceGhosts;
+  // The proposed node being dragged to correct it, before it is accepted.
+  const ghostDragRef = useRef<{ id: string; node: string } | null>(null);
   // Compare Model Predictions: other models' poses on this frame (view only).
   const modelOverlay = useModelOverlayFrame();
   const modelLayers = modelOverlay.layers;
@@ -3495,6 +3500,18 @@ export function VideoPlayer() {
       // spacePanTracking.ts).
       if (isSpaceHeld) spacePanState.draggedWhileHeld = true;
 
+      // An AI app's proposed pose: grab one of its nodes to move it before accepting.
+      if (!isSpaceHeld && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && aiGhostsRef.current.length > 0) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        const hit = hitGhostNode(aiGhostsRef.current, p.x, p.y, (markerSize * 2) / (baseScale * zoom));
+        if (hit) {
+          e.preventDefault();
+          ghostDragRef.current = hit;
+          useAiChangeStore.getState().setHover(hit);
+          return;
+        }
+      }
+
       // Image-features ROI draw mode takes priority: drag to set the crop region.
       if (imageFeatureRoiDrawActive) {
         e.preventDefault();
@@ -3906,6 +3923,20 @@ export function VideoPlayer() {
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent) => {
+      // Dragging a proposed node: it follows the pointer (frame pixels in the proposal).
+      const ghostDrag = ghostDragRef.current;
+      if (ghostDrag) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        const st = useAppStore.getState();
+        const xy = toSourceCoords(st.video, p.x, p.y);
+        useAiChangeStore.getState().moveProposalNode(ghostDrag.id, ghostDrag.node, [xy[0], xy[1]]);
+        return;
+      }
+      // Over a proposed node: point at it in the AI labeling panel too.
+      if (aiGhostsRef.current.length > 0) {
+        const p = canvasToScene(e.clientX, e.clientY);
+        useAiChangeStore.getState().setHover(hitGhostNode(aiGhostsRef.current, p.x, p.y, (markerSize * 2) / (baseScale * zoom)));
+      }
       // Skeleton builder owns the move gesture in build mode (no fall-through to
       // pan/marquee/hover). Refs hold transient state; redraws via overlayVersion.
       if (skeletonBuildMode && skeleton) {
@@ -4293,6 +4324,11 @@ export function VideoPlayer() {
   );
 
   const handleMouseUp = useCallback(() => {
+    // End dragging a proposed node.
+    if (ghostDragRef.current) {
+      ghostDragRef.current = null;
+      return;
+    }
     // Skeleton builder: end any place-drag or connect-pen gesture.
     if (useAppStore.getState().skeletonBuildMode) {
       builderDragIdxRef.current = null;
@@ -5153,7 +5189,6 @@ export function VideoPlayer() {
         {/* Compare Model Predictions: hover label for a model pose. */}
         {!hoveredNode && !hoveredInstanceIdx && <ModelPoseHoverLabel containerRef={containerRef} />}
 
-        <AiInstanceReviewBar proposals={aiInstanceProposals} />
 
         {/* View controls overlay: reset-view button + zoom-level readout. The
             frame counter lives in the status bar only (was previously
