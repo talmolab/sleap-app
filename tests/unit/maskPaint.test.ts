@@ -61,6 +61,22 @@ describe("strokeRaster", () => {
     expect(area(edge)).toBeLessThan(Math.PI * 16);
   });
 
+  it("paints a square tip: one point is a 2r × 2r square", () => {
+    const r = strokeRaster([[25, 20]], 5, GRID, "square");
+    expect(area(r)).toBe(100);
+    expect(r[15 * W + 20]).toBe(1); // a corner pixel a disc would miss
+    expect(r[15 * W + 19]).toBe(0);
+  });
+
+  it("sweeps a square tip along a diagonal path", () => {
+    const r = strokeRaster([[10, 10], [30, 30]], 3, GRID, "square");
+    // A side-s square swept by (dx, dy) covers s² + (|dx| + |dy|)·s.
+    const expected = 6 * 6 + (20 + 20) * 6;
+    expect(Math.abs(area(r) - expected)).toBeLessThan(30);
+    expect(r[20 * W + 20]).toBe(1);
+    expect(r[27 * W + 20]).toBe(0);
+  });
+
   it("paints nothing for no points or a zero radius", () => {
     expect(area(strokeRaster([], 5, GRID))).toBe(0);
     expect(area(strokeRaster([[10, 10]], 0, GRID))).toBe(0);
@@ -140,6 +156,12 @@ describe("mask paint commands", () => {
     expect(lf.masks[0].area).toBeGreaterThan(first + 50);
     expect(ctx.undo()).toBe(true);
     expect(lf.masks[0].area).toBe(first);
+  });
+
+  it("PaintMask paints a square tip when asked", async () => {
+    const { lf } = setup();
+    await ctx.execute(PaintMask, { points: [[25, 20]], radius: 5, shape: "square", op: "add", index: null, ...frame });
+    expect(lf.masks[0].area).toBe(100);
   });
 
   it("PaintMask erases, makes a predicted mask a user one, and deletes a mask erased to nothing", async () => {

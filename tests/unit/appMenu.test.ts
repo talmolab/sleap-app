@@ -43,6 +43,7 @@ const BASE: MenuSnapshot = {
   polygonToolMode: false,
   polygonDrawsMasks: false,
   maskPaintTool: null,
+  brushSquare: false,
   roiPolyline: false,
   roiWholeVideo: true,
   hasSelectedRoi: false,

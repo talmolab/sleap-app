@@ -372,20 +372,27 @@ export function renderPolygonPreview(
 /**
  * Brush / eraser preview: the stroke being painted (a band `radius` wide each
  * side of its path, round ends) and a ring at the pointer showing the brush
- * size. Red for the eraser. Image coordinates; assumes the image transform is
- * applied.
+ * size, round or square (`square`: a square tip, side 2 × `radius`). Red for
+ * the eraser. Image coordinates; assumes the image transform is applied.
  */
 export function renderBrushPreview(
   ctx: CanvasRenderingContext2D,
   stroke: readonly [number, number][] | null,
   cursor: [number, number] | null,
   radius: number,
-  opts: { zoom: number; erase?: boolean },
+  opts: { zoom: number; erase?: boolean; square?: boolean },
 ): void {
   const px = 1 / Math.max(opts.zoom, 1e-6);
   const rgb = opts.erase ? "248, 113, 113" : "255, 255, 255";
   ctx.save();
-  if (stroke && stroke.length > 0) {
+  if (stroke && stroke.length > 0 && opts.square) {
+    // One square per stroke point (they're close together), filled as one
+    // path so overlaps don't darken.
+    ctx.beginPath();
+    for (const [x, y] of stroke) ctx.rect(x - radius, y - radius, radius * 2, radius * 2);
+    ctx.fillStyle = `rgba(${rgb}, 0.35)`;
+    ctx.fill("nonzero");
+  } else if (stroke && stroke.length > 0) {
     ctx.beginPath();
     ctx.moveTo(stroke[0][0], stroke[0][1]);
     // A lone point still draws a disc (round caps on a zero-length line).
@@ -399,7 +406,8 @@ export function renderBrushPreview(
   }
   if (cursor) {
     ctx.beginPath();
-    ctx.arc(cursor[0], cursor[1], radius, 0, Math.PI * 2);
+    if (opts.square) ctx.rect(cursor[0] - radius, cursor[1] - radius, radius * 2, radius * 2);
+    else ctx.arc(cursor[0], cursor[1], radius, 0, Math.PI * 2);
     ctx.lineWidth = 1.5 * px;
     ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
     ctx.stroke();

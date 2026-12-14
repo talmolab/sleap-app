@@ -186,6 +186,7 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       polygonToolMode: false,
       polygonDrawsMasks: false,
       maskPaintTool: null,
+      brushSquare: false,
       roiPolyline: false,
       roiWholeVideo: true,
       hasSelectedRoi: false,

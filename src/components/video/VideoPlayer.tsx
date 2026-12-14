@@ -219,7 +219,7 @@ import { useSkeletonStyles } from "@/hooks/useSkeletonStyles";
 import { SkeletonLegend } from "./SkeletonLegend";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
 import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
@@ -308,7 +308,7 @@ type LoadedFrame =
 
 /** Tooltip for the mask brush / eraser buttons. */
 export function maskToolHint(tool: "brush" | "eraser", on: boolean, size: number, key: string): string {
-  const sizeNote = `Size ${size} px (, and . to change)`;
+  const sizeNote = `Size ${size} px (, and . to change; round or square tip beside these buttons)`;
   if (!on) return tool === "brush" ? `Paint masks (${key})` : `Erase from masks (${key})`;
   return tool === "brush"
     ? `Brush on: drag to paint into the selected mask, or the mask you start on; elsewhere a new mask starts. ${sizeNote} (${key} or Esc to stop)`
@@ -453,6 +453,7 @@ export function VideoPlayer() {
   const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
   const maskPaintTool = useAppStore((s) => s.maskPaintTool);
   const brushSize = useAppStore((s) => s.brushSize);
+  const brushShape = useAppStore((s) => s.brushShape);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   const hoveredMaskIdx = useAppStore((s) => s.hoveredMaskIdx);
   const showRois = useAppStore((s) => s.showRois);
@@ -2971,6 +2972,7 @@ export function VideoPlayer() {
       renderBrushPreview(ctx, brushStroke, brushCursor, brushSize / 2, {
         zoom: baseScale * zoom,
         erase: maskPaintTool === "eraser",
+        square: brushShape === "square",
       });
     };
 
@@ -3268,6 +3270,7 @@ export function VideoPlayer() {
     brushStroke,
     brushCursor,
     brushSize,
+    brushShape,
     renderedRois,
     roiDrag,
     roiHoverVertex,
@@ -5002,6 +5005,7 @@ export function VideoPlayer() {
         commandContext.execute(PaintMask, {
           points: stroke.map(([x, y]) => toSourceCoords(v, x, y) as Pt),
           radius: st.brushSize / 2,
+          shape: st.brushShape,
           op: st.maskPaintTool === "eraser" ? "cut" : "add",
           index: brushTargetRef.current,
           height: h,
@@ -6051,6 +6055,28 @@ export function VideoPlayer() {
                 </TooltipContent>
               </Tooltip>
             ))}
+            {/* Brush tip, while the brush or eraser is on: round or square. */}
+            {maskPaintTool && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="secondary"
+                    size="icon-xs"
+                    className="pointer-events-auto rounded-md bg-black/60 border-none text-white hover:bg-black/70 hover:text-white"
+                    aria-label={brushShape === "square" ? "Square brush tip" : "Round brush tip"}
+                    onClick={() => {
+                      const st = useAppStore.getState();
+                      st.set("brushShape", st.brushShape === "square" ? "round" : "square");
+                    }}
+                  >
+                    {brushShape === "square" ? <Square /> : <Circle />}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="top">
+                  <p>{brushShape === "square" ? "Square tip: click for round" : "Round tip: click for square"}</p>
+                </TooltipContent>
+              </Tooltip>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

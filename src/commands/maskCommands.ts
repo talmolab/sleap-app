@@ -170,8 +170,9 @@ export const AddMaskPolygon: Command = {
 
 /**
  * One brush or eraser stroke. Params: `points` (the stroke's path, source
- * coordinates), `radius` (source pixels), `op` ("add" | "cut"), `index` (the
- * mask to paint, or null), and the displayed frame's `height` / `width` /
+ * coordinates), `radius` (source pixels; half the side of a square tip),
+ * `shape` ("round", the default, | "square"), `op` ("add" | "cut"), `index`
+ * (the mask to paint, or null), and the displayed frame's `height` / `width` /
  * `offset` for a new mask.
  *
  * Painting ("add") with no mask given starts a new user mask, selected so the
@@ -190,6 +191,7 @@ export const PaintMask: Command = {
         : null;
     const radius = Number(params?.radius);
     const op = params?.op === "cut" ? "cut" : params?.op === "add" ? "add" : null;
+    const shape = params?.shape === "square" ? "square" : "round";
     if (!points || points.length === 0 || !(radius > 0) || !op) return;
     const index = params?.index === null || params?.index === undefined ? null : Number(params.index);
 
@@ -197,7 +199,7 @@ export const PaintMask: Command = {
       if (op === "cut") return;
       const grid = frameGridParam(params);
       if (!grid) return;
-      const raster = strokeRaster(points, radius, grid);
+      const raster = strokeRaster(points, radius, grid, shape);
       if (isEmptyRaster(raster)) return;
       const lf = currentFrame(ctx, true);
       if (!lf) return;
@@ -212,9 +214,9 @@ export const PaintMask: Command = {
     const lf = currentFrame(ctx);
     const mask = lf && Number.isInteger(index) ? lf.masks[index] : undefined;
     if (!lf || !mask) return;
-    const shape = strokeRaster(points, radius, gridOf(mask));
-    if (isEmptyRaster(shape)) return;
-    const next = combineRasters(mask.data, shape, op);
+    const stroke = strokeRaster(points, radius, gridOf(mask), shape);
+    if (isEmptyRaster(stroke)) return;
+    const next = combineRasters(mask.data, stroke, op);
     if (isEmptyRaster(next)) {
       lf.masks.splice(index, 1);
       ctx.state.set("selectedMaskIdx", null);

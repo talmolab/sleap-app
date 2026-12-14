@@ -39,12 +39,32 @@ export function polygonRaster(points: readonly Pt[], grid: MaskGrid): Uint8Array
   return rasterizeGeometry({ type: "Polygon", coordinates: [ring] }, grid.height, grid.width);
 }
 
+/** Brush tip: a disc, or an axis-aligned square (side = 2 × radius). */
+export type BrushShape = "round" | "square";
+
+/** The `t` in [0, 1] where `lo <= c - (a + t * d) <= hi`, as [t0, t1]; null when none. */
+function axisRange(c: number, a: number, d: number, r: number): [number, number] | null {
+  if (d === 0) return Math.abs(c - a) <= r ? [0, 1] : null;
+  const t0 = (c - a - r) / d;
+  const t1 = (c - a + r) / d;
+  const lo = Math.max(0, Math.min(t0, t1));
+  const hi = Math.min(1, Math.max(t0, t1));
+  return lo <= hi ? [lo, hi] : null;
+}
+
 /**
- * A brush stroke on `grid`: every pixel whose center lies within `radius`
- * (source pixels) of the path through `points` (source coordinates). One
- * point paints a disc. Pixels are sampled at their centers, as polygons are.
+ * A brush stroke on `grid`: every pixel whose center the brush tip covers
+ * somewhere along the path through `points` (source coordinates). A round tip
+ * covers what lies within `radius` (source pixels) of the path; a square one,
+ * what a square of side 2 × `radius` centered on the path covers. One point
+ * paints one tip. Pixels are sampled at their centers, as polygons are.
  */
-export function strokeRaster(points: readonly Pt[], radius: number, grid: MaskGrid): Uint8Array {
+export function strokeRaster(
+  points: readonly Pt[],
+  radius: number,
+  grid: MaskGrid,
+  shape: BrushShape = "round",
+): Uint8Array {
   const out = new Uint8Array(grid.height * grid.width);
   if (points.length === 0 || !(radius > 0)) return out;
   const [sx, sy] = grid.scale;
@@ -71,6 +91,14 @@ export function strokeRaster(points: readonly Pt[], radius: number, grid: MaskGr
       const y = srcY(r);
       for (let c = c0; c <= c1; c++) {
         const x = srcX(c);
+        if (shape === "square") {
+          // Some square on the segment covers (x, y): the t ranges where it
+          // does on each axis overlap.
+          const tx = axisRange(x, a[0], dx, radius);
+          const ty = tx && axisRange(y, a[1], dy, radius);
+          if (tx && ty && Math.max(tx[0], ty[0]) <= Math.min(tx[1], ty[1])) out[r * grid.width + c] = 1;
+          continue;
+        }
         const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2)) : 0;
         const ex = x - (a[0] + t * dx);
         const ey = y - (a[1] + t * dy);

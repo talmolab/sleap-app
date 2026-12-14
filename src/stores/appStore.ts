@@ -41,6 +41,7 @@ import type { CropRect } from "@/lib/imageFeaturesCore";
 import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
 import type { PixelDtype } from "@talmolab/sleap-io.js";
 import type { RoiKey, RoiShape } from "@/lib/roiGeometry";
+import type { BrushShape } from "@/lib/maskPolygon";
 import type { PoseMaskSettings } from "@/lib/poseMasks";
 import {
   mergeVideoPrefixSwap,
@@ -914,8 +915,10 @@ export interface AppState extends PoseStyleState {
    * the selected mask (the brush starts a new mask when none is selected).
    */
   maskPaintTool: "brush" | "eraser" | null;
-  /** Brush / eraser diameter, in frame pixels. Persisted. */
+  /** Brush / eraser diameter (a square tip's side), in frame pixels. Persisted. */
   brushSize: number;
+  /** Brush / eraser tip: round or square. Persisted. */
+  brushShape: BrushShape;
   /** Index into the current frame's `masks` of the selected mask, or null. */
   selectedMaskIdx: number | null;
   /** Mask under the pointer in the Masks list, highlighted on the canvas. */
@@ -1201,6 +1204,7 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "samForBoxes",
   "polygonDrawsMasks",
   "brushSize",
+  "brushShape",
   "nodeLabelSize",
   "showLabels",
   "showEdges",
@@ -1619,6 +1623,7 @@ export const useAppStore = create<AppState>()(
       polygonDrawsMasks: false,
       maskPaintTool: null,
       brushSize: 16,
+      brushShape: "round" as BrushShape,
       selectedMaskIdx: null,
       hoveredMaskIdx: null,
       maskSwatches: [],
