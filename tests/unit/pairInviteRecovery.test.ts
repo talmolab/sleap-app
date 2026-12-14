@@ -420,4 +420,39 @@ describe("pairInvite: local WebSocket claim", () => {
     await session.cancel();
     expect(paired[0]!.transport).toBe("ws");
   });
+
+  it("never asks to approve a worker SLEAP is already paired with", async () => {
+    // A paired worker listening on 9631 doesn't hold this invite: approving it
+    // could only fail, and the next poll would ask again (a card loop).
+    const offers: PairInvitePendingOffer[] = [];
+    const asked: string[] = [];
+    let claims = 0;
+
+    const session = await startPairInviteSession({
+      irohAvailable: false,
+      pollIntervalMs: 20,
+      onPaired: () => {},
+      onOffer: (o) => offers.push(o),
+      isKnownWorker: (nodeId) => {
+        asked.push(nodeId);
+        return true;
+      },
+      createSocket: () => {
+        const socket = new FakeWorkerSocket({
+          handleRequest: async (method) => {
+            if (method === "pair.claim") claims++;
+            return { error: { code: "proto.unknown_method", msg: method } };
+          },
+        });
+        queueMicrotask(() => socket.simulateOpen());
+        return socket;
+      },
+    });
+    session.armLocalPolling();
+
+    await waitFor(() => asked.length >= 3, 10_000);
+    await session.cancel();
+    expect(offers).toHaveLength(0);
+    expect(claims).toBe(0);
+  });
 });

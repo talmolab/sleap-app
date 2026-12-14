@@ -276,6 +276,12 @@ export interface StartPairInviteOptions {
   onExpired?: () => void;
   /** Optional non-fatal status/error callback. */
   onError?: (message: string) => void;
+  /**
+   * Whether SLEAP is already paired with this worker node. Local polling
+   * never offers such a worker for approval: it can't hold this invite, so
+   * approving could only fail, and every poll would ask again.
+   */
+  isKnownWorker?: (nodeId: string) => boolean;
   /** Lifetime in seconds (default: 3600 = 60 min). */
   ttlSecs?: number;
   /** Localhost WS port to embed/poll (default: 9631). */
@@ -825,6 +831,7 @@ export async function startPairInviteSession(
         if (cancelled || claimed) return;
         const nodeId = client.peerNodeId;
         if (!nodeId || declinedLocalNodeIds.has(nodeId)) return;
+        if (opts.isKnownWorker?.(nodeId)) return;
 
         const completeLocalClaim = async () => {
           try {
