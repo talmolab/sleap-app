@@ -221,6 +221,7 @@ import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
 import { Film, Frame, Hand, ImageOff, MousePointer2, Pentagon, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
 import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
+import { useSamQueueStore } from "@/lib/sam/samQueue";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
 import { hitGhostNode, renderNewInstanceGhosts } from "@/canvas/newInstanceGhost";
@@ -437,6 +438,7 @@ export function VideoPlayer() {
   const areaDeleteMode = useAppStore((s) => s.areaDeleteMode);
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
   const samForBoxes = useAppStore((s) => s.samForBoxes);
+  const samPendingBoxes = useSamQueueStore((s) => s.pending);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
@@ -2255,6 +2257,7 @@ export function VideoPlayer() {
       // An accepted prediction stays on the frame, hidden behind its label.
       hidden: usedPredictedBoxes(labeledFrame),
       selected: selectedBboxIdx !== null ? boxes[selectedBboxIdx] ?? null : null,
+      pending: samPendingBoxes,
       toImage: (x, y) => toImageCoords(video, x, y),
       ignoreCategory: ignore,
       colorFor: (box, idx) =>
@@ -2286,6 +2289,7 @@ export function VideoPlayer() {
     trackColorOverrides,
     overlayVersion,
     selectedBboxIdx,
+    samPendingBoxes,
   ]);
   renderedBboxesRef.current = renderedBboxes;
 
@@ -4947,7 +4951,7 @@ export function VideoPlayer() {
             const now = useAppStore.getState();
             const idx = now.selectedBboxIdx;
             const box = idx !== null ? now.labeledFrame?.bboxes[idx] : undefined;
-            if (box) void segmentBoxWithSam(box);
+            if (box) segmentBoxWithSam(box);
           });
         }
         return;

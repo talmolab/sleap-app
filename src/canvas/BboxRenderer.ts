@@ -39,6 +39,8 @@ export interface RenderedBbox {
   isIgnore?: boolean;
   /** A COCO crowd box (`metadata.iscrowd`): never a training target. */
   isCrowd?: boolean;
+  /** Waiting for a SAM mask (lib/sam/samQueue.ts): tagged "mask…". */
+  isPending?: boolean;
 }
 
 /** True when any corner is NaN (sleap-io's degenerate/empty box). */
@@ -62,6 +64,8 @@ export interface BuildBboxOptions {
   ignoreCategory?: string | null;
   /** Boxes not to draw: predictions a label took over (lib/usedPredictions). */
   hidden?: ReadonlySet<BoundingBox>;
+  /** Boxes waiting for a SAM mask. */
+  pending?: ReadonlySet<BoundingBox>;
 }
 
 /** Turn a frame's boxes into image-space geometry. Empty and `hidden` boxes are skipped. */
@@ -87,20 +91,26 @@ export function buildRenderedBboxes(
       isSelected: !!opts.selected && box === opts.selected,
       isIgnore: !!opts.ignoreCategory && box.category === opts.ignoreCategory,
       isCrowd: isCrowdBox(box),
+      isPending: opts.pending?.has(box) ?? false,
     });
   });
   return out;
 }
 
-/** Text drawn above a box: label and/or score. Null when there's nothing to show. */
-export function bboxCaption(box: RenderedBbox): string | null {
+/**
+ * Text drawn above a box: label and/or score, then "mask…" while it waits for
+ * SAM. Null when there's nothing to show. With `showLabels` off only the
+ * pending tag shows: it is status, not a label.
+ */
+export function bboxCaption(box: RenderedBbox, showLabels = true): string | null {
   const score =
     box.score !== undefined && Number.isFinite(box.score)
       ? box.score.toFixed(2)
       : null;
   const label = box.isIgnore ? `${box.label ?? ""} (ignore)`.trim() : box.isCrowd ? `${box.label ?? ""} (crowd)`.trim() : box.label;
-  if (label && score) return `${label} ${score}`;
-  return label ?? score;
+  const text = showLabels ? (label && score ? `${label} ${score}` : (label ?? score)) : null;
+  if (!box.isPending) return text;
+  return text ? `${text} · mask…` : "mask…";
 }
 
 export interface BboxRenderOptions {
@@ -153,7 +163,7 @@ export function renderBboxes(
     );
     ctx.stroke();
 
-    const caption = opts.showLabels && !box.isDerived ? bboxCaption(box) : null;
+    const caption = box.isDerived ? null : bboxCaption(box, opts.showLabels);
     if (caption) {
       const fontPx = 11 * px;
       ctx.setLineDash([]);

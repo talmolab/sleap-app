@@ -21,6 +21,7 @@ import {
   encodeRle,
   type BoundingBox,
   type Instance,
+  type Video,
   type SegmentationMask,
 } from "@talmolab/sleap-io.js";
 import { toast } from "@/lib/notify";
@@ -184,22 +185,30 @@ export const AcceptMask: Command = {
 };
 
 /**
- * Add the mask SAM segmented inside a box on the current frame, as a
- * predicted mask carrying SAM's score. Params: `box` (the box object, which
- * must still be on the current frame), `raster` (binary, `height` x `width`,
- * the displayed frame's grid), `offset` (source position of the grid's
- * top-left, e.g. a crop's origin) and `score`.
+ * Add the mask SAM segmented inside a box, as a predicted mask carrying SAM's
+ * score, on the frame the box is on. Params: `box` (the box object, which must
+ * still be on that frame), `video` / `frameIdx` (that frame; default the
+ * current one), `raster` (binary, `height` x `width`, the frame's displayed
+ * grid), `offset` (source position of the grid's top-left, e.g. a crop's
+ * origin) and `score`.
  *
- * The mask takes the box's instance, track, category and name, so the box
- * and its mask stay paired (there is no direct box-mask link in SLP). It is
- * selected, so Shift / Alt polygons refine it straight away, and the Masks
- * list's ✓ turns it into a user mask.
+ * SAM answers in the background (lib/sam/samQueue.ts), so the user may have
+ * moved on: the edit then lands on the box's frame, not the one on screen, with
+ * its own single-frame undo step (undo goes back there). On the current frame
+ * the mask is selected, so Shift / Alt polygons refine it straight away.
+ *
+ * The mask takes the box's instance, track, category and name, so the box and
+ * its mask stay paired (there is no direct box-mask link in SLP).
  */
 export const SegmentBoxWithSAM: Command = {
   name: "SegmentBoxWithSAM",
   topics: TOPICS,
+  skipAutoSnapshot: true,
   execute(ctx, params) {
-    const lf = currentFrame(ctx);
+    const { labels } = ctx.state;
+    const video = (params?.video as Video | undefined) ?? ctx.state.video;
+    const frameIdx = params?.frameIdx !== undefined ? Number(params.frameIdx) : ctx.state.frameIdx;
+    const lf = labels && video ? (labels.find({ video, frameIdx })[0] ?? null) : null;
     const box = params?.box as BoundingBox | undefined;
     const raster = params?.raster;
     const height = Math.round(Number(params?.height));
@@ -207,13 +216,14 @@ export const SegmentBoxWithSAM: Command = {
     if (!lf || !box || !lf.bboxes.includes(box)) return;
     if (!(raster instanceof Uint8Array) || !(height > 0) || !(width > 0) || raster.length !== height * width) return;
     if (isEmptyRaster(raster)) {
-      toast.info("SAM found nothing inside that box.");
+      toast.info(`SAM found nothing inside a box on frame ${frameIdx + 1}.`);
       return;
     }
     const off = params?.offset as [number, number] | undefined;
     const offset: [number, number] =
       off && Number.isFinite(off[0]) && Number.isFinite(off[1]) ? [off[0], off[1]] : [0, 0];
     const score = Number(params?.score);
+    const snapshot = ctx.takeFrameSnapshot("SegmentBoxWithSAM", video, frameIdx);
     lf.masks.push(
       new PredictedSegmentationMask({
         rleCounts: encodeRle(raster, height, width),
@@ -228,8 +238,14 @@ export const SegmentBoxWithSAM: Command = {
         source: "sam3",
       }),
     );
-    ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
-    touched(ctx, lf);
+    ctx.pushUndoSnapshot(snapshot);
+    if (video === ctx.state.video && frameIdx === ctx.state.frameIdx) {
+      ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
+      touched(ctx, lf);
+    } else {
+      ctx.state.bumpOverlayVersion();
+      ctx.state.markChanged();
+    }
   },
 };
 
