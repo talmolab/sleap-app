@@ -1,11 +1,20 @@
 /**
- * Suggest tools beyond QC fixes and corrections: propose a new instance, a
- * track fix, deleting instances, or frames to label. Nothing changes until
- * the user accepts in SLEAP's "AI suggested changes" dialog.
+ * Suggest tools beyond QC fixes and corrections: propose a new instance (or
+ * many at once, with how sure the AI app is of each node), a track fix,
+ * deleting instances, frames to label, or the project's keypoint descriptions.
+ * Nothing changes until the user accepts in SLEAP's "AI suggested changes"
+ * dialog.
  */
-import { changeNow, useAiChangeStore, type AiChange, type ChangeKind } from "@/stores/aiChangeStore";
+import {
+  changeNow,
+  useAiChangeStore,
+  type AiChange,
+  type ChangeKind,
+  type ProposeExtras,
+} from "@/stores/aiChangeStore";
+import { MAX_DESCRIPTION, MAX_NOTES } from "@/stores/labelingProtocolStore";
 import { AutomationError } from "./errors";
-import { INSTANCE_ID, MAX_TRACK_NAME, NODES_SCHEMA, type EditOp, type NodePositions } from "./edits";
+import { INSTANCE_ID, MAX_TRACK_NAME, NODES_SCHEMA, planEdits, type EditOp, type NodePositions } from "./edits";
 import { textResult, type JsonSchema, type Tool, type ToolContext } from "./registry";
 import { editInFramePixels } from "./render";
 import { requireLabels } from "./qcFlags";
@@ -26,14 +35,60 @@ const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, ma
 
 const PROPOSE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
-function propose(kind: ChangeKind, ops: EditOp[], args: Record<string, unknown>, ctx: ToolContext) {
-  const c = useAiChangeStore.getState().propose(kind, ops, args.reason as string, ctx.client);
+function propose(kind: ChangeKind, ops: EditOp[], args: Record<string, unknown>, ctx: ToolContext, extras?: ProposeExtras) {
+  const c = useAiChangeStore.getState().propose(kind, ops, args.reason as string, ctx.client, extras);
   return textResult({
     proposal_id: c.id,
     status: "pending",
     will: c.summary,
     message: "Proposed. Nothing changes until the user accepts it in SLEAP (AI suggested changes).",
   });
+}
+
+/** How sure the AI app is of each node it places. */
+export const CONFIDENCE_ARG: JsonSchema = {
+  type: "object",
+  description:
+    'Optional: node name → how likely (0 to 1) that node is within about a tenth of the animal\'s length of the right spot. Give one for every node you place; SLEAP marks nodes below the user\'s threshold (default 0.7) as unsure and shows them first, so be honest: low for hidden, blurry or ambiguous nodes. Example: {"nose": 0.95, "tail_tip": 0.4}.',
+  additionalProperties: { type: "number", minimum: 0, maximum: 1 },
+};
+
+/** Check a confidence map against the nodes it describes. */
+export function checkConfidence(raw: unknown, nodes: NodePositions, what: string): Record<string, number> | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new AutomationError("BAD_INPUT", `${what}: confidence should be an object of node name → number.`);
+  }
+  const out: Record<string, number> = {};
+  for (const [name, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!(name in nodes) || nodes[name] === null) {
+      throw new AutomationError("BAD_INPUT", `${what}: confidence for "${name}", which this pose doesn't place.`);
+    }
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1) {
+      throw new AutomationError("BAD_INPUT", `${what}: confidence for "${name}" should be a number from 0 to 1.`);
+    }
+    out[name] = v;
+  }
+  return out;
+}
+
+/** One new instance as stored: frame pixels, confidence checked. */
+function instanceProposal(args: Record<string, unknown>, tool: string, what: string) {
+  // Stored in frame pixels, so the proposal doesn't depend on the render being remembered.
+  const op = editInFramePixels(
+    requireLabels(),
+    {
+      op: "add_instance",
+      video: args.video as number,
+      frame: args.frame as number,
+      nodes: args.nodes as NodePositions,
+      track: (args.track as string) ?? null,
+      render_id: args.render_id as string | undefined,
+    },
+    tool,
+  );
+  const confidence = checkConfidence(args.confidence, args.nodes as NodePositions, what);
+  return { op, confidence };
 }
 
 export const proposeInstanceTool: Tool = {
@@ -49,6 +104,7 @@ export const proposeInstanceTool: Tool = {
       nodes: NODES_SCHEMA as unknown as JsonSchema,
       render_id: RENDER_ID_ARG,
       track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
+      confidence: CONFIDENCE_ARG,
       reason: REASON_ARG,
     },
     required: ["video", "frame", "nodes", "reason"],
@@ -56,20 +112,120 @@ export const proposeInstanceTool: Tool = {
   },
   annotations: { title: "Propose an instance", ...PROPOSE },
   async handler(args, ctx) {
-    // Stored in frame pixels, so the proposal doesn't depend on the render being remembered.
-    const op = editInFramePixels(
-      requireLabels(),
-      {
-        op: "add_instance",
-        video: args.video as number,
-        frame: args.frame as number,
-        nodes: args.nodes as NodePositions,
-        track: (args.track as string) ?? null,
-        render_id: args.render_id as string | undefined,
+    const { op, confidence } = instanceProposal(args, "propose_instance", "propose_instance");
+    return propose("instance", [op], args, ctx, { confidence });
+  },
+};
+
+/** Most instances one propose_instances call may carry. */
+export const MAX_BATCH_INSTANCES = 50;
+
+export const proposeInstancesTool: Tool = {
+  name: "propose_instances",
+  level: "suggest",
+  description: `Like propose_instance for up to ${MAX_BATCH_INSTANCES} new instances at once, on any frames: use it when labeling many frames, so they arrive in one call. Each becomes its own proposal the user accepts or rejects. All or nothing: if one can't be proposed (unknown node, frame out of range, ...), none are, and the error says which.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      instances: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_BATCH_INSTANCES,
+        items: {
+          type: "object",
+          properties: {
+            video: { type: "integer", minimum: 0 },
+            frame: { type: "integer", minimum: 0 },
+            nodes: NODES_SCHEMA as unknown as JsonSchema,
+            render_id: RENDER_ID_ARG,
+            track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
+            confidence: CONFIDENCE_ARG,
+            reason: { ...REASON_ARG, description: "Optional: why, for this one (else the call's reason)." },
+          },
+          required: ["video", "frame", "nodes"],
+          additionalProperties: false,
+        },
       },
-      "propose_instance",
-    );
-    return propose("instance", [op], args, ctx);
+      reason: REASON_ARG,
+    },
+    required: ["instances", "reason"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Propose instances", ...PROPOSE },
+  async handler(args, ctx) {
+    const items = args.instances as Array<Record<string, unknown>>;
+    if (!Array.isArray(items) || items.length === 0) throw new AutomationError("BAD_INPUT", "No instances given.");
+    if (items.length > MAX_BATCH_INSTANCES) throw new AutomationError("BAD_INPUT", `At most ${MAX_BATCH_INSTANCES} instances at once.`);
+    const store = useAiChangeStore.getState();
+    // Check every one before storing any, so the call is all or nothing.
+    const checked = items.map((it, n) => {
+      const what = `instances[${n}] (video ${String(it.video)} frame ${String(it.frame)})`;
+      try {
+        const { op, confidence } = instanceProposal(it, "propose_instances", what);
+        planEdits(requireLabels(), [op]);
+        return { op, confidence, reason: (it.reason as string | undefined) ?? (args.reason as string) };
+      } catch (e) {
+        if (e instanceof AutomationError) throw new AutomationError(e.code, e.message.startsWith(what) ? e.message : `${what}: ${e.message}`);
+        throw e;
+      }
+    });
+    const made = checked.map((c) => store.propose("instance", [c.op], c.reason, ctx.client, { confidence: c.confidence }));
+    return textResult({
+      proposed: made.map((c) => ({ proposal_id: c.id, will: c.summary })),
+      status: "pending",
+      message: `Proposed ${made.length}. Nothing changes until the user accepts them in SLEAP (AI suggested changes).`,
+    });
+  },
+};
+
+export const proposeLabelingProtocolTool: Tool = {
+  name: "propose_labeling_protocol",
+  level: "suggest",
+  description: `Propose the project's labeling protocol: a plain-language description of where each keypoint goes (e.g. "tail_base": "where the fur ends and the tail starts, on the midline"), and optional notes on labeling with it (how to treat hidden or out-of-frame parts). Write them with the user: ask what each keypoint means rather than guessing, and show them before proposing. Once the user accepts, SLEAP keeps them for this skeleton (in its settings on this computer, for every project with the skeleton), and get_skeleton returns them to every AI app, so every session places keypoints by the same definition. Only the nodes listed change; "" removes a description. At most ${MAX_DESCRIPTION} characters a description, ${MAX_NOTES} for the notes.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      skeleton: { type: "integer", minimum: 0, description: "Skeleton index from get_skeleton (default 0)." },
+      descriptions: {
+        type: "object",
+        description: "Node name → description.",
+        additionalProperties: { type: "string", maxLength: MAX_DESCRIPTION },
+      },
+      notes: { type: "string", maxLength: MAX_NOTES, description: 'Optional: notes on labeling with this skeleton; "" clears them.' },
+      reason: REASON_ARG,
+    },
+    required: ["descriptions", "reason"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Propose keypoint descriptions", ...PROPOSE },
+  async handler(args, ctx) {
+    const labels = requireLabels();
+    const idx = (args.skeleton as number | undefined) ?? 0;
+    const skeleton = labels.skeletons[idx];
+    if (!skeleton) throw new AutomationError("BAD_INPUT", `No skeleton ${idx}; the project has ${labels.skeletons.length}.`);
+    const raw = args.descriptions;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new AutomationError("BAD_INPUT", "descriptions should be an object of node name → text.");
+    }
+    const descriptions: Record<string, string> = {};
+    for (const [name, text] of Object.entries(raw as Record<string, unknown>)) {
+      if (!skeleton.nodeNames.includes(name)) {
+        throw new AutomationError("BAD_INPUT", `No node "${name}". Nodes: ${skeleton.nodeNames.join(", ")}.`);
+      }
+      if (typeof text !== "string" || text.length > MAX_DESCRIPTION) {
+        throw new AutomationError("BAD_INPUT", `"${name}": a description is text of at most ${MAX_DESCRIPTION} characters.`);
+      }
+      descriptions[name] = text;
+    }
+    const notes = args.notes as string | undefined;
+    if (notes !== undefined && (typeof notes !== "string" || notes.length > MAX_NOTES)) {
+      throw new AutomationError("BAD_INPUT", `notes: text of at most ${MAX_NOTES} characters.`);
+    }
+    if (Object.keys(descriptions).length === 0 && notes === undefined) {
+      throw new AutomationError("BAD_INPUT", "Give at least one description, or notes.");
+    }
+    const skeletonName = skeleton.name?.trim() || `skeleton ${idx}`;
+    return propose("protocol", [], args, ctx, { protocol: { skeleton, skeletonName, descriptions, notes } });
   },
 };
 
@@ -149,10 +305,17 @@ export function describeChange(c: AiChange, state: string) {
     kind: c.kind,
     status: state,
     video: now.videoIdx,
-    frame: c.frameIdx,
+    frame: c.video ? c.frameIdx : null,
     reason: c.reason,
     will: now.summary,
   };
 }
 
-export const SUGGEST_TOOLS: Tool[] = [proposeInstanceTool, proposeTrackFixTool, proposeDeleteTool, proposeFramesToLabelTool];
+export const SUGGEST_TOOLS: Tool[] = [
+  proposeInstanceTool,
+  proposeInstancesTool,
+  proposeTrackFixTool,
+  proposeDeleteTool,
+  proposeFramesToLabelTool,
+  proposeLabelingProtocolTool,
+];

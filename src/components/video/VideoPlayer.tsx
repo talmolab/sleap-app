@@ -195,6 +195,9 @@ import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backe
 import { Film, Frame, Hand, ImageOff, MousePointer2, SquareDashed, Tag, ZoomIn } from "lucide-react";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
+import { renderNewInstanceGhosts } from "@/canvas/newInstanceGhost";
+import { useAiInstanceProposals } from "@/hooks/useAiInstanceProposals";
+import { AiInstanceReviewBar } from "./AiInstanceReviewBar";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { isUnlabeledPoint, isViewOnlyLabels, markPointLabeled } from "@/lib/slpFormat";
 import {
@@ -354,6 +357,8 @@ export function VideoPlayer() {
   const qcOverlay = useQcFrameFlags();
   // the AI app's pending fixes on this frame (QC Review), drawn as ghost poses.
   const proposalGhosts = useProposalGhosts();
+  // New instances AI apps proposed for this frame, drawn as ghosts with a review bar.
+  const { proposals: aiInstanceProposals, ghosts: aiInstanceGhosts } = useAiInstanceProposals();
   // Compare Model Predictions: other models' poses on this frame (view only).
   const modelOverlay = useModelOverlayFrame();
   const modelLayers = modelOverlay.layers;
@@ -2510,7 +2515,15 @@ export function VideoPlayer() {
       // The ROI + builder overlays are independent of instance rendering — still
       // draw them (persisted region / live rubber-band / scratch skeleton).
       const hasRoi = video ? imageFeatureRois.has(video) : false;
-      if (imageFeatureRoiDrawActive || hasRoi || skeletonBuildMode || zoomBox || modelLayers.length > 0 || bboxPreview) {
+      if (
+        imageFeatureRoiDrawActive ||
+        hasRoi ||
+        skeletonBuildMode ||
+        zoomBox ||
+        modelLayers.length > 0 ||
+        bboxPreview ||
+        aiInstanceGhosts.length > 0
+      ) {
         ctx.save();
         applyImageTransform();
         paintModelOverlay();
@@ -2519,6 +2532,8 @@ export function VideoPlayer() {
         paintZoomBox();
         // A box being drawn on a frame with no labels yet (e.g. a new video).
         if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
+        // New instances AI apps proposed here (usually a frame with no labels yet).
+        if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize });
         ctx.restore();
       }
       return;
@@ -2616,6 +2631,9 @@ export function VideoPlayer() {
 
     // the AI app's proposed fixes: the pose after each, dashed, over the instance.
     if (proposalGhosts.length > 0) renderProposalGhosts(ctx, instances, proposalGhosts, renderOpts);
+
+    // New instances AI apps proposed here: ghosts, with the unsure nodes marked.
+    if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, renderOpts);
 
     // Compute effective selection (includes live marquee preview)
     let effectiveSelection = selectedNodes;
@@ -2771,6 +2789,7 @@ export function VideoPlayer() {
     skeleton,
     qcOverlay,
     proposalGhosts,
+    aiInstanceGhosts,
     modelLayers,
     modelOverlay,
     selectedModelId,
@@ -5133,6 +5152,8 @@ export function VideoPlayer() {
 
         {/* Compare Model Predictions: hover label for a model pose. */}
         {!hoveredNode && !hoveredInstanceIdx && <ModelPoseHoverLabel containerRef={containerRef} />}
+
+        <AiInstanceReviewBar proposals={aiInstanceProposals} />
 
         {/* View controls overlay: reset-view button + zoom-level readout. The
             frame counter lives in the status bar only (was previously

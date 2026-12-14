@@ -45,6 +45,8 @@ import { toast } from "@/lib/notify";
 import { handleSlpFormatError, toastLoadError } from "@/lib/slpAccess";
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { ReplaceSkeletonDialog } from "./ReplaceSkeletonDialog";
+import { LabelingProtocolBar } from "./LabelingProtocolBar";
+import { useSkeletonProtocol } from "@/stores/labelingProtocolStore";
 import { SkeletonPicker } from "./SkeletonPicker";
 import { isValidSkeletonName } from "@/lib/multiSkeleton";
 import {
@@ -290,6 +292,9 @@ export function SkeletonPanel() {
       }
     };
   }, []);
+
+  // Above the early return: hooks run on every render.
+  const protocol = useSkeletonProtocol(skeleton);
 
   if (!skeleton) {
     return (
@@ -750,6 +755,7 @@ export function SkeletonPanel() {
               selectedIdx={selectedNodeIdx}
               onSelect={setSelectedNodeIdx}
               onRename={handleRename}
+              descriptions={protocol.nodes}
             />
             <ScrollBar orientation="horizontal" />
           </ScrollArea>
@@ -785,6 +791,7 @@ export function SkeletonPanel() {
               Delete Skeleton
             </Button>
           </div>
+          <LabelingProtocolBar skeleton={skeleton} />
         </TabsContent>
 
         <TabsContent value="edges" className="flex flex-col flex-1 min-h-0 mt-0">
@@ -1270,11 +1277,14 @@ function NodesTable({
   selectedIdx,
   onSelect,
   onRename,
+  descriptions,
 }: {
   nodes: { name: string }[];
   selectedIdx: number | null;
   onSelect: (idx: number | null) => void;
   onRename: (nodeIdx: number, newName: string) => void;
+  /** Node name → its labeling-protocol description, shown under the name. */
+  descriptions?: Record<string, string>;
 }) {
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [editValue, setEditValue] = useState("");
@@ -1390,7 +1400,14 @@ function NodesTable({
                   )}
                 </div>
               ) : (
-                node.name
+                <>
+                  {node.name}
+                  {descriptions?.[node.name] && (
+                    <div className="max-w-64 truncate text-[10px] text-muted-foreground" title={descriptions[node.name]}>
+                      {descriptions[node.name]}
+                    </div>
+                  )}
+                </>
               )}
             </TableCell>
           </TableRow>

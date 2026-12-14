@@ -292,7 +292,13 @@ describe("AI app approval and attribution", () => {
     levels = enabledLevels({ navigate: true });
     expect(await names()).toContain("go_to_frame");
 
-    expect((await client.listPrompts()).prompts.map((p) => p.name)).toEqual(["review-qc-flags", "correct-low-confidence-predictions", "label-suggested-frames"]);
+    expect((await client.listPrompts()).prompts.map((p) => p.name)).toEqual([
+      "review-qc-flags",
+      "correct-low-confidence-predictions",
+      "describe-keypoints",
+      "label-suggested-frames",
+      "test-labeling-accuracy",
+    ]);
     const got = await client.getPrompt({ name: "review-qc-flags", arguments: { batch: "3" } });
     expect((got.messages[0].content as { text: string }).text).toContain("up to 3 Label QC flags");
     levels = enabledLevels({ suggest: false });

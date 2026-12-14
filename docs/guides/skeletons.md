@@ -65,6 +65,12 @@ The **Skeleton** panel has three tabs, each with its own buttons:
 | **Edges** | **New Edge** (pick a source and destination node), **Delete Edge** |
 | **Symmetries** | **New Symmetry** (declare a left/right pair), **Delete Symmetry** |
 
+If the skeleton has a labeling protocol (a description of where each keypoint
+goes, written with an [AI app](../installation.md#labeling-frames-with-an-ai-app)),
+each node's description shows under its name, and the **Nodes** tab adds
+**Export as Markdown…** and **Clear**. The protocol is kept in SLEAP's settings
+for that skeleton, not in the `.slp`.
+
 ## Symmetries
 
 A **symmetry** marks two nodes as mirror images of each other — `left_ear` and

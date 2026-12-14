@@ -22,7 +22,9 @@ export type AutomationErrorCode =
   | "LEVEL_OFF"
   | "NOT_RECENT"
   | "OPEN_FAILED"
-  | "BUSY";
+  | "BUSY"
+  | "HIDDEN_FOR_TEST"
+  | "UNKNOWN_TEST";
 
 export class AutomationError extends Error {
   readonly code: AutomationErrorCode;

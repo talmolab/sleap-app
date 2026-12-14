@@ -259,6 +259,41 @@ One SLEAP window answers AI apps at a time: the one where you turned the switch
 on, or the first window at the next launch. Other windows show **Connect AI apps
 to this window** to take over.
 
+#### Labeling frames with an AI app
+
+An AI app that can see images can propose poses for you to check, following the
+approach of [Kawakita (2026)](https://arxiv.org/abs/2612.13460): describe each
+keypoint in plain words, let the AI app place them with how sure it is of each
+one, and look first at the ones it is unsure of. Each step is a prompt the AI app
+shows as a slash command:
+
+1. **Describe the keypoints** (`describe-keypoints`). The AI app drafts a
+   sentence for each node ("tail_base: where the fur ends and the tail starts")
+   and notes on hidden or out-of-frame parts, with you. Once you accept them,
+   SLEAP keeps them for that skeleton in its own settings on this computer, so
+   every project with the skeleton uses them, and every AI app reads them before
+   placing a node. They show under each node in the
+   [Skeleton panel](guides/skeletons.md), where **Export as Markdown…** saves
+   them as a document and **Clear** removes them. They aren't saved in the `.slp`.
+2. **Test labeling accuracy** (`test-labeling-accuracy`). Before relying on it,
+   the AI app labels frames you already labeled, without seeing your labels:
+   while the test runs, AI apps get no poses on those frames. SLEAP then scores it
+   against your labels and shows the result in **AI suggested changes**: the share
+   of your keypoints it placed within 10% of the animal's size (the diagonal of the
+   box around the animal's labeled nodes), per keypoint, and whether the nodes it
+   was sure of were more accurate than the ones it wasn't. Nothing in the project
+   changes.
+3. **Label suggested frames** (`label-suggested-frames`). The AI app proposes a
+   pose for each animal on frames in the Suggestions list, many frames per call.
+   Each shows on its frame as an orange ghost; nodes it is unsure of (below 0.7
+   by default) have a rose ring and a **?**. Over the video, **Accept** takes the
+   pose, **Sure nodes only** takes it with the unsure nodes left for you to place,
+   **Reject** drops it, and **Next** goes to the next frame with one (the bar stays
+   as a single line while other frames still have suggestions). **Sure nodes
+   only** shows when some, but not all, of a pose's nodes are unsure.
+   **AI suggested changes** lists them all, can put the least sure first, sets the
+   threshold, and has **Accept N fully sure** for every pose with no unsure node.
+
 ### Accounts
 
 Some training and model features use accounts with outside services. Manage

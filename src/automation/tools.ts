@@ -41,6 +41,7 @@ import { bytesToBase64 } from "./bytes";
 import { LOOK_TOOLS } from "./lookTools";
 import { NAVIGATE_TOOLS } from "./navigateTools";
 import { describeChange, SUGGEST_TOOLS } from "./suggestTools";
+import { ACCURACY_TOOLS } from "./accuracyTools";
 import { EDIT_TOOLS } from "./editTools";
 import { JOB_LOOK_TOOLS, JOB_TOOLS } from "./jobTools";
 import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
@@ -755,6 +756,7 @@ export const TOOLS: Tool[] = [
   renderPredictionTool,
   proposeCorrectionTool,
   ...SUGGEST_TOOLS,
+  ...ACCURACY_TOOLS,
   listProposalsTool,
   ...NAVIGATE_TOOLS,
   ...EDIT_TOOLS,
