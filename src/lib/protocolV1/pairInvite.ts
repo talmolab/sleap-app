@@ -29,6 +29,7 @@ import {
   isValidNonce,
   SIGN_DOMAIN_INVITE_ACCEPT,
 } from "./identity";
+import { AUTH_PAIRING_EXPIRED, WorkerProtocolError } from "./errors";
 import { encodePairInvite } from "./pairCode";
 import { DEFAULT_LOCAL_WS_PORT } from "./pairingPlan";
 import {
@@ -61,6 +62,10 @@ export const INVITE_ACK_WAIT_MS = 15_000;
 const RERUN_HINT = "Run the command on the worker again — this pairing code still works.";
 
 const INVITE_OFFER_DOMAIN_PREFIX = "sleap-connect:v2:invite-offer:";
+
+/** A local worker was approved but doesn't hold SLEAP's code (it was never given it). */
+export const MSG_WORKER_LACKS_CODE =
+  "That worker doesn't have SLEAP's code, so it can't pair this way. Copy the code again and paste it at the worker's prompt; SLEAP will then ask you to approve it.";
 
 export interface PairInviteAcceptedWorker {
   nodeId: string;
@@ -349,6 +354,11 @@ export async function startPairInviteSession(
   let activeProbeClient: { close(): void } | null = null;
   let pendingLocalApproval = false;
   const declinedLocalNodeIds = new Set<string>();
+  // Local workers whose claim said they don't hold this invite: approving
+  // them again could only fail, and each poll would ask again (a card loop).
+  // Cleared by `armLocalPolling()`, which a copy of SLEAP's code calls, so a
+  // worker that has since been given the code is asked once more.
+  const noInviteLocalNodeIds = new Set<string>();
 
   // Pending iroh offers waiting for user approval (offer_id -> pendingOfferId string).
   const pendingApprovalIds = new Map<number, string>();
@@ -830,7 +840,7 @@ export async function startPairInviteSession(
         }
         if (cancelled || claimed) return;
         const nodeId = client.peerNodeId;
-        if (!nodeId || declinedLocalNodeIds.has(nodeId)) return;
+        if (!nodeId || declinedLocalNodeIds.has(nodeId) || noInviteLocalNodeIds.has(nodeId)) return;
         if (opts.isKnownWorker?.(nodeId)) return;
 
         const completeLocalClaim = async () => {
@@ -844,6 +854,10 @@ export async function startPairInviteSession(
               await client.pairClaim(secret);
             } catch (err) {
               releaseClaim(null); // reported by the outer catch
+              if (err instanceof WorkerProtocolError && err.code === AUTH_PAIRING_EXPIRED) {
+                noInviteLocalNodeIds.add(nodeId);
+                throw new Error(MSG_WORKER_LACKS_CODE);
+              }
               throw err;
             }
             if (cancelled) return;
@@ -920,6 +934,7 @@ export async function startPairInviteSession(
   };
 
   const armLocalPolling = () => {
+    noInviteLocalNodeIds.clear();
     // Not gated on `claimed`: an in-flight claim may yet fail, and each poll
     // tick already skips while one is pending.
     if (cancelled || pollTimer !== null) return;

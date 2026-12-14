@@ -27,6 +27,7 @@ import {
 } from "@/lib/protocolV1/pairInvite";
 import { _resetClientIdentityCache, clearClientIdentity } from "@/lib/protocolV1/identity";
 import { FakeWorkerSocket } from "./protocolV1FakeWorkerSocket";
+import { AUTH_PAIRING_EXPIRED } from "@/lib/protocolV1/errors";
 
 function bytesToB64Url(bytes: Uint8Array): string {
   let bin = "";
@@ -377,9 +378,8 @@ describe("pairInvite: local WebSocket claim", () => {
     await clearClientIdentity();
   });
 
-  it("keeps polling after a failed pair.claim, and a later claim succeeds", async () => {
+  it("after a worker turns out not to hold the code, stops asking until SLEAP's code is copied again", async () => {
     let claimAttempts = 0;
-    const sockets: FakeWorkerSocket[] = [];
     const offers: PairInvitePendingOffer[] = [];
     const errors: string[] = [];
     const paired: PairInviteAcceptedWorker[] = [];
@@ -396,14 +396,13 @@ describe("pairInvite: local WebSocket claim", () => {
             if (method === "pair.claim") {
               claimAttempts++;
               return claimAttempts === 1
-                ? { error: { code: "auth.pair_expired", msg: "pairing window closed" } }
+                ? { error: { code: AUTH_PAIRING_EXPIRED, msg: "Pairing secret is invalid or already used" } }
                 : { result: {} };
             }
             if (method === "worker.info") return { result: { worker_name: "local-gpu" } };
             return { error: { code: "proto.unknown_method", msg: method } };
           },
         });
-        sockets.push(socket);
         queueMicrotask(() => socket.simulateOpen());
         return socket;
       },
@@ -412,13 +411,50 @@ describe("pairInvite: local WebSocket claim", () => {
 
     await waitFor(() => offers.length === 1, 10_000);
     await expect(offers[0]!.approve()).rejects.toThrow();
-    expect(errors.some((e) => /pairing window closed/.test(e))).toBe(true);
+    expect(errors.some((e) => /doesn't have SLEAP's code/.test(e))).toBe(true);
 
+    // The same worker is not offered again on later polls (no card loop)...
+    await sleep(150);
+    expect(offers).toHaveLength(1);
+
+    // ...until SLEAP's code is copied again (re-arming), e.g. to give it to the worker.
+    session.armLocalPolling();
     await waitFor(() => offers.length === 2, 10_000);
     await offers[1]!.approve();
     expect(paired).toHaveLength(1);
     await session.cancel();
     expect(paired[0]!.transport).toBe("ws");
+  });
+
+  it("keeps offering a worker after a claim fails for another reason", async () => {
+    let claimAttempts = 0;
+    const offers: PairInvitePendingOffer[] = [];
+    const session = await startPairInviteSession({
+      irohAvailable: false,
+      pollIntervalMs: 20,
+      onPaired: () => {},
+      onOffer: (o) => offers.push(o),
+      onError: () => {},
+      createSocket: () => {
+        const socket = new FakeWorkerSocket({
+          handleRequest: async (method) => {
+            if (method === "pair.claim") {
+              claimAttempts++;
+              return { error: { code: "internal", msg: "disk full" } };
+            }
+            return { error: { code: "proto.unknown_method", msg: method } };
+          },
+        });
+        queueMicrotask(() => socket.simulateOpen());
+        return socket;
+      },
+    });
+    session.armLocalPolling();
+    await waitFor(() => offers.length === 1, 10_000);
+    await expect(offers[0]!.approve()).rejects.toThrow();
+    await waitFor(() => offers.length === 2, 10_000);
+    expect(claimAttempts).toBe(1);
+    await session.cancel();
   });
 
   it("never asks to approve a worker SLEAP is already paired with", async () => {
