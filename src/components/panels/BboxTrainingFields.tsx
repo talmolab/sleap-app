@@ -78,6 +78,7 @@ export function BboxTrainingFields({
   disabled = false,
   size = "sm",
   boxSettingsLockedBy = null,
+  detectorSettings = "inline",
 }: {
   modelType: ModelType;
   configs: ConfigFile[];
@@ -87,6 +88,13 @@ export function BboxTrainingFields({
   size?: "sm" | "md";
   /** Set when a reused model fixes Box source / padding (lib/reuseTrainedModel.ts): those two are locked, with this as the reason. */
   boxSettingsLockedBy?: string | null;
+  /**
+   * "inline": the detector's own settings (DETR model, augmentation, classes,
+   * Best model by) below the box settings. "sections": Full Configuration
+   * shows them in the detector's Data / Augmentation / Optimization / Model
+   * sections instead.
+   */
+  detectorSettings?: "inline" | "sections";
 }) {
   if (!isBboxModelType(modelType)) return null;
   const detector = configs.find((c) => c.slot === "bbox");
@@ -157,28 +165,38 @@ export function BboxTrainingFields({
           sets both.
         </p>
       )}
-      {detector?.modelType === "bbox_detr" && (
+      {detectorSettings === "inline" && detector?.modelType === "bbox_detr" && (
         <DetrTrainingFields
           detector={detector}
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
           size={size}
+          compact={size === "sm"}
         />
       )}
-      {detector && (
+      {detectorSettings === "inline" && detector && (
         <DetectorTrainingOptions
           detector={detector}
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
           size={size}
+          compact={size === "sm"}
         />
       )}
-      {detector && (
+      {detector && size === "sm" && (
+        <p className={`${text} text-muted-foreground`} data-testid="detector-more-options">
+          {detector.modelType === "bbox_detr"
+            ? "More DETR options (queries, decoder, resize, augmentation, ignore regions, Best model by) are in Full Configuration."
+            : "Detector augmentation and Best model by are in Full Configuration."}
+        </p>
+      )}
+      {detectorSettings === "inline" && detector && (
         <BoxCategoryTrainingNotes
           detector={detector}
           onUpdate={(updates) => onUpdateSlot(detector.slot, updates)}
           disabled={disabled}
           size={size}
+          compact={size === "sm"}
         />
       )}
       {instance && (

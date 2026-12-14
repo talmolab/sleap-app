@@ -2,6 +2,7 @@
  * Tests for the command system.
  */
 
+import { unusedPredictions } from "@/lib/usedPredictions";
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import { CommandContext } from "@/commands/CommandContext";
 import { useAppStore } from "@/stores/appStore";
@@ -1357,22 +1358,30 @@ describe("Edit commands (new)", () => {
       return { project, lf };
     }
 
-    it("replaces every predicted instance in place, leaving user instances", async () => {
+    it("adds a user instance before each prediction, which stays (hidden), as in PyQt", async () => {
       const { lf } = frameWithTwoPredictions();
       const userBefore = lf.instances.find(
         (i) => !(i instanceof PredictedInstance),
       );
+      const predsBefore = lf.instances.filter((i) => i instanceof PredictedInstance);
       expect(lf.instances.length).toBe(3);
 
       await ctx.execute(AddInstancesFromAllPredictions);
 
-      // Same count (replace-in-place, not append) and no predictions remain.
-      expect(lf.instances.length).toBe(3);
-      expect(lf.instances.some((i) => i instanceof PredictedInstance)).toBe(
-        false,
-      );
+      // Two user instances added; the predictions stay, none left to accept.
+      expect(lf.instances.length).toBe(5);
+      expect(lf.instances.filter((i) => i instanceof PredictedInstance)).toEqual(predsBefore);
+      expect(unusedPredictions(lf)).toHaveLength(0);
+      // Each user instance sits right before its prediction.
+      for (const p of predsBefore) {
+        expect((lf.instances[lf.instances.indexOf(p) - 1] as Instance).fromPredicted).toBe(p);
+      }
       // The pre-existing user instance is untouched (same reference).
       expect(lf.instances).toContain(userBefore!);
+
+      // Accepting again changes nothing.
+      await ctx.execute(AddInstancesFromAllPredictions);
+      expect(lf.instances.length).toBe(5);
     });
 
     it("preserves fromPredicted provenance on the converted instances", async () => {
@@ -1408,9 +1417,7 @@ describe("Edit commands (new)", () => {
       const { lf } = frameWithTwoPredictions();
 
       await ctx.execute(AddInstancesFromAllPredictions);
-      expect(lf.instances.some((i) => i instanceof PredictedInstance)).toBe(
-        false,
-      );
+      expect(unusedPredictions(lf)).toHaveLength(0);
 
       expect(ctx.undo()).toBe(true);
 
@@ -1441,7 +1448,7 @@ describe("Edit commands (new)", () => {
   });
 
   describe("AddInstancesFromAllPredictionsInProject", () => {
-    it("replaces every predicted instance across all frames, leaving user instances", async () => {
+    it("accepts every prediction across all frames, keeping them (hidden)", async () => {
       const project = setupProjectInStore({
         numFrames: 3,
         numInstancesPerFrame: 1,
@@ -1451,10 +1458,8 @@ describe("Edit commands (new)", () => {
       await ctx.execute(AddInstancesFromAllPredictionsInProject);
 
       for (const lf of project.labeledFrames) {
-        expect(lf.instances.length).toBe(2); // 1 user + 1 accepted prediction
-        expect(
-          lf.instances.some((i) => i instanceof PredictedInstance),
-        ).toBe(false);
+        expect(lf.instances.length).toBe(3); // 1 user + the accepted prediction's user copy + the prediction
+        expect(unusedPredictions(lf)).toHaveLength(0);
       }
     });
 
@@ -1491,9 +1496,7 @@ describe("Edit commands (new)", () => {
       await ctx.execute(AddInstancesFromAllPredictionsInProject);
       expect(useAppStore.getState().hasChanges).toBe(true);
       for (const lf of project.labeledFrames) {
-        expect(
-          lf.instances.some((i) => i instanceof PredictedInstance),
-        ).toBe(false);
+        expect(unusedPredictions(lf)).toHaveLength(0);
       }
 
       expect(ctx.undo()).toBe(true);

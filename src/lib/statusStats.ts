@@ -5,6 +5,7 @@
  *
  * Kept free of React so they can be unit-tested directly under `bun test`.
  */
+import { unusedPredictions } from "@/lib/usedPredictions";
 import type { Labels, Video, LabeledFrame } from "@/types";
 
 /**
@@ -14,7 +15,7 @@ import type { Labels, Video, LabeledFrame } from "@/types";
  */
 export function instancesToShowCount(lf: LabeledFrame | null): number {
   if (!lf) return 0;
-  return lf.userInstances.length + lf.unusedPredictions.length;
+  return lf.userInstances.length + unusedPredictions(lf).length;
 }
 
 export interface StatusStats {

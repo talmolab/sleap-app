@@ -10,10 +10,12 @@
  * overlaps a user instance (the animal is labeled already).
  *
  * Id format: `v{videoIdx}:f{frameIdx}:p{predIdx}:{hash}`, where `predIdx`
- * indexes the frame's predicted instances and `hash` is a short hash of the
+ * indexes the frame's pending predictions (`unusedPredictions`: an accepted
+ * one stays on the frame, hidden behind its label) and `hash` is a short hash of the
  * prediction's pose. Accepting one prediction shifts the others' indices, so
  * an id is resolved by its hash (the index is a hint, and for reading).
  */
+import { unusedPredictions } from "@/lib/usedPredictions";
 import { useAppStore } from "@/stores/appStore";
 import { useModelOverlayStore, type OverlayModel } from "@/stores/modelOverlayStore";
 import { modelOverlayLayers, shownModelsShareTracks } from "@/hooks/useModelOverlayFrame";
@@ -90,7 +92,7 @@ export function findPrediction(labels: Labels, id: string): PredictionTarget {
   const { videoIdx, frameIdx, predIdx, hash } = parsePredictionId(id);
   const video = labels.videos[videoIdx];
   const lf = video ? labels.find({ video, frameIdx })[0] : undefined;
-  const preds = lf?.predictedInstances ?? [];
+  const preds = lf ? unusedPredictions(lf) : [];
   const hashOf = (pi: Instance) => poseHash(poseFingerprint(pi));
   let at = preds[predIdx] && hashOf(preds[predIdx]) === hash ? predIdx : -1;
   if (at < 0) at = preds.findIndex((pi) => hashOf(pi) === hash);
@@ -267,7 +269,7 @@ function matchFrameDisagreements(
   const byPrediction = new Map<PredictedInstance, PredictionDisagreement>();
   const threshold = useModelOverlayStore.getState().threshold;
   const groups = fg.groups.filter((g) => disagrees(g, threshold));
-  const preds = lf?.predictedInstances ?? [];
+  const preds = lf ? unusedPredictions(lf) : [];
   if (preds.length === 0 || groups.length === 0) return { byPrediction, unmatched: groups.length };
   const models = comparedModels(video);
   const match = matchPoses(
@@ -436,7 +438,7 @@ export function listPredictionCandidates(opts: CandidateOptions = {}): Candidate
   for (const lf of labels.labeledFrames) {
     const videoIdx = videoIdxOf.get(lf.video) ?? -1;
     if (videoIdx < 0 || (opts.videoIdx !== undefined && videoIdx !== opts.videoIdx)) continue;
-    const preds = lf.predictedInstances;
+    const preds = unusedPredictions(lf);
     if (preds.length === 0) continue;
     const handled = handledPredictions(lf);
     const fg = disagreeing.get(lf.video)?.get(lf.frameIdx);

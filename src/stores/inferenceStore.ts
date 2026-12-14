@@ -56,8 +56,11 @@ export type PipelineType =
   | "centroid";
 
 import {
+  mergeOptionsFor,
   normalizeIntegralRefinement,
+  perVideoProjectTarget,
   type ChiralityView,
+  type MergeOptions,
   type InferencePrecision,
   type InferenceSlpVersion,
   type IntegralRefinementMethod,
@@ -303,6 +306,7 @@ interface InferenceState {
     mode?: ExistingPredictionsMode,
     trackOnly?: boolean,
     videoTarget?: PredictionVideoTarget,
+    opts?: MergeOptions,
   ) => Promise<void>;
   /** Explicit trigger for `pendingRemoteMerge` — see its own doc comment. */
   mergePendingRemoteResults: () => Promise<void>;
@@ -353,6 +357,7 @@ async function mergePredictionsIntoProject(
   trackOnly: boolean,
   videoTarget?: PredictionVideoTarget,
   skeleton?: Skeleton,
+  opts: MergeOptions = {},
 ): Promise<void> {
   console.log(
     "[inference] Loaded predictions: %d videos, %d labeled frames, %d tracks",
@@ -367,9 +372,11 @@ async function mergePredictionsIntoProject(
   if (trackOnly) {
     await commandContext.execute(MergeTracks, { retracked: predictions, videoTarget });
   } else {
-    await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skeleton });
+    await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skeleton, skipUserLabeled: opts.skipUserLabeled === true });
   }
 }
+
+export { mergeOptionsFor, perVideoProjectTarget, type MergeOptions } from "@/platform/inferenceArgs";
 
 /**
  * Load a predictions .slp's bytes into a Labels object and merge it into
@@ -387,6 +394,7 @@ export async function loadAndMergePredictionBytes(
   videoTarget?: PredictionVideoTarget,
   /** Multi-skeleton run: the project skeleton these predictions belong to. */
   skeleton?: Skeleton,
+  opts: MergeOptions = {},
 ): Promise<void> {
   const predictions = await loadSlp(bytes, {
     openVideos: false,
@@ -398,7 +406,7 @@ export async function loadAndMergePredictionBytes(
     // not-labeled marks they carry, as for the project's own records.
     format3: "edit",
   });
-  await mergePredictionsIntoProject(predictions, mode, trackOnly, videoTarget, skeleton);
+  await mergePredictionsIntoProject(predictions, mode, trackOnly, videoTarget, skeleton, opts);
 }
 
 /**
@@ -666,6 +674,7 @@ async function runLocalSkeletonRuns(
             false,
             videoTargetOf(cfg.videoIndex),
             skeleton,
+            mergeOptionsFor(cfg),
           );
         }
       }
@@ -1154,6 +1163,9 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
                 result.outputPath,
                 mergeModeForRun(config.existingPredictions, merged++),
                 config.trackOnly,
+                undefined,
+                undefined,
+                mergeOptionsFor(config),
               );
             }
             if (!result.success) {
@@ -1162,10 +1174,12 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
             }
           }
           set({ status: "completed" });
-        } else if (config.frameRange === "all_videos" && !config.trackOnly) {
+        } else if ((config.frameRange === "all_videos" || perVideoProjectTarget(config)) && !config.trackOnly) {
           // One "Entire video" run per video, as PyQt's "All videos" makes one
           // item per video: a run on the project .slp alone would predict only
-          // its already-labeled frames.
+          // its already-labeled frames. A box detector excluding labeled frames
+          // runs a project target (suggested, labeled, predicted frames) per
+          // video too, each with the frames it lists itself (listsFramesItself).
           const perVideoHandler = (event: ProcessEvent) => {
             if (event.event !== "finished") handleProcessEvent(event);
           };
@@ -1174,7 +1188,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
           for (let vi = 0; vi < nVideos; vi++) {
             set((s) => ({ progress: null, log: [...s.log, `— Video ${vi + 1}/${nVideos}...`] }));
             const result = await runInference(
-              { ...config, videoIndex: vi, frameRange: "video" },
+              { ...config, videoIndex: vi, frameRange: config.frameRange === "all_videos" ? "video" : config.frameRange },
               projectPath,
               perVideoHandler,
               labelsCopy,
@@ -1182,7 +1196,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
             if (useInferenceStore.getState().status === "cancelled") return;
             if (result.nothingToPredict) {
               set((s) => ({
-                log: [...s.log, `— Video ${vi + 1}/${nVideos}: every frame is user-labeled; skipped.`],
+                log: [...s.log, `— Video ${vi + 1}/${nVideos}: every target frame is user-labeled; skipped.`],
               }));
               continue;
             }
@@ -1204,6 +1218,8 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
                 mergeModeForRun(config.existingPredictions, runIndex++),
                 config.trackOnly,
                 vi,
+                undefined,
+                mergeOptionsFor(config),
               );
             }
           }
@@ -1230,6 +1246,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
                 config.trackOnly,
                 // "Poses on Boxes" read a temp copy of the project (same video order).
                 config.pipeline === "pose-from-boxes" && config.givenBoxes !== "gt" ? "copy" : videoTargetOf(config.videoIndex),
+                mergeOptionsFor(config),
               );
           }
         }
@@ -1249,6 +1266,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
     mode: ExistingPredictionsMode = "replace",
     trackOnly = false,
     videoTarget?: PredictionVideoTarget,
+    opts: MergeOptions = {},
   ) => {
     const { outputPath } = useInferenceStore.getState();
     if (!outputPath) return;
@@ -1257,7 +1275,7 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       const platform = await getPlatform();
       const bytes = await platform.readFile(outputPath);
       console.log("[inference] Read predictions file: %d bytes from %s", bytes.byteLength, outputPath);
-      await loadAndMergePredictionBytes(bytes, outputPath, mode, trackOnly, videoTarget);
+      await loadAndMergePredictionBytes(bytes, outputPath, mode, trackOnly, videoTarget, undefined, opts);
 
       set({ status: "completed" });
       // Keep the "Complete" banner (checkmark, progress bar, log) on screen

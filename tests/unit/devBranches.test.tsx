@@ -96,7 +96,7 @@ describe("installing from a branch", () => {
     await env().installSleapConnect();
     expect(installs.pop()!.pkg).toBe(`sleap-connect[nn] @ https://github.com/talmolab/sleap-connect/archive/${FEAT}.zip`);
     await env().doInstallTool("sleap-nn");
-    expect(installs.pop()!.pkg).toBe("sleap-nn[torch-cpu]>=0.4.0a0,<0.5");
+    expect(installs.pop()!.pkg).toBe("sleap-nn[torch-cpu]>=0.4.0a4,<0.5");
   });
 
   it("installs nothing when the branch is gone", async () => {
@@ -143,7 +143,7 @@ describe("updates on a branch", () => {
       act(() => env().clearInstallLog());
     }
     expect(installs.map(({ pkg, force }) => ({ pkg, force }))).toEqual([
-      { pkg: "sleap-nn[torch-cpu]>=0.4.0a0,<0.5", force: true },
+      { pkg: "sleap-nn[torch-cpu]>=0.4.0a4,<0.5", force: true },
       { pkg: "sleap-connect>=0.1.0a0", force: true },
     ]);
   });

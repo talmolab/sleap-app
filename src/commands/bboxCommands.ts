@@ -25,9 +25,10 @@ import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
-import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
 import { baseName } from "@/lib/boxTools";
-import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, categoryColor } from "@/lib/boxCategories";
+import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories, newCategoryColor } from "@/lib/boxCategories";
+import { acceptPredictedBoxes, toUserBbox } from "@/lib/acceptPredictions";
+import { usedPredictedBoxes } from "@/lib/usedPredictions";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -94,7 +95,8 @@ export const AddBbox: Command = {
 
 /**
  * Move or resize a box. Params: `index`, `x1, y1, x2, y2` (the pre-rotation
- * extent; a rotated box keeps its angle).
+ * extent; a rotated box keeps its angle). A predicted box is left alone, as a
+ * predicted pose is: accept it first.
  */
 export const SetBboxGeometry: Command = {
   name: "SetBboxGeometry",
@@ -102,7 +104,8 @@ export const SetBboxGeometry: Command = {
   execute(ctx, params) {
     const t = targetBox(ctx, params);
     const { x1, y1, x2, y2 } = (params ?? {}) as Record<string, number>;
-    if (!t || !finite(x1, y1, x2, y2)) return;
+    // A predicted box keeps the model's shape (and score) until it is accepted.
+    if (!t || t.box.isPredicted || !finite(x1, y1, x2, y2)) return;
     t.box.x1 = Math.min(x1, x2);
     t.box.y1 = Math.min(y1, y2);
     t.box.x2 = Math.max(x1, x2);
@@ -154,63 +157,29 @@ export const SetBboxProps: Command = {
   },
 };
 
-/** A user box with everything a predicted box carries except its score. */
-export function toUserBbox(box: BoundingBox): UserBoundingBox {
-  const user = new UserBoundingBox({
-    x1: box.x1,
-    y1: box.y1,
-    x2: box.x2,
-    y2: box.y2,
-    angle: box.angle,
-    track: box.track,
-    trackingScore: box.trackingScore,
-    instance: box.instance,
-    category: box.category,
-    name: box.name,
-    source: box.source,
-  });
-  user.identity = box.identity ?? null;
-  user.identityScore = box.identityScore ?? null;
-  user.categoryScore = box.categoryScore ?? null;
-  const srcEmb = box as BoundingBox & {
-    identityEmbedding?: unknown;
-    categoryEmbedding?: unknown;
-  };
-  const dstEmb = user as UserBoundingBox & {
-    identityEmbedding?: unknown;
-    categoryEmbedding?: unknown;
-  };
-  if (srcEmb.identityEmbedding !== undefined) {
-    dstEmb.identityEmbedding = srcEmb.identityEmbedding;
-  }
-  if (srcEmb.categoryEmbedding !== undefined) {
-    dstEmb.categoryEmbedding = srcEmb.categoryEmbedding;
-  }
-  copyMetadata(box, user);
-  copySourceMark(box, user);
-  return user;
-}
+/** Re-exported: accepting predictions lives in lib/acceptPredictions.ts. */
+export { toUserBbox };
 
 /** Score of a predicted box, -Infinity for anything else. */
 const scoreOf = (b: BoundingBox) =>
   b instanceof PredictedBoundingBox && Number.isFinite(b.score) ? b.score : -Infinity;
 
 /**
- * Accept predicted boxes on one frame: turn them into user boxes in place.
- * Returns how many changed.
+ * Accept predicted boxes on one frame: each gets a user copy right before it,
+ * and stays in the frame hidden behind it (as accepted poses do; see
+ * lib/usedPredictions). Boxes a label already took over are skipped. Returns
+ * how many were accepted.
  */
 function acceptOnFrame(lf: LabeledFrame, minScore: number, onlyIndex?: number): number {
-  let n = 0;
-  lf.bboxes = lf.bboxes.map((b, i) => {
-    if (!(b instanceof PredictedBoundingBox)) return b;
-    if (onlyIndex !== undefined ? i !== onlyIndex : scoreOf(b) < minScore) return b;
-    n++;
-    return toUserBbox(b);
-  });
-  return n;
+  const taken = usedPredictedBoxes(lf);
+  const want = lf.bboxes.filter((b, i) =>
+    b instanceof PredictedBoundingBox && !taken.has(b) && (onlyIndex !== undefined ? i === onlyIndex : scoreOf(b) >= minScore),
+  );
+  // A box and the pose linked to it are one detection: the pose is accepted too.
+  return acceptPredictedBoxes(lf, want).length;
 }
 
-/** Accept one predicted box (it becomes a user box). Params: `index`. */
+/** Accept one predicted box (a user copy of it goes in before it). Params: `index`. */
 export const AcceptBbox: Command = {
   name: "AcceptBbox",
   topics: TOPICS,
@@ -355,8 +324,11 @@ export function isDetectBoxesBox(b: BoundingBox): boolean {
 /**
  * Merge the boxes `sleap-nn detect-boxes` added to `detected` (a copy of the
  * saved project) into `labels`, in place:
- *  - only the new boxes (those carrying `metadata.match_iou`) are added, as
- *    predicted boxes keeping score, category, source and metadata;
+ *  - only the new boxes are added, as predicted boxes keeping score, category,
+ *    source and metadata. New means carrying `metadata.match_iou`, or (when
+ *    `detectorId` is given) having that `source` and not already being in the
+ *    project: sleap-nn leaves `match_iou` empty for a detection it matched to
+ *    no labeled pose, and the empty value doesn't survive the file;
  *  - a box matched to a labeled pose is linked to the same instance here
  *    (same frame, same position among the frame's instances, same node count);
  *  - predicted boxes an earlier run of the same detector (`source`) added are
@@ -368,7 +340,7 @@ export function isDetectBoxesBox(b: BoundingBox): boolean {
 export function mergeDetectedBboxes(
   labels: import("@talmolab/sleap-io.js").Labels,
   detected: import("@talmolab/sleap-io.js").Labels,
-  opts: { replacePredicted?: boolean } = {},
+  opts: { replacePredicted?: boolean; detectorId?: string | null } = {},
 ): { added: number; linked: number; removed: number } {
   const fileName = (v: { filename: string | string[] }) =>
     baseName(Array.isArray(v.filename) ? (v.filename[0] ?? "") : v.filename);
@@ -379,7 +351,17 @@ export function mergeDetectedBboxes(
     return labels.videos.find((v) => fileName(v) === fileName(dv)) ?? byIndex ?? null;
   };
 
-  const newBoxes = detected.labeledFrames.flatMap((lf) => lf.bboxes.filter(isDetectBoxesBox).map((b) => ({ lf, b })));
+  // The project's own predicted boxes, which the copy still holds.
+  const r = (v: number) => Math.round(v * 1000);
+  const boxKey = (videoName: string, frameIdx: number, b: BoundingBox) =>
+    `${videoName}|${frameIdx}|${b.source ?? ""}|${r(b.x1)},${r(b.y1)},${r(b.x2)},${r(b.y2)}`;
+  const existing = new Set(
+    labels.labeledFrames.flatMap((lf) => lf.bboxes.filter((b) => b.isPredicted).map((b) => boxKey(fileName(lf.video), lf.frameIdx, b))),
+  );
+  const isNew = (lf: LabeledFrame, b: BoundingBox) =>
+    isDetectBoxesBox(b) ||
+    (!!opts.detectorId && b.isPredicted && b.source === opts.detectorId && !existing.has(boxKey(fileName(lf.video), lf.frameIdx, b)));
+  const newBoxes = detected.labeledFrames.flatMap((lf) => lf.bboxes.filter((b) => isNew(lf, b)).map((b) => ({ lf, b })));
   const sources = new Set(newBoxes.map(({ b }) => b.source).filter((x) => !!x));
   let removed = 0;
   for (const lf of labels.labeledFrames) {
@@ -424,13 +406,18 @@ export function mergeDetectedBboxes(
     if (instance) linked++;
   }
   labels.labeledFrames = labels.labeledFrames.filter(frameHasContent);
+  // The detector's class joins the project's categories (Labels ▸ Box Categories).
+  for (const name of new Set(newBoxes.map(({ b }) => b.category).filter((c) => !!c))) {
+    if (!labels.categories.some((c) => c.name === name)) labels.categories = [...labels.categories, new Category({ name })];
+  }
   return { added, linked, removed };
 }
 
 /**
  * Add the boxes from a `sleap-nn detect-boxes` run (Predict ▸ Detect Boxes…)
  * to the project: see `mergeDetectedBboxes`. Params: `detected` (the loaded
- * output labels), `replacePredicted`. One undo step.
+ * output labels), `replacePredicted`, `detectorId` (the boxes' `source`: the
+ * detector folder's name, sleap-nn's default). One undo step.
  */
 export const AddDetectedBboxes: Command = {
   name: "AddDetectedBboxes",
@@ -441,7 +428,10 @@ export const AddDetectedBboxes: Command = {
     const detected = params?.detected as import("@talmolab/sleap-io.js").Labels | undefined;
     if (!labels || !detected) return;
     const snapshot = ctx.takeAllFramesSnapshot("AddDetectedBboxes");
-    const { added, linked } = mergeDetectedBboxes(labels, detected, { replacePredicted: params?.replacePredicted === true });
+    const { added, linked } = mergeDetectedBboxes(labels, detected, {
+      replacePredicted: params?.replacePredicted === true,
+      detectorId: typeof params?.detectorId === "string" ? params.detectorId : null,
+    });
     if (added === 0) {
       toast.info("The detector added no boxes (none scored above the threshold).");
       return;
@@ -461,7 +451,7 @@ export const AddDetectedBboxes: Command = {
 function ensureCategory(labels: Labels, name: string): Category {
   const found = labels.categories.find((c) => c.name === name);
   if (found) return found;
-  const entry = new Category({ name, metadata: { [CATEGORY_COLOR_KEY]: categoryColor(labels, name) } });
+  const entry = new Category({ name, metadata: { [CATEGORY_COLOR_KEY]: newCategoryColor(labels, name) } });
   labels.categories = [...labels.categories, entry];
   return entry;
 }
@@ -482,6 +472,7 @@ export const AddBoxCategory: Command = {
     const name = String(params?.name ?? "").trim();
     if (!labels || !name || labels.categories.some((c) => c.name === name)) return;
     const snapshot = ctx.takeSnapshot("AddBoxCategory");
+    collapseRepeatedCategories(labels);
     const entry = ensureCategory(labels, name);
     if (typeof params?.color === "string") entry.metadata = { ...entry.metadata, [CATEGORY_COLOR_KEY]: params.color };
     ctx.pushUndoSnapshot(snapshot);
@@ -504,6 +495,7 @@ export const RenameBoxCategory: Command = {
     const to = String(params?.to ?? "").trim();
     if (!labels || !from || !to || from === to) return;
     const snapshot = ctx.takeAllFramesSnapshot("RenameBoxCategory");
+    collapseRepeatedCategories(labels);
     const merging = labels.categories.some((c) => c.name === to) && labels.categories.some((c) => c.name === from);
     let n = 0;
     for (const lf of labels.labeledFrames) {
@@ -538,6 +530,7 @@ export const SetBoxCategoryColor: Command = {
     const color = String(params?.color ?? "");
     if (!labels || !name || !/^#[0-9a-f]{6}$/i.test(color)) return;
     const snapshot = ctx.takeSnapshot("SetBoxCategoryColor");
+    collapseRepeatedCategories(labels);
     const entry = ensureCategory(labels, name);
     entry.metadata = { ...entry.metadata, [CATEGORY_COLOR_KEY]: color };
     ctx.pushUndoSnapshot(snapshot);
@@ -558,6 +551,7 @@ export const SetIgnoreBoxCategory: Command = {
     if (!labels) return;
     const name = typeof params?.name === "string" && params.name ? params.name : null;
     const snapshot = ctx.takeSnapshot("SetIgnoreBoxCategory");
+    collapseRepeatedCategories(labels);
     if (name) ensureCategory(labels, name);
     for (const c of labels.categories) {
       const { [CATEGORY_IGNORE_KEY]: _drop, ...rest } = c.metadata ?? {};
@@ -582,6 +576,7 @@ export const RemoveBoxCategory: Command = {
     const name = String(params?.name ?? "");
     if (!labels || !name) return;
     const snapshot = ctx.takeAllFramesSnapshot("RemoveBoxCategory");
+    collapseRepeatedCategories(labels);
     labels.categories = labels.categories.filter((c) => c.name !== name);
     if (params?.clearBoxes === true) {
       for (const lf of labels.labeledFrames) for (const b of lf.bboxes) if (b.category === name) b.category = "";

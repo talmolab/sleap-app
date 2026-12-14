@@ -70,3 +70,33 @@ export function predictionVideoMatcher(
   };
   return matcher;
 }
+
+/**
+ * Drop `predictions`' frames that `project` counts as user-labeled
+ * (`LabeledFrame.isUserLabeled`: a user pose, box, centroid, mask, ROI or the
+ * negative flag), in place, before they are merged. Returns how many frames
+ * were dropped.
+ *
+ * sleap-nn's `--exclude_user_labeled` only skips frames with a user pose, so a
+ * box detector re-predicted every frame whose boxes the user had drawn.
+ */
+export async function dropPredictionsOnUserLabeledFrames(
+  predictions: Labels,
+  project: Labels,
+  target?: PredictionVideoTarget,
+): Promise<number> {
+  const m = predictionVideoMatcher(predictions, project, target);
+  const matcher = m === "basename" ? new VideoMatcher("basename") : m;
+  const videoOf = new Map<Video, Video | null>();
+  for (const v of predictions.videos) {
+    videoOf.set(v, await matcher.findMatch(v, project.videos, { labelsIncoming: predictions, labelsBase: project }));
+  }
+  const before = predictions.labeledFrames.length;
+  predictions.labeledFrames = predictions.labeledFrames.filter((lf) => {
+    const video = videoOf.get(lf.video);
+    if (!video) return true;
+    const own = project.find({ video, frameIdx: lf.frameIdx })[0];
+    return !own?.isUserLabeled;
+  });
+  return before - predictions.labeledFrames.length;
+}

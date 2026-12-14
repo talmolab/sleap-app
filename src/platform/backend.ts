@@ -18,9 +18,13 @@ import {
   formatFramesArg,
   framesExcludingUserLabeled,
   isPredictSupported,
+  listsFramesItself,
   MAX_FRAMES_ARG_LENGTH,
   pickInferenceSubcommand,
+  PROJECT_TARGETS,
+  projectTargetFrames,
   randomSampleFrameCount,
+  userLabeledFramesOf,
 } from "./inferenceArgs";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { formatRunTimestamp as formatPredictionsTimestamp } from "@/lib/timestamp";
@@ -770,35 +774,49 @@ export async function runInference(
   // back to the project-file route, where sleap-nn >= 0.3.5 filters the video's
   // frames by its annotations itself.
   let frames: number[] | undefined;
-  if (videoDataPath && config.excludeUserLabeled && config.videoIndex !== "all") {
+  // A box detector run lists its frames itself too, on the project file: sleap-nn
+  // counts only frames with a user pose as labeled, not ones with drawn boxes.
+  const ownList = listsFramesItself(config);
+  if ((videoDataPath || ownList) && config.excludeUserLabeled && config.videoIndex !== "all") {
     const { useAppStore } = await import("@/stores/appStore");
     const labels = useAppStore.getState().labels;
     const video = labels?.videos[config.videoIndex];
     const nFrames = video?.shape?.[0] ?? 0;
-    const userLabeledFrames = new Set(
-      (labels?.labeledFrames ?? [])
-        .filter((lf) =>
-          lf.video === video &&
-          (opts.skeleton
-            ? lf.userInstances.some((inst) => inst.skeleton === opts.skeleton)
-            : lf.hasUserInstances),
-        )
-        .map((lf) => lf.frameIdx),
-    );
+    const userLabeledFrames =
+      ownList && labels && video
+        ? userLabeledFramesOf(labels, video)
+        : new Set(
+            (labels?.labeledFrames ?? [])
+              .filter((lf) =>
+                lf.video === video &&
+                (opts.skeleton
+                  ? lf.userInstances.some((inst) => inst.skeleton === opts.skeleton)
+                  : lf.hasUserInstances),
+              )
+              .map((lf) => lf.frameIdx),
+          );
+    const fr = config.frameRange;
+    const projectTarget = typeof fr === "string" && PROJECT_TARGETS.has(fr);
+    const targetFrames = ownList && projectTarget && labels && video ? projectTargetFrames(labels, video, fr) : undefined;
     const listed =
-      config.frameRange === "video" && nFrames === 0
+      (fr === "video" && nFrames === 0) || (projectTarget && !targetFrames)
         ? null
         : framesExcludingUserLabeled(config, {
             nFrames,
             userLabeledFrames,
             currentFrameIdx,
             sampledFrames,
+            targetFrames,
           });
     if (listed?.length === 0) {
       return { success: true, outputPath: null, command: "", nothingToPredict: true };
     }
     if (listed && formatFramesArg(listed).length <= MAX_FRAMES_ARG_LENGTH) {
       frames = listed;
+      if (ownList) console.log("[inference] Predicting %d frame(s) not yet labeled (listed by the app)", listed.length);
+    } else if (!videoDataPath) {
+      // The project file: sleap-nn's own filter, then the merge drops the
+      // predictions on frames with drawn boxes (mergeOptionsFor).
     } else if (subcommand === "predict" && isPredictSupported(sleapNnVersion, "0.3.5")) {
       videoDataPath = null;
     } else {

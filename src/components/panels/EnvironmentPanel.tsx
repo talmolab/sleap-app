@@ -75,6 +75,7 @@ import {
   comparePep440Versions,
   isPythonVersionCompatible,
   resolveSleapNnStatus,
+  SLEAP_NN_INSTALL_FLOOR,
   SLEAP_NN_PYTHON_SPEC,
   type SleapNnChannel,
 } from "@/lib/sleapNnVersion";
@@ -1498,7 +1499,7 @@ export function EnvironmentPanel({
                   <p>
                     <span className="font-semibold">Latest</span> — also
                     includes alpha/beta/RC builds (
-                    <code>&gt;=0.4.0a0,&lt;0.5</code> with{" "}
+                    <code>&gt;={SLEAP_NN_INSTALL_FLOOR},&lt;0.5</code> with{" "}
                     <code>sleap-io &gt;=0.10.0a0</code>) for native SLP 3.0,{" "}
                     <code>bbox_detr</code>, and ViT backbones.
                   </p>

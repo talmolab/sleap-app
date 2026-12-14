@@ -115,6 +115,35 @@ export function hitTestBbox(
   return null;
 }
 
+/**
+ * The box under (x, y) for a double-click: one whose border is within `tol`,
+ * else the smallest box containing the point (the innermost of nested boxes).
+ */
+export function bboxAtPoint(boxes: readonly RenderedBbox[], x: number, y: number, tol: number): RenderedBbox | null {
+  for (let i = boxes.length - 1; i >= 0; i--) if (onBorder(boxes[i], x, y, tol)) return boxes[i];
+  let best: RenderedBbox | null = null;
+  let bestArea = Infinity;
+  for (const b of boxes) {
+    if (!insidePolygon(x, y, b.corners)) continue;
+    const area = polygonArea(b.corners);
+    if (area < bestArea) {
+      best = b;
+      bestArea = area;
+    }
+  }
+  return best;
+}
+
+function polygonArea(c: readonly (readonly [number, number])[]): number {
+  let a = 0;
+  for (let i = 0; i < c.length; i++) {
+    const [x1, y1] = c[i];
+    const [x2, y2] = c[(i + 1) % c.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return Math.abs(a) / 2;
+}
+
 function onBorder(box: RenderedBbox, x: number, y: number, tol: number): boolean {
   const c = box.corners;
   for (let i = 0; i < c.length; i++) {

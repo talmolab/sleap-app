@@ -320,8 +320,11 @@ describe("VideoPlayer empty-canvas double-click integration", () => {
       fireEvent.doubleClick(overlay, { clientX: 100, clientY: 100 });
     });
 
-    expect(lf!.instances).toHaveLength(1);
+    // A user instance made from it; the prediction stays, hidden behind it (as in PyQt).
+    expect(lf!.instances).toHaveLength(2);
     expect(lf!.instances[0]).not.toBeInstanceOf(PredictedInstance);
+    expect((lf!.instances[0] as Instance).fromPredicted).toBe(pred);
+    expect(lf!.instances[1]).toBe(pred);
   });
 
   it("still runs AddMissingInstanceNodes when double-clicking a user instance instead of adding a new one", async () => {

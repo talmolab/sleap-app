@@ -118,6 +118,15 @@ export function detectBoxesStatsPath(outputPath: string): string {
   return outputPath.replace(/\.slp$/i, "") + ".json";
 }
 
+/**
+ * The step between tiles for `tileWidth`: sleap-nn's own ratio (640-wide
+ * tiles every 390 px), so neighbors overlap by ~40%. sleap-nn's fixed default
+ * stride (390) would leave columns no tile covers when tiles are narrower.
+ */
+export function detectTileStride(tileWidth: number): number {
+  return Math.max(1, Math.round((tileWidth * 390) / 640));
+}
+
 /** `sleap-nn detect-boxes …` argv (without the program). */
 export function buildDetectBoxesArgs(o: DetectBoxesOptions): string[] {
   const args = ["detect-boxes", "--data_path", o.labelsPath, "--model_path", o.modelPath, "--output_path", o.outputPath];
@@ -125,7 +134,7 @@ export function buildDetectBoxesArgs(o: DetectBoxesOptions): string[] {
   if (o.minIou != null) args.push("--min_iou", String(o.minIou));
   if (o.category && o.category.trim()) args.push("--category", o.category.trim());
   if (o.replacePredicted) args.push("--replace_predicted");
-  if (o.tileWidth != null && o.tileWidth > 0) args.push("--tile_width", String(o.tileWidth));
+  if (o.tileWidth != null && o.tileWidth > 0) args.push("--tile_width", String(o.tileWidth), "--tile_stride", String(detectTileStride(o.tileWidth)));
   if (o.device && o.device !== "auto") args.push("--device", o.device);
   if (o.batchSize != null) args.push("--batch_size", String(o.batchSize));
   // The app picks the output name; re-running replaces the previous result.

@@ -210,7 +210,10 @@ export async function readModelHead(
   try {
     const text = await fs.readTextFile(joinPath(runDir, "training_config.yaml"));
     const doc = yaml.load(text);
-    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(doc), centroidMethod: centroidMethodOf(doc) };
+    const exported =
+      (await fs.exists(joinPath(runDir, "model.onnx")).catch(() => false)) ||
+      (await fs.exists(joinPath(runDir, "model.trt")).catch(() => false));
+    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(doc), centroidMethod: centroidMethodOf(doc), exported };
   } catch {
     return null;
   }
@@ -257,6 +260,8 @@ export interface ModelHead {
   headKey: string | null;
   cropMode?: CropMode | null;
   centroidMethod?: string | null;
+  /** An `sleap-nn export` folder (`model.onnx` / `model.trt`), not a checkpoint run. */
+  exported?: boolean;
 }
 
 /**
@@ -284,5 +289,12 @@ export function pipelineModelsProblem(
   if (headKeys.some((h) => h == null)) return null;
   const missing = required.filter((h) => !runs.some((r) => headTypeMatches(h, r)));
   if (missing.length > 0) return `${needs} Missing: ${missing.map(label).join(", ")}.`;
+  // sleap-nn runs given boxes through the crop model alone: it refuses a box
+  // detector (or a second model) next to it.
+  if (pipeline === "pose-from-boxes" && runs.length > 1) {
+    const others = runs.filter((r) => !headTypeMatches("box_crop_model", r)).map((r) => label(r.headKey ?? "?"));
+    const extra = others.length > 0 ? others.join(", ") : "a second pose model";
+    return `${PIPELINE_LABELS[pipeline]} runs one box-crop pose model on your boxes, with no other model. Remove ${extra}.`;
+  }
   return null;
 }

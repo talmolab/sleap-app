@@ -55,8 +55,14 @@ function RenameField({ name, others }: { name: string; others: string[] }) {
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        // Enter commits on its key-up: a merge confirm opened during the
+        // key-down would take the rest of that key press and close at once.
+        if (e.key === "Enter") e.preventDefault();
         if (e.key === "Escape") setValue(name);
+        e.stopPropagation();
+      }}
+      onKeyUp={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         e.stopPropagation();
       }}
     />

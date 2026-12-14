@@ -41,6 +41,7 @@ import {
   type RelayTransferDecision,
 } from "@/lib/protocolV1/relayGuard";
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
+import { mergeOptionsFor, perVideoProjectTarget } from "@/platform/inferenceArgs";
 import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { isBboxHeadKey } from "@/lib/bboxModels";
 import {
@@ -4076,7 +4077,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
                 predictions.labeledFrames?.length ?? 0,
                 predictions.tracks?.length ?? 0,
               );
-              await commandContext.execute(MergePredictions, { predictions, mode, videoTarget });
+              // As inference does: a box detector excluding labeled frames
+              // leaves the frames with drawn boxes as they are.
+              const { skipUserLabeled } = mergeOptionsFor(inferenceConfig);
+              await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skipUserLabeled });
             };
 
             // Run inference; if it targeted the exported model and failed, retry
@@ -4109,17 +4113,20 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
                   );
                 }
               }
-            } else if (inferenceConfig.frameRange === "all_videos") {
+            } else if (inferenceConfig.frameRange === "all_videos" || perVideoProjectTarget(inferenceConfig)) {
               // One "Entire video" run per video: a run on the project .slp alone
-              // would predict only its already-labeled frames.
+              // would predict only its already-labeled frames. A box detector
+              // excluding labeled frames runs a project target per video too,
+              // with the frames it lists itself (perVideoProjectTarget).
               const videos = currentLabels?.videos ?? [];
               let runIndex = 0;
               for (let vi = 0; vi < videos.length; vi++) {
                 set((s) => ({ log: appendLog(s.log, `— Inference: video ${vi + 1}/${videos.length}...`) }));
-                const result = await runInferenceWithFallback({ ...inferenceConfig, videoIndex: vi, frameRange: "video" });
+                const frameRange = inferenceConfig.frameRange === "all_videos" ? "video" : inferenceConfig.frameRange;
+                const result = await runInferenceWithFallback({ ...inferenceConfig, videoIndex: vi, frameRange });
                 if (cancelled()) break;
                 if (result.nothingToPredict) {
-                  set((s) => ({ log: appendLog(s.log, `— Video ${vi + 1}: every frame is user-labeled; skipped.`) }));
+                  set((s) => ({ log: appendLog(s.log, `— Video ${vi + 1}: every target frame is user-labeled; skipped.`) }));
                 } else if (result.success && result.outputPath) {
                   const mode = mergeModeForRun(inferenceConfig.existingPredictions, runIndex++);
                   await mergeOutputSlp(result.outputPath, mode, vi);

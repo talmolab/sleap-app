@@ -166,7 +166,8 @@ export function DetectBoxesDialog() {
         h5: { filenameHint: baseName(outputPath) },
         format3: "edit",
       });
-      await commandContext.execute(AddDetectedBboxes, { detected, replacePredicted });
+      // sleap-nn stamps each box's `source` with the detector folder's name.
+      await commandContext.execute(AddDetectedBboxes, { detected, replacePredicted, detectorId: baseName(model) });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -238,11 +239,20 @@ export function DetectBoxesDialog() {
           )}
           {stats && (
             <div className="grid grid-cols-2 gap-x-6 gap-y-1 rounded border border-border/50 p-2 text-xs select-text" data-testid="detect-boxes-stats">
-              <span className="text-muted-foreground">Labeled animals found</span>
-              <span className="font-mono">{stats.matched ?? "—"} / {stats.people ?? "—"}</span>
-              <span className="text-muted-foreground">Recall @ IoU 0.5</span><span className="font-mono">{pct(stats.recallIou50)}</span>
-              <span className="text-muted-foreground">Recall @ IoU 0.75</span><span className="font-mono">{pct(stats.recallIou75)}</span>
-              <span className="text-muted-foreground">Mean IoU (matched)</span><span className="font-mono">{fix(stats.meanIou)}</span>
+              {stats.people === 0 ? (
+                // Recall needs labeled poses to match: 0 of 0 isn't a 0% detector.
+                <span className="col-span-2 text-muted-foreground">
+                  No labeled poses on these frames, so nothing to match the boxes to: no recall to report.
+                </span>
+              ) : (
+                <>
+                  <span className="text-muted-foreground">Labeled animals found</span>
+                  <span className="font-mono">{stats.matched ?? "—"} / {stats.people ?? "—"}</span>
+                  <span className="text-muted-foreground">Recall @ IoU 0.5</span><span className="font-mono">{pct(stats.recallIou50)}</span>
+                  <span className="text-muted-foreground">Recall @ IoU 0.75</span><span className="font-mono">{pct(stats.recallIou75)}</span>
+                  <span className="text-muted-foreground">Mean IoU (matched)</span><span className="font-mono">{fix(stats.meanIou)}</span>
+                </>
+              )}
               <span className="text-muted-foreground">Boxes added</span>
               <span className="font-mono">{stats.boxesAdded ?? "—"} ({stats.boxesLinked ?? "—"} linked)</span>
             </div>

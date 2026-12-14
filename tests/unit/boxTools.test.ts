@@ -23,6 +23,7 @@ import {
   detectBoxesStatsPath,
   metricsJsonPath,
   parseDetectBoxesStats,
+  detectTileStride,
 } from "@/lib/boxTools";
 import { detectorCategoriesOf } from "@/lib/bboxModels";
 import { isDetectBoxesBox, mergeDetectedBboxes } from "@/commands/bboxCommands";
@@ -123,7 +124,7 @@ describe("detect boxes", () => {
       buildDetectBoxesArgs({ labelsPath: "/p.slp", modelPath: "/m", outputPath: "/o.slp", scoreThreshold: 0.4, minIou: 0.2, category: " mouse ", replacePredicted: true, tileWidth: 512, device: "auto" }),
     ).toEqual([
       "detect-boxes", "--data_path", "/p.slp", "--model_path", "/m", "--output_path", "/o.slp",
-      "--score_threshold", "0.4", "--min_iou", "0.2", "--category", "mouse", "--replace_predicted", "--tile_width", "512", "--overwrite",
+      "--score_threshold", "0.4", "--min_iou", "0.2", "--category", "mouse", "--replace_predicted", "--tile_width", "512", "--tile_stride", "312", "--overwrite",
     ]);
     const stats = parseDetectBoxesStats({ people: 10, matched: 9, unmatched: 1, recall_iou50: 0.9, recall_iou75: 0.6, mean_iou_matched: 0.8, boxes_added: 12, boxes_linked: 9, detector: "det" });
     expect([stats.matched, stats.recallIou50, stats.boxesLinked, stats.detector, stats.medianIou]).toEqual([9, 0.9, 9, "det", null]);
@@ -161,6 +162,11 @@ describe("detect boxes", () => {
     return { project, detected };
   }
 
+  it("steps tiles so neighbors overlap at any tile width", () => {
+    expect(detectTileStride(640)).toBe(390);
+    for (const w of [64, 200, 512, 1024]) expect(detectTileStride(w)).toBeLessThan(w);
+  });
+
   it("adds only the new boxes, linked to the same pose in the project", () => {
     const { project, detected } = pair();
     expect(detected.labeledFrames[0].bboxes.map(isDetectBoxesBox)).toEqual([false, true, true]);
@@ -170,6 +176,31 @@ describe("detect boxes", () => {
     expect(boxes.map((b) => [b.source, b.category, (b as PredictedBoundingBox).score])).toEqual([["det", "mouse", 0.8], ["det", "mouse", 0.5]]);
     expect(boxes[0].instance).toBe(project.labeledFrames[0].instances[1]);
     expect(boxes[0].metadata).toEqual({ match_iou: 0.7 });
+    // The detector's class joins the project's categories, once.
+    expect(project.categories.map((c) => c.name)).toEqual(["mouse"]);
+    mergeDetectedBboxes(project, detected);
+    expect(project.categories.map((c) => c.name)).toEqual(["mouse"]);
+  });
+
+  // sleap-nn leaves match_iou empty for a detection it matched to no pose (every
+  // box, in a boxes-only project), and the empty value doesn't survive the file.
+  it("adds the run's unmatched boxes too, by the detector's name, without re-adding old ones", () => {
+    const { project, detected } = pair();
+    const dlf = detected.labeledFrames[0];
+    // The project already holds an earlier run's box from this detector.
+    const old = { x1: 40, y1: 40, x2: 50, y2: 50, score: 0.6, source: "det" };
+    project.labeledFrames[0].bboxes.push(new PredictedBoundingBox(old));
+    dlf.bboxes.push(new PredictedBoundingBox(old));
+    // This run's unmatched detection.
+    dlf.bboxes.push(new PredictedBoundingBox({ x1: 70, y1: 5, x2: 95, y2: 25, score: 0.4, category: "mouse", source: "det", metadata: {} }));
+    const r = mergeDetectedBboxes(project, detected, { detectorId: "det" });
+    // The two matched boxes, the unmatched one; the old box is replaced, not doubled.
+    expect(r).toEqual({ added: 3, linked: 1, removed: 1 });
+    expect(project.labeledFrames[0].bboxes.map((b) => b.x1)).toEqual([8, 80, 70]);
+    // Without the detector's name only the match_iou boxes count (the old rule).
+    const again = pair();
+    again.detected.labeledFrames[0].bboxes.push(new PredictedBoundingBox({ x1: 70, y1: 5, x2: 95, y2: 25, score: 0.4, source: "det" }));
+    expect(mergeDetectedBboxes(again.project, again.detected).added).toBe(2);
   });
 
   it("replaces an earlier run of the same detector, and every predicted box when asked", () => {
@@ -184,5 +215,19 @@ describe("detect boxes", () => {
     const replaced = mergeDetectedBboxes(project, detected, { replacePredicted: true });
     expect(replaced.removed).toBe(3);
     expect(project.labeledFrames[0].bboxes).toHaveLength(2);
+  });
+});
+
+describe("Evaluate Box Predictions: newest predictions file", () => {
+  it("picks by the run timestamp in the name, not by the name's start", async () => {
+    const { newestPredictionsName } = await import("@/components/dialogs/BoxEvaluationDialog");
+    const names = [
+      "video0_boxes.pkg.slp.261211_141933.predictions.slp",
+      "bbox_test.slp.261211_142842.predictions.slp",
+      "boxes.pkg.slp.det.261211_142404.predictions.slp",
+      "notes.txt",
+    ];
+    expect(newestPredictionsName(names)).toBe("bbox_test.slp.261211_142842.predictions.slp");
+    expect(newestPredictionsName(["notes.txt"])).toBeNull();
   });
 });

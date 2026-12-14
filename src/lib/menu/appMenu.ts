@@ -116,6 +116,8 @@ export interface MenuSnapshot {
   videoNames: string[];
   trackNames: string[];
   hasInstance: boolean;
+  /** A bounding box on the current frame is selected. */
+  hasBox: boolean;
   hasClipboardInstance: boolean;
   skeletonHasNodes: boolean;
   undoLabel: string | null;
@@ -590,10 +592,12 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         id: "labels.deleteInstance",
         label: "Delete Instance",
         shortcut: "$mod+Backspace",
-        enabled: s.hasInstance,
+        // Deletes the selected box when there is one (see the command).
+        enabled: s.hasInstance || s.hasBox,
         run: () => {
+          const box = store().selectedBboxIdx !== null;
           commandContext.execute(DeleteSelectedInstance);
-          toast.info("Instance deleted");
+          toast.info(box ? "Box deleted" : "Instance deleted");
         },
       },
       {

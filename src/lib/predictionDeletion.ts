@@ -17,6 +17,7 @@
  * deleted by these commands.
  */
 
+import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import {
   PredictedBoundingBox,
   PredictedInstance,
@@ -166,7 +167,8 @@ export function predictionsOnUserLabeledFrames(
   for (const lf of framesOf(labels, video)) {
     const users = lf.instances.filter((inst) => !(inst instanceof PredictedInstance));
     if (users.length === 0) continue;
-    const linked = new Set<PredictedInstance>();
+    // Accepted predictions (kept, hidden behind their labels) aren't duplicates.
+    const linked = unlinkedOnly ? usedPredictions(lf) : new Set<PredictedInstance>();
     if (unlinkedOnly) {
       for (const u of users) if (u.fromPredicted) linked.add(u.fromPredicted);
     }
@@ -269,8 +271,10 @@ export function boxesOnUserLabeledFrames(labels: Labels, video: Video | null, un
         if (u.fromPredicted) keep.add(u.fromPredicted);
       }
     }
+    // An accepted box stays, hidden behind its user copy: not a duplicate.
+    const accepted = unlinkedOnly ? usedPredictedBoxes(lf) : new Set<unknown>();
     for (const b of predictedBoxesIn(lf)) {
-      if (!(b.instance && keep.has(b.instance))) out.push([lf, b]);
+      if (!(b.instance && keep.has(b.instance)) && !accepted.has(b)) out.push([lf, b]);
     }
   }
   return out;

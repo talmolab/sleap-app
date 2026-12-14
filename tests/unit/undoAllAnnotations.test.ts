@@ -355,7 +355,8 @@ describe("undo/redo round-trips every annotation type (#487)", () => {
   const singleFrame: Case[] = [
     ["Mark Frame as Negative", ToggleNegativeFrame, () => undefined],
     ["Delete Frame Predictions", DeleteFramePredictions, () => undefined],
-    ["Convert a prediction", ConvertPredictionToInstance, () => ({ instanceIdx: 1 })],
+    // p0b (index 2): p0 is already taken over by u0, so it isn't offered again.
+    ["Convert a prediction", ConvertPredictionToInstance, () => ({ instanceIdx: 2 })],
     ["Accept all predictions on the frame", AddInstancesFromAllPredictions, () => undefined],
     ["Set Nodes", SetNodes, ({ u0 }) => ({ instance: u0, nodes: { 0: [7, 7], 1: null } })],
     ["Add Box", AddBbox, () => ({ x1: 1, y1: 1, x2: 9, y2: 9 })],

@@ -58,6 +58,8 @@ describe("Condensed layouts follow PyQt", () => {
       "field-cropsize",
       "field-usenegativeframes",
       "field-negativelossweight",
+      // App-only, after PyQt's fields: a box detector's data settings.
+      "head-detector-data",
     ]);
     const optimization = TRAINING_HEAD_LAYOUT.columns[1][2].items;
     expect(optimization.slice(0, 3)).toEqual(["field-batchsize", "field-maxepochs", "field-learningrate"]);

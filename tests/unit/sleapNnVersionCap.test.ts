@@ -1,5 +1,5 @@
 /**
- * The app targets sleap-nn 0.4 (`>=0.4.0a0,<0.5`) alongside bare
+ * The app targets sleap-nn 0.4 (`>=0.4.0a4,<0.5`) alongside bare
  * `--with sleap-io>=0.10.0a0,<0.11.0`, enforces Python `>=3.11,<3.14`,
  * unlocks the Update button for existing 0.3.x installs, preserves the
  * `backbones` extra across update/reinstall/toggle, and hides 0.5+ updates.
@@ -11,6 +11,7 @@ import {
   SLEAP_NN_PYTHON_SPEC,
   SLEAP_NN_STABLE_SPECIFIER,
   SLEAP_NN_VERSION_CAP,
+  SLEAP_NN_INSTALL_FLOOR,
   SLEAP_NN_VERSION_FLOOR,
   SLEAP_NN_VERSION_SPECIFIER,
   capSleapNnUpdate,
@@ -147,7 +148,7 @@ async function store() {
 function tool(overrides: Partial<UvTool> = {}): UvTool {
   return {
     name: "sleap-nn",
-    version: "0.4.0a0",
+    version: "0.4.0a4",
     commands: ["sleap-nn"],
     updateAvailable: true,
     latestVersion: "0.5.0",
@@ -174,19 +175,19 @@ beforeEach(() => {
 });
 
 describe("sleapNnInstallSpec & sleapNnUvExtraArgs", () => {
-  it("targets >=0.4.0a0,<0.5 and includes bare sleap-io>=0.10.0a0,<0.11.0 (never [pyav])", () => {
+  it("targets >=0.4.0a4,<0.5 and includes bare sleap-io>=0.10.0a0,<0.11.0 (never [pyav])", () => {
     expect(SLEAP_NN_VERSION_FLOOR).toBe("0.4.0a0");
     expect(SLEAP_NN_VERSION_CAP).toBe("0.5");
-    expect(SLEAP_NN_VERSION_SPECIFIER).toBe(">=0.4.0a0,<0.5");
+    expect(SLEAP_NN_VERSION_SPECIFIER).toBe(">=0.4.0a4,<0.5");
     expect(SLEAP_IO_WITH_SPEC).toBe("sleap-io>=0.10.0a0,<0.11.0");
     expect(SLEAP_IO_WITH_SPEC).not.toContain("pyav");
     expect(sleapNnInstallSpec(["torch-cpu"])).toBe(
-      "sleap-nn[torch-cpu]>=0.4.0a0,<0.5"
+      "sleap-nn[torch-cpu]>=0.4.0a4,<0.5"
     );
     expect(
       sleapNnInstallSpec(["torch-cuda130", "export", "tensorrt", "backbones"])
-    ).toBe("sleap-nn[torch-cuda130,export,tensorrt,backbones]>=0.4.0a0,<0.5");
-    expect(sleapNnInstallSpec([])).toBe("sleap-nn>=0.4.0a0,<0.5");
+    ).toBe("sleap-nn[torch-cuda130,export,tensorrt,backbones]>=0.4.0a4,<0.5");
+    expect(sleapNnInstallSpec([])).toBe("sleap-nn>=0.4.0a4,<0.5");
     expect(sleapNnUvExtraArgs(["--upgrade"])).toEqual([
       "--upgrade",
       "--torch-backend=auto",
@@ -299,8 +300,16 @@ describe("capSleapNnUpdate", () => {
     expect(capSleapNnUpdate(stuck)).toEqual({
       ...stuck,
       updateAvailable: true,
-      latestVersion: "0.4.0a0",
+      latestVersion: "0.4.0a4",
     });
+  });
+
+  it("offers the tested 0.4.0a4 to an older 0.4 pre-release, even offline", () => {
+    const old = tool({ version: "0.4.0a3", updateAvailable: false, latestVersion: "0.4.0a3" });
+    expect(capSleapNnUpdate(old)).toEqual({ ...old, updateAvailable: true, latestVersion: SLEAP_NN_INSTALL_FLOOR });
+    expect(SLEAP_NN_INSTALL_FLOOR).toBe("0.4.0a4");
+    // Feature checks still count every 0.4 pre-release as 0.4.
+    expect(isSleapNnVersionBelowFloor("0.4.0a3")).toBe(false);
   });
 
   it("keeps an in-range 0.4.x update reported for 0.3.5", () => {
@@ -321,17 +330,17 @@ describe("capSleapNnUpdate", () => {
     );
   });
 
-  it("keeps an update within 0.4 (e.g. 0.4.0a0 -> 0.4.0a1 or 0.4.0)", () => {
-    const t1 = tool({ version: "0.4.0a0", latestVersion: "0.4.0a1" });
+  it("keeps an update within 0.4 (e.g. 0.4.0a4 -> 0.4.0a5 or 0.4.0)", () => {
+    const t1 = tool({ version: "0.4.0a4", latestVersion: "0.4.0a5" });
     expect(capSleapNnUpdate(t1)).toBe(t1);
-    const t2 = tool({ version: "0.4.0a0", latestVersion: "0.4.0" });
+    const t2 = tool({ version: "0.4.0a4", latestVersion: "0.4.0" });
     expect(capSleapNnUpdate(t2)).toBe(t2);
   });
 
   it("leaves an up-to-date or unchecked 0.4+ tool alone", () => {
-    const upToDate = tool({ version: "0.4.0a0", updateAvailable: false, latestVersion: "0.4.0a0" });
+    const upToDate = tool({ version: "0.4.0a4", updateAvailable: false, latestVersion: "0.4.0a4" });
     expect(capSleapNnUpdate(upToDate)).toBe(upToDate);
-    const unknown = tool({ version: "0.4.0a0", updateAvailable: null, latestVersion: null });
+    const unknown = tool({ version: "0.4.0a4", updateAvailable: null, latestVersion: null });
     expect(capSleapNnUpdate(unknown)).toBe(unknown);
   });
 
@@ -350,12 +359,12 @@ describe("capSleapNnUpdate", () => {
   });
 });
 
-describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a0,<0.11.0, and Python >=3.11,<3.14", () => {
+describe("every sleap-nn install passes >=0.4.0a4,<0.5, --with sleap-io>=0.10.0a0,<0.11.0, and Python >=3.11,<3.14", () => {
   it("first install, CPU", async () => {
     const s = await store();
     await s.getState().doInstallTool("sleap-nn");
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -368,7 +377,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     s.setState({ selectedPythonPath: "/opt/py/bin/python3" });
     await s.getState().doInstallTool("sleap-nn");
     expect(calls).toEqual([
-      "install sleap-nn[torch-cuda130]>=0.4.0a0,<0.5 --python /opt/py/bin/python3 --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
+      "install sleap-nn[torch-cuda130]>=0.4.0a4,<0.5 --python /opt/py/bin/python3 --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
     ]);
   });
 
@@ -380,7 +389,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     s.setState({ selectedPythonPath: "/opt/py310/bin/python3" });
     await s.getState().doInstallTool("sleap-nn");
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -389,7 +398,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     const s = await store();
     await s.getState().installExtras({ onnx: true, tensorrt: true, backbones: true });
     expect(calls).toEqual([
-      `install sleap-nn[torch-cuda130,export,tensorrt,backbones]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cuda130,export,tensorrt,backbones]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -407,7 +416,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     });
     await s.getState().installExportExtra(false);
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu,export,backbones]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu,export,backbones]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -415,7 +424,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     const s = await store();
     await s.getState().installExtras({ onnx: false, tensorrt: false, backbones: false });
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -424,7 +433,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     const s = await store();
     await s.getState().doReinstallTool("sleap-nn");
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu,backbones]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu,backbones]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -433,7 +442,7 @@ describe("every sleap-nn install passes >=0.4.0a0,<0.5, --with sleap-io>=0.10.0a
     const s = await store();
     await s.getState().doReinstallTool("sleap-nn");
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --force --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -466,7 +475,7 @@ describe("the Update button for sleap-nn", () => {
     const s = await store();
     await s.getState().doUpgradeTool("sleap-nn");
     expect(calls).toEqual([
-      "install sleap-nn[torch-cpu]>=0.4.0a0,<0.5 --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
+      "install sleap-nn[torch-cpu]>=0.4.0a4,<0.5 --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
     ]);
     expect(s.getState().installStatus).toBe("done");
   });
@@ -483,7 +492,7 @@ describe("the Update button for sleap-nn", () => {
     const s = await store();
     await s.getState().doUpgradeTool("sleap-nn");
     expect(calls).toEqual([
-      `install sleap-nn[torch-cpu]>=0.4.0a0,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
+      `install sleap-nn[torch-cpu]>=0.4.0a4,<0.5 --python ${SLEAP_NN_PYTHON_SPEC} --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0`,
     ]);
   });
 
@@ -493,7 +502,7 @@ describe("the Update button for sleap-nn", () => {
     const s = await store();
     await s.getState().doUpgradeTool("sleap-nn");
     expect(calls).toEqual([
-      "install sleap-nn[torch-cuda130,export,tensorrt,backbones]>=0.4.0a0,<0.5 --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
+      "install sleap-nn[torch-cuda130,export,tensorrt,backbones]>=0.4.0a4,<0.5 --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
     ]);
   });
 
@@ -523,7 +532,7 @@ describe("the Update button for sleap-nn", () => {
     });
     await s.getState().doUpgradeTool("sleap-nn");
     expect(calls).toEqual([
-      "install sleap-nn[torch-cpu,export,backbones]>=0.4.0a0,<0.5 --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
+      "install sleap-nn[torch-cpu,export,backbones]>=0.4.0a4,<0.5 --upgrade --torch-backend=auto --with sleap-io>=0.10.0a0,<0.11.0",
     ]);
   });
 
@@ -550,7 +559,7 @@ describe("the Update button for sleap-nn", () => {
 describe("the Environment panel's refresh", () => {
   it("hides an update at or above the 0.5 cap", async () => {
     listedTools = [
-      tool({ version: "0.4.0a0", latestVersion: "0.5.0" }),
+      tool({ version: "0.4.0a4", latestVersion: "0.5.0" }),
       tool({ name: "sleap-connect", version: "0.0.8", latestVersion: "0.5.0" }),
     ];
     const s = await store();
@@ -562,8 +571,8 @@ describe("the Environment panel's refresh", () => {
     expect(connect.latestVersion).toBe("0.5.0");
   });
 
-  it("keeps an update within 0.4 and flags 0.3.5 as upgradable to 0.4.0a0", async () => {
-    listedTools = [tool({ version: "0.4.0a0", latestVersion: "0.4.0" })];
+  it("keeps an update within 0.4 and flags 0.3.5 as upgradable to 0.4.0a4", async () => {
+    listedTools = [tool({ version: "0.4.0a4", latestVersion: "0.4.0" })];
     const s = await store();
     await realRefresh!();
     expect(s.getState().tools[0].updateAvailable).toBe(true);
@@ -572,13 +581,13 @@ describe("the Environment panel's refresh", () => {
     listedTools = [tool({ version: "0.3.5", updateAvailable: false, latestVersion: "0.3.5" })];
     await realRefresh!();
     expect(s.getState().tools[0].updateAvailable).toBe(true);
-    expect(s.getState().tools[0].latestVersion).toBe("0.4.0a0");
+    expect(s.getState().tools[0].latestVersion).toBe("0.4.0a4");
   });
 });
 
 describe("the update check", () => {
   it("does not announce a release at or above the 0.5 cap", async () => {
-    listedTools = [tool({ version: "0.4.0a0", latestVersion: "0.5.0" })];
+    listedTools = [tool({ version: "0.4.0a4", latestVersion: "0.5.0" })];
     const s = await store();
     await s.getState().checkSleapNnUpdateAndNotify();
     expect(toasts).toEqual([]);
@@ -588,7 +597,7 @@ describe("the update check", () => {
   });
 
   it("still announces a release within 0.4", async () => {
-    listedTools = [tool({ version: "0.4.0a0", latestVersion: "0.4.0" })];
+    listedTools = [tool({ version: "0.4.0a4", latestVersion: "0.4.0" })];
     const s = await store();
     await s.getState().checkSleapNnUpdateAndNotify();
     expect(toasts).toEqual(["sleap-nn v0.4.0 is available"]);

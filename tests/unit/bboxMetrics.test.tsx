@@ -148,3 +148,19 @@ describe("metrics dialogs with a box detector", () => {
     expect(screen.queryByText(/Per-node distance/)).toBeNull();
   });
 });
+
+describe("box metric rows", () => {
+  it("prints mean IoU with decimals and only the counts as whole numbers", async () => {
+    const { buildBboxLabeledMetrics, fmtValue } = await import("@/components/dialogs/DetailedModelMetricsDialog");
+    const rows = buildBboxLabeledMetrics({
+      mAP: 0.66, AP50: 1, AP75: 0.91, AR: 0.69, precision: 1, recall: 1, f1: 1, f1Threshold: 0.44,
+      meanIoU: 0.8238, tp: 26, fp: 0, fn: 0, nGt: 26, nPred: 26, nFrames: 13, predictFps: null,
+    } as never);
+    const shown = Object.fromEntries(rows.map((r) => [r.label, fmtValue(r)]));
+    // "…matched boxes" once matched the count rule and showed 0.8238 as "1".
+    expect(shown["Mean IoU of matched boxes"]).toBe("0.82380");
+    expect(shown["True positives"]).toBe("26");
+    expect(shown["Ground-truth boxes"]).toBe("26");
+    expect(shown["Frames evaluated"]).toBe("13");
+  });
+});
