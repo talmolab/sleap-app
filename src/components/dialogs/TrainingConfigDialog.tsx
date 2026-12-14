@@ -74,6 +74,7 @@ import { BoxCategoryTrainingNotes } from "@/components/panels/BoxCategoryTrainin
 import { SpatialPromptFields } from "@/components/dialogs/SpatialPromptFields";
 import { DEFAULT_QAT_SETTINGS, qatProblems, type QatSettings } from "@/lib/qat";
 import { EmbeddingFields } from "@/components/dialogs/EmbeddingFields";
+import { CropHeadExtrasFields } from "@/components/dialogs/CropHeadExtrasFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
 import { parseDeviceIndices } from "@/lib/computeDefaults";
@@ -388,6 +389,27 @@ const HEAD_FIELD_DEFS = {
   embeddingGlobalNames: { id: "field-embedding-globalnames", label: "Track Names Are Global", hint: "The same track name means the same animal in every video, so it can stand in for an identity. \"Same animal across videos\" needs this unless the labels carry identities.", keywords: "embedding identity track names global", conditional: true },
   embeddingDeduplicated: { id: "field-embedding-deduplicated", label: "One Detection per Animal", hint: "No duplicate detections of an animal in a frame. Same-frame negatives rely on it.", keywords: "embedding identity detections deduplicated", conditional: true },
   embeddingSelectMetric: { id: "field-embedding-selectmetric", label: "Best-Model Metric", hint: "Retrieval metric, measured on the validation crops every evaluation epoch, that picks the best checkpoint and drives early stopping.", keywords: "embedding eval select metric rank1 map auc knn eer", conditional: true },
+  // Experimental centered-instance heads + SimCC (sleap-nn 0.4.0a1–a3, lib/cropHeadExtras.ts).
+  probpose: { id: "field-cropextras-probpose", label: "ProbPose Head (experimental)", hint: "Add a ProbPose head: per node, calibrated probabilities that the point is inside the crop, visible, or outside it. At inference, ProbPose Threshold (Inference settings) drops points it calls absent. sleap-nn 0.4.0a1+.", keywords: "probpose visibility presence absent head experimental", conditional: true },
+  probposeLossWeight: { id: "field-cropextras-probposeweight", label: "ProbPose Loss Weight", hint: "Weight of the ProbPose loss.", keywords: "probpose loss weight", conditional: true },
+  probposeEoks: { id: "field-cropextras-probposeeoks", label: "Expected-OKS Score", hint: "Also predict one expected-OKS quality score per crop.", keywords: "probpose eoks expected oks score quality", conditional: true },
+  probposeEoksLossWeight: { id: "field-cropextras-probposeeoksweight", label: "Expected-OKS Loss Weight", hint: "Weight of the expected-OKS loss.", keywords: "probpose eoks loss weight", conditional: true },
+  cosineHead: { id: "field-cropextras-cosine", label: "Cosine Head (experimental)", hint: "Use a cosine-similarity output layer (normalized features and weights, a scale per node) instead of a plain convolution. sleap-nn 0.4.0a1+.", keywords: "cosine head experimental", conditional: true },
+  cosineScale: { id: "field-cropextras-cosinescale", label: "Cosine Scale", hint: "Initial per-node scale of the cosine head.", keywords: "cosine scale", conditional: true },
+  imcorr: { id: "field-cropextras-imcorr", label: "ImCorr Refinement (experimental)", hint: "Add a sub-pixel refinement head that samples a small patch around each coarse peak and predicts an offset. sleap-nn 0.4.0a2+.", keywords: "imcorr refinement subpixel offset head experimental", conditional: true },
+  imcorrProjChannels: { id: "field-cropextras-imcorrchannels", label: "ImCorr Channels", hint: "Projected feature channels of the ImCorr head.", keywords: "imcorr channels proj", conditional: true },
+  imcorrWindow: { id: "field-cropextras-imcorrwindow", label: "ImCorr Window", hint: "Side of the sampled patch (odd).", keywords: "imcorr window patch", conditional: true },
+  imcorrHiddenDim: { id: "field-cropextras-imcorrhidden", label: "ImCorr Hidden Size", hint: "Hidden size of the ImCorr MLP.", keywords: "imcorr hidden dim", conditional: true },
+  imcorrMaxOffset: { id: "field-cropextras-imcorrmaxoffset", label: "ImCorr Max Offset", hint: "Largest refinement offset, in crop pixels.", keywords: "imcorr max offset", conditional: true },
+  imcorrLossWeight: { id: "field-cropextras-imcorrweight", label: "ImCorr Loss Weight", hint: "Weight of the refinement loss.", keywords: "imcorr loss weight", conditional: true },
+  chirality: { id: "field-cropextras-chirality", label: "Chirality Head (experimental)", hint: "Add a handedness head: is the animal seen from one side or the other along its body axis. With view-factored training, left/right nodes are swapped by the predicted handedness (Chirality View in Inference settings). sleap-nn 0.4.0a2+.", keywords: "chirality handedness left right mirror head experimental", conditional: true },
+  chiralityAxis: { id: "field-cropextras-chiralityaxis", label: "Body Axis (front \u2192 back)", hint: "The front and back nodes that define the body axis handedness is measured against.", keywords: "chirality anterior posterior front back axis nodes", conditional: true },
+  chiralityPairs: { id: "field-cropextras-chiralitypairs", label: "Left/Right Pairs", hint: "Symmetric node pairs used for chirality supervision and view-factored channel swaps.", keywords: "chirality bilateral pairs left right symmetry", conditional: true },
+  chiralityViewFactored: { id: "field-cropextras-chiralityviewfactored", label: "View-Factored Training", hint: "Train on targets put into one canonical handedness, and swap the left/right channels back by the predicted handedness at evaluation. Needs left/right pairs.", keywords: "chirality view factored", conditional: true },
+  chiralityLossWeight: { id: "field-cropextras-chiralityweight", label: "Chirality Loss Weight", hint: "Weight of the chirality loss.", keywords: "chirality loss weight", conditional: true },
+  chiralityFeatureSource: { id: "field-cropextras-chiralitysource", label: "Chirality Features", hint: "Which features feed the chirality head: the stride-4 decoder (default) or the encoder (sleap-nn 0.4.0a3+).", keywords: "chirality feature source decoder encoder", conditional: true },
+  chiralityPosWeight: { id: "field-cropextras-chiralityposweight", label: "Chirality Positive Weight", hint: "Weight of positive-handedness samples, to balance a rare handedness (sleap-nn 0.4.0a3+).", keywords: "chirality positive weight balance", conditional: true },
+  simcc: { id: "field-cropextras-simcc", label: "SimCC Decoder (experimental)", hint: "Predict each coordinate as a 1-D classification over bins instead of a heatmap (plain ViT backbones). The model reads crops of exactly the configured crop size; A runs at output stride 16, B at 8. sleap-nn 0.4.0a3+.", keywords: "simcc coordinate classification decoder vit experimental", conditional: true },
   windowedSize: { id: "field-windowed-size", label: "DINOv2 Size", hint: "Size of RF-DETR's windowed DINOv2 encoder and the DINOv2 checkpoint it starts from.", keywords: "dinov2 windowed rf-detr detr size vit small base", conditional: true },
   numWindows: { id: "field-windowed-numwindows", label: "Attention Windows", hint: "Attention windows per side in the blocks between taps (1 = global attention everywhere). Input sides are padded to a multiple of 16 x this.", keywords: "dinov2 windowed rf-detr detr attention windows", conditional: true },
   stemStride: { id: "field-stemstride", label: "Stem Stride", keywords: "downsampling stride" },
@@ -881,6 +903,16 @@ function HeadTabContent({
   // source / padding shared by a box pair stay under Pipeline Type.
   const detectorConfig = headType === "bbox" && configFile ? { ...configFile, hyperparams: hp } : null;
   const showPrompts = headType === "centered_instance" || headType === "centered_instance_bbox";
+  // The skeleton's left/right pairs, to seed the chirality head's pairs (the
+  // skeleton whose nodes are the ones this model trains on).
+  const skeletonSymmetries = useMemo<[string, string][]>(() => {
+    if (!showPrompts) return [];
+    const skeletons = labels?.skeletons ?? [];
+    const sk = skeletons.find((k) => k.nodes.length === skeletonNodes.length && k.nodes.every((n, i) => n.name === skeletonNodes[i])) ?? skeletons[0];
+    return (sk?.symmetries ?? [])
+      .map((sym) => [...sym.nodes].map((n) => n.name))
+      .filter((p): p is [string, string] => p.length === 2);
+  }, [showPrompts, labels, skeletonNodes]);
   const recommendedMaxStride = isPretrainedBackbone
     ? 32
     : sizeStats
@@ -1897,6 +1929,26 @@ function HeadTabContent({
               defs={HEAD_FIELD_DEFS}
               Row={FieldRow}
               ToggleRow={ToggleRow}
+            />
+          </>
+        )}
+        {showPrompts && (
+          <>
+            <Separator className="my-3" />
+            <CropHeadExtrasFields
+              extras={hp.cropExtras}
+              onChange={(cropExtras) => onUpdate({ cropExtras })}
+              skeletonNodes={skeletonNodes}
+              skeletonSymmetries={skeletonSymmetries}
+              plainVit={hp.backbone === "pretrained" && isPlainVit((hp.vit ?? DEFAULT_VIT_SETTINGS).modelName)}
+              vitDecoder={(hp.vit ?? DEFAULT_VIT_SETTINGS).decoder}
+              cropSize={hp.cropSize}
+              maxStride={hp.backbone === "pretrained" ? 32 : hp.maxStride}
+              outputStride={hp.outputStride}
+              onSimcc={({ decoder, outputStride }) => onUpdate({ vit: { ...(hp.vit ?? DEFAULT_VIT_SETTINGS), decoder }, outputStride })}
+              defs={HEAD_FIELD_DEFS}
+              Field={Field}
+              Toggle={Toggle}
             />
           </>
         )}

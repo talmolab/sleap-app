@@ -1238,19 +1238,21 @@ function TrainingPanelContent() {
   // Legacy SLEAP's pre-run checks. Only when training on this window's labels:
   // a separately picked or worker-side labels file can't be read from here.
   const trainsOnOpenLabels = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
-  // Re-ID embedding models: a too-old local sleap-nn, settings sleap-nn refuses,
-  // or no tracks to learn identities from (only self-supervised needs none).
-  const embeddingProblem = !isEmbeddingRun
-    ? null
-    : (!remoteEnabled
-        ? trainingFeatureVersionProblem({ modelType: config.modelType, configs: config.configs, version: localSleapNnVersion })
-        : null) ??
-      trainingFeatureSettingsProblem({ modelType: config.modelType, configs: config.configs }) ??
-      (trainsOnOpenLabels &&
-      !hasIdTracks &&
-      config.configs.some((c) => embeddingNeedsTracks(c.hyperparams.embedding ?? DEFAULT_EMBEDDING_SETTINGS))
-        ? EMBEDDING_NO_TRACKS_MESSAGE
-        : null);
+  // Newer sleap-nn training options (lib/trainingFeatureGates.ts): a too-old
+  // local sleap-nn (a worker's is checked when the run starts), settings
+  // sleap-nn refuses, or, for a re-ID model, no tracks to learn identities
+  // from (only self-supervised needs none).
+  const featureProblem =
+    (!remoteEnabled
+      ? trainingFeatureVersionProblem({ modelType: config.modelType, configs: config.configs, version: localSleapNnVersion })
+      : null) ??
+    trainingFeatureSettingsProblem({ modelType: config.modelType, configs: config.configs }) ??
+    (isEmbeddingRun &&
+    trainsOnOpenLabels &&
+    !hasIdTracks &&
+    config.configs.some((c) => embeddingNeedsTracks(c.hyperparams.embedding ?? DEFAULT_EMBEDDING_SETTINGS))
+      ? EMBEDDING_NO_TRACKS_MESSAGE
+      : null);
   // sleap-nn's own checks on a DETR detector's settings (input size, scale, queries).
   const detrSettingsProblem = config.configs.map(detrConfigProblem).find((p) => !!p) ?? null;
   // sleap-nn refuses a box metric as the best-model metric with evaluation off.
@@ -1258,7 +1260,7 @@ function TrainingPanelContent() {
     .filter((cf) => isBboxHeadKey(cf.modelType))
     .map((cf) => bboxSelectMetricProblem(cf.hyperparams))
     .find((p) => !!p) ?? null;
-  const pipelineProblem = embeddingProblem ?? detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
+  const pipelineProblem = featureProblem ?? detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
     ? null
     : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id" || config.modelType === "top_down_bbox_id") && !hasIdTracks
       ? ID_NO_TRACKS_MESSAGE

@@ -187,6 +187,9 @@ export const TRAINING_HEAD_LAYOUT: CondensedLayout = {
     "prompt-problems",
     "qat-problems",
     "embedding-problems",
+    "field-cropextras-chiralityaxis",
+    "field-cropextras-chiralitypairs",
+    "crop-extras-problems",
   ],
 };
 
@@ -272,6 +275,27 @@ export const APP_ONLY_HEAD = [
   "field-embedding-globalnames",
   "field-embedding-deduplicated",
   "field-embedding-selectmetric",
+  // Experimental centered-instance heads + SimCC (sleap-nn 0.4.0a1–a3)
+  "field-cropextras-probpose",
+  "field-cropextras-probposeweight",
+  "field-cropextras-probposeeoks",
+  "field-cropextras-probposeeoksweight",
+  "field-cropextras-cosine",
+  "field-cropextras-cosinescale",
+  "field-cropextras-imcorr",
+  "field-cropextras-imcorrchannels",
+  "field-cropextras-imcorrwindow",
+  "field-cropextras-imcorrhidden",
+  "field-cropextras-imcorrmaxoffset",
+  "field-cropextras-imcorrweight",
+  "field-cropextras-chirality",
+  "field-cropextras-chiralityaxis",
+  "field-cropextras-chiralitypairs",
+  "field-cropextras-chiralityviewfactored",
+  "field-cropextras-chiralityweight",
+  "field-cropextras-chiralitysource",
+  "field-cropextras-chiralityposweight",
+  "field-cropextras-simcc",
 ] as const;
 
 /**

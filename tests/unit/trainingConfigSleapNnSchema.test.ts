@@ -16,14 +16,15 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { applyHyperparamsToYaml, useTrainingStore, type ConfigHyperparams } from "@/stores/trainingStore";
 import { DEFAULT_EMBEDDING_SETTINGS } from "@/lib/embeddingModel";
+import { DEFAULT_CROP_HEAD_EXTRAS } from "@/lib/cropHeadExtras";
 
 const PYTHON = process.env.SLEAP_NN_PYTHON?.replace(/^~/, process.env.HOME ?? "~");
 const profilesDir = join(import.meta.dir, "../../src/assets/training_profiles");
 const profile = (name: string) => readFileSync(join(profilesDir, name), "utf8");
 
-function written(name: string, hp: Partial<ConfigHyperparams>): string {
+function written(name: string, hp: Partial<ConfigHyperparams>, slot = "config"): string {
   const text = profile(name);
-  const cf = useTrainingStore.getState().parseYamlConfig(text, name, "config");
+  const cf = useTrainingStore.getState().parseYamlConfig(text, name, slot);
   if (!cf) throw new Error(`parse failed: ${name}`);
   return applyHyperparamsToYaml(text, { ...cf.hyperparams, ...hp });
 }
@@ -76,5 +77,31 @@ describe.skipIf(!PYTHON)("app-written configs load in sleap-nn (SLEAP_NN_PYTHON)
       }),
     });
     expect(result).toEqual({ embedding_custom: "ok", embedding_preset: "ok", embedding_unet: "ok" });
+  }, 120_000);
+
+  it("experimental centered-instance heads and SimCC", () => {
+    const all = {
+      ...DEFAULT_CROP_HEAD_EXTRAS,
+      probpose: true,
+      probposeEoks: true,
+      cosine: true,
+      imcorr: true,
+      imcorrWindow: 7,
+      chirality: true,
+      chiralityViewFactored: true,
+      chiralityAnteriorNode: "head",
+      chiralityPosteriorNode: "tail",
+      chiralityBilateralPairs: [["left", "right"]] as [string, string][],
+      chiralityFeatureSource: "encoder" as const,
+      chiralityPosWeight: 2.0,
+    };
+    const vit = useTrainingStore.getState().parseYamlConfig(profile("baseline_vit.topdown.yaml"), "vit.yaml", "centered_instance")!.hyperparams.vit;
+    const result = verify({
+      extras_all: written("baseline_medium_rf.topdown.yaml", { cropExtras: all }, "centered_instance"),
+      extras_off_again: written("baseline_medium_rf.topdown.yaml", { cropExtras: DEFAULT_CROP_HEAD_EXTRAS }, "centered_instance"),
+      simcc_a: written("baseline_vit.topdown.yaml", { cropSize: 192, outputStride: 16, vit: { ...vit, decoder: "simcc_a:192x192" } }, "centered_instance"),
+      simcc_b: written("baseline_vit.topdown.yaml", { cropSize: 256, outputStride: 8, vit: { ...vit, decoder: "simcc_b:192x192" } }, "centered_instance"),
+    });
+    expect(result).toEqual({ extras_all: "ok", extras_off_again: "ok", simcc_a: "ok", simcc_b: "ok" });
   }, 120_000);
 });

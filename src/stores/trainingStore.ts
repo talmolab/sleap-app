@@ -52,6 +52,13 @@ import {
   type EmbeddingSettings,
 } from "@/lib/embeddingModel";
 import {
+  DEFAULT_CROP_HEAD_EXTRAS,
+  readCropHeadExtras,
+  syncSimccCropSize,
+  writeCropHeadExtras,
+  type CropHeadExtras,
+} from "@/lib/cropHeadExtras";
+import {
   DEFAULT_VIT_SETTINGS,
   defaultPretrainedBlock,
   defaultWindowedBlock,
@@ -403,6 +410,9 @@ export interface ConfigHyperparams {
   /** The re-ID `embedding` model's head, objective, identity and crop settings (sleap-nn >= 0.3.4;
    *  lib/embeddingModel.ts). Written only to an embedding config. */
   embedding: EmbeddingSettings;
+  /** A centered-instance model's experimental heads: ProbPose, cosine, ImCorr, chirality
+   *  (sleap-nn >= 0.4.0a1–a3; lib/cropHeadExtras.ts). The SimCC decoder lives in `vit.decoder`. */
+  cropExtras: CropHeadExtras;
   // Model — head
   outputStride: number;
   anchorPart: string | null;
@@ -617,6 +627,7 @@ export const defaultHyperparams: ConfigHyperparams = {
   prompts: DEFAULT_PROMPT_SETTINGS,
   qat: DEFAULT_QAT_SETTINGS,
   embedding: DEFAULT_EMBEDDING_SETTINGS,
+  cropExtras: DEFAULT_CROP_HEAD_EXTRAS,
   outputStride: 2,
   anchorPart: null,
   centroidMethod: null,
@@ -1956,6 +1967,10 @@ export function applyHyperparamsToYaml(
     hp.embedding ?? DEFAULT_EMBEDDING_SETTINGS,
     typeof block.max_stride === "number" ? block.max_stride : null,
   );
+  // Experimental centered-instance heads, and a SimCC decoder's crop size
+  // (it reads crops of exactly the configured size).
+  writeCropHeadExtras(headConfigs, hp.cropExtras ?? DEFAULT_CROP_HEAD_EXTRAS);
+  if (activeBackbone === "pretrained") syncSimccCropSize(block, hp.cropSize);
 
   // Loss weights — per sub-head (skip centroid and single_instance whose
   // confmaps schemas in sleap-nn don't include loss_weight)
@@ -2742,6 +2757,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         prompts: readPromptSettings(preprocessing, headConfigs),
         qat: readQatSettings(trainer),
         embedding: readEmbeddingSettings({ model: modelConfig, data: dataConfig, trainer }),
+        cropExtras: readCropHeadExtras(headConfigs),
         outputStride,
         anchorPart,
         centroidMethod,
