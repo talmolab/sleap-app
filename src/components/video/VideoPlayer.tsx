@@ -2533,7 +2533,7 @@ export function VideoPlayer() {
         // A box being drawn on a frame with no labels yet (e.g. a new video).
         if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
         // New instances AI apps proposed here (usually a frame with no labels yet).
-        if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize });
+        if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize, showLabels, nodeLabelSize });
         ctx.restore();
       }
       return;

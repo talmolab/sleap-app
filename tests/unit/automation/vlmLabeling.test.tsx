@@ -11,7 +11,7 @@ import { enabledLevels } from "@/automation/levels";
 import { AutomationError } from "@/automation/errors";
 import { AiChangesDialog, startReview } from "@/components/dialogs/AiChangesDialog";
 import { nextPendingInstance } from "@/components/video/AiInstanceReviewBar";
-import { pendingInstancesOn } from "@/hooks/useAiInstanceProposals";
+import { instanceGhost, pendingInstancesOn } from "@/hooks/useAiInstanceProposals";
 import {
   protocolFor,
   protocolIn,
@@ -185,6 +185,17 @@ describe("reviewing proposals on the canvas", () => {
     expect(nextPendingInstance(changes, project.video, 90)?.frameIdx).toBe(30);
     useAiChangeStore.getState().reject(changes[1].id);
     expect(pendingInstancesOn(useAiChangeStore.getState().changes, project.video, 60)).toEqual([]);
+  });
+
+  it("draws a proposal's ghost with its node names, marking the unsure ones", async () => {
+    await registry.call(
+      "propose_instance",
+      { video: 0, frame: 50, nodes: { nose: [10, 10], tail: [30, 30] }, confidence: { nose: 0.9, tail: 0.2 }, reason: "r" },
+      SUGGEST,
+    );
+    const g = instanceGhost(useAiChangeStore.getState().changes[0], project.labels, project.video, 0.7);
+    expect(g?.names).toEqual(["nose", "head", "tail"]);
+    expect(g?.nodes).toEqual([{ x: 10, y: 10, unsure: false }, null, { x: 30, y: 30, unsure: true }]);
   });
 
   it("Review starts on the main frame at the first new instance; with none, it opens the list", async () => {

@@ -28,7 +28,7 @@ export function instanceGhost(c: AiChange, labels: Labels, video: Video, thresho
     const [x, y] = toImageCoords(video, v[0], v[1]);
     return { x, y, unsure: unsure.has(name) };
   });
-  return { nodes, edges: skeleton.edgeIndices };
+  return { nodes, edges: skeleton.edgeIndices, names: skeleton.nodeNames };
 }
 
 export function useAiInstanceProposals(): { proposals: AiChange[]; ghosts: NewInstanceGhost[] } {
