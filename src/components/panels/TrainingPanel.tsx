@@ -36,6 +36,9 @@ import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { HelpTooltip, PanelBanner, PanelSection } from "@/components/panels/PanelSection";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
+import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
+import { DEFAULT_EMBEDDING_SETTINGS, EMBEDDING_NO_TRACKS_MESSAGE, embeddingNeedsTracks } from "@/lib/embeddingModel";
+import { trainingFeatureSettingsProblem, trainingFeatureVersionProblem } from "@/lib/trainingFeatureGates";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
 import { isTrainingConfigFilename, TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
@@ -100,6 +103,7 @@ const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
   { value: "bbox", label: "Box Detector" },
   { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
   { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
+  { value: "embedding", label: "Re-ID Embedding" },
 ];
 
 const GPU_MEMORY_LEVEL_COLOR: Record<GpuMemoryLevel, string> = {
@@ -957,6 +961,13 @@ function TrainingPanelContent() {
   const [remoteOutputDir, setRemoteOutputDir] = useState<string | null>(null);
   const [hiddenDialogOpen, setHiddenDialogOpen] = useState(false);
   const [inferenceTarget, setInferenceTarget] = useState<string>("suggestions");
+  // A re-ID embedding model predicts no poses (it embeds detections), so there
+  // is nothing to run after training: the target is "Nothing" while it's picked.
+  const isEmbeddingRun = config.modelType === "embedding";
+  useEffect(() => {
+    setInferenceTarget((t) => (isEmbeddingRun ? "nothing" : t === "nothing" ? "suggestions" : t));
+  }, [isEmbeddingRun]);
+  const localSleapNnVersion = useEnvironmentStore((s) => installedSleapNnVersion(s));
   const clipDescription = describeClip(useAppStore((s) => s.frameRange));
   const [sampleCount, setSampleCount] = useState(20);
   const [skipUserLabeled, setSkipUserLabeled] = useState(false);
@@ -1227,6 +1238,19 @@ function TrainingPanelContent() {
   // Legacy SLEAP's pre-run checks. Only when training on this window's labels:
   // a separately picked or worker-side labels file can't be read from here.
   const trainsOnOpenLabels = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
+  // Re-ID embedding models: a too-old local sleap-nn, settings sleap-nn refuses,
+  // or no tracks to learn identities from (only self-supervised needs none).
+  const embeddingProblem = !isEmbeddingRun
+    ? null
+    : (!remoteEnabled
+        ? trainingFeatureVersionProblem({ modelType: config.modelType, configs: config.configs, version: localSleapNnVersion })
+        : null) ??
+      trainingFeatureSettingsProblem({ modelType: config.modelType, configs: config.configs }) ??
+      (trainsOnOpenLabels &&
+      !hasIdTracks &&
+      config.configs.some((c) => embeddingNeedsTracks(c.hyperparams.embedding ?? DEFAULT_EMBEDDING_SETTINGS))
+        ? EMBEDDING_NO_TRACKS_MESSAGE
+        : null);
   // sleap-nn's own checks on a DETR detector's settings (input size, scale, queries).
   const detrSettingsProblem = config.configs.map(detrConfigProblem).find((p) => !!p) ?? null;
   // sleap-nn refuses a box metric as the best-model metric with evaluation off.
@@ -1234,7 +1258,7 @@ function TrainingPanelContent() {
     .filter((cf) => isBboxHeadKey(cf.modelType))
     .map((cf) => bboxSelectMetricProblem(cf.hyperparams))
     .find((p) => !!p) ?? null;
-  const pipelineProblem = detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
+  const pipelineProblem = embeddingProblem ?? detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
     ? null
     : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id" || config.modelType === "top_down_bbox_id") && !hasIdTracks
       ? ID_NO_TRACKS_MESSAGE
@@ -1709,7 +1733,7 @@ function TrainingPanelContent() {
             <Select
               value={inferenceTarget}
               onValueChange={(v) => setInferenceTarget(v)}
-              disabled={isRunning}
+              disabled={isRunning || isEmbeddingRun}
             >
               <SelectTrigger
                 className="h-7 text-xs"
@@ -1725,6 +1749,11 @@ function TrainingPanelContent() {
                 ))}
               </SelectContent>
             </Select>
+            {isEmbeddingRun && (
+              <p className="text-[10px] mt-1 text-muted-foreground">
+                A re-ID model predicts no poses: it adds appearance vectors to detections for appearance tracking.
+              </p>
+            )}
             {inferenceTarget === "clip" && (
               <p className={`text-[10px] mt-1 ${clipDescription ? "text-muted-foreground" : "text-destructive"}`}>
                 {clipDescription ?? "No clip selected — inference will be skipped"}

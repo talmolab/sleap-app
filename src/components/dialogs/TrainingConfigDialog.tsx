@@ -73,6 +73,7 @@ import { DetectorTrainingOptions } from "@/components/panels/DetectorTrainingOpt
 import { BoxCategoryTrainingNotes } from "@/components/panels/BoxCategoryTrainingNotes";
 import { SpatialPromptFields } from "@/components/dialogs/SpatialPromptFields";
 import { DEFAULT_QAT_SETTINGS, qatProblems, type QatSettings } from "@/lib/qat";
+import { EmbeddingFields } from "@/components/dialogs/EmbeddingFields";
 import { ReuseTrainedModelSection } from "@/components/dialogs/ReuseTrainedModelSection";
 import { reusePinNote } from "@/lib/reuseTrainedModel";
 import { parseDeviceIndices } from "@/lib/computeDefaults";
@@ -164,6 +165,7 @@ const MODEL_TYPE_LABELS: Record<ModelType, string> = {
   bbox: "Box Detector",
   top_down_bbox: "Top-Down (Box Crops)",
   top_down_bbox_id: "Top-Down + ID (Box Crops)",
+  embedding: "Re-ID Embedding",
 };
 
 const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
@@ -175,6 +177,7 @@ const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
   bbox: 'This pipeline uses a single "box detector" model that predicts a bounding box around each animal in the frame, with a score; it predicts no poses. Its training boxes are the boxes drawn in the project, or boxes around the labeled poses. Pick CenterNet, SSD or a DETR (DINOv3 or RF-DETR) with the config preset; DETR keeps touching animals apart and needs the Pretrained backbones extra.',
   top_down_bbox: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "centered-instance confidence map" model that predicts node locations inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs sleap-nn 0.3.5 or newer.',
   top_down_bbox_id: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "top-down identity" model that predicts node locations and classifies identity inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs tracks (identities) on the labeled animals, and sleap-nn 0.3.5 or newer.',
+  embedding: 'This pipeline trains a single "re-ID embedding" model that turns each animal\'s crop into an appearance vector, so animals that look alike end up close together. It predicts no poses: at inference it adds the vectors to existing detections for appearance tracking. It learns from tracks (the same track is the same animal), or self-supervised from augmented views. Needs sleap-nn 0.3.4 or newer.',
 };
 
 const PIPELINE_NAV = [
@@ -355,6 +358,36 @@ const HEAD_FIELD_DEFS = {
   qatEnable: { id: "field-qat-enable", label: "NVFP4 Quantization-Aware Training", hint: "Train with the NVFP4 TensorRT engine's 4-bit rounding in the encoder's linear layers, so an nvfp4 export (Blackwell GPUs) keeps its accuracy. Use it as a short fine-tune of a trained model: init from it, learning rate ~3e-5, weight EMA, 3-4 epochs. Saves the activation ranges the export needs. Experimental, sleap-nn 0.4.0a3+.", keywords: "qat quantization aware training nvfp4 fp4 blackwell tensorrt export", conditional: true },
   qatTargets: { id: "field-qat-targets", label: "QAT Layers", hint: "Module-name globs of the linear layers to train quantized, e.g. backbone.enc.*.mlp.fc*. Empty: every linear layer of the plain-ViT encoder, which is what the export quantizes by default; export with the same layers if you change it.", keywords: "qat targets layers globs quantization", conditional: true },
   qatAmaxDecay: { id: "field-qat-amaxdecay", label: "QAT Range EMA Decay", hint: "Decay of each layer's running activation-range average (training quantizes with the larger of the batch's range and this average).", keywords: "qat amax ema decay activation range", conditional: true },
+  // Re-ID embedding model (sleap-nn >= 0.3.4, lib/embeddingModel.ts).
+  embeddingDim: { id: "field-embedding-dim", label: "Embedding Size", hint: "Length of the appearance vector each crop becomes (embedding_dim).", keywords: "embedding dim size vector re-id reid appearance", conditional: true },
+  embeddingFcLayers: { id: "field-embedding-fclayers", label: "FC Layers", hint: "Fully-connected layers between the pooled features and the vector.", keywords: "embedding fc layers", conditional: true },
+  embeddingFcUnits: { id: "field-embedding-fcunits", label: "FC Units", hint: "Units in each fully-connected layer.", keywords: "embedding fc units", conditional: true },
+  embeddingPool: { id: "field-embedding-pool", label: "Pooling", hint: "How the encoder's feature map is pooled into one vector. Auto uses Average for a frozen pretrained encoder (its features are about half negative, which GeM discards) and GeM otherwise.", keywords: "embedding pool gem max average", conditional: true },
+  embeddingNormalize: { id: "field-embedding-normalize", label: "Normalize Vector", hint: "L2-normalize the vector (in training and at inference). Appearance matching compares vectors by cosine similarity.", keywords: "embedding normalize l2", conditional: true },
+  embeddingFreeze: { id: "field-embedding-freeze", label: "Freeze Pretrained Encoder", hint: "Keep the pretrained encoder fixed and train only what sits on top. Without pretrained weights the encoder would stay random (sleap-nn warns).", keywords: "embedding freeze backbone encoder", conditional: true },
+  embeddingAnchor: { id: "field-embedding-anchor", label: "Crop Anchor Part", hint: "Node the re-ID crop is centered on (pose data). None centers on the mean of the visible nodes.", keywords: "embedding anchor part crop center", conditional: true },
+  embeddingCentroidMethod: { id: "field-embedding-centroidmethod", label: "Crop Centering", hint: "How the crop center is computed from the pose. Geometric median moves least when one node is mislocalized.", keywords: "embedding centroid method center of mass bbox geometric median", conditional: true },
+  embeddingCentroidFallback: { id: "field-embedding-centroidfallback", label: "If Anchor Hidden", hint: "Center to use when the anchor part isn't visible.", keywords: "embedding centroid fallback anchor hidden", conditional: true },
+  embeddingDetectionMode: { id: "field-embedding-detectionmode", label: "Detections", hint: "Which detections are cropped: poses or segmentation masks. Auto picks masks with mask burn-in, else whichever has more samples.", keywords: "embedding detection mode pose mask carrier", conditional: true },
+  embeddingBurnIn: { id: "field-embedding-burnin", label: "Mask Burn-In", hint: "Blank out everything outside the animal's mask in the crop (mask data), so the vector describes the animal, not its surroundings.", keywords: "embedding burn in mask background", conditional: true },
+  embeddingBackgroundFill: { id: "field-embedding-backgroundfill", label: "Background Fill", hint: "What the masked-out background becomes. Noise forces the model to ignore background texture.", keywords: "embedding background fill black grey mean noise", conditional: true },
+  embeddingCropCentering: { id: "field-embedding-cropcentering", label: "Mask Crop Centering", hint: "Mask data only: center the crop on the mask's center of mass, or on its box center (better for concave masks).", keywords: "embedding crop centering mask com bbox", conditional: true },
+  embeddingPositives: { id: "field-embedding-positives", label: "Positives", hint: "Which crops count as the same animal. Across videos: the same identity (or the same track name, if track names are global). In a video: the same track. Augmented views: only two augmented copies of the same crop, so no tracks are needed.", keywords: "embedding positives scope global id tracklet aug view self-supervised", conditional: true },
+  embeddingNegatives: { id: "field-embedding-negatives", label: "Negatives From", hint: "Which crops count as different animals: others in the same frame (hard negatives; assumes one detection per animal) and the rest of the batch.", keywords: "embedding negatives sources same frame in batch", conditional: true },
+  embeddingExcludeSameTrack: { id: "field-embedding-excludesametrack", label: "Skip Same-Track Negatives", hint: "Never use two crops of the same track in a video as a negative pair.", keywords: "embedding exclude same track", conditional: true },
+  embeddingSameVideo: { id: "field-embedding-samevideo", label: "Negatives From the Same Video Only", hint: "Use only negatives from the same video. Required with \"Same track in a video\": across videos, two tracks aren't known to be different animals.", keywords: "embedding restrict same video", conditional: true },
+  embeddingLoss: { id: "field-embedding-loss", label: "Loss", hint: "Contrastive loss: SupCon (default), InfoNCE, or Triplet.", keywords: "embedding loss supcon infonce triplet contrastive", conditional: true },
+  embeddingTemperature: { id: "field-embedding-temperature", label: "Temperature", hint: "Softmax temperature of SupCon / InfoNCE.", keywords: "embedding temperature", conditional: true },
+  embeddingMargin: { id: "field-embedding-margin", label: "Margin", hint: "Triplet loss margin.", keywords: "embedding margin triplet", conditional: true },
+  embeddingSampler: { id: "field-embedding-sampler", label: "Batch Sampler", hint: "How a batch is drawn: P groups × K crops each, one video per batch (for in-video tracks), or random (self-supervised). Each step is P × K crops; the Batch Size setting doesn't apply.", keywords: "embedding sampler pk within video random batch", conditional: true },
+  embeddingGroups: { id: "field-embedding-groups", label: "Groups per Batch (P)", hint: "Animals (or tracks) per batch.", keywords: "embedding groups per batch p", conditional: true },
+  embeddingSamplesPerGroup: { id: "field-embedding-samplespergroup", label: "Crops per Group (K)", hint: "Crops of each animal per batch.", keywords: "embedding samples per group k crops", conditional: true },
+  embeddingProjection: { id: "field-embedding-projection", label: "Projection Head", hint: "Train through an extra projection head (SupCon / InfoNCE) that is dropped at inference.", keywords: "embedding projection head", conditional: true },
+  embeddingProjectionDim: { id: "field-embedding-projectiondim", label: "Projection Size", hint: "Width of the projection head.", keywords: "embedding projection dim", conditional: true },
+  embeddingProofread: { id: "field-embedding-proofread", label: "Tracks Are Proofread", hint: "Tracks have no identity swaps within a video. \"Same track in a video\" relies on it.", keywords: "embedding identity tracks proofread", conditional: true },
+  embeddingGlobalNames: { id: "field-embedding-globalnames", label: "Track Names Are Global", hint: "The same track name means the same animal in every video, so it can stand in for an identity. \"Same animal across videos\" needs this unless the labels carry identities.", keywords: "embedding identity track names global", conditional: true },
+  embeddingDeduplicated: { id: "field-embedding-deduplicated", label: "One Detection per Animal", hint: "No duplicate detections of an animal in a frame. Same-frame negatives rely on it.", keywords: "embedding identity detections deduplicated", conditional: true },
+  embeddingSelectMetric: { id: "field-embedding-selectmetric", label: "Best-Model Metric", hint: "Retrieval metric, measured on the validation crops every evaluation epoch, that picks the best checkpoint and drives early stopping.", keywords: "embedding eval select metric rank1 map auc knn eer", conditional: true },
   windowedSize: { id: "field-windowed-size", label: "DINOv2 Size", hint: "Size of RF-DETR's windowed DINOv2 encoder and the DINOv2 checkpoint it starts from.", keywords: "dinov2 windowed rf-detr detr size vit small base", conditional: true },
   numWindows: { id: "field-windowed-numwindows", label: "Attention Windows", hint: "Attention windows per side in the blocks between taps (1 = global attention everywhere). Input sides are padded to a multiple of 16 x this.", keywords: "dinov2 windowed rf-detr detr attention windows", conditional: true },
   stemStride: { id: "field-stemstride", label: "Stem Stride", keywords: "downsampling stride" },
@@ -1775,11 +1808,12 @@ function HeadTabContent({
         <Separator className="my-3" />
         <h4 className="text-sm font-medium text-muted-foreground mb-2">Head</h4>
         {/* A box detector's heatmap spread is sized per box by sleap-nn. */}
-        {headType !== "bbox" && (
+        {headType !== "bbox" && headType !== "embedding" && (
           <Field {...HEAD_FIELD_DEFS.sigma}>
             <NumberInput min={0.1} value={hp.sigma} onCommit={(n) => onUpdate({ sigma: n })} step={0.5} className="h-9 text-sm" />
           </Field>
         )}
+        {headType !== "embedding" && (
         <CondensedSlot id="field-outputstride">
           <div id={HEAD_FIELD_DEFS.outputStride.id} data-search-field="" className="flex items-center gap-2 scroll-mt-4">
             <span className="text-sm text-muted-foreground flex items-center gap-1.5">
@@ -1789,6 +1823,18 @@ function HeadTabContent({
             <StrideSelect value={hp.outputStride} onChange={(v) => onUpdate({ outputStride: v })} />
           </div>
         </CondensedSlot>
+        )}
+        {headType === "embedding" && (
+          <EmbeddingFields
+            settings={hp.embedding}
+            onChange={(embedding) => onUpdate({ embedding })}
+            skeletonNodes={skeletonNodes}
+            dataPipeline={hp.dataPipeline}
+            defs={HEAD_FIELD_DEFS}
+            Field={Field}
+            Toggle={Toggle}
+          />
+        )}
         {headType === "bottomup" && (
           <>
             <Field {...HEAD_FIELD_DEFS.confmapsLossWeight} hint="Loss weight for the confidence maps head. Increase to prioritize this head during multi-head training.">

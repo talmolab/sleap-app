@@ -33,6 +33,7 @@ import {
   UPDATE_SLEAP_NN_FOR_SLP3,
 } from "@/lib/sleapNnVersion";
 import { WORKER_PREDICT_OPTIONS_V3_FEATURE } from "@/lib/remoteInferenceSupport";
+import { trainingFeatureVersionProblem } from "@/lib/trainingFeatureGates";
 import { SLEAP_CONNECT_PRERELEASE_SPEC } from "@/lib/workerCommand";
 import {
   nonDefaultPredictOptionsV3,
@@ -44,7 +45,7 @@ import {
 export interface GuardConfigEntry {
   reuse?: unknown;
   modelType?: string;
-  hyperparams?: { backbone?: string; prompts?: { enabled?: boolean }; qat?: { enabled?: boolean } };
+  hyperparams?: { backbone?: string; prompts?: { enabled?: boolean }; qat?: { enabled?: boolean }; embedding?: unknown };
   rawYaml?: string;
   content?: string;
 }
@@ -154,6 +155,14 @@ export function remoteTrainingVersionProblem(opts: {
     const bboxVersionErr = bboxRemoteProblem(info.sleapNnVersion);
     if (bboxVersionErr) return bboxVersionErr;
   }
+
+  // Training options newer than some workers' sleap-nn (lib/trainingFeatureGates.ts).
+  const featureErr = trainingFeatureVersionProblem({
+    modelType: opts.modelType,
+    configs: opts.configs,
+    version: info.sleapNnVersion,
+  });
+  if (featureErr) return `${featureErr} Start the worker with ${SLEAP_CONNECT_PRERELEASE_SPEC}.`;
 
   const knownVersion = parseSleapNnVersion(info.sleapNnVersion) !== null;
   const below04 = knownVersion && isSleapNnVersionBelowFloor(info.sleapNnVersion);
