@@ -29,6 +29,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { LabeledFrame } from "../../types";
 import { instanceOptionLabel } from "./BboxList";
+import { categoryNames, nextInstanceName } from "@/lib/maskInstances";
+import { NEW_CATEGORY, askNewCategory } from "@/components/video/MaskCategorySelect";
 
 /** Column headings, with a hover tip saying what each column is. */
 const MASK_COLUMNS: { label: string; tip: string; right?: boolean }[] = [
@@ -87,12 +89,24 @@ export function polygonHint(selected: number): string {
   return `Shift adds a polygon to mask ${selected + 1}, Alt cuts one from it`;
 }
 
-/** What a brush or eraser stroke will change, shown above the list while the tool is on. */
-export function paintHint(tool: "brush" | "eraser", selected: number | null): string {
+/**
+ * What a brush or eraser stroke will change, shown above the list while the
+ * tool is on. `label`: the selected mask's name ("mouse 2"), if it has one;
+ * `next`: the name a new instance would get.
+ */
+export function paintHint(
+  tool: "brush" | "eraser",
+  selected: number | null,
+  label = "",
+  next = "",
+): string {
+  const which = selected !== null ? label || `mask ${selected + 1}` : "";
   if (tool === "brush") {
-    return selected !== null ? `Brush paints into mask ${selected + 1}` : "Brush: start on a mask to add to it, elsewhere to start a new one";
+    return selected !== null
+      ? `Brush paints into ${which}; Enter starts a new instance`
+      : `Brush: start on a mask to extend it, elsewhere to start ${next || "a new mask"}`;
   }
-  return selected !== null ? `Eraser erases from mask ${selected + 1}` : "Eraser: start on a mask to erase from it";
+  return selected !== null ? `Eraser erases from ${which}` : "Eraser: start on a mask to erase from it";
 }
 
 const NEW_TRACK = -2;
@@ -102,6 +116,7 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const maskPaintTool = useAppStore((s) => s.maskPaintTool);
+  const maskCategory = useAppStore((s) => s.maskCategory);
   const swatches = useAppStore((s) => s.maskSwatches);
   // Re-render after in-place edits.
   useAppStore((s) => s.editSeq);
@@ -110,6 +125,7 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
   const masks = labeledFrame?.masks ?? [];
   if (masks.length === 0) return null;
   const tracks = labels?.tracks ?? [];
+  const categories = categoryNames(labels, masks);
   const select = "h-6 shrink-0 rounded border border-input bg-background px-1 text-xs";
   const setHover = (i: number | null) => useAppStore.getState().set("hoveredMaskIdx", i);
 
@@ -120,7 +136,16 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
         {polygonToolMode && selectedMaskIdx !== null && (
           <span className="truncate text-[11px]">{polygonHint(selectedMaskIdx)}</span>
         )}
-        {maskPaintTool && <span className="truncate text-[11px]">{paintHint(maskPaintTool, selectedMaskIdx)}</span>}
+        {maskPaintTool && (
+          <span className="truncate text-[11px]">
+            {paintHint(
+              maskPaintTool,
+              selectedMaskIdx,
+              selectedMaskIdx !== null ? (masks[selectedMaskIdx]?.name ?? "") : "",
+              nextInstanceName(masks, maskCategory),
+            )}
+          </span>
+        )}
       </div>
       {(
         <div
@@ -215,12 +240,25 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                       </span>
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
-                      <EditableText
+                      <select
+                        aria-label={`Mask ${i + 1} category`}
+                        className={select}
                         value={mask.category}
-                        placeholder="category"
-                        label={`Mask ${i + 1} category`}
-                        onCommit={(category) => commandContext.execute(SetMaskProps, { index: i, category })}
-                      />
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={async (e) => {
+                          let category: string | null = e.target.value;
+                          if (category === NEW_CATEGORY) category = await askNewCategory();
+                          if (category !== null) commandContext.execute(SetMaskProps, { index: i, category });
+                        }}
+                      >
+                        <option value="">no category</option>
+                        {categories.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                        <option value={NEW_CATEGORY}>+ New category…</option>
+                      </select>
                     </TableCell>
                     <TableCell className="px-1 py-0.5">
                       <select

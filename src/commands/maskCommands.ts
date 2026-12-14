@@ -30,6 +30,8 @@ import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
+import { dirtyFrameTracker } from "@/lib/autosaveDirty";
+import { addCategory, nextInstanceName } from "@/lib/maskInstances";
 import {
   MIN_POLYGON_POINTS,
   combineRasters,
@@ -138,7 +140,9 @@ function frameGridParam(params?: Record<string, unknown>): MaskGrid | null {
  * Add a new user mask filled from a polygon (the polygon tool with "Polygons
  * Make Masks" on). Params: `points` (source coordinates), `height` / `width` /
  * `offset` (the displayed frame's grid; a crop's origin as offset), optional
- * `instance` (the pose the polygon encloses). The new mask is selected.
+ * `instance` (the pose the polygon encloses) and `category` (the mask is then
+ * named as that category's next instance on the frame, e.g. "mouse 2"). The
+ * new mask is selected.
  */
 export const AddMaskPolygon: Command = {
   name: "AddMaskPolygon",
@@ -155,11 +159,14 @@ export const AddMaskPolygon: Command = {
     const lf = currentFrame(ctx, true);
     if (!lf) return;
     const instance = params?.instance as Instance | null | undefined;
+    const category = typeof params?.category === "string" ? params.category.trim() : "";
     lf.masks.push(
       UserSegmentationMask.fromArray(raster, grid.height, grid.width, {
         offset: grid.offset,
         instance: instance && lf.instances.includes(instance) ? instance : null,
         track: instance?.track ?? null,
+        category,
+        name: nextInstanceName(lf.masks, category),
         source: "polygon",
       }),
     );
@@ -172,8 +179,9 @@ export const AddMaskPolygon: Command = {
  * One brush or eraser stroke. Params: `points` (the stroke's path, source
  * coordinates), `radius` (source pixels; half the side of a square tip),
  * `shape` ("round", the default, | "square"), `op` ("add" | "cut"), `index`
- * (the mask to paint, or null), and the displayed frame's `height` / `width` /
- * `offset` for a new mask.
+ * (the mask to paint, or null), and for a new mask the displayed frame's
+ * `height` / `width` / `offset` and its `category` (the mask is then named as
+ * that category's next instance on the frame, e.g. "mouse 2").
  *
  * Painting ("add") with no mask given starts a new user mask, selected so the
  * next strokes add to it. Painting or erasing a predicted mask makes it a user
@@ -203,8 +211,14 @@ export const PaintMask: Command = {
       if (isEmptyRaster(raster)) return;
       const lf = currentFrame(ctx, true);
       if (!lf) return;
+      const category = typeof params?.category === "string" ? params.category.trim() : "";
       lf.masks.push(
-        UserSegmentationMask.fromArray(raster, grid.height, grid.width, { offset: grid.offset, source: "brush" }),
+        UserSegmentationMask.fromArray(raster, grid.height, grid.width, {
+          offset: grid.offset,
+          category,
+          name: nextInstanceName(lf.masks, category),
+          source: "brush",
+        }),
       );
       ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
       touched(ctx, lf);
@@ -356,6 +370,25 @@ export const SegmentBoxWithSAM: Command = {
       ctx.state.bumpOverlayVersion();
       ctx.state.markChanged();
     }
+  },
+};
+
+/**
+ * Add a category to the project's list (`Labels.categories`, saved with the
+ * project), so it can be picked for masks on any frame. Params: `name`. Not an
+ * undo step (it only adds a name to choose from); it marks the project changed
+ * and has the next autosave write it in full.
+ */
+export const AddCategory: Command = {
+  name: "AddCategory",
+  topics: [UpdateTopic.Labels],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    if (!labels || typeof params?.name !== "string") return;
+    if (!addCategory(labels, params.name)) return;
+    dirtyFrameTracker.markStructural();
+    ctx.state.markChanged();
   },
 };
 

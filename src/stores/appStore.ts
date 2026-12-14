@@ -919,6 +919,11 @@ export interface AppState extends PoseStyleState {
   brushSize: number;
   /** Brush / eraser tip: round or square. Persisted. */
   brushShape: BrushShape;
+  /**
+   * Category of new masks from the brush and polygon ("" for none). Each new
+   * mask is named as its next instance on the frame ("mouse 2").
+   */
+  maskCategory: string;
   /** Index into the current frame's `masks` of the selected mask, or null. */
   selectedMaskIdx: number | null;
   /** Mask under the pointer in the Masks list, highlighted on the canvas. */
@@ -1624,6 +1629,7 @@ export const useAppStore = create<AppState>()(
       maskPaintTool: null,
       brushSize: 16,
       brushShape: "round" as BrushShape,
+      maskCategory: "",
       selectedMaskIdx: null,
       hoveredMaskIdx: null,
       maskSwatches: [],

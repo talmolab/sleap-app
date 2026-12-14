@@ -72,7 +72,8 @@ export function buildRenderedMasks(
       color: opts.colorFor(mask, index),
       isPredicted,
       score: isPredicted ? (mask as PredictedSegmentationMask).score : undefined,
-      label: mask.category || mask.name || mask.track?.name || null,
+      // The name first: an instance's ("mouse 2") already says its category.
+      label: mask.name || mask.category || mask.track?.name || null,
       origin: opts.toImage(mask.offset[0], mask.offset[1]),
       pixelSize: [1 / sx, 1 / sy],
       isSelected: !!opts.selected && mask === opts.selected,

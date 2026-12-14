@@ -15,7 +15,9 @@ import {
   encodeRle,
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
-import { AddMaskPolygon, PaintMask } from "@/commands/maskCommands";
+import { AddCategory, AddMaskPolygon, PaintMask } from "@/commands/maskCommands";
+import { addCategory, categoryNames, nextInstanceName } from "@/lib/maskInstances";
+import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { useAppStore } from "@/stores/appStore";
 import { classifyDirty } from "@/lib/autosaveDirty";
 import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
@@ -188,6 +190,34 @@ describe("mask paint commands", () => {
     expect(lf.masks).toHaveLength(0);
   });
 
+  it("names new masks as the category's next instance on the frame", async () => {
+    const { lf, inst } = setup();
+    await ctx.execute(PaintMask, { points: [[5, 5]], radius: 2, op: "add", index: null, category: "mouse", ...frame });
+    await ctx.execute(AddMaskPolygon, { points: [[20, 20], [30, 20], [30, 30]], ...frame, category: "mouse", instance: inst });
+    await ctx.execute(PaintMask, { points: [[40, 30]], radius: 2, op: "add", index: null, category: " fly ", ...frame });
+    await ctx.execute(PaintMask, { points: [[45, 35]], radius: 2, op: "add", index: null, ...frame });
+    expect(lf.masks.map((m) => [m.category, m.name])).toEqual([
+      ["mouse", "mouse 1"],
+      ["mouse", "mouse 2"],
+      ["fly", "fly 1"],
+      ["", ""],
+    ]);
+    // Painting into an existing instance keeps its name.
+    await ctx.execute(PaintMask, { points: [[6, 6]], radius: 2, op: "add", index: 0, category: "fly", ...frame });
+    expect(lf.masks[0].name).toBe("mouse 1");
+  });
+
+  it("AddCategory adds to the project's list, marks the project for a full save, and isn't an undo step", async () => {
+    const { labels } = setup();
+    dirtyFrameTracker.drain();
+    await ctx.execute(AddCategory, { name: " mouse " });
+    await ctx.execute(AddCategory, { name: "Mouse" });
+    await ctx.execute(AddCategory, { name: "  " });
+    expect(labels.categories.map((c) => c.name)).toEqual(["mouse"]);
+    expect(dirtyFrameTracker.needsFullSnapshot).toBe(true);
+    expect(ctx.undo()).toBe(false);
+  });
+
   it("both are frame-level edits for the incremental autosave", () => {
     setup();
     for (const name of ["AddMaskPolygon", "PaintMask"]) {
@@ -198,9 +228,11 @@ describe("mask paint commands", () => {
 
 describe("tool hints", () => {
   it("say what a stroke will change", () => {
-    expect(paintHint("brush", 2)).toBe("Brush paints into mask 3");
-    expect(paintHint("brush", null)).toContain("start a new one");
-    expect(paintHint("eraser", 0)).toBe("Eraser erases from mask 1");
+    expect(paintHint("brush", 2)).toBe("Brush paints into mask 3; Enter starts a new instance");
+    expect(paintHint("brush", 1, "mouse 2")).toBe("Brush paints into mouse 2; Enter starts a new instance");
+    expect(paintHint("brush", null, "", "mouse 3")).toContain("elsewhere to start mouse 3");
+    expect(paintHint("brush", null)).toContain("elsewhere to start a new mask");
+    expect(paintHint("eraser", 0, "mouse 1")).toBe("Eraser erases from mouse 1");
     expect(paintHint("eraser", null)).toContain("start on a mask");
   });
 
@@ -208,5 +240,38 @@ describe("tool hints", () => {
     expect(roiToolHint("polygon", true, true)).toContain("Each polygon is a new mask");
     expect(roiToolHint("polyline", true, true)).toContain("Each polygon is a new mask");
     expect(roiToolHint("polygon", true)).toContain("new ROI");
+  });
+});
+
+describe("mask categories and instances", () => {
+  const sk = new Skeleton({ nodes: ["a"], name: "s" });
+  const video = new Video({ filename: "/v.mp4", backendMetadata: { shape: [1, H, W, 3] }, openBackend: false });
+  const mask = (category: string, name: string) => {
+    const m = UserSegmentationMask.fromArray(new Uint8Array(H * W).fill(1), H, W, { category, name });
+    return m;
+  };
+
+  it("offers the project's categories, then ones the masks use, unique and without blanks", () => {
+    const labels = new Labels({ labeledFrames: [], skeletons: [sk], videos: [video] });
+    addCategory(labels, "mouse");
+    addCategory(labels, "cricket");
+    expect(categoryNames(labels, [mask("fly", ""), mask("mouse", ""), mask(" ", "")])).toEqual(["mouse", "cricket", "fly"]);
+    expect(categoryNames(null)).toEqual([]);
+  });
+
+  it("numbers instances after the highest one of that category", () => {
+    const masks = [mask("mouse", "mouse 1"), mask("mouse", "mouse 4"), mask("fly", "fly 7"), mask("mouse", "mouse x")];
+    expect(nextInstanceName(masks, "mouse")).toBe("mouse 5");
+    expect(nextInstanceName(masks, "fly")).toBe("fly 8");
+    expect(nextInstanceName(masks, "cricket")).toBe("cricket 1");
+    expect(nextInstanceName(masks, "")).toBe("");
+  });
+
+  it("adds a category once, ignoring case and blanks", () => {
+    const labels = new Labels({ labeledFrames: [], skeletons: [sk], videos: [video] });
+    expect(addCategory(labels, "mouse")).toBe(true);
+    expect(addCategory(labels, "MOUSE")).toBe(false);
+    expect(addCategory(labels, " ")).toBe(false);
+    expect(labels.categories).toHaveLength(1);
   });
 });

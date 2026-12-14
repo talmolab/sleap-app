@@ -219,7 +219,8 @@ import { useSkeletonStyles } from "@/hooks/useSkeletonStyles";
 import { SkeletonLegend } from "./SkeletonLegend";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, Plus, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { MaskCategorySelect, startNewMaskInstance } from "@/components/video/MaskCategorySelect";
 import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
@@ -2601,6 +2602,7 @@ export function VideoPlayer() {
         width: w,
         offset: toSourceCoords(video, 0, 0),
         instance: inside.length === 1 ? inside[0] : null,
+        category: st.maskCategory,
       });
       return;
     }
@@ -2615,6 +2617,22 @@ export function VideoPlayer() {
       instance: inside.length === 1 ? inside[0] : null,
     });
   };
+
+  // Brush / eraser: Enter finishes the current instance (deselects it, the
+  // tool stays on), so the next stroke off every mask starts a new one.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const st = useAppStore.getState();
+      if (!st.maskPaintTool || brushStrokeRef.current) return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return;
+      e.preventDefault();
+      startNewMaskInstance();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Polygon tool keys while a polygon is being drawn: Enter closes it,
   // Backspace / Delete removes the last point. (Esc is handled below.)
@@ -4121,17 +4139,17 @@ export function VideoPlayer() {
         const st = useAppStore.getState();
         // Mask polygon tool: each click adds a point; a click on the first
         // point, a double-click, or Enter closes the polygon.
-        // Mask brush / eraser: a press starts a stroke on the selected mask,
-        // else on the mask under the pointer; the brush otherwise starts a
-        // new mask. One undo step per stroke (on release).
+        // Mask brush / eraser: a stroke that starts on a mask works on that
+        // mask (it becomes the selected one: click an instance to extend it);
+        // one that starts off every mask works on the selected mask; with
+        // none selected, the brush starts a new instance. One undo step per
+        // stroke (on release).
         if (st.maskPaintTool && st.labels && st.video) {
           e.preventDefault();
           const masks = st.labeledFrame?.masks ?? [];
           const [sx, sy] = toSourceCoords(st.video, x, y);
-          const target =
-            st.selectedMaskIdx !== null && masks[st.selectedMaskIdx]
-              ? st.selectedMaskIdx
-              : maskIndexAt(masks, sx, sy);
+          const selected = st.selectedMaskIdx !== null && masks[st.selectedMaskIdx] ? st.selectedMaskIdx : null;
+          const target = maskIndexAt(masks, sx, sy, selected) ?? selected;
           if (st.maskPaintTool === "eraser" && target === null) {
             toast.info("Nothing to erase here: select a mask, or start on one.");
             return;
@@ -5011,6 +5029,7 @@ export function VideoPlayer() {
           height: h,
           width: w,
           offset: toSourceCoords(v, 0, 0),
+          category: st.maskCategory,
         });
       }
       return;
@@ -6076,6 +6095,30 @@ export function VideoPlayer() {
                   <p>{brushShape === "square" ? "Square tip: click for round" : "Round tip: click for square"}</p>
                 </TooltipContent>
               </Tooltip>
+            )}
+            {/* New masks' category, and "New instance", while a mask tool is on. */}
+            {(maskPaintTool || (polygonToolMode && polygonDrawsMasks)) && (
+              <>
+                <MaskCategorySelect />
+                {maskPaintTool && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="secondary"
+                        size="icon-xs"
+                        className="pointer-events-auto rounded-md bg-black/60 border-none text-white hover:bg-black/70 hover:text-white"
+                        aria-label="New instance"
+                        onClick={startNewMaskInstance}
+                      >
+                        <Plus />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">
+                      <p>New instance (Enter): finish this one; the next stroke off every mask starts the next</p>
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </>
             )}
             <Tooltip>
               <TooltipTrigger asChild>
