@@ -28,6 +28,7 @@ import {
   type ChiralityModel,
 } from "@/lib/analyze/labelQcChirality";
 import { runBoxQc, type BoxFrame, type BoxIssueKind, type PlainBox } from "@/lib/analyze/labelQcBoxes";
+import { perSkeletonIncomplete } from "@/lib/analyze/labelQcSkeletons";
 
 export type QcIssueKind =
   | "duplicate"
@@ -265,6 +266,8 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
     // the median and the incomplete-frame check (#489).
     const isNeg = (f: unknown) => Boolean((f as { isNegative?: boolean }).isNegative);
     const expected = medianCount(frames.filter((f) => !isNeg(f)).map((f) => f.userInstances.length));
+    // Several skeletons (mice + pellets): an expected count per skeleton.
+    const bySkeleton = perSkeletonIncomplete(frames.filter((f) => !isNeg(f)));
 
     // Frame bounds for out-of-range (video.shape = [frames, height, width, channels]).
     const shape = (video as unknown as { shape: number[] | null }).shape;
@@ -284,6 +287,9 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
           videoIdx: v,
           frameIdx: lf.frameIdx,
         });
+      } else if (!isNegative && bySkeleton) {
+        const message = bySkeleton(lf);
+        if (message) findings.push({ kind: "incomplete_frame", message, video, videoIdx: v, frameIdx: lf.frameIdx });
       } else if (!isNegative && Number.isFinite(expected) && isIncompleteFrame(count, expected)) {
         findings.push({
           kind: "incomplete_frame",
