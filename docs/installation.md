@@ -285,13 +285,15 @@ shows as a slash command:
    changes.
 3. **Label suggested frames** (`label-suggested-frames`). The AI app proposes a
    pose for each animal on frames in the Suggestions list, many frames per call.
-   Each shows on its frame as an orange ghost; nodes it is unsure of (below 0.7
-   by default) have a rose ring and a **?**. Over the video, **Accept** takes the
+   **Review** on SLEAP's "suggested N changes" notice takes you to the first of
+   them on the video. Each shows on its frame as an orange ghost; nodes it is
+   unsure of (below 0.7 by default) have a rose ring and a **?**. Over the video,
+   with a count of those left, **Accept** takes the
    pose, **Sure nodes only** takes it with the unsure nodes left for you to place,
    **Reject** drops it, and **Next** goes to the next frame with one (the bar stays
    as a single line while other frames still have suggestions). **Sure nodes
    only** shows when some, but not all, of a pose's nodes are unsure.
-   **AI suggested changes** lists them all, can put the least sure first, sets the
+   **All** opens **AI suggested changes**, which lists them all, can put the least sure first, sets the
    threshold, and has **Accept N fully sure** for every pose with no unsure node.
 
 ### Accounts

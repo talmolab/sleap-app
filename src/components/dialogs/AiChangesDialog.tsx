@@ -1,5 +1,5 @@
 /**
- * "AI suggested changes": the new instances, track fixes, deletions, frames
+ * "AI suggested changes": the list of the new instances, track fixes, deletions, frames
  * to label and keypoint descriptions AI apps proposed. Each shows who proposed
  * it, why, and what it will do; Go to closes the dialog to show it on its frame
  * (a new instance as a dashed ghost there), Accept applies it as one undo step,
@@ -19,6 +19,7 @@ import {
   canAcceptSureOnly,
   changeNow,
   changeState,
+  pendingInstances,
   leastSure,
   unsureNodes,
   useAiChangeStore,
@@ -252,6 +253,22 @@ export function AiChangesDialog() {
   );
 }
 
+/**
+ * Start reviewing: new instances are reviewed on the main frame (ghost on the
+ * video, Accept / Reject / Next over it), so go to the first one; with none,
+ * open the list.
+ */
+export function startReview(): void {
+  const st = useAiChangeStore.getState();
+  const first = pendingInstances(st.changes)[0];
+  if (first) {
+    st.setOpen(false);
+    goToChange(first);
+  } else {
+    st.setOpen(true);
+  }
+}
+
 // "<AI app> suggested N changes" toast, once an AI app pauses.
 const TOAST_DELAY_MS = 1500;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -270,7 +287,7 @@ useAiChangeStore.subscribe((s, prev) => {
       id: "ai-changes",
       description: "Nothing changes until you accept them.",
       duration: 15_000,
-      action: { label: "Review", onClick: () => useAiChangeStore.getState().setOpen(true) },
+      action: { label: "Review", onClick: startReview },
     });
   }, TOAST_DELAY_MS);
 });

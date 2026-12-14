@@ -105,6 +105,14 @@ export function unsureNodes(c: AiChange, threshold: number): string[] {
   return placedNodes(c).filter((n) => !(n in conf) || conf[n] < threshold);
 }
 
+/** Pending new instances, in video then frame order: what reviewing on the frame goes through. */
+export function pendingInstances(changes: readonly AiChange[]): AiChange[] {
+  const videos = useAppStore.getState().labels?.videos ?? [];
+  return changes
+    .filter((c) => c.kind === "instance" && c.video && changeState(c) === "pending")
+    .sort((a, b) => videos.indexOf(a.video!) - videos.indexOf(b.video!) || a.frameIdx - b.frameIdx);
+}
+
 /** Whether "Sure nodes only" would keep something: some placed nodes are unsure, not all. */
 export function canAcceptSureOnly(c: AiChange, threshold: number): boolean {
   const n = unsureNodes(c, threshold).length;

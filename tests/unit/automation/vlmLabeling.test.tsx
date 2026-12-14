@@ -9,7 +9,7 @@ import { commandContext } from "@/commands/CommandContext";
 import { registry } from "@/automation/tools";
 import { enabledLevels } from "@/automation/levels";
 import { AutomationError } from "@/automation/errors";
-import { AiChangesDialog } from "@/components/dialogs/AiChangesDialog";
+import { AiChangesDialog, startReview } from "@/components/dialogs/AiChangesDialog";
 import { nextPendingInstance } from "@/components/video/AiInstanceReviewBar";
 import { pendingInstancesOn } from "@/hooks/useAiInstanceProposals";
 import {
@@ -185,6 +185,17 @@ describe("reviewing proposals on the canvas", () => {
     expect(nextPendingInstance(changes, project.video, 90)?.frameIdx).toBe(30);
     useAiChangeStore.getState().reject(changes[1].id);
     expect(pendingInstancesOn(useAiChangeStore.getState().changes, project.video, 60)).toEqual([]);
+  });
+
+  it("Review starts on the main frame at the first new instance; with none, it opens the list", async () => {
+    await registry.call("propose_labeling_protocol", { descriptions: { nose: "snout" }, reason: "r" }, SUGGEST);
+    startReview();
+    expect(useAiChangeStore.getState().open).toBe(true);
+    useAiChangeStore.getState().setOpen(false);
+    for (const f of [70, 30]) await registry.call("propose_instance", { video: 0, frame: f, nodes: { nose: [5, 5] }, reason: "r" }, SUGGEST);
+    startReview();
+    expect(useAiChangeStore.getState().open).toBe(false);
+    expect(useAppStore.getState().frameIdx).toBe(30);
   });
 
   it("the dialog accepts every fully sure new instance at once", async () => {

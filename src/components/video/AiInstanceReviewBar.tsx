@@ -3,14 +3,15 @@
  * proposed: one row per proposal with its unsure nodes, Accept, "Sure nodes
  * only" (unsure nodes left unplaced, for you to place), Reject, and Next to go
  * to the next frame of this video with a pending proposal — so suggested
- * frames can be reviewed one after another without opening the list. On a
+ * frames can be reviewed one after another on the main frame, without the
+ * list ("Review" on the AI app's toast starts here, at the first one). On a
  * frame with none, while other frames of the video still have some, it shrinks
- * to that Next line. The proposals themselves are drawn on the canvas as ghosts.
+ * to that Next line. It counts the proposals left to review. The proposals themselves are drawn on the canvas as ghosts.
  */
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { selfNamed } from "@/automation/clients";
-import { canAcceptSureOnly, changeState, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
+import { canAcceptSureOnly, changeState, pendingInstances, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
 import { useAppStore } from "@/stores/appStore";
 import { acceptChange, goToChange, unsureText } from "@/components/dialogs/AiChangesDialog";
 
@@ -32,6 +33,7 @@ export function AiInstanceReviewBar({ proposals }: { proposals: AiChange[] }) {
   const [busy, setBusy] = useState(false);
   const next = nextPendingInstance(changes, video, frameIdx);
   if (proposals.length === 0 && !next) return null;
+  const left = pendingInstances(changes).length;
 
   const run = async (fn: () => Promise<unknown> | void) => {
     setBusy(true);
@@ -88,7 +90,9 @@ export function AiInstanceReviewBar({ proposals }: { proposals: AiChange[] }) {
         );
       })}
       <div className={`flex flex-wrap items-center gap-1 ${proposals.length > 0 ? "border-t border-white/15 pt-1" : ""}`}>
-        {proposals.length === 0 && <span className="px-1 text-white/70">AI suggestions on other frames</span>}
+        <span className="px-1 text-white/70" data-testid="ai-instance-left">
+          {left} left
+        </span>
         {next && (
           <Button
             size="sm"
