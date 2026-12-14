@@ -3,7 +3,7 @@
  * paired worker and the jobs on it.
  */
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, BookOpen, Laptop, Power, RefreshCw, Trash2, X } from "lucide-react";
+import { AlertTriangle, BookOpen, Laptop, Power, RefreshCw, Server, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -13,7 +13,8 @@ import { isTauri } from "@/platform/index";
 import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
-import { PairWorkerForm, remoteComputeDocsUrl } from "./PairWorkerForm";
+import { AddWorkerDialog } from "./AddWorkerDialog";
+import { remoteComputeDocsUrl } from "./PairWorkerForm";
 import { ShareComputerSection } from "./ShareComputerSection";
 import { WorkerList } from "./WorkerList";
 import { WorkerJobs } from "./WorkerJobs";
@@ -55,6 +56,7 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
   const showingThisComputer = isTauri && connectWindowTab === "this-computer";
 
   const [pickedWorkerId, setPickedWorkerId] = useState<string | null>(null);
+  const [addWorkerOpen, setAddWorkerOpen] = useState(false);
   const [tab, setTab] = useState<WorkerTab>("jobs");
   const [refreshToken, setRefreshToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -131,20 +133,23 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
         showCloseButton={false}
         className="w-[92vw] h-[90vh] min-w-[640px] min-h-[480px] max-w-[96vw] sm:max-w-[96vw] max-h-[94vh] resize overflow-hidden p-0 inset-0 translate-x-0 translate-y-0 m-auto flex flex-col"
       >
-        <div className="flex items-center gap-2 px-6 py-2.5 border-b shrink-0">
-          <DialogTitle className="text-sm font-semibold text-foreground">Connect</DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground mt-0">
-            Your workers and the jobs on them
-          </DialogDescription>
-          {isTauri && (
+        {/* Three columns so the tabs sit in the true middle of the window. */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 px-6 py-2.5 border-b shrink-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <DialogTitle className="text-sm font-semibold text-foreground">Connect</DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground mt-0 truncate">
+              Your workers and the jobs on them
+            </DialogDescription>
+          </div>
+          {isTauri ? (
             <Tabs
               value={connectWindowTab}
               onValueChange={(v) => setConnectWindowTab(v as "workers" | "this-computer")}
-              className="ml-3"
             >
               <TabsList className="h-7">
-                <TabsTrigger value="workers" className="text-xs h-6 px-2.5">
-                  Paired workers
+                <TabsTrigger value="workers" className="text-xs h-6 px-2.5 gap-1.5">
+                  <Server className="h-3 w-3" />
+                  Access Workers
                 </TabsTrigger>
                 <TabsTrigger
                   value="this-computer"
@@ -152,7 +157,7 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                   className="text-xs h-6 px-2.5 gap-1.5"
                 >
                   <Laptop className="h-3 w-3" />
-                  This Computer
+                  Share this computer
                   {managedActive && (
                     <span
                       className="h-1.5 w-1.5 rounded-full bg-emerald-400"
@@ -162,8 +167,10 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                 </TabsTrigger>
               </TabsList>
             </Tabs>
+          ) : (
+            <span />
           )}
-          <div className="ml-auto flex items-center gap-1">
+          <div className="flex items-center justify-self-end gap-1">
             <Button variant="ghost" size="xs" className="text-xs" asChild>
               <a
                 href={docsHref}
@@ -189,12 +196,12 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
               <RefreshCw className={refreshing ? "animate-spin" : undefined} />
               Refresh
             </Button>
+            <DialogClose asChild>
+              <Button variant="ghost" size="icon-xs" aria-label="Close">
+                <X className="h-4 w-4" />
+              </Button>
+            </DialogClose>
           </div>
-          <DialogClose asChild>
-            <Button variant="ghost" size="icon-xs" aria-label="Close">
-              <X className="h-4 w-4" />
-            </Button>
-          </DialogClose>
         </div>
 
         {showingThisComputer ? (
@@ -324,9 +331,10 @@ export function ConnectDialog({ open, onOpenChange }: ConnectDialogProps) {
                 <p className="text-xs text-muted-foreground">
                   Add a worker to see its jobs here.
                 </p>
-                <div className="w-full max-w-md text-left">
-                  <PairWorkerForm showCancel={false} />
-                </div>
+                <Button size="sm" className="h-8 text-xs" onClick={() => setAddWorkerOpen(true)}>
+                  + Add Worker
+                </Button>
+                <AddWorkerDialog open={addWorkerOpen} onOpenChange={setAddWorkerOpen} />
               </div>
             )}
           </div>

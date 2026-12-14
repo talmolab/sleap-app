@@ -127,6 +127,8 @@ export interface PairWorkerFormProps {
   showCancel: boolean;
   /** Only the paste box, without the command (re-pairing a known worker with its code). */
   pasteOnly?: boolean;
+  /** Inside the Add Worker window, which has its own title and frame. */
+  bare?: boolean;
 }
 
 /**
@@ -140,6 +142,7 @@ export function PairWorkerForm({
   onCancel,
   showCancel,
   pasteOnly = false,
+  bare = false,
 }: PairWorkerFormProps) {
   const pairWithTicket = useConnectStore((s) => s.pairWithTicket);
 
@@ -333,6 +336,7 @@ export function PairWorkerForm({
     return (
       <WorkerQuickStart
         enableInvite
+        bare={bare}
         onPaired={onPaired}
         onCancel={showCancel ? onCancel : undefined}
         pasteBox={

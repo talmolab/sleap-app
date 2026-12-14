@@ -218,11 +218,12 @@ describe("WorkerList rendering", () => {
     await waitFor(() => expect(forgotten).toEqual(["node-a"]));
   });
 
-  it("'+ Add Worker' opens an inline pairing form", () => {
+  it("'+ Add Worker' opens the Add Worker window", () => {
     useConnectStore.setState({ pairedWorkers: [WORKER_A] });
     render(<WorkerList selectedId={null} onSelect={() => {}} />);
     expect(screen.queryByTestId("worker-quick-start")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Add Worker" }));
+    expect(screen.getByTestId("add-worker-dialog")).toBeInTheDocument();
     expect(screen.getByTestId("worker-quick-start")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Start Worker/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Worker already running\?/ })).toBeInTheDocument();

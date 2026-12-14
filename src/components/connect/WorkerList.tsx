@@ -10,6 +10,7 @@ import type { WorkerInfo } from "@/lib/protocolV1/client";
 import type { LinkStatus } from "@/lib/protocolV1/managedConnection";
 import { transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
 import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
+import { AddWorkerDialog } from "./AddWorkerDialog";
 import { PairWorkerForm } from "./PairWorkerForm";
 import { forgetWorkerWithConfirm } from "./forgetWorker";
 import { badgeClassName, workerExposureBadge, workerLifecycleBadge } from "./workerBadges";
@@ -155,26 +156,19 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
           size="xs"
           variant="outline"
           className="h-6 text-[10px]"
-          onClick={() => setShowPairForm((v) => !v)}
+          onClick={() => setShowPairForm(true)}
         >
           + Add Worker
         </Button>
       </div>
 
-      {showPairForm && (
-        <PairWorkerForm
-          showCancel
-          onPaired={() => setShowPairForm(false)}
-          onCancel={() => setShowPairForm(false)}
-        />
-      )}
+      <AddWorkerDialog open={showPairForm} onOpenChange={setShowPairForm} />
 
       {pairedWorkers.length === 0 ? (
         <div className="p-3 space-y-1.5 text-[11px] text-muted-foreground">
           <p>No workers paired yet.</p>
           <p className="text-[10px] leading-relaxed">
-            Use the setup command on the right, or click <strong>+ Add Worker</strong> above to
-            connect a GPU machine.
+            Click <strong>+ Add Worker</strong> to connect a GPU machine.
           </p>
         </div>
       ) : (

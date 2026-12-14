@@ -28,6 +28,27 @@ import {
 import { useConnectStore } from "@/stores/connectStore";
 import { useShortCodeOffer } from "./useShortCodeOffer";
 
+/** "Docs ↗" to the Remote Compute guide. */
+export function DocsLink({ href }: { href: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="Open Remote Compute documentation"
+      onClick={(e) => {
+        e.preventDefault();
+        void openExternal(href);
+      }}
+      className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline shrink-0"
+    >
+      <BookOpen className="h-3 w-3" />
+      Docs
+      <ExternalLink className="h-2.5 w-2.5" />
+    </a>
+  );
+}
+
 /** Resolve the Remote Compute guide URL for the running app's docs channel. */
 export function remoteComputeDocsUrl(docsBaseUrl: string): string {
   const base = docsBaseUrl.endsWith("/") ? docsBaseUrl : `${docsBaseUrl}/`;
@@ -210,10 +231,12 @@ export interface WorkerQuickStartProps {
   pasteBox?: ReactNode;
   /** Shows a Cancel button that calls this. */
   onCancel?: () => void;
+  /** Inside a window that already has the "Add Worker" title and frame. */
+  bare?: boolean;
 }
 
 /**
- * Add Worker: a location tab (Remote machine | This computer / SSH tunnel),
+ * Add Worker: a location tab (Remote machine | SSH tunnel (localhost)),
  * then two sections.
  * - "Start Worker" (open): 1. install uv (OS tabs), 2. start sleap-connect in
  *   the data folder (Run once | Keep running in the background), each a
@@ -230,6 +253,7 @@ export function WorkerQuickStart({
   onPaired,
   pasteBox,
   onCancel,
+  bare = false,
 }: WorkerQuickStartProps) {
   const docsUrl = useDocsUrl();
   const inviteSession = useConnectStore((s) => s.inviteSession);
@@ -256,7 +280,7 @@ export function WorkerQuickStart({
   const [runningOpen, setRunningOpen] = useState(false);
   const [started, setStarted] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
+  const [nowSecs, setNowSecs] = useState(() => Date.now() / 1000);
   const [copiedCode, copyCode] = useCopy();
 
   const onPairedRef = useRef(onPaired);
@@ -292,8 +316,8 @@ export function WorkerQuickStart({
   // Restart the minutes counter whenever the code shown changes.
   useEffect(() => {
     if (!inviteSession || inviteExpired) return;
-    setNowSecs(Math.floor(Date.now() / 1000));
-    const timer = setInterval(() => setNowSecs(Math.floor(Date.now() / 1000)), 30_000);
+    setNowSecs(Date.now() / 1000);
+    const timer = setInterval(() => setNowSecs(Date.now() / 1000), 30_000);
     return () => clearInterval(timer);
   }, [inviteSession, inviteExpired, shortCodeNow]);
   // The short code stands for the long one; fall back to the long code while
@@ -355,8 +379,7 @@ export function WorkerQuickStart({
         <AlertTriangle className="h-3 w-3 shrink-0 mt-0.5" />
         <span className="flex-1">
           Couldn&apos;t start remote pairing, so a worker on another machine can&apos;t reach this
-          app{inviteError ? ` (${inviteError})` : ""}. Try again, or choose &ldquo;This computer /
-          SSH tunnel&rdquo;.
+          app{inviteError ? ` (${inviteError})` : ""}. Try again, or choose &ldquo;SSH tunnel (localhost)&rdquo;.
         </span>
       </div>
       <button
@@ -372,7 +395,7 @@ export function WorkerQuickStart({
     <>
       <Step
         n={1}
-        title={location === "remote" ? "Install uv on the worker" : "Install uv on the computer that runs the worker"}
+        title="Install uv on the worker"
         info="Skip this if uv --version already works there."
       >
         <TabRow<WorkerOs>
@@ -432,28 +455,19 @@ export function WorkerQuickStart({
   return (
     <div
       data-testid="worker-quick-start"
-      className={cn("bg-zinc-800/50 border border-border rounded-md p-2.5 space-y-2.5 text-left", className)}
+      className={cn(
+        bare ? "space-y-3 text-left" : "bg-zinc-800/50 border border-border rounded-md p-2.5 space-y-2.5 text-left",
+        className,
+      )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-          Add Worker
-        </span>
-        <a
-          href={docsHref}
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Open Remote Compute documentation"
-          onClick={(e) => {
-            e.preventDefault();
-            void openExternal(docsHref);
-          }}
-          className="inline-flex items-center gap-1 text-[10px] text-primary hover:underline shrink-0"
-        >
-          <BookOpen className="h-3 w-3" />
-          Docs
-          <ExternalLink className="h-2.5 w-2.5" />
-        </a>
-      </div>
+      {!bare && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
+            Add Worker
+          </span>
+          <DocsLink href={docsHref} />
+        </div>
+      )}
 
       {enableInvite && pendingInviteOffer && (
         <div
@@ -509,15 +523,24 @@ export function WorkerQuickStart({
       )}
 
       {irohAvailable ? (
-        <TabRow<Location>
-          label="Worker location"
-          value={location}
-          onChange={setLocation}
-          tabs={[
-            { key: "remote", label: "Remote machine" },
-            { key: "local", label: "This computer / SSH tunnel" },
-          ]}
-        />
+        <div className="flex items-end gap-1.5">
+          <div className="flex-1">
+            <TabRow<Location>
+              label="Worker location"
+              value={location}
+              onChange={setLocation}
+              tabs={[
+                { key: "remote", label: "Remote machine" },
+                { key: "local", label: "SSH tunnel (localhost)" },
+              ]}
+            />
+          </div>
+          {location === "local" && (
+            <span className="pb-1">
+              <InfoTip text="For a worker you reach on 127.0.0.1: forwarded over SSH from another machine, or started in a terminal here. To let other devices use this computer, see Share this computer." />
+            </span>
+          )}
+        </div>
       ) : (
         <p className="text-[10px] text-muted-foreground/80 leading-snug">
           The browser pairs with a worker on this computer or through an SSH tunnel (
