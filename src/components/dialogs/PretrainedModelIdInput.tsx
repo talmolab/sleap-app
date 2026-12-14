@@ -4,6 +4,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { checkHubModel, checkLocalModel, parseModelRef, type HubCheck } from "@/lib/hubModelCheck";
 import { getPlatform, isTauri } from "@/platform";
+import { useConnectStore } from "@/stores/connectStore";
+import { useAppStore } from "@/stores/appStore";
+import { initialRemoteEnabled } from "@/lib/computeDefaults";
+import { remoteGatedModelProblem } from "@/lib/remoteVersionGuard";
 
 /** How long typing must pause before the id is looked up. */
 export const MODEL_CHECK_DELAY_MS = 600;
@@ -34,6 +38,15 @@ export function PretrainedModelIdInput({
   const [checking, setChecking] = useState(false);
   /** The id was read out of a pasted huggingface.co link. */
   const [fromLink, setFromLink] = useState(false);
+  // A gated model on a worker that reported no Hugging Face login won't
+  // download there. Where training runs by default decides (web: a worker).
+  const selectedWorkerId = useConnectStore((s) => s.selectedWorkerId);
+  const workerInfo = useConnectStore((s) => (s.selectedWorkerId ? s.workerInfo[s.selectedWorkerId] : undefined));
+  const runJobsOn = useAppStore((s) => s.runJobsOn);
+  const workerHfProblem =
+    check?.status === "warn" && check.gated && initialRemoteEnabled(isTauri, runJobsOn, selectedWorkerId)
+      ? remoteGatedModelProblem(workerInfo)
+      : null;
 
   /** Type or paste: a huggingface.co link is replaced by the model id in it. */
   const edit = (next: string) => {
@@ -114,6 +127,12 @@ export function PretrainedModelIdInput({
           <span>A HuggingFace id or link (org/name; timm models are under timm/), or a local model folder.</span>
         )}
       </p>
+      {!checking && workerHfProblem && (
+        <p className="flex items-start gap-1 text-[10px] text-amber-700 dark:text-amber-400 pl-1" data-testid="model-id-worker-hf">
+          {ICONS.warn}
+          <span>{workerHfProblem}</span>
+        </p>
+      )}
       {isTauri && (
         <Button type="button" variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => void browse()}>
           <FolderOpen className="h-3.5 w-3.5" aria-hidden />

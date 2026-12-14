@@ -37,6 +37,8 @@ import {
   type PipelineType,
 } from "@/stores/inferenceStore";
 import { isBoxPipeline } from "@/platform/inferenceArgs";
+import type { WorkerInfo } from "@/lib/protocolV1/client";
+import { remotePrecisionNote, remotePrecisionOptionBlock } from "@/lib/remoteVersionGuard";
 import {
   CLASSIC_TRACKER_INFO,
   CLASSIC_TRACKER_METHODS,
@@ -147,6 +149,8 @@ interface InferenceConfigDialogProps {
    */
   remoteEnabled?: boolean;
   onRemoteEnabledChange?: (enabled: boolean) => void;
+  /** The worker inference runs on (remote only): greys out the choices it can't use. */
+  workerInfo?: WorkerInfo;
 }
 
 const CATEGORIES = [
@@ -494,6 +498,7 @@ export function InferenceConfigDialog({
   onSkeletonChange,
   remoteEnabled = false,
   onRemoteEnabledChange,
+  workerInfo,
 }: InferenceConfigDialogProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1112,10 +1117,16 @@ export function InferenceConfigDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="32">32 (fp32)</SelectItem>
-                    <SelectItem value="bf16-encoder">bf16-encoder</SelectItem>
-                    <SelectItem value="fp16-encoder">fp16-encoder</SelectItem>
-                    <SelectItem value="bf16">bf16</SelectItem>
-                    <SelectItem value="fp16">fp16</SelectItem>
+                    {/* On a worker: greyed when it has no NVIDIA GPU, the reason in the label (disabled items take no hover). */}
+                    {(["bf16-encoder", "fp16-encoder", "bf16", "fp16"] as const).map((p) => {
+                      const block = remotePrecisionOptionBlock(p, workerInfo);
+                      const note = remotePrecisionNote(p, workerInfo);
+                      return (
+                        <SelectItem key={p} value={p} disabled={!!block} title={block?.reason ?? note ?? undefined}>
+                          {block ? `${p} (${block.short})` : note ? `${p} (slow on worker GPU)` : p}
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
               </Field>

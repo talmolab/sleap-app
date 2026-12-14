@@ -72,12 +72,18 @@ export function classifyWorkerStatus(
   }
 }
 
-/** `gpuModel · N GB ×count · CUDA x · sleap-nn y`, or `null` while unknown (not yet refreshed). */
+/**
+ * `gpuModel · N GB ×count · CUDA x · sleap-nn y`, then `sm X.Y` (compute
+ * capability) and `HF ✓` / `HF ✗` (Hugging Face login) when the worker reports
+ * them; `null` while unknown (not yet refreshed).
+ */
 export function workerSpecsLine(info: WorkerInfo | undefined): string | null {
   if (!info) return null;
   const gb = info.gpuMemoryMb / 1024;
   const gbText = Number.isInteger(gb) ? gb.toFixed(0) : gb.toFixed(1);
-  return `${info.gpuModel} · ${gbText} GB ×${info.gpuCount} · CUDA ${info.cudaVersion} · sleap-nn ${info.sleapNnVersion}`;
+  const cc = info.gpuComputeCapability ? ` · sm ${info.gpuComputeCapability}` : "";
+  const hf = info.hfLoggedIn === undefined ? "" : info.hfLoggedIn ? " · HF ✓" : " · HF ✗";
+  return `${info.gpuModel} · ${gbText} GB ×${info.gpuCount}${cc} · CUDA ${info.cudaVersion} · sleap-nn ${info.sleapNnVersion}${hf}`;
 }
 
 const FILTERS: Array<{ key: "all" | WorkerStatusBucket; label: string }> = [

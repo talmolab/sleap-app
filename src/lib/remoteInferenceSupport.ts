@@ -14,6 +14,10 @@
  * {@link WORKER_ALL_TRACK_OPTIONS_FEATURE} in `worker.info.features`, and then
  * only the newer tracker options below can be reported.
  *
+ * The box inference options (rescore keypoint threshold, detector input size,
+ * trim off) need {@link WORKER_PREDICT_OPTIONS_V4_FEATURE}, also on a
+ * `track_options_v2` worker.
+ *
  * The MOT trackers, their options, identity linking and the classic tracker's
  * candidates / OKS stddev / appearance blend came later: only a worker that
  * advertises {@link WORKER_TRACK_OPTIONS_V3_FEATURE} applies them. Any other
@@ -38,6 +42,24 @@ export const WORKER_TRACK_OPTIONS_V3_FEATURE = "track_options_v3";
 
 /** `worker.info.features` entry for a worker that supports `predict_options_v3` fields (sleap-nn >= 0.4.0a2). */
 export const WORKER_PREDICT_OPTIONS_V3_FEATURE = "predict_options_v3";
+
+/**
+ * `worker.info.features` entry for a worker that applies the box inference
+ * options `rescore_threshold`, `max_height` / `max_width` and
+ * `trim_instances: false`. Workers before it drop them, `track_options_v2`
+ * ones included.
+ */
+export const WORKER_PREDICT_OPTIONS_V4_FEATURE = "predict_options_v4";
+
+/** The box inference settings in `c` a worker without {@link WORKER_PREDICT_OPTIONS_V4_FEATURE} drops. */
+function ignoredBoxInferenceOptions(c: InferenceConfig, workerFeatures: readonly string[]): string[] {
+  if (workerFeatures.includes(WORKER_PREDICT_OPTIONS_V4_FEATURE)) return [];
+  const out: string[] = [];
+  if (c.rescore && c.rescoreThreshold != null) out.push("Rescore keypoint threshold");
+  if (isBoxPipeline(c.pipeline) && (c.inferMaxHeight != null || c.inferMaxWidth != null)) out.push("Detector input size");
+  if (isBoxPipeline(c.pipeline) && c.trimInstances === false) out.push("Trim unused instance slots: off");
+  return out;
+}
 
 /**
  * The newer tracker settings in `config` that a worker without
@@ -67,7 +89,8 @@ function ignoredTrackerOptions(c: InferenceConfig, workerFeatures: readonly stri
  */
 export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: readonly string[] = []): string[] {
   const trackerOptions = ignoredTrackerOptions(config, workerFeatures);
-  if (workerFeatures.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE)) return trackerOptions;
+  const boxOptions = ignoredBoxInferenceOptions(config, workerFeatures);
+  if (workerFeatures.includes(WORKER_ALL_TRACK_OPTIONS_FEATURE)) return [...boxOptions, ...trackerOptions];
   const out: string[] = [];
   const c = config;
   if (c.maxInstances != null) out.push("Max instances");
@@ -84,9 +107,7 @@ export function remoteIgnoredSettings(config: InferenceConfig, workerFeatures: r
   if (c.flipTest) out.push("Flip test");
   if (c.rescore) out.push("Rescore");
   if (isBoxPipeline(c.pipeline) && c.bboxNmsIou != null) out.push("Box overlap (NMS IoU)");
-  if (c.rescore && c.rescoreThreshold != null) out.push("Rescore keypoint threshold");
-  if (isBoxPipeline(c.pipeline) && (c.inferMaxHeight != null || c.inferMaxWidth != null)) out.push("Detector input size");
-  if (isBoxPipeline(c.pipeline) && c.trimInstances === false) out.push("Trim unused instance slots: off");
+  out.push(...boxOptions);
   if (c.slpVersion && c.slpVersion !== D.slpVersion) out.push("Output SLP format");
   if (
     (c.pipeline === "bottom-up" || c.pipeline === "bottom-up-id") &&

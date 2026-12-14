@@ -35,6 +35,7 @@ import {
   localPredictOptionsV3Problem,
   remoteInferenceVersionWarning,
   remotePredictOptionsV3Problem,
+  remoteRuntimeOptionBlock,
 } from "@/lib/remoteVersionGuard";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { INFERENCE_DEFAULTS as DEFAULTS } from "@/lib/inferenceDefaults";
@@ -1842,7 +1843,15 @@ function InferencePanelContent() {
                   <Select value={runtime} onValueChange={(v) => setRuntime(v as typeof runtime)} disabled={isRunning}>
                     <SelectTrigger className="h-6 text-[10px] w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {RUNTIME_OPTIONS.filter((o) => o.value !== "tensorrt" || gpuBackend === "cuda").map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                      {/* On a worker its GPU and extras decide (greyed with the reason in the label: disabled items take no hover). */}
+                      {RUNTIME_OPTIONS.filter((o) => remoteEnabled || o.value !== "tensorrt" || gpuBackend === "cuda").map((o) => {
+                        const block = remoteEnabled ? remoteRuntimeOptionBlock(o.value as typeof runtime, activeWorkerInfo) : null;
+                        return (
+                          <SelectItem key={o.value} value={o.value} disabled={!!block} title={block?.reason}>
+                            {block ? `${o.label} (${block.short})` : o.label}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 </div>
@@ -2267,6 +2276,7 @@ function InferencePanelContent() {
         onSkeletonChange={activeRun ? setActiveSkeletonTab : undefined}
         // Desktop: the same Backend picker as the panel's Remote section.
         remoteEnabled={remoteEnabled}
+        workerInfo={remoteEnabled ? activeWorkerInfo : undefined}
         onRemoteEnabledChange={isTauri ? setRemoteEnabled : undefined}
         subtitle={activeRun
           ? `${activeRun.pipeline ? SKELETON_PIPELINE_LABELS[activeRun.pipeline] : "No pipeline"}. Peak threshold, Max instances and Tracking apply to ${activeRun.skeletonName} only. Other settings apply to every skeleton.`

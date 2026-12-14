@@ -98,6 +98,13 @@ describe("classifyWorkerStatus (pure logic)", () => {
 });
 
 describe("workerSpecsLine (pure logic)", () => {
+  it("adds compute capability and Hugging Face login when the worker reports them", () => {
+    expect(workerSpecsLine({ ...GPU_INFO, gpuComputeCapability: "8.9", hfLoggedIn: true })).toBe(
+      "RTX 4090 · 24 GB ×1 · sm 8.9 · CUDA 12.4 · sleap-nn 0.3.1 · HF ✓",
+    );
+    expect(workerSpecsLine({ ...GPU_INFO, hfLoggedIn: false })).toBe("RTX 4090 · 24 GB ×1 · CUDA 12.4 · sleap-nn 0.3.1 · HF ✗");
+  });
+
   it("formats GPU model, memory, count, CUDA, and sleap-nn version", () => {
     expect(workerSpecsLine(GPU_INFO)).toBe("RTX 4090 · 24 GB ×1 · CUDA 12.4 · sleap-nn 0.3.1");
   });
