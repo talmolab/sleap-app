@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach, vi } from "../bun-test";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Labels, LabeledFrame, Instance, Video, Skeleton, UserROI, PredictedROI } from "@talmolab/sleap-io.js";
 import { RoiList, roiToolHint } from "@/components/panels/RoiList";
+import { togglePolygonTool } from "@/lib/polygonTools";
 import { useAppStore } from "@/stores/appStore";
 import { lineGeometry, polygonGeometry } from "@/lib/roiGeometry";
 
@@ -42,11 +43,17 @@ function setup() {
 }
 
 describe("RoiList", () => {
-  it("is hidden with no ROIs unless the polygon tool is on, then shows its options and hint", () => {
+  it("is hidden with no ROIs unless the ROI tool is on, then shows its options and hint", () => {
     const { container } = render(<RoiList labeledFrame={null} />);
     expect(container.textContent).toBe("");
     cleanup();
-    useAppStore.getState().set("polygonToolMode", true);
+    // The mask polygon (L) is a polygon tool too, but not the ROI list's.
+    togglePolygonTool("mask");
+    expect(render(<RoiList labeledFrame={null} />).container.textContent).toBe("");
+    cleanup();
+    togglePolygonTool("roi");
+    expect(useAppStore.getState().polygonToolMode).toBe(true);
+    expect(useAppStore.getState().polygonDrawsMasks).toBe(false);
     render(<RoiList labeledFrame={null} />);
     expect(screen.getByText("ROIs (0)")).toBeTruthy();
     expect(screen.getByText(roiToolHint("polygon", true))).toBeTruthy();

@@ -24,6 +24,8 @@ import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import { BRUSH_SIZE_MAX, BRUSH_SIZE_MIN, stepBrushSize, strokeRaster, type MaskGrid } from "@/lib/maskPolygon";
 import { paintHint } from "@/components/panels/MaskList";
 import { roiToolHint } from "@/components/panels/RoiList";
+import { maskPolygonHint } from "@/lib/maskToolHints";
+import { polygonToolOn, togglePolygonTool } from "@/lib/polygonTools";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -256,10 +258,26 @@ describe("tool hints", () => {
     expect(paintHint("eraser", null)).toContain("start on a mask");
   });
 
-  it("say polygons make masks in mask mode", () => {
-    expect(roiToolHint("polygon", true, true)).toContain("Each polygon is a new mask");
-    expect(roiToolHint("polyline", true, true)).toContain("Each polygon is a new mask");
-    expect(roiToolHint("polygon", true)).toContain("new ROI");
+  it("give the mask polygon (L) and the ROI tool (O) their own hints", () => {
+    expect(maskPolygonHint(true)).toContain("Each polygon is a new mask");
+    expect(maskPolygonHint(true)).toContain("(L or Esc to stop)");
+    expect(roiToolHint("polygon", true)).toContain("new ROI on the whole video (O or Esc to stop)");
+    expect(roiToolHint("polyline", false)).toContain("new ROI on this frame (O or Esc to stop)");
+    expect(roiToolHint("polygon", true)).not.toContain("Shift");
+  });
+});
+
+describe("polygon tools", () => {
+  beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));
+
+  it("L and O switch between the mask polygon and the ROI tool, and toggle their own off", () => {
+    togglePolygonTool("mask");
+    expect(polygonToolOn(useAppStore.getState(), "mask")).toBe(true);
+    togglePolygonTool("roi");
+    expect(polygonToolOn(useAppStore.getState(), "roi")).toBe(true);
+    expect(polygonToolOn(useAppStore.getState(), "mask")).toBe(false);
+    togglePolygonTool("roi");
+    expect(useAppStore.getState().polygonToolMode).toBe(false);
   });
 });
 

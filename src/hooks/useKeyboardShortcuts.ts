@@ -63,6 +63,7 @@ import { handleAiReviewKey } from "@/lib/aiReview";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { toggleModelPredictions } from "@/lib/modelOverlay/canvasActions";
 import { stepBrushSize } from "@/lib/maskPolygon";
+import { togglePolygonTool } from "@/lib/polygonTools";
 
 type Bindings = Record<string, (e: KeyboardEvent) => void>;
 
@@ -436,10 +437,15 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         store().toggle("bboxDrawMode");
       },
-      "polygon tool": (e) => {
+      "mask polygon": (e) => {
         if (isTextInput(e)) return;
         e.preventDefault();
-        store().toggle("polygonToolMode");
+        togglePolygonTool("mask");
+      },
+      "roi tool": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        togglePolygonTool("roi");
       },
       "mask brush": (e) => {
         if (isTextInput(e)) return;

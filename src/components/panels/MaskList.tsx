@@ -115,6 +115,7 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
   const labels = useAppStore((s) => s.labels);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
+  const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
   const maskPaintTool = useAppStore((s) => s.maskPaintTool);
   const maskCategory = useAppStore((s) => s.maskCategory);
   const swatches = useAppStore((s) => s.maskSwatches);
@@ -133,7 +134,7 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
     <div className="shrink-0 border-t">
       <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
         <span>Masks ({masks.length})</span>
-        {polygonToolMode && selectedMaskIdx !== null && (
+        {polygonToolMode && polygonDrawsMasks && selectedMaskIdx !== null && (
           <span className="truncate text-[11px]">{polygonHint(selectedMaskIdx)}</span>
         )}
         {maskPaintTool && (

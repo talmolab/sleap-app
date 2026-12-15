@@ -21,6 +21,7 @@ import { confirmDialog } from "@/stores/confirmStore";
 import { openPreferences } from "@/stores/preferencesStore";
 import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
+import { togglePolygonTool } from "@/lib/polygonTools";
 import { segmentSelectedBoxWithSam } from "@/lib/sam/segmentBox";
 import { DeleteMask } from "@/commands/maskCommands";
 import { DeleteRoi } from "@/commands/roiCommands";
@@ -145,7 +146,7 @@ export interface MenuSnapshot {
   /** A box on the current frame is selected. */
   hasSelectedBbox: boolean;
   polygonToolMode: boolean;
-  /** The polygon tool makes masks (else ROIs). */
+  /** The polygon tool that's on is the mask polygon (else the ROI tool). */
   polygonDrawsMasks: boolean;
   /** The mask brush or eraser is on. */
   maskPaintTool: "brush" | "eraser" | null;
@@ -764,11 +765,12 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         id: "labels.masks",
         label: "ROIs and Masks",
         items: [
-          { kind: "check", id: "labels.masks.polygon", label: "Polygon Tool", shortcut: "KeyL", checked: s.polygonToolMode, enabled: loaded, run: () => store().toggle("polygonToolMode") },
-          { kind: "check", id: "labels.masks.polygonMasks", label: "Polygons Make Masks", checked: s.polygonDrawsMasks, run: () => store().toggle("polygonDrawsMasks") },
+          { kind: "check", id: "labels.masks.polygon", label: "Mask Polygon", shortcut: "KeyL", checked: s.polygonToolMode && s.polygonDrawsMasks, enabled: loaded, run: () => togglePolygonTool("mask") },
           { kind: "check", id: "labels.masks.brush", label: "Mask Brush", shortcut: "KeyD", checked: s.maskPaintTool === "brush", enabled: loaded, run: () => store().set("maskPaintTool", s.maskPaintTool === "brush" ? null : "brush") },
           { kind: "check", id: "labels.masks.eraser", label: "Mask Eraser", shortcut: "KeyE", checked: s.maskPaintTool === "eraser", enabled: loaded, run: () => store().set("maskPaintTool", s.maskPaintTool === "eraser" ? null : "eraser") },
           { kind: "check", id: "labels.masks.squareBrush", label: "Square Brush", checked: s.brushSquare, run: () => store().set("brushShape", s.brushSquare ? "round" : "square") },
+          SEP,
+          { kind: "check", id: "labels.rois.tool", label: "ROI Tool", shortcut: "KeyO", checked: s.polygonToolMode && !s.polygonDrawsMasks, enabled: loaded, run: () => togglePolygonTool("roi") },
           {
             kind: "check",
             id: "labels.rois.polyline",

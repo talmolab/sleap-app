@@ -265,9 +265,10 @@ describe("mask commands", () => {
   });
 });
 
-describe("polygon tool shortcut", () => {
-  it("L toggles the polygon tool", () => {
-    expect(DEFAULT_SHORTCUTS["polygon tool"]).toBe("KeyL");
+describe("polygon tool shortcuts", () => {
+  it("L toggles the mask polygon, O the ROI tool", () => {
+    expect(DEFAULT_SHORTCUTS["mask polygon"]).toBe("KeyL");
+    expect(DEFAULT_SHORTCUTS["roi tool"]).toBe("KeyO");
   });
 });
 

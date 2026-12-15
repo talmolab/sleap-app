@@ -906,8 +906,9 @@ export interface AppState extends PoseStyleState {
   /** Polygon tool: clicks on the canvas outline a polygon that becomes, or edits, a mask. */
   polygonToolMode: boolean;
   /**
-   * The polygon tool's closed polygons become new masks directly, instead of
-   * vector ROIs (polylines stay ROIs). Persisted.
+   * Which polygon tool is on (with `polygonToolMode`): the mask polygon (L),
+   * whose closed polygons become masks, or the ROI tool (O), which draws
+   * vector ROIs. Set by those tools (lib/polygonTools.ts).
    */
   polygonDrawsMasks: boolean;
   /**
@@ -1207,7 +1208,6 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "roiShape",
   "roiWholeVideo",
   "samForBoxes",
-  "polygonDrawsMasks",
   "brushSize",
   "brushShape",
   "nodeLabelSize",
@@ -1625,7 +1625,7 @@ export const useAppStore = create<AppState>()(
       selectedBboxIdx: null,
       samForBoxes: false,
       polygonToolMode: false,
-      polygonDrawsMasks: false,
+      polygonDrawsMasks: true,
       maskPaintTool: null,
       brushSize: 16,
       brushShape: "round" as BrushShape,

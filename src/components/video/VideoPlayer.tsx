@@ -219,7 +219,9 @@ import { useSkeletonStyles } from "@/hooks/useSkeletonStyles";
 import { SkeletonLegend } from "./SkeletonLegend";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, Plus, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { Circle, Eraser, Film, Frame, Hand, ImageOff, Lasso, MousePointer2, Paintbrush, Pentagon, Plus, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { togglePolygonTool } from "@/lib/polygonTools";
+import { maskPolygonHint, maskToolHint } from "@/lib/maskToolHints";
 import { MaskCategorySelect, startNewMaskInstance } from "@/components/video/MaskCategorySelect";
 import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
@@ -307,14 +309,6 @@ type LoadedFrame =
       t0: number;
     };
 
-/** Tooltip for the mask brush / eraser buttons. */
-export function maskToolHint(tool: "brush" | "eraser", on: boolean, size: number, key: string): string {
-  const sizeNote = `Size ${size} px (, and . to change; round or square tip beside these buttons)`;
-  if (!on) return tool === "brush" ? `Paint masks (${key})` : `Erase from masks (${key})`;
-  return tool === "brush"
-    ? `Brush on: drag to paint into the selected mask, or the mask you start on; elsewhere a new mask starts. ${sizeNote} (${key} or Esc to stop)`
-    : `Eraser on: drag to erase from the selected mask, or the mask you start on. ${sizeNote} (${key} or Esc to stop)`;
-}
 
 export function VideoPlayer() {
   const frameCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -452,6 +446,8 @@ export function VideoPlayer() {
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
+  const maskPolygonOn = polygonToolMode && polygonDrawsMasks;
+  const roiToolOn = polygonToolMode && !polygonDrawsMasks;
   const maskPaintTool = useAppStore((s) => s.maskPaintTool);
   const brushSize = useAppStore((s) => s.brushSize);
   const brushShape = useAppStore((s) => s.brushShape);
@@ -2545,6 +2541,12 @@ export function VideoPlayer() {
     if (st.bboxDrawMode) st.set("bboxDrawMode", false);
     if (st.maskPaintTool) st.set("maskPaintTool", null);
   }, [polygonToolMode, setMaskPolygon]);
+  // Switching between the mask polygon (L) and the ROI tool (O) drops a
+  // polygon half drawn with the other.
+  useEffect(() => {
+    setMaskPolygon(null);
+    setPolygonCursor(null);
+  }, [polygonDrawsMasks, setMaskPolygon]);
   useEffect(() => {
     if (!bboxDrawMode) return;
     const st = useAppStore.getState();
@@ -2580,7 +2582,12 @@ export function VideoPlayer() {
     const sel = st.selectedMaskIdx;
     // A polyline is always a new ROI; a polygon may add to / cut from the
     // selected mask (Shift / Alt at its first click).
-    const action = polyline ? { kind: "new" as const } : polygonAction(poly, sel !== null && lf?.masks[sel] ? sel : null);
+    // Only the mask polygon edits masks (Shift adds, Alt cuts); the ROI tool
+    // always draws a new ROI.
+    const action =
+      polyline || !st.polygonDrawsMasks
+        ? { kind: "new" as const }
+        : polygonAction(poly, sel !== null && lf?.masks[sel] ? sel : null);
     if (action.kind === "needsSelection") {
       toast.info("Select a mask first (click it), then hold Alt as you start the polygon to cut from it.");
       return;
@@ -2977,7 +2984,7 @@ export function VideoPlayer() {
       renderPolygonPreview(ctx, maskPolygon.points, {
         zoom: baseScale * zoom,
         cursor: polygonCursor,
-        cut: maskPolygon.cut && (roiShape !== "polyline" || polygonDrawsMasks),
+        cut: maskPolygon.cut && polygonDrawsMasks,
         open: roiShape === "polyline" && !polygonDrawsMasks,
         canClose:
           !!polygonCursor && closesPolygon(maskPolygon.points, polygonCursor, 8 / (baseScale * zoom)),
@@ -6025,7 +6032,7 @@ export function VideoPlayer() {
                 </TooltipContent>
               </Tooltip>
             )}
-            {/* Polygon tool (L): click points to draw a vector ROI (polygon or polyline). */}
+            {/* Mask polygon (L): click points to outline a mask. */}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -6033,23 +6040,17 @@ export function VideoPlayer() {
                   size="icon-xs"
                   className={cn(
                     "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
-                    polygonToolMode ? "text-white ring-1 ring-white/70" : "text-white/40",
+                    maskPolygonOn ? "text-white ring-1 ring-white/70" : "text-white/40",
                   )}
-                  aria-label="Polygon tool"
-                  aria-pressed={polygonToolMode}
-                  onClick={() => useAppStore.getState().toggle("polygonToolMode")}
+                  aria-label="Mask polygon"
+                  aria-pressed={maskPolygonOn}
+                  onClick={() => togglePolygonTool("mask")}
                 >
-                  <Pentagon />
+                  <Lasso />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                <p>
-                  {polygonToolMode
-                    ? roiToolHint(roiShape, roiWholeVideo, polygonDrawsMasks)
-                    : polygonDrawsMasks
-                      ? "Draw masks with polygons (L)"
-                      : "Draw ROIs: polygons and polylines (L)"}
-                </p>
+                <p>{maskPolygonHint(maskPolygonOn)}</p>
               </TooltipContent>
             </Tooltip>
             {/* Mask brush (D) and eraser (E): drag to paint into / erase from a mask. */}
@@ -6127,6 +6128,27 @@ export function VideoPlayer() {
                 )}
               </>
             )}
+            {/* ROI tool (O): click points to draw a vector ROI (polygon or polyline). */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="secondary"
+                  size="icon-xs"
+                  className={cn(
+                    "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
+                    roiToolOn ? "text-white ring-1 ring-white/70" : "text-white/40",
+                  )}
+                  aria-label="ROI tool"
+                  aria-pressed={roiToolOn}
+                  onClick={() => togglePolygonTool("roi")}
+                >
+                  <Pentagon />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">
+                <p>{roiToolOn ? roiToolHint(roiShape, roiWholeVideo) : "Draw ROIs: regions such as an arena, as polygons or polylines (O)"}</p>
+              </TooltipContent>
+            </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

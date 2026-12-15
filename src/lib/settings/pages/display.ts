@@ -411,19 +411,6 @@ export const DISPLAY_SETTINGS: SettingDef[] = [
   },
   // --- Mask tools
   {
-    id: "display.polygonDrawsMasks",
-    page: "display",
-    section: "Mask tools",
-    label: "Polygons make masks",
-    description: "The polygon tool (L) makes each closed polygon a new mask, not a vector ROI.",
-    docs: "guides/view#what-gets-drawn",
-    alsoIn: "Labels ▸ ROIs and Masks ▸ Polygons Make Masks",
-    aliases: ["segmentation", "polygon", "lasso"],
-    control: { kind: "toggle" },
-    format: onOff,
-    ...appSetting("polygonDrawsMasks"),
-  },
-  {
     id: "display.brushSize",
     page: "display",
     section: "Mask tools",

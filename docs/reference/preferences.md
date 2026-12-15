@@ -61,7 +61,6 @@ How poses, boxes and labels are drawn on every frame. Changes show on the canvas
 | [**Show track names**](../guides/tracks.md#seeing-tracks) | The "Track: name" label above each tracked instance. | On | View ▸ Show Track Names · Shift+T | Right away. |  |
 | [**Show masks**](../guides/view.md#what-gets-drawn) | Drawn or predicted segmentation masks. | On | — | Right away. |  |
 | [**Show ROIs**](../guides/view.md#what-gets-drawn) | Regions of interest: polygons and polylines, on a frame or the whole video. | On | — | Right away. |  |
-| [**Polygons make masks**](../guides/view.md#what-gets-drawn) | The polygon tool (L) makes each closed polygon a new mask, not a vector ROI. | Off | Labels ▸ ROIs and Masks ▸ Polygons Make Masks | Right away. |  |
 | [**Brush size**](../guides/view.md#what-gets-drawn) | Diameter of the mask brush (D) and eraser (E). Comma and period change it while painting. | 16 px | — | Right away. |  |
 | [**Brush shape**](../guides/view.md#what-gets-drawn) | Tip of the mask brush and eraser: round, or square for straight edges. | Round | Labels ▸ ROIs and Masks ▸ Square Brush | Right away. |  |
 | [**Show track scores**](../guides/tracks.md#seeing-tracks) | Adds the tracking score after each track name. | Off | — | Right away. |  |
