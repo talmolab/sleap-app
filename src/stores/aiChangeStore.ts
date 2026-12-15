@@ -72,6 +72,13 @@ export interface AiChange {
   status: "pending" | "accepted" | "rejected";
   /** A new instance: node name → how sure the AI app is of that node (0–1). */
   confidence?: Record<string, number>;
+  /**
+   * A new instance: whether SLEAP was offering the user's labeled frames as
+   * examples when it was proposed (examplesOffered). Without them an AI app's
+   * confidence says little about which keypoints are wrong, so the review
+   * says so and won't accept its "fully sure" poses in bulk.
+   */
+  withExamples?: boolean;
   /** A protocol change: the descriptions it sets. */
   protocol?: ProtocolChange;
   /** A new instance's nodes the user moved before accepting. */
@@ -96,6 +103,14 @@ export interface ProposeExtras {
 export function skeletonIsEmpty(labels: Labels | null | undefined): boolean {
   const sk = labels?.skeletons[0];
   return !!labels && (!sk || sk.nodes.length === 0);
+}
+
+/**
+ * Whether get_skeleton is offering the user's labeled frames to AI apps as
+ * examples now: the user shares them and has labeled at least one frame.
+ */
+export function examplesOffered(labels: Labels | null | undefined): boolean {
+  return !!labels && useLabelingProtocolStore.getState().shareExamples && labels.labeledFrames.some((lf) => lf.userInstances.length > 0);
 }
 
 export type ChangeStanding = AiChange["status"] | "outdated";
@@ -125,6 +140,8 @@ interface AiChangeState {
   /** The node the user points at in the review list, for the canvas to highlight. */
   hover: { id: string; node: string } | null;
   setHover: (hover: { id: string; node: string } | null) => void;
+  /** Mark a pending new instance's placed node hidden (placed, not visible) or visible, before it is accepted. */
+  setNodeHidden: (id: string, node: string, hidden: boolean) => void;
   /** Move one node of a pending new instance (frame pixels), before it is accepted. */
   moveProposalNode: (id: string, node: string, xy: [number, number]) => void;
   reject: (id: string) => void;
@@ -149,6 +166,12 @@ export function unsureNodes(c: AiChange, threshold: number): string[] {
   const conf = c.confidence;
   const mine = new Set(c.edited ?? []);
   return placedNodes(c).filter((n) => !mine.has(n) && (!(n in conf) || conf[n] < threshold));
+}
+
+/** A new instance's nodes placed at a best guess but not visible (accepted as not visible). */
+export function hiddenNodes(c: AiChange): string[] {
+  const op = c.ops[0];
+  return op?.op === "add_instance" ? (op.hidden ?? []).filter((n) => op.nodes[n] != null) : [];
 }
 
 /** Pending new instances, in video then frame order: what reviewing on the frame goes through. */
@@ -343,6 +366,7 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         client,
         status: "pending",
         ...(extras?.confidence ? { confidence: extras.confidence } : {}),
+        ...(kind === "instance" ? { withExamples: examplesOffered(labels) } : {}),
       };
       set({ changes: [...get().changes, change] });
       return change;
@@ -462,6 +486,17 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         // Moved = wanted: keep it if the user had picked nodes by hand.
         ...(picks && !picks.includes(node) ? { picks: { ...get().picks, [id]: [...picks, node] } } : {}),
       });
+    },
+    setNodeHidden: (id, node, hidden) => {
+      const c = get().changes.find((x) => x.id === id);
+      const op = c?.ops[0];
+      if (!c || c.status !== "pending" || op?.op !== "add_instance" || op.nodes[node] == null) return;
+      const now = new Set(op.hidden ?? []);
+      if (hidden === now.has(node)) return;
+      if (hidden) now.add(node);
+      else now.delete(node);
+      const next: AiChange = { ...c, ops: [{ ...op, hidden: [...now] }] };
+      set({ changes: get().changes.map((x) => (x.id === id ? next : x)) });
     },
     setAllPicked: (c, on) => set({ picks: { ...get().picks, [c.id]: on ? placedNodes(c) : [] } }),
     hover: null,

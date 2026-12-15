@@ -8,9 +8,10 @@ import { generateFramesToLabel, splitEvenly, spreadFrames } from "@/lib/aiReview
 import { hitGhostNode } from "@/canvas/newInstanceGhost";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { useAppStore } from "@/stores/appStore";
-import { changeState, leastSure, pickedNodes, unsureNodes, useAiChangeStore } from "@/stores/aiChangeStore";
+import { changeState, hiddenNodes, leastSure, pickedNodes, unsureNodes, useAiChangeStore } from "@/stores/aiChangeStore";
 import { commandContext } from "@/commands/CommandContext";
 import { registry } from "@/automation/tools";
+import { findPrompt } from "@/automation/prompts";
 import { enabledLevels } from "@/automation/levels";
 import { AutomationError } from "@/automation/errors";
 import { AI_LABELING_MODES, AiLabelingContent } from "@/components/panels/AiLabelingPanel";
@@ -22,6 +23,7 @@ import {
   protocolMarkdown,
   useLabelingProtocolStore,
 } from "@/stores/labelingProtocolStore";
+import { referenceFrames } from "@/automation/lookTools";
 import { loadFixtureWithOneInstance } from "../helpers/automationFixture";
 
 let project: ReturnType<typeof loadFixtureWithOneInstance>;
@@ -46,7 +48,7 @@ beforeEach(async () => {
   commandContext.reset();
   useAiChangeStore.getState().clear();
   useAiChangeStore.getState().setThreshold(0.7);
-  useLabelingProtocolStore.setState({ bySkeleton: {} });
+  useLabelingProtocolStore.setState({ bySkeleton: {}, shareExamples: true });
   await Promise.resolve();
 });
 
@@ -96,6 +98,80 @@ describe("labeling protocol", () => {
   });
 });
 
+describe("the user's labeled frames as examples", () => {
+  it("get_skeleton lists them while the user shares them, and none once they don't", async () => {
+    expect(json(await registry.call("get_skeleton", {})).reference_frames).toEqual([
+      { video: 0, frame: 10, user: 1 },
+      { video: 0, frame: 20, user: 2 },
+    ]);
+    useLabelingProtocolStore.getState().setShareExamples(false);
+    expect(json(await registry.call("get_skeleton", {})).reference_frames).toEqual([]);
+  });
+
+  it("picks a few, spread over every labeled frame in video then frame order, skipping prediction-only frames", () => {
+    const [a, b] = [{ id: "a" }, { id: "b" }];
+    const lf = (video: object, frameIdx: number, user = 1) => ({ video, frameIdx, userInstances: Array(user).fill({}) });
+    const labels = {
+      videos: [a, b],
+      labeledFrames: [
+        ...[30, 0, 10, 20, 40, 50].map((f) => lf(a, f)),
+        lf(a, 5, 0),
+        ...[0, 10, 20, 30, 40, 50].map((f) => lf(b, f, 2)),
+      ],
+    } as unknown as Parameters<typeof referenceFrames>[0];
+    expect(referenceFrames(labels).map((f) => `${f.video}:${f.frame}`)).toEqual(["0:10", "0:30", "1:0", "1:20", "1:40"]);
+    expect(referenceFrames(labels, 20)).toHaveLength(12);
+  });
+
+  it("the panel's checkbox, next to the labeling prompt, turns it off", () => {
+    project.labels.suggestions = [new SuggestionFrame({ video: project.video, frameIdx: 50 })];
+    render(<AiLabelingContent />);
+    const box = screen.getByTestId("ai-share-examples");
+    expect(box.textContent).toContain("looks at your 2 labeled frames to see how you place each keypoint");
+    const input = box.querySelector("input")!;
+    expect(input.checked).toBe(true);
+    fireEvent.click(input);
+    expect(useLabelingProtocolStore.getState().shareExamples).toBe(false);
+    expect(input.checked).toBe(false);
+    expect(box.textContent).toContain("Off: it goes by the keypoint names and descriptions alone");
+  });
+
+  it("with no labels of the user's yet, asks for a few first and goes to a suggested frame to label", () => {
+    for (const lf of project.labels.labeledFrames) lf.instances.splice(0);
+    project.labels.suggestions = [10, 50].map((f) => new SuggestionFrame({ video: project.video, frameIdx: f }));
+    render(<AiLabelingContent />);
+    expect(screen.queryByTestId("ai-share-examples")).toBeNull();
+    expect(screen.getByTestId("ai-label-first").textContent).toContain("Label 3–5 frames yourself first");
+    // The labeling prompt is still there: it's a nudge, not a gate.
+    expect(screen.getByText("Copy labeling prompt")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("ai-label-first-go"));
+    expect(useAppStore.getState().frameIdx).toBe(10);
+  });
+
+  it("records whether examples were offered on each pose; those made without are flagged and not accepted in bulk", async () => {
+    const sure = { nose: 0.9, head: 0.9, tail: 0.9 };
+    const propose = (frame: number) =>
+      registry.call("propose_instance", { video: 0, frame, nodes: { nose: [10, 10], head: [20, 20], tail: [30, 30] }, confidence: sure, reason: "r" }, SUGGEST);
+    await propose(50);
+    useLabelingProtocolStore.getState().setShareExamples(false);
+    await propose(60);
+    const [withEx, without] = useAiChangeStore.getState().changes;
+    expect(withEx.withExamples).toBe(true);
+    expect(without.withExamples).toBe(false);
+
+    act(() => useAppStore.getState().setFrameIdx(60));
+    render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-no-examples")).toBeTruthy();
+    fireEvent.click(screen.getByText("More"));
+    expect(screen.getByTestId("ai-accept-sure").textContent).toContain("Accept 1 fully sure pose");
+    expect(screen.getByTestId("ai-sure-without-examples").textContent).toContain("1 fully sure pose was made without your labeled frames");
+    cleanup();
+    act(() => useAppStore.getState().setFrameIdx(50));
+    render(<AiLabelingContent />);
+    expect(screen.queryByTestId("ai-no-examples")).toBeNull();
+  });
+});
+
 describe("confidence on proposed instances", () => {
   const propose = (nodes: Record<string, [number, number] | null>, confidence?: Record<string, number>, frame = 50) =>
     registry.call("propose_instance", { video: 0, frame, nodes, confidence, reason: "new mouse" }, SUGGEST);
@@ -138,6 +214,71 @@ describe("confidence on proposed instances", () => {
     expect(pickedNodes(c, 0.7, {})).toEqual([]);
     expect(await code(() => useAiChangeStore.getState().accept(c.id, undefined, { nodes: [] }))).toBe("BAD_INPUT");
     expect(changeState(c)).toBe("pending");
+  });
+});
+
+describe("hidden keypoints (a best guess at a part the AI app can't see)", () => {
+  const propose = (hidden?: unknown, frame = 50) =>
+    registry.call(
+      "propose_instance",
+      { video: 0, frame, nodes: { nose: [10, 10], head: [20, 20], tail: [30, 30] }, confidence: { nose: 0.9, head: 0.9, tail: 0.4 }, hidden, reason: "r" },
+      SUGGEST,
+    );
+
+  it("are placed with their position but marked not visible when accepted", async () => {
+    await propose(["tail"]);
+    const c = useAiChangeStore.getState().changes[0];
+    expect(hiddenNodes(c)).toEqual(["tail"]);
+    await useAiChangeStore.getState().accept(c.id, undefined, { nodes: ["nose", "head", "tail"] });
+    const inst = frame(50).userInstances[0];
+    const [nose, , tail] = inst.points;
+    expect(nose.visible).toBe(true);
+    expect(tail.visible).toBe(false);
+    expect([...tail.xy]).toEqual([30, 30]);
+  });
+
+  it("must be nodes the pose places", async () => {
+    expect(await code(() => propose(["paw"]))).toBe("BAD_INPUT");
+    expect(await code(() => propose("tail"))).toBe("BAD_INPUT");
+    await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10], tail: null }, hidden: [], reason: "r" }, SUGGEST);
+    expect(await code(() => registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [10, 10], tail: null }, hidden: ["tail"], reason: "r" }, SUGGEST))).toBe(
+      "BAD_INPUT",
+    );
+  });
+
+  it("the review's eye flips a node between hidden and visible before accepting", async () => {
+    await propose(["tail"]);
+    const c = useAiChangeStore.getState().changes[0];
+    act(() => useAppStore.getState().setFrameIdx(50));
+    render(<AiLabelingContent />);
+    const eyes = screen.getAllByTestId("ai-node-hidden");
+    expect(eyes.map((e) => e.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+    act(() => fireEvent.click(eyes[2]));
+    expect(hiddenNodes(useAiChangeStore.getState().changes[0])).toEqual([]);
+    act(() => fireEvent.click(screen.getAllByTestId("ai-node-hidden")[0]));
+    expect(hiddenNodes(useAiChangeStore.getState().changes[0])).toEqual(["nose"]);
+    await useAiChangeStore.getState().accept(c.id, undefined, { nodes: ["nose", "head", "tail"] });
+    expect(frame(50).userInstances[0].points.map((p) => p.visible)).toEqual([false, true, true]);
+  });
+
+  it("show on the ghost", async () => {
+    await propose(["tail"]);
+    const c = useAiChangeStore.getState().changes[0];
+    const g = instanceGhost(c, project.labels, project.video, 0.7);
+    expect(g?.nodes.map((n) => !!n?.hidden)).toEqual([false, false, true]);
+  });
+});
+
+describe("the labeling prompt", () => {
+  const text = () => findPrompt("label-suggested-frames")!.text({});
+  it("checks the keypoint descriptions and its assumptions with the user before labeling", () => {
+    expect(text()).toContain("Before labeling anything, check with me how you'll place each keypoint");
+    expect(text()).toContain("whose left and right");
+    expect(text()).toContain("Don't label until I've confirmed.");
+  });
+  it("asks for a best guess at hidden keypoints, marked hidden, and leaves out only what it can't estimate", () => {
+    expect(text()).toContain("place your best guess and list it in hidden");
+    expect(text()).toContain("Leave a keypoint out only when you can't estimate it at all.");
   });
 });
 

@@ -61,6 +61,15 @@ const here = (): Spot | null => {
   return video ? { video, frameIdx } : null;
 };
 
+/** Go to the first suggested frame with no user labels, for the user to label (false when there is none). */
+export function goToFirstUnlabeledSuggestion(): boolean {
+  const labels = useAppStore.getState().labels;
+  const sf = labels?.suggestions.find((s) => !(labels.find({ video: s.video, frameIdx: s.frameIdx })[0]?.userInstances.length ?? 0));
+  if (!sf) return false;
+  goTo({ video: sf.video, frameIdx: sf.frameIdx });
+  return true;
+}
+
 /** Go to the next (or previous) frame with proposals. */
 export function goToNeighbour(dir: 1 | -1): void {
   goTo(neighbourFrame(useAiChangeStore.getState().changes, here(), dir));

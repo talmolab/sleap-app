@@ -287,7 +287,28 @@ Then:
 1. **Label.** Click **Copy labeling prompt** and paste it into your AI app's chat
    (many AI apps also list it as a slash command, `/label-suggested-frames`).
    While the AI app is working, the panel says so, and its poses show up as they
-   arrive.
+   arrive. If you've labeled some frames yourself, **Use my labeled frames as
+   examples** (on by default) lets the AI app look at up to 5 of them, spread
+   over your videos, before it starts, to see exactly where you put each
+   keypoint. Untick it to have it go by the keypoint descriptions alone. The
+   choice is kept on this computer and applies to every AI app.
+
+   Before it labels anything, the AI app shows you how it will place each
+   keypoint: a table of every node with where exactly it goes, and its
+   assumptions (whose left and right, which point on a part, how it tells
+   similar legs apart, what it does with hidden parts). Correct anything it got
+   wrong; once you agree, it proposes them as the keypoint descriptions, which you
+   accept at the top of the panel, and only then starts. Once every node has a
+   description and the notes cover hidden parts, it skips this check.
+
+   !!! tip "Label a few frames yourself first"
+       With no labels of yours, the panel asks you to label 3–5 frames first
+       (**Go to a suggested frame** takes you to one). Examples matter less for
+       where the AI app puts keypoints than for how much you can trust its
+       confidence: without them, the keypoints it says it's sure of are wrong
+       about as often as the ones it isn't, so reviewing the unsure ones first
+       misses errors. Poses made without examples say so in the review, and
+       **Accept N fully sure poses** leaves them out.
 2. **Review.** The panel shows the frame on screen: each proposed animal with
    its keypoints, one row each, with a checkbox, the keypoint's name, and how sure
    the AI app is (a bar and the number, rose below the threshold, 0.7 by
@@ -297,6 +318,11 @@ Then:
    video (and pointing at a keypoint on the video highlights its row), and
    unchecking one fades it. To correct a keypoint, drag it on the video: it shows
    as **moved**, stays checked, and is placed where you put it.
+   A keypoint the AI app can't see (under another animal or a wing, just out of
+   the frame) but could estimate is **hidden**: a dashed ring on the video and a
+   crossed-out eye at the end of its row. It's placed at the AI app's guess but
+   marked not visible, so training leaves it out. Click the eye to make it visible
+   (if you label hidden parts as visible) or to hide one it marked visible.
 3. **Accept.** **Accept & next** (++a++) places each animal's checked keypoints
    (unchecked ones stay unplaced, for you to place; an animal with none checked is
    dropped) and goes to the next frame with proposals. **Reject & next** (++x++)

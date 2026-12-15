@@ -15,7 +15,9 @@
  *    Accept & next (A) places each animal's checked keypoints (unchecked ones
  *    stay unplaced, to place by hand; one with none checked is dropped) and
  *    goes to the next frame with proposals; Reject & next (X) drops them; ‹ ›
- *    move between those frames.
+ *    move between those frames. A keypoint the AI app placed at a best guess
+ *    but can't see is hidden (an eye-off at the end of its row, a dashed ring
+ *    on the video): it is placed as not visible; clicking the eye flips it.
  *  - More (folded): the threshold, accepting every fully sure pose at once,
  *    the keypoint descriptions, and other suggestions.
  *
@@ -23,12 +25,20 @@
  * copy the setup prompt so the AI app proposes one, shown here to accept) and,
  * once there is one, no unlabeled suggested frames (Generate 20 frames, or
  * pick them in Suggestions). The labeling prompt is offered only when neither
- * shows. Proposed keypoint descriptions show at the top until decided. While
+ * shows, with a checkbox (when the project has user labels) that lets the AI
+ * app study a few of them as examples first. With no user labels yet, a
+ * banner asks for a few first: in a trial on a fly project (PR 713), an
+ * AI app's "sure" keypoints were wrong 27% of the time without examples
+ * and 7% with five, so without them the unsure-first review steers the
+ * wrong way. Poses made without examples say so in the review, and More's
+ * "Accept N fully sure poses" leaves them out.
+ *
+ * Proposed keypoint descriptions show at the top until decided. While
  * the AI app is making requests, a line says it is working. Desktop only, like
  * the connector.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, TriangleAlert, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Loader2, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isTauri } from "@/platform/index";
@@ -42,6 +52,7 @@ import { activeClients, useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { openPreferences } from "@/stores/preferencesStore";
 import {
   changeState,
+  hiddenNodes,
   pendingInstances,
   pickedNodes,
   placedNodes,
@@ -50,13 +61,20 @@ import {
   useAiChangeStore,
   type AiChange,
 } from "@/stores/aiChangeStore";
-import { hasProtocol, protocolMarkdown, useLabelingProtocolStore, useSkeletonProtocol } from "@/stores/labelingProtocolStore";
+import {
+  hasProtocol,
+  MAX_REFERENCE_FRAMES,
+  protocolMarkdown,
+  useLabelingProtocolStore,
+  useSkeletonProtocol,
+} from "@/stores/labelingProtocolStore";
 import { acceptChange } from "@/components/dialogs/AiChangesDialog";
 import {
   AI_LABELING_PANEL_ID,
   FRAMES_TO_GENERATE,
   decideFrameAndNext,
   generateFramesToLabel,
+  goToFirstUnlabeledSuggestion,
   goToNeighbour,
   proposalsOn,
   reviewFrames,
@@ -246,6 +264,7 @@ function AnimalCard({ c, n }: { c: AiChange; n: number }) {
   if (op?.op !== "add_instance" || !skeleton) return null;
   const picked = new Set(pickedNodes(c, threshold, picks));
   const unsure = new Set(unsureNodes(c, threshold));
+  const hidden = new Set(hiddenNodes(c));
   const store = useAiChangeStore.getState();
   const name = op.track ?? `Animal ${n}`;
   const placedCount = placedNodes(c).length;
@@ -335,6 +354,21 @@ function AnimalCard({ c, n }: { c: AiChange; n: number }) {
               ) : (
                 <span className="flex-1 text-right text-muted-foreground">—</span>
               )}
+              <button
+                type="button"
+                className={cn("shrink-0 rounded p-0.5 hover:bg-muted", hidden.has(node) ? "text-amber-500" : "text-muted-foreground/40 hover:text-muted-foreground")}
+                onClick={() => store.setNodeHidden(c.id, node, !hidden.has(node))}
+                aria-label={hidden.has(node) ? `${node} is hidden; make it visible` : `${node} is visible; mark it hidden`}
+                aria-pressed={hidden.has(node)}
+                title={
+                  hidden.has(node)
+                    ? "Hidden: a best guess at a part it can't see. Placed but marked not visible, so training leaves it out. Click to make it visible."
+                    : "Visible. Click to mark it hidden (placed, but not visible)."
+                }
+                data-testid="ai-node-hidden"
+              >
+                {hidden.has(node) ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+              </button>
             </li>
           );
         })}
@@ -372,6 +406,63 @@ function unlabeledSuggestions(labels: NonNullable<ReturnType<typeof useAppStore.
   return labels.suggestions.filter((sf) => !(labels.find({ video: sf.video, frameIdx: sf.frameIdx })[0]?.userInstances.length ?? 0)).length;
 }
 
+/** Frames with user labels. */
+function userLabeledFrames(labels: NonNullable<ReturnType<typeof useAppStore.getState>["labels"]>): number {
+  return labels.labeledFrames.filter((lf) => lf.userInstances.length > 0).length;
+}
+
+/**
+ * No user labels yet: ask for a few first. The AI app copies how the user
+ * places keypoints from them, and without them its confidence is no guide.
+ */
+function LabelFirstNote() {
+  return (
+    <div className="space-y-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2" data-testid="ai-label-first">
+      <div className="flex items-center gap-1.5 font-medium">
+        <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
+        Label 3–5 frames yourself first
+      </div>
+      <p className="text-muted-foreground">
+        The AI app studies them to see exactly where you put each keypoint. Without them, its placements drift from yours and how sure it says it is
+        tells you little about which keypoints are wrong.
+      </p>
+      <Button variant="subtle" size="xs" onClick={() => goToFirstUnlabeledSuggestion()} data-testid="ai-label-first-go">
+        Go to a suggested frame
+      </Button>
+    </div>
+  );
+}
+
+/** Whether the AI app may look at the user's labeled frames as examples (get_skeleton's reference_frames). */
+function ShareExamples({ labeled }: { labeled: number }) {
+  const on = useLabelingProtocolStore((s) => s.shareExamples);
+  const shown = Math.min(labeled, MAX_REFERENCE_FRAMES);
+  return (
+    <label className="flex items-start gap-1.5" data-testid="ai-share-examples">
+      <input
+        type="checkbox"
+        className="mt-0.5 h-3.5 w-3.5"
+        checked={on}
+        onChange={(e) => useLabelingProtocolStore.getState().setShareExamples(e.target.checked)}
+      />
+      <span>
+        Use my labeled frames as examples
+        <span className="block text-muted-foreground">
+          {on ? (
+            <>
+              The AI app looks at{" "}
+              {shown === labeled ? (labeled === 1 ? "your labeled frame" : `your ${labeled} labeled frames`) : `${shown} of your ${labeled} labeled frames`} to
+              see how you place each keypoint.
+            </>
+          ) : (
+            "Off: it goes by the keypoint names and descriptions alone, and how sure it says it is tells you little about which keypoints are wrong."
+          )}
+        </span>
+      </span>
+    </label>
+  );
+}
+
 function Review() {
   const changes = useAiChangeStore((s) => s.changes);
   const video = useAppStore((s) => s.video);
@@ -386,6 +477,7 @@ function Review() {
 
   if (frames.length === 0) {
     const toLabel = labels ? unlabeledSuggestions(labels) : 0;
+    const labeled = labels ? userLabeledFrames(labels) : 0;
     return (
       <div className="space-y-2 px-2.5 py-3 text-xs" data-testid="ai-review-empty">
         {working && <Working label={working} />}
@@ -396,6 +488,7 @@ function Review() {
               {toLabel} suggested frame{toLabel === 1 ? "" : "s"} to label. Copy the prompt into your AI app's chat; its poses show up here, one frame at a
               time.
             </p>
+            {labeled > 0 ? <ShareExamples labeled={labeled} /> : <LabelFirstNote />}
             <CopyPrompt name="label-suggested-frames" primary>
               Copy labeling prompt
             </CopyPrompt>
@@ -438,6 +531,12 @@ function Review() {
         </div>
       ) : (
         <>
+          {here.some((c) => c.confidence && c.withExamples === false) && (
+            <p className="flex items-start gap-1.5 text-muted-foreground" data-testid="ai-no-examples">
+              <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
+              Made without your labeled frames as examples: check the ticked keypoints too, not just the unsure ones.
+            </p>
+          )}
           {here.map((c, i) => (
             <AnimalCard key={c.id} c={c} n={i + 1} />
           ))}
@@ -476,7 +575,10 @@ function More() {
   const threshold = useAiChangeStore((s) => s.threshold);
   const [busy, setBusy] = useState(false);
   const pending = pendingInstances(changes);
-  const fullySure = pending.filter((c) => c.confidence && unsureNodes(c, threshold).length === 0);
+  const allSure = pending.filter((c) => c.confidence && unsureNodes(c, threshold).length === 0);
+  // Without examples an AI app's "sure" says little, so those are reviewed frame by frame.
+  const fullySure = allSure.filter((c) => c.withExamples !== false);
+  const sureWithout = allSure.length - fullySure.length;
   const others = changes.filter((c) => c.kind !== "instance" && c.kind !== "protocol" && changeState(c) === "pending").length;
   const total = skeleton?.nodeNames.length ?? 0;
   const described = skeleton ? skeleton.nodeNames.filter((n) => protocol.nodes[n]).length : 0;
@@ -545,6 +647,12 @@ function More() {
               <Button variant="subtle" size="xs" className="ml-1" disabled={busy} onClick={() => void acceptAllSure()} data-testid="ai-accept-sure">
                 Accept {fullySure.length} fully sure pose{fullySure.length === 1 ? "" : "s"}
               </Button>
+            )}
+            {sureWithout > 0 && (
+              <p className="text-muted-foreground" data-testid="ai-sure-without-examples">
+                {sureWithout} fully sure pose{sureWithout === 1 ? " was" : "s were"} made without your labeled frames as examples; review{" "}
+                {sureWithout === 1 ? "it" : "them"} frame by frame.
+              </p>
             )}
           </Row>
 

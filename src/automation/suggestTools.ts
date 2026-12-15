@@ -62,6 +62,29 @@ export const CONFIDENCE_ARG: JsonSchema = {
   additionalProperties: { type: "number", minimum: 0, maximum: 1 },
 };
 
+/** Nodes the AI app placed at a best guess but can't see. */
+export const HIDDEN_ARG: JsonSchema = {
+  type: "array",
+  description:
+    "Optional: names of nodes you placed that aren't visible in the image (under another animal or a body part, out of the frame) — your best guess at where they are. They are placed but marked not visible, so training leaves them out unless the user makes them visible. Their confidence is how sure you are of the guess.",
+  items: { type: "string" },
+};
+
+/** Check the hidden list against the nodes the pose places. */
+function checkHidden(raw: unknown, nodes: NodePositions, what: string): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw) || raw.some((n) => typeof n !== "string")) {
+    throw new AutomationError("BAD_INPUT", `${what}: hidden should be a list of node names.`);
+  }
+  for (const name of raw as string[]) {
+    if (!(name in nodes) || nodes[name] === null) {
+      throw new AutomationError("BAD_INPUT", `${what}: hidden lists "${name}", which this pose doesn't place. Place your best guess, or leave it out of hidden.`);
+    }
+  }
+  const out = [...new Set(raw as string[])];
+  return out.length > 0 ? out : undefined;
+}
+
 /** Check a confidence map against the nodes it describes. */
 function checkConfidence(raw: unknown, nodes: NodePositions, what: string): Record<string, number> | undefined {
   if (raw === undefined) return undefined;
@@ -81,8 +104,9 @@ function checkConfidence(raw: unknown, nodes: NodePositions, what: string): Reco
   return out;
 }
 
-/** One new instance as stored: frame pixels, confidence checked. */
+/** One new instance as stored: frame pixels, confidence and hidden nodes checked. */
 function instanceProposal(args: Record<string, unknown>, tool: string, what: string) {
+  const hidden = checkHidden(args.hidden, args.nodes as NodePositions, what);
   // Stored in frame pixels, so the proposal doesn't depend on the render being remembered.
   const op = editInFramePixels(
     requireLabels(),
@@ -93,6 +117,7 @@ function instanceProposal(args: Record<string, unknown>, tool: string, what: str
       nodes: args.nodes as NodePositions,
       track: (args.track as string) ?? null,
       render_id: args.render_id as string | undefined,
+      ...(hidden ? { hidden } : {}),
     },
     tool,
   );
@@ -104,7 +129,7 @@ export const proposeInstanceTool: Tool = {
   name: "propose_instance",
   level: "suggest",
   description:
-    "Propose a new labeled instance (pose) on a frame, e.g. an animal nobody labeled. Nodes by name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (converted exactly). Nodes you leave out stay unplaced for the user. Optional track name (made if new).",
+    "Propose a new labeled instance (pose) on a frame, e.g. an animal nobody labeled. Nodes by name in FRAME PIXELS, or, with render_id, in that render_frame picture's pixels (converted exactly). Nodes you leave out stay unplaced for the user. List in hidden the nodes you placed at a best guess but can't see. Optional track name (made if new).",
   inputSchema: {
     type: "object",
     properties: {
@@ -114,6 +139,7 @@ export const proposeInstanceTool: Tool = {
       render_id: RENDER_ID_ARG,
       track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
       confidence: CONFIDENCE_ARG,
+      hidden: HIDDEN_ARG,
       reason: REASON_ARG,
     },
     required: ["video", "frame", "nodes", "reason"],
@@ -149,6 +175,7 @@ export const proposeInstancesTool: Tool = {
             render_id: RENDER_ID_ARG,
             track: { type: "string", minLength: 1, maxLength: MAX_TRACK_NAME },
             confidence: CONFIDENCE_ARG,
+            hidden: HIDDEN_ARG,
             reason: { ...REASON_ARG, description: "Optional: why, for this one (else the call's reason)." },
           },
           required: ["video", "frame", "nodes"],

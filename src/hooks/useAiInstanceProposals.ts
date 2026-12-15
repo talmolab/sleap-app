@@ -5,7 +5,7 @@
  */
 import { useMemo } from "react";
 import { useAppStore } from "@/stores/appStore";
-import { changeState, pickedNodes, unsureNodes, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
+import { changeState, hiddenNodes, pickedNodes, unsureNodes, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
 import { toImageCoords } from "@/lib/cropTransform";
 import type { NewInstanceGhost } from "@/canvas/newInstanceGhost";
 import type { Labels, Video } from "@/types";
@@ -32,6 +32,7 @@ export function instanceGhost(
   if (op?.op !== "add_instance" || !skeleton) return null;
   const unsure = new Set(unsureNodes(c, threshold));
   const picked = review ? new Set(pickedNodes(c, threshold, review.picks)) : null;
+  const hidden = new Set(hiddenNodes(c));
   const nodes = skeleton.nodeNames.map((name) => {
     const v = op.nodes[name];
     if (!v) return null;
@@ -40,6 +41,7 @@ export function instanceGhost(
       x,
       y,
       unsure: unsure.has(name),
+      ...(hidden.has(name) ? { hidden: true } : {}),
       ...(picked ? { picked: picked.has(name) } : {}),
       ...(review?.hover?.id === c.id && review.hover.node === name ? { hover: true } : {}),
     };

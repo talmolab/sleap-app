@@ -6,8 +6,9 @@
  * a pose (same size, same View switch), so the placement can be checked node
  * by node; an unsure node's name is rose and ends in "?". A node the user
  * unpicked (it won't be placed) is faded; the one they point at in the review
- * list gets a white ring. Nothing here is a pose: the ghost can't be selected
- * or dragged.
+ * list gets a white ring. A hidden node (a best guess at a part the AI app
+ * can't see; it will be placed as not visible) has a dashed ring. Nothing
+ * here is a pose: the ghost can't be selected or dragged.
  */
 import { PROPOSAL_COLOR } from "./proposalGhost";
 
@@ -18,7 +19,7 @@ export interface NewInstanceGhost {
   /** The proposal it draws. */
   id: string;
   /** Per skeleton node, in image coords; null = not placed. */
-  nodes: Array<{ x: number; y: number; unsure: boolean; picked?: boolean; hover?: boolean } | null>;
+  nodes: Array<{ x: number; y: number; unsure: boolean; picked?: boolean; hover?: boolean; hidden?: boolean } | null>;
   edges: Array<[number, number]>;
   /** Node names, in skeleton order. */
   names: string[];
@@ -71,9 +72,11 @@ export function renderNewInstanceGhosts(
       ctx.globalAlpha = n.picked === false ? 0.35 : 0.95;
       ctx.strokeStyle = n.unsure ? UNSURE_COLOR : PROPOSAL_COLOR;
       ctx.lineWidth = (n.unsure ? 2.5 : 2) / z;
+      if (n.hidden) ctx.setLineDash([2 / z, 2 / z]);
       ctx.beginPath();
       ctx.arc(n.x, n.y, n.unsure ? r * 1.5 : r, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([]);
       if (n.hover) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = "#ffffff";

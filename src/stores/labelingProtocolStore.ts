@@ -13,6 +13,10 @@
  * its nodes, for the nodes it still has, so adding or removing a node doesn't
  * lose the rest; the next save writes them under the new key.
  *
+ * Also kept here: whether AI apps may study the user's own labeled frames as
+ * examples of how they place keypoints (`shareExamples`, the AI labeling
+ * panel's checkbox). get_skeleton lists a few such frames when it is on.
+ *
  * Saved like the other preferences (crossWindowStorage): every window follows,
  * and on desktop it is mirrored into ~/.sleap/app/preferences.json.
  */
@@ -25,6 +29,8 @@ import type { Skeleton } from "@/types";
 /** Longest description of one node, and of the notes. */
 export const MAX_DESCRIPTION = 500;
 export const MAX_NOTES = 2000;
+/** How many of the user's labeled frames get_skeleton offers as examples. */
+export const MAX_REFERENCE_FRAMES = 5;
 /** Skeletons whose protocol is kept (most recent last), so storage can't grow without end. */
 const MAX_SKELETONS = 200;
 
@@ -48,6 +54,9 @@ interface LabelingProtocolState {
   update: (skeleton: SkeletonLike, descriptions: Record<string, string>, notes?: string) => void;
   /** Forget the skeleton's protocol. */
   clear: (skeleton: SkeletonLike) => void;
+  /** AI apps may look at the user's labeled frames as examples (get_skeleton's reference_frames). */
+  shareExamples: boolean;
+  setShareExamples: (on: boolean) => void;
 }
 
 const EMPTY: SkeletonProtocol = Object.freeze({ nodes: Object.freeze({}) as Record<string, string>, notes: "" });
@@ -107,14 +116,17 @@ export const useLabelingProtocolStore = create<LabelingProtocolState>()(
           const all = Object.fromEntries(Object.entries(s.bySkeleton).filter(([k]) => nameOfKey(k) !== name));
           return { bySkeleton: all };
         }),
+      shareExamples: true,
+      setShareExamples: (on) => set({ shareExamples: on }),
     }),
     {
       name: "sleap-app-labeling-protocol",
       version: 1,
-      storage: crossWindowStorage<Pick<LabelingProtocolState, "bySkeleton">>(),
-      partialize: (s) => ({ bySkeleton: s.bySkeleton }),
+      storage: crossWindowStorage<Pick<LabelingProtocolState, "bySkeleton" | "shareExamples">>(),
+      partialize: (s) => ({ bySkeleton: s.bySkeleton, shareExamples: s.shareExamples }),
       merge: (persisted, current) => {
-        const raw = (persisted as Partial<LabelingProtocolState> | undefined)?.bySkeleton;
+        const saved = persisted as Partial<LabelingProtocolState> | undefined;
+        const raw = saved?.bySkeleton;
         const bySkeleton: Record<string, SkeletonProtocol> = {};
         if (raw && typeof raw === "object") {
           for (const [k, v] of Object.entries(raw)) {
@@ -126,7 +138,8 @@ export const useLabelingProtocolStore = create<LabelingProtocolState>()(
             if (Object.keys(nodes).length > 0 || notes.trim()) bySkeleton[k] = { nodes, notes };
           }
         }
-        return { ...current, bySkeleton };
+        const shareExamples = typeof saved?.shareExamples === "boolean" ? saved.shareExamples : current.shareExamples;
+        return { ...current, bySkeleton, shareExamples };
       },
     },
   ),
