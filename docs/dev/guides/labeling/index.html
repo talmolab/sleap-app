@@ -2740,6 +2740,12 @@ Predicted Instances</strong> changes how). They are suggestions until you accept
 </table>
 <p>Accepting converts a <code>PredictedInstance</code> into a user-labeled <code>Instance</code> — which
 is what training actually consumes.</p>
+<p>A prediction and the predicted box linked to it (from a top-down box model)
+are one detection: accepting either accepts both. Accepting a pose turns its
+box into a user box, and accepting a box (✓ in the Boxes list, <strong>Accept all</strong>
+there, or <strong>Labels ▸ Bounding Boxes ▸ Accept Predicted Boxes…</strong>) turns its pose
+into a user pose. A predicted box on a pose you labeled yourself (from <strong>Detect
+Boxes</strong>) stays predicted until you accept the box.</p>
 <h2 id="negative-frames">Negative frames<a class="headerlink" href="#negative-frames" title="Permanent link">&para;</a></h2>
 <p><strong>Labels ▸ Mark Frame as Negative</strong> (<span class="keys"><kbd class="key-n">N</kbd></span>, or right-click the video) records
 that a frame genuinely contains no animals. Marking a frame that still has

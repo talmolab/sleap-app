@@ -2754,8 +2754,11 @@ is uncompressed (4 bytes per pixel), so this is where most of the viewer's
 memory goes: 120 frames of a 1600×960 video is about 700 MB, and every open video
 keeps its own. SLEAP keeps the video you are viewing and the two you viewed
 before it open, and closes the others; a closed one opens again when you go back
-to it. (Image sequences, TIFF stacks and embedded frames stay open.) On a
-computer that runs short of memory, lower these under
+to it. (Image sequences, TIFF stacks and embedded frames stay open.) One total
+bounds the frames of all open videos: past it, the video you viewed longest ago
+gives up its frames first, and decodes them again when you come back to it. The
+video you are viewing is never trimmed by the total. On a computer that runs
+short of memory, lower these under
 <strong>Preferences ▸ Navigation &amp; playback ▸ Memory &amp; read-ahead</strong>:</p>
 <table>
 <thead>
@@ -2770,6 +2773,11 @@ computer that runs short of memory, lower these under
 <td><strong>Frames kept in memory</strong></td>
 <td>120</td>
 <td>Decoded frames each open MP4, MOV, MKV, WebM or AVI video keeps. The row shows what that costs for the open video.</td>
+</tr>
+<tr>
+<td><strong>Memory for all videos</strong></td>
+<td>2048 MB</td>
+<td>Decoded frames all open videos keep together, image sequences and TIFF stacks included. The row shows how many videos like the open one that holds.</td>
 </tr>
 <tr>
 <td><strong>Frames decoded ahead</strong></td>
@@ -2793,10 +2801,10 @@ computer that runs short of memory, lower these under
 </tr>
 </tbody>
 </table>
-<p>The two toggles apply right away. The sizes are set when a video is opened, so
-a change applies to videos opened from then on: reopen the project to apply it
-to the ones already open. Videos opened from a URL, embedded frames and image
-sequences use built-in sizes.</p>
+<p>Every setting applies right away, to the videos already open too: a smaller
+size frees the frames over it at once. Image sequences keep built-in sizes of
+their own and count toward the total. Frames embedded in a project file are not
+cached, so none of this applies to them.</p>
 <h2 id="codecs">Codecs<a class="headerlink" href="#codecs" title="Permanent link">&para;</a></h2>
 <p>WebCodecs decodes, at 8-bit:</p>
 <ul>
