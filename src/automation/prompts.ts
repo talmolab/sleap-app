@@ -72,7 +72,7 @@ export const PROMPTS: PromptDef[] = [
 1. get_skeleton for the nodes, edges and any descriptions already saved. render_frame on a labeled frame (list_frames filter "user") to see the animal and how I placed them.
 2. For each node without a description, draft one short, concrete sentence: the body part, and where exactly on it (e.g. "tail_base: where the fur ends and the tail starts, on the midline"). Use what you see in my labels; ask me about anything ambiguous instead of guessing. Draft notes too: how to treat hidden parts and parts out of the frame.
 3. Show me the whole draft as a table and let me correct it.
-4. When I agree, propose_labeling_protocol with the descriptions and notes. Remind me to accept it in SLEAP (AI suggested changes); it is then kept for this skeleton and shown in the Skeleton panel.`,
+4. When I agree, propose_labeling_protocol with the descriptions and notes. Remind me to accept it at the top of SLEAP's AI labeling panel; it is then kept for this skeleton and shown in the Skeleton panel.`,
   },
   {
     name: "set-up-skeleton",

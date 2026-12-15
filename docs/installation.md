@@ -302,7 +302,7 @@ Then:
    drops them all. Each animal also has a checkbox beside its name: unticked, the
    whole animal is dropped (half-ticked means only some of its keypoints are kept);
    **×** drops it at once. **‹ ›** move between the frames with
-   proposals. Each accepted animal is its own Undo step. ++a++ and ++x++ work while
+   proposals. **Accept & next** is one Undo step for the frame, and ++cmd+z++ puts its poses back for review. ++a++ and ++x++ work while
    the panel is open.
 
 Under **More**:

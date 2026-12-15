@@ -361,6 +361,44 @@ describe("reviewing frame by frame", () => {
     expect(frame(60)).toBeUndefined();
   });
 
+  it("Accept & next is one undo step, and ⌘Z brings the frame's poses back for review (Redo accepts them again)", async () => {
+    await proposeOn([30, 30, 60]);
+    useAppStore.getState().setFrameIdx(30);
+    await decideFrameAndNext("accept");
+    expect(frame(30).instances).toHaveLength(2);
+    const ids = useAiChangeStore.getState().changes.slice(0, 2).map((c) => c.id);
+    const state = () => useAiChangeStore.getState().changes.filter((c) => ids.includes(c.id)).map((c) => changeState(c));
+    expect(state()).toEqual(["accepted", "accepted"]);
+    commandContext.undo();
+    expect(frame(30)).toBeUndefined();
+    expect(state()).toEqual(["pending", "pending"]);
+    expect(neighbourFrame(useAiChangeStore.getState().changes, at(60), 1)?.frameIdx).toBe(30);
+    commandContext.redo();
+    expect(frame(30).instances).toHaveLength(2);
+    expect(state()).toEqual(["accepted", "accepted"]);
+  });
+
+  it("an undone pose can be accepted or rejected again, and editing an accepted one doesn't bring it back", async () => {
+    await proposeOn([30]);
+    const id = useAiChangeStore.getState().changes[0].id;
+    const get = () => useAiChangeStore.getState().changes.find((c) => c.id === id)!;
+    await useAiChangeStore.getState().accept(id);
+    // Moving a node of the label it made: still accepted.
+    frame(30).instances[0].points[0].xy = [99, 99];
+    expect(changeState(get())).toBe("accepted");
+    commandContext.undo();
+    expect(changeState(get())).toBe("pending");
+    useAiChangeStore.getState().reject(id);
+    expect(changeState(get())).toBe("rejected");
+  });
+
+  it("tells the AI app where its proposals are reviewed", async () => {
+    const out = json(await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [5, 5] }, reason: "r" }, SUGGEST));
+    expect(out.message).toContain("the AI labeling panel");
+    const frames = json(await registry.call("propose_frames_to_label", { video: 0, frames: [70], reason: "r" }, SUGGEST));
+    expect(frames.message).toContain("AI suggested changes");
+  });
+
   it("A / X work only with the AI labeling panel open and proposals on the frame", async () => {
     await proposeOn([30]);
     useAppStore.getState().setFrameIdx(30);

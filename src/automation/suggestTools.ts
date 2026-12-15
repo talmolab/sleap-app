@@ -2,8 +2,9 @@
  * Suggest tools beyond QC fixes and corrections: propose a new instance (or
  * many at once, with how sure the AI app is of each node), a track fix,
  * deleting instances, frames to label, or the project's keypoint descriptions.
- * Nothing changes until the user accepts in SLEAP's "AI suggested changes"
- * dialog.
+ * Nothing changes until the user accepts: new instances, a skeleton and
+ * keypoint descriptions in SLEAP's AI labeling panel, the rest in its "AI
+ * suggested changes" list.
  */
 import {
   changeNow,
@@ -36,13 +37,20 @@ const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, ma
 
 const PROPOSE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
+/** Where the user reviews a proposal of this kind, for the AI app to tell them. */
+export function reviewedIn(kind: ChangeKind): string {
+  return kind === "instance" || kind === "skeleton" || kind === "protocol"
+    ? "the AI labeling panel"
+    : "AI suggested changes";
+}
+
 function propose(kind: ChangeKind, ops: EditOp[], args: Record<string, unknown>, ctx: ToolContext, extras?: ProposeExtras) {
   const c = useAiChangeStore.getState().propose(kind, ops, args.reason as string, ctx.client, extras);
   return textResult({
     proposal_id: c.id,
     status: "pending",
     will: c.summary,
-    message: "Proposed. Nothing changes until the user accepts it in SLEAP (AI suggested changes).",
+    message: `Proposed. Nothing changes until the user accepts it in SLEAP (${reviewedIn(kind)}).`,
   });
 }
 
@@ -174,7 +182,7 @@ export const proposeInstancesTool: Tool = {
     return textResult({
       proposed: made.map((c) => ({ proposal_id: c.id, will: c.summary })),
       status: "pending",
-      message: `Proposed ${made.length}. Nothing changes until the user accepts them in SLEAP (AI suggested changes).`,
+      message: `Proposed ${made.length}. Nothing changes until the user accepts them in SLEAP (${reviewedIn("instance")}).`,
     });
   },
 };

@@ -2,7 +2,8 @@
  * Reviewing the AI app's proposed poses frame by frame (the AI labeling
  * panel): which frames have some, going to the next or previous one, and
  * deciding a whole frame at once — Accept & next keeps each proposal's picked
- * nodes (one with none picked is rejected), Reject & next drops them all. The
+ * nodes (one with none picked is rejected) as one undo step, Reject & next
+ * drops them all. ⌘Z after Accept & next takes the frame back for review. The
  * A / X keys do the same while the AI labeling panel is open.
  */
 import { useAppStore } from "@/stores/appStore";
@@ -85,15 +86,15 @@ export async function decideFrameAndNext(action: "accept" | "reject"): Promise<b
   const at = here();
   const list = at ? proposalsOn(st.changes, at.video, at.frameIdx) : [];
   if (list.length === 0) return false;
-  for (const c of list) {
-    const keep = pickedNodes(c, st.threshold, st.picks);
-    try {
-      if (action === "reject" || keep.length === 0) st.reject(c.id);
-      else await st.accept(c.id, undefined, { nodes: keep });
-    } catch (e) {
-      toast.error((e as Error).message);
-      return true;
-    }
+  try {
+    const keep = list.map((c) => ({ id: c.id, nodes: pickedNodes(c, st.threshold, st.picks) }));
+    // Dropped: rejected, or none of its nodes picked.
+    for (const k of keep) if (action === "reject" || k.nodes.length === 0) st.reject(k.id);
+    // The rest: one undo step for the frame, so ⌘Z brings them all back for review.
+    if (action === "accept") await st.acceptFrame(keep.filter((k) => k.nodes.length > 0));
+  } catch (e) {
+    toast.error((e as Error).message);
+    return true;
   }
   goTo(neighbourFrame(useAiChangeStore.getState().changes, at, 1));
   return true;

@@ -27,7 +27,8 @@ import { applyAiEdits, editVideos, planEdits, renumberEdits, type EditOp } from 
 import { requireLabels } from "@/automation/qcFlags";
 import { useAppStore } from "@/stores/appStore";
 import { useLabelingProtocolStore } from "@/stores/labelingProtocolStore";
-import type { Labels, Skeleton, Video } from "@/types";
+import type { Instance, Labels, Skeleton, Video } from "@/types";
+import { poseFingerprint } from "@/stores/proposalStore";
 
 export type ChangeKind = "instance" | "track_fix" | "delete" | "frames_to_label" | "protocol" | "skeleton";
 
@@ -77,6 +78,12 @@ export interface AiChange {
   edited?: string[];
   /** A skeleton proposal: the skeleton it creates. */
   skeleton?: SkeletonDraft;
+  /**
+   * An accepted new instance: the user instance accepting made, and its pose
+   * then. While neither is on its frame (the user undid it), it is pending
+   * again, back for review.
+   */
+  made?: { instance: Instance; fingerprint: string };
 }
 
 export interface ProposeExtras {
@@ -105,6 +112,11 @@ interface AiChangeState {
   propose: (kind: ChangeKind, ops: EditOp[], reason: string, client?: string, extras?: ProposeExtras) => AiChange;
   /** Apply it. With `nodes`, a new instance places only those nodes (the rest stay unplaced). */
   accept: (id: string, ctx?: CommandContext, opts?: { nodes?: readonly string[] }) => Promise<void>;
+  /**
+   * Accept several new instances of one frame as ONE undo step, each with only
+   * its listed nodes (Accept & next). Undo takes them all back for review.
+   */
+  acceptFrame: (entries: ReadonlyArray<{ id: string; nodes: readonly string[] }>, ctx?: CommandContext) => Promise<void>;
   /** The nodes the user picked to keep, by proposal; none recorded = its sure nodes (pickedNodes). */
   picks: Record<string, string[]>;
   setPicked: (c: AiChange, node: string, on: boolean) => void;
@@ -209,9 +221,28 @@ export function changeNow(c: AiChange): { videoIdx: number | null; summary: stri
   return { videoIdx: at < 0 ? null : at, summary };
 }
 
+/** The user instances on a change's frame (none if the frame or video is gone). */
+function userInstancesOn(labels: Labels, c: AiChange): Instance[] {
+  if (!c.video || !labels.videos.includes(c.video)) return [];
+  return labels.find({ video: c.video, frameIdx: c.frameIdx })[0]?.userInstances ?? [];
+}
+
+/**
+ * Whether an accepted new instance was undone: the instance it made isn't on
+ * its frame any more, and no instance there has the pose it was made with
+ * (Redo brings back an equal pose, as a new object).
+ */
+export function wasUndone(c: AiChange, labels: Labels | null = useAppStore.getState().labels): boolean {
+  if (c.status !== "accepted" || c.kind !== "instance" || !c.made || !labels) return false;
+  const here = userInstancesOn(labels, c);
+  const made = c.made;
+  return !here.includes(made.instance) && !here.some((i) => poseFingerprint(i) === made.fingerprint);
+}
+
 /** Where a change stands now: pending ones whose instances changed, or whose video is gone, are outdated. */
 export function changeState(c: AiChange): ChangeStanding {
-  if (c.status !== "pending") return c.status;
+  // An accepted new instance the user undid is back for review.
+  if (c.status !== "pending" && !wasUndone(c)) return c.status;
   const labels = useAppStore.getState().labels;
   if (!labels) return "outdated";
   if (c.kind === "protocol") return "pending";
@@ -233,6 +264,16 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
   };
   const setStatus = (id: string, status: AiChange["status"]) =>
     set({ changes: get().changes.map((c) => (c.id === id ? { ...c, status } : c)) });
+  /** Remember the instances accepting `ids` made (one each, in order), so Undo can bring them back for review. */
+  const recordMade = (ids: string[], made: Instance[]) => {
+    const byId = new Map(ids.map((id, k) => [id, made[k]]));
+    set({
+      changes: get().changes.map((c) => {
+        const inst = byId.get(c.id);
+        return inst ? { ...c, made: { instance: inst, fingerprint: poseFingerprint(inst) } } : c;
+      }),
+    });
+  };
 
   return {
     changes: [],
@@ -349,6 +390,7 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       };
       // Fail before marking it accepted when nothing is picked.
       ops(requireLabels());
+      const before = new Set(userInstancesOn(requireLabels(), c));
       // Mark first so a double click can't apply it twice.
       setStatus(id, "accepted");
       try {
@@ -357,12 +399,46 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         setStatus(id, "pending");
         throw e;
       }
+      if (c.kind === "instance") recordMade([id], userInstancesOn(requireLabels(), c).filter((i) => !before.has(i)));
+    },
+
+    acceptFrame: async (entries, ctx) => {
+      if (entries.length === 0) return;
+      const list = entries.map((e) => ({ c: find(e.id), nodes: e.nodes }));
+      const first = list[0].c;
+      for (const { c } of list) {
+        if (c.kind !== "instance" || c.video !== first.video || c.frameIdx !== first.frameIdx) {
+          throw new AutomationError("BAD_INPUT", "acceptFrame takes new instances of one frame.");
+        }
+        if (changeState(c) !== "pending") throw new AutomationError("NOT_PENDING", `Proposal "${c.id}" isn't pending.`);
+      }
+      const ops = (labels: Labels) => list.flatMap(({ c, nodes }) => keepOnlyOps(currentOps(labels, c), nodes));
+      ops(requireLabels());
+      const before = new Set(userInstancesOn(requireLabels(), first));
+      for (const { c } of list) setStatus(c.id, "accepted");
+      try {
+        const n = list.length;
+        await applyAiEdits(() => ops(requireLabels()), {
+          reason: `${n} pose${n === 1 ? "" : "s"} on frame ${first.frameIdx}`,
+          client: first.client,
+          ctx,
+        });
+      } catch (e) {
+        for (const { c } of list) setStatus(c.id, "pending");
+        throw e;
+      }
+      // The edits add one instance each, in order.
+      recordMade(
+        list.map(({ c }) => c.id),
+        userInstancesOn(requireLabels(), first).filter((i) => !before.has(i)),
+      );
     },
 
     reject: (id) => {
       const c = find(id);
-      if (c.status !== "pending") throw new AutomationError("NOT_PENDING", `Proposal "${id}" was already ${c.status}.`);
-      setStatus(id, "rejected");
+      const st = changeState(c);
+      if (st !== "pending" && st !== "outdated") throw new AutomationError("NOT_PENDING", `Proposal "${id}" was already ${st}.`);
+      set({ changes: get().changes.map((x) => (x.id === id ? { ...x, status: "rejected" as const, made: undefined } : x)) });
     },
 
     picks: {},
