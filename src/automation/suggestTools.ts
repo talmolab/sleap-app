@@ -50,7 +50,7 @@ function propose(kind: ChangeKind, ops: EditOp[], args: Record<string, unknown>,
 export const CONFIDENCE_ARG: JsonSchema = {
   type: "object",
   description:
-    'Optional: node name → how likely (0 to 1) that node is within about a tenth of the animal\'s length of the right spot. Give one for every node you place; SLEAP marks nodes below the user\'s threshold (default 0.7) as unsure and shows them first, so be honest: low for hidden, blurry or ambiguous nodes. Example: {"nose": 0.95, "tail_tip": 0.4}.',
+    'Optional: node name → how sure you are it\'s on the right spot, 0 to 1. Give one for every node you place; SLEAP marks nodes below the user\'s threshold (default 0.7) as unsure and shows them first, so be honest: low for hidden, blurry or ambiguous nodes. Example: {"nose": 0.95, "tail_tip": 0.4}.',
   additionalProperties: { type: "number", minimum: 0, maximum: 1 },
 };
 
