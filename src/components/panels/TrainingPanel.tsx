@@ -88,7 +88,7 @@ import { projectTag } from "@/lib/projectTag";
 import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
 import { SingleSkeletonGate } from "./SingleSkeletonGate";
-import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
+import { POST_TRAINING_TARGET_OPTIONS, describeClip, effectivePostTrainingTarget } from "@/lib/postTrainingTarget";
 import { headTypeMatches, isBboxHeadKey } from "@/lib/bboxModels";
 import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
@@ -960,13 +960,13 @@ function TrainingPanelContent() {
   // "This window" runs: the worker folder for models + predictions (RemoteOutputFolder).
   const [remoteOutputDir, setRemoteOutputDir] = useState<string | null>(null);
   const [hiddenDialogOpen, setHiddenDialogOpen] = useState(false);
-  const [inferenceTarget, setInferenceTarget] = useState<string>("suggestions");
+  const [chosenInferenceTarget, setInferenceTarget] = useState<string>("suggestions");
   // A re-ID embedding model predicts no poses (it embeds detections), so there
-  // is nothing to run after training: the target is "Nothing" while it's picked.
+  // is nothing to run after training: every read below sees "Nothing" while
+  // it's picked, so neither this panel's dropdown nor the Training
+  // Configuration dialog's can turn post-training inference on for it.
   const isEmbeddingRun = config.modelType === "embedding";
-  useEffect(() => {
-    setInferenceTarget((t) => (isEmbeddingRun ? "nothing" : t === "nothing" ? "suggestions" : t));
-  }, [isEmbeddingRun]);
+  const inferenceTarget = effectivePostTrainingTarget(config.modelType, chosenInferenceTarget);
   const localSleapNnVersion = useEnvironmentStore((s) => installedSleapNnVersion(s));
   const clipDescription = describeClip(useAppStore((s) => s.frameRange));
   const [sampleCount, setSampleCount] = useState(20);
