@@ -1,8 +1,10 @@
 /**
- * AI labeling: label frames with an AI app and review what it proposes, in
- * the style of Keypoint Draft (arXiv 2612.13460). The AI app works in its own
- * chat (SLEAP can't type there, so the panel offers the prompt to copy); the
- * panel is where the user reviews and accepts:
+ * AI labeling: label frames with an AI app and review what it proposes. A
+ * dropdown at the top picks the kind of labeling (AI_LABELING_MODES); the
+ * first is Pose labeling, in the style of Keypoint Draft (arXiv 2612.13460).
+ * The AI app works in its own chat (SLEAP can't type there, so the panel
+ * offers the prompt to copy); the panel is where the user reviews and accepts.
+ * Pose labeling:
  *
  *  - One line for the connection, with a way to set it up when it isn't.
  *  - Review, the frame on screen: each proposed animal with its keypoints,
@@ -28,6 +30,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Loader2, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isTauri } from "@/platform/index";
 import { cn } from "@/lib/utils";
 import { toast } from "@/lib/notify";
@@ -588,8 +591,8 @@ export function AiLabelingPanel() {
   return <AiLabelingContent />;
 }
 
-/** The panel's content on desktop. */
-export function AiLabelingContent() {
+/** Pose labeling: the banners, proposals, frame-by-frame review and More (the panel's first mode). */
+function PoseLabeling() {
   const labels = useAppStore((s) => s.labels);
   const changes = useAiChangeStore((s) => s.changes);
   // Adding nodes or suggestions changes what the banners say.
@@ -599,24 +602,55 @@ export function AiLabelingContent() {
   const noSkeleton = skeletonIsEmpty(labels);
   const noFrames = !!labels && !noSkeleton && unlabeledSuggestions(labels) === 0 && reviewFrames(changes).length === 0;
   return (
+    <>
+      {noSkeleton && skeletonProposals.length === 0 && <SkeletonBanner />}
+      {skeletonProposals.map((c) => (
+        <SkeletonProposal key={c.id} c={c} />
+      ))}
+      {noFrames && <FramesBanner />}
+      {protocolProposals.map((c) => (
+        <ProtocolProposal key={c.id} c={c} />
+      ))}
+      <Review />
+      <More />
+    </>
+  );
+}
+
+/** One kind of AI labeling the panel offers, picked in its dropdown. */
+export interface AiLabelingMode {
+  id: string;
+  label: string;
+  /** What the panel shows for it while a project is open. */
+  Content: () => ReactNode;
+}
+
+/** The panel's modes, in dropdown order. Add a kind of AI labeling here (e.g. segmentation) with its own content. */
+export const AI_LABELING_MODES: AiLabelingMode[] = [{ id: "pose", label: "Pose labeling", Content: PoseLabeling }];
+
+/** The panel's content on desktop. */
+export function AiLabelingContent() {
+  const labels = useAppStore((s) => s.labels);
+  const [modeId, setModeId] = useState(AI_LABELING_MODES[0].id);
+  const mode = AI_LABELING_MODES.find((m) => m.id === modeId) ?? AI_LABELING_MODES[0];
+  return (
     <div className="flex flex-col" data-testid="ai-labeling-panel">
       <Connection />
-      {labels ? (
-        <>
-          {noSkeleton && skeletonProposals.length === 0 && <SkeletonBanner />}
-          {skeletonProposals.map((c) => (
-            <SkeletonProposal key={c.id} c={c} />
-          ))}
-          {noFrames && <FramesBanner />}
-          {protocolProposals.map((c) => (
-            <ProtocolProposal key={c.id} c={c} />
-          ))}
-          <Review />
-          <More />
-        </>
-      ) : (
-        <p className="p-2.5 text-xs text-muted-foreground">Open a project to label it with an AI app.</p>
-      )}
+      <div className="border-b border-border/60 px-2.5 py-2">
+        <Select value={mode.id} onValueChange={setModeId}>
+          <SelectTrigger className="h-7 w-full text-xs" aria-label="Kind of AI labeling" data-testid="ai-labeling-mode">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {AI_LABELING_MODES.map((m) => (
+              <SelectItem key={m.id} value={m.id} className="text-xs">
+                {m.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      {labels ? <mode.Content /> : <p className="p-2.5 text-xs text-muted-foreground">Open a project to label it with an AI app.</p>}
     </div>
   );
 }

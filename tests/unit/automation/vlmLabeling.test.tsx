@@ -13,7 +13,7 @@ import { commandContext } from "@/commands/CommandContext";
 import { registry } from "@/automation/tools";
 import { enabledLevels } from "@/automation/levels";
 import { AutomationError } from "@/automation/errors";
-import { AiLabelingContent } from "@/components/panels/AiLabelingPanel";
+import { AI_LABELING_MODES, AiLabelingContent } from "@/components/panels/AiLabelingPanel";
 import { AI_LABELING_PANEL_ID, decideFrameAndNext, handleAiReviewKey, neighbourFrame, startReview } from "@/lib/aiReview";
 import { instanceGhost } from "@/hooks/useAiInstanceProposals";
 import {
@@ -428,6 +428,12 @@ describe("reviewing frame by frame", () => {
 });
 
 describe("AI labeling panel", () => {
+  it("starts in Pose labeling, the first kind in its dropdown", () => {
+    expect(AI_LABELING_MODES.map((m) => m.label)).toEqual(["Pose labeling"]);
+    render(<AiLabelingContent />);
+    expect(screen.getByTestId("ai-labeling-mode").textContent).toContain("Pose labeling");
+  });
+
   it("with no frames to label, shows the frames banner; Generate adds them and the prompt appears", async () => {
     const { unmount } = render(<AiLabelingContent />);
     expect(screen.getByTestId("ai-banner-frames")).toBeTruthy();

@@ -267,7 +267,8 @@ Draft tool: the AI app places each keypoint with how sure it is, and you check
 the unsure ones before accepting.
 
 Open the **AI labeling** panel. Its top line says whether an AI app is connected
-(**Set up** if not). Two banners say what's missing before the AI app can start:
+(**Set up** if not); below it, a dropdown picks the kind of AI labeling.
+**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI app can start:
 
 - **No skeleton yet.** **Create skeleton** opens the [Skeleton panel](guides/skeletons.md).
   Or click **Copy setup prompt**, paste it into your AI app's chat and describe
