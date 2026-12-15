@@ -4,6 +4,7 @@
  * Selecting a card must only drive the window-local `onSelect` callback,
  * never connectStore's own `selectedWorkerId`/`connectToWorker`.
  */
+import { workerCapabilityBadges } from "@/components/connect/workerBadges";
 import { describe, it, expect, afterEach, beforeEach } from "../bun-test";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { useConnectStore, type ConnectOptions, type PairedWorker } from "@/stores/connectStore";
@@ -98,11 +99,23 @@ describe("classifyWorkerStatus (pure logic)", () => {
 });
 
 describe("workerSpecsLine (pure logic)", () => {
-  it("adds compute capability and Hugging Face login when the worker reports them", () => {
+  it("leaves compute capability and Hugging Face login to the badges", () => {
     expect(workerSpecsLine({ ...GPU_INFO, gpuComputeCapability: "8.9", hfLoggedIn: true })).toBe(
-      "RTX 4090 · 24 GB ×1 · sm 8.9 · CUDA 12.4 · sleap-nn 0.3.1 · HF ✓",
+      "RTX 4090 · 24 GB ×1 · CUDA 12.4 · sleap-nn 0.3.1",
     );
-    expect(workerSpecsLine({ ...GPU_INFO, hfLoggedIn: false })).toBe("RTX 4090 · 24 GB ×1 · CUDA 12.4 · sleap-nn 0.3.1 · HF ✗");
+  });
+
+  it("badges compute capability and Hugging Face login when the worker reports them", () => {
+    const labels = (i: Parameters<typeof workerCapabilityBadges>[0]) =>
+      workerCapabilityBadges(i).map((b) => [b.label, b.tone]);
+    expect(labels({ ...GPU_INFO, gpuComputeCapability: "8.9", hfLoggedIn: true })).toEqual([
+      ["sm 8.9", "neutral"],
+      ["HF ✓", "direct"],
+    ]);
+    expect(labels({ ...GPU_INFO, hfLoggedIn: false })).toEqual([["HF ✗", "relayed"]]);
+    expect(labels(GPU_INFO)).toEqual([]);
+    expect(labels(undefined)).toEqual([]);
+    expect(workerCapabilityBadges({ ...GPU_INFO, hfLoggedIn: false })[0]!.title).toMatch(/hf auth login/);
   });
 
   it("formats GPU model, memory, count, CUDA, and sleap-nn version", () => {

@@ -13,6 +13,40 @@ export interface WorkerBadge {
   title?: string;
 }
 
+/**
+ * Badges for what the worker can do that matters before a job: its GPU's
+ * compute capability (`sm 8.9`) and whether it's logged in to Hugging Face
+ * (gated pretrained models). Badges, not the specs line: a long line is cut
+ * off in the worker list, and HF ✗ is something to act on. Empty when the
+ * worker doesn't report them (older workers, no NVIDIA GPU).
+ */
+export function workerCapabilityBadges(info: WorkerInfo | undefined): WorkerBadge[] {
+  if (!info) return [];
+  const badges: WorkerBadge[] = [];
+  if (info.gpuComputeCapability) {
+    badges.push({
+      label: `sm ${info.gpuComputeCapability}`,
+      tone: "neutral",
+      title: `GPU compute capability ${info.gpuComputeCapability}`,
+    });
+  }
+  if (info.hfLoggedIn === true) {
+    badges.push({
+      label: "HF ✓",
+      tone: "direct",
+      title: "Logged in to Hugging Face: gated pretrained models can download",
+    });
+  } else if (info.hfLoggedIn === false) {
+    badges.push({
+      label: "HF ✗",
+      tone: "relayed",
+      title:
+        "Not logged in to Hugging Face: gated pretrained models (e.g. DINOv3) won't download. Run `hf auth login` on the worker.",
+    });
+  }
+  return badges;
+}
+
 /** Concise lifecycle badge (`Desktop` / `Session` / `Until jobs done` / `Background` / `Always-on` / `Ephemeral`). */
 export function workerLifecycleBadge(
   info: WorkerInfo | undefined,
