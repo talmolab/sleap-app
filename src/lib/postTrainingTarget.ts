@@ -29,6 +29,16 @@ export const POST_TRAINING_TARGET_OPTIONS: readonly PostTrainingTargetOption[] =
   { value: "random", label: "Random sample (all videos)" },
 ];
 
+/**
+ * The target a run actually uses. A re-ID embedding model predicts no poses
+ * (it embeds detections for appearance tracking), so it always skips
+ * post-training inference, whatever either dropdown last held. The user's
+ * own choice is kept and comes back when they pick a pose model again.
+ */
+export function effectivePostTrainingTarget(modelType: string, chosen: string): string {
+  return modelType === "embedding" ? "nothing" : chosen;
+}
+
 /** Targets that only make sense with a project open in this window. */
 const CURRENT_VIDEO_TARGETS = new Set(["frame", "clip", "video", "random_video"]);
 

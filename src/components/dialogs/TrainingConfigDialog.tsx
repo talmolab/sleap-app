@@ -2310,7 +2310,11 @@ export function TrainingConfigDialog({
                               {PIPELINE_FIELD_DEFS.inferenceTarget.label}
                               <HintBubble text="Which frames to run inference on after training completes. Predictions will be merged back into the project." />
                             </span>
-                            <Select value={inferenceTarget} onValueChange={onInferenceTargetChange}>
+                            <Select
+                              value={inferenceTarget}
+                              onValueChange={onInferenceTargetChange}
+                              disabled={modelType === "embedding"}
+                            >
                               <SelectTrigger className="h-9 text-sm w-48"><SelectValue /></SelectTrigger>
                               <SelectContent>
                                 {POST_TRAINING_TARGET_OPTIONS.map((o) => (
@@ -2321,6 +2325,11 @@ export function TrainingConfigDialog({
                               </SelectContent>
                             </Select>
                           </div>
+                          {modelType === "embedding" && (
+                            <span className="text-sm text-muted-foreground" data-testid="embedding-inference-note">
+                              A re-ID model predicts no poses: it adds appearance vectors to detections for appearance tracking.
+                            </span>
+                          )}
                           {inferenceTarget === "suggestions" && (
                             <span className="text-sm text-muted-foreground">
                               Frames in the Labeling Suggestions list ({suggestionsCount} frames)
