@@ -10,6 +10,7 @@ import { RoiList, roiToolHint } from "@/components/panels/RoiList";
 import { togglePolygonTool } from "@/lib/polygonTools";
 import { useAppStore } from "@/stores/appStore";
 import { lineGeometry, polygonGeometry } from "@/lib/roiGeometry";
+import { addCategory } from "@/lib/maskInstances";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -95,6 +96,31 @@ describe("RoiList", () => {
     expect(useAppStore.getState().selectedRoiKey).toBe("f1");
     fireEvent.click(row);
     expect(useAppStore.getState().selectedRoiKey).toBeNull();
+  });
+
+  it("shows only the Draw toggle while the ROI tool is off; its options only while it's on", () => {
+    const { lf } = setup();
+    render(<RoiList labeledFrame={lf} />);
+    const draw = screen.getByRole("button", { name: /Draw/ });
+    expect(draw.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("group", { name: "Shape the ROI tool draws" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Where new ROIs go" })).toBeNull();
+    fireEvent.click(draw);
+    expect(useAppStore.getState().polygonToolMode).toBe(true);
+    expect(screen.getByRole("button", { name: /Drawing/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("group", { name: "Shape the ROI tool draws" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Where new ROIs go" })).toBeTruthy();
+  });
+
+  it("picks an ROI's category from the project's list, as masks do", () => {
+    const { labels, lf } = setup();
+    addCategory(labels, "spout");
+    render(<RoiList labeledFrame={lf} />);
+    const pick = screen.getByLabelText("ROI 1 category") as HTMLSelectElement;
+    expect(pick.tagName).toBe("SELECT");
+    expect([...pick.options].map((o) => o.text)).toEqual(["no category", "spout", "+ New category…"]);
+    fireEvent.change(pick, { target: { value: "spout" } });
+    expect(labels.staticRois[0].category).toBe("spout");
   });
 
   it("renames, accepts, deletes and converts to a mask", () => {

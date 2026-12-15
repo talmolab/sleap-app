@@ -8,17 +8,32 @@ import { Category, type Labels, type SegmentationMask } from "@talmolab/sleap-io
 
 /**
  * Category names to offer: the project's category list, then any category
- * the given masks use that the list lacks. Unique, in that order, no blanks.
+ * the given masks (or ROIs) use that the list lacks. Unique, in that order,
+ * no blanks.
  */
-export function categoryNames(labels: Labels | null, masks: readonly SegmentationMask[] = []): string[] {
+export function categoryNames(
+  labels: Labels | null,
+  items: readonly { readonly category?: string }[] = [],
+): string[] {
   const out: string[] = [];
   const add = (name: string | undefined) => {
     const n = (name ?? "").trim();
     if (n && !out.includes(n)) out.push(n);
   };
   for (const c of labels?.categories ?? []) add(c.name);
-  for (const m of masks) add(m.category);
+  for (const m of items) add(m.category);
   return out;
+}
+
+/**
+ * Whether `name` is the ROI tool's automatic name ("ROI 3"), or blank. Such a
+ * name says nothing about the object, so a mask made from that ROI is named as
+ * its category's next instance instead ("spout 2"); a name typed by hand
+ * ("arena") is kept.
+ */
+export function isAutoRoiName(name: string | undefined): boolean {
+  const n = (name ?? "").trim();
+  return n === "" || /^ROI \d+$/.test(n);
 }
 
 /**

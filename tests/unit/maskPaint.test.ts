@@ -16,7 +16,9 @@ import {
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
 import { AddCategory, AddMaskPolygon, PaintMask, SetMaskProps } from "@/commands/maskCommands";
-import { addCategory, categoryNames, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
+import { addCategory, categoryNames, isAutoRoiName, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
+import { startNewMaskInstance } from "@/components/video/MaskCategorySelect";
+import { toast } from "@/lib/notify";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { useAppStore } from "@/stores/appStore";
 import { classifyDirty } from "@/lib/autosaveDirty";
@@ -295,6 +297,42 @@ describe("mask categories and instances", () => {
     addCategory(labels, "cricket");
     expect(categoryNames(labels, [mask("fly", ""), mask("mouse", ""), mask(" ", "")])).toEqual(["mouse", "cricket", "fly"]);
     expect(categoryNames(null)).toEqual([]);
+    // ROIs carry categories too; the ROI list offers them with the masks'.
+    expect(categoryNames(labels, [{ category: "spout" }, mask("fly", "")])).toEqual(["mouse", "cricket", "spout", "fly"]);
+  });
+
+  it("tells the ROI tool's automatic names from names typed by hand", () => {
+    expect([isAutoRoiName("ROI 3"), isAutoRoiName(""), isAutoRoiName(undefined), isAutoRoiName(" ROI 12 ")]).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect([isAutoRoiName("arena"), isAutoRoiName("ROI"), isAutoRoiName("ROI 3b"), isAutoRoiName("spout 1")]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  it("New instance (Enter) deselects with the mask polygon on too, naming the next polygon's mask", () => {
+    const lf = new LabeledFrame({ video, frameIdx: 0, masks: [mask("mouse", "mouse 1")] });
+    const st = useAppStore.getState();
+    st.setLabeledFrame(lf);
+    st.set("maskCategory", "mouse");
+    st.set("selectedMaskIdx", 0);
+    togglePolygonTool("mask");
+    const spy = vi.spyOn(toast, "info");
+    startNewMaskInstance();
+    expect(useAppStore.getState().selectedMaskIdx).toBeNull();
+    expect(String(spy.mock.calls.at(-1)?.[0])).toBe("Next polygon starts mouse 2.");
+    // With the brush, it's the next stroke.
+    togglePolygonTool("mask");
+    useAppStore.getState().set("maskPaintTool", "brush");
+    startNewMaskInstance();
+    expect(String(spy.mock.calls.at(-1)?.[0])).toBe("Next stroke starts mouse 2.");
+    spy.mockRestore();
   });
 
   it("numbers instances after the highest one of that category", () => {

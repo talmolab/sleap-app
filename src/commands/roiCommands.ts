@@ -38,6 +38,7 @@ import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { isEmptyRaster } from "@/lib/maskPolygon";
 import { mapGeometry, parseRoiKey } from "@/lib/roiGeometry";
+import { isAutoRoiName, nextInstanceName } from "@/lib/maskInstances";
 
 const TOPICS = [UpdateTopic.Frame, UpdateTopic.Instance];
 
@@ -293,8 +294,9 @@ export function roiHasArea(roi: ROI): boolean {
 
 /**
  * Turn an ROI into a user segmentation mask on the current frame: its shape
- * filled into the displayed frame's pixel grid, keeping its name, category,
- * track and linked instance. A frame ROI is replaced by the mask; a static
+ * filled into the displayed frame's pixel grid, keeping its category, track
+ * and linked instance, and its name unless that's the automatic "ROI N" (then
+ * the category's next instance, e.g. "spout 2"). A frame ROI is replaced by the mask; a static
  * ROI stays (it covers every frame) and the mask is added to this frame.
  *
  * Params: `key`, `height` / `width` (the displayed frame), optional `offset`
@@ -331,10 +333,15 @@ export const RoiToMask: Command = {
       if (!lf) return false;
       const roi = t.roi;
       const instance = !t.static && roi.instance && lf.instances.includes(roi.instance) ? roi.instance : null;
+      // An automatic "ROI 3" becomes the category's next instance on this
+      // frame ("spout 2"), as masks drawn with that category are named; a name
+      // typed by hand ("arena") is kept.
+      const name =
+        roi.category && isAutoRoiName(roi.name) ? nextInstanceName(lf.masks, roi.category) : roi.name;
       lf.masks.push(
         UserSegmentationMask.fromArray(raster, height, width, {
           offset,
-          name: roi.name,
+          name,
           category: roi.category,
           track: roi.track,
           instance,

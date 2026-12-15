@@ -2625,13 +2625,16 @@ export function VideoPlayer() {
     });
   };
 
-  // Brush / eraser: Enter finishes the current instance (deselects it, the
-  // tool stays on), so the next stroke off every mask starts a new one.
+  // Brush / eraser / mask polygon: Enter finishes the current instance
+  // (deselects it, the tool stays on), so the next stroke off every mask, or
+  // the next tool's, starts a new one. While a polygon is being drawn, Enter
+  // closes it instead (the capture-phase handler below takes it first).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey) return;
       const st = useAppStore.getState();
-      if (!st.maskPaintTool || brushStrokeRef.current) return;
+      const maskPolygonOn = st.polygonToolMode && st.polygonDrawsMasks;
+      if (!(st.maskPaintTool || maskPolygonOn) || brushStrokeRef.current) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return;
       e.preventDefault();
@@ -6105,27 +6108,25 @@ export function VideoPlayer() {
               </Tooltip>
             )}
             {/* New masks' category, and "New instance", while a mask tool is on. */}
-            {(maskPaintTool || (polygonToolMode && polygonDrawsMasks)) && (
+            {(maskPaintTool || maskPolygonOn) && (
               <>
                 <MaskCategorySelect />
-                {maskPaintTool && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="secondary"
-                        size="icon-xs"
-                        className="pointer-events-auto rounded-md bg-black/60 border-none text-white hover:bg-black/70 hover:text-white"
-                        aria-label="New instance"
-                        onClick={startNewMaskInstance}
-                      >
-                        <Plus />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">
-                      <p>New instance (Enter): finish this one; the next stroke off every mask starts the next</p>
-                    </TooltipContent>
-                  </Tooltip>
-                )}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="secondary"
+                      size="icon-xs"
+                      className="pointer-events-auto rounded-md bg-black/60 border-none text-white hover:bg-black/70 hover:text-white"
+                      aria-label="New instance"
+                      onClick={startNewMaskInstance}
+                    >
+                      <Plus />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    <p>New instance (Enter): finish this one; the next stroke off every mask, or the next polygon, starts the next</p>
+                  </TooltipContent>
+                </Tooltip>
               </>
             )}
             {/* ROI tool (O): click points to draw a vector ROI (polygon or polyline). */}

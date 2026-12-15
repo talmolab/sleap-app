@@ -34,7 +34,9 @@ export async function askNewCategory(): Promise<string | null> {
 
 /**
  * Finish the current mask instance: deselect it, keeping the tool on, so the
- * next brush stroke off every mask starts a new instance.
+ * next brush stroke off every mask (or the next polygon) starts a new
+ * instance, and switching from the polygon to the brush doesn't paint into
+ * the polygon's mask.
  */
 export function startNewMaskInstance(): void {
   const st = useAppStore.getState();
@@ -43,8 +45,9 @@ export function startNewMaskInstance(): void {
     toast.info("Mask deselected: start an eraser stroke on a mask to erase from it.");
     return;
   }
+  const what = st.maskPaintTool ? "stroke" : "polygon";
   const next = nextInstanceName(st.labeledFrame?.masks ?? [], st.maskCategory);
-  toast.info(next ? `Next stroke starts ${next}.` : "Next stroke starts a new mask.");
+  toast.info(next ? `Next ${what} starts ${next}.` : `Next ${what} starts a new mask.`);
 }
 
 export function MaskCategorySelect() {
