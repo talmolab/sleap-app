@@ -31,7 +31,7 @@ import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
-import { addCategory, nextInstanceName } from "@/lib/maskInstances";
+import { addCategory, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
 import {
   MIN_POLYGON_POINTS,
   combineRasters,
@@ -285,8 +285,16 @@ export const SetMaskProps: Command = {
     const t = targetMask(ctx, params);
     if (!t || !params) return;
     const mask = t.mask;
+    if (typeof params.category === "string") {
+      const category = params.category.trim();
+      // An automatic instance name follows the category ("mouse 1" moved to
+      // "fly" becomes the frame's next fly); a name typed by hand stays.
+      if (category !== mask.category && isInstanceName(mask.name, mask.category)) {
+        mask.name = nextInstanceName(t.lf.masks.filter((m) => m !== mask), category);
+      }
+      mask.category = category;
+    }
     if (typeof params.name === "string") mask.name = params.name.trim();
-    if (typeof params.category === "string") mask.category = params.category.trim();
     if ("instance" in params) {
       mask.instance = (params.instance as Instance | null) ?? null;
       if (mask.instance && !("track" in params)) mask.track = mask.instance.track ?? null;

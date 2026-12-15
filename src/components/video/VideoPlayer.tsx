@@ -4146,6 +4146,13 @@ export function VideoPlayer() {
         // stroke (on release).
         if (st.maskPaintTool && st.labels && st.video) {
           e.preventDefault();
+          // preventDefault keeps focus where it was: release a form field
+          // (e.g. the category picker), so Enter and the tool keys reach the
+          // canvas after the stroke.
+          const active = document.activeElement;
+          if (active instanceof HTMLInputElement || active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement) {
+            active.blur();
+          }
           const masks = st.labeledFrame?.masks ?? [];
           const [sx, sy] = toSourceCoords(st.video, x, y);
           const selected = st.selectedMaskIdx !== null && masks[st.selectedMaskIdx] ? st.selectedMaskIdx : null;

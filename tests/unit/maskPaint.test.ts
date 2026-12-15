@@ -15,8 +15,8 @@ import {
   encodeRle,
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
-import { AddCategory, AddMaskPolygon, PaintMask } from "@/commands/maskCommands";
-import { addCategory, categoryNames, nextInstanceName } from "@/lib/maskInstances";
+import { AddCategory, AddMaskPolygon, PaintMask, SetMaskProps } from "@/commands/maskCommands";
+import { addCategory, categoryNames, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { useAppStore } from "@/stores/appStore";
 import { classifyDirty } from "@/lib/autosaveDirty";
@@ -207,6 +207,26 @@ describe("mask paint commands", () => {
     expect(lf.masks[0].name).toBe("mouse 1");
   });
 
+  it("a new category renumbers an automatic instance name, and keeps one typed by hand", async () => {
+    const { lf } = setup();
+    for (const category of ["mouse", "mouse", "mouse"]) {
+      useAppStore.getState().set("selectedMaskIdx", null);
+      await ctx.execute(PaintMask, { points: [[5 + lf.masks.length * 10, 5]], radius: 2, op: "add", index: null, category, ...frame });
+    }
+    await ctx.execute(SetMaskProps, { index: 1, category: "fly" });
+    expect(lf.masks.map((m) => [m.category, m.name])).toEqual([
+      ["mouse", "mouse 1"],
+      ["fly", "fly 1"],
+      ["mouse", "mouse 3"],
+    ]);
+    await ctx.execute(SetMaskProps, { index: 2, name: "big one" });
+    await ctx.execute(SetMaskProps, { index: 2, category: "fly" });
+    expect([lf.masks[2].category, lf.masks[2].name]).toEqual(["fly", "big one"]);
+    // Name and category in one edit: the given name wins.
+    await ctx.execute(SetMaskProps, { index: 0, category: "fly", name: "mine" });
+    expect([lf.masks[0].category, lf.masks[0].name]).toEqual(["fly", "mine"]);
+  });
+
   it("AddCategory adds to the project's list, marks the project for a full save, and isn't an undo step", async () => {
     const { labels } = setup();
     dirtyFrameTracker.drain();
@@ -265,6 +285,16 @@ describe("mask categories and instances", () => {
     expect(nextInstanceName(masks, "fly")).toBe("fly 8");
     expect(nextInstanceName(masks, "cricket")).toBe("cricket 1");
     expect(nextInstanceName(masks, "")).toBe("");
+  });
+
+  it("tells automatic instance names from typed ones", () => {
+    expect(isInstanceName("mouse 2", "mouse")).toBe(true);
+    expect(isInstanceName("", "mouse")).toBe(true);
+    expect(isInstanceName("mouse 0", "mouse")).toBe(false);
+    expect(isInstanceName("mouse x", "mouse")).toBe(false);
+    expect(isInstanceName("big mouse", "mouse")).toBe(false);
+    expect(isInstanceName("fly 1", "mouse")).toBe(false);
+    expect(isInstanceName("mouse 1", "")).toBe(false);
   });
 
   it("adds a category once, ignoring case and blanks", () => {

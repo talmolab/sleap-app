@@ -51,3 +51,13 @@ export function addCategory(labels: Labels, name: string): boolean {
   labels.categories.push(new Category({ name: n }));
   return true;
 }
+
+/** Whether `name` is an automatic instance name of `category` ("mouse 2"), or blank. */
+export function isInstanceName(name: string, category: string): boolean {
+  const n = name.trim();
+  if (!n) return true;
+  const cat = category.trim();
+  if (!cat || !n.startsWith(`${cat} `)) return false;
+  const num = Number(n.slice(cat.length + 1));
+  return Number.isInteger(num) && num > 0;
+}

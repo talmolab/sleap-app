@@ -4,6 +4,7 @@
  * category's next instance on the frame ("mouse 2"); "New instance" (Enter)
  * finishes the current one so the next stroke starts another.
  */
+import { useEffect } from "react";
 import { AddCategory } from "@/commands/maskCommands";
 import { commandContext } from "@/commands/CommandContext";
 import { categoryNames, nextInstanceName } from "@/lib/maskInstances";
@@ -38,6 +39,10 @@ export async function askNewCategory(): Promise<string | null> {
 export function startNewMaskInstance(): void {
   const st = useAppStore.getState();
   st.set("selectedMaskIdx", null);
+  if (st.maskPaintTool === "eraser") {
+    toast.info("Mask deselected: start an eraser stroke on a mask to erase from it.");
+    return;
+  }
   const next = nextInstanceName(st.labeledFrame?.masks ?? [], st.maskCategory);
   toast.info(next ? `Next stroke starts ${next}.` : "Next stroke starts a new mask.");
 }
@@ -46,8 +51,21 @@ export function MaskCategorySelect() {
   const labels = useAppStore((s) => s.labels);
   const labeledFrame = useAppStore((s) => s.labeledFrame);
   const category = useAppStore((s) => s.maskCategory);
+  const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
   // Re-render after in-place edits (a category added, a mask renamed).
   useAppStore((s) => s.editSeq);
+  // Follow the selected mask: selecting (or starting a stroke on) a "fly",
+  // or giving the selected mask a category in the Masks list, makes new
+  // instances that category too, so Enter continues it. Only when the
+  // selection or its category changes, so a choice made here while a mask
+  // stays selected isn't undone by the next stroke.
+  const selectedMask = selectedMaskIdx !== null ? (labeledFrame?.masks[selectedMaskIdx] ?? null) : null;
+  const selectedCategory = selectedMask?.category ?? "";
+  useEffect(() => {
+    if (selectedCategory && selectedCategory !== useAppStore.getState().maskCategory) {
+      useAppStore.getState().set("maskCategory", selectedCategory);
+    }
+  }, [selectedMask, selectedCategory]);
   const names = categoryNames(labels, labeledFrame?.masks ?? []);
   if (category && !names.includes(category)) names.push(category);
 
@@ -59,6 +77,9 @@ export function MaskCategorySelect() {
       value={category}
       onChange={async (e) => {
         const v = e.target.value;
+        // Hand the keyboard back to the canvas, so Enter ("New instance") and
+        // the tool keys work right after picking.
+        e.target.blur();
         if (v !== NEW_CATEGORY) {
           useAppStore.getState().set("maskCategory", v);
           return;
