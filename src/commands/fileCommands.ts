@@ -76,7 +76,7 @@ import {
  * Browser: File System Access `showSaveFilePicker` when available, else a plain
  * download. Returns the saved path/name, or null if the user cancelled.
  */
-async function saveTextFile(
+export async function saveTextFile(
   content: string,
   suggestedName: string,
   filter: { name: string; ext: string; mime: string }
