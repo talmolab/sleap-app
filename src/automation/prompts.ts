@@ -97,12 +97,14 @@ My animal and what I want to track:`,
     arguments: [{ name: "batch", description: "How many frames to go through (default 20)." }],
     text: (a) =>
       `Label up to ${count(a.batch, 20)} suggested frames in SLEAP for me to review.
-1. get_skeleton: the keypoints to place and how (descriptions, labeling_notes). If it has no nodes, stop and tell me to set one up in SLEAP's AI labeling panel.
+1. get_skeleton: the keypoints to place and how (descriptions, labeling_notes). If it has no nodes, either: (a) I described my animal and the keypoints I want at the end of this message: work out a skeleton from that (short lowercase names, edges, left/right pairs, one sentence each on where the keypoint goes), show it to me, propose_skeleton, ask me to accept it in SLEAP's AI labeling panel, and once I say so, call get_skeleton again and go on; or (b) I didn't: stop and tell me to set one up in SLEAP's AI labeling panel, or to describe my animal and its keypoints to you.
 2. list_frames with filter "suggested"; take the frames with no user labels. If there are none, stop and tell me to generate frames in SLEAP's AI labeling panel.
-3. For each frame: render_frame with grid true to see it and read positions in frame pixels (crops or levels when an animal is small or dark). Find every animal and place each keypoint by its description.
-4. Give each keypoint a confidence: how likely it is within about a tenth of the animal's length of the right spot. Be honest; low for hidden, blurry, overlapping or ambiguous keypoints (which end is the head?). I review the unsure ones first. Leave out keypoints you can't see at all, and skip an animal you can't make out (say so).
+3. For each frame: render_frame with grid true to see it and read positions in frame pixels (crops or levels when an animal is small or dark). Find every animal and place each keypoint by its description. If the frame already has a prediction, you may start from its points (get_frame lists them).
+4. Give each keypoint a confidence: how sure you are it's on the right spot, 0 to 1 — high when you can clearly see it, low when it's hidden, blurry, overlapping or you're guessing (which end is the head?). Be honest. I review the unsure ones first. Leave out keypoints you can't see at all, and skip an animal you can't make out (say so).
 5. Send the poses with propose_instances, several frames per call, positions in frame pixels; give an animal that needs a look a short reason.
-6. Finish with a short table (frame, animals, unsure keypoints), then tell me they're waiting in SLEAP's AI labeling panel, frame by frame: drag a point to fix it, tick the keypoints to keep, Accept & next (A).`,
+6. Finish with a short table (frame, animals, unsure keypoints), then tell me they're waiting in SLEAP's AI labeling panel, frame by frame: drag a point to fix it, tick the keypoints to keep, Accept & next (A).
+
+If the project has no skeleton yet, my animal and the keypoints I want:`,
   },
   {
     name: "train-and-evaluate",
