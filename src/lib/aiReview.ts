@@ -11,7 +11,7 @@ import { toast } from "@/lib/notify";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { mergeSuggestions } from "@/lib/suggestionEdits";
-import { runSuggestionGeneration } from "@/lib/suggestionStrategies";
+import { SuggestionFrame } from "@talmolab/sleap-io.js";
 import type { Video } from "@/types";
 
 export const AI_LABELING_PANEL_ID = "ai-labeling";
@@ -117,21 +117,72 @@ export function splitEvenly(total: number, n: number): number[] {
 }
 
 /**
- * Add `total` frames to the suggestions list for the AI app to label: spread
- * evenly over each video (the Suggestions panel's default "stride" picker),
- * skipping frames already suggested. Returns how many were added.
+ * `count` frames of a video `length` frames long, as far as possible from the
+ * frames it already has (`taken`: suggested or labeled) and from each other.
+ * With nothing taken, evenly spaced from frame 0 (frame i·length/count, as the
+ * Suggestions panel's stride picker does); otherwise each pick is the middle
+ * of the widest gap left (a video's ends count as edges), so a second batch
+ * lands halfway between the first instead of right next to it. Stops early
+ * when no gap is left. Pure; returns the picks ascending.
+ */
+export function spreadFrames(length: number, taken: readonly number[], count: number): number[] {
+  if (length <= 0 || count <= 0) return [];
+  const points = [...new Set(taken.filter((f) => Number.isInteger(f) && f >= 0 && f < length))].sort((a, b) => a - b);
+  if (points.length === 0) {
+    const out = Array.from({ length: Math.min(count, length) }, (_, i) => Math.floor((i * length) / Math.min(count, length)));
+    return [...new Set(out)];
+  }
+  const picks: number[] = [];
+  for (let n = 0; n < count; n++) {
+    // The best spot: the video's first or last frame, or the middle of a gap,
+    // scored by its distance to the nearest taken frame.
+    let best = -1;
+    let bestScore = 0;
+    if (points[0] > 0 && points[0] > bestScore) {
+      best = 0;
+      bestScore = points[0];
+    }
+    for (let i = 0; i + 1 < points.length; i++) {
+      const mid = Math.floor((points[i] + points[i + 1]) / 2);
+      const score = Math.min(mid - points[i], points[i + 1] - mid);
+      if (score > bestScore) {
+        best = mid;
+        bestScore = score;
+      }
+    }
+    const last = points[points.length - 1];
+    if (length - 1 - last > bestScore) {
+      best = length - 1;
+      bestScore = length - 1 - last;
+    }
+    if (best < 0 || bestScore < 1) break;
+    picks.push(best);
+    const at = points.findIndex((p) => p > best);
+    points.splice(at === -1 ? points.length : at, 0, best);
+  }
+  return picks.sort((a, b) => a - b);
+}
+
+/**
+ * Add `total` frames to the suggestions list for the AI app to label, split
+ * evenly over the videos and spread out within each (spreadFrames): away from
+ * frames already suggested or labeled, so clicking again fills the gaps.
+ * Returns how many were added.
  */
 export async function generateFramesToLabel(total = FRAMES_TO_GENERATE): Promise<number> {
   const labels = useAppStore.getState().labels;
   if (!labels || labels.videos.length === 0) return 0;
   if (refuseEditIfViewOnly()) return 0;
   const counts = splitEvenly(total, labels.videos.length);
-  let next = labels.suggestions;
-  for (let i = 0; i < labels.videos.length; i++) {
-    if (counts[i] === 0) continue;
-    const made = await runSuggestionGeneration(labels, { method: "stride", videos: [labels.videos[i]], perVideo: counts[i] });
-    next = mergeSuggestions(next, made);
-  }
+  const made: SuggestionFrame[] = [];
+  labels.videos.forEach((video, i) => {
+    const taken = [
+      ...labels.suggestions.filter((s) => s.video === video).map((s) => s.frameIdx),
+      ...labels.labeledFrames.filter((f) => f.video === video && f.userInstances.length > 0).map((f) => f.frameIdx),
+    ];
+    for (const frameIdx of spreadFrames(video.shape?.[0] ?? 0, taken, counts[i])) made.push(new SuggestionFrame({ video, frameIdx }));
+  });
+  const next = mergeSuggestions(labels.suggestions, made);
   const added = next.length - labels.suggestions.length;
   if (added > 0) {
     labels.suggestions = next;

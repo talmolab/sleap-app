@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach } from "../../bun-test";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
 import { Labels, Skeleton, SuggestionFrame, Video } from "@talmolab/sleap-io.js";
-import { generateFramesToLabel, splitEvenly } from "@/lib/aiReview";
+import { generateFramesToLabel, splitEvenly, spreadFrames } from "@/lib/aiReview";
 import { hitGhostNode } from "@/canvas/newInstanceGhost";
 import { useAiConnectorStore } from "@/stores/aiConnectorStore";
 import { useAppStore } from "@/stores/appStore";
@@ -255,6 +255,24 @@ describe("setting up a project for AI labeling", () => {
     expect(await generateFramesToLabel()).toBe(20);
     expect(project.labels.suggestions).toHaveLength(21);
     expect(new Set(project.labels.suggestions.map((s) => s.frameIdx)).size).toBe(21);
+  });
+
+  it("spreads frames evenly at first, then into the middle of the widest gaps", () => {
+    expect(spreadFrames(100, [], 4)).toEqual([0, 25, 50, 75]);
+    // A second batch: the last frame (the widest gap, to the end), then halfway between the first batch.
+    expect(spreadFrames(100, [0, 25, 50, 75], 4)).toEqual([12, 37, 62, 99]);
+    // Never a frame that's taken, and stops when there's no gap left.
+    expect(spreadFrames(5, [0, 1, 2, 3, 4], 3)).toEqual([]);
+    expect(spreadFrames(3, [], 10)).toEqual([0, 1, 2]);
+  });
+
+  it("clicking Generate twice fills the gaps instead of picking the next frames", async () => {
+    project.labels.suggestions = [];
+    project.labels.labeledFrames = [];
+    expect(await generateFramesToLabel(4)).toBe(4);
+    expect(project.labels.suggestions.map((s) => s.frameIdx)).toEqual([0, 25, 50, 75]);
+    expect(await generateFramesToLabel(4)).toBe(4);
+    expect(project.labels.suggestions.map((s) => s.frameIdx).sort((a, b) => a - b)).toEqual([0, 12, 25, 37, 50, 62, 75, 99]);
   });
 
   it("descriptions aren't borrowed from another skeleton that only shares its name", () => {

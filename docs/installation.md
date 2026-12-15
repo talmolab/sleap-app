@@ -277,7 +277,8 @@ Open the **AI labeling** panel. Its top line says whether an AI app is connected
   the panel to **Accept** (one Undo step) or **Reject**.
 - **No frames to label.** The AI app labels the frames in the
   [Suggestions](guides/suggestions.md) list that you haven't labeled. **Generate
-  20 frames** adds 20, spread evenly over your videos; **Open Suggestions** lets
+  20 frames** adds 20, spread evenly over your videos and away from frames already
+  suggested or labeled (clicking it again fills the gaps between them); **Open Suggestions** lets
   you pick them another way.
 
 Then:
