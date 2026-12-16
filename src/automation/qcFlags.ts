@@ -21,6 +21,7 @@ import {
   useQcStore,
 } from "@/stores/qcStore";
 import { qcIssueText } from "@/lib/qcReview";
+import { qcInstanceNodeNames } from "@/lib/analyze/qc/anomaly";
 import { AutomationError } from "./errors";
 import type { Instance, LabeledFrame, Labels } from "@/types";
 
@@ -116,9 +117,9 @@ export function listQcFlags(): QcFlag[] {
       qcIsBoxOk(labels, qc.dismissed),
     ),
   );
-  const skeleton = useAppStore.getState().skeleton ?? labels.skeletons[0];
-  const nodeNames = skeleton?.nodeNames ?? [];
-  const name = (i: number) => nodeNames[i] ?? `node ${i + 1}`;
+  // Node names come from the flagged instance's own skeleton (a pellet's
+  // flag names pellet nodes); the active skeleton's only as a fallback.
+  const fallback = (useAppStore.getState().skeleton ?? labels.skeletons[0])?.nodeNames ?? [];
 
   const out: QcFlag[] = [];
   const seen = new Map<string, number>();
@@ -135,13 +136,15 @@ export function listQcFlags(): QcFlag[] {
       if (!v.flagged) continue; // an edit since the run cleared it
       const nodeIdx =
         v.by === "gmm" ? (a.gmmNode != null && a.gmmNode >= 0 ? [a.gmmNode] : []) : a.issueNodes;
+      const nodeNames = qcInstanceNodeNames(labels, a, fallback);
+      const name = (i: number) => nodeNames[i] ?? `node ${i + 1}`;
       push({
         videoIdx: e.videoIdx,
         frameIdx: e.frameIdx,
         instIdx: a.instIdx,
         boxIdx: null,
         kind: "anomaly",
-        message: qcIssueText(a, v, nodeNames),
+        message: qcIssueText(a, v, [...nodeNames]),
         score: Math.round(v.score * 1000) / 1000,
         nodes: nodeIdx.map(name),
       });

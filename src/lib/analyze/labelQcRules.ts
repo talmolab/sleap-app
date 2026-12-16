@@ -171,15 +171,16 @@ export function hasNoLabeledNodes(points: number[][]): boolean {
 }
 
 /**
- * The visible-node count below which an instance is sparse. When every node
- * is labelled this is `minVisible`, as it always was. Nodes not labelled are
- * neither present nor missing, so they cannot make an instance sparse: the
- * threshold is capped at the number of labelled nodes, and an instance whose
- * labelled nodes are all visible is never sparse.
+ * The visible-node count below which an instance is sparse: `minVisible`,
+ * capped at the number of nodes the instance could show. That is its
+ * skeleton's node count (a 1-node pellet, or a 2-node skeleton under a
+ * threshold of 3, is never sparse when every node is visible), less any node
+ * not labelled: those are neither present nor missing, so they cannot make
+ * an instance sparse either. An instance whose labelled nodes are all
+ * visible is never sparse.
  */
 function sparseThreshold(points: number[][], minVisible: number): number {
-  const labeled = labeledNodeCount(points);
-  return labeled < points.length ? Math.min(minVisible, labeled) : minVisible;
+  return Math.min(minVisible, points.length, labeledNodeCount(points));
 }
 
 /**

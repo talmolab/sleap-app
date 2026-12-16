@@ -43,15 +43,14 @@ import { useQcView } from "@/hooks/useQcView";
 import { videoBasename } from "@/lib/videoFilter";
 import { QcIssueFilter } from "@/components/qc/QcIssueFilter";
 import { QcDetectorSettings } from "@/components/qc/QcDetectorSettings";
-import { SingleSkeletonGate } from "./SingleSkeletonGate";
+import { qcInstanceNodeNames } from "@/lib/analyze/qc/anomaly";
 
-/** Gated: needs a single-skeleton project (see SingleSkeletonGate). */
+/**
+ * Several skeletons: pose checks fit one model per skeleton (1-node skeletons
+ * are skipped, see `skippedSkeletons`) and frame checks count each skeleton.
+ */
 export function LabelQcPanel() {
-  return (
-    <SingleSkeletonGate feature="Label QC">
-      <LabelQcPanelContent />
-    </SingleSkeletonGate>
-  );
+  return <LabelQcPanelContent />;
 }
 
 function LabelQcPanelContent() {
@@ -274,7 +273,7 @@ function LabelQcPanelContent() {
         );
       })}
       {e.anomalies.map(({ a, v }) => {
-        const node = a.gmmNode != null && a.gmmNode >= 0 ? nodeNames[a.gmmNode] : null;
+        const node = a.gmmNode != null && a.gmmNode >= 0 ? qcInstanceNodeNames(labels, a, nodeNames)[a.gmmNode] : null;
         // Re-scored in Review and no longer flagged: greyed like an ignored one.
         const fixed = !!a.rescored && !v.flagged;
         const ok = e.ok.includes(a.instIdx) || fixed;
@@ -550,6 +549,12 @@ function LabelQcPanelContent() {
               </Button>
             )}
           </div>
+        )}
+        {state === "done" && (anomaly?.skippedSkeletons?.length ?? 0) > 0 && (
+          <p className="text-[11px] text-muted-foreground" data-testid="qc-skipped-skeletons">
+            Pose checks skip {anomaly!.skippedSkeletons!.join(", ")} (one node: no pose to compare);
+            frame checks still count {anomaly!.skippedSkeletons!.length === 1 ? "it" : "them"}.
+          </p>
         )}
         {state === "done" && (anomaly?.instances.length ?? 0) > 0 && (
           <div className="flex items-center gap-2">
