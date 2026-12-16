@@ -8,6 +8,7 @@
  */
 
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
+import type { ModelProgress } from "@/stores/trainingStore";
 import { exportableSkeletons } from "@/lib/exportSkeletonChoice";
 import { skeletonFileTag, skeletonLabel } from "@/lib/multiSkeletonInference";
 import { sameSkeletonStructure } from "@/lib/skeletonStructure";
@@ -121,9 +122,87 @@ export function skeletonModelLabel(run: Pick<SkeletonRun, "name"> | null | undef
 
 export type SkeletonQueueRunStatus = "pending" | "running" | "completed" | "failed" | "skipped";
 
+/** One skeleton's run in the queue, and what it left once over. */
+export interface SkeletonQueueRunState {
+  name: string;
+  tag: string;
+  status: SkeletonQueueRunStatus;
+  /** Trained model folders (local runs; empty for remote ones). */
+  modelDirs: string[];
+  /** The run's whole pipeline (trained + reused) for Export, in pipeline order. */
+  pipelineDirs: string[];
+  /** The run's models (labels, epochs, loss curves) once it is over. */
+  models: ModelProgress[];
+}
+
 /** The queue the Training panel shows above the current run's monitor. */
 export interface SkeletonQueueState {
-  runs: { name: string; tag: string; status: SkeletonQueueRunStatus; modelDirs: string[] }[];
+  runs: SkeletonQueueRunState[];
   /** Index of the run going now (or the last one when the queue is over). */
   current: number;
+}
+
+/** One skeleton's models for the results area, with their index in the flat list. */
+export interface SkeletonModelGroup {
+  name: string;
+  tag: string;
+  status: SkeletonQueueRunStatus;
+  models: ModelProgress[];
+  /** Index of this group's first model in `flattenModelGroups`. */
+  offset: number;
+}
+
+/**
+ * Every skeleton's models in queue order: a finished run's saved models, the
+ * current run's live ones (`liveModels`), nothing for a run not started.
+ */
+export function skeletonQueueModelGroups(
+  queue: SkeletonQueueState,
+  liveModels: readonly ModelProgress[],
+): SkeletonModelGroup[] {
+  let offset = 0;
+  return queue.runs.map((r, j) => {
+    const models = j === queue.current ? [...liveModels] : r.models;
+    const group = { name: r.name, tag: r.tag, status: r.status, models, offset };
+    offset += models.length;
+    return group;
+  });
+}
+
+export function flattenModelGroups(groups: readonly SkeletonModelGroup[]): ModelProgress[] {
+  return groups.flatMap((g) => g.models);
+}
+
+/**
+ * The results banner after a queue: "4 models for 2 skeletons trained." —
+ * plus the skeletons that didn't train ("pellet was not trained.").
+ */
+export function skeletonQueueSummary(queue: SkeletonQueueState, liveModels: readonly ModelProgress[]): string {
+  const groups = skeletonQueueModelGroups(queue, liveModels);
+  const done = groups.filter((g) => g.status === "completed");
+  const models = done.reduce((n, g) => n + g.models.filter((m) => m.status === "completed").length, 0);
+  const head = `${models} model${models === 1 ? "" : "s"} for ${done.length} skeleton${done.length === 1 ? "" : "s"} trained.`;
+  const left = groups.filter((g) => g.status !== "completed").map((g) => g.name);
+  if (left.length === 0) return head;
+  return `${head} ${joinNames(left)} ${left.length === 1 ? "was" : "were"} not trained.`;
+}
+
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * Stop Early during a queue asks only when the model going is its
+ * skeleton's last one and another skeleton is queued after it: then the
+ * answer decides whether the queue goes on. Returns that next skeleton's
+ * name, or null (Stop Early then just stops the current model).
+ */
+export function stopEarlyNextSkeleton(
+  queue: SkeletonQueueState | null,
+  currentModelIndex: number,
+  modelCount: number,
+): string | null {
+  if (!queue || modelCount === 0 || currentModelIndex !== modelCount - 1) return null;
+  const next = queue.runs.slice(queue.current + 1).find((r) => r.status === "pending");
+  return next?.name ?? null;
 }

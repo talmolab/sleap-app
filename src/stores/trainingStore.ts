@@ -65,7 +65,12 @@ import { DEFAULT_QAT_SETTINGS, readQatSettings, writeQatSettings, type QatSettin
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
-import type { SkeletonQueueRunStatus, SkeletonQueueState, SkeletonRun } from "@/lib/skeletonTrainingQueue";
+import type {
+  SkeletonQueueRunState,
+  SkeletonQueueRunStatus,
+  SkeletonQueueState,
+  SkeletonRun,
+} from "@/lib/skeletonTrainingQueue";
 import {
   applyReusePins,
   pipelineModelPaths,
@@ -1020,14 +1025,19 @@ interface TrainingState {
   /**
    * Train each skeleton of a multi-skeleton project in turn: one
    * `startTraining` run per entry of `runs`, with `opts` (post-training
-   * inference off). Stops at the first run that fails, is cancelled or is
-   * stopped early.
+   * inference off). Stops at the first run that fails or is cancelled, or
+   * after a run whose Stop Early chose "Stop the queue".
    */
   startSkeletonQueue: (
     runs: SkeletonRun[],
     opts?: Omit<RemoteTrainingOptions, "skeletonRun"> | Omit<LocalTrainingOptions, "skeletonRun">,
   ) => Promise<void>;
-  stopTraining: () => Promise<void>;
+  /**
+   * Stop Early: gracefully stop the model training now (keep its best
+   * checkpoint and evaluate it). With `stopQueue` during a skeleton queue,
+   * no further skeleton starts after this run.
+   */
+  stopTraining: (opts?: { stopQueue?: boolean }) => Promise<void>;
   cancelTraining: () => Promise<void>;
   /**
    * Check the current configs locally with `sleap-nn train --dry-run` before
@@ -2276,7 +2286,7 @@ async function workerReadsSlp3(workerId: string): Promise<boolean> {
 
 let dryRunSeq = 0;
 
-/** Stop Early during a skeleton queue: finish this run, start no more skeletons. */
+/** "Stop the queue" (Stop Early's prompt): finish this run, start no more skeletons. */
 let skeletonQueueStopRequested = false;
 
 /** One model's result in a dry run (`sleap-nn train --dry-run`). */
@@ -4279,17 +4289,31 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
   startSkeletonQueue: async (runs, opts) => {
     if (runs.length === 0 || get().status === "running" || get().dryRun?.status === "running") return;
     skeletonQueueStopRequested = false;
-    const update = (i: number, status: SkeletonQueueRunStatus, modelDirs?: string[]) =>
+    const update = (i: number, status: SkeletonQueueRunStatus, result?: Partial<SkeletonQueueRunState>) =>
       set((s) => ({
         skeletonQueue: s.skeletonQueue && {
           current: i,
-          runs: s.skeletonQueue.runs.map((r, j) => (j === i ? { ...r, status, modelDirs: modelDirs ?? r.modelDirs } : r)),
+          runs: s.skeletonQueue.runs.map((r, j) => (j === i ? { ...r, ...result, status } : r)),
         },
       }));
+    // What a run left, kept for the results area once the next run resets
+    // the store's per-run fields.
+    const runResult = (): Partial<SkeletonQueueRunState> => ({
+      models: get().models,
+      modelDirs: get().modelOutputDirs,
+      pipelineDirs: get().pipelineModelDirs,
+    });
     set({
       skeletonQueue: {
         current: 0,
-        runs: runs.map((r) => ({ name: r.name, tag: r.tag, status: "pending" as const, modelDirs: [] })),
+        runs: runs.map((r) => ({
+          name: r.name,
+          tag: r.tag,
+          status: "pending" as const,
+          modelDirs: [],
+          pipelineDirs: [],
+          models: [],
+        })),
       },
     });
     for (let i = 0; i < runs.length; i++) {
@@ -4298,15 +4322,15 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // (the Inference panel runs each skeleton's model afterwards).
       const before = get().startedAt;
       await get().startTraining({ ...opts, inferenceTarget: "nothing", skeletonRun: runs[i] });
-      const { modelOutputDirs, startedAt } = get();
+      const { startedAt } = get();
       // An early return (a declined confirm) leaves the previous run's status.
       const started = startedAt !== before;
       const status = started ? get().status : "idle";
       if (status === "completed") {
-        update(i, "completed", modelOutputDirs);
+        update(i, "completed", runResult());
         if (skeletonQueueStopRequested && i < runs.length - 1) {
           set((s) => ({
-            log: appendLog(s.log, "— Stopped early: the remaining skeletons were not trained."),
+            log: appendLog(s.log, "— Queue stopped: the remaining skeletons were not trained."),
             skeletonQueue: s.skeletonQueue && {
               ...s.skeletonQueue,
               runs: s.skeletonQueue.runs.map((r, j) => (j > i ? { ...r, status: "skipped" as const } : r)),
@@ -4318,21 +4342,37 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       }
       // Failed, cancelled, or never started (a confirm was declined, an
       // upload was blocked): the rest of the queue doesn't run.
+      const left = started ? runResult() : {};
       set((s) => ({
         skeletonQueue: s.skeletonQueue && {
           current: i,
           runs: s.skeletonQueue.runs.map((r, j) =>
-            j === i ? { ...r, status: status === "idle" ? ("skipped" as const) : ("failed" as const) } : j > i ? { ...r, status: "skipped" as const } : r,
+            j === i
+              ? { ...r, ...left, status: status === "idle" ? ("skipped" as const) : ("failed" as const) }
+              : j > i
+                ? { ...r, status: "skipped" as const }
+                : r,
           ),
         },
       }));
       break;
     }
     skeletonQueueStopRequested = false;
+    // Results cover every skeleton: View Metrics and Export get all their models.
+    const queue = get().skeletonQueue;
+    if (queue) {
+      set({
+        modelOutputDirs: queue.runs.flatMap((r) => r.modelDirs),
+        pipelineModelDirs: queue.runs.flatMap((r) => r.pipelineDirs),
+      });
+    }
   },
 
-  stopTraining: async () => {
-    if (get().skeletonQueue) skeletonQueueStopRequested = true;
+  stopTraining: async (opts) => {
+    if (opts?.stopQueue && get().skeletonQueue) {
+      skeletonQueueStopRequested = true;
+      set((s) => ({ log: appendLog(s.log, "— The queue stops after this skeleton: no more skeletons will train.") }));
+    }
     if (get()._isRemote) {
       // Remote: jobs.cancel(mode: "stop") for graceful early stop
       const { useConnectStore } = await import("@/stores/connectStore");

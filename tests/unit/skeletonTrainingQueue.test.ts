@@ -1,7 +1,8 @@
 /**
  * Multi-skeleton training queue: which skeletons can train with a model type,
  * per-skeleton run names and anchors, and the store's queue driver (one
- * `startTraining` per skeleton, stopping at the first failure / cancel / stop).
+ * `startTraining` per skeleton, stopping at the first failure / cancel or a
+ * Stop Early "Stop the queue"), its results and the Stop Early prompt.
  */
 import { describe, it, expect, afterEach } from "../bun-test";
 import { PredictedInstance, Track } from "@talmolab/sleap-io.js";
@@ -9,11 +10,16 @@ import {
   anchorPartForSkeleton,
   buildSkeletonTrainingQueue,
   skeletonModelLabel,
+  skeletonQueueModelGroups,
+  skeletonQueueSummary,
   skeletonRunName,
   skeletonRunsFor,
+  stopEarlyNextSkeleton,
+  type SkeletonQueueRunStatus,
+  type SkeletonQueueState,
 } from "@/lib/skeletonTrainingQueue";
-import { useTrainingStore } from "@/stores/trainingStore";
-import type { LocalTrainingOptions, RemoteTrainingOptions } from "@/stores/trainingStore";
+import { emptyModelProgress, useTrainingStore } from "@/stores/trainingStore";
+import type { LocalTrainingOptions, ModelProgress, RemoteTrainingOptions } from "@/stores/trainingStore";
 import { makeDuplicateSkeletonProject, makeTwoSkeletonProject } from "./multiSkeletonFixture";
 
 describe("buildSkeletonTrainingQueue", () => {
@@ -159,7 +165,7 @@ describe("startSkeletonQueue", () => {
     expect(useTrainingStore.getState().skeletonQueue!.runs.map((r) => r.status)).toEqual(["completed", "skipped"]);
   });
 
-  it("Stop Early finishes the current skeleton and starts no more", async () => {
+  it("Stop Early alone stops only the current model: the queue goes on", async () => {
     let n = 0;
     useTrainingStore.setState({
       startTraining: async () => {
@@ -169,8 +175,53 @@ describe("startSkeletonQueue", () => {
       },
     });
     await useTrainingStore.getState().startSkeletonQueue(runs());
+    expect(n).toBe(2);
+    expect(useTrainingStore.getState().skeletonQueue!.runs.map((r) => r.status)).toEqual(["completed", "completed"]);
+  });
+
+  it("Stop Early's \"Stop the queue\" finishes the current skeleton and starts no more", async () => {
+    let n = 0;
+    useTrainingStore.setState({
+      startTraining: async () => {
+        const i = n++;
+        await useTrainingStore.getState().stopTraining({ stopQueue: true }).catch(() => {});
+        useTrainingStore.setState({ status: "completed", startedAt: Date.now() + i + 1, modelOutputDirs: [] });
+      },
+    });
+    await useTrainingStore.getState().startSkeletonQueue(runs());
     expect(n).toBe(1);
     expect(useTrainingStore.getState().skeletonQueue!.runs.map((r) => r.status)).toEqual(["completed", "skipped"]);
+  });
+
+  it("keeps every skeleton's models and folders for the results", async () => {
+    let n = 0;
+    useTrainingStore.setState({
+      startTraining: async (opts?: Opts) => {
+        const i = n++;
+        const name = opts?.skeletonRun?.name ?? "?";
+        useTrainingStore.setState({
+          status: "completed",
+          startedAt: Date.now() + i + 1,
+          models: [
+            { ...emptyModelProgress(`${name} · Centroid`), status: "completed" },
+            { ...emptyModelProgress(`${name} · Centered Instance`), status: "completed" },
+          ],
+          modelOutputDirs: [`/m/${name}.centroid`, `/m/${name}.ci`],
+          pipelineModelDirs: [`/m/${name}.centroid`, `/m/${name}.ci`],
+        });
+      },
+    });
+    await useTrainingStore.getState().startSkeletonQueue(runs());
+    const st = useTrainingStore.getState();
+    // View Metrics and Export see all four models, not the last skeleton's two.
+    expect(st.modelOutputDirs).toEqual(["/m/mouse.centroid", "/m/mouse.ci", "/m/pellet.centroid", "/m/pellet.ci"]);
+    expect(st.pipelineModelDirs).toHaveLength(4);
+    const groups = skeletonQueueModelGroups(st.skeletonQueue!, st.models);
+    expect(groups.map((g) => [g.name, g.offset, g.models.map((m) => m.label)])).toEqual([
+      ["mouse", 0, ["mouse · Centroid", "mouse · Centered Instance"]],
+      ["pellet", 2, ["pellet · Centroid", "pellet · Centered Instance"]],
+    ]);
+    expect(skeletonQueueSummary(st.skeletonQueue!, st.models)).toBe("4 models for 2 skeletons trained.");
   });
 
   it("reset clears a finished queue's summary", async () => {
@@ -179,5 +230,35 @@ describe("startSkeletonQueue", () => {
     expect(useTrainingStore.getState().skeletonQueue).not.toBeNull();
     useTrainingStore.getState().reset();
     expect(useTrainingStore.getState().skeletonQueue).toBeNull();
+  });
+});
+
+describe("queue results and the Stop Early prompt", () => {
+  const model = (status: ModelProgress["status"]) => ({ ...emptyModelProgress("m"), status });
+  const queue = (statuses: SkeletonQueueRunStatus[], current: number): SkeletonQueueState => ({
+    current,
+    runs: statuses.map((status, i) => ({
+      name: ["mouse", "pellet", "food"][i],
+      tag: ["mouse", "pellet", "food"][i],
+      status,
+      modelDirs: [],
+      pipelineDirs: [],
+      models: status === "completed" ? [model("completed"), model("completed")] : [],
+    })),
+  });
+
+  it("asks only on a skeleton's last model with another skeleton queued", () => {
+    const q = queue(["running", "pending"], 0);
+    expect(stopEarlyNextSkeleton(q, 0, 2)).toBeNull(); // centroid: just stop it
+    expect(stopEarlyNextSkeleton(q, 1, 2)).toBe("pellet");
+    expect(stopEarlyNextSkeleton(queue(["completed", "running"], 1), 1, 2)).toBeNull(); // last skeleton
+    expect(stopEarlyNextSkeleton(null, 1, 2)).toBeNull(); // no queue
+  });
+
+  it("names the skeletons that didn't train", () => {
+    const q = queue(["completed", "skipped", "skipped"], 0);
+    expect(skeletonQueueSummary(q, [model("completed"), model("completed")])).toBe(
+      "2 models for 1 skeleton trained. pellet and food were not trained.",
+    );
   });
 });

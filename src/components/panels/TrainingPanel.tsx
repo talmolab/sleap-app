@@ -86,8 +86,17 @@ import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
 import { hasMultipleSkeletons } from "@/lib/multiSkeleton";
 import { labelsForSkeleton } from "@/lib/multiSkeletonInference";
-import { buildSkeletonTrainingQueue, skeletonRunsFor } from "@/lib/skeletonTrainingQueue";
+import {
+  buildSkeletonTrainingQueue,
+  flattenModelGroups,
+  skeletonQueueModelGroups,
+  skeletonQueueSummary,
+  skeletonRunsFor,
+  stopEarlyNextSkeleton,
+} from "@/lib/skeletonTrainingQueue";
 import { SkeletonQueueSection } from "./SkeletonQueueSection";
+import { StopEarlyQueueDialog } from "./StopEarlyQueueDialog";
+import { toast } from "@/lib/notify";
 import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
 import { headTypeMatches, isBboxHeadKey } from "@/lib/bboxModels";
 import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
@@ -1346,6 +1355,154 @@ function TrainingPanelContent() {
   const startRun = (opts: Parameters<typeof startTraining>[0]) =>
     queuesSkeletons ? startSkeletonQueue(skeletonRunsFor(pickedSkeletonEntries), opts) : startTraining(opts);
 
+  // A queue's results cover every skeleton: each run's models, grouped by
+  // skeleton, in one flat list the loss viewer indexes into.
+  const queueGroups = useMemo(
+    () => (skeletonQueue ? skeletonQueueModelGroups(skeletonQueue, models) : null),
+    [skeletonQueue, models],
+  );
+  const shownModels = queueGroups ? flattenModelGroups(queueGroups) : models;
+  const shownCurrentIndex =
+    queueGroups && skeletonQueue
+      ? (queueGroups[skeletonQueue.current]?.offset ?? 0) + currentModelIndex
+      : currentModelIndex;
+
+  // Stop Early always stops the current model; on a skeleton's last model
+  // with more skeletons queued it first asks whether the queue goes on.
+  const [stopPrompt, setStopPrompt] = useState<{ key: string; skeleton: string; next: string } | null>(null);
+  const requestStopEarly = () => {
+    const next = stopEarlyNextSkeleton(skeletonQueue, currentModelIndex, models.length);
+    if (!next || !skeletonQueue) {
+      void stopTraining();
+      return;
+    }
+    setStopPrompt({
+      key: `${skeletonQueue.current}:${currentModelIndex}`,
+      skeleton: skeletonQueue.runs[skeletonQueue.current]?.name ?? "This skeleton",
+      next,
+    });
+  };
+  const answerStopPrompt = (stopQueue: boolean) => {
+    const asked = stopPrompt;
+    setStopPrompt(null);
+    const now = useTrainingStore.getState();
+    // The model may have finished while the prompt was open: stopping now
+    // would stop the next one instead.
+    if (!asked || !now.skeletonQueue || now.status !== "running" || `${now.skeletonQueue.current}:${now.currentModelIndex}` !== asked.key) {
+      toast.info("That model already finished; nothing was stopped.");
+      return;
+    }
+    void stopTraining({ stopQueue });
+  };
+
+  // One model's row in the progress/results list (`i`: index in `shownModels`).
+  const renderModelProgress = (model: (typeof models)[number], i: number) => {
+    const pct =
+      model.maxEpochs > 0
+        ? (model.epoch / model.maxEpochs) * 100
+        : 0;
+    const isCompleted = model.status === "completed";
+    const isFailed = model.status === "failed";
+    const isCancelled = model.status === "cancelled";
+    const isCurrent = i === shownCurrentIndex && isRunning;
+
+    return (
+      <div
+        key={i}
+        className={isCompleted && !isDone ? "opacity-70" : ""}
+      >
+        {(() => {
+          const hasChart = isCurrent || isCompleted || isFailed || isCancelled;
+          return (
+            <div
+              role={hasChart ? "button" : undefined}
+              tabIndex={hasChart ? 0 : undefined}
+              onClick={() => {
+                if (hasChart) setViewerIndex(i);
+              }}
+              onKeyDown={(e) => {
+                if (hasChart && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  setViewerIndex(i);
+                }
+              }}
+              className={`text-[11px] font-medium flex items-center gap-1.5 mb-1 ${
+                isFailed
+                  ? "text-destructive"
+                  : isCancelled
+                    ? "text-muted-foreground"
+                    : isCompleted
+                      ? "text-green-500"
+                      : "text-primary"
+              } ${hasChart ? "cursor-pointer hover:underline" : ""}`}
+            >
+              {isCompleted && (
+                <CheckCircle2 className="h-3 w-3" />
+              )}
+              {isFailed && <XCircle className="h-3 w-3" />}
+              {isCancelled && <Ban className="h-3 w-3" />}
+              {isCurrent && (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              )}
+              {model.status === "pending" && (
+                <span className="w-3 h-3 rounded-full border border-muted-foreground/30" />
+              )}
+              {isCurrent
+                ? `Training: ${model.label} (${i + 1}/${shownModels.length})`
+                : isCompleted
+                  ? `${model.label} — ${model.epochSamples.length} epochs${
+                      model.bestValLoss != null
+                        ? `, best val_loss: ${model.bestValLoss.toFixed(4)}`
+                        : ""
+                    }`
+                  : isFailed
+                    ? `${model.label} — failed at epoch ${model.epoch}`
+                    : isCancelled
+                      ? `${model.label} — cancelled at epoch ${model.epoch}`
+                      : isRunning
+                        ? `${model.label} (pending)`
+                        : `${model.label} (not started)`}
+              {hasChart && (
+                <LineChart className="h-3 w-3 ml-auto opacity-60" />
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Progress bar */}
+        <div className="h-1.5 w-full rounded-full bg-secondary overflow-hidden mb-1">
+          <div
+            className={`h-full transition-all duration-300 ${
+              isFailed
+                ? "bg-destructive"
+                : isCancelled
+                  ? "bg-muted-foreground/40"
+                  : isCompleted
+                    ? "bg-green-500"
+                    : "bg-primary"
+            }`}
+            style={{
+              width: `${Math.max(0, Math.min(100, pct))}%`,
+            }}
+          />
+        </div>
+
+        {/* Stats */}
+        {(isCurrent || isCompleted || isFailed || isCancelled) && (
+          <div className="flex justify-between text-[10px] text-muted-foreground mb-1">
+            <span>
+              {model.epoch} / {model.maxEpochs} epochs
+            </span>
+            {model.loss != null && (
+              <span>loss: {model.loss.toFixed(4)}</span>
+            )}
+          </div>
+        )}
+
+      </div>
+    );
+  };
+
   /** labelsSource "window", visibility case "all" (or re-confirmed via HiddenVideosDialog): actually submit. */
   const startRemoteWindowTraining = async (embedFramesToPredict: boolean) => {
     await startRun({
@@ -2071,7 +2228,7 @@ function TrainingPanelContent() {
               <Button
                 variant="outline"
                 className="flex-1 h-8 text-xs border-yellow-500/50 text-yellow-500 hover:bg-yellow-500/10"
-                onClick={() => stopTraining()}
+                onClick={requestStopEarly}
               >
                 <Square className="h-3 w-3 mr-1" />
                 Stop Early
@@ -2090,16 +2247,30 @@ function TrainingPanelContent() {
 
         {isRunning && (
           <p className="text-[9px] text-muted-foreground text-center">
-            Stop Early saves a checkpoint. Cancel terminates immediately.
+            Stop Early ends the current model and keeps its best checkpoint. Cancel terminates immediately.
           </p>
         )}
 
         {status === "completed" && modelOutputDirs.length > 0 && (
-          <div className="bg-green-500/8 border border-green-500/20 rounded-md p-2 text-[11px] text-green-400 space-y-1">
+          <div
+            className="bg-green-500/8 border border-green-500/20 rounded-md p-2 text-[11px] text-green-400 space-y-1"
+            data-testid="trained-models"
+          >
             <div className="font-medium">Trained model{modelOutputDirs.length > 1 ? "s" : ""}:</div>
-            {modelOutputDirs.map((dir, i) => (
-              <div key={i} className="font-mono text-[10px] text-green-300 break-all">{dir}</div>
-            ))}
+            {skeletonQueue
+              ? skeletonQueue.runs
+                  .filter((r) => r.modelDirs.length > 0)
+                  .map((r) => (
+                    <div key={r.tag} className="space-y-0.5" data-testid={`trained-models-${r.tag}`}>
+                      <div className="text-[10px] font-medium text-green-400">{r.name}</div>
+                      {r.modelDirs.map((dir) => (
+                        <div key={dir} className="font-mono text-[10px] text-green-300 break-all pl-2">{dir}</div>
+                      ))}
+                    </div>
+                  ))
+              : modelOutputDirs.map((dir, i) => (
+                  <div key={i} className="font-mono text-[10px] text-green-300 break-all">{dir}</div>
+                ))}
           </div>
         )}
         {/* Remote post-training inference runs as its own track job; its
@@ -2235,14 +2406,14 @@ function TrainingPanelContent() {
               postTrainingInference={postTrainingInference}
               expanded={watching}
               onToggleExpanded={() => setWatching((prev) => !prev)}
-              onOpenLossChart={() => setViewerIndex(currentModelIndex)}
+              onOpenLossChart={() => setViewerIndex(shownCurrentIndex)}
               onOpenConnect={() => useAppStore.getState().setConnectWindowOpen(true)}
             />
           </div>
         </>
       )}
       {((!_isRemote && (isRunning || isDone)) || (_isRemote && (watching || isDone))) &&
-        models.length > 0 && (
+        shownModels.length > 0 && (
           <>
             {!(_isRemote && status === "running") && <Separator />}
             <div className="px-3 py-2 space-y-2" data-tutorial="training-progress">
@@ -2285,119 +2456,28 @@ function TrainingPanelContent() {
             {status === "completed" && (
               <div className="bg-green-500/8 border border-green-500/20 rounded-md p-2 text-[11px] text-green-400">
                 <b>Training complete!</b>{" "}
-                {models.length > 1
-                  ? `All ${models.length} models trained successfully.`
-                  : "Model trained successfully."}
+                {skeletonQueue
+                  ? skeletonQueueSummary(skeletonQueue, models)
+                  : models.length > 1
+                    ? `All ${models.length} models trained successfully.`
+                    : "Model trained successfully."}
               </div>
             )}
 
-            {/* Per-model progress */}
-            {models.map((model, i) => {
-              const pct =
-                model.maxEpochs > 0
-                  ? (model.epoch / model.maxEpochs) * 100
-                  : 0;
-              const isCompleted = model.status === "completed";
-              const isFailed = model.status === "failed";
-              const isCancelled = model.status === "cancelled";
-              const isCurrent = i === currentModelIndex && isRunning;
-
-              return (
-                <div
-                  key={i}
-                  className={isCompleted && !isDone ? "opacity-70" : ""}
-                >
-                  {(() => {
-                    const hasChart = isCurrent || isCompleted || isFailed || isCancelled;
-                    return (
-                      <div
-                        role={hasChart ? "button" : undefined}
-                        tabIndex={hasChart ? 0 : undefined}
-                        onClick={() => {
-                          if (hasChart) setViewerIndex(i);
-                        }}
-                        onKeyDown={(e) => {
-                          if (hasChart && (e.key === "Enter" || e.key === " ")) {
-                            e.preventDefault();
-                            setViewerIndex(i);
-                          }
-                        }}
-                        className={`text-[11px] font-medium flex items-center gap-1.5 mb-1 ${
-                          isFailed
-                            ? "text-destructive"
-                            : isCancelled
-                              ? "text-muted-foreground"
-                              : isCompleted
-                                ? "text-green-500"
-                                : "text-primary"
-                        } ${hasChart ? "cursor-pointer hover:underline" : ""}`}
-                      >
-                        {isCompleted && (
-                          <CheckCircle2 className="h-3 w-3" />
-                        )}
-                        {isFailed && <XCircle className="h-3 w-3" />}
-                        {isCancelled && <Ban className="h-3 w-3" />}
-                        {isCurrent && (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        )}
-                        {model.status === "pending" && (
-                          <span className="w-3 h-3 rounded-full border border-muted-foreground/30" />
-                        )}
-                        {isCurrent
-                          ? `Training: ${model.label} (${i + 1}/${models.length})`
-                          : isCompleted
-                            ? `${model.label} — ${model.epochSamples.length} epochs${
-                                model.bestValLoss != null
-                                  ? `, best val_loss: ${model.bestValLoss.toFixed(4)}`
-                                  : ""
-                              }`
-                            : isFailed
-                              ? `${model.label} — failed at epoch ${model.epoch}`
-                              : isCancelled
-                                ? `${model.label} — cancelled at epoch ${model.epoch}`
-                                : isRunning
-                                  ? `${model.label} (pending)`
-                                  : `${model.label} (not started)`}
-                        {hasChart && (
-                          <LineChart className="h-3 w-3 ml-auto opacity-60" />
-                        )}
+            {/* Per-model progress (a queue: grouped by skeleton) */}
+            {queueGroups
+              ? queueGroups
+                  .filter((g) => g.models.length > 0)
+                  .map((g) => (
+                    <div key={g.tag} className="space-y-1" data-testid={`queue-models-${g.tag}`}>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        {g.name}
                       </div>
-                    );
-                  })()}
-
-                  {/* Progress bar */}
-                  <div className="h-1.5 w-full rounded-full bg-secondary overflow-hidden mb-1">
-                    <div
-                      className={`h-full transition-all duration-300 ${
-                        isFailed
-                          ? "bg-destructive"
-                          : isCancelled
-                            ? "bg-muted-foreground/40"
-                            : isCompleted
-                              ? "bg-green-500"
-                              : "bg-primary"
-                      }`}
-                      style={{
-                        width: `${Math.max(0, Math.min(100, pct))}%`,
-                      }}
-                    />
-                  </div>
-
-                  {/* Stats */}
-                  {(isCurrent || isCompleted || isFailed || isCancelled) && (
-                    <div className="flex justify-between text-[10px] text-muted-foreground mb-1">
-                      <span>
-                        {model.epoch} / {model.maxEpochs} epochs
-                      </span>
-                      {model.loss != null && (
-                        <span>loss: {model.loss.toFixed(4)}</span>
-                      )}
+                      {g.models.map((model, k) => renderModelProgress(model, g.offset + k))}
                     </div>
-                  )}
+                  ))
+              : models.map((model, i) => renderModelProgress(model, i))}
 
-                </div>
-              );
-            })}
 
             {/* Single shared log terminal */}
             {log.length > 0 && (
@@ -2455,6 +2535,15 @@ function TrainingPanelContent() {
         </>
       )}
 
+      <StopEarlyQueueDialog
+        open={stopPrompt !== null}
+        skeleton={stopPrompt?.skeleton ?? ""}
+        nextSkeleton={stopPrompt?.next ?? ""}
+        onContinue={() => answerStopPrompt(false)}
+        onStopQueue={() => answerStopPrompt(true)}
+        onClose={() => setStopPrompt(null)}
+      />
+
       <LogTerminalDialog
         open={logDialogOpen}
         onOpenChange={setLogDialogOpen}
@@ -2467,17 +2556,17 @@ function TrainingPanelContent() {
         onOpenChange={(o) => {
           if (!o) setViewerIndex(null);
         }}
-        model={viewerIndex !== null ? (models[viewerIndex] ?? null) : null}
+        model={viewerIndex !== null ? (shownModels[viewerIndex] ?? null) : null}
         startedAt={startedAt}
         status={status}
         errorLines={stderrTail}
         isActive={
           viewerIndex !== null &&
-          viewerIndex === currentModelIndex &&
+          viewerIndex === shownCurrentIndex &&
           isRunning &&
           !inferenceRunning
         }
-        onStopEarly={() => stopTraining()}
+        onStopEarly={requestStopEarly}
         onCancel={() => cancelTraining()}
       />
 
