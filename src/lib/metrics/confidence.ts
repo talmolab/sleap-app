@@ -77,6 +77,21 @@ function sameRow(d: (number | null)[], row: readonly (number | null)[]): boolean
 }
 
 /**
+ * The skeleton a run's metrics columns describe, in a ground-truth file with
+ * several: the one with `nCols` nodes (pose metrics have one column per node),
+ * else the one most user instances use.
+ */
+function scoredSkeleton(gt: Labels, nCols: number | null): Labels["skeletons"][number] | undefined {
+  const byCols = nCols === null ? [] : gt.skeletons.filter((sk) => sk.nodes.length === nCols);
+  if (byCols.length === 1) return byCols[0];
+  const uses = new Map<Labels["skeletons"][number], number>();
+  for (const lf of gt.labeledFrames)
+    for (const inst of lf.instances) if (!(inst instanceof PredictedInstance)) uses.set(inst.skeleton, (uses.get(inst.skeleton) ?? 0) + 1);
+  const pool = byCols.length > 1 ? byCols : gt.skeletons;
+  return pool.reduce((best, sk) => ((uses.get(sk) ?? 0) > (uses.get(best) ?? 0) ? sk : best), pool[0]);
+}
+
+/**
  * Link each metrics row to the prediction it scored, and gather the run's
  * scores. `centroid`: the run is a centroid model (one point per prediction,
  * compared with the ground truth's centroid).
@@ -87,8 +102,12 @@ export function linkPredictions(
   pr: Labels,
   centroid = false,
 ): ConfidenceData {
-  const gtNodes = gt.skeletons[0]?.nodes.map((n) => n.name) ?? [];
   const nCols = dist_.dists.reduce((n, r) => Math.max(n, r.length), 0);
+  // A model is trained on one skeleton, so its run's ground truth normally
+  // has one. A file that carries others too (a run from before per-skeleton
+  // training, on a multi-skeleton project) is matched by the metrics' columns.
+  const gtSkeleton = gt.skeletons.length > 1 ? scoredSkeleton(gt, centroid ? null : nCols) : gt.skeletons[0];
+  const gtNodes = gtSkeleton?.nodes.map((n) => n.name) ?? [];
 
   // Prediction point j for metrics column j (by node name; a centroid model has one point).
   const colMap = new Map<Instance["skeleton"], number[]>();

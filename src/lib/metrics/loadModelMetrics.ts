@@ -424,7 +424,9 @@ export function parseTrainingConfig(yamlText: string): TrainingConfigInfo {
     }
   }
 
-  // Node names from the first skeleton.
+  // Node names from the config's skeleton: a model trains one skeleton (a
+  // multi-skeleton project trains one model set per skeleton), so the first
+  // is the model's.
   let nodeNames: string[] | null = null;
   const skeletons = dataConfig.skeletons;
   if (Array.isArray(skeletons) && skeletons.length > 0) {
