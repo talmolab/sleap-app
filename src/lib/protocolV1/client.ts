@@ -60,6 +60,23 @@ import {
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const WORKER_HELLO_DOMAIN_PREFIX = "sleap-connect:v2:worker-hello:";
+const PAIR_CHECK_DOMAIN_PREFIX = "sleap-connect:v2:pair-check:";
+
+/** `hello.features` entry: the worker answers `pair.check` (sleap-connect `pair_check`). */
+export const FEATURE_PAIR_CHECK = "pair_check";
+
+/**
+ * The `pair.check` digest: lowercase-hex SHA-256 of
+ * `"sleap-connect:v2:pair-check:" + workerNonce + ":" + secret`
+ * (sleap-connect `pair_check_digest`).
+ */
+export async function pairCheckDigest(workerNonce: string, secret: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${PAIR_CHECK_DOMAIN_PREFIX}${workerNonce}:${secret}`);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  let hex = "";
+  for (const b of digest) hex += b.toString(16).padStart(2, "0");
+  return hex;
+}
 
 /**
  * The subset of the `WebSocket` interface this client needs. Lets tests
@@ -390,6 +407,8 @@ export class WorkerClient {
   private _ownNonce: string | null = null;
   // The worker's validated blob-serving HTTP port (1..65535), if announced.
   private _peerBlobPort: number | null = null;
+  // What the worker announced in `hello.features` (empty for older workers).
+  private _peerFeatures: readonly string[] = [];
 
   private _connectWaiter: { resolve: () => void; reject: (e: Error) => void } | null = null;
 
@@ -445,6 +464,11 @@ export class WorkerClient {
   /** The worker's blob-serving HTTP port, if it announced one (spec §6.3). */
   get peerBlobPort(): number | null {
     return this._peerBlobPort;
+  }
+
+  /** What the worker announced in `hello.features` — usable before pairing. Empty for older workers. */
+  get peerFeatures(): readonly string[] {
+    return this._peerFeatures;
   }
 
   /**
@@ -576,6 +600,25 @@ export class WorkerClient {
     );
     await this._request("pair.claim", { secret, node_id: this._identity.nodeId, sig });
     this._state = "authenticated";
+  }
+
+  /**
+   * `pair.check` — whether the worker holds `secret` as a pending pairing
+   * secret, without sending it or using it up. Sends only
+   * SHA-256(`"sleap-connect:v2:pair-check:" + workerNonce + ":" + secret`),
+   * bound to this connection. Only for workers announcing
+   * {@link FEATURE_PAIR_CHECK} in `hello.features`.
+   */
+  async pairCheck(secret: string): Promise<boolean> {
+    if (!isValidNonce(this._peerNonce)) {
+      throw new WorkerProtocolError(
+        INTERNAL,
+        "pairCheck() called before a valid hello handshake completed",
+      );
+    }
+    const secretHash = await pairCheckDigest(this._peerNonce, secret);
+    const result = await this._request("pair.check", { secret_hash: secretHash });
+    return result.pending === true;
   }
 
   /** Re-prove identity on an already-paired connection (protocol v2 domain-separated signature). */
@@ -1041,6 +1084,7 @@ export class WorkerClient {
         const p = hello.blob_port;
         this._peerBlobPort =
           typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 65535 ? p : null;
+        this._peerFeatures = hello.features ?? [];
         this._state = "unauthenticated";
         this._connectWaiter?.resolve();
         this._connectWaiter = null;

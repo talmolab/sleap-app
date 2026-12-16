@@ -49,6 +49,8 @@ export interface FakeWorkerOptions {
   protoMax?: number;
   /** Announced as `hello.blob_port`; omit to leave it unset. */
   blobPort?: number;
+  /** Announced as `hello.features`; omit to leave it unset (an older worker). */
+  features?: string[];
   handleRequest?: FakeRequestHandler;
   /**
    * Overrides `hello.proof` (symmetric auth). Default: real Ed25519 signature
@@ -85,6 +87,7 @@ export class FakeWorkerSocket implements WebSocketLike {
   readonly protoMin: number;
   readonly protoMax: number;
   readonly blobPort: number | undefined;
+  readonly features: string[] | undefined;
   private readonly _usingDefaultKeyPair: boolean;
   private readonly _proofOverride: string | null | undefined;
   private readonly _handleRequest: FakeRequestHandler;
@@ -98,6 +101,7 @@ export class FakeWorkerSocket implements WebSocketLike {
     this.protoMin = opts.protoMin ?? 2;
     this.protoMax = opts.protoMax ?? 2;
     this.blobPort = opts.blobPort;
+    this.features = opts.features;
     this._handleRequest = opts.handleRequest ?? defaultHandleRequest;
     this._refuseHelloWith = opts.refuseHelloWith;
   }
@@ -157,6 +161,7 @@ export class FakeWorkerSocket implements WebSocketLike {
           node_id: this.workerNodeId,
           nonce: this.workerNonce,
           ...(this.blobPort !== undefined ? { blob_port: this.blobPort } : {}),
+          ...(this.features !== undefined ? { features: this.features } : {}),
           ...(proof !== undefined && proof !== null ? { proof } : {}),
         }),
       });

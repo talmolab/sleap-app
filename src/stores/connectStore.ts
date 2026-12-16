@@ -1144,6 +1144,8 @@ function startSharedInviteSession(): void {
           if (gen !== sharedInviteGeneration) return;
           useConnectStore.setState({ inviteError: message });
         },
+        isKnownWorker: (nodeId) =>
+          useConnectStore.getState().pairedWorkers.some((w) => w.nodeId === nodeId),
       }),
     )
     .then((created) => {

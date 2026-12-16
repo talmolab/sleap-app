@@ -177,9 +177,9 @@ export function WorkerQuickStart({
 
   const armPollingIfLocalMode = useCallback(() => {
     if (!enableInvite || !inviteSession || inviteExpired) return;
-    if (effectiveCommandMode === "local" && !inviteSession.localPollingArmed) {
-      armInviteLocalPolling();
-    }
+    // Always re-arm on a copy: it also lets a worker that was approved before
+    // it had SLEAP's code be asked again.
+    if (effectiveCommandMode === "local") armInviteLocalPolling();
   }, [enableInvite, inviteSession, inviteExpired, effectiveCommandMode, armInviteLocalPolling]);
 
   const handleCopy = async () => {
