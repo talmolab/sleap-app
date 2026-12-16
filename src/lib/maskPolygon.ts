@@ -1,7 +1,8 @@
 /**
- * Geometry for the mask polygon tool: turning a drawn polygon into mask
- * pixels, adding it to or cutting it from a mask, and finding the mask under
- * a point. Pure, so it's unit-tested without a canvas.
+ * Geometry for editing masks with the polygon tool: turning a drawn polygon
+ * into mask pixels, adding it to or cutting it from a mask, and finding the
+ * mask under a point. (A plain polygon becomes a vector ROI; see
+ * roiGeometry.ts.) Pure, so it's unit-tested without a canvas.
  *
  * Polygons are in source (full-frame) coordinates. A mask is a raster in its
  * own pixel grid, placed by `scale` / `offset` (`source = maskPx / scale +
@@ -141,10 +142,10 @@ export type PolygonAction =
 
 /**
  * Decide what a finished polygon does, from the modifiers held at its first
- * click and the selected mask. As in labelroi, every polygon is its own mask
- * by default, whatever is selected. Alt cuts it from the selected mask (with
- * nothing selected there's nothing to cut). Shift adds it to the selected mask,
- * for one animal in several pieces (with nothing selected, a new mask).
+ * click and the selected mask. By default a polygon is new (a vector ROI),
+ * whatever is selected. Alt cuts it from the selected mask (with nothing
+ * selected there's nothing to cut). Shift adds it to the selected mask, for
+ * one animal in several pieces (with nothing selected, a new ROI).
  */
 export function polygonAction(
   mods: { cut: boolean; add: boolean },

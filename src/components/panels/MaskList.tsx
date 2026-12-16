@@ -1,17 +1,17 @@
 /**
  * Segmentation masks on the current frame (#155), listed under the box table.
  *
- * Works like the mask / ROI lists in the vibes apps (sam3-segmenter,
- * labelroi): each row has the mask's canvas color, an editable name, and a
- * delete button; hovering a row highlights the mask on the canvas; clicking
- * selects it (click again to deselect). As in labelroi, each polygon is its
- * own mask; with a mask selected, Shift adds a polygon to it and Alt cuts.
- * As in sam3-segmenter, a mask can start a new object track.
+ * Works like the object list in the vibes sam3-segmenter app: each row has
+ * the mask's canvas color, an editable name, and a delete button; hovering a
+ * row highlights the mask on the canvas; clicking selects it (click again to
+ * deselect); a mask can start a new object track. Masks come from predictions
+ * or from ROIs (ROI list → Mask); with a mask selected, a polygon drawn with
+ * Shift adds to it and one drawn with Alt cuts from it.
  * Also, like the box list: category, track, linked pose instance, and accept /
  * reject for predicted masks. Every edit is one undo step.
  */
 import { useEffect, useState } from "react";
-import { Check, Pentagon, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { PredictedSegmentationMask, type SegmentationMask } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { commandContext } from "@/commands";
@@ -44,7 +44,7 @@ const MASK_COLUMNS: { label: string; tip: string; right?: boolean }[] = [
 ];
 
 /** Text cell edited in place; commits on Enter / blur, Esc reverts. */
-function EditableText({
+export function EditableText({
   value,
   placeholder,
   label,
@@ -82,11 +82,9 @@ export function maskImageArea(mask: SegmentationMask): number {
   return Math.round(mask.area / (mask.scale[0] * mask.scale[1]));
 }
 
-/** What the next polygon will do, shown above the list while the tool is on. */
-export function polygonHint(selected: number | null): string {
-  return selected === null
-    ? "Polygon tool on: each polygon is a new mask"
-    : `Each polygon is a new mask; Shift adds to mask ${selected + 1}, Alt cuts from it`;
+/** What a polygon can do to the selected mask, shown above the list while the tool is on. */
+export function polygonHint(selected: number): string {
+  return `Shift adds a polygon to mask ${selected + 1}, Alt cuts one from it`;
 }
 
 const NEW_TRACK = -2;
@@ -94,14 +92,14 @@ const NEW_TRACK = -2;
 export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }) {
   const labels = useAppStore((s) => s.labels);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
-  const maskPolygonMode = useAppStore((s) => s.maskPolygonMode);
+  const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const swatches = useAppStore((s) => s.maskSwatches);
   // Re-render after in-place edits.
   useAppStore((s) => s.editSeq);
   useAppStore((s) => s.overlayVersion);
 
   const masks = labeledFrame?.masks ?? [];
-  if (masks.length === 0 && !maskPolygonMode) return null;
+  if (masks.length === 0) return null;
   const tracks = labels?.tracks ?? [];
   const select = "h-6 shrink-0 rounded border border-input bg-background px-1 text-xs";
   const setHover = (i: number | null) => useAppStore.getState().set("hoveredMaskIdx", i);
@@ -110,22 +108,11 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
     <div className="shrink-0 border-t">
       <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
         <span>Masks ({masks.length})</span>
-        {maskPolygonMode && <span className="truncate text-[11px]">{polygonHint(selectedMaskIdx)}</span>}
-        <span className="ml-auto flex gap-1">
-          <Button
-            variant={maskPolygonMode ? "default" : "subtle"}
-            size="xs"
-            aria-pressed={maskPolygonMode}
-            title="Polygon tool (L): click points on the frame to draw a mask"
-            onClick={() => useAppStore.getState().toggle("maskPolygonMode")}
-          >
-            <Pentagon /> Draw
-          </Button>
-        </span>
+        {polygonToolMode && selectedMaskIdx !== null && (
+          <span className="truncate text-[11px]">{polygonHint(selectedMaskIdx)}</span>
+        )}
       </div>
-      {masks.length === 0 ? (
-        <p className="px-2 pb-2 text-xs text-muted-foreground">No masks on this frame.</p>
-      ) : (
+      {(
         <div
           className="max-h-48 overflow-auto pb-1 [&_[data-slot=table-container]]:overflow-visible"
           onMouseLeave={() => setHover(null)}
@@ -156,9 +143,10 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                     data-state={selectedMaskIdx === i ? "selected" : undefined}
                     className="cursor-pointer text-xs"
                     onMouseEnter={() => setHover(i)}
-                    onClick={() =>
-                      useAppStore.getState().set("selectedMaskIdx", selectedMaskIdx === i ? null : i)
-                    }
+                    onClick={() => {
+                      useAppStore.getState().set("selectedMaskIdx", selectedMaskIdx === i ? null : i);
+                      useAppStore.getState().set("selectedRoiKey", null);
+                    }}
                   >
                     <TableCell className="px-1.5 py-0.5 text-right tabular-nums text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
