@@ -1,8 +1,15 @@
 /**
  * Label QC's incomplete-frame check on a project with several skeletons
  * (e.g. three mice and two pellets per frame): each skeleton gets its own
- * expected count per video, so a frame missing a pellet is flagged as that,
- * and mice and pellets aren't pooled into one "expected ~5".
+ * expected count per video, so mice and pellets aren't pooled into one
+ * "expected ~5".
+ *
+ * A frame with none of a skeleton means that skeleton isn't labeled there
+ * (pellet-only frames, frames with only predictions), not that it is
+ * missing: only a partial count (some, but fewer than expected) is flagged,
+ * and the expected count is the median over the frames that have it. The
+ * cost: a frame whose pellet is labeled but whose mice were all forgotten
+ * is not flagged.
  */
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { sameSkeletonStructure } from "@/lib/skeletonStructure";
@@ -35,13 +42,13 @@ export function perSkeletonIncomplete(reference: readonly FrameLike[]): ((lf: Fr
     return c;
   };
   const perFrame = reference.map(counts);
-  const expected = groups.map((_, g) => medianCount(perFrame.map((c) => c[g])));
+  const expected = groups.map((_, g) => medianCount(perFrame.map((c) => c[g]).filter((n) => n > 0)));
   const name = (sk: Skeleton, g: number) => sk.name?.trim() || `skeleton ${g + 1}`;
 
   return (lf) => {
     const c = counts(lf);
     const short = groups.flatMap((sk, g) =>
-      Number.isFinite(expected[g]) && isIncompleteFrame(c[g], expected[g])
+      c[g] > 0 && Number.isFinite(expected[g]) && isIncompleteFrame(c[g], expected[g])
         ? [`${c[g]} ${name(sk, g)} instance(s); expected ~${expected[g]}`]
         : [],
     );

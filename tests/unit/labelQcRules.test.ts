@@ -91,8 +91,23 @@ describe("instance-level rules", () => {
     expect(visibleNodeCount([[0, 0], [Number.NaN, Number.NaN], [1, 1]])).toBe(2);
   });
   it("isSparseInstance flags fewer than minVisible visible nodes", () => {
-    expect(isSparseInstance([[0, 0]], 2)).toBe(true);
+    const N = Number.NaN;
+    expect(isSparseInstance([[0, 0], [N, N], [N, N]], 2)).toBe(true);
     expect(isSparseInstance([[0, 0], [1, 1]], 2)).toBe(false);
+  });
+  it("a 1-node skeleton (a pellet) is never sparse when its node is visible", () => {
+    expect(isSparseInstance([[0, 0]], 2)).toBe(false);
+    expect(isSparseInstance([[0, 0]], 5)).toBe(false);
+  });
+  it("a small skeleton is capped at its own node count", () => {
+    const N = Number.NaN;
+    // 2 nodes under a threshold of 3: both visible is the most it can show.
+    expect(isSparseInstance([[0, 0], [1, 1]], 3)).toBe(false);
+    // One of its 2 nodes hidden still counts as sparse.
+    expect(isSparseInstance([[0, 0], [N, N]], 3)).toBe(true);
+    expect(isSparseInstance([[0, 0], [N, N]], 2)).toBe(true);
+    // Skeletons larger than the threshold are judged as before.
+    expect(isSparseInstance([[0, 0], [1, 1], [N, N]], 3)).toBe(true);
   });
   it("isEmptyInstance flags all-NaN / no visible points", () => {
     expect(isEmptyInstance([[Number.NaN, Number.NaN]])).toBe(true);
@@ -157,7 +172,7 @@ describe("instance-level rules with nodes not labeled", () => {
       expect(isEmptyInstance(allLabeled(rows))).toBe(isEmptyInstance(rows));
       expect(hasNoLabeledNodes(allLabeled(rows))).toBe(false);
     }
-    // A one-node instance stays sparse at the default setting, as before.
-    expect(isSparseInstance(allLabeled([[0, 0]]), 2)).toBe(true);
+    // One visible node of three stays sparse at the default setting, as before.
+    expect(isSparseInstance(allLabeled([[0, 0], [N, N], [N, N]]), 2)).toBe(true);
   });
 });

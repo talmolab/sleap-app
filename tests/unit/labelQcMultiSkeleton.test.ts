@@ -120,15 +120,33 @@ describe("scoreLabelsAnomaly with several skeletons", () => {
 });
 
 describe("incomplete frames per skeleton", () => {
-  it("expects each skeleton's own count and names the one missing", () => {
+  it("a skeleton absent from a frame isn't labeled there: no flag", () => {
     const { labels, mouse, video } = threeSkeletonProject();
     const short = new LabeledFrame({ video, frameIdx: 50 });
     short.instances.push(placedInstance(mouse, [1, 1])); // no rat, no pellet
     labels.labeledFrames.push(short);
     const check = perSkeletonIncomplete(labels.labeledFrames)!;
     expect(check(labels.labeledFrames[0])).toBeNull();
-    // In the order the frames list them (pellet first here).
-    expect(check(short)).toBe("0 pellet instance(s); expected ~1, 0 rat instance(s); expected ~1 for this video");
+    expect(check(short)).toBeNull();
+  });
+
+  it("flags partial counts against the median of the frames that have the skeleton", () => {
+    const { labels, mouse, video } = threeSkeletonProject();
+    // Two mice on each frame (12 frames), then pellet-only frames that must not lower the median.
+    for (const lf of labels.labeledFrames) lf.instances.push(placedInstance(mouse, [400, 40]));
+    const pelletOnly = (f: number) => {
+      const lf = new LabeledFrame({ video, frameIdx: f });
+      lf.instances.push(placedInstance(labels.skeletons[2], [300, 300]));
+      return lf;
+    };
+    for (let f = 20; f < 40; f++) labels.labeledFrames.push(pelletOnly(f));
+    const oneMouse = new LabeledFrame({ video, frameIdx: 50 });
+    oneMouse.instances.push(placedInstance(mouse, [1, 1]), placedInstance(labels.skeletons[1], [9, 9]));
+    labels.labeledFrames.push(oneMouse);
+    const check = perSkeletonIncomplete(labels.labeledFrames)!;
+    expect(check(labels.labeledFrames[20])).toBeNull();
+    // Rat and pellet absent (not labeled here); 1 of ~2 mice is partial.
+    expect(check(oneMouse)).toBe("1 mouse instance(s); expected ~2 for this video");
   });
 
   it("is off with one skeleton (the pooled check applies)", () => {
@@ -136,16 +154,29 @@ describe("incomplete frames per skeleton", () => {
     expect(perSkeletonIncomplete(labels.labeledFrames)).toBeNull();
   });
 
-  it("runLabelQc flags a frame missing a pellet, and not a full one or a negative frame", () => {
-    const { labels, mouse, rat, video } = threeSkeletonProject();
-    const noPellet = new LabeledFrame({ video, frameIdx: 60 });
-    noPellet.instances.push(placedInstance(mouse, [5, 5]), placedInstance(rat, [9, 9]));
-    const negative = new LabeledFrame({ video, frameIdx: 61, isNegative: true });
-    labels.labeledFrames.push(noPellet, negative);
-    const incomplete = runLabelQc(labels).filter((f) => f.kind === "incomplete_frame");
-    expect(incomplete.map((f) => [f.frameIdx, f.message])).toEqual([
-      [60, "0 pellet instance(s); expected ~1 for this video"],
+  it("runLabelQc: mice + pellets, pellet-only frames and pellets aren't flagged; a lone mouse is", () => {
+    const mouse = new Skeleton({ nodes: ["head", "body", "tail"], name: "mouse" });
+    mouse.addEdge(mouse.nodes[0], mouse.nodes[1]);
+    mouse.addEdge(mouse.nodes[1], mouse.nodes[2]);
+    const pellet = new Skeleton({ nodes: ["centroid"], name: "pellet" });
+    const video = new Video({ filename: "arena.mp4", backendMetadata: { shape: [100, 480, 640, 3] }, openBackend: false });
+    const labels = new Labels({ videos: [video], skeletons: [mouse, pellet] });
+    const frame = (f: number, mice: number, pellets: number, negative = false) => {
+      const lf = new LabeledFrame({ video, frameIdx: f, isNegative: negative });
+      for (let m = 0; m < mice; m++) lf.instances.push(placedInstance(mouse, [100 + 50 * m, 100 + f]));
+      for (let p = 0; p < pellets; p++) lf.instances.push(placedInstance(pellet, [300, 300 + f]));
+      labels.labeledFrames.push(lf);
+    };
+    for (let f = 0; f < 4; f++) frame(f, 2, 1); // both
+    for (let f = 10; f < 18; f++) frame(f, 0, 1); // pellet only (the 8 false alarms)
+    for (let f = 20; f < 24; f++) frame(f, 2, 0); // mice only
+    frame(30, 1, 1); // a mouse forgotten
+    frame(31, 0, 0, true); // negative
+    const qc = runLabelQc(labels);
+    expect(qc.filter((f) => f.kind === "incomplete_frame").map((f) => [f.frameIdx, f.message])).toEqual([
+      [30, "1 mouse instance(s); expected ~2 for this video"],
     ]);
+    expect(qc.filter((f) => f.kind === "sparse_instance")).toEqual([]);
   });
 });
 

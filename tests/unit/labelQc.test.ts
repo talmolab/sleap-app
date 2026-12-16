@@ -39,8 +39,15 @@ describe("runLabelQc", () => {
   });
 
   it("flags a sparse instance (fewer than minVisible nodes)", () => {
-    const fs = runLabelQc(mockLabels(null, [frame(0, [inst([[1, 1]]), clean(50, 50)])]));
+    const fs = runLabelQc(
+      mockLabels(null, [frame(0, [inst([[1, 1], [Number.NaN, Number.NaN]]), clean(50, 50)])]),
+    );
     expect(fs.find((f) => f.kind === "sparse_instance")).toMatchObject({ instanceIdx: 0 });
+  });
+
+  it("never flags a visible 1-node instance as sparse", () => {
+    const fs = runLabelQc(mockLabels(null, [frame(0, [inst([[1, 1]]), clean(50, 50)])]));
+    expect(kinds(fs)).not.toContain("sparse_instance");
   });
 
   it("flags a negative frame that still has instances", () => {
@@ -59,6 +66,20 @@ describe("runLabelQc", () => {
     const inc = fs.filter((f) => f.kind === "incomplete_frame");
     expect(inc).toHaveLength(1);
     expect(inc[0]).toMatchObject({ frameIdx: 2 });
+  });
+
+  it("one skeleton: a non-negative frame with no instances is still flagged (pooled check unchanged)", () => {
+    const fs = runLabelQc(
+      mockLabels(null, [
+        frame(0, [clean(0, 0), clean(50, 50)]),
+        frame(1, [clean(0, 0), clean(50, 50)]),
+        frame(2, [clean(0, 0), clean(50, 50)]),
+        frame(3, []),
+      ]),
+    );
+    expect(fs.filter((f) => f.kind === "incomplete_frame").map((f) => [f.frameIdx, f.message])).toEqual([
+      [3, "0 instance(s); expected ~2 for this video"],
+    ]);
   });
 
   it("does not flag an empty negative frame as incomplete (#489)", () => {
@@ -113,7 +134,7 @@ describe("runLabelQc", () => {
     // otherwise be flagged (sparse: a single visible node). QC targets labels,
     // not predictions (matching PyQt's user_instances), so nothing is flagged.
     const fs = runLabelQc(
-      mockLabels(null, [frame(0, [clean(0, 0), predInst([[1, 1]])])]),
+      mockLabels(null, [frame(0, [clean(0, 0), predInst([[1, 1], [Number.NaN, Number.NaN]])])]),
     );
     expect(kinds(fs)).not.toContain("sparse_instance");
     expect(fs).toEqual([]);
@@ -123,7 +144,7 @@ describe("runLabelQc", () => {
     // Predicted instance FIRST, then a sparse user instance: the user instance
     // is index 0 among userInstances even though it's index 1 in `instances`.
     const fs = runLabelQc(
-      mockLabels(null, [frame(0, [predInst([[9, 9], [9, 9]]), inst([[1, 1]])])]),
+      mockLabels(null, [frame(0, [predInst([[9, 9], [9, 9]]), inst([[1, 1], [Number.NaN, Number.NaN]])])]),
     );
     expect(fs.find((f) => f.kind === "sparse_instance")).toMatchObject({
       frameIdx: 0,
