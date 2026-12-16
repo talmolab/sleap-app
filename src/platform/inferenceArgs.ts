@@ -17,6 +17,7 @@ import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { comparePep440Versions } from "@/lib/sleapNnVersion";
 import {
   classicTrackingExtraArgs,
+  configForBoxTracking,
   isMotTracker,
   legacyTrackCommandProblem,
   motTrackingArgs,
@@ -337,9 +338,11 @@ export function mergeOptionsFor(config: Pick<InferenceConfig, "excludeUserLabele
  * `"random_video"` needs `sampledFrames`).
  */
 export function buildInferenceArgs(
-  config: InferenceConfig,
+  requested: InferenceConfig,
   opts: BuildInferenceArgsOptions
 ): string[] {
+  // A box detector's run tracks its boxes by IoU, without the pose-only clean-ups.
+  const config = configForBoxTracking(requested);
   const {
     dataPath,
     outputPath,
@@ -551,11 +554,11 @@ export function buildInferenceArgs(
     args.push("--ensure_grayscale");
   }
 
-  // Tracking. sleap-nn's tracker works on poses and masks, and rejects a box
-  // detector's output ("Tracking is not supported for bounding-box detectors"),
-  // so a detector-only run never asks for it (track-only runs have no model).
-  // A Centroid Only run that writes centroids can't be tracked either: sleap-nn
-  // tracks instances ("Tracking is incompatible with emit_centroid=...").
+  // Tracking. A box detector's run tracks its boxes (sleap-nn >= 0.4.0a6; the
+  // classic tracker gets `--features bboxes --scoring_method iou`, see
+  // configForBoxTracking). A Centroid Only run that writes centroids can't be
+  // tracked: sleap-nn tracks instances ("Tracking is incompatible with
+  // emit_centroid=...").
   if (runTracks(config) && isMotTracker(config.trackerMethod)) {
     // A MOT tracker (sleap-nn >= 0.3.5) refuses every classic-tracker flag
     // given on the command line, even at its default: send only its own.

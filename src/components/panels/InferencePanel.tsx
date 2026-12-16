@@ -70,10 +70,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  BOX_TRACKING_NOTE,
   CLASSIC_TRACKER_INFO,
   CLASSIC_TRACKER_METHODS,
   configForNodeCount,
   isMotTracker,
+  MIN_SLEAP_NN_BBOX_TRACKING_VERSION,
   MIN_SLEAP_NN_MOT_TRACKER_VERSION,
   MOT_PRESET_KEYS,
   MOT_TRACKER_INFO,
@@ -456,6 +458,7 @@ function TrackingFields({
   trackOnly = false,
   trackingUnavailable = false,
   unavailableHint,
+  boxes = false,
   nodeCount,
   kalmanNodes,
 }: {
@@ -463,10 +466,15 @@ function TrackingFields({
   set: (patch: Partial<TrackingValues>) => void;
   disabled: boolean;
   trackOnly?: boolean;
-  /** A box detector alone: sleap-nn tracks poses, not boxes. */
+  /** The run can't be tracked (e.g. Centroid Only writing centroids). */
   trackingUnavailable?: boolean;
-  /** Why tracking is unavailable, when it isn't a box detector. */
+  /** Why tracking is unavailable. */
   unavailableHint?: string;
+  /**
+   * A box detector alone: sleap-nn tracks its boxes by IoU, so the pose-only
+   * options (similarity, Flow / Kalman, the clean-ups) don't apply.
+   */
+  boxes?: boolean;
   /** The skeleton's node count, when known (1 = matched by point distance only). */
   nodeCount?: number;
   /** The Kalman "Tracked nodes" control. */
@@ -485,8 +493,10 @@ function TrackingFields({
         hint={trackOnly
           ? "Always on in track-only mode."
           : trackingUnavailable
-            ? (unavailableHint ?? "Not available for a box detector alone: sleap-nn tracks poses, not boxes. Use Top-Down (Box Crops) to track.")
-            : "Connect predicted instances across frames to maintain identity over time."}
+            ? (unavailableHint ?? "Not available for this run.")
+            : boxes
+              ? `Connect predicted boxes across frames to maintain identity over time. ${BOX_TRACKING_NOTE} Needs sleap-nn ≥ ${MIN_SLEAP_NN_BBOX_TRACKING_VERSION}.`
+              : "Connect predicted instances across frames to maintain identity over time."}
         checked={trackOnly || (v.tracking && !trackingUnavailable)} onChange={(x) => set({ tracking: x })} disabled={disabled || trackOnly || trackingUnavailable} />
       {(trackOnly || (v.tracking && !trackingUnavailable)) && (
         <>
@@ -498,7 +508,11 @@ function TrackingFields({
                 <SelectGroup>
                   <SelectLabel className="text-[10px]">Classic tracker</SelectLabel>
                   {CLASSIC_TRACKER_METHODS.map((m) => (
-                    <SelectItem key={m} value={m} title={CLASSIC_TRACKER_INFO[m].hint}>{CLASSIC_TRACKER_INFO[m].label}</SelectItem>
+                    <SelectItem key={m} value={m}
+                      disabled={boxes && m !== "simple"}
+                      title={boxes && m !== "simple" ? "Moves keypoints: not for a box detector's boxes." : CLASSIC_TRACKER_INFO[m].hint}>
+                      {CLASSIC_TRACKER_INFO[m].label}
+                    </SelectItem>
                   ))}
                 </SelectGroup>
                 <SelectSeparator />
@@ -516,6 +530,8 @@ function TrackingFields({
           )}
           {mot ? (
             <TrackerOptionRow field={trackerField("motSimilarity")} {...row} />
+          ) : boxes ? (
+            <p className="text-[10px] text-muted-foreground" data-testid="tracking-boxes-note">{BOX_TRACKING_NOTE}</p>
           ) : (
             <div className="flex items-center justify-between gap-2">
               <FieldLabel label="Similarity" hint="Metric for comparing instances across frames. OKS uses keypoint positions, IoU uses bounding boxes, Centroids uses center distance." />
@@ -589,9 +605,11 @@ function TrackingFields({
             <NumField label="Robust (quantile)" value={v.robust} onChange={(x) => set({ robust: x })}
               hint="If between 0 and 1 (exclusive), uses a robust quantile similarity score instead of the plain max across matched keypoints — 0.95 is a good starting value. Leave at 1 to use max similarity (non-robust)."
               min={0} max={1} step={0.05} disabled={disabled} />
+            {!boxes && (
             <Check label="Connect single-frame breaks" checked={v.connectSingleBreaks}
               hint="When Max Tracks is set (Local Queues matching), reconnects a track break where exactly one track is lost and exactly one new track is spawned in the same frame — fixes brief detection dropouts without merging unrelated tracks."
               onChange={(x) => set({ connectSingleBreaks: x })} disabled={disabled} />
+            )}
             <NumField label="Min match points" value={v.minMatchPoints} onChange={(x) => set({ minMatchPoints: x })}
               hint="Minimum number of non-missing keypoints an instance needs to be considered a valid match candidate."
               min={0} disabled={disabled} />
@@ -612,18 +630,22 @@ function TrackingFields({
             <NullableNumField label="Target instance count" value={v.trackingTargetInstanceCount}
               hint="Target number of instances to track per frame. Required by Kalman filtering and Pre-cull; auto-derived from Max Tracks/Max Instances if left empty."
               onChange={(x) => set({ trackingTargetInstanceCount: x })} min={1} max={100} placeholder="Auto" disabled={disabled} />
+            {!boxes && (
             <Check label="Pre-cull to target" checked={v.trackingPreCullToTarget}
               hint="Before tracking, discard detections above the target instance count for that frame."
               onChange={(x) => set({ trackingPreCullToTarget: x })} disabled={disabled} />
-            {v.trackingPreCullToTarget && (
+            )}
+            {!boxes && v.trackingPreCullToTarget && (
               <NumField label="Pre-cull IoU threshold" value={v.trackingPreCullIouThreshold} onChange={(x) => set({ trackingPreCullIouThreshold: x })}
                 hint="IoU threshold used to remove overlapping instances above the target count before tracking."
                 min={0} max={1} step={0.05} disabled={disabled} />
             )}
+            {!boxes && (
             <NullableNumField label="Clean-up instance count" value={v.trackingCleanInstanceCount}
               hint="After tracking, cull instances above this target count per frame — unlike Pre-cull (which trims before tracking), this trims the tracked output. Leave empty to disable."
               onChange={(x) => set({ trackingCleanInstanceCount: x })} min={1} max={100} placeholder="Disabled" disabled={disabled} />
-            {v.trackingCleanInstanceCount != null && (
+            )}
+            {!boxes && v.trackingCleanInstanceCount != null && (
               <NumField label="Clean-up IoU threshold" value={v.trackingCleanIouThreshold} onChange={(x) => set({ trackingCleanIouThreshold: x })}
                 hint="IoU threshold used when culling instances above the clean-up target count after tracking."
                 min={0} max={1} step={0.05} disabled={disabled} />
@@ -1190,13 +1212,12 @@ function InferencePanelContent() {
   });
   const canRun = !isRunning && !isDone && runBlocker === null;
   const isTopDown = pipeline === "top-down" || pipeline === "top-down-id" || pipeline === "top-down-bbox" || pipeline === "top-down-bbox-id";
-  // sleap-nn tracks poses and masks only, not a detector's boxes.
   // A Centroid Only run on a multi-node skeleton writes centroids, which
-  // sleap-nn doesn't track (on a 1-node skeleton it writes instances).
+  // sleap-nn doesn't track (on a 1-node skeleton it writes instances). A box
+  // detector's run tracks its boxes (sleap-nn >= 0.4.0a6).
   // The skeleton's own node count: skeletonNodeNames is empty with several skeletons.
   const centroidOutput = centroidOutputFor(skeleton?.nodes?.length ?? 0);
-  const trackingUnavailable =
-    !trackOnly && (pipeline === "bbox" || (pipeline === "centroid" && centroidOutput === "centroid"));
+  const trackingUnavailable = !trackOnly && pipeline === "centroid" && centroidOutput === "centroid";
 
   // ── Remembered settings (lib/inferenceSettings.ts) ─────────────
   // The panel follows `inferenceSettings` in the app store: restored on mount,
@@ -1514,7 +1535,7 @@ function InferencePanelContent() {
           v={st}
           set={set}
           disabled={isRunning}
-          trackingUnavailable={r.pipeline === "bbox"}
+          boxes={r.pipeline === "bbox"}
           nodeCount={r.skeleton.nodeNames.length}
           kalmanNodes={<NodeCheckboxList nodes={r.skeleton.nodeNames} selected={st.kfNodeIndices}
             onChange={(ix) => set({ kfNodeIndices: ix })} disabled={isRunning} />}
@@ -1902,9 +1923,8 @@ function InferencePanelContent() {
                 disabled={isRunning}
                 trackOnly={trackOnly}
                 trackingUnavailable={trackingUnavailable}
-                unavailableHint={pipeline === "centroid"
-                  ? "Not available for Centroid Only on a skeleton with more than one node: sleap-nn tracks instances, not centroids."
-                  : undefined}
+                unavailableHint="Not available for Centroid Only on a skeleton with more than one node: sleap-nn tracks instances, not centroids."
+                boxes={!trackOnly && pipeline === "bbox"}
                 nodeCount={skeleton?.nodes?.length}
                 kalmanNodes={<NodeCheckboxList nodes={skeletonNodeNames} selected={kfNodeIndices} onChange={setKfNodeIndices} disabled={isRunning} />}
               />

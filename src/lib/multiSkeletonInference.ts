@@ -677,8 +677,6 @@ export function configForSkeletonRun(config: InferenceConfig, run: SkeletonRunSp
     ),
     skeletonRuns: undefined,
   };
-  // sleap-nn tracks poses, not a box detector's boxes.
-  if (run.pipeline === "bbox") cfg.tracking = false;
   return configForNodeCount(cfg, run.nodeCount);
 }
 

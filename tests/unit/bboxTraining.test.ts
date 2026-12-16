@@ -11,6 +11,7 @@ import {
   Labels,
   LabeledFrame,
   PredictedBoundingBox,
+  Track,
   UserBoundingBox,
   Video,
 } from "@talmolab/sleap-io.js";
@@ -40,8 +41,21 @@ import {
 } from "@/lib/modelDiscovery";
 import { resolveSlotConfigSource } from "@/lib/trainedConfigAutoload";
 import { buildInferenceArgs } from "@/platform/inferenceArgs";
+import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
+import {
+  localTrackerOptionsProblem,
+  MIN_SLEAP_NN_BBOX_TRACKING_VERSION,
+  trackingSettingsProblem,
+} from "@/lib/trackerOptions";
+import type { InferenceConfig } from "@/stores/inferenceStore";
+
+/** The tracking fields of a remote (Connect) job for `config`. */
+function trackFieldsOf(config: InferenceConfig) {
+  const ctx = { dataPath: "/w.slp", pathMappings: {}, videoFrameCounts: [10], currentFrameIdx: 0, activeVideoFrameCount: 10 };
+  return buildRemoteTrackSpecs(config, ctx)[0];
+}
 import { CommandContext } from "@/commands/CommandContext";
-import { MergePredictions } from "@/commands/editCommands";
+import { MergePredictions, MergeTracks } from "@/commands/editCommands";
 import { useAppStore } from "@/stores/appStore";
 import { toast } from "@/lib/notify";
 
@@ -360,10 +374,46 @@ describe("box model types: inference", () => {
     expect(pipelineModelsProblem("top-down", ["centroid", "centered_instance"])).toBeNull();
   });
 
-  it("never asks sleap-nn to track a detector's boxes", () => {
-    const args = buildInferenceArgs({ ...base, tracking: true }, { dataPath: "/p.slp", outputPath: "/o.slp" });
-    expect(args).not.toContain("--tracking");
+  it("tracks a detector's boxes by IoU, without the pose-only clean-ups", () => {
+    const args = buildInferenceArgs(
+      {
+        ...base,
+        tracking: true,
+        similarityMethod: "oks",
+        connectSingleBreaks: true,
+        trackingPreCullToTarget: true,
+        trackingCleanInstanceCount: 2,
+      },
+      { dataPath: "/p.slp", outputPath: "/o.slp" },
+    );
+    expect(args).toContain("--tracking");
     expect(args.filter((a) => a === "--model_paths")).toHaveLength(1);
+    const at = args.indexOf("--features");
+    expect(args.slice(at, at + 4)).toEqual(["--features", "bboxes", "--scoring_method", "iou"]);
+    for (const flag of ["--post_connect_single_breaks", "--tracking_pre_cull_to_target", "--tracking_clean_instance_count"]) {
+      expect(args).not.toContain(flag);
+    }
+  });
+
+  it("refuses Flow / Kalman on a detector's boxes, and needs a sleap-nn that tracks boxes", () => {
+    expect(trackingSettingsProblem({ ...base, tracking: true, trackerMethod: "kalman" })).toMatch(/box detector/);
+    expect(trackingSettingsProblem({ ...base, tracking: true, trackerMethod: "flow" })).toMatch(/Pick Simple/);
+    expect(trackingSettingsProblem({ ...base, tracking: true, trackerMethod: "bytetrack" })).toBeNull();
+    expect(trackingSettingsProblem({ ...base, tracking: true, trackerMethod: "simple" })).toBeNull();
+    const cfg = { ...base, tracking: true };
+    expect(localTrackerOptionsProblem([cfg], "0.4.0a5")).toMatch(
+      new RegExp(`box detector's boxes requires sleap-nn >= ${MIN_SLEAP_NN_BBOX_TRACKING_VERSION.replace(/\./g, "\\.")}`),
+    );
+    expect(localTrackerOptionsProblem([cfg], MIN_SLEAP_NN_BBOX_TRACKING_VERSION)).toBeNull();
+    // A top-down-box run tracks poses: no box-tracking requirement.
+    expect(localTrackerOptionsProblem([{ ...cfg, pipeline: "top-down-bbox" }], "0.4.0a5")).toBeNull();
+  });
+
+  it("sends a remote box run the same box tracking settings", () => {
+    const fields = trackFieldsOf({ ...base, tracking: true, similarityMethod: "oks", connectSingleBreaks: true });
+    expect(fields.tracker).toBe("simple");
+    expect(fields.similarity).toBe("iou");
+    expect(fields.connect_single_breaks).toBeUndefined();
   });
 
   it("tracks a top-down-box run's poses, and a track-only run whatever the pipeline", () => {
@@ -426,6 +476,71 @@ describe("box model types: merging predicted boxes", () => {
     expect(current.find({ video: baseVideo, frameIdx: 7 })).toHaveLength(0);
     expect(String(spy.mock.calls.at(-1)?.[0])).toContain("1 box(es)");
     spy.mockRestore();
+  });
+
+  it("keeps a tracked detector run's box tracks, matched to the project's tracks by name", async () => {
+    const baseVideo = video("/base/v.mp4");
+    const mouse = new Track("track_0");
+    const labels = new Labels({
+      labeledFrames: [new LabeledFrame({ video: baseVideo, frameIdx: 9, bboxes: [new UserBoundingBox({ x1: 0, y1: 0, x2: 4, y2: 4, track: mouse })] })],
+      videos: [baseVideo],
+      tracks: [mouse],
+    });
+    useAppStore.getState().setLabels(labels, "base.slp");
+
+    const predVideo = video("/node/v.mp4");
+    const t0 = new Track("track_0");
+    const t1 = new Track("track_1");
+    const box = (x: number, track: Track) =>
+      new PredictedBoundingBox({ x1: x, y1: 3, x2: x + 10, y2: 13, score: 0.9, track, trackingScore: 0.8 });
+    const predictions = new Labels({
+      labeledFrames: [0, 1].map((frameIdx) => new LabeledFrame({ video: predVideo, frameIdx, bboxes: [box(3, t0), box(40, t1)] })),
+      videos: [predVideo],
+      tracks: [t0, t1],
+    });
+    await ctx.execute(MergePredictions, { predictions, mode: "replace", videoTarget: 0 });
+
+    const current = useAppStore.getState().labels as Labels;
+    expect(current.tracks.map((t) => t.name).sort()).toEqual(["track_0", "track_1"]);
+    for (const frameIdx of [0, 1]) {
+      const [lf] = current.find({ video: baseVideo, frameIdx });
+      const byX = [...lf.bboxes].sort((a, b) => a.x1 - b.x1);
+      // The project's own track_0 object, not a duplicate.
+      expect(byX[0].track).toBe(mouse);
+      expect(byX[1].track?.name).toBe("track_1");
+      expect(current.tracks).toContain(byX[1].track as Track);
+      expect(byX[0].trackingScore).toBeCloseTo(0.8);
+    }
+  });
+
+  it("updates the tracks of the project's boxes after a track-only run", async () => {
+    const baseVideo = video("/base/v.mp4");
+    const boxes = [new PredictedBoundingBox({ x1: 3, y1: 3, x2: 13, y2: 13, score: 0.9 }), new PredictedBoundingBox({ x1: 40, y1: 3, x2: 50, y2: 13, score: 0.9 })];
+    const labels = new Labels({ labeledFrames: [new LabeledFrame({ video: baseVideo, frameIdx: 0, bboxes: boxes })], videos: [baseVideo] });
+    useAppStore.getState().setLabels(labels, "base.slp");
+
+    const t0 = new Track("track_0");
+    const t1 = new Track("track_1");
+    const retrackedVideo = video("/base/v.mp4");
+    const retracked = new Labels({
+      labeledFrames: [
+        new LabeledFrame({
+          video: retrackedVideo,
+          frameIdx: 0,
+          bboxes: [
+            new PredictedBoundingBox({ x1: 3, y1: 3, x2: 13, y2: 13, score: 0.9, track: t0, trackingScore: 1 }),
+            new PredictedBoundingBox({ x1: 40, y1: 3, x2: 50, y2: 13, score: 0.9, track: t1, trackingScore: 1 }),
+          ],
+        }),
+      ],
+      videos: [retrackedVideo],
+      tracks: [t0, t1],
+    });
+    await ctx.execute(MergeTracks, { retracked, videoTarget: 0 });
+
+    const current = useAppStore.getState().labels as Labels;
+    expect(boxes.map((b) => b.track?.name)).toEqual(["track_0", "track_1"]);
+    expect(boxes.every((b) => current.tracks.includes(b.track as Track))).toBe(true);
   });
 });
 

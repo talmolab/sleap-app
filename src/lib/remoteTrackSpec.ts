@@ -17,8 +17,10 @@ import {
 } from "@/platform/inferenceArgs";
 import {
   classicTrackingExtraFlags,
+  configForBoxTracking,
   isMotTracker,
   motTrackingFlags,
+  runTracks,
   type TrackerFlag,
 } from "@/lib/trackerOptions";
 
@@ -79,12 +81,11 @@ function trackerFlagFields(flags: readonly TrackerFlag[], skip: readonly string[
 }
 
 /** Model/tracking/filter fields common to every track spec of a run. */
-function trackOptionFields(config: InferenceConfig) {
+function trackOptionFields(requested: InferenceConfig) {
+  // A box detector's run tracks its boxes by IoU, without the pose-only clean-ups.
+  const config = configForBoxTracking(requested);
   const refinement = normalizeIntegralRefinement(config.integralRefinement);
-  const trackOn =
-    config.tracking &&
-    config.pipeline !== "bbox" &&
-    !(config.pipeline === "centroid" && config.centroidOutput === "centroid");
+  const trackOn = runTracks({ ...config, trackOnly: false });
   // A MOT tracker (worker feature "track_options_v3") gets its own settings and
   // none of the classic tracker's: sleap-nn refuses those under a MOT tracker.
   // The same lists build the local argv, so both send the same settings.

@@ -49,6 +49,12 @@ export type CandidatesMethod = (typeof CANDIDATES_METHODS)[number];
 export const MIN_SLEAP_NN_MOT_TRACKER_VERSION = "0.3.5";
 /** First sleap-nn with `--appearance_weight` and `--euclidean_scale`. */
 export const MIN_SLEAP_NN_APPEARANCE_WEIGHT_VERSION = "0.3.4";
+/**
+ * First sleap-nn that tracks a box detector's output: the boxes themselves,
+ * matched by their overlap (IoU). Older versions refuse `--tracking` with a
+ * detector ("Tracking is not supported for bounding-box detectors").
+ */
+export const MIN_SLEAP_NN_BBOX_TRACKING_VERSION = "0.4.0a6";
 
 /** The tracker options added on top of the classic tracker's original set (all part of `InferenceConfig`). */
 export const TRACKER_OPTION_KEYS = [
@@ -642,20 +648,57 @@ export const TRACKER_VALUE_CHECKS: Record<string, (v: unknown) => boolean> = {
 // ── What a run sends ──────────────────────────────────────────────────────────
 
 /**
- * Whether a run sends `--tracking`. sleap-nn's tracker works on poses and
- * masks, and rejects a box detector's output ("Tracking is not supported for
- * bounding-box detectors"), so a detector-only run never asks for it
- * (track-only runs have no model). A Centroid Only run that writes centroids
- * can't be tracked either: sleap-nn tracks instances ("Tracking is
- * incompatible with emit_centroid=...").
+ * Whether a run sends `--tracking`. A Centroid Only run that writes centroids
+ * can't be tracked: sleap-nn tracks instances ("Tracking is incompatible with
+ * emit_centroid=..."). A box detector's run tracks its boxes (sleap-nn >=
+ * {@link MIN_SLEAP_NN_BBOX_TRACKING_VERSION}; see {@link tracksBoxes}).
  */
 export function runTracks(
   config: Pick<InferenceConfig, "tracking" | "trackOnly" | "pipeline" | "centroidOutput">,
 ): boolean {
-  const canTrack =
-    config.trackOnly ||
-    (config.pipeline !== "bbox" && !(config.pipeline === "centroid" && config.centroidOutput === "centroid"));
+  const canTrack = config.trackOnly || !(config.pipeline === "centroid" && config.centroidOutput === "centroid");
   return config.tracking && canTrack;
+}
+
+/**
+ * Whether the run tracks bounding boxes: a box detector alone predicts boxes
+ * and no pose, and sleap-nn then tracks the boxes by their overlap (IoU). A
+ * Top-Down (Box Crops) run tracks its poses; each box takes its pose's track.
+ */
+export function tracksBoxes(config: Pick<InferenceConfig, "trackOnly" | "pipeline">): boolean {
+  return !config.trackOnly && config.pipeline === "bbox";
+}
+
+/** What tracking boxes means, for hints. */
+export const BOX_TRACKING_NOTE =
+  "Boxes are matched across frames by how much they overlap (IoU); each box keeps its track's color.";
+
+/**
+ * `config` as a box detector's run sends it: boxes are matched by IoU (sleap-nn
+ * refuses another classic similarity on boxes), and the pose-only clean-ups
+ * (connect breaks, pre-cull, clean-up count) are left out, as sleap-nn refuses
+ * them on boxes. Settings saved for pose runs then can't break a box run.
+ * Other runs: `config` itself.
+ */
+export function configForBoxTracking<
+  T extends Pick<
+    InferenceConfig,
+    | "trackOnly"
+    | "pipeline"
+    | "similarityMethod"
+    | "connectSingleBreaks"
+    | "trackingPreCullToTarget"
+    | "trackingCleanInstanceCount"
+  >,
+>(config: T): T {
+  if (!tracksBoxes(config)) return config;
+  return {
+    ...config,
+    similarityMethod: "iou",
+    connectSingleBreaks: false,
+    trackingPreCullToTarget: false,
+    trackingCleanInstanceCount: null,
+  };
 }
 
 /** Whether the classic tracker reads `appearanceWeight` (no motion model: sleap-nn refuses the blend with flow / Kalman). */
@@ -769,6 +812,13 @@ export function versionedTrackerOptions(config: InferenceConfig): VersionedOptio
   if (config.linkTracklets) {
     out.push({ label: "Identity linking", minVersion: MIN_SLEAP_NN_MOT_TRACKER_VERSION, without: "turn Identity linking off" });
   }
+  if (tracksBoxes(config)) {
+    out.push({
+      label: "Tracking a box detector's boxes",
+      minVersion: MIN_SLEAP_NN_BBOX_TRACKING_VERSION,
+      without: "turn tracking off",
+    });
+  }
   if (!isMotTracker(config.trackerMethod) && classicBlendsAppearance(config)) {
     out.push({
       label: "Appearance weight",
@@ -857,22 +907,32 @@ export function legacyTrackCommandProblem(config: InferenceConfig): string | nul
  * run, or a Connect worker that applies them.
  *
  *  - Appearance (an appearance MOT tracker, or the classic appearance weight)
- *    needs re-ID vectors from an embedding model. Pose models don't produce
- *    them, so only a Track only run on predictions that carry them can work.
- *    (The classic blend would otherwise fail after the whole inference.)
+ *    needs re-ID vectors from an embedding model. Pose and box models don't
+ *    produce them, so only a Track only run on predictions that carry them can
+ *    work. (The classic blend would otherwise fail after the whole inference.)
+ *  - A box detector's boxes can't be tracked by Flow or Kalman (they move
+ *    keypoints).
  *  - A MOT tracker's low score threshold must not be above its high one.
  *  - The classic appearance weight on a distance score needs a Euclidean scale.
  *
  * `nodeCount`: the skeleton's node count when known (1 node: scored by distance).
  */
-export function trackingSettingsProblem(config: InferenceConfig, nodeCount?: number): string | null {
-  if (!runTracks(config)) return null;
+export function trackingSettingsProblem(requested: InferenceConfig, nodeCount?: number): string | null {
+  if (!runTracks(requested)) return null;
+  // As the run sends it (a box run is matched by IoU).
+  const config = configForBoxTracking(requested);
   const motRun = isMotTracker(config.trackerMethod);
+  if (tracksBoxes(config) && (config.trackerMethod === "flow" || config.trackerMethod === "kalman")) {
+    return (
+      `The ${trackerLabel(config.trackerMethod)} tracker moves keypoints, and a box detector predicts only boxes. ` +
+      "Pick Simple, or a MOT tracker (they have a motion model for boxes)."
+    );
+  }
   const blend = !motRun && classicBlendsAppearance(config);
   if (!config.trackOnly && (isAppearanceTracker(config.trackerMethod) || blend)) {
     const what = motRun ? `The ${trackerLabel(config.trackerMethod)} tracker` : "Appearance weight";
     return (
-      `${what} needs re-ID vectors from an embedding model, which pose models don't produce. ` +
+      `${what} needs re-ID vectors from an embedding model, which pose and box models don't produce. ` +
       (motRun ? "Pick SORT, ByteTrack or OC-SORT, " : "Set Appearance weight to 0, ") +
       "or use Track only on predictions that already carry them."
     );
