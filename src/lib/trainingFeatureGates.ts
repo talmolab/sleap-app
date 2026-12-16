@@ -7,6 +7,12 @@
  */
 
 import { embeddingVersionProblem, embeddingProblems, type EmbeddingSettings } from "@/lib/embeddingModel";
+import {
+  cropHeadExtrasProblems,
+  cropHeadExtrasVersionProblem,
+  simccVariant,
+  type CropHeadExtras,
+} from "@/lib/cropHeadExtras";
 
 interface GateConfig {
   /** A reused (already trained) model: nothing is trained, so nothing to check. */
@@ -15,7 +21,19 @@ interface GateConfig {
   hyperparams?: unknown;
 }
 
-type GateHyperparams = { embedding?: EmbeddingSettings; dataPipeline?: string };
+type GateHyperparams = {
+  embedding?: EmbeddingSettings;
+  dataPipeline?: string;
+  cropExtras?: CropHeadExtras;
+  backbone?: string;
+  vit?: { decoder?: string };
+  cropSize?: number | null;
+  maxStride?: number | null;
+  outputStride?: number;
+};
+
+/** The SimCC decoder applies only to a `pretrained` backbone. */
+const decoderOf = (hp: GateHyperparams) => (hp.backbone === "pretrained" ? hp.vit?.decoder : undefined);
 const hpOf = (c: GateConfig): GateHyperparams => (c.hyperparams && typeof c.hyperparams === "object" ? (c.hyperparams as GateHyperparams) : {});
 
 /**
@@ -29,6 +47,12 @@ export function trainingFeatureVersionProblem(opts: {
 }): string | null {
   if (opts.modelType === "embedding" && opts.configs.some((c) => !c.reuse)) {
     const problem = embeddingVersionProblem(opts.version);
+    if (problem) return problem;
+  }
+  for (const c of opts.configs) {
+    if (c.reuse) continue;
+    const hp = hpOf(c);
+    const problem = cropHeadExtrasVersionProblem(hp.cropExtras, decoderOf(hp), opts.version);
     if (problem) return problem;
   }
   return null;
@@ -46,6 +70,19 @@ export function trainingFeatureSettingsProblem(opts: {
       const problem = embeddingProblems(hp.embedding, { dataPipeline: hp.dataPipeline })[0];
       if (problem) return problem;
     }
+  }
+  for (const c of opts.configs) {
+    if (c.reuse) continue;
+    const hp = hpOf(c);
+    if (!hp.cropExtras) continue;
+    const problem = cropHeadExtrasProblems(hp.cropExtras, {
+      simcc: simccVariant(decoderOf(hp)),
+      cropSize: hp.cropSize,
+      // A pretrained backbone pads to its own max stride (32).
+      maxStride: hp.backbone === "pretrained" ? 32 : hp.maxStride,
+      outputStride: hp.outputStride,
+    })[0];
+    if (problem) return problem;
   }
   return null;
 }

@@ -45,7 +45,7 @@ import {
 export interface GuardConfigEntry {
   reuse?: unknown;
   modelType?: string;
-  hyperparams?: { backbone?: string; prompts?: { enabled?: boolean }; qat?: { enabled?: boolean }; embedding?: unknown };
+  hyperparams?: { backbone?: string; prompts?: { enabled?: boolean }; qat?: { enabled?: boolean }; embedding?: unknown; cropExtras?: unknown };
   rawYaml?: string;
   content?: string;
 }
