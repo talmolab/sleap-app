@@ -181,6 +181,8 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       showTrackNames: true,
       showEdges: true,
       bboxDrawMode: false,
+      maskPolygonMode: false,
+      hasSelectedMask: false,
       showInset: true,
       colorPredicted: false,
       hiddenPanels: [],

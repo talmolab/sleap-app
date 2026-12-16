@@ -38,6 +38,8 @@ const BASE: MenuSnapshot = {
   showTrackNames: true,
   showEdges: true,
   bboxDrawMode: false,
+  maskPolygonMode: false,
+  hasSelectedMask: false,
   showInset: true,
   colorPredicted: false,
   hiddenPanels: [],
