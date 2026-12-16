@@ -71,7 +71,7 @@ export function DetectBoxesDialog() {
     (async () => {
       try {
         const { dirname } = await import("@tauri-apps/api/path");
-        const found = (await findTrainedModels(await dirname(projectPath))).filter((m) => isBboxHeadKey(m.headKey));
+        const found = (await findTrainedModels(await dirname(projectPath))).filter((m) => m.runnable !== false && isBboxHeadKey(m.headKey));
         if (cancelled) return;
         setDetectors(found.map((m) => m.path));
         setModel((cur) => cur ?? found[0]?.path ?? null);
