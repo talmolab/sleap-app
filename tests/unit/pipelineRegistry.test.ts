@@ -10,6 +10,7 @@ import {
   assignModelsToStages,
   inferenceApproaches,
   pipelineTypeForModels,
+  trainingApproaches,
   TRAINING_MODEL_TYPE_LABELS,
   headLabel,
   modelTypeForHeadKeys,
@@ -175,5 +176,15 @@ describe("approaches and stage matching", () => {
     expect(pipelineTypeForModels(1, (_i, f) => f === "centroid")).toBe("centroid");
     expect(pipelineTypeForModels(1, () => false)).toBeNull();
     expect(pipelineTypeForModels(0, () => true)).toBeNull();
+  });
+});
+
+describe("training approaches", () => {
+  it("lists each approach once, with its identity variant", () => {
+    const poses = trainingApproaches("poses");
+    expect(poses.map((a) => a.modelType)).toEqual(["single_animal", "top_down", "bottom_up", "top_down_bbox", "centroid"]);
+    expect(poses.find((a) => a.approach === "top-down-bbox")?.identityModelType).toBe("top_down_bbox_id");
+    expect(trainingApproaches("boxes").map((a) => a.modelType)).toEqual(["bbox"]);
+    expect(trainingApproaches("embeddings").map((a) => a.modelType)).toEqual(["embedding"]);
   });
 });

@@ -42,6 +42,7 @@ import { DEFAULT_EMBEDDING_SETTINGS, EMBEDDING_NO_TRACKS_MESSAGE, embeddingNeeds
 import { trainingFeatureSettingsProblem, trainingFeatureVersionProblem } from "@/lib/trainingFeatureGates";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
+import { pipelineForModelType, stageLabel, trainingApproaches, type ModelTask, type TrainingApproach } from "@/lib/models/pipelines";
 import { isTrainingConfigFilename, TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
 import { detrConfigProblem } from "@/lib/detr";
 import { computeInstanceSizeStats, hasUserLabeledInstances, recommendBackboneProfile, recommendCentroidScale, resolveEffectiveCropSize, detectVideoChannels, estimateHeadGpuMemory, estimateHeadCacheMemory, formatBytes, formatParamCount, type GpuMemoryLevel } from "@/lib/modelStats";
@@ -111,10 +112,13 @@ import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-/** The model types (Centroid Only joins them when training several skeletons). */
-const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = (
-  ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id", "embedding"] as const
-).map((value) => ({ value, label: TRAINING_MODEL_TYPE_LABELS[value] }));
+/** The Task switch's choices, in order. */
+const TRAINING_TASKS: { task: ModelTask; label: string }[] = [
+  { task: "poses", label: "Poses" },
+  { task: "boxes", label: "Boxes" },
+  { task: "embeddings", label: "Re-ID" },
+  { task: "masks", label: "Masks" },
+];
 
 const GPU_MEMORY_LEVEL_COLOR: Record<GpuMemoryLevel, string> = {
   ok: "text-green-400",
@@ -1470,6 +1474,26 @@ function TrainingPanelContent() {
                 return lacking ? `${lacking.name}'s settings are missing a model config (loading…).` : null;
               })();
   const queuesSkeletons = multiSkeleton && !(remoteEnabled && labelsSource === "worker-file");
+  // Task → Approach (+ Identity) for the model type (lib/models/pipelines.ts).
+  // Centroid Only is offered only when training several skeletons.
+  const currentPipeline = pipelineForModelType(config.modelType);
+  const trainTask: ModelTask = currentPipeline?.task ?? "poses";
+  const approachesOf = (t: ModelTask) =>
+    trainingApproaches(t).filter((a) => a.modelType !== "centroid" || queuesSkeletons || config.modelType === "centroid");
+  const trainApproaches = approachesOf(trainTask);
+  const trainApproach = trainApproaches.find((a) => a.approach === currentPipeline?.approach) ?? trainApproaches[0];
+  const trainIdentity = !!currentPipeline?.identity;
+  const modelTypeFor = (a: TrainingApproach, identity: boolean): ModelType =>
+    identity && a.identityModelType ? a.identityModelType : a.modelType;
+  const modelTypeDisabled = (t: ModelType) => (boxesOnly && t !== "bbox") || skeletonCompat.disabledTypes.has(t);
+  const chooseTrainTask = (t: ModelTask) => {
+    if (t === trainTask) return;
+    const options = approachesOf(t);
+    const rec = options.find((a) => a.modelType === pipelineRec?.recommended && !modelTypeDisabled(a.modelType));
+    const pick = rec ?? options.find((a) => !modelTypeDisabled(a.modelType));
+    if (pick) setConfig("modelType", pick.modelType);
+  };
+
   // "Start Training (2 skeletons, 3 models)".
   const queueModelCount = pickedSkeletonEntries.reduce((n, e) => n + modelCountFor(e.modelType), 0);
   const queueStartSuffix = queuesSkeletons && pickedSkeletonEntries.length > 0
@@ -1865,43 +1889,74 @@ function TrainingPanelContent() {
           defaultOpen={true}
         >
           <div className="space-y-1">
+            {/* Task → Approach (+ Identity) name the model type (lib/models/pipelines.ts). */}
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-              Model Type
-              <HelpTooltip text="The pose-estimation pipeline to train. Single Animal predicts node locations for one animal per frame. Top-Down uses a centroid model to locate/crop each animal, then a centered-instance model for its pose. Bottom-Up predicts all keypoints and groups them into animals via part affinity fields. The '+ ID' variants also classify each instance's identity. Box Detector predicts a box around each animal (no poses); Top-Down (Box Crops) uses that detector in place of the centroid model and crops each animal to its box. Box models need sleap-nn 0.3.5 or newer." />
+              Task
+              <HelpTooltip text="What the models learn: poses, boxes around each animal, or Re-ID appearance vectors for tracking. Masks (segmentation) can't be trained from the app yet." />
             </span>
-            <Select
-              value={config.modelType}
-              onValueChange={(v) => setConfig("modelType", v as ModelType)}
-              disabled={isRunning}
-            >
-              <SelectTrigger className="h-7 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(queuesSkeletons
-                  ? [...MODEL_TYPE_OPTIONS, { value: "centroid" as ModelType, label: TRAINING_MODEL_TYPE_LABELS.centroid }]
-                  : MODEL_TYPE_OPTIONS
-                ).map((o) => {
-                  const needsPoses = boxesOnly && o.value !== "bbox";
-                  const needsEdges = skeletonCompat.disabledTypes.has(o.value);
-                  const isDisabled = needsPoses || needsEdges;
-                  const isRecommended = pipelineRec?.recommended === o.value;
-                  return (
-                    <SelectItem key={o.value} value={o.value} disabled={isDisabled}>
-                      {o.label}{needsPoses ? " (needs pose labels)" : needsEdges ? " (requires edges)" : ""}
-                      {isRecommended && !isDisabled ? " ★" : ""}
-                      {skeletonCompat.warnings.has(o.value) ? " ⚠" : ""}
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
+            <div className="flex gap-0.5 p-[3px] rounded-md bg-muted" role="radiogroup" aria-label="Task">
+              {TRAINING_TASKS.map(({ task: t, label }) => {
+                const offered = t !== "masks" && approachesOf(t).some((a) => !modelTypeDisabled(a.modelType));
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    role="radio"
+                    aria-checked={trainTask === t}
+                    disabled={isRunning || !offered}
+                    onClick={() => chooseTrainTask(t)}
+                    title={t === "masks" ? "Segmentation models can't be trained from the app yet." : !offered && boxesOnly ? "Needs pose labels." : undefined}
+                    className={`flex-1 h-6 rounded text-[10px] font-medium border transition-colors disabled:opacity-50 ${
+                      trainTask === t ? "bg-zinc-700 border-transparent text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            {trainApproaches.length > 1 && (
+              <>
+                <span className="text-[10px] text-muted-foreground flex items-center gap-1 pt-1">
+                  Approach
+                  <HelpTooltip text="How the models find each animal. Single Animal predicts one animal per frame. Top-Down finds each animal's centroid, crops around it, then predicts its pose. Bottom-Up predicts every keypoint and groups them into animals with part affinity fields. Top-Down (Box Crops) finds a box around each animal instead of a centroid. Box models need sleap-nn 0.3.5 or newer." />
+                </span>
+                <Select
+                  value={trainApproach.approach}
+                  onValueChange={(v) => {
+                    const a = trainApproaches.find((x) => x.approach === v);
+                    if (a) setConfig("modelType", modelTypeFor(a, trainIdentity));
+                  }}
+                  disabled={isRunning}
+                >
+                  <SelectTrigger className="h-7 text-xs" aria-label="Approach">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {trainApproaches.map((a) => {
+                      const type = modelTypeFor(a, trainIdentity);
+                      const needsPoses = boxesOnly && type !== "bbox";
+                      const needsEdges = skeletonCompat.disabledTypes.has(type);
+                      const isDisabled = needsPoses || needsEdges;
+                      const isRecommended = pipelineRec?.recommended === a.modelType || pipelineRec?.recommended === a.identityModelType;
+                      return (
+                        <SelectItem key={a.approach} value={a.approach} disabled={isDisabled}>
+                          {a.label}{needsPoses ? " (needs pose labels)" : needsEdges ? " (requires edges)" : ""}
+                          {isRecommended && !isDisabled ? " ★" : ""}
+                          {skeletonCompat.warnings.has(type) ? " ⚠" : ""}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </>
+            )}
             {pipelineRec && !skeletonCompat.disabledTypes.has(config.modelType) && (
               <p className="text-[10px] text-green-400">
                 <Lightbulb className="mr-1 inline h-3 w-3 align-[-2px]" />
                 {config.modelType === pipelineRec.recommended
                   ? pipelineRec.reason
-                  : `Recommended: ${MODEL_TYPE_OPTIONS.find((o) => o.value === pipelineRec.recommended)?.label} — ${pipelineRec.reason}`}
+                  : `Recommended: ${TRAINING_MODEL_TYPE_LABELS[pipelineRec.recommended]} — ${pipelineRec.reason}`}
               </p>
             )}
             {skeletonCompat.warnings.has(config.modelType) && (
@@ -1909,6 +1964,20 @@ function TrainingPanelContent() {
             )}
             {isModelTypeIncompatible && (
               <p className="text-[10px] text-red-400">Selected model type is incompatible with the current skeleton</p>
+            )}
+            {trainApproach?.identityModelType && (
+              <label className="flex items-center gap-1.5 text-xs pt-1 w-fit cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="rounded border-border accent-primary"
+                  checked={trainIdentity}
+                  disabled={isRunning || modelTypeDisabled(trainApproach.identityModelType)}
+                  onChange={(e) => setConfig("modelType", modelTypeFor(trainApproach, e.target.checked))}
+                  aria-label="Identity"
+                />
+                Identity
+                <HelpTooltip text="Also learn which animal is which (multi-class models), from the tracks of your labeled instances." />
+              </label>
             )}
             {pipelineProblem && (
               <p className="text-[10px] text-red-400" data-testid="training-pipeline-problem">{pipelineProblem}</p>
@@ -1921,7 +1990,7 @@ function TrainingPanelContent() {
             return (
               <div key={slot} className="space-y-1">
                 <span className="text-[10px] text-muted-foreground flex items-center gap-1">
-                  {getSlotLabel(slot, config.modelType)}
+                  {`Stage ${requiredSlots.indexOf(slot) + 1} · ${stageLabel(slotToHeadType(config.modelType, slot))}`}
                   <HelpTooltip text="Config file for this model in the pipeline. Auto-discovered training_config.yaml files from prior runs are picked up automatically; you can also browse to a specific config or a directory of already-trained model checkpoints to reuse." />
                 </span>
                 <ConfigSlot

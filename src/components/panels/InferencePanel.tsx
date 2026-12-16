@@ -1679,7 +1679,7 @@ function InferencePanelContent() {
               onClick={() => chooseTask(t)}
               title={t === "masks" ? "Segmentation models can't be run from the app yet." : undefined}
               className={`flex-1 h-6 rounded text-[10px] font-medium border transition-colors disabled:opacity-50 ${
-                task === t ? "bg-background border-input text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+                task === t ? "bg-zinc-700 border-transparent text-foreground shadow-sm" : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
               {t === "poses" ? "Poses" : t === "boxes" ? "Boxes" : "Masks"}
