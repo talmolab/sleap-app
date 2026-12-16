@@ -63,6 +63,7 @@ export const TRAINING_MODEL_TYPE_LABELS: Record<ModelType, string> = {
   bbox: "Box Detector",
   top_down_bbox: "Top-Down (Box Crops)",
   top_down_bbox_id: "Top-Down + ID (Box Crops)",
+  embedding: "Re-ID Embedding",
   centroid: "Centroid only",
 };
 

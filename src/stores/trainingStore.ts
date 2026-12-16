@@ -45,6 +45,20 @@ import { mergeOptionsFor, perVideoProjectTarget } from "@/platform/inferenceArgs
 import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
 import { isBboxHeadKey } from "@/lib/bboxModels";
 import {
+  DEFAULT_EMBEDDING_SETTINGS,
+  EMBEDDING_HEAD_KEY,
+  readEmbeddingSettings,
+  writeEmbeddingSettings,
+  type EmbeddingSettings,
+} from "@/lib/embeddingModel";
+import {
+  DEFAULT_CROP_HEAD_EXTRAS,
+  readCropHeadExtras,
+  syncSimccCropSize,
+  writeCropHeadExtras,
+  type CropHeadExtras,
+} from "@/lib/cropHeadExtras";
+import {
   DEFAULT_VIT_SETTINGS,
   defaultPretrainedBlock,
   defaultWindowedBlock,
@@ -242,6 +256,8 @@ export type ModelType =
   | "top_down_bbox"
   /** A box detector, then a multi-class top-down (poses + identity) model on each box. */
   | "top_down_bbox_id"
+  /** sleap-nn's `embedding` (re-ID) model: an appearance vector per instance crop, for appearance tracking (lib/embeddingModel.ts). */
+  | "embedding"
   /**
    * A centroid model alone: one point per animal (its anchor node, or its
    * center). For a 1-node skeleton (a pellet) that point is the pose. Offered
@@ -403,6 +419,12 @@ export interface ConfigHyperparams {
   prompts: PromptSettings;
   /** NVFP4 quantization-aware training, `trainer_config.qat` (sleap-nn >= 0.4.0a3; lib/qat.ts). */
   qat: QatSettings;
+  /** The re-ID `embedding` model's head, objective, identity and crop settings (sleap-nn >= 0.3.4;
+   *  lib/embeddingModel.ts). Written only to an embedding config. */
+  embedding: EmbeddingSettings;
+  /** A centered-instance model's experimental heads: ProbPose, cosine, ImCorr, chirality
+   *  (sleap-nn >= 0.4.0a1–a3; lib/cropHeadExtras.ts). The SimCC decoder lives in `vit.decoder`. */
+  cropExtras: CropHeadExtras;
   // Model — head
   outputStride: number;
   anchorPart: string | null;
@@ -616,6 +638,8 @@ export const defaultHyperparams: ConfigHyperparams = {
   vit: DEFAULT_VIT_SETTINGS,
   prompts: DEFAULT_PROMPT_SETTINGS,
   qat: DEFAULT_QAT_SETTINGS,
+  embedding: DEFAULT_EMBEDDING_SETTINGS,
+  cropExtras: DEFAULT_CROP_HEAD_EXTRAS,
   outputStride: 2,
   anchorPart: null,
   centroidMethod: null,
@@ -1898,6 +1922,9 @@ export function applyHyperparamsToYaml(
         }
         continue;
       }
+      // The embedding head's stride and crop center are its own settings
+      // (writeEmbeddingSettings below); its wrapper takes no other key.
+      if (headName === EMBEDDING_HEAD_KEY) continue;
       // anchor_part: a null anchor still clears a key the file already has
       // (e.g. an imported config's stale part), but never adds the key to a
       // head whose schema lacks it.
@@ -1991,6 +2018,18 @@ export function applyHyperparamsToYaml(
     }
   }
   model.backbone_config = backboneConfig;
+
+  // Re-ID embedding model (only when that's the head): the pooled head taps
+  // the backbone's bottleneck, so its stride follows the backbone max stride.
+  writeEmbeddingSettings(
+    { model, data, trainer },
+    hp.embedding ?? DEFAULT_EMBEDDING_SETTINGS,
+    typeof block.max_stride === "number" ? block.max_stride : null,
+  );
+  // Experimental centered-instance heads, and a SimCC decoder's crop size
+  // (it reads crops of exactly the configured size).
+  writeCropHeadExtras(headConfigs, hp.cropExtras ?? DEFAULT_CROP_HEAD_EXTRAS);
+  if (activeBackbone === "pretrained") syncSimccCropSize(block, hp.cropSize);
 
   // Loss weights — per sub-head (skip centroid and single_instance whose
   // confmaps schemas in sleap-nn don't include loss_weight)
@@ -2835,6 +2874,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         vit: readVitSettings(backboneConfig, optimizer),
         prompts: readPromptSettings(preprocessing, headConfigs),
         qat: readQatSettings(trainer),
+        embedding: readEmbeddingSettings({ model: modelConfig, data: dataConfig, trainer }),
+        cropExtras: readCropHeadExtras(headConfigs),
         outputStride,
         anchorPart,
         centroidMethod,

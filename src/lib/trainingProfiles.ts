@@ -22,6 +22,7 @@ import baselineMultiClassTopdownBbox from "@/assets/training_profiles/baseline.m
 import baselineVitTopdown from "@/assets/training_profiles/baseline_vit.topdown.yaml?raw";
 import baselineVitSingle from "@/assets/training_profiles/baseline_vit.single.yaml?raw";
 import baselineVitBottomup from "@/assets/training_profiles/baseline_vit.bottomup.yaml?raw";
+import baselineEmbedding from "@/assets/training_profiles/baseline.embedding.yaml?raw";
 import type { ModelType } from "@/stores/trainingStore";
 import type { BackboneProfileRecommendation } from "@/lib/modelStats";
 
@@ -65,6 +66,8 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
   { filename: "baseline_vit.topdown.yaml", headType: "centered_instance", label: "Preset: Centered Instance (ViT, DINOv3-S)", content: baselineVitTopdown, requiresBackbones: true },
   { filename: "baseline_vit.single.yaml", headType: "single_instance", label: "Preset: Single Instance (ViT, DINOv3-S)", content: baselineVitSingle, requiresBackbones: true },
   { filename: "baseline_vit.bottomup.yaml", headType: "bottomup", label: "Preset: Bottom-Up (ViT, DINOv3-S)", content: baselineVitBottomup, requiresBackbones: true },
+  // Re-ID appearance embedding (sleap-nn >= 0.3.4): sleap-nn's ConvNeXt sample config.
+  { filename: "baseline.embedding.yaml", headType: "embedding", label: "Preset: Re-ID Embedding (ConvNeXt-T)", content: baselineEmbedding },
 ];
 
 /**
@@ -94,6 +97,8 @@ export function slotToHeadType(modelType: ModelType, slot: string): string {
       return "bottomup";
     case "bottom_up_id":
       return "multi_class_bottomup";
+    case "embedding":
+      return "embedding";
     default:
       return slot;
   }

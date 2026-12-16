@@ -37,6 +37,9 @@ import { BboxTrainingFields } from "@/components/panels/BboxTrainingFields";
 import { HelpTooltip, PanelBanner, PanelSection } from "@/components/panels/PanelSection";
 import { useAppStore } from "@/stores/appStore";
 import { useEnvironmentStore } from "@/stores/environmentStore";
+import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
+import { DEFAULT_EMBEDDING_SETTINGS, EMBEDDING_NO_TRACKS_MESSAGE, embeddingNeedsTracks } from "@/lib/embeddingModel";
+import { trainingFeatureSettingsProblem, trainingFeatureVersionProblem } from "@/lib/trainingFeatureGates";
 import { isTauri } from "@/platform/index";
 import { getBaselineProfilesForHead, slotToHeadType } from "@/lib/trainingProfiles";
 import { isTrainingConfigFilename, TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
@@ -102,7 +105,7 @@ import {
 import { SkeletonQueueSection } from "./SkeletonQueueSection";
 import { StopEarlyQueueDialog } from "./StopEarlyQueueDialog";
 import { toast } from "@/lib/notify";
-import { POST_TRAINING_TARGET_OPTIONS, describeClip } from "@/lib/postTrainingTarget";
+import { POST_TRAINING_TARGET_OPTIONS, describeClip, effectivePostTrainingTarget } from "@/lib/postTrainingTarget";
 import { headTypeMatches, isBboxHeadKey } from "@/lib/bboxModels";
 import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
@@ -110,7 +113,7 @@ import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
 /** The model types (Centroid only joins them when training several skeletons). */
 const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = (
-  ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id"] as const
+  ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id", "embedding"] as const
 ).map((value) => ({ value, label: TRAINING_MODEL_TYPE_LABELS[value] }));
 
 const GPU_MEMORY_LEVEL_COLOR: Record<GpuMemoryLevel, string> = {
@@ -1021,7 +1024,14 @@ function TrainingPanelContent() {
   // "This window" runs: the worker folder for models + predictions (RemoteOutputFolder).
   const [remoteOutputDir, setRemoteOutputDir] = useState<string | null>(null);
   const [hiddenDialogOpen, setHiddenDialogOpen] = useState(false);
-  const [inferenceTarget, setInferenceTarget] = useState<string>("suggestions");
+  const [chosenInferenceTarget, setInferenceTarget] = useState<string>("suggestions");
+  // A re-ID embedding model predicts no poses (it embeds detections), so there
+  // is nothing to run after training: every read below sees "Nothing" while
+  // it's picked, so neither this panel's dropdown nor the Training
+  // Configuration dialog's can turn post-training inference on for it.
+  const isEmbeddingRun = config.modelType === "embedding";
+  const inferenceTarget = effectivePostTrainingTarget(config.modelType, chosenInferenceTarget);
+  const localSleapNnVersion = useEnvironmentStore((s) => installedSleapNnVersion(s));
   const clipDescription = describeClip(useAppStore((s) => s.frameRange));
   const [sampleCount, setSampleCount] = useState(20);
   const [skipUserLabeled, setSkipUserLabeled] = useState(false);
@@ -1411,6 +1421,21 @@ function TrainingPanelContent() {
   // Legacy SLEAP's pre-run checks. Only when training on this window's labels:
   // a separately picked or worker-side labels file can't be read from here.
   const trainsOnOpenLabels = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
+  // Newer sleap-nn training options (lib/trainingFeatureGates.ts): a too-old
+  // local sleap-nn (a worker's is checked when the run starts), settings
+  // sleap-nn refuses, or, for a re-ID model, no tracks to learn identities
+  // from (only self-supervised needs none).
+  const featureProblem =
+    (!remoteEnabled
+      ? trainingFeatureVersionProblem({ modelType: config.modelType, configs: config.configs, version: localSleapNnVersion })
+      : null) ??
+    trainingFeatureSettingsProblem({ modelType: config.modelType, configs: config.configs }) ??
+    (isEmbeddingRun &&
+    trainsOnOpenLabels &&
+    !hasIdTracks &&
+    config.configs.some((c) => embeddingNeedsTracks(c.hyperparams.embedding ?? DEFAULT_EMBEDDING_SETTINGS))
+      ? EMBEDDING_NO_TRACKS_MESSAGE
+      : null);
   // sleap-nn's own checks on a DETR detector's settings (input size, scale, queries).
   const detrSettingsProblem = config.configs.map(detrConfigProblem).find((p) => !!p) ?? null;
   // sleap-nn refuses a box metric as the best-model metric with evaluation off.
@@ -1418,7 +1443,7 @@ function TrainingPanelContent() {
     .filter((cf) => isBboxHeadKey(cf.modelType))
     .map((cf) => bboxSelectMetricProblem(cf.hyperparams))
     .find((p) => !!p) ?? null;
-  const pipelineProblem = detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
+  const pipelineProblem = featureProblem ?? detrSettingsProblem ?? detectorSettingsProblem ?? (!trainsOnOpenLabels
     ? null
     : (config.modelType === "top_down_id" || config.modelType === "bottom_up_id" || config.modelType === "top_down_bbox_id") && !hasIdTracks
       ? ID_NO_TRACKS_MESSAGE
@@ -2116,7 +2141,7 @@ function TrainingPanelContent() {
               value={queuesSkeletons ? "nothing" : inferenceTarget}
               onValueChange={(v) => setInferenceTarget(v)}
               // Several skeletons: no inference after training (see the skeleton list).
-              disabled={isRunning || queuesSkeletons}
+              disabled={isRunning || isEmbeddingRun || queuesSkeletons}
             >
               <SelectTrigger
                 className="h-7 text-xs"
@@ -2132,6 +2157,11 @@ function TrainingPanelContent() {
                 ))}
               </SelectContent>
             </Select>
+            {isEmbeddingRun && (
+              <p className="text-[10px] mt-1 text-muted-foreground">
+                A re-ID model predicts no poses: it adds appearance vectors to detections for appearance tracking.
+              </p>
+            )}
             {inferenceTarget === "clip" && (
               <p className={`text-[10px] mt-1 ${clipDescription ? "text-muted-foreground" : "text-destructive"}`}>
                 {clipDescription ?? "No clip selected — inference will be skipped"}
