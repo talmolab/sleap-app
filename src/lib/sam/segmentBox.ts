@@ -12,7 +12,7 @@ import { cropOrigin } from "@/lib/cropTransform";
 import { toast } from "@/lib/notify";
 import { useAppStore } from "@/stores/appStore";
 import { samFrameKey } from "./samClient";
-import { enqueueSamBox, samBackend } from "./samQueue";
+import { enqueueSamBox, samBackend, useSamQueueStore, wasSegmented } from "./samQueue";
 
 /** What the video player is showing: the decoded frame and which one it is. */
 export interface DisplayedFrame {
@@ -83,4 +83,41 @@ export function segmentSelectedBoxWithSam(): void {
     return;
   }
   segmentBoxWithSam(box);
+}
+
+/** Whether `box` can be added to the queue: not queued or sent, and not segmented already. */
+function addable(box: BoundingBox): boolean {
+  return !useSamQueueStore.getState().pending.has(box) && !wasSegmented(box);
+}
+
+/** The boxes on the frame on screen that can be added to the SAM queue (drawn or predicted). */
+export function addableBoxesOnFrame(): BoundingBox[] {
+  return (useAppStore.getState().labeledFrame?.bboxes ?? []).filter(addable);
+}
+
+/**
+ * The boxes on every frame that can be added to the SAM queue, with their
+ * frames. Only for a backend that reads frames itself (sleap-nn): the WebGPU
+ * worker needs the frame on screen.
+ */
+export function addableBoxesOnAllFrames(): { box: BoundingBox; video: Video; frameIdx: number }[] {
+  const labels = useAppStore.getState().labels;
+  if (!labels || samBackend().needsImage) return [];
+  return labels.labeledFrames.flatMap((lf) =>
+    lf.bboxes.filter(addable).map((box) => ({ box, video: lf.video, frameIdx: lf.frameIdx })),
+  );
+}
+
+/** Queue every addable box on the frame on screen. Returns how many were queued. */
+export function queueBoxesOnFrame(): number {
+  return addableBoxesOnFrame().filter((b) => segmentBoxWithSam(b)).length;
+}
+
+/** Queue every addable box on every frame (sleap-nn only). Returns how many were queued. */
+export function queueBoxesOnAllFrames(): number {
+  let n = 0;
+  for (const { box, video, frameIdx } of addableBoxesOnAllFrames()) {
+    if (enqueueSamBox(box, { video, frameIdx, frameKey: `${frameIdx}`, image: null, offset: [0, 0] })) n++;
+  }
+  return n;
 }

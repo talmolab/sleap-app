@@ -7,7 +7,8 @@
  * The A / X keys do the same while the panel is open on a frame with SAM masks.
  *
  * A SAM mask is a predicted mask with source "sam3" (SegmentBoxWithSAM). Each
- * starts ticked unless SAM's score is below {@link SAM_UNSURE}.
+ * starts ticked unless SAM's score is below {@link SAM_UNSURE}; one corrected
+ * with the brush or eraser (still in review, marked edited) starts ticked.
  */
 import { create } from "zustand";
 import { PredictedSegmentationMask, type Labels, type LabeledFrame, type SegmentationMask, type Video } from "@talmolab/sleap-io.js";
@@ -15,6 +16,7 @@ import { commandContext } from "@/commands/CommandContext";
 import { ReviewSamMasks } from "@/commands/maskCommands";
 import { useAppStore } from "@/stores/appStore";
 import { AI_LABELING_PANEL_ID } from "@/lib/aiReview";
+import { isSamMaskEdited } from "./samEdits";
 
 /** The `source` SAM masks carry. */
 export const SAM_SOURCE = "sam3";
@@ -66,9 +68,9 @@ export const useSamReviewStore = create<{
   setPicked: (m, on) => set((s) => ({ picks: new Map(s.picks).set(m, on) })),
 }));
 
-/** Whether a SAM mask is kept on Accept & next. */
+/** Whether a SAM mask is kept on Accept & next: as ticked, else sure or corrected by the user. */
 export function isPicked(m: PredictedSegmentationMask, picks = useSamReviewStore.getState().picks): boolean {
-  return picks.get(m) ?? !(m.score < SAM_UNSURE);
+  return picks.get(m) ?? (isSamMaskEdited(m) || !(m.score < SAM_UNSURE));
 }
 
 const here = (): Spot | null => {

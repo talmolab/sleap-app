@@ -32,6 +32,7 @@ import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { addCategory, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
+import { markSamMaskEdited } from "@/lib/sam/samEdits";
 import {
   combineRasters,
   isEmptyRaster,
@@ -92,8 +93,10 @@ function frameGridParam(params?: Record<string, unknown>): MaskGrid | null {
  *
  * Painting ("add") with no mask given starts a new user mask, selected so the
  * next strokes add to it. Painting or erasing a predicted mask makes it a user
- * mask, as editing a predicted pose does; erasing a mask down to nothing deletes it. One
- * undo step per stroke.
+ * mask, as editing a predicted pose does, except a SAM mask waiting for review:
+ * it stays a prediction, marked edited (lib/sam/samEdits.ts), so it stays in
+ * the AI labeling panel's review. Erasing a mask down to nothing deletes it.
+ * One undo step per stroke.
  */
 export const PaintMask: Command = {
   name: "PaintMask",
@@ -144,8 +147,10 @@ export const PaintMask: Command = {
       touched(ctx, lf);
       return;
     }
-    const target: SegmentationMask = mask instanceof PredictedSegmentationMask ? mask.toUser(false) : mask;
+    const samReview = mask instanceof PredictedSegmentationMask && mask.source === "sam3";
+    const target: SegmentationMask = mask instanceof PredictedSegmentationMask && !samReview ? mask.toUser(false) : mask;
     target.rleCounts = encodeRle(next, mask.height, mask.width);
+    if (samReview) markSamMaskEdited(target);
     lf.masks[index] = target;
     ctx.state.set("selectedMaskIdx", index);
     touched(ctx, lf);

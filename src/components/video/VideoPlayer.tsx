@@ -2723,6 +2723,17 @@ export function VideoPlayer() {
     useAppStore.getState().set("selectedBboxIdx", null);
   }, [frameIdx, video]);
 
+  // A box to select once its frame is on screen (the SAM queue table's rows),
+  // after the frame-change clear above.
+  const bboxToSelect = useAppStore((s) => s.bboxToSelect);
+  useEffect(() => {
+    if (!bboxToSelect || !labeledFrame) return;
+    const idx = labeledFrame.bboxes.indexOf(bboxToSelect);
+    if (idx < 0) return;
+    useAppStore.getState().set("bboxToSelect", null);
+    useAppStore.getState().set("selectedBboxIdx", idx);
+  }, [bboxToSelect, labeledFrame]);
+
   // Label QC: select a flagged box once its frame is on screen (after the
   // frame-change clear above, which runs first), and zoom to it (with a
   // duplicate's partner box in view too).
@@ -4151,6 +4162,24 @@ export function VideoPlayer() {
         }
         if (st.bboxDrawMode && st.labels && st.video) {
           e.preventDefault();
+          // A press on a box's border or handles (or inside the selected box)
+          // edits it, as with the tool off, so boxes stay editable while
+          // drawing; anywhere else draws a new box.
+          const grab = hitTestBbox(renderedBboxesRef.current, x, y, 6 / (baseScale * zoom), st.selectedBboxIdx);
+          const grabbed = grab ? renderedBboxesRef.current.find((b) => b.index === grab.index) : undefined;
+          if (grab && grabbed) {
+            st.set("selectedBboxIdx", grab.index);
+            if (!grabbed.isPredicted) {
+              bboxGestureRef.current = {
+                kind: "edit",
+                start: { x, y },
+                index: grab.index,
+                handle: grabbed.isRotated ? "move" : grab.handle,
+                corners: grabbed.corners,
+              };
+            }
+            return;
+          }
           bboxGestureRef.current = { kind: "draw", start: { x, y } };
           setBboxPreview(null);
           return;
@@ -4720,7 +4749,19 @@ export function VideoPlayer() {
         } else if (hadVertex) {
           setVertexTip(null);
         }
-        if (st.bboxDrawMode || st.polygonToolMode || st.maskPaintTool) {
+        // The box tool shows a box's move / resize cursor over it (a press there edits it).
+        const toolBoxHit =
+          st.bboxDrawMode && renderedBboxesRef.current.length > 0
+            ? (() => {
+                const p = canvasToScene(e.clientX, e.clientY);
+                const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx);
+                const rb = hit ? renderedBboxesRef.current.find((b) => b.index === hit.index) : undefined;
+                return hit && rb ? (rb.isPredicted ? "pointer" : handleCursor(rb.isRotated ? "move" : hit.handle)) : null;
+              })()
+            : null;
+        if (toolBoxHit) {
+          if (bboxHoverCursor !== toolBoxHit) setBboxHoverCursor(toolBoxHit);
+        } else if (st.bboxDrawMode || st.polygonToolMode || st.maskPaintTool) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
         } else if (vhit) {
           if (bboxHoverCursor !== "move") setBboxHoverCursor("move");

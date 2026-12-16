@@ -93,8 +93,19 @@ interface Job {
   offset: [number, number];
 }
 
+/** One box in the queue, for the panel's table. */
+export interface SamQueueItem {
+  box: BoundingBox;
+  video: Video;
+  frameIdx: number;
+  /** Waiting for Segment, or sent (segmenting or waiting behind another batch). */
+  state: "queued" | "segmenting";
+}
+
 /** What the queue is doing, for the canvas tags and the panel. A new object on every change. */
 export interface SamQueueState {
+  /** Every box queued or sent, in order (queued ones last). */
+  items: readonly SamQueueItem[];
   /** Boxes waiting for Segment. */
   queued: ReadonlySet<BoundingBox>;
   /** Boxes in the batch being segmented or waiting to be. */
@@ -110,6 +121,7 @@ export interface SamQueueState {
 }
 
 const empty = (): SamQueueState => ({
+  items: [],
   queued: new Set(),
   running: new Set(),
   pending: new Set(),
@@ -142,10 +154,34 @@ const sameExtent = (a: readonly number[], b: readonly number[]) => a.every((v, i
 
 function publish(patch: Partial<SamQueueState> = {}): void {
   const running = new Set<BoundingBox>();
-  for (const b of batches) for (const j of b) running.add(j.box);
+  const items: SamQueueItem[] = [];
+  for (const b of batches) {
+    for (const j of b) {
+      running.add(j.box);
+      items.push({ box: j.box, video: j.video, frameIdx: j.frameIdx, state: "segmenting" });
+    }
+  }
+  for (const j of queued) items.push({ box: j.box, video: j.video, frameIdx: j.frameIdx, state: "queued" });
   const queuedSet = new Set(queued.map((j) => j.box));
   const pending = new Set([...queuedSet, ...running]);
-  useSamQueueStore.setState({ queued: queuedSet, running, pending, waitingBatches: Math.max(0, batches.length - 1), ...patch });
+  useSamQueueStore.setState({ items, queued: queuedSet, running, pending, waitingBatches: Math.max(0, batches.length - 1), ...patch });
+}
+
+/** Boxes that got a SAM mask this session, so "add all boxes" doesn't send them again. */
+const segmented = new WeakSet<BoundingBox>();
+
+/** Whether `box` already got a SAM mask (this session). */
+export function wasSegmented(box: BoundingBox): boolean {
+  return segmented.has(box);
+}
+
+/** Take a queued box out of the queue (the box itself stays). Returns whether it was queued. */
+export function removeFromSamQueue(box: BoundingBox): boolean {
+  const i = queued.findIndex((j) => j.box === box);
+  if (i < 0) return false;
+  queued.splice(i, 1);
+  publish();
+  return true;
 }
 
 /** The box as a region of `image` (its pixels); null when off the image. */
@@ -304,4 +340,5 @@ async function deliver(job: Job, r: SamResult | null): Promise<void> {
     offset: r.offset,
     score: r.score,
   });
+  segmented.add(at.box);
 }
