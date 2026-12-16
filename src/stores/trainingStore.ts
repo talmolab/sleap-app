@@ -65,7 +65,12 @@ import { DEFAULT_QAT_SETTINGS, readQatSettings, writeQatSettings, type QatSettin
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
-import type { SkeletonQueueRunStatus, SkeletonQueueState, SkeletonRun } from "@/lib/skeletonTrainingQueue";
+import type {
+  SkeletonQueueRunState,
+  SkeletonQueueRunStatus,
+  SkeletonQueueState,
+  SkeletonRun,
+} from "@/lib/skeletonTrainingQueue";
 import {
   applyReusePins,
   pipelineModelPaths,
@@ -236,7 +241,13 @@ export type ModelType =
   /** sleap-nn's `topdown_bbox_*`: a box detector, then a centered-instance model on each box. */
   | "top_down_bbox"
   /** A box detector, then a multi-class top-down (poses + identity) model on each box. */
-  | "top_down_bbox_id";
+  | "top_down_bbox_id"
+  /**
+   * A centroid model alone: one point per animal (its anchor node, or its
+   * center). For a 1-node skeleton (a pellet) that point is the pose. Offered
+   * only when training several skeletons (see skeletonTrainingQueue.ts).
+   */
+  | "centroid";
 
 /** The model types that train a box detector (and so need sleap-nn >= 0.3.5). */
 export function isBboxModelType(modelType: ModelType): boolean {
@@ -1003,6 +1014,18 @@ interface TrainingState {
   /** A multi-skeleton project's queue (one run per skeleton), or null for a single run. */
   skeletonQueue: SkeletonQueueState | null;
 
+  /**
+   * Several skeletons: each skeleton's own settings, by skeleton tag. The
+   * skeleton in `settingsSkeleton` is the one the panel shows: its live
+   * settings are `config` (its entry here is refreshed on switching away).
+   * Session state, not saved with the project.
+   */
+  skeletonSettings: Record<string, SkeletonTrainingSettings>;
+  /** Tag of the skeleton whose settings `config` holds, or null (one skeleton). */
+  settingsSkeleton: string | null;
+  /** Training order (skeleton tags), top to bottom; set at training time, not saved. */
+  skeletonOrder: string[];
+
   // Actions
   setConfig: <K extends keyof TrainingConfig>(key: K, value: TrainingConfig[K]) => void;
   updateConfigHyperparams: (slot: string, updates: Partial<ConfigHyperparams>) => void;
@@ -1020,14 +1043,30 @@ interface TrainingState {
   /**
    * Train each skeleton of a multi-skeleton project in turn: one
    * `startTraining` run per entry of `runs`, with `opts` (post-training
-   * inference off). Stops at the first run that fails, is cancelled or is
-   * stopped early.
+   * inference off). Stops at the first run that fails or is cancelled, or
+   * after a run whose Stop Early chose "Stop the queue".
    */
+  /**
+   * Several skeletons: give every listed skeleton settings of its own (a new
+   * 1-node skeleton starts as Centroid only, any other from the shown
+   * skeleton's settings), pick the shown one, and keep the training order.
+   */
+  syncSkeletonSettings: (entries: readonly SkeletonSettingsEntry[]) => void;
+  /** Show (and edit) another skeleton's settings: `config` becomes its. */
+  showSkeletonSettings: (tag: string) => void;
+  /** Replace one skeleton's settings (the shown one's go to `config`). */
+  patchSkeletonConfig: (tag: string, config: TrainingConfig) => void;
+  setSkeletonOrder: (order: string[]) => void;
   startSkeletonQueue: (
     runs: SkeletonRun[],
     opts?: Omit<RemoteTrainingOptions, "skeletonRun"> | Omit<LocalTrainingOptions, "skeletonRun">,
   ) => Promise<void>;
-  stopTraining: () => Promise<void>;
+  /**
+   * Stop Early: gracefully stop the model training now (keep its best
+   * checkpoint and evaluate it). With `stopQueue` during a skeleton queue,
+   * no further skeleton starts after this run.
+   */
+  stopTraining: (opts?: { stopQueue?: boolean }) => Promise<void>;
   cancelTraining: () => Promise<void>;
   /**
    * Check the current configs locally with `sleap-nn train --dry-run` before
@@ -1062,6 +1101,8 @@ export function getConfigSlots(modelType: ModelType): string[] {
       return ["bbox", "centered_instance"];
     case "bbox":
       return ["bbox"];
+    case "centroid":
+      return ["centroid"];
     default:
       return ["config"];
   }
@@ -2276,7 +2317,59 @@ async function workerReadsSlp3(workerId: string): Promise<boolean> {
 
 let dryRunSeq = 0;
 
-/** Stop Early during a skeleton queue: finish this run, start no more skeletons. */
+/** One skeleton's own training settings (several skeletons). */
+export interface SkeletonTrainingSettings {
+  config: TrainingConfig;
+  /** The skeleton whose settings this one started from ("Started from mouse's settings"), or null. */
+  startedFrom: string | null;
+}
+
+/** What `syncSkeletonSettings` needs of each skeleton. */
+export interface SkeletonSettingsEntry {
+  tag: string;
+  name: string;
+  nodeCount: number;
+}
+
+/** A copy of `config` that edits to one skeleton's settings can't reach another's. */
+export function copyTrainingConfig(config: TrainingConfig): TrainingConfig {
+  return {
+    ...config,
+    configs: config.configs.map((c) => ({
+      ...c,
+      hyperparams: { ...c.hyperparams },
+      originalHyperparams: { ...c.originalHyperparams },
+    })),
+  };
+}
+
+/**
+ * A new 1-node skeleton's settings: Centroid only, with no config yet (the
+ * panel loads the centroid preset for it), sharing `from`'s labels files.
+ */
+export function centroidOnlyConfig(from: TrainingConfig): TrainingConfig {
+  return { ...from, modelType: "centroid", configs: [] };
+}
+
+/**
+ * `next` with the settings every skeleton shares taken from `current`: the
+ * labels files, and a run name the user typed (the run-name prefix; each
+ * skeleton's run adds its own tag).
+ */
+export function withSharedSettings(next: TrainingConfig, current: TrainingConfig): TrainingConfig {
+  const typed = current.configs.find((c) => c.hyperparams.runName)?.hyperparams.runName ?? "";
+  return {
+    ...next,
+    trainingLabelsPath: current.trainingLabelsPath,
+    validationLabelsPath: current.validationLabelsPath,
+    configs: next.configs.map((c) => {
+      const runName = current.configs.find((o) => o.slot === c.slot)?.hyperparams.runName ?? typed;
+      return runName === c.hyperparams.runName ? c : { ...c, hyperparams: { ...c.hyperparams, runName } };
+    }),
+  };
+}
+
+/** "Stop the queue" (Stop Early's prompt): finish this run, start no more skeletons. */
 let skeletonQueueStopRequested = false;
 
 /** One model's result in a dry run (`sleap-nn train --dry-run`). */
@@ -2337,6 +2430,9 @@ const initialState = {
   resetSeq: 0,
   dryRun: null as DryRunState | null,
   skeletonQueue: null as SkeletonQueueState | null,
+  skeletonSettings: {} as Record<string, SkeletonTrainingSettings>,
+  settingsSkeleton: null as string | null,
+  skeletonOrder: [] as string[],
 };
 
 // ── Store ─────────────────────────────────────────────────────────
@@ -2923,7 +3019,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // several different skeletons (a worker-side file is its own).
     if (!skeletonRun && remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
     const localOpts = opts && !("remote" in opts) ? opts as LocalTrainingOptions : undefined;
-    let config = withRunMaxEpochs(get().config, localOpts?.maxEpochs);
+    // A skeleton's run trains with that skeleton's own settings.
+    let config = withRunMaxEpochs(skeletonRun?.config ?? get().config, localOpts?.maxEpochs);
     const skq = skeletonRun ? await import("@/lib/skeletonTrainingQueue") : null;
     if (skeletonRun && skq) {
       const problem =
@@ -4276,20 +4373,86 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     }
   },
 
+  syncSkeletonSettings: (entries) => {
+    if (entries.length === 0) return;
+    const st = get();
+    const map = { ...st.skeletonSettings };
+    let shown = st.settingsSkeleton;
+    let config = st.config;
+    if (!shown || !entries.some((e) => e.tag === shown)) {
+      // The panel's settings become the first skeleton with a body's.
+      const first = entries.find((e) => e.nodeCount > 1) ?? entries[0];
+      shown = first.tag;
+      config = map[first.tag]?.config ?? (first.nodeCount === 1 ? centroidOnlyConfig(config) : config);
+      map[first.tag] = { config, startedFrom: map[first.tag]?.startedFrom ?? null };
+    }
+    const shownName = entries.find((e) => e.tag === shown)?.name ?? shown;
+    for (const e of entries) {
+      if (map[e.tag]) continue;
+      map[e.tag] =
+        e.nodeCount === 1
+          ? { config: centroidOnlyConfig(config), startedFrom: null }
+          : { config: copyTrainingConfig(config), startedFrom: shownName };
+    }
+    const tags = entries.map((e) => e.tag);
+    const order = [...st.skeletonOrder.filter((t) => tags.includes(t)), ...tags.filter((t) => !st.skeletonOrder.includes(t))];
+    set({ skeletonSettings: map, settingsSkeleton: shown, config, skeletonOrder: order });
+  },
+
+  showSkeletonSettings: (tag) => {
+    const st = get();
+    const next = st.skeletonSettings[tag];
+    if (!next || tag === st.settingsSkeleton) return;
+    const map = { ...st.skeletonSettings };
+    if (st.settingsSkeleton) {
+      map[st.settingsSkeleton] = { ...map[st.settingsSkeleton], config: st.config };
+    }
+    set({
+      skeletonSettings: map,
+      settingsSkeleton: tag,
+      config: withSharedSettings(next.config, st.config),
+    });
+  },
+
+  patchSkeletonConfig: (tag, config) => {
+    const st = get();
+    if (!st.skeletonSettings[tag]) return;
+    set({
+      skeletonSettings: { ...st.skeletonSettings, [tag]: { ...st.skeletonSettings[tag], config } },
+      ...(tag === st.settingsSkeleton ? { config } : {}),
+    });
+  },
+
+  setSkeletonOrder: (order) => set({ skeletonOrder: order }),
+
   startSkeletonQueue: async (runs, opts) => {
     if (runs.length === 0 || get().status === "running" || get().dryRun?.status === "running") return;
     skeletonQueueStopRequested = false;
-    const update = (i: number, status: SkeletonQueueRunStatus, modelDirs?: string[]) =>
+    const update = (i: number, status: SkeletonQueueRunStatus, result?: Partial<SkeletonQueueRunState>) =>
       set((s) => ({
         skeletonQueue: s.skeletonQueue && {
           current: i,
-          runs: s.skeletonQueue.runs.map((r, j) => (j === i ? { ...r, status, modelDirs: modelDirs ?? r.modelDirs } : r)),
+          runs: s.skeletonQueue.runs.map((r, j) => (j === i ? { ...r, ...result, status } : r)),
         },
       }));
+    // What a run left, kept for the results area once the next run resets
+    // the store's per-run fields.
+    const runResult = (): Partial<SkeletonQueueRunState> => ({
+      models: get().models,
+      modelDirs: get().modelOutputDirs,
+      pipelineDirs: get().pipelineModelDirs,
+    });
     set({
       skeletonQueue: {
         current: 0,
-        runs: runs.map((r) => ({ name: r.name, tag: r.tag, status: "pending" as const, modelDirs: [] })),
+        runs: runs.map((r) => ({
+          name: r.name,
+          tag: r.tag,
+          status: "pending" as const,
+          modelDirs: [],
+          pipelineDirs: [],
+          models: [],
+        })),
       },
     });
     for (let i = 0; i < runs.length; i++) {
@@ -4298,15 +4461,15 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // (the Inference panel runs each skeleton's model afterwards).
       const before = get().startedAt;
       await get().startTraining({ ...opts, inferenceTarget: "nothing", skeletonRun: runs[i] });
-      const { modelOutputDirs, startedAt } = get();
+      const { startedAt } = get();
       // An early return (a declined confirm) leaves the previous run's status.
       const started = startedAt !== before;
       const status = started ? get().status : "idle";
       if (status === "completed") {
-        update(i, "completed", modelOutputDirs);
+        update(i, "completed", runResult());
         if (skeletonQueueStopRequested && i < runs.length - 1) {
           set((s) => ({
-            log: appendLog(s.log, "— Stopped early: the remaining skeletons were not trained."),
+            log: appendLog(s.log, "— Queue stopped: the remaining skeletons were not trained."),
             skeletonQueue: s.skeletonQueue && {
               ...s.skeletonQueue,
               runs: s.skeletonQueue.runs.map((r, j) => (j > i ? { ...r, status: "skipped" as const } : r)),
@@ -4318,21 +4481,37 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       }
       // Failed, cancelled, or never started (a confirm was declined, an
       // upload was blocked): the rest of the queue doesn't run.
+      const left = started ? runResult() : {};
       set((s) => ({
         skeletonQueue: s.skeletonQueue && {
           current: i,
           runs: s.skeletonQueue.runs.map((r, j) =>
-            j === i ? { ...r, status: status === "idle" ? ("skipped" as const) : ("failed" as const) } : j > i ? { ...r, status: "skipped" as const } : r,
+            j === i
+              ? { ...r, ...left, status: status === "idle" ? ("skipped" as const) : ("failed" as const) }
+              : j > i
+                ? { ...r, status: "skipped" as const }
+                : r,
           ),
         },
       }));
       break;
     }
     skeletonQueueStopRequested = false;
+    // Results cover every skeleton: View Metrics and Export get all their models.
+    const queue = get().skeletonQueue;
+    if (queue) {
+      set({
+        modelOutputDirs: queue.runs.flatMap((r) => r.modelDirs),
+        pipelineModelDirs: queue.runs.flatMap((r) => r.pipelineDirs),
+      });
+    }
   },
 
-  stopTraining: async () => {
-    if (get().skeletonQueue) skeletonQueueStopRequested = true;
+  stopTraining: async (opts) => {
+    if (opts?.stopQueue && get().skeletonQueue) {
+      skeletonQueueStopRequested = true;
+      set((s) => ({ log: appendLog(s.log, "— The queue stops after this skeleton: no more skeletons will train.") }));
+    }
     if (get()._isRemote) {
       // Remote: jobs.cancel(mode: "stop") for graceful early stop
       const { useConnectStore } = await import("@/stores/connectStore");
