@@ -39,8 +39,10 @@ export interface RenderedBbox {
   isIgnore?: boolean;
   /** A COCO crowd box (`metadata.iscrowd`): never a training target. */
   isCrowd?: boolean;
-  /** Waiting for a SAM mask (lib/sam/samQueue.ts): tagged "mask…". */
+  /** Waiting for a SAM mask (lib/sam/samQueue.ts): tagged "queued", or "segmenting…" once sent. */
   isPending?: boolean;
+  /** Sent to SAM, not answered yet (with `isPending`). */
+  isSegmenting?: boolean;
 }
 
 /** True when any corner is NaN (sleap-io's degenerate/empty box). */
@@ -66,6 +68,8 @@ export interface BuildBboxOptions {
   hidden?: ReadonlySet<BoundingBox>;
   /** Boxes waiting for a SAM mask. */
   pending?: ReadonlySet<BoundingBox>;
+  /** Of those, the ones sent to SAM (tagged "segmenting…"). */
+  segmenting?: ReadonlySet<BoundingBox>;
 }
 
 /** Turn a frame's boxes into image-space geometry. Empty and `hidden` boxes are skipped. */
@@ -92,13 +96,14 @@ export function buildRenderedBboxes(
       isIgnore: !!opts.ignoreCategory && box.category === opts.ignoreCategory,
       isCrowd: isCrowdBox(box),
       isPending: opts.pending?.has(box) ?? false,
+      isSegmenting: opts.segmenting?.has(box) ?? false,
     });
   });
   return out;
 }
 
 /**
- * Text drawn above a box: label and/or score, then "mask…" while it waits for
+ * Text drawn above a box: label and/or score, then "queued" / "segmenting…" while it waits for
  * SAM. Null when there's nothing to show. With `showLabels` off only the
  * pending tag shows: it is status, not a label.
  */
@@ -110,7 +115,8 @@ export function bboxCaption(box: RenderedBbox, showLabels = true): string | null
   const label = box.isIgnore ? `${box.label ?? ""} (ignore)`.trim() : box.isCrowd ? `${box.label ?? ""} (crowd)`.trim() : box.label;
   const text = showLabels ? (label && score ? `${label} ${score}` : (label ?? score)) : null;
   if (!box.isPending) return text;
-  return text ? `${text} · mask…` : "mask…";
+  const tag = box.isSegmenting ? "segmenting…" : "queued";
+  return text ? `${text} · ${tag}` : tag;
 }
 
 export interface BboxRenderOptions {

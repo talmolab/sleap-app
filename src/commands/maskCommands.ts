@@ -224,6 +224,39 @@ export const AcceptMask: Command = {
 };
 
 /**
+ * Review the SAM masks on the current frame (the AI labeling panel's
+ * Segmentation mode): `accept` (mask indices) become user masks, `reject`
+ * ones are deleted. One undo step for the frame, so ⌘Z brings them all back
+ * for review. An accepted mask with no name takes its category's next
+ * instance name ("mouse 2").
+ */
+export const ReviewSamMasks: Command = {
+  name: "ReviewSamMasks",
+  topics: TOPICS,
+  execute(ctx, params) {
+    const lf = currentFrame(ctx);
+    if (!lf) return;
+    const ids = (v: unknown) =>
+      Array.isArray(v) ? v.map(Number).filter((i) => Number.isInteger(i) && i >= 0 && i < lf.masks.length) : [];
+    const accept = new Set(ids(params?.accept));
+    const reject = new Set(ids(params?.reject).filter((i) => !accept.has(i)));
+    if (accept.size === 0 && reject.size === 0) return;
+    for (const i of accept) {
+      const mask = lf.masks[i];
+      if (!(mask instanceof PredictedSegmentationMask)) continue;
+      const user = mask.toUser(false);
+      if (!user.name && user.category) {
+        user.name = nextInstanceName(lf.masks.filter((_, j) => j !== i), user.category);
+      }
+      lf.masks[i] = user;
+    }
+    for (const i of [...reject].sort((a, b) => b - a)) lf.masks.splice(i, 1);
+    ctx.state.set("selectedMaskIdx", null);
+    touched(ctx, lf);
+  },
+};
+
+/**
  * Add the mask SAM segmented inside a box, as a predicted mask carrying SAM's
  * score, on the frame the box is on. Params: `box` (the box object, which must
  * still be on that frame), `video` / `frameIdx` (that frame; default the
@@ -234,10 +267,12 @@ export const AcceptMask: Command = {
  * SAM answers in the background (lib/sam/samQueue.ts), so the user may have
  * moved on: the edit then lands on the box's frame, not the one on screen, with
  * its own single-frame undo step (undo goes back there). On the current frame
- * the mask is selected, so Shift / Alt polygons refine it straight away.
+ * the mask is selected, so the brush and eraser refine it straight away.
  *
  * The mask takes the box's instance, track, category and name, so the box and
- * its mask stay paired (there is no direct box-mask link in SLP).
+ * its mask stay paired (there is no direct box-mask link in SLP). A box with no
+ * name gives its mask the category's next instance name ("mouse 2"), as the
+ * brush names new masks.
  */
 export const SegmentBoxWithSAM: Command = {
   name: "SegmentBoxWithSAM",
@@ -273,7 +308,7 @@ export const SegmentBoxWithSAM: Command = {
         instance: box.instance && lf.instances.includes(box.instance) ? box.instance : null,
         track: box.track ?? null,
         category: box.category ?? "",
-        name: box.name ?? "",
+        name: box.name || (box.category ? nextInstanceName(lf.masks, box.category) : ""),
         source: "sam3",
       }),
     );

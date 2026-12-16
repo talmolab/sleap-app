@@ -26,6 +26,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { VideoPlayer } from "../video/VideoPlayer";
 
 import { PANELS } from "./panelRegistry";
+import { useSamBackendSync } from "@/lib/sam/samSetup";
 import { reorderById, visibleOpenPanels } from "@/lib/panelLayout";
 import { clampSidebarWidth } from "@/lib/persistedUiState";
 import { hasUnsavedWork } from "@/lib/unsavedGuard";
@@ -158,6 +159,8 @@ function PathResolutionHost() {
 }
 
 export function AppShell() {
+  // SAM boxes go to sleap-nn (desktop) or the in-app WebGPU worker, per the setting.
+  useSamBackendSync();
   const projectLoaded = useAppStore((s) => s.projectLoaded);
   const isLoading = useAppStore((s) => s.isLoading);
   const windowDragActive = useAppStore((s) => s.windowDragActive);

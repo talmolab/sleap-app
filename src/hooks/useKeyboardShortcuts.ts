@@ -60,6 +60,7 @@ import { isNativeMenuShortcut } from "@/lib/menu/nativeMenuOwnership";
 import { handleQcReviewKey, qcOkTarget } from "@/stores/qcStore";
 import { handleProposalKey } from "@/lib/proposalReview";
 import { handleAiReviewKey } from "@/lib/aiReview";
+import { handleSamReviewKey } from "@/lib/sam/samReview";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { toggleModelPredictions } from "@/lib/modelOverlay/canvasActions";
 import { stepBrushSize } from "@/lib/maskPolygon";
@@ -489,11 +490,11 @@ export function useKeyboardShortcuts() {
       // poses (Accept & next / Reject & next).
       KeyA: (e) => {
         if (isTextInput(e)) return;
-        if (handleProposalKey("accept") || handleAiReviewKey("accept")) e.preventDefault();
+        if (handleProposalKey("accept") || handleAiReviewKey("accept") || handleSamReviewKey("accept")) e.preventDefault();
       },
       KeyX: (e) => {
         if (isTextInput(e)) return;
-        if (handleProposalKey("reject") || handleAiReviewKey("reject")) e.preventDefault();
+        if (handleProposalKey("reject") || handleAiReviewKey("reject") || handleSamReviewKey("reject")) e.preventDefault();
       },
 
       // Mark Frame as Negative (N, as in SLEAP) — asks first if it would remove instances.

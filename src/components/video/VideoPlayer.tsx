@@ -442,6 +442,7 @@ export function VideoPlayer() {
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
   const samForBoxes = useAppStore((s) => s.samForBoxes);
   const samPendingBoxes = useSamQueueStore((s) => s.pending);
+  const samSegmentingBoxes = useSamQueueStore((s) => s.running);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const roiToolOn = polygonToolMode;
@@ -2274,6 +2275,7 @@ export function VideoPlayer() {
       hidden: usedPredictedBoxes(labeledFrame),
       selected: selectedBboxIdx !== null ? boxes[selectedBboxIdx] ?? null : null,
       pending: samPendingBoxes,
+      segmenting: samSegmentingBoxes,
       toImage: (x, y) => toImageCoords(video, x, y),
       ignoreCategory: ignore,
       colorFor: (box, idx) =>
@@ -2306,6 +2308,7 @@ export function VideoPlayer() {
     overlayVersion,
     selectedBboxIdx,
     samPendingBoxes,
+    samSegmentingBoxes,
   ]);
   renderedBboxesRef.current = renderedBboxes;
 

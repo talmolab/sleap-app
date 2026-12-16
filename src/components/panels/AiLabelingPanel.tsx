@@ -69,6 +69,7 @@ import {
   useSkeletonProtocol,
 } from "@/stores/labelingProtocolStore";
 import { acceptChange } from "@/components/dialogs/AiChangesDialog";
+import { SegmentationLabeling } from "./AiSegmentationMode";
 import {
   AI_LABELING_PANEL_ID,
   FRAMES_TO_GENERATE,
@@ -689,14 +690,16 @@ function More() {
 }
 
 export function AiLabelingPanel() {
-  if (!isTauri) {
-    return (
-      <p className="p-2.5 text-xs text-muted-foreground">
-        AI-assisted labeling works with AI apps (Claude Desktop, Cursor, Codex and others) through the desktop app.
-      </p>
-    );
-  }
-  return <AiLabelingContent />;
+  return <AiLabelingContent desktop={isTauri} />;
+}
+
+/** Pose labeling in the browser: AI apps connect through the desktop app. */
+function PoseLabelingNeedsDesktop() {
+  return (
+    <p className="p-2.5 text-xs text-muted-foreground">
+      AI-assisted pose labeling works with AI apps (Claude Desktop, Cursor, Codex and others) through the desktop app.
+    </p>
+  );
 }
 
 /** Pose labeling: the banners, proposals, frame-by-frame review and More (the panel's first mode). */
@@ -733,17 +736,26 @@ export interface AiLabelingMode {
   Content: () => ReactNode;
 }
 
-/** The panel's modes, in dropdown order. Add a kind of AI labeling here (e.g. segmentation) with its own content. */
-export const AI_LABELING_MODES: AiLabelingMode[] = [{ id: "pose", label: "Pose labeling", Content: PoseLabeling }];
+/** The panel's modes, in dropdown order. Add a kind of AI labeling here with its own content. */
+export const AI_LABELING_MODES: AiLabelingMode[] = [
+  { id: "pose", label: "Pose labeling", Content: PoseLabeling },
+  // Boxes → SAM → review (works in the browser too: SAM runs there on WebGPU).
+  { id: "segmentation", label: "Segmentation (boxes → SAM)", Content: SegmentationLabeling },
+];
 
-/** The panel's content on desktop. */
-export function AiLabelingContent() {
+/**
+ * The panel's content. `desktop` (the default): pose labeling with an AI app
+ * and its connection line; in the browser pose labeling says it needs the
+ * desktop app, and the Segmentation mode works as on desktop.
+ */
+export function AiLabelingContent({ desktop = true }: { desktop?: boolean }) {
   const labels = useAppStore((s) => s.labels);
   const [modeId, setModeId] = useState(AI_LABELING_MODES[0].id);
   const mode = AI_LABELING_MODES.find((m) => m.id === modeId) ?? AI_LABELING_MODES[0];
+  const Content = mode.id === "pose" && !desktop ? PoseLabelingNeedsDesktop : mode.Content;
   return (
     <div className="flex flex-col" data-testid="ai-labeling-panel">
-      <Connection />
+      {desktop && mode.id === "pose" && <Connection />}
       <div className="border-b border-border/60 px-2.5 py-2">
         <Select value={mode.id} onValueChange={setModeId}>
           <SelectTrigger className="h-7 w-full text-xs" aria-label="Kind of AI labeling" data-testid="ai-labeling-mode">
@@ -758,7 +770,7 @@ export function AiLabelingContent() {
           </SelectContent>
         </Select>
       </div>
-      {labels ? <mode.Content /> : <p className="p-2.5 text-xs text-muted-foreground">Open a project to label it with an AI app.</p>}
+      {labels ? <Content /> : <p className="p-2.5 text-xs text-muted-foreground">Open a project to label it with an AI app.</p>}
     </div>
   );
 }

@@ -1,17 +1,23 @@
 /**
- * The queue of boxes waiting for SAM masks. Drawing doesn't wait for SAM: a
- * box is queued with a copy of its frame's pixels (taken while the frame is on
- * screen), shows as pending, and its mask lands on its own frame when the
- * backend answers, wherever the user is by then.
+ * The queue of boxes waiting for SAM masks, as in micro-sam: draw boxes on as
+ * many frames as you like, then Segment sends them all; the masks land on their
+ * own frames as predicted masks while you keep drawing, and the AI labeling
+ * panel's Segmentation mode reviews them.
  *
- * One backend drains the queue, one box at a time: today the in-app WebGPU
- * worker (`samClient.ts`); a sleap-nn batch backend can take its place via
- * {@link setSamBackend}.
+ * - A box drawn with SAM on is **queued** (tagged "queued" on the canvas).
+ *   With "Segment as I draw" on it is sent right away instead.
+ * - {@link runSamQueue} sends every queued box as one **batch** ("segmenting…").
+ *   Batches run one after another; boxes drawn meanwhile queue for the next.
+ * - The **backend** does the work: sleap-nn on this computer (desktop; one
+ *   process per batch, SAM3 from its no-sign-in ONNX files) or the in-app
+ *   WebGPU worker (the browser; needs the frame's pixels, copied when the box
+ *   is drawn). {@link setSamBackend} swaps it (tests use a stand-in).
  *
- * When a result comes back, the box is looked up on its frame again:
- * - deleted (or the project closed): the result is dropped;
- * - moved or resized meanwhile: it is segmented again with its new extent;
- * - otherwise SegmentBoxWithSAM adds the mask, one undo step on that frame.
+ * Just before a batch is sent, and again when each result comes back, the box
+ * is looked up on its frame: deleted (or the project closed) drops it; moved
+ * or resized is sent with its new extent (re-queued if it moved while SAM
+ * worked); otherwise SegmentBoxWithSAM adds the mask, one undo step on that
+ * frame.
  */
 import { create } from "zustand";
 import type { BoundingBox, LabeledFrame, Video } from "@talmolab/sleap-io.js";
@@ -22,40 +28,111 @@ import { useAppStore } from "@/stores/appStore";
 import { segmentWithSam } from "./samClient";
 import { SAM_NO_WEBGPU, clampBox, type SamBox, type SamMaskResult } from "./samMask";
 
-/** One request to a backend: a box (frame pixels) on a frame's image. */
+/** One box for a backend, on one frame. */
 export interface SamRequest {
+  video: Video;
+  frameIdx: number;
+  /** The box in source (video) coordinates. */
+  extent: [number, number, number, number];
   /** Names the frame; requests with the same key may reuse its encoding. */
   frameKey: string;
-  image: ImageData;
-  box: SamBox;
+  /** The frame as displayed, for backends that need pixels (WebGPU); else null. */
+  image: ImageData | null;
+  /** Source position of `image`'s top-left (a cropped video's origin). */
+  offset: [number, number];
+  /** The box's category, for the mask. */
+  category: string;
 }
 
-/** Something that segments a box: the WebGPU worker, or later sleap-nn. */
-export type SamBackend = (request: SamRequest) => Promise<SamMaskResult>;
+/** A mask for one request: a binary raster on a grid whose top-left is `offset` (source coordinates). */
+export interface SamResult extends SamMaskResult {
+  offset: [number, number];
+}
 
-/** A box waiting for its mask. */
+/** Something that segments boxes: sleap-nn, the WebGPU worker, or a stand-in. */
+export interface SamBackend {
+  /** Where SAM runs, for the panel ("sleap-nn on this computer"). */
+  label: string;
+  /** Whether requests need the frame's pixels (copied when the box is drawn). */
+  needsImage: boolean;
+  /**
+   * Segment `requests`, calling `onResult(i, result)` as each one is done
+   * (`null`: no mask). Rejects if the batch can't run at all; the boxes not
+   * answered by then are dropped.
+   */
+  run(requests: readonly SamRequest[], onResult: (i: number, result: SamResult | null) => void): Promise<void>;
+}
+
+/** The in-app WebGPU worker: one box at a time on the frame's copied pixels. */
+export const webGpuSamBackend: SamBackend = {
+  label: "this app (WebGPU)",
+  needsImage: true,
+  async run(requests, onResult) {
+    for (let i = 0; i < requests.length; i++) {
+      const r = requests[i];
+      const region = r.image ? regionOf(r.extent, r.offset, r.image) : null;
+      if (!r.image || !region) {
+        onResult(i, null);
+        continue;
+      }
+      const m = await segmentWithSam(r.frameKey, r.image, region);
+      onResult(i, { ...m, offset: r.offset });
+    }
+  },
+};
+
+/** A box waiting for (or being given) its mask. */
 interface Job {
   box: BoundingBox;
   video: Video;
   frameIdx: number;
-  /** The box's extent (source coordinates) the request was made with. */
+  /** The box's extent (source coordinates) when it was queued or sent. */
   extent: [number, number, number, number];
   frameKey: string;
-  image: ImageData;
-  /** Source position of the image's top-left (a cropped video's origin). */
+  image: ImageData | null;
   offset: [number, number];
 }
 
-/** Which boxes are waiting for a mask (a new Set on every change, for React). */
-export const useSamQueueStore = create<{ pending: ReadonlySet<BoundingBox> }>(() => ({
-  pending: new Set<BoundingBox>(),
-}));
+/** What the queue is doing, for the canvas tags and the panel. A new object on every change. */
+export interface SamQueueState {
+  /** Boxes waiting for Segment. */
+  queued: ReadonlySet<BoundingBox>;
+  /** Boxes in the batch being segmented or waiting to be. */
+  running: ReadonlySet<BoundingBox>;
+  /** Boxes queued or running (the canvas tags both). */
+  pending: ReadonlySet<BoundingBox>;
+  /** The batch being segmented: how many boxes, on how many frames, since when. */
+  batch: { boxes: number; frames: number; startedAt: number; backend: string } | null;
+  /** Batches sent but not started yet (behind the running one). */
+  waitingBatches: number;
+  /** Why the last batch failed, if it did. */
+  lastError: string | null;
+}
 
-let backend: SamBackend = (r) => segmentWithSam(r.frameKey, r.image, r.box);
-const jobs: Job[] = [];
+const empty = (): SamQueueState => ({
+  queued: new Set(),
+  running: new Set(),
+  pending: new Set(),
+  batch: null,
+  waitingBatches: 0,
+  lastError: null,
+});
+
+export const useSamQueueStore = create<SamQueueState>(empty);
+
+let backend: SamBackend = webGpuSamBackend;
+const queued: Job[] = [];
+const batches: Job[][] = [];
 let draining: Promise<void> | null = null;
+/** Bumped by a reset, so a batch still running from before can't touch the new queue. */
+let generation = 0;
 
-/** Replace the backend (a sleap-nn one, or a stand-in in tests). */
+/** The backend in use. */
+export function samBackend(): SamBackend {
+  return backend;
+}
+
+/** Replace the backend (sleap-nn on desktop, or a stand-in in tests). */
 export function setSamBackend(next: SamBackend): void {
   backend = next;
 }
@@ -63,113 +140,168 @@ export function setSamBackend(next: SamBackend): void {
 const extentOf = (b: BoundingBox): [number, number, number, number] => [b.x1, b.y1, b.x2, b.y2];
 const sameExtent = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
 
-function setPending(update: (s: Set<BoundingBox>) => void): void {
-  const next = new Set(useSamQueueStore.getState().pending);
-  update(next);
-  useSamQueueStore.setState({ pending: next });
+function publish(patch: Partial<SamQueueState> = {}): void {
+  const running = new Set<BoundingBox>();
+  for (const b of batches) for (const j of b) running.add(j.box);
+  const queuedSet = new Set(queued.map((j) => j.box));
+  const pending = new Set([...queuedSet, ...running]);
+  useSamQueueStore.setState({ queued: queuedSet, running, pending, waitingBatches: Math.max(0, batches.length - 1), ...patch });
+}
+
+/** The box as a region of `image` (its pixels); null when off the image. */
+function regionOf(extent: readonly number[], offset: readonly number[], image: { width: number; height: number }): SamBox | null {
+  const [ox, oy] = offset;
+  const [x1, y1, x2, y2] = extent;
+  return clampBox([x1 - ox, y1 - oy, x2 - ox, y2 - oy], image.width, image.height);
 }
 
 /**
- * Queue `box` for a mask. `image` is the box's frame as displayed (its
- * top-left at `offset` in source coordinates); `frameKey` names that frame.
- * Returns false (with a note) if the box is outside the image.
+ * Queue `box` for a mask. `image` is the box's frame as displayed (its top-left
+ * at `offset` in source coordinates), or null when the backend reads frames
+ * itself; `frameKey` names that frame. With "Segment as I draw" on, the box
+ * is sent at once. Returns false (with a note) if the box is outside the image.
  */
 export function enqueueSamBox(
   box: BoundingBox,
-  where: { video: Video; frameIdx: number; frameKey: string; image: ImageData; offset: [number, number] },
+  where: { video: Video; frameIdx: number; frameKey: string; image: ImageData | null; offset: [number, number] },
 ): boolean {
   if (useSamQueueStore.getState().pending.has(box)) return true;
   const job: Job = { box, extent: extentOf(box), ...where };
-  if (!regionOf(job)) {
+  if (job.image && !regionOf(job.extent, job.offset, job.image)) {
     toast.info("That box is outside the frame.");
     return false;
   }
-  jobs.push(job);
-  setPending((s) => s.add(box));
-  void drain();
+  queued.push(job);
+  publish();
+  if (useAppStore.getState().samAutoRun) runSamQueue();
   return true;
 }
 
-/** The box as a request region, in the image's pixels; null when off the image. */
-function regionOf(job: Job): SamBox | null {
-  const [ox, oy] = job.offset;
-  const [x1, y1, x2, y2] = job.extent;
-  return clampBox([x1 - ox, y1 - oy, x2 - ox, y2 - oy], job.image.width, job.image.height);
+/**
+ * Send every queued box to the backend as one batch (behind any running one).
+ * Returns how many boxes were sent.
+ */
+export function runSamQueue(): number {
+  if (queued.length === 0) return 0;
+  const batch = queued.splice(0, queued.length);
+  batches.push(batch);
+  publish({ lastError: null });
+  void drain();
+  return batch.length;
 }
 
-/** Resolves once the queue is empty and nothing is running. */
+/** Drop the queued boxes (not ones already sent). */
+export function clearSamQueue(): void {
+  queued.length = 0;
+  publish();
+}
+
+/** Resolves once every sent batch is done. */
 export function samQueueIdle(): Promise<void> {
   return draining ?? Promise.resolve();
 }
 
-/** Drop every waiting box (e.g. the backend can't run here). */
-export function clearSamQueue(): void {
-  jobs.length = 0;
-  useSamQueueStore.setState({ pending: new Set() });
+/** Forget everything (another project opened, or tests). */
+export function resetSamQueue(): void {
+  generation++;
+  queued.length = 0;
+  batches.length = 0;
+  draining = null;
+  useSamQueueStore.setState(empty());
 }
 
 function drain(): Promise<void> {
+  const gen = generation;
   draining ??= (async () => {
     try {
-      while (jobs.length > 0) await runJob(jobs.shift()!);
+      while (gen === generation && batches.length > 0) {
+        const batch = batches[0];
+        await runBatch(batch, gen);
+        if (gen !== generation) return;
+        batches.shift();
+        publish({ batch: null });
+      }
     } finally {
-      draining = null;
+      if (gen === generation) draining = null;
     }
   })();
   return draining;
 }
 
-async function runJob(job: Job): Promise<void> {
-  const region = regionOf(job);
-  if (!region) return finish(job);
-  let result: SamMaskResult;
+/** The frame a job's box is on, and the box (the same object, or a copy undo restored). */
+function locate(job: Job): { lf: LabeledFrame; box: BoundingBox } | null {
+  const { labels } = useAppStore.getState();
+  const lf = labels?.videos.includes(job.video) ? (labels.find({ video: job.video, frameIdx: job.frameIdx })[0] ?? null) : null;
+  if (!lf) return null;
+  if (lf.bboxes.includes(job.box)) return { lf, box: job.box };
+  const copy = lf.bboxes.find((b) => sameExtent(extentOf(b), job.extent));
+  return copy ? { lf, box: copy } : null;
+}
+
+async function runBatch(batch: Job[], gen: number): Promise<void> {
+  // Boxes deleted since they were queued are dropped; moved ones go with their new extent.
+  const live: Job[] = [];
+  for (const job of batch) {
+    const at = locate(job);
+    if (!at) continue;
+    live.push({ ...job, box: at.box, extent: extentOf(at.box) });
+  }
+  batch.length = 0;
+  batch.push(...live);
+  publish();
+  if (live.length === 0) return;
+  const frames = new Set(live.map((j) => `${useAppStore.getState().labels?.videos.indexOf(j.video)}:${j.frameIdx}`)).size;
+  publish({ batch: { boxes: live.length, frames, startedAt: Date.now(), backend: backend.label } });
+  const answered = new Set<number>();
+  const requests: SamRequest[] = live.map((j) => ({
+    video: j.video,
+    frameIdx: j.frameIdx,
+    extent: j.extent,
+    frameKey: j.frameKey,
+    image: j.image,
+    offset: j.offset,
+    category: j.box.category ?? "",
+  }));
   try {
-    result = await backend({ frameKey: job.frameKey, image: job.image, box: region });
+    await backend.run(requests, (i, result) => {
+      if (gen !== generation || answered.has(i) || !live[i]) return;
+      answered.add(i);
+      // Answered: no longer "segmenting…".
+      const at = batch.indexOf(live[i]);
+      if (at >= 0) batch.splice(at, 1);
+      publish();
+      void deliver(live[i], result);
+    });
   } catch (err) {
+    if (gen !== generation) return;
     const message = err instanceof Error ? err.message : String(err);
+    publish({ lastError: message });
     toast.error(message.startsWith("SAM ") ? message : `SAM failed: ${message}`);
-    finish(job);
-    // Without WebGPU every waiting box would fail the same way: stop trying.
+    // Without WebGPU every box would fail the same way: stop asking for it.
     if (message === SAM_NO_WEBGPU) {
       clearSamQueue();
       useAppStore.getState().set("samForBoxes", false);
     }
-    return;
   }
-  await deliver(job, result);
 }
 
-/** Find the box on its frame again: the same object, or (undo restores copies) one with the same extent. */
-function findBox(lf: LabeledFrame, job: Job): BoundingBox | null {
-  if (lf.bboxes.includes(job.box)) return job.box;
-  return lf.bboxes.find((b) => sameExtent(extentOf(b), job.extent)) ?? null;
-}
-
-async function deliver(job: Job, r: SamMaskResult): Promise<void> {
-  const { labels } = useAppStore.getState();
-  const lf = labels?.videos.includes(job.video)
-    ? (labels.find({ video: job.video, frameIdx: job.frameIdx })[0] ?? null)
-    : null;
-  const box = lf ? findBox(lf, job) : null;
-  if (!lf || !box) return finish(job);
-  if (box === job.box && !sameExtent(extentOf(box), job.extent)) {
-    // Moved or resized while SAM worked: ask again with the new extent.
-    jobs.unshift({ ...job, extent: extentOf(box) });
+async function deliver(job: Job, r: SamResult | null): Promise<void> {
+  const at = locate(job);
+  if (!at || !r) return;
+  if (at.box === job.box && !sameExtent(extentOf(at.box), job.extent)) {
+    // Moved or resized while SAM worked: queue it again with its new extent.
+    queued.push({ ...job, extent: extentOf(at.box) });
+    publish();
     return;
   }
   await commandContext.execute(SegmentBoxWithSAM, {
-    box,
+    box: at.box,
     video: job.video,
     frameIdx: job.frameIdx,
     raster: r.mask,
     height: r.height,
     width: r.width,
-    offset: job.offset,
+    offset: r.offset,
     score: r.score,
   });
-  finish(job);
-}
-
-function finish(job: Job): void {
-  setPending((s) => s.delete(job.box));
 }

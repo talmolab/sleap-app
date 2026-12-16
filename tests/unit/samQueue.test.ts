@@ -1,7 +1,8 @@
 /**
- * The SAM mask queue: boxes wait for masks without blocking, and each mask
- * lands on its own box's frame whenever the backend answers. A stand-in
- * backend, resolved by hand, plays SAM.
+ * The SAM mask queue, micro-sam style: boxes wait until Segment sends them as
+ * a batch, batches run one after another while the user keeps drawing, and
+ * each mask lands on its own box's frame whenever the backend answers. A
+ * stand-in backend, answered by hand, plays SAM.
  */
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import { Labels, LabeledFrame, Skeleton, Video, UserBoundingBox, PredictedSegmentationMask } from "@talmolab/sleap-io.js";
@@ -9,14 +10,16 @@ import { commandContext } from "@/commands/CommandContext";
 import { useAppStore } from "@/stores/appStore";
 import { classifyDirty } from "@/lib/autosaveDirty";
 import { bboxCaption, type RenderedBbox } from "@/canvas/BboxRenderer";
-import { SAM_NO_WEBGPU, type SamMaskResult } from "@/lib/sam/samMask";
+import { SAM_NO_WEBGPU } from "@/lib/sam/samMask";
 import {
-  clearSamQueue,
   enqueueSamBox,
+  resetSamQueue,
+  runSamQueue,
   samQueueIdle,
   setSamBackend,
   useSamQueueStore,
   type SamRequest,
+  type SamResult,
 } from "@/lib/sam/samQueue";
 
 vi.mock("sonner", () => ({
@@ -26,36 +29,48 @@ vi.mock("sonner", () => ({
 const H = 40;
 const W = 50;
 
-/** A frame image stand-in (the queue only reads its size; the backend gets it as is). */
+/** A frame image stand-in (the queue only reads its size). */
 const image = { width: W, height: H, data: new Uint8ClampedArray(W * H * 4) } as unknown as ImageData;
 
-/** A mask filling the request's box. */
-function maskFor(req: SamRequest): SamMaskResult {
+/** A mask filling the request's box (source grid, offset 0). */
+function maskFor(req: SamRequest): SamResult {
   const mask = new Uint8Array(H * W);
-  const [x1, y1, x2, y2] = req.box.map(Math.round);
+  const [x1, y1, x2, y2] = req.extent.map(Math.round);
   for (let y = y1; y < y2; y++) for (let x = x1; x < x2; x++) mask[y * W + x] = 1;
-  return { mask, height: H, width: W, score: 0.9 };
+  return { mask, height: H, width: W, score: 0.9, offset: [0, 0] };
 }
 
-/** A backend whose answers the test releases one at a time. */
-function manualBackend() {
-  const calls: { req: SamRequest; resolve: (r: SamMaskResult) => void; reject: (e: Error) => void }[] = [];
-  setSamBackend(
-    (req) =>
-      new Promise<SamMaskResult>((resolve, reject) => {
-        calls.push({ req, resolve, reject });
+/** A backend whose batches the test answers by hand. */
+function manualBackend(needsImage = true) {
+  const batches: {
+    requests: readonly SamRequest[];
+    answer: (i: number, r: SamResult | null) => void;
+    done: () => void;
+    fail: (e: Error) => void;
+  }[] = [];
+  setSamBackend({
+    label: "stand-in",
+    needsImage,
+    run: (requests, onResult) =>
+      new Promise<void>((resolve, reject) => {
+        batches.push({ requests, answer: onResult, done: resolve, fail: reject });
       }),
-  );
+  });
   /** Let the queue reach the backend. */
   const settle = () => new Promise((r) => setTimeout(r, 0));
-  return { calls, settle };
+  /** Answer every request of batch `b` with a mask filling its box, and finish it. */
+  const answerAll = (b: number) => {
+    batches[b].requests.forEach((req, i) => batches[b].answer(i, maskFor(req)));
+    batches[b].done();
+  };
+  return { batches, settle, answerAll };
 }
 
 function setup() {
   const sk = new Skeleton({ nodes: ["a"], name: "s" });
   const video = new Video({ filename: "/v/main.mp4", backendMetadata: { shape: [10, H, W, 3] }, openBackend: false });
   const boxA = new UserBoundingBox({ x1: 5, y1: 5, x2: 15, y2: 15, name: "a" });
-  const boxB = new UserBoundingBox({ x1: 20, y1: 10, x2: 30, y2: 20, name: "b" });
+  const boxB = new UserBoundingBox({ x1: 20, y1: 10, x2: 30, y2: 20, category: "mouse" });
   const f0 = new LabeledFrame({ video, frameIdx: 0 });
   const f1 = new LabeledFrame({ video, frameIdx: 1 });
   f0.bboxes.push(boxA);
@@ -72,34 +87,44 @@ function setup() {
 
 describe("SAM mask queue", () => {
   beforeEach(() => {
-    clearSamQueue();
+    resetSamQueue();
     useAppStore.setState(useAppStore.getInitialState());
     commandContext.reset();
   });
 
-  it("queues without waiting, shows boxes pending, and lands each mask on its own frame", async () => {
+  it("holds boxes until Segment, sends them as one batch, and lands each mask on its own frame", async () => {
     const { video, f0, f1, boxA, boxB, where } = setup();
-    const { calls, settle } = manualBackend();
+    const { batches, settle, answerAll } = manualBackend();
     expect(enqueueSamBox(boxA, where(0))).toBe(true);
     expect(enqueueSamBox(boxB, where(1))).toBe(true);
+    await settle();
+    expect(batches).toHaveLength(0); // nothing sent yet
+    expect([...useSamQueueStore.getState().queued]).toEqual([boxA, boxB]);
     expect([...useSamQueueStore.getState().pending]).toEqual([boxA, boxB]);
+
+    expect(runSamQueue()).toBe(2);
+    await settle();
+    expect(batches).toHaveLength(1);
+    expect(batches[0].requests.map((r) => r.extent)).toEqual([[5, 5, 15, 15], [20, 10, 30, 20]]);
+    expect(batches[0].requests[1].category).toBe("mouse");
+    expect(useSamQueueStore.getState().queued.size).toBe(0);
+    expect([...useSamQueueStore.getState().running]).toEqual([boxA, boxB]);
+    expect(useSamQueueStore.getState().batch).toMatchObject({ boxes: 2, frames: 2, backend: "stand-in" });
 
     // The user moves on to another frame while SAM works.
     useAppStore.getState().setFrameIdx(7);
     useAppStore.getState().setLabeledFrame(null);
-    await settle();
-    expect(calls).toHaveLength(1); // one at a time
-    calls[0].resolve(maskFor(calls[0].req));
-    await settle();
-    calls[1].resolve(maskFor(calls[1].req));
+    answerAll(0);
     await samQueueIdle();
 
     expect(f0.masks).toHaveLength(1);
     expect(f1.masks).toHaveLength(1);
     expect(f0.masks[0]).toBeInstanceOf(PredictedSegmentationMask);
     expect(f0.masks[0].area).toBe(100);
-    expect(f1.masks[0].name).toBe("b");
+    expect(f0.masks[0].name).toBe("a"); // the box's name
+    expect(f1.masks[0].name).toBe("mouse 1"); // no box name: the category's next instance
     expect(useSamQueueStore.getState().pending.size).toBe(0);
+    expect(useSamQueueStore.getState().batch).toBeNull();
     expect(useAppStore.getState().frameIdx).toBe(7); // the view didn't move
 
     // Each landing is its own undo step, on its own frame: undo goes there.
@@ -108,6 +133,49 @@ describe("SAM mask queue", () => {
     expect(useAppStore.getState().frameIdx).toBe(1);
     expect(useAppStore.getState().video).toBe(video);
     expect(f0.masks).toHaveLength(1);
+  });
+
+  it("boxes drawn while a batch runs queue for the next batch, which waits its turn", async () => {
+    const { f0, f1, boxA, boxB, where } = setup();
+    const { batches, settle, answerAll } = manualBackend();
+    enqueueSamBox(boxA, where(0));
+    runSamQueue();
+    await settle();
+    enqueueSamBox(boxB, where(1));
+    expect([...useSamQueueStore.getState().queued]).toEqual([boxB]);
+    runSamQueue();
+    await settle();
+    expect(batches).toHaveLength(1); // one batch at a time
+    expect(useSamQueueStore.getState().waitingBatches).toBe(1);
+    answerAll(0);
+    await settle();
+    expect(batches).toHaveLength(2);
+    answerAll(1);
+    await samQueueIdle();
+    expect([f0.masks.length, f1.masks.length]).toEqual([1, 1]);
+  });
+
+  it("Segment as I draw sends each box right away", async () => {
+    const { boxA, where } = setup();
+    const { batches, settle } = manualBackend();
+    useAppStore.getState().set("samAutoRun", true);
+    enqueueSamBox(boxA, where(0));
+    await settle();
+    expect(batches).toHaveLength(1);
+    expect(batches[0].requests).toHaveLength(1);
+  });
+
+  it("drops a box deleted before Segment, and sends a moved one with its new extent", async () => {
+    const { f0, f1, boxA, boxB, where } = setup();
+    const { batches, settle } = manualBackend();
+    enqueueSamBox(boxA, where(0));
+    enqueueSamBox(boxB, where(1));
+    f1.bboxes.splice(0, 1);
+    boxA.x2 = 25;
+    runSamQueue();
+    await settle();
+    expect(batches[0].requests.map((r) => r.extent)).toEqual([[5, 5, 25, 15]]);
+    expect(f0.bboxes).toHaveLength(1);
   });
 
   it("marks the box's frame dirty for the incremental autosave, not the one on screen", () => {
@@ -119,29 +187,32 @@ describe("SAM mask queue", () => {
 
   it("drops the result for a box deleted while SAM worked", async () => {
     const { f0, boxA, where } = setup();
-    const { calls, settle } = manualBackend();
+    const { settle, answerAll } = manualBackend();
     enqueueSamBox(boxA, where(0));
+    runSamQueue();
     await settle();
     f0.bboxes.splice(0, 1);
-    calls[0].resolve(maskFor(calls[0].req));
+    answerAll(0);
     await samQueueIdle();
     expect(f0.masks).toHaveLength(0);
     expect(useSamQueueStore.getState().pending.size).toBe(0);
   });
 
-  it("asks again with the new extent for a box resized while SAM worked", async () => {
+  it("queues again a box resized while SAM worked, with its new extent", async () => {
     const { f0, boxA, where } = setup();
-    const { calls, settle } = manualBackend();
+    const { batches, settle, answerAll } = manualBackend();
     enqueueSamBox(boxA, where(0));
+    runSamQueue();
     await settle();
-    expect(calls[0].req.box).toEqual([5, 5, 15, 15]);
     boxA.x2 = 25;
-    calls[0].resolve(maskFor(calls[0].req));
+    answerAll(0);
+    await samQueueIdle();
+    expect(f0.masks).toHaveLength(0);
+    expect(useSamQueueStore.getState().queued.has(boxA)).toBe(true);
+    runSamQueue();
     await settle();
-    expect(calls).toHaveLength(2);
-    expect(calls[1].req.box).toEqual([5, 5, 25, 15]);
-    expect(useSamQueueStore.getState().pending.has(boxA)).toBe(true);
-    calls[1].resolve(maskFor(calls[1].req));
+    expect(batches[1].requests[0].extent).toEqual([5, 5, 25, 15]);
+    answerAll(1);
     await samQueueIdle();
     expect(f0.masks).toHaveLength(1);
     expect(f0.masks[0].area).toBe(200);
@@ -149,32 +220,46 @@ describe("SAM mask queue", () => {
 
   it("finds the box again by its extent after an undo replaced it with a copy", async () => {
     const { f0, boxA, where } = setup();
-    const { calls, settle } = manualBackend();
+    const { settle, answerAll } = manualBackend();
     enqueueSamBox(boxA, where(0));
+    runSamQueue();
     await settle();
     f0.bboxes[0] = new UserBoundingBox({ x1: 5, y1: 5, x2: 15, y2: 15, name: "a" });
-    calls[0].resolve(maskFor(calls[0].req));
+    answerAll(0);
     await samQueueIdle();
     expect(f0.masks).toHaveLength(1);
   });
 
+  it("a batch that can't run reports why; the queue goes on", async () => {
+    const { f0, boxA, where } = setup();
+    const { batches, settle } = manualBackend();
+    enqueueSamBox(boxA, where(0));
+    runSamQueue();
+    await settle();
+    batches[0].fail(new Error("SAM waits for inference to finish"));
+    await samQueueIdle();
+    expect(useSamQueueStore.getState().lastError).toBe("SAM waits for inference to finish");
+    expect(useSamQueueStore.getState().pending.size).toBe(0);
+    expect(f0.masks).toHaveLength(0);
+  });
+
   it("without WebGPU, stops: clears the queue and turns off SAM for new boxes", async () => {
     const { f0, f1, boxA, boxB, where } = setup();
-    const { calls, settle } = manualBackend();
+    const { batches, settle } = manualBackend();
     useAppStore.getState().set("samForBoxes", true);
     enqueueSamBox(boxA, where(0));
-    enqueueSamBox(boxB, where(1));
+    runSamQueue();
     await settle();
-    calls[0].reject(new Error(SAM_NO_WEBGPU));
+    enqueueSamBox(boxB, where(1));
+    batches[0].fail(new Error(SAM_NO_WEBGPU));
     await samQueueIdle();
-    expect(calls).toHaveLength(1);
     expect(f0.masks).toHaveLength(0);
     expect(f1.masks).toHaveLength(0);
     expect(useSamQueueStore.getState().pending.size).toBe(0);
     expect(useAppStore.getState().samForBoxes).toBe(false);
   });
 
-  it("refuses a box outside the frame image", () => {
+  it("refuses a box outside the frame image (for a backend that needs the pixels)", () => {
     const { where } = setup();
     manualBackend();
     const off = new UserBoundingBox({ x1: 100, y1: 100, x2: 120, y2: 120 });
@@ -193,9 +278,10 @@ describe("pending box caption", () => {
     label: "fly",
     isSelected: false,
   };
-  it("adds a mask… tag while waiting, shown even with labels off", () => {
-    expect(bboxCaption({ ...base, isPending: true })).toBe("fly · mask…");
-    expect(bboxCaption({ ...base, isPending: true }, false)).toBe("mask…");
+  it("tags a waiting box queued, then segmenting…, shown even with labels off", () => {
+    expect(bboxCaption({ ...base, isPending: true })).toBe("fly · queued");
+    expect(bboxCaption({ ...base, isPending: true, isSegmenting: true })).toBe("fly · segmenting…");
+    expect(bboxCaption({ ...base, isPending: true }, false)).toBe("queued");
     expect(bboxCaption({ ...base }, false)).toBeNull();
     expect(bboxCaption({ ...base })).toBe("fly");
   });

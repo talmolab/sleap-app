@@ -1,17 +1,18 @@
 /**
  * Queue a box on the displayed frame for a SAM mask.
  *
- * The frame's pixels come from the video player, which registers what it is
- * showing with {@link setDisplayedFrameSource}. The box is in source
- * coordinates; the frame image (and so SAM's mask) is the displayed frame,
- * which a cropped video offsets by its crop origin.
+ * The box is in source coordinates. A backend that reads frames itself
+ * (sleap-nn) needs nothing more. The in-app WebGPU worker needs the frame's
+ * pixels: they come from the video player, which registers what it is showing
+ * with {@link setDisplayedFrameSource}, and the frame image (and so SAM's mask)
+ * is the displayed frame, which a cropped video offsets by its crop origin.
  */
 import type { BoundingBox, Video } from "@talmolab/sleap-io.js";
 import { cropOrigin } from "@/lib/cropTransform";
 import { toast } from "@/lib/notify";
 import { useAppStore } from "@/stores/appStore";
 import { samFrameKey } from "./samClient";
-import { enqueueSamBox } from "./samQueue";
+import { enqueueSamBox, samBackend } from "./samQueue";
 
 /** What the video player is showing: the decoded frame and which one it is. */
 export interface DisplayedFrame {
@@ -48,6 +49,11 @@ export function segmentBoxWithSam(box: BoundingBox): boolean {
   const st = useAppStore.getState();
   const video = st.video;
   const frameIdx = st.frameIdx;
+  if (!video) return false;
+  if (!samBackend().needsImage) {
+    // sleap-nn reads the frame from the video (or the project's embedded copy).
+    return enqueueSamBox(box, { video, frameIdx, frameKey: `${frameIdx}`, image: null, offset: [0, 0] });
+  }
   const shown = displayedFrame();
   if (!video || !shown || shown.video !== video || shown.frameIdx !== frameIdx) {
     // Still loading, or this frame has no image (a package may embed only
