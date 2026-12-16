@@ -36,6 +36,11 @@ export interface HelloFrame {
    * `"sleap-connect:v2:worker-hello:" + client_nonce`.
    */
   proof?: string;
+  /**
+   * What the worker supports before pairing (e.g. `"pair_check"`). Absent on
+   * older workers; unusable values are dropped, not refused.
+   */
+  features?: string[];
 }
 
 export interface ReqFrame {
@@ -157,6 +162,9 @@ export function parseEnvelope(raw: string): Envelope {
         nonce: frame.nonce,
         blob_port: typeof frame.blob_port === "number" ? frame.blob_port : undefined,
         proof: typeof frame.proof === "string" ? frame.proof : undefined,
+        features: Array.isArray(frame.features)
+          ? (frame.features as unknown[]).filter((f): f is string => typeof f === "string")
+          : undefined,
       };
     }
 

@@ -808,7 +808,7 @@ export async function startPairInviteSession(
     pollInFlight = true;
     const url = `ws://127.0.0.1:${wsPort}`;
     try {
-      const [{ WorkerClient }, { getClientIdentity }] = await Promise.all([
+      const [{ WorkerClient, FEATURE_PAIR_CHECK }, { getClientIdentity }] = await Promise.all([
         import("./client"),
         import("./identity"),
       ]);
@@ -842,6 +842,13 @@ export async function startPairInviteSession(
         const nodeId = client.peerNodeId;
         if (!nodeId || declinedLocalNodeIds.has(nodeId) || noInviteLocalNodeIds.has(nodeId)) return;
         if (opts.isKnownWorker?.(nodeId)) return;
+        // A worker that can say whether it holds SLEAP's code is offered only
+        // once it does: until the code is pasted at its prompt, approving could
+        // only fail. Older workers can't say, so they're offered as before.
+        if (client.peerFeatures.includes(FEATURE_PAIR_CHECK)) {
+          if (!(await client.pairCheck(secret))) return;
+          if (cancelled || claimed) return;
+        }
 
         const completeLocalClaim = async () => {
           try {
