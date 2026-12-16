@@ -376,7 +376,17 @@ export class CommandContext {
    * analogue of {@link takeAllFramesSnapshot}).
    */
   takeSnapshot(commandName: string): UndoSnapshot {
-    const { labels, video, frameIdx, instance } = this.state;
+    return this.takeFrameSnapshot(commandName, this.state.video, this.state.frameIdx);
+  }
+
+  /**
+   * Single-frame snapshot of `(video, frameIdx)`, which need not be the frame
+   * on screen: for a command that edits another frame (e.g. a SAM mask landing
+   * on the frame its box was drawn on). Undo goes back to that frame, and the
+   * incremental autosave marks it dirty, as for a current-frame edit.
+   */
+  takeFrameSnapshot(commandName: string, video: Video | null, frameIdx: number): UndoSnapshot {
+    const { labels, instance } = this.state;
     let frame: SingleFrameData | null = null;
     let selectedIdx = -1;
 

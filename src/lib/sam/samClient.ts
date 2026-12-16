@@ -68,7 +68,9 @@ export function segmentWithSam(frameKey: string, image: ImageData, box: SamBox):
   const id = nextId++;
   return new Promise<SamMaskResult>((resolve, reject) => {
     pending.set(id, { resolve, reject });
-    w.postMessage({ type: "segment", id, frameKey, image, box }, [image.data.buffer]);
+    // Copied, not transferred: the queue reuses one frame's image for several
+    // boxes, and asks again when a box is moved.
+    w.postMessage({ type: "segment", id, frameKey, image, box });
   });
 }
 
