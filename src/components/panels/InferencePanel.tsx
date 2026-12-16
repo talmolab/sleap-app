@@ -133,6 +133,7 @@ import {
   type SkeletonRunSettingKey,
 } from "@/lib/multiSkeletonInference";
 import { pipelineForPipelineType } from "@/lib/models/pipelines";
+import { needsOnDemandExport, planOnDemandExport } from "@/lib/exportOnDemand";
 
 // ── Types & Constants ─────────────────────────────────────────────────────────
 
@@ -1012,6 +1013,21 @@ function InferencePanelContent() {
   // Head of each local model directory, so Run can require one per head the
   // pipeline needs. Worker paths can't be read from here.
   const [modelHeads, setModelHeads] = useState<Record<string, ModelHead | null>>({});
+  const anyExportedModel = modelPaths.some((p) => modelHeads[p]?.exported);
+  // "Run with" ONNX / TensorRT on checkpoints: say the run exports first, or
+  // why it can't (lib/exportOnDemand.ts; the store falls back to the checkpoints).
+  const engineExportNote = useMemo(() => {
+    if (remoteEnabled || trackOnly || multiSkeleton || modelPaths.length === 0) return null;
+    if (!needsOnDemandExport(runtime, modelPaths.map((p) => modelHeads[p]?.exported ?? null))) return null;
+    const label = runtime === "onnx" ? "ONNX" : "TensorRT";
+    const plan = planOnDemandExport(
+      modelPaths.map((path) => ({ path, headKey: modelHeads[path]?.headKey ?? null })),
+      runtime as "onnx" | "tensorrt",
+      "fp16",
+    );
+    if ("problem" in plan) return { problem: true, text: `Can't export these models to ${label} (${plan.problem}), so the checkpoints run.` };
+    return { problem: false, text: `Exports the models to ${label} first, once; later runs reuse it.` };
+  }, [remoteEnabled, trackOnly, multiSkeleton, modelPaths, modelHeads, runtime]);
   useEffect(() => {
     if (!isTauri || remoteEnabled) return;
     const unread = modelPaths.filter((p) => !(p in modelHeads));
@@ -1833,7 +1849,11 @@ function InferencePanelContent() {
 
               {isTauri && (
                 <div className="flex items-center justify-between gap-2">
-                  <PanelFieldLabel label="Runtime" help="Inference engine. 'Auto' lets sleap-nn choose. 'ONNX'/'TensorRT' apply only when the selected model is an exported model directory (containing model.onnx / model.trt) — they're ignored for regular checkpoints, and require ONNX/TensorRT export support to be installed." />
+                  <PanelFieldLabel
+                    label={remoteEnabled ? "Runtime" : "Engine"}
+                    help={remoteEnabled
+                      ? "Inference engine. 'Auto' lets sleap-nn choose. 'ONNX'/'TensorRT' apply only when the selected model is an exported model directory (containing model.onnx / model.trt) — they're ignored for regular checkpoints, and require ONNX/TensorRT export support to be installed."
+                      : "What runs the models. Checkpoint runs them as trained. ONNX / TensorRT export them first, once, into models/exported/, and reuse that export until a model is retrained. If the export fails, the checkpoints run instead. TensorRT needs an NVIDIA GPU; its precision is set in Preferences ▸ Compute."} />
                   <Select value={runtime} onValueChange={(v) => setRuntime(v as typeof runtime)} disabled={isRunning}>
                     <SelectTrigger className="h-6 text-[10px] w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1842,13 +1862,18 @@ function InferencePanelContent() {
                         const block = remoteEnabled ? remoteRuntimeOptionBlock(o.value as typeof runtime, activeWorkerInfo) : null;
                         return (
                           <SelectItem key={o.value} value={o.value} disabled={!!block} title={block?.reason}>
-                            {block ? `${o.label} (${block.short})` : o.label}
+                            {block ? `${o.label} (${block.short})` : o.value === "auto" && !remoteEnabled && !anyExportedModel ? "Checkpoint" : o.label}
                           </SelectItem>
                         );
                       })}
                     </SelectContent>
                   </Select>
                 </div>
+              )}
+              {isTauri && engineExportNote && (
+                <p className={`text-[10px] ${engineExportNote.problem ? "text-yellow-500" : "text-muted-foreground"}`} data-testid="inference-engine-note">
+                  {engineExportNote.text}
+                </p>
               )}
 
               {/* Several skeletons: set per skeleton, in the Models tabs. */}

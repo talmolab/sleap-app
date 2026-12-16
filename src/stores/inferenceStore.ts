@@ -696,6 +696,82 @@ async function runLocalSkeletonRuns(
   }
 }
 
+/**
+ * `config` made to run its checkpoints with ONNX / TensorRT (`runtime`): each
+ * set of models is exported once (lib/exportOnDemand.ts) and the run points at
+ * the export. Returns `config` as it is when nothing needs exporting; when the
+ * export can't be planned or fails, the run goes on with the checkpoints
+ * (`runtime: "auto"`), as post-training inference does.
+ */
+async function withOnDemandExport(config: InferenceConfig, log: (line: string) => void): Promise<InferenceConfig> {
+  const engine = config.runtime;
+  if (engine !== "onnx" && engine !== "tensorrt") return config;
+  // Track-only runs have no model; several skeletons keep their own models per run.
+  if (config.trackOnly || config.skeletonRuns?.length || config.modelPaths.length === 0) return config;
+  const { readModelHead } = await import("@/lib/modelDiscovery");
+  const heads = await Promise.all(config.modelPaths.map((p) => readModelHead(p).catch(() => null)));
+  const { needsOnDemandExport, planOnDemandExport, exportIsFresh } = await import("@/lib/exportOnDemand");
+  if (!needsOnDemandExport(engine, heads.map((h) => h?.exported ?? null))) return config;
+
+  const label = engine === "onnx" ? "ONNX" : "TensorRT";
+  const checkpoints = (reason: string): InferenceConfig => {
+    log(`— ${reason} Running the checkpoints instead.`);
+    toast.warning(`Running the checkpoints, not ${label}`, { description: reason });
+    return { ...config, runtime: "auto" };
+  };
+  const { sanitizeModelExportDefaults } = await import("@/lib/computeDefaults");
+  // TensorRT build precision: Preferences ▸ Compute, as for the export after training.
+  const precision = sanitizeModelExportDefaults(useAppStore.getState().modelExportDefaults).precision;
+  const plan = planOnDemandExport(
+    config.modelPaths.map((path, i) => ({ path, headKey: heads[i]?.headKey ?? null })),
+    engine,
+    precision,
+  );
+  if ("problem" in plan) return checkpoints(`Can't export these models to ${label}: ${plan.problem}`);
+
+  // Reuse an earlier export unless a checkpoint is newer than it.
+  const fsMod = await import("@tauri-apps/plugin-fs");
+  const mtime = async (p: string) => {
+    try {
+      return (await fsMod.stat(p)).mtime?.getTime() ?? 0;
+    } catch {
+      return 0;
+    }
+  };
+  const sep = (dir: string) => (dir.includes("\\") && !dir.includes("/") ? "\\" : "/");
+  const newestCheckpoint = Math.max(
+    0,
+    ...(await Promise.all(config.modelPaths.map((p) => mtime(`${p}${sep(p)}best.ckpt`)))),
+  );
+  const outputs = await Promise.all(
+    plan.jobs.map(async (j) => ({
+      hasMetadata: await fsMod.exists(`${j.outputDir}${sep(j.outputDir)}export_metadata.json`).catch(() => false),
+      mtimeMs: await mtime(`${j.outputDir}${sep(j.outputDir)}export_metadata.json`),
+    })),
+  );
+  if (exportIsFresh(outputs, newestCheckpoint)) {
+    log(`— Using the ${label} export in ${plan.jobs.map((j) => j.outputDir).join(", ")}`);
+  } else {
+    const { runExport } = await import("@/platform/backend");
+    for (const job of plan.jobs) {
+      log(`— Exporting to ${label} → ${job.outputDir}...`);
+      const result = await runExport(job, (event) => {
+        if ((event.event === "stdout" || event.event === "stderr") && event.data.line.trim()) log(event.data.line);
+      });
+      if (!result.success) return checkpoints(`The ${label} export failed (see the log).`);
+    }
+    log(`— ${label} export done.`);
+  }
+  // Exported ONNX can't run on the CoreML provider that "auto" picks on a
+  // Mac: run it on the CPU there, on CUDA where there is one.
+  let device = config.device;
+  if (device === "auto" || device === "mps") {
+    const { detectGpu } = await import("@/platform/backend");
+    device = (await detectGpu()) === "cuda" ? "cuda" : "cpu";
+  }
+  return { ...config, modelPaths: plan.jobs.map((j) => j.outputDir), device };
+}
+
 export const useInferenceStore = create<InferenceState>()((set) => ({
   ...initialState,
 
@@ -923,6 +999,13 @@ export const useInferenceStore = create<InferenceState>()((set) => ({
       startedAt: Date.now(),
       _isRemote: !!remoteOpts?.remote,
     });
+
+    // "Run with" ONNX / TensorRT on checkpoints: export them first (or reuse
+    // an earlier export of the same models), then run the export.
+    if (!remoteOpts?.remote && isTauri) {
+      config = await withOnDemandExport(config, (line) => set((s) => ({ log: appendLogLine(s.log, line) })));
+      if (useInferenceStore.getState().status !== "running") return; // cancelled while exporting
+    }
 
     if (remoteOpts?.remote) {
       // ── Remote inference via sleap-connect worker ─────────
