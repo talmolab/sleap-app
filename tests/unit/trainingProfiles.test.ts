@@ -20,10 +20,11 @@ describe("trainingProfiles", () => {
     }
   });
 
-  it("has 24 baseline profiles", () => {
+  it("has 25 baseline profiles", () => {
     // 10 pose presets + 8 box detectors (CenterNet, SSD, 6 DETR) + 2 box-crop centered
-    // instance + 1 box-crop multi-class top-down + 3 ViT (pretrained DINOv3) pose presets.
-    expect(BASELINE_PROFILES).toHaveLength(24);
+    // instance + 1 box-crop multi-class top-down + 3 ViT (pretrained DINOv3) pose presets
+    // + 1 re-ID embedding.
+    expect(BASELINE_PROFILES).toHaveLength(25);
   });
 
   it("returns correct profiles for centroid", () => {
