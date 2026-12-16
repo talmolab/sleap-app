@@ -120,11 +120,8 @@ describe("Library dialog", () => {
     const table = await screen.findByTestId("model-library-table");
     const rows = within(table).getAllByRole("row").slice(1);
     // Newest first.
-    expect(rows.map((r) => r.querySelector("td")?.textContent)).toEqual([
-      "241211_090000.centered_instance",
-      "241210_110000.centered_instance",
-      "241210_100000.centroid",
-    ]);
+    // Named by folder: a copied run keeps its config's run name.
+    expect(rows.map((r) => r.querySelector("td")?.textContent)).toEqual(["ci_new", "ci1", "c1"]);
     expect(rows[0].textContent).toContain("No best.ckpt yet");
     // The newest, last.ckpt-only run is selected first: it can't be run.
     expect(screen.getByRole("button", { name: "Run Inference" })).toBeDisabled();
@@ -134,7 +131,7 @@ describe("Library dialog", () => {
     useAppStore.setState({ projectPath: "/p/project.slp", modelLibraryOpen: true } as never);
     render(<ModelLibraryDialog />);
     const table = await screen.findByTestId("model-library-table");
-    fireEvent.click(within(table).getByText("241210_100000.centroid"));
+    fireEvent.click(within(table).getByText("c1"));
     const run = screen.getByRole("button", { name: "Run Inference" });
     await waitFor(() => expect(run).toBeEnabled());
     fireEvent.click(run);

@@ -191,7 +191,7 @@ export function ModelLibraryDialog() {
                           const cell = `py-1.5 px-2 border-b border-border/50 ${sel ? "bg-accent" : ""}`;
                           return (
                             <tr key={m.path} className="cursor-pointer hover:bg-muted/50" onClick={() => setSelected(m.path)} aria-selected={sel}>
-                              <td className={`${cell} font-mono text-xs truncate max-w-0`} title={m.path}>{m.runName ?? baseName(m.path)}</td>
+                              <td className={`${cell} font-mono text-xs truncate max-w-0`} title={m.path}>{baseName(m.path)}</td>
                               <td className={cell}>{modelHeadLabel(m)}</td>
                               <td className={`${cell} text-muted-foreground`}>{trainedWhen(m)}</td>
                               <td className={cell}>
@@ -213,7 +213,10 @@ export function ModelLibraryDialog() {
                   {current ? (
                     <>
                       <div className="space-y-0.5">
-                        <p className="font-mono text-sm break-all">{current.runName ?? baseName(current.path)}</p>
+                        <p className="font-mono text-sm break-all">{baseName(current.path)}</p>
+                        {current.runName && current.runName !== baseName(current.path) && (
+                          <p className="text-xs text-muted-foreground break-all">Run name: {current.runName}</p>
+                        )}
                         <p className="text-sm text-muted-foreground">{modelHeadLabel(current)} · {modelKindLabel(current)}</p>
                       </div>
                       <dl className="text-sm space-y-1">
