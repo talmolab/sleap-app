@@ -21,7 +21,8 @@ import {
   type Skeleton,
 } from "@talmolab/sleap-io.js";
 import { centroidMethodOf, cropModeOf, headTypeMatches, isBboxHeadKey, type CropMode } from "./bboxModels";
-import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
+import { parseTrainingConfig } from "./metrics/loadModelMetrics";
+import { PIPELINE_TYPE_LABELS, headLabel as headKeyLabel } from "./models/pipelines";
 import { PIPELINE_HEADS } from "./modelDiscovery";
 import { sameSkeletonStructure, structuralGroups } from "./skeletonStructure";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
@@ -226,16 +227,10 @@ export function matchModelSkeleton(
 export type SkeletonPipeline = Exclude<PipelineType, "centroid"> | "centroid-only";
 
 export const SKELETON_PIPELINE_LABELS: Record<SkeletonPipeline, string> = {
-  "top-down": "Top-Down",
-  "bottom-up": "Bottom-Up",
-  "single-animal": "Single Animal",
-  "top-down-id": "Top-Down + ID",
-  "bottom-up-id": "Bottom-Up + ID",
-  bbox: "Box Detector",
-  "top-down-bbox": "Top-Down (Box Crops)",
-  "top-down-bbox-id": "Top-Down + ID (Box Crops)",
-  "pose-from-boxes": "Poses on Boxes",
-  "centroid-only": "Centroid only",
+  ...(Object.fromEntries(
+    Object.entries(PIPELINE_TYPE_LABELS).filter(([p]) => p !== "centroid"),
+  ) as Record<Exclude<PipelineType, "centroid">, string>),
+  "centroid-only": PIPELINE_TYPE_LABELS.centroid,
 };
 
 const PIPELINE_ORDER: SkeletonPipeline[] = [
@@ -345,7 +340,7 @@ export function centroidOnlyProblem(skeleton: Skeleton, name: string): string | 
   if (n <= 1) return null;
   return (
     `${name}: a Centroid model alone predicts only one point per instance, but this skeleton has ${n} nodes. ` +
-    "Add a Centered Instance model (Centroid only is for 1-node skeletons, like a pellet)."
+    "Add a Centered Instance model (Centroid Only is for 1-node skeletons, like a pellet)."
   );
 }
 
@@ -397,7 +392,7 @@ function isBoxCropModel(m: Pick<ModelInfo, "headKey" | "cropMode" | "centroidMet
 }
 
 function headLabel(m: Pick<ModelInfo, "headKey">): string {
-  return m.headKey ? (MODEL_TYPE_LABELS[m.headKey] ?? m.headKey) : "unknown";
+  return m.headKey ? headKeyLabel(m.headKey) : "unknown";
 }
 
 /** Match every model to a skeleton and group them into one run per skeleton. */

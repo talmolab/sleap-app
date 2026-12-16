@@ -12,7 +12,8 @@
  */
 
 import yaml from "js-yaml";
-import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
+import { parseTrainingConfig } from "./metrics/loadModelMetrics";
+import { PIPELINE_HEADS, PIPELINE_TYPE_LABELS, headLabel } from "./models/pipelines";
 import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
 import type { PipelineType } from "@/stores/inferenceStore";
 
@@ -160,23 +161,11 @@ export async function findTrainedModels(
 }
 
 /**
- * Head types required for each pipeline, mirroring legacy's
- * `_get_head_names_for_pipeline`. Box pipelines use the head families of
- * `headTypeMatches` (lib/bboxModels.ts): "bbox" is either detector, and a
- * top-down-box pipeline wants a box-crop centered-instance model.
+ * Head families each pipeline requires (lib/models/pipelines.ts), mirroring
+ * legacy's `_get_head_names_for_pipeline`. Box pipelines use the head families
+ * of `headTypeMatches` (lib/bboxModels.ts).
  */
-export const PIPELINE_HEADS: Record<PipelineType, string[]> = {
-  "top-down": ["centroid", "centered_instance"],
-  "bottom-up": ["bottomup"],
-  "single-animal": ["single_instance"],
-  "top-down-id": ["centroid", "multi_class_topdown"],
-  "bottom-up-id": ["multi_class_bottomup"],
-  bbox: ["bbox"],
-  "top-down-bbox": ["bbox", "centered_instance_bbox"],
-  "top-down-bbox-id": ["bbox", "multi_class_topdown_bbox"],
-  "pose-from-boxes": ["box_crop_model"],
-  centroid: ["centroid"],
-};
+export { PIPELINE_HEADS };
 
 
 /**
@@ -234,27 +223,6 @@ export async function readModelHeadKey(
   }
 }
 
-const PIPELINE_LABELS: Record<PipelineType, string> = {
-  "top-down": "Top-Down",
-  "bottom-up": "Bottom-Up",
-  "single-animal": "Single Animal",
-  "top-down-id": "Top-Down + ID",
-  "bottom-up-id": "Bottom-Up + ID",
-  bbox: "Box Detector",
-  "top-down-bbox": "Top-Down (Box Crops)",
-  "top-down-bbox-id": "Top-Down + ID (Box Crops)",
-  "pose-from-boxes": "Poses on Boxes",
-  centroid: "Centroid Only",
-};
-
-/** Names for the head families box pipelines use (see lib/bboxModels.ts). */
-const FAMILY_LABELS: Record<string, string> = {
-  bbox: "Box Detector",
-  centered_instance_bbox: "Centered Instance (box crops)",
-  multi_class_topdown_bbox: "Multi-Class Top-Down (box crops)",
-  box_crop_model: "Box-crop pose model (centered instance or multi-class top-down)",
-};
-
 /** A model's head and, when known, its crop mode (what a pipeline slot needs). */
 export interface ModelHead {
   headKey: string | null;
@@ -276,14 +244,14 @@ export function pipelineModelsProblem(
   heads: (string | ModelHead | null)[]
 ): string | null {
   const required = PIPELINE_HEADS[pipeline];
-  const label = (h: string) => FAMILY_LABELS[h] ?? MODEL_TYPE_LABELS[h] ?? h;
+  const label = headLabel;
   // Plain head keys still work; a ModelHead also carries the crop mode, so a
   // box-crop centered-instance model only fills a Box Crops slot.
   const headKeys = heads.map((h) => (h === null || typeof h === "string" ? h : h.headKey));
   const runs: ModelHead[] = heads
     .filter((h): h is string | ModelHead => h !== null)
     .map((h) => (typeof h === "string" ? { headKey: h, cropMode: null } : h));
-  const needs = `${PIPELINE_LABELS[pipeline]} needs ${required.length === 1 ? "a" : "these"} model${required.length === 1 ? "" : "s"}: ${required.map(label).join(" + ")}.`;
+  const needs = `${PIPELINE_TYPE_LABELS[pipeline]} needs ${required.length === 1 ? "a" : "these"} model${required.length === 1 ? "" : "s"}: ${required.map(label).join(" + ")}.`;
   if (headKeys.length === 0) return null;
   if (headKeys.length < required.length) return `${needs} Add the missing one.`;
   if (headKeys.some((h) => h == null)) return null;
@@ -294,7 +262,7 @@ export function pipelineModelsProblem(
   if (pipeline === "pose-from-boxes" && runs.length > 1) {
     const others = runs.filter((r) => !headTypeMatches("box_crop_model", r)).map((r) => label(r.headKey ?? "?"));
     const extra = others.length > 0 ? others.join(", ") : "a second pose model";
-    return `${PIPELINE_LABELS[pipeline]} runs one box-crop pose model on your boxes, with no other model. Remove ${extra}.`;
+    return `${PIPELINE_TYPE_LABELS[pipeline]} runs one box-crop pose model on your boxes, with no other model. Remove ${extra}.`;
   }
   return null;
 }

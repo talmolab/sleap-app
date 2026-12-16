@@ -79,6 +79,7 @@ import { projectTag } from "@/lib/projectTag";
 import { timeAgo, modelRunTimestamp } from "@/lib/timestamp";
 import { TrainingConfigDialog, type TrainingConfigActions } from "@/components/dialogs/TrainingConfigDialog";
 import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
+import { TRAINING_MODEL_TYPE_LABELS } from "@/lib/models/pipelines";
 import {
   remoteTrainingVersionProblem,
   remoteWorkerInferenceProblem,
@@ -90,17 +91,10 @@ function basename(p: string): string {
   return parts[parts.length - 1] || p;
 }
 
-const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
-  { value: "single_animal", label: "Single Animal" },
-  { value: "top_down", label: "Top-Down" },
-  { value: "bottom_up", label: "Bottom-Up" },
-  { value: "top_down_id", label: "Top-Down + ID" },
-  { value: "bottom_up_id", label: "Bottom-Up + ID" },
-  // Box models need sleap-nn >= 0.3.5 (CenterNet/SSD) or >= 0.4.0a0 + backbones (DETR).
-  { value: "bbox", label: "Box Detector" },
-  { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
-  { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
-];
+// Box models need sleap-nn >= 0.3.5 (CenterNet/SSD) or >= 0.4.0a0 + backbones (DETR).
+const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = (
+  ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id"] as const
+).map((value) => ({ value, label: TRAINING_MODEL_TYPE_LABELS[value] }));
 
 /**
  * Post-training inference targets valid for a worker-file launch — there's
