@@ -92,7 +92,7 @@ import { bboxAtPoint, dragRect, handleCursor, hitTestBbox, MIN_BBOX_SIZE, rectFr
 import { SCALE_HANDLE_HALF_PX, SELECTION_BOX_PAD_PX, dragScaleCorner, hitTestScaleCorner, scaleCornerCursor, scalePoint, selectionBoxRect, type ScaleCorner } from "@/lib/instanceScaling";
 import { buildRenderedMasks, maskColor, renderBrushPreview, renderMasks, renderPolygonPreview, type RenderedMask } from "../../canvas/MaskRenderer";
 import { AcceptBbox, AddBbox, DeleteBbox, SetBboxGeometry, posesToBboxes } from "@/commands/bboxCommands";
-import { AddMaskPolygon, DeleteMask, EditMaskPolygon, PaintMask } from "@/commands/maskCommands";
+import { DeleteMask, PaintMask } from "@/commands/maskCommands";
 import { AddRoi, DeleteRoi, SetRoiGeometry, staticRoisFor } from "@/commands/roiCommands";
 import { buildRenderedRois, renderRois, withDraggedVertex, type RenderedRoi } from "../../canvas/RoiRenderer";
 import {
@@ -114,7 +114,6 @@ import {
   dedupePolygon,
   instanceInsidePolygon,
   maskIndexAt,
-  polygonAction,
   type Pt,
 } from "@/lib/maskPolygon";
 import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
@@ -219,9 +218,9 @@ import { useSkeletonStyles } from "@/hooks/useSkeletonStyles";
 import { SkeletonLegend } from "./SkeletonLegend";
 import { getPlatform, isTauri } from "@/platform/index";
 import { spawnOverlayServe, killOverlayServe, detectGpu } from "@/platform/backend";
-import { Circle, Eraser, Film, Frame, Hand, ImageOff, Lasso, MousePointer2, Paintbrush, Pentagon, Plus, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
-import { togglePolygonTool } from "@/lib/polygonTools";
-import { maskPolygonHint, maskToolHint } from "@/lib/maskToolHints";
+import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush, Pentagon, Plus, Square, SquareDashed, Tag, WandSparkles, ZoomIn } from "lucide-react";
+import { toggleRoiTool } from "@/lib/polygonTools";
+import { maskToolHint } from "@/lib/maskToolHints";
 import { MaskCategorySelect, startNewMaskInstance } from "@/components/video/MaskCategorySelect";
 import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
@@ -445,9 +444,7 @@ export function VideoPlayer() {
   const samPendingBoxes = useSamQueueStore((s) => s.pending);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
-  const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
-  const maskPolygonOn = polygonToolMode && polygonDrawsMasks;
-  const roiToolOn = polygonToolMode && !polygonDrawsMasks;
+  const roiToolOn = polygonToolMode;
   const maskPaintTool = useAppStore((s) => s.maskPaintTool);
   const brushSize = useAppStore((s) => s.brushSize);
   const brushShape = useAppStore((s) => s.brushShape);
@@ -761,14 +758,13 @@ export function VideoPlayer() {
   // Live outline of that gesture (image coords), and the hover cursor over a box.
   const [bboxPreview, setBboxPreview] = useState<[number, number][] | null>(null);
   const [bboxHoverCursor, setBboxHoverCursor] = useState<string | null>(null);
-  // Mask polygon tool: the polygon being drawn (image coords), whether it will
-  // cut from (Alt held at its first click) or add to (Shift) the selected mask
-  // rather than become a new mask, and the cursor for the rubber band.
-  const [maskPolygon, setMaskPolygonState] = useState<{ points: Pt[]; cut: boolean; add: boolean } | null>(null);
-  const maskPolygonRef = useRef<typeof maskPolygon>(null);
-  const setMaskPolygon = useCallback((next: typeof maskPolygon) => {
-    maskPolygonRef.current = next;
-    setMaskPolygonState(next);
+  // ROI tool: the shape being drawn (image coords), and the cursor for the
+  // rubber band.
+  const [roiDraft, setRoiDraftState] = useState<{ points: Pt[] } | null>(null);
+  const roiDraftRef = useRef<typeof roiDraft>(null);
+  const setRoiDraft = useCallback((next: typeof roiDraft) => {
+    roiDraftRef.current = next;
+    setRoiDraftState(next);
   }, []);
   const [polygonCursor, setPolygonCursor] = useState<Pt | null>(null);
   // Mask brush / eraser: the stroke being painted (image coords), the mask it
@@ -783,7 +779,7 @@ export function VideoPlayer() {
   const [brushCursor, setBrushCursor] = useState<Pt | null>(null);
   const renderedMasksRef = useRef<RenderedMask[]>([]);
   // Set every render (see below): closes the polygon and runs the command.
-  const commitMaskPolygonRef = useRef<() => void>(() => {});
+  const commitRoiDraftRef = useRef<() => void>(() => {});
   // ROIs as last drawn (image coords), for hit-testing; a vertex being dragged
   // (live position, image coords); the vertex under the pointer; and the
   // coordinate tip shown next to it (container px + source coords).
@@ -2524,29 +2520,23 @@ export function VideoPlayer() {
     selectionVideoRef.current = video;
     if (!sameVideo || !parseRoiKey(st.selectedRoiKey)?.static) st.set("selectedRoiKey", null);
     st.set("hoveredRoiKey", null);
-    setMaskPolygon(null);
+    setRoiDraft(null);
     setPolygonCursor(null);
-  }, [frameIdx, video, setMaskPolygon]);
+  }, [frameIdx, video, setRoiDraft]);
 
   // One drawing tool at a time (box, polygon, mask brush / eraser): turning
   // one on turns the others off. Leaving the polygon tool drops an unfinished
   // polygon; leaving the brush, an unfinished stroke.
   useEffect(() => {
     if (!polygonToolMode) {
-      setMaskPolygon(null);
+      setRoiDraft(null);
       setPolygonCursor(null);
       return;
     }
     const st = useAppStore.getState();
     if (st.bboxDrawMode) st.set("bboxDrawMode", false);
     if (st.maskPaintTool) st.set("maskPaintTool", null);
-  }, [polygonToolMode, setMaskPolygon]);
-  // Switching between the mask polygon (L) and the ROI tool (O) drops a
-  // polygon half drawn with the other.
-  useEffect(() => {
-    setMaskPolygon(null);
-    setPolygonCursor(null);
-  }, [polygonDrawsMasks, setMaskPolygon]);
+  }, [polygonToolMode, setRoiDraft]);
   useEffect(() => {
     if (!bboxDrawMode) return;
     const st = useAppStore.getState();
@@ -2564,55 +2554,21 @@ export function VideoPlayer() {
     if (st.polygonToolMode) st.set("polygonToolMode", false);
   }, [maskPaintTool, setBrushStroke]);
 
-  // Finish the shape being drawn. As in labelroi, each shape is its own ROI
-  // (see below); with a mask selected, a polygon drawn with Alt cuts from /
-  // Shift adds to that mask instead. One undo step.
-  commitMaskPolygonRef.current = () => {
-    const poly = maskPolygonRef.current;
-    setMaskPolygon(null);
+  // Finish the shape being drawn: a new vector ROI, as in labelroi, on the
+  // whole video (shown on every frame) or on this frame only, linked to the
+  // pose a frame polygon encloses (if exactly one). One undo step.
+  commitRoiDraftRef.current = () => {
+    const poly = roiDraftRef.current;
+    setRoiDraft(null);
     setPolygonCursor(null);
     const st = useAppStore.getState();
     if (!poly || !st.video) return;
     const video = st.video;
     const pts = dedupePolygon(poly.points, 0.5);
-    const polyline = st.roiShape === "polyline" && !st.polygonDrawsMasks;
+    const polyline = st.roiShape === "polyline";
     if (pts.length < (polyline ? MIN_POLYLINE_VERTICES : MIN_POLYGON_POINTS)) return;
     const src = pts.map(([x, y]) => toSourceCoords(video, x, y) as Pt);
     const lf = st.labeledFrame;
-    const sel = st.selectedMaskIdx;
-    // A polyline is always a new ROI; a polygon may add to / cut from the
-    // selected mask (Shift / Alt at its first click).
-    // Only the mask polygon edits masks (Shift adds, Alt cuts); the ROI tool
-    // always draws a new ROI.
-    const action =
-      polyline || !st.polygonDrawsMasks
-        ? { kind: "new" as const }
-        : polygonAction(poly, sel !== null && lf?.masks[sel] ? sel : null);
-    if (action.kind === "needsSelection") {
-      toast.info("Select a mask first (click it), then hold Alt as you start the polygon to cut from it.");
-      return;
-    }
-    if (action.kind === "edit") {
-      commandContext.execute(EditMaskPolygon, { index: action.index, points: src, op: action.op });
-      return;
-    }
-    // Otherwise a new vector ROI, as in labelroi: on the whole video (shown on
-    // every frame) or on this frame only, linked to the pose a frame polygon
-    // encloses (if exactly one).
-    // "Polygons Make Masks": a new mask on this frame instead of an ROI.
-    if (st.polygonDrawsMasks) {
-      const inside = (lf?.instances ?? []).filter((inst) => instanceInsidePolygon(inst, src));
-      const [w, h] = st.displayedFrameSize;
-      commandContext.execute(AddMaskPolygon, {
-        points: src,
-        height: h,
-        width: w,
-        offset: toSourceCoords(video, 0, 0),
-        instance: inside.length === 1 ? inside[0] : null,
-        category: st.maskCategory,
-      });
-      return;
-    }
     const geometry = shapeGeometry(st.roiShape, src);
     if (!geometry) return;
     const wholeVideo = st.roiWholeVideo;
@@ -2625,16 +2581,13 @@ export function VideoPlayer() {
     });
   };
 
-  // Brush / eraser / mask polygon: Enter finishes the current instance
-  // (deselects it, the tool stays on), so the next stroke off every mask, or
-  // the next tool's, starts a new one. While a polygon is being drawn, Enter
-  // closes it instead (the capture-phase handler below takes it first).
+  // Brush / eraser: Enter finishes the current instance (deselects it, the
+  // tool stays on), so the next stroke off every mask starts a new one.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || e.metaKey || e.ctrlKey || e.altKey) return;
       const st = useAppStore.getState();
-      const maskPolygonOn = st.polygonToolMode && st.polygonDrawsMasks;
-      if (!(st.maskPaintTool || maskPolygonOn) || brushStrokeRef.current) return;
+      if (!st.maskPaintTool || brushStrokeRef.current) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "BUTTON") return;
       e.preventDefault();
@@ -2648,25 +2601,25 @@ export function VideoPlayer() {
   // Backspace / Delete removes the last point. (Esc is handled below.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const poly = maskPolygonRef.current;
+      const poly = roiDraftRef.current;
       if (!poly) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopImmediatePropagation();
-        commitMaskPolygonRef.current();
+        commitRoiDraftRef.current();
       } else if (e.key === "Backspace" || e.key === "Delete") {
         e.preventDefault();
         e.stopImmediatePropagation();
         const points = poly.points.slice(0, -1);
-        setMaskPolygon(points.length ? { ...poly, points } : null);
+        setRoiDraft(points.length ? { ...poly, points } : null);
       }
     };
     // Capture phase, so it runs before the Delete-instance / Delete-box handler.
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [setMaskPolygon]);
+  }, [setRoiDraft]);
 
   // Centroids on this frame (a Centroid Only run's predictions, for one),
   // colored like boxes: by track, yellow when predicted and "Color predicted"
@@ -2793,9 +2746,9 @@ export function VideoPlayer() {
         setBrushStroke(null);
       } else if (st.maskPaintTool) {
         st.set("maskPaintTool", null);
-      } else if (maskPolygonRef.current) {
+      } else if (roiDraftRef.current) {
         // First Esc drops the unfinished polygon; the next leaves the tool.
-        setMaskPolygon(null);
+        setRoiDraft(null);
         setPolygonCursor(null);
       } else if (st.polygonToolMode) {
         st.set("polygonToolMode", false);
@@ -2813,7 +2766,7 @@ export function VideoPlayer() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [setMaskPolygon, setBrushStroke]);
+  }, [setRoiDraft, setBrushStroke]);
 
   // Neighbor-frame poses for the magnifier: each neighbor frame's poses,
   // colored the way that frame would color them, drawn by the loupe over the
@@ -2981,16 +2934,16 @@ export function VideoPlayer() {
       }
     };
 
-    // The mask polygon being drawn (polygon tool). Needs no instances.
-    const paintMaskPolygon = () => {
-      if (!maskPolygon) return;
-      renderPolygonPreview(ctx, maskPolygon.points, {
+    // The ROI being drawn (ROI tool). Needs no instances.
+    const paintRoiDraft = () => {
+      if (!roiDraft) return;
+      renderPolygonPreview(ctx, roiDraft.points, {
         zoom: baseScale * zoom,
         cursor: polygonCursor,
-        cut: maskPolygon.cut && polygonDrawsMasks,
-        open: roiShape === "polyline" && !polygonDrawsMasks,
+        cut: false,
+        open: roiShape === "polyline",
         canClose:
-          !!polygonCursor && closesPolygon(maskPolygon.points, polygonCursor, 8 / (baseScale * zoom)),
+          !!polygonCursor && closesPolygon(roiDraft.points, polygonCursor, 8 / (baseScale * zoom)),
       });
     };
 
@@ -3059,7 +3012,7 @@ export function VideoPlayer() {
         modelLayers.length > 0 ||
         bboxPreview ||
         aiInstanceGhosts.length > 0 ||
-        maskPolygon ||
+        roiDraft ||
         renderedRois.length > 0
       ) {
         ctx.save();
@@ -3074,8 +3027,8 @@ export function VideoPlayer() {
         if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
         // New instances AI apps proposed here (usually a frame with no labels yet).
         if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize, showLabels, nodeLabelSize });
-        // A mask polygon or brush stroke on a frame with no labels yet.
-        paintMaskPolygon();
+        // An ROI or brush stroke on a frame with no labels yet.
+        paintRoiDraft();
         paintBrush();
         ctx.restore();
       }
@@ -3155,7 +3108,7 @@ export function VideoPlayer() {
       renderBboxHandles(ctx, rectOfCorners(selectedRb.corners), selectedRb.color, baseScale * zoom);
     }
     if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
-    paintMaskPolygon();
+    paintRoiDraft();
     paintBrush();
     renderCentroids(ctx, renderedCentroids, {
       zoom: baseScale * zoom,
@@ -3291,9 +3244,8 @@ export function VideoPlayer() {
     renderedMasks,
     renderedPoseMaskPreview,
     maskOpacity,
-    maskPolygon,
+    roiDraft,
     polygonCursor,
-    polygonDrawsMasks,
     maskPaintTool,
     brushStroke,
     brushCursor,
@@ -4147,8 +4099,9 @@ export function VideoPlayer() {
       // starts a move/resize. Nodes win over box borders.
       {
         const st = useAppStore.getState();
-        // Mask polygon tool: each click adds a point; a click on the first
-        // point, a double-click, or Enter closes the polygon.
+        // ROI tool: each click adds a point; a click on the first point, a
+        // double-click, or Enter closes a polygon (a polyline ends on a
+        // double-click, right-click or Enter).
         // Mask brush / eraser: a stroke that starts on a mask works on that
         // mask (it becomes the selected one: click an instance to extend it);
         // one that starts off every mask works on the selected mask; with
@@ -4179,17 +4132,16 @@ export function VideoPlayer() {
         if (st.polygonToolMode && st.labels && st.video) {
           e.preventDefault();
           const p: Pt = [x, y];
-          const poly = maskPolygonRef.current;
+          const poly = roiDraftRef.current;
           if (!poly) {
-            setMaskPolygon({ points: [p], cut: e.altKey, add: e.shiftKey });
+            setRoiDraft({ points: [p] });
           } else if (
             e.detail >= 2 ||
-            ((st.roiShape !== "polyline" || st.polygonDrawsMasks) &&
-              closesPolygon(poly.points, p, 8 / (baseScale * zoom)))
+            (st.roiShape !== "polyline" && closesPolygon(poly.points, p, 8 / (baseScale * zoom)))
           ) {
-            commitMaskPolygonRef.current();
+            commitRoiDraftRef.current();
           } else {
-            setMaskPolygon({ ...poly, points: [...poly.points, p] });
+            setRoiDraft({ ...poly, points: [...poly.points, p] });
           }
           setPolygonCursor(p);
           return;
@@ -4560,7 +4512,7 @@ export function VideoPlayer() {
       setMarqueeStart({ x, y });
       setMarqueeEnd({ x, y });
     },
-    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, scaleCornerAt, setMaskPolygon, setBrushStroke]
+    [canvasToScene, markerSize, nodeLabelSize, showLabels, panX, panY, zoom, baseScale, shouldPan, isCmdHeld, isSpaceHeld, offsetX, offsetY, selectedNodes, areaDeleteMode, imageFeatureRoiDrawActive, skeletonBuildMode, skeleton, builderRI, pickingAnchor, instanceSequencePick, hitModelPose, scaleCornerAt, setRoiDraft, setBrushStroke]
   );
 
   // Node-drag perf (#329): coalesce the overlay redraw to one per frame and
@@ -4714,7 +4666,7 @@ export function VideoPlayer() {
       }
 
       // Polygon tool: the rubber-band edge follows the cursor.
-      if (maskPolygonRef.current) {
+      if (roiDraftRef.current) {
         const p = canvasToScene(e.clientX, e.clientY);
         setPolygonCursor([p.x, p.y]);
       }
@@ -5544,8 +5496,8 @@ export function VideoPlayer() {
 
       // Polygon tool: a right-click finishes the shape being drawn (labelroi
       // finishes a polyline this way).
-      if (maskPolygonRef.current) {
-        commitMaskPolygonRef.current();
+      if (roiDraftRef.current) {
+        commitRoiDraftRef.current();
         return;
       }
 
@@ -6035,27 +5987,6 @@ export function VideoPlayer() {
                 </TooltipContent>
               </Tooltip>
             )}
-            {/* Mask polygon (L): click points to outline a mask. */}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="secondary"
-                  size="icon-xs"
-                  className={cn(
-                    "pointer-events-auto rounded-md bg-black/60 border-none hover:bg-black/70 hover:text-white",
-                    maskPolygonOn ? "text-white ring-1 ring-white/70" : "text-white/40",
-                  )}
-                  aria-label="Mask polygon"
-                  aria-pressed={maskPolygonOn}
-                  onClick={() => togglePolygonTool("mask")}
-                >
-                  <Lasso />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="top">
-                <p>{maskPolygonHint(maskPolygonOn)}</p>
-              </TooltipContent>
-            </Tooltip>
             {/* Mask brush (D) and eraser (E): drag to paint into / erase from a mask. */}
             {([
               ["brush", Paintbrush, "Mask brush", "D"],
@@ -6108,7 +6039,7 @@ export function VideoPlayer() {
               </Tooltip>
             )}
             {/* New masks' category, and "New instance", while a mask tool is on. */}
-            {(maskPaintTool || maskPolygonOn) && (
+            {maskPaintTool && (
               <>
                 <MaskCategorySelect />
                 <Tooltip>
@@ -6124,7 +6055,7 @@ export function VideoPlayer() {
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="top">
-                    <p>New instance (Enter): finish this one; the next stroke off every mask, or the next polygon, starts the next</p>
+                    <p>New instance (Enter): finish this one; the next stroke off every mask starts the next</p>
                   </TooltipContent>
                 </Tooltip>
               </>
@@ -6141,7 +6072,7 @@ export function VideoPlayer() {
                   )}
                   aria-label="ROI tool"
                   aria-pressed={roiToolOn}
-                  onClick={() => togglePolygonTool("roi")}
+                  onClick={toggleRoiTool}
                 >
                   <Pentagon />
                 </Button>

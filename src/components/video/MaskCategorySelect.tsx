@@ -1,6 +1,6 @@
 /**
- * Category of new masks, picked on the canvas toolbar while the mask brush,
- * eraser or polygon (making masks) is on. Each new mask is named as the
+ * Category of new masks, picked on the canvas toolbar while the mask brush or
+ * eraser is on. Each new mask is named as the
  * category's next instance on the frame ("mouse 2"); "New instance" (Enter)
  * finishes the current one so the next stroke starts another.
  */
@@ -34,9 +34,7 @@ export async function askNewCategory(): Promise<string | null> {
 
 /**
  * Finish the current mask instance: deselect it, keeping the tool on, so the
- * next brush stroke off every mask (or the next polygon) starts a new
- * instance, and switching from the polygon to the brush doesn't paint into
- * the polygon's mask.
+ * next brush stroke off every mask starts a new instance.
  */
 export function startNewMaskInstance(): void {
   const st = useAppStore.getState();
@@ -45,9 +43,8 @@ export function startNewMaskInstance(): void {
     toast.info("Mask deselected: start an eraser stroke on a mask to erase from it.");
     return;
   }
-  const what = st.maskPaintTool ? "stroke" : "polygon";
   const next = nextInstanceName(st.labeledFrame?.masks ?? [], st.maskCategory);
-  toast.info(next ? `Next ${what} starts ${next}.` : `Next ${what} starts a new mask.`);
+  toast.info(next ? `Next stroke starts ${next}.` : "Next stroke starts a new mask.");
 }
 
 export function MaskCategorySelect() {

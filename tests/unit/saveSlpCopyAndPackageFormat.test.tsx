@@ -184,7 +184,6 @@ describe("File ▸ Export ▸ SLP Copy… menu wiring", () => {
       samForBoxes: false,
       hasSelectedBbox: false,
       polygonToolMode: false,
-      polygonDrawsMasks: false,
       maskPaintTool: null,
       brushSquare: false,
       roiPolyline: false,

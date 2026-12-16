@@ -903,14 +903,8 @@ export interface AppState extends PoseStyleState {
   samForBoxes: boolean;
 
   // === Segmentation masks ===
-  /** Polygon tool: clicks on the canvas outline a polygon that becomes, or edits, a mask. */
+  /** ROI tool (O): clicks on the canvas draw a vector ROI (lib/polygonTools.ts). */
   polygonToolMode: boolean;
-  /**
-   * Which polygon tool is on (with `polygonToolMode`): the mask polygon (L),
-   * whose closed polygons become masks, or the ROI tool (O), which draws
-   * vector ROIs. Set by those tools (lib/polygonTools.ts).
-   */
-  polygonDrawsMasks: boolean;
   /**
    * Mask brush or eraser: dragging on the canvas paints into, or erases from,
    * the selected mask (the brush starts a new mask when none is selected).
@@ -1625,7 +1619,6 @@ export const useAppStore = create<AppState>()(
       selectedBboxIdx: null,
       samForBoxes: false,
       polygonToolMode: false,
-      polygonDrawsMasks: true,
       maskPaintTool: null,
       brushSize: 16,
       brushShape: "round" as BrushShape,

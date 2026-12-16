@@ -18,7 +18,7 @@ import {
   PredictedSegmentationMask,
   encodeRle,
 } from "@talmolab/sleap-io.js";
-import { MaskList, maskImageArea, polygonHint } from "@/components/panels/MaskList";
+import { MaskList, maskImageArea } from "@/components/panels/MaskList";
 import { useAppStore } from "@/stores/appStore";
 import { polygonRaster, type Pt } from "@/lib/maskPolygon";
 
@@ -78,14 +78,6 @@ describe("MaskList", () => {
     expect(again.container.textContent).toBe("");
   });
 
-  it("with the polygon tool on and a mask selected, hints at Shift / Alt", () => {
-    const { lf } = setup();
-    useAppStore.getState().set("polygonToolMode", true);
-    useAppStore.getState().set("selectedMaskIdx", 1);
-    render(<MaskList labeledFrame={lf} />);
-    expect(screen.getByText(polygonHint(1))).toBeTruthy();
-  });
-
   it("lists each mask with its swatch, name, type, score and area", () => {
     const { lf } = setup();
     useAppStore.getState().set("maskSwatches", [[255, 0, 0], null]);
@@ -141,9 +133,5 @@ describe("MaskList", () => {
   it("area is in image pixels for a scaled mask", () => {
     const half = UserSegmentationMask.fromArray(Uint8Array.from([1, 1, 0, 0]), 2, 2, { scale: [0.5, 0.5] });
     expect(maskImageArea(half)).toBe(8);
-  });
-
-  it("the hint names the selected mask", () => {
-    expect(polygonHint(2)).toContain("Shift adds a polygon to mask 3");
   });
 });

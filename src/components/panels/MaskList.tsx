@@ -84,11 +84,6 @@ export function maskImageArea(mask: SegmentationMask): number {
   return Math.round(mask.area / (mask.scale[0] * mask.scale[1]));
 }
 
-/** What a polygon can do to the selected mask, shown above the list while the tool is on. */
-export function polygonHint(selected: number): string {
-  return `Shift adds a polygon to mask ${selected + 1}, Alt cuts one from it`;
-}
-
 /**
  * What a brush or eraser stroke will change, shown above the list while the
  * tool is on. `label`: the selected mask's name ("mouse 2"), if it has one;
@@ -114,8 +109,6 @@ const NEW_TRACK = -2;
 export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }) {
   const labels = useAppStore((s) => s.labels);
   const selectedMaskIdx = useAppStore((s) => s.selectedMaskIdx);
-  const polygonToolMode = useAppStore((s) => s.polygonToolMode);
-  const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
   const maskPaintTool = useAppStore((s) => s.maskPaintTool);
   const maskCategory = useAppStore((s) => s.maskCategory);
   const swatches = useAppStore((s) => s.maskSwatches);
@@ -134,9 +127,6 @@ export function MaskList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
     <div className="shrink-0 border-t">
       <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1 text-xs text-muted-foreground">
         <span>Masks ({masks.length})</span>
-        {polygonToolMode && polygonDrawsMasks && selectedMaskIdx !== null && (
-          <span className="truncate text-[11px]">{polygonHint(selectedMaskIdx)}</span>
-        )}
         {maskPaintTool && (
           <span className="truncate text-[11px]">
             {paintHint(

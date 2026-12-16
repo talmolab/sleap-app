@@ -33,10 +33,8 @@ import { frameHasContent } from "@/lib/frameLabeling";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { addCategory, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
 import {
-  MIN_POLYGON_POINTS,
   combineRasters,
   isEmptyRaster,
-  polygonRaster,
   strokeRaster,
   type MaskGrid,
   type Pt,
@@ -69,61 +67,9 @@ function touched(ctx: CommandContext, lf: LabeledFrame | null): void {
   ctx.state.markChanged();
 }
 
-/** Validated polygon vertices from `params.points`, or null. */
-function polygonParam(params?: Record<string, unknown>): Pt[] | null {
-  const raw = params?.points;
-  if (!Array.isArray(raw) || raw.length < MIN_POLYGON_POINTS) return null;
-  const pts = raw as unknown[];
-  const ok = pts.every(
-    (p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]),
-  );
-  return ok ? (pts as Pt[]).map(([x, y]) => [x, y] as Pt) : null;
-}
-
 function gridOf(mask: SegmentationMask): MaskGrid {
   return { height: mask.height, width: mask.width, scale: mask.scale, offset: mask.offset };
 }
-
-/**
- * Add a polygon to, or cut it from, a mask. Params: `index`, `points` (source
- * coordinates), `op` ("add" | "cut").
- *
- * The polygon is filled into the mask's own grid, so any part outside that
- * grid is ignored. Editing a predicted mask replaces it with a user mask (as
- * editing a predicted pose does); no `fromPredicted` link is kept, since the
- * prediction leaves the frame. Cutting a mask down to nothing deletes it.
- */
-export const EditMaskPolygon: Command = {
-  name: "EditMaskPolygon",
-  topics: TOPICS,
-  execute(ctx, params) {
-    const lf = currentFrame(ctx);
-    const index = Number(params?.index);
-    const mask = lf && Number.isInteger(index) ? lf.masks[index] : undefined;
-    const points = polygonParam(params);
-    const op = params?.op === "cut" ? "cut" : params?.op === "add" ? "add" : null;
-    if (!lf || !mask || !points || !op) return;
-
-    const shape = polygonRaster(points, gridOf(mask));
-    if (isEmptyRaster(shape)) {
-      if (op === "add") toast.info("That polygon is outside the selected mask's area.");
-      return;
-    }
-    const next = combineRasters(mask.data, shape, op);
-    if (isEmptyRaster(next)) {
-      lf.masks.splice(index, 1);
-      ctx.state.set("selectedMaskIdx", null);
-      touched(ctx, lf);
-      return;
-    }
-    const target: SegmentationMask =
-      mask instanceof PredictedSegmentationMask ? mask.toUser(false) : mask;
-    target.rleCounts = encodeRle(next, mask.height, mask.width);
-    lf.masks[index] = target;
-    ctx.state.set("selectedMaskIdx", index);
-    touched(ctx, lf);
-  },
-};
 
 /** The displayed frame's grid from `params.height` / `width` / `offset`, or null. */
 function frameGridParam(params?: Record<string, unknown>): MaskGrid | null {
@@ -137,45 +83,6 @@ function frameGridParam(params?: Record<string, unknown>): MaskGrid | null {
 }
 
 /**
- * Add a new user mask filled from a polygon (the polygon tool with "Polygons
- * Make Masks" on). Params: `points` (source coordinates), `height` / `width` /
- * `offset` (the displayed frame's grid; a crop's origin as offset), optional
- * `instance` (the pose the polygon encloses) and `category` (the mask is then
- * named as that category's next instance on the frame, e.g. "mouse 2"). The
- * new mask is selected.
- */
-export const AddMaskPolygon: Command = {
-  name: "AddMaskPolygon",
-  topics: TOPICS,
-  execute(ctx, params) {
-    const points = polygonParam(params);
-    const grid = frameGridParam(params);
-    if (!points || !grid) return;
-    const raster = polygonRaster(points, grid);
-    if (isEmptyRaster(raster)) {
-      toast.info("That polygon covers no pixel of this frame.");
-      return;
-    }
-    const lf = currentFrame(ctx, true);
-    if (!lf) return;
-    const instance = params?.instance as Instance | null | undefined;
-    const category = typeof params?.category === "string" ? params.category.trim() : "";
-    lf.masks.push(
-      UserSegmentationMask.fromArray(raster, grid.height, grid.width, {
-        offset: grid.offset,
-        instance: instance && lf.instances.includes(instance) ? instance : null,
-        track: instance?.track ?? null,
-        category,
-        name: nextInstanceName(lf.masks, category),
-        source: "polygon",
-      }),
-    );
-    ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
-    touched(ctx, lf);
-  },
-};
-
-/**
  * One brush or eraser stroke. Params: `points` (the stroke's path, source
  * coordinates), `radius` (source pixels; half the side of a square tip),
  * `shape` ("round", the default, | "square"), `op` ("add" | "cut"), `index`
@@ -185,7 +92,7 @@ export const AddMaskPolygon: Command = {
  *
  * Painting ("add") with no mask given starts a new user mask, selected so the
  * next strokes add to it. Painting or erasing a predicted mask makes it a user
- * mask, as polygon edits do; erasing a mask down to nothing deletes it. One
+ * mask, as editing a predicted pose does; erasing a mask down to nothing deletes it. One
  * undo step per stroke.
  */
 export const PaintMask: Command = {

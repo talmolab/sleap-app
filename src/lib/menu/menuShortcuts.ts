@@ -63,7 +63,6 @@ export const MENU_SHORTCUT_ACTIONS: Record<string, string> = {
   "labels.deleteClip": "delete clip predictions",
   "labels.deleteArea": "delete area predictions",
   "labels.bboxes.tool": "box tool",
-  "labels.masks.polygon": "mask polygon",
   "labels.rois.tool": "roi tool",
   "labels.masks.brush": "mask brush",
   "labels.masks.eraser": "mask eraser",

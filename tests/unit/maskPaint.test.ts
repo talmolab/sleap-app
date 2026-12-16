@@ -1,7 +1,7 @@
 /**
- * Mask brush, eraser, and polygons that make masks: the stroke rasterizer,
- * the brush-size steps, the AddMaskPolygon / PaintMask commands (each one undo
- * step, each a frame-level autosave edit) and the tool hints.
+ * Mask brush and eraser: the stroke rasterizer, the brush-size steps, the
+ * PaintMask command (one undo step per stroke, a frame-level autosave edit),
+ * categories and instances, the ROI tool toggle and the tool hints.
  */
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
@@ -15,7 +15,7 @@ import {
   encodeRle,
 } from "@talmolab/sleap-io.js";
 import { CommandContext } from "@/commands/CommandContext";
-import { AddCategory, AddMaskPolygon, PaintMask, SetMaskProps } from "@/commands/maskCommands";
+import { AddCategory, PaintMask, SetMaskProps } from "@/commands/maskCommands";
 import { addCategory, categoryNames, isAutoRoiName, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
 import { startNewMaskInstance } from "@/components/video/MaskCategorySelect";
 import { toast } from "@/lib/notify";
@@ -26,8 +26,7 @@ import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import { BRUSH_SIZE_MAX, BRUSH_SIZE_MIN, stepBrushSize, strokeRaster, type MaskGrid } from "@/lib/maskPolygon";
 import { paintHint } from "@/components/panels/MaskList";
 import { roiToolHint } from "@/components/panels/RoiList";
-import { maskPolygonHint } from "@/lib/maskToolHints";
-import { polygonToolOn, togglePolygonTool } from "@/lib/polygonTools";
+import { toggleRoiTool } from "@/lib/polygonTools";
 
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() },
@@ -129,27 +128,6 @@ describe("mask paint commands", () => {
 
   const frame = { height: H, width: W, offset: [0, 0] };
 
-  it("AddMaskPolygon adds a user mask linked to the enclosed pose, selected; undo removes it", async () => {
-    const { lf, inst } = setup();
-    await ctx.execute(AddMaskPolygon, { points: [[5, 5], [25, 5], [25, 25], [5, 25]], ...frame, instance: inst });
-    expect(lf.masks).toHaveLength(1);
-    expect(lf.masks[0]).toBeInstanceOf(UserSegmentationMask);
-    expect(lf.masks[0].area).toBe(400);
-    expect(lf.masks[0].instance).toBe(inst);
-    expect(lf.masks[0].source).toBe("polygon");
-    expect(useAppStore.getState().selectedMaskIdx).toBe(0);
-    expect(ctx.undo()).toBe(true);
-    expect(lf.masks).toHaveLength(0);
-  });
-
-  it("AddMaskPolygon creates the frame when there is none, and skips an empty polygon", async () => {
-    const { labels, video } = setup(false);
-    await ctx.execute(AddMaskPolygon, { points: [[100, 100], [120, 100], [120, 120]], ...frame });
-    expect(labels.find({ video, frameIdx: 0 })).toHaveLength(0);
-    await ctx.execute(AddMaskPolygon, { points: [[5, 5], [15, 5], [15, 15], [5, 15]], ...frame });
-    expect(labels.find({ video, frameIdx: 0 })[0].masks).toHaveLength(1);
-  });
-
   it("PaintMask with no mask starts a new one, selected; the next stroke adds to it", async () => {
     const { lf } = setup();
     await ctx.execute(PaintMask, { points: [[10, 10]], radius: 3, op: "add", index: null, ...frame });
@@ -195,9 +173,9 @@ describe("mask paint commands", () => {
   });
 
   it("names new masks as the category's next instance on the frame", async () => {
-    const { lf, inst } = setup();
+    const { lf } = setup();
     await ctx.execute(PaintMask, { points: [[5, 5]], radius: 2, op: "add", index: null, category: "mouse", ...frame });
-    await ctx.execute(AddMaskPolygon, { points: [[20, 20], [30, 20], [30, 30]], ...frame, category: "mouse", instance: inst });
+    await ctx.execute(PaintMask, { points: [[25, 25]], radius: 2, op: "add", index: null, category: "mouse", ...frame });
     await ctx.execute(PaintMask, { points: [[40, 30]], radius: 2, op: "add", index: null, category: " fly ", ...frame });
     await ctx.execute(PaintMask, { points: [[45, 35]], radius: 2, op: "add", index: null, ...frame });
     expect(lf.masks.map((m) => [m.category, m.name])).toEqual([
@@ -242,11 +220,9 @@ describe("mask paint commands", () => {
     expect(ctx.undo()).toBe(false);
   });
 
-  it("both are frame-level edits for the incremental autosave", () => {
+  it("is a frame-level edit for the incremental autosave", () => {
     setup();
-    for (const name of ["AddMaskPolygon", "PaintMask"]) {
-      expect(classifyDirty(ctx.takeSnapshot(name)).kind).toBe("frames");
-    }
+    expect(classifyDirty(ctx.takeSnapshot("PaintMask")).kind).toBe("frames");
   });
 });
 
@@ -260,9 +236,7 @@ describe("tool hints", () => {
     expect(paintHint("eraser", null)).toContain("start on a mask");
   });
 
-  it("give the mask polygon (L) and the ROI tool (O) their own hints", () => {
-    expect(maskPolygonHint(true)).toContain("Each polygon is a new mask");
-    expect(maskPolygonHint(true)).toContain("(L or Esc to stop)");
+  it("give the ROI tool (O) its own hint", () => {
     expect(roiToolHint("polygon", true)).toContain("new ROI on the whole video (O or Esc to stop)");
     expect(roiToolHint("polyline", false)).toContain("new ROI on this frame (O or Esc to stop)");
     expect(roiToolHint("polygon", true)).not.toContain("Shift");
@@ -272,13 +246,10 @@ describe("tool hints", () => {
 describe("polygon tools", () => {
   beforeEach(() => useAppStore.setState(useAppStore.getInitialState()));
 
-  it("L and O switch between the mask polygon and the ROI tool, and toggle their own off", () => {
-    togglePolygonTool("mask");
-    expect(polygonToolOn(useAppStore.getState(), "mask")).toBe(true);
-    togglePolygonTool("roi");
-    expect(polygonToolOn(useAppStore.getState(), "roi")).toBe(true);
-    expect(polygonToolOn(useAppStore.getState(), "mask")).toBe(false);
-    togglePolygonTool("roi");
+  it("O toggles the ROI tool on and off", () => {
+    toggleRoiTool();
+    expect(useAppStore.getState().polygonToolMode).toBe(true);
+    toggleRoiTool();
     expect(useAppStore.getState().polygonToolMode).toBe(false);
   });
 });
@@ -316,21 +287,16 @@ describe("mask categories and instances", () => {
     ]);
   });
 
-  it("New instance (Enter) deselects with the mask polygon on too, naming the next polygon's mask", () => {
+  it("New instance (Enter) deselects the mask and names the next stroke's instance", () => {
     const lf = new LabeledFrame({ video, frameIdx: 0, masks: [mask("mouse", "mouse 1")] });
     const st = useAppStore.getState();
     st.setLabeledFrame(lf);
     st.set("maskCategory", "mouse");
     st.set("selectedMaskIdx", 0);
-    togglePolygonTool("mask");
+    st.set("maskPaintTool", "brush");
     const spy = vi.spyOn(toast, "info");
     startNewMaskInstance();
     expect(useAppStore.getState().selectedMaskIdx).toBeNull();
-    expect(String(spy.mock.calls.at(-1)?.[0])).toBe("Next polygon starts mouse 2.");
-    // With the brush, it's the next stroke.
-    togglePolygonTool("mask");
-    useAppStore.getState().set("maskPaintTool", "brush");
-    startNewMaskInstance();
     expect(String(spy.mock.calls.at(-1)?.[0])).toBe("Next stroke starts mouse 2.");
     spy.mockRestore();
   });

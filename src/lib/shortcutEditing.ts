@@ -69,7 +69,6 @@ export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
     "delete clip predictions",
     "delete area predictions",
     "box tool",
-    "mask polygon",
     "roi tool",
     "mask brush",
     "mask eraser",

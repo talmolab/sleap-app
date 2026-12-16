@@ -42,7 +42,7 @@ import { geometryPerimeter, roiKey, shapeLabel, vertexCount, type RoiKey, type R
 import type { LabeledFrame } from "../../types";
 import { instanceOptionLabel } from "./BboxList";
 import { EditableText } from "./MaskList";
-import { togglePolygonTool } from "@/lib/polygonTools";
+import { toggleRoiTool } from "@/lib/polygonTools";
 import { categoryNames } from "@/lib/maskInstances";
 import { NEW_CATEGORY, askNewCategory } from "@/components/video/MaskCategorySelect";
 
@@ -80,8 +80,7 @@ export function RoiList({ labeledFrame }: { labeledFrame: LabeledFrame | null })
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const roiShape = useAppStore((s) => s.roiShape);
   const roiWholeVideo = useAppStore((s) => s.roiWholeVideo);
-  const polygonDrawsMasks = useAppStore((s) => s.polygonDrawsMasks);
-  const roiToolOn = polygonToolMode && !polygonDrawsMasks;
+  const roiToolOn = polygonToolMode;
   const swatches = useAppStore((s) => s.roiSwatches);
   const frameSize = useAppStore((s) => s.displayedFrameSize);
   // Re-render after in-place edits.
@@ -132,7 +131,7 @@ export function RoiList({ labeledFrame }: { labeledFrame: LabeledFrame | null })
           size="xs"
           aria-pressed={roiToolOn}
           title={roiToolOn ? "Stop drawing ROIs (O or Esc)" : "ROI tool (O): click points on the frame to draw an ROI"}
-          onClick={() => togglePolygonTool("roi")}
+          onClick={toggleRoiTool}
         >
           <Pentagon /> {roiToolOn ? "Drawing" : "Draw"}
         </Button>

@@ -1,8 +1,8 @@
 /**
- * Segmentation masks, part 2 (#155): the polygon tool — polygon geometry
- * (filling into a mask's own grid, add / cut, hit-testing, closing, linking
- * to the pose it encloses) and the mask commands (each one undo step, each a
- * frame-level autosave edit).
+ * Segmentation masks (#155): polygon geometry (filling into a mask's own grid,
+ * add / cut, hit-testing, closing, linking to the pose it encloses) and the
+ * mask commands (each one undo step, each a frame-level autosave edit). The
+ * mask polygon tool itself was dropped; masks are drawn with the brush.
  */
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
@@ -21,7 +21,6 @@ import {
   AcceptMask,
   AddMaskTrack,
   DeleteMask,
-  EditMaskPolygon,
   SetMaskProps,
 } from "@/commands/maskCommands";
 import { useAppStore } from "@/stores/appStore";
@@ -30,7 +29,6 @@ import { DEFAULT_SHORTCUTS } from "@/lib/shortcuts";
 import {
   closesPolygon,
   combineRasters,
-  polygonAction,
   dedupePolygon,
   instanceInsidePolygon,
   isEmptyRaster,
@@ -144,22 +142,6 @@ describe("drawing helpers", () => {
   });
 });
 
-describe("polygonAction (follows labelroi: each polygon its own mask)", () => {
-  it("is a new mask by default, whether or not a mask is selected", () => {
-    expect(polygonAction({ cut: false, add: false }, null)).toEqual({ kind: "new" });
-    expect(polygonAction({ cut: false, add: false }, 2)).toEqual({ kind: "new" });
-  });
-  it("Shift adds to the selected mask (a new mask with nothing selected)", () => {
-    expect(polygonAction({ cut: false, add: true }, 2)).toEqual({ kind: "edit", op: "add", index: 2 });
-    expect(polygonAction({ cut: false, add: true }, null)).toEqual({ kind: "new" });
-  });
-  it("Alt cuts from the selected mask, and needs one", () => {
-    expect(polygonAction({ cut: true, add: false }, 1)).toEqual({ kind: "edit", op: "cut", index: 1 });
-    expect(polygonAction({ cut: true, add: true }, 1)).toEqual({ kind: "edit", op: "cut", index: 1 });
-    expect(polygonAction({ cut: true, add: false }, null)).toEqual({ kind: "needsSelection" });
-  });
-});
-
 describe("mask commands", () => {
   let ctx: CommandContext;
   beforeEach(() => {
@@ -198,47 +180,6 @@ describe("mask commands", () => {
     lf.masks.push(UserSegmentationMask.fromArray(polygonRaster(square(x0, y0, x1, y1), grid), 40, 50));
   }
 
-  it("EditMaskPolygon adds and cuts with a new rleCounts array; undo restores the old raster", async () => {
-    const { lf } = setup();
-    addSquareMask(lf, 0, 0, 10, 10);
-    const before = lf.masks[0].rleCounts;
-    await ctx.execute(EditMaskPolygon, { index: 0, points: square(10, 0, 20, 10), op: "add" });
-    expect(lf.masks[0].area).toBe(200);
-    expect(lf.masks[0].rleCounts).not.toBe(before);
-    await ctx.execute(EditMaskPolygon, { index: 0, points: square(0, 0, 5, 10), op: "cut" });
-    expect(lf.masks[0].area).toBe(150);
-    expect(ctx.undo()).toBe(true);
-    expect(lf.masks[0].area).toBe(200);
-    expect(ctx.undo()).toBe(true);
-    expect(lf.masks[0].area).toBe(100);
-  });
-
-  it("cutting a mask down to nothing deletes it", async () => {
-    const { lf } = setup();
-    addSquareMask(lf, 0, 0, 10, 10);
-    await ctx.execute(EditMaskPolygon, { index: 0, points: square(-1, -1, 11, 11), op: "cut" });
-    expect(lf.masks).toHaveLength(0);
-    expect(useAppStore.getState().selectedMaskIdx).toBeNull();
-  });
-
-  it("editing a predicted mask replaces it with a user mask", async () => {
-    const { lf, track } = setup();
-    lf.masks.push(
-      new PredictedSegmentationMask({
-        rleCounts: encodeRle(polygonRaster(square(0, 0, 10, 10), { ...GRID, height: 40, width: 50 }), 40, 50),
-        height: 40,
-        width: 50,
-        score: 0.7,
-        track,
-      }),
-    );
-    await ctx.execute(EditMaskPolygon, { index: 0, points: square(10, 0, 20, 10), op: "add" });
-    const m = lf.masks[0];
-    expect(m).toBeInstanceOf(UserSegmentationMask);
-    expect(m.track).toBe(track);
-    expect(m.area).toBe(200);
-  });
-
   it("DeleteMask removes the mask and undo brings it back", async () => {
     const { lf } = setup();
     addSquareMask(lf, 0, 0, 10, 10);
@@ -251,14 +192,13 @@ describe("mask commands", () => {
 
   it("bad params are no-ops", async () => {
     const { lf } = setup();
-    await ctx.execute(EditMaskPolygon, { index: 3, points: square(0, 0, 5, 5), op: "add" });
     await ctx.execute(DeleteMask, { index: 0 });
     expect(lf.masks).toHaveLength(0);
   });
 
   it("mask commands are frame-level edits for the incremental autosave", async () => {
     setup();
-    for (const name of ["EditMaskPolygon", "DeleteMask"]) {
+    for (const name of ["DeleteMask"]) {
       const snap = ctx.takeSnapshot(name);
       expect(classifyDirty(snap).kind).toBe("frames");
     }
@@ -266,9 +206,10 @@ describe("mask commands", () => {
 });
 
 describe("polygon tool shortcuts", () => {
-  it("L toggles the mask polygon, O the ROI tool", () => {
-    expect(DEFAULT_SHORTCUTS["mask polygon"]).toBe("KeyL");
+  it("O toggles the ROI tool; L no longer draws masks", () => {
     expect(DEFAULT_SHORTCUTS["roi tool"]).toBe("KeyO");
+    expect("mask polygon" in DEFAULT_SHORTCUTS).toBe(false);
+    expect(Object.values(DEFAULT_SHORTCUTS)).not.toContain("KeyL");
   });
 });
 
