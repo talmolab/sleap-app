@@ -137,7 +137,12 @@ export async function sweepStaleJobCopies(now: number = Date.now()): Promise<num
  * streaming writer, which copies its frames from `sourcePath` on disk, as the
  * app's own saves do; anything else is serialized in memory.
  */
-async function writeLegacyCopy(labels: Labels, path: string, sourcePath: string | null): Promise<void> {
+async function writeLegacyCopy(
+  labels: Labels,
+  path: string,
+  sourcePath: string | null,
+  slpVersion: "v2" | "v3" = "v2",
+): Promise<void> {
   assertRangeBackendsValid(labels);
   const hasEmbeddedImages = labels.videos.some((v) => v.hasEmbeddedImages);
   if (hasEmbeddedImages && sourcePath) {
@@ -160,12 +165,15 @@ async function writeLegacyCopy(labels: Labels, path: string, sourcePath: string 
       })
     ) {
       const { saveEmbeddedPkgStreaming } = await import("@/lib/saveEmbeddedPkgStreaming");
-      await saveEmbeddedPkgStreaming(labels, path, sourcePath, { slpVersion: "v2" });
+      await saveEmbeddedPkgStreaming(labels, path, sourcePath, { slpVersion });
       return;
     }
   }
   const { writeFile } = await import("@tauri-apps/plugin-fs");
-  await writeFile(path, await saveSlpToBytes(labels, legacyV2WriteOptions()));
+  await writeFile(
+    path,
+    slpVersion === "v3" ? await saveSlpToBytes(labels) : await saveSlpToBytes(labels, legacyV2WriteOptions()),
+  );
 }
 
 /** One job's 2.x copy of the open project (see the module comment). */
@@ -184,8 +192,15 @@ export interface JobLabelsCopy {
 export function createJobLabelsCopy(
   purpose: "training" | "inference",
   onStatus?: (line: string) => void,
+  /**
+   * Write these labels instead of the open project's (e.g. one skeleton's
+   * instances for a multi-skeleton training run), in SLP 3.0 when the local
+   * sleap-nn reads it, else 2.x. `name` goes in the log lines.
+   */
+  subset?: { labels: Labels; name: string },
 ): JobLabelsCopy {
-  const { labels, projectPath } = useAppStore.getState();
+  const { labels: projectLabels, projectPath } = useAppStore.getState();
+  const labels = subset?.labels ?? projectLabels;
   let pending: Promise<string> | null = null;
   let written: string | null = null;
   return {
@@ -204,14 +219,17 @@ export function createJobLabelsCopy(
         live.add(path);
         written = path;
         const started = Date.now();
+        const slpVersion = subset && (await localSleapNnSupportsSlp3()) ? "v3" : "v2";
         onStatus?.(
-          "— Writing a 2.x copy of the project for sleap-nn (its file is in SLP format 3.0, " +
-            `which sleap-nn older than ${MIN_SLEAP_NN_SLP3_VERSION} can't read). ` +
-            `${UPDATE_SLEAP_NN_FOR_SLP3} to skip this step.`,
+          subset
+            ? `— Writing a copy of the project with only “${subset.name}” instances for sleap-nn.`
+            : "— Writing a 2.x copy of the project for sleap-nn (its file is in SLP format 3.0, " +
+                `which sleap-nn older than ${MIN_SLEAP_NN_SLP3_VERSION} can't read). ` +
+                `${UPDATE_SLEAP_NN_FOR_SLP3} to skip this step.`,
         );
-        console.log(`[${purpose}] Writing a 2.x copy of the project to %s`, path);
+        console.log(`[${purpose}] Writing a %s copy of the project to %s`, slpVersion, path);
         try {
-          await writeLegacyCopy(labels, path, projectPath);
+          await writeLegacyCopy(labels, path, projectPath, slpVersion);
         } catch (err) {
           // E.g. skeletons too large for the 2.x layout: only a newer sleap-nn helps.
           const message = err instanceof Error ? err.message : String(err);
@@ -221,7 +239,7 @@ export function createJobLabelsCopy(
           );
         }
         const secs = ((Date.now() - started) / 1000).toFixed(1);
-        onStatus?.(`— 2.x copy written (${secs} s).`);
+        onStatus?.(`— ${subset ? "Copy" : "2.x copy"} written (${secs} s).`);
         console.log(`[${purpose}] Wrote the 2.x copy in %s s`, secs);
         return path;
       })();
