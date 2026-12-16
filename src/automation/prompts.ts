@@ -62,17 +62,52 @@ export const PROMPTS: PromptDef[] = [
 4. Finish with a short table: prediction, what you changed, why. Remind me the corrections are waiting in SLEAP (Review AI corrections).`,
   },
   {
+    name: "describe-keypoints",
+    title: "Describe the keypoints",
+    description: "Write the labeling protocol with the user: a plain-language description of where each keypoint goes, saved in SLEAP for every AI app to follow.",
+    level: "suggest",
+    arguments: [],
+    text: () =>
+      `Help me write the labeling protocol for this SLEAP project's skeleton, so every AI app places keypoints the same way.
+1. get_skeleton for the nodes, edges and any descriptions already saved. render_frame on a labeled frame (list_frames filter "user") to see the animal and how I placed them.
+2. For each node without a description, draft one short, concrete sentence: the body part, and where exactly on it (e.g. "tail_base: where the fur ends and the tail starts, on the midline"). Use what you see in my labels; ask me about anything ambiguous instead of guessing. Draft notes too: whose left and right (the animal's own, seen from which side), how to tell similar parts apart, and how to treat hidden parts (best guess marked not visible, or left out) and parts out of the frame.
+3. Show me the whole draft as a table and let me correct it.
+4. When I agree, propose_labeling_protocol with the descriptions and notes. Remind me to accept it at the top of SLEAP's AI labeling panel; it is then kept for this skeleton and shown in the Skeleton panel.`,
+  },
+  {
+    name: "set-up-skeleton",
+    title: "Set up the skeleton",
+    description: "Work out the project's skeleton with the user from a description of their animal, and propose it (with where each keypoint goes) for the user to accept in SLEAP.",
+    level: "suggest",
+    arguments: [],
+    text: () =>
+      `Help me set up the skeleton for this SLEAP project, so you can then label frames for me.
+1. get_skeleton. If it already has nodes, stop and tell me (changing a skeleton is up to me, in SLEAP).
+2. render_frame on a frame or two (list_videos for frame counts) to see the animals and the camera view.
+3. Ask me what I want to track, unless I said so below. Then suggest a skeleton: keypoints that can be found on every frame (e.g. snout, ears, tail base), short lowercase names with no spaces, edges joining them, left/right pairs, and one sentence each on where the keypoint goes. Keep it small unless I ask for more.
+4. Show it to me as a table and let me change it. When I agree, propose_skeleton. Remind me to accept it at the top of SLEAP's AI labeling panel.
+
+My animal and what I want to track:`,
+  },
+  {
     name: "label-suggested-frames",
     title: "Label suggested frames",
-    description: "Go through frames on the suggestions list and propose poses for the animals on them, for the user to accept in SLEAP.",
+    description: "Propose a pose for each animal on the suggested frames, with how sure you are of each keypoint, for the user to review and accept in SLEAP's AI labeling panel.",
     level: "suggest",
-    arguments: [{ name: "batch", description: "How many frames to go through (default 5)." }],
+    arguments: [{ name: "batch", description: "How many frames to go through (default 20)." }],
     text: (a) =>
-      `Help me label up to ${count(a.batch, 5)} suggested frames in SLEAP.
-1. Call get_skeleton to learn the node names, then list_frames with filter "suggested". Prefer frames with no user labels yet.
-2. For each frame: get_frame (existing labels and predictions), then render_frame to see it. If a prediction is close, propose_correction is better than starting over (find it with list_predictions_to_review). Otherwise propose_instance for each unlabeled animal, with node positions in frame pixels (frame = origin + picture / scale from render_frame), leaving out nodes you can't see.
-3. Don't guess: if an animal is too blurry or occluded, skip it and say so.
-4. Finish with a short table: frame, what you proposed. Remind me the proposals are waiting in SLEAP (AI suggested changes).`,
+      `Label up to ${count(a.batch, 20)} suggested frames in SLEAP for me to review.
+1. get_skeleton: the keypoints to place, how to place them (descriptions, labeling_notes), and reference_frames. If it has no nodes, either: (a) I described my animal and the keypoints I want at the end of this message: work out a skeleton from that (short lowercase names, edges, left/right pairs, one sentence each on where the keypoint goes), show it to me as a table and let me correct it; when I agree, propose_skeleton, ask me to accept it in SLEAP's AI labeling panel, and once I say so, call get_skeleton again and go on; or (b) I didn't: stop and tell me to set one up in SLEAP's AI labeling panel, or to describe my animal and its keypoints to you.
+2. If reference_frames lists frames, they are ones I labeled myself: render_frame each (my labels are drawn with their node names) and get_frame for their positions (visible false = I marked it not visible), and note how I place each keypoint (exactly where on the body part, what I do with hidden ones). If it is empty, go by the descriptions alone; don't look at my other labeled frames.
+3. Before labeling anything, check with me how you'll place each keypoint, unless every node already has a saved description and the labeling notes say how to treat hidden parts (then go on). Show me a table of every node with where exactly it goes: its saved description, or the one you'd use, marked new. Under it, list your assumptions: whose left and right (the animal's own, seen from which side), which point on a part (tip, base, centre), how you tell similar parts apart (which leg is which), and what you do with hidden parts. Ask me to confirm or correct it, and wait. Once I agree, propose_labeling_protocol with the new or changed descriptions, and the assumptions as notes, and ask me to accept it at the top of SLEAP's AI labeling panel; when I say so, go on. Don't label until I've confirmed.
+4. list_frames with filter "suggested"; take the frames with no user labels. If there are none, stop and tell me to generate frames in SLEAP's AI labeling panel.
+5. For each frame: render_frame with grid true to see it and read positions in frame pixels (crops or levels when an animal is small or dark). Find every animal and place each keypoint by the descriptions and my examples. If the frame already has a prediction, you may start from its points (get_frame lists them).
+6. Hidden keypoints (under another animal or a body part, or just out of the frame): if you can estimate where one is from the body around it, place your best guess and list it in hidden, so it is placed as not visible. Leave a keypoint out only when you can't estimate it at all. If my examples or notes treat hidden parts differently, do as I do.
+7. Give each keypoint a confidence: how sure you are it's on the right spot, 0 to 1 — high when you can clearly see it, low when it's blurry, overlapping, a guess at a hidden part, or you're unsure which part it is (which end is the head? which leg?). Be honest: I review the unsure ones first. Skip an animal you can't make out (say so).
+8. Send the poses with propose_instances, several frames per call, positions in frame pixels, with confidence and hidden; give an animal that needs a look a short reason.
+9. Finish with a short table (frame, animals, unsure and hidden keypoints), then tell me they're waiting in SLEAP's AI labeling panel, frame by frame: drag a point to fix it, tick the keypoints to keep, click the eye to flip hidden and visible, Accept & next (A).
+
+If the project has no skeleton yet, my animal and the keypoints I want:`,
   },
   {
     name: "train-and-evaluate",

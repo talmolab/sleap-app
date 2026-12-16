@@ -25,6 +25,7 @@ export const DEFAULT_PANEL_ORDER = [
   "suggestions",
   "frames",
   "qc",
+  "ai-labeling",
   "training",
   "inference",
   "environment",
