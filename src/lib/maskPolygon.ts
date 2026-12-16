@@ -39,6 +39,76 @@ export function polygonRaster(points: readonly Pt[], grid: MaskGrid): Uint8Array
   return rasterizeGeometry({ type: "Polygon", coordinates: [ring] }, grid.height, grid.width);
 }
 
+/** Brush tip: a disc, or an axis-aligned square (side = 2 × radius). */
+export type BrushShape = "round" | "square";
+
+/** The `t` in [0, 1] where `lo <= c - (a + t * d) <= hi`, as [t0, t1]; null when none. */
+function axisRange(c: number, a: number, d: number, r: number): [number, number] | null {
+  if (d === 0) return Math.abs(c - a) <= r ? [0, 1] : null;
+  const t0 = (c - a - r) / d;
+  const t1 = (c - a + r) / d;
+  const lo = Math.max(0, Math.min(t0, t1));
+  const hi = Math.min(1, Math.max(t0, t1));
+  return lo <= hi ? [lo, hi] : null;
+}
+
+/**
+ * A brush stroke on `grid`: every pixel whose center the brush tip covers
+ * somewhere along the path through `points` (source coordinates). A round tip
+ * covers what lies within `radius` (source pixels) of the path; a square one,
+ * what a square of side 2 × `radius` centered on the path covers. One point
+ * paints one tip. Pixels are sampled at their centers, as polygons are.
+ */
+export function strokeRaster(
+  points: readonly Pt[],
+  radius: number,
+  grid: MaskGrid,
+  shape: BrushShape = "round",
+): Uint8Array {
+  const out = new Uint8Array(grid.height * grid.width);
+  if (points.length === 0 || !(radius > 0)) return out;
+  const [sx, sy] = grid.scale;
+  const [ox, oy] = grid.offset;
+  const r2 = radius * radius;
+  // Source position of pixel (col, row)'s center.
+  const srcX = (c: number) => (c + 0.5) / sx + ox;
+  const srcY = (r: number) => (r + 0.5) / sy + oy;
+  const segs: [Pt, Pt][] = points.length === 1 ? [[points[0], points[0]]] : [];
+  for (let i = 1; i < points.length; i++) segs.push([points[i - 1], points[i]]);
+  for (const [a, b] of segs) {
+    const minX = Math.min(a[0], b[0]) - radius;
+    const maxX = Math.max(a[0], b[0]) + radius;
+    const minY = Math.min(a[1], b[1]) - radius;
+    const maxY = Math.max(a[1], b[1]) + radius;
+    const c0 = Math.max(0, Math.floor((minX - ox) * sx - 0.5));
+    const c1 = Math.min(grid.width - 1, Math.ceil((maxX - ox) * sx - 0.5));
+    const r0 = Math.max(0, Math.floor((minY - oy) * sy - 0.5));
+    const r1 = Math.min(grid.height - 1, Math.ceil((maxY - oy) * sy - 0.5));
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len2 = dx * dx + dy * dy;
+    for (let r = r0; r <= r1; r++) {
+      const y = srcY(r);
+      for (let c = c0; c <= c1; c++) {
+        const x = srcX(c);
+        if (shape === "square") {
+          // Some square on the segment covers (x, y): the t ranges where it
+          // does on each axis overlap.
+          const tx = axisRange(x, a[0], dx, radius);
+          const ty = tx && axisRange(y, a[1], dy, radius);
+          if (tx && ty && Math.max(tx[0], ty[0]) <= Math.min(tx[1], ty[1])) out[r * grid.width + c] = 1;
+          continue;
+        }
+        const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / len2)) : 0;
+        const ex = x - (a[0] + t * dx);
+        const ey = y - (a[1] + t * dy);
+        if (ex * ex + ey * ey <= r2) out[r * grid.width + c] = 1;
+      }
+    }
+  }
+  return out;
+}
+
 /** `base` with `shape` added (union) or cut out (difference). Returns a new array. */
 export function combineRasters(
   base: ArrayLike<number>,
@@ -134,24 +204,15 @@ export function instanceInsidePolygon(
   return visible > 0 && inside / visible >= ENCLOSED_FRACTION;
 }
 
-/** What a finished polygon does. */
-export type PolygonAction =
-  | { kind: "new" }
-  | { kind: "edit"; op: "add" | "cut"; index: number }
-  | { kind: "needsSelection" };
+/** Smallest and largest brush / eraser diameters, in frame pixels. */
+export const BRUSH_SIZE_MIN = 1;
+export const BRUSH_SIZE_MAX = 400;
 
 /**
- * Decide what a finished polygon does, from the modifiers held at its first
- * click and the selected mask. By default a polygon is new (a vector ROI),
- * whatever is selected. Alt cuts it from the selected mask (with nothing
- * selected there's nothing to cut). Shift adds it to the selected mask, for
- * one animal in several pieces (with nothing selected, a new ROI).
+ * The brush size one step smaller (`dir` -1) or bigger (+1): about 15% per
+ * step, at least 1 px, clamped to the allowed range.
  */
-export function polygonAction(
-  mods: { cut: boolean; add: boolean },
-  selected: number | null,
-): PolygonAction {
-  if (mods.cut) return selected === null ? { kind: "needsSelection" } : { kind: "edit", op: "cut", index: selected };
-  if (mods.add && selected !== null) return { kind: "edit", op: "add", index: selected };
-  return { kind: "new" };
+export function stepBrushSize(size: number, dir: -1 | 1): number {
+  const step = Math.max(1, Math.round(size * 0.15));
+  return Math.min(BRUSH_SIZE_MAX, Math.max(BRUSH_SIZE_MIN, Math.round(size) + dir * step));
 }

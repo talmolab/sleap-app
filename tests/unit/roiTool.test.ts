@@ -329,6 +329,28 @@ describe("ROI commands", () => {
     expect([lf.rois.length, lf.masks.length]).toEqual([1, 0]);
   });
 
+  it("RoiToMask names the mask as its category's next instance unless the ROI was named by hand", async () => {
+    const { lf } = setup();
+    lf.masks.push(UserSegmentationMask.fromArray(new Uint8Array(40 * 50).fill(1), 40, 50, { name: "spout 1", category: "spout" }));
+    lf.rois.push(
+      new UserROI({ geometry: polygonGeometry(square(0, 0, 10, 10)), name: "ROI 3", category: "spout" }),
+      new UserROI({ geometry: polygonGeometry(square(0, 0, 10, 10)), name: "arena", category: "spout" }),
+      new UserROI({ geometry: polygonGeometry(square(0, 0, 10, 10)), name: "ROI 4" }),
+    );
+    // The automatic "ROI 3" with category spout becomes the frame's next spout.
+    await ctx.execute(RoiToMask, { key: "f0", height: 40, width: 50 });
+    // "arena" (typed by hand) stays, category or not.
+    await ctx.execute(RoiToMask, { key: "f0", height: 40, width: 50 });
+    // With no category there's no instance to number: the ROI's name stays.
+    await ctx.execute(RoiToMask, { key: "f0", height: 40, width: 50 });
+    expect(lf.masks.map((m) => [m.name, m.category])).toEqual([
+      ["spout 1", "spout"],
+      ["spout 2", "spout"],
+      ["arena", "spout"],
+      ["ROI 4", ""],
+    ]);
+  });
+
   it("RoiToMask on a static ROI keeps the ROI and adds the mask at a cropped video's offset", async () => {
     const { labels, lf, video } = setup();
     staticRoiList(labels).push(new UserROI({ geometry: polygonGeometry(square(105, 205, 115, 215)), video }));

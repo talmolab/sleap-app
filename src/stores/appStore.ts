@@ -41,6 +41,7 @@ import type { CropRect } from "@/lib/imageFeaturesCore";
 import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
 import type { PixelDtype } from "@talmolab/sleap-io.js";
 import type { RoiKey, RoiShape } from "@/lib/roiGeometry";
+import type { BrushShape } from "@/lib/maskPolygon";
 import type { PoseMaskSettings } from "@/lib/poseMasks";
 import {
   mergeVideoPrefixSwap,
@@ -902,8 +903,22 @@ export interface AppState extends PoseStyleState {
   samForBoxes: boolean;
 
   // === Segmentation masks ===
-  /** Polygon tool: clicks on the canvas outline a polygon that becomes, or edits, a mask. */
+  /** ROI tool (O): clicks on the canvas draw a vector ROI (lib/polygonTools.ts). */
   polygonToolMode: boolean;
+  /**
+   * Mask brush or eraser: dragging on the canvas paints into, or erases from,
+   * the selected mask (the brush starts a new mask when none is selected).
+   */
+  maskPaintTool: "brush" | "eraser" | null;
+  /** Brush / eraser diameter (a square tip's side), in frame pixels. Persisted. */
+  brushSize: number;
+  /** Brush / eraser tip: round or square. Persisted. */
+  brushShape: BrushShape;
+  /**
+   * Category of new masks from the brush and polygon ("" for none). Each new
+   * mask is named as its next instance on the frame ("mouse 2").
+   */
+  maskCategory: string;
   /** Index into the current frame's `masks` of the selected mask, or null. */
   selectedMaskIdx: number | null;
   /** Mask under the pointer in the Masks list, highlighted on the canvas. */
@@ -1187,6 +1202,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "roiShape",
   "roiWholeVideo",
   "samForBoxes",
+  "brushSize",
+  "brushShape",
   "nodeLabelSize",
   "showLabels",
   "showEdges",
@@ -1602,6 +1619,10 @@ export const useAppStore = create<AppState>()(
       selectedBboxIdx: null,
       samForBoxes: false,
       polygonToolMode: false,
+      maskPaintTool: null,
+      brushSize: 16,
+      brushShape: "round" as BrushShape,
+      maskCategory: "",
       selectedMaskIdx: null,
       hoveredMaskIdx: null,
       maskSwatches: [],

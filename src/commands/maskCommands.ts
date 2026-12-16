@@ -18,6 +18,7 @@ import {
   LabeledFrame,
   PredictedSegmentationMask,
   Track,
+  UserSegmentationMask,
   encodeRle,
   type BoundingBox,
   type Instance,
@@ -29,11 +30,12 @@ import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
+import { dirtyFrameTracker } from "@/lib/autosaveDirty";
+import { addCategory, isInstanceName, nextInstanceName } from "@/lib/maskInstances";
 import {
-  MIN_POLYGON_POINTS,
   combineRasters,
   isEmptyRaster,
-  polygonRaster,
+  strokeRaster,
   type MaskGrid,
   type Pt,
 } from "@/lib/maskPolygon";
@@ -65,55 +67,84 @@ function touched(ctx: CommandContext, lf: LabeledFrame | null): void {
   ctx.state.markChanged();
 }
 
-/** Validated polygon vertices from `params.points`, or null. */
-function polygonParam(params?: Record<string, unknown>): Pt[] | null {
-  const raw = params?.points;
-  if (!Array.isArray(raw) || raw.length < MIN_POLYGON_POINTS) return null;
-  const pts = raw as unknown[];
-  const ok = pts.every(
-    (p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]),
-  );
-  return ok ? (pts as Pt[]).map(([x, y]) => [x, y] as Pt) : null;
-}
-
 function gridOf(mask: SegmentationMask): MaskGrid {
   return { height: mask.height, width: mask.width, scale: mask.scale, offset: mask.offset };
 }
 
+/** The displayed frame's grid from `params.height` / `width` / `offset`, or null. */
+function frameGridParam(params?: Record<string, unknown>): MaskGrid | null {
+  const height = Math.round(Number(params?.height));
+  const width = Math.round(Number(params?.width));
+  if (!(height > 0) || !(width > 0)) return null;
+  const off = params?.offset as [number, number] | undefined;
+  const offset: [number, number] =
+    off && Number.isFinite(off[0]) && Number.isFinite(off[1]) ? [off[0], off[1]] : [0, 0];
+  return { height, width, scale: [1, 1], offset };
+}
+
 /**
- * Add a polygon to, or cut it from, a mask. Params: `index`, `points` (source
- * coordinates), `op` ("add" | "cut").
+ * One brush or eraser stroke. Params: `points` (the stroke's path, source
+ * coordinates), `radius` (source pixels; half the side of a square tip),
+ * `shape` ("round", the default, | "square"), `op` ("add" | "cut"), `index`
+ * (the mask to paint, or null), and for a new mask the displayed frame's
+ * `height` / `width` / `offset` and its `category` (the mask is then named as
+ * that category's next instance on the frame, e.g. "mouse 2").
  *
- * The polygon is filled into the mask's own grid, so any part outside that
- * grid is ignored. Editing a predicted mask replaces it with a user mask (as
- * editing a predicted pose does); no `fromPredicted` link is kept, since the
- * prediction leaves the frame. Cutting a mask down to nothing deletes it.
+ * Painting ("add") with no mask given starts a new user mask, selected so the
+ * next strokes add to it. Painting or erasing a predicted mask makes it a user
+ * mask, as editing a predicted pose does; erasing a mask down to nothing deletes it. One
+ * undo step per stroke.
  */
-export const EditMaskPolygon: Command = {
-  name: "EditMaskPolygon",
+export const PaintMask: Command = {
+  name: "PaintMask",
   topics: TOPICS,
   execute(ctx, params) {
-    const lf = currentFrame(ctx);
-    const index = Number(params?.index);
-    const mask = lf && Number.isInteger(index) ? lf.masks[index] : undefined;
-    const points = polygonParam(params);
+    const raw = params?.points;
+    const points =
+      Array.isArray(raw) && raw.every((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+        ? (raw as Pt[]).map(([x, y]) => [x, y] as Pt)
+        : null;
+    const radius = Number(params?.radius);
     const op = params?.op === "cut" ? "cut" : params?.op === "add" ? "add" : null;
-    if (!lf || !mask || !points || !op) return;
+    const shape = params?.shape === "square" ? "square" : "round";
+    if (!points || points.length === 0 || !(radius > 0) || !op) return;
+    const index = params?.index === null || params?.index === undefined ? null : Number(params.index);
 
-    const shape = polygonRaster(points, gridOf(mask));
-    if (isEmptyRaster(shape)) {
-      if (op === "add") toast.info("That polygon is outside the selected mask's area.");
+    if (index === null) {
+      if (op === "cut") return;
+      const grid = frameGridParam(params);
+      if (!grid) return;
+      const raster = strokeRaster(points, radius, grid, shape);
+      if (isEmptyRaster(raster)) return;
+      const lf = currentFrame(ctx, true);
+      if (!lf) return;
+      const category = typeof params?.category === "string" ? params.category.trim() : "";
+      lf.masks.push(
+        UserSegmentationMask.fromArray(raster, grid.height, grid.width, {
+          offset: grid.offset,
+          category,
+          name: nextInstanceName(lf.masks, category),
+          source: "brush",
+        }),
+      );
+      ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
+      touched(ctx, lf);
       return;
     }
-    const next = combineRasters(mask.data, shape, op);
+
+    const lf = currentFrame(ctx);
+    const mask = lf && Number.isInteger(index) ? lf.masks[index] : undefined;
+    if (!lf || !mask) return;
+    const stroke = strokeRaster(points, radius, gridOf(mask), shape);
+    if (isEmptyRaster(stroke)) return;
+    const next = combineRasters(mask.data, stroke, op);
     if (isEmptyRaster(next)) {
       lf.masks.splice(index, 1);
       ctx.state.set("selectedMaskIdx", null);
       touched(ctx, lf);
       return;
     }
-    const target: SegmentationMask =
-      mask instanceof PredictedSegmentationMask ? mask.toUser(false) : mask;
+    const target: SegmentationMask = mask instanceof PredictedSegmentationMask ? mask.toUser(false) : mask;
     target.rleCounts = encodeRle(next, mask.height, mask.width);
     lf.masks[index] = target;
     ctx.state.set("selectedMaskIdx", index);
@@ -161,8 +192,16 @@ export const SetMaskProps: Command = {
     const t = targetMask(ctx, params);
     if (!t || !params) return;
     const mask = t.mask;
+    if (typeof params.category === "string") {
+      const category = params.category.trim();
+      // An automatic instance name follows the category ("mouse 1" moved to
+      // "fly" becomes the frame's next fly); a name typed by hand stays.
+      if (category !== mask.category && isInstanceName(mask.name, mask.category)) {
+        mask.name = nextInstanceName(t.lf.masks.filter((m) => m !== mask), category);
+      }
+      mask.category = category;
+    }
     if (typeof params.name === "string") mask.name = params.name.trim();
-    if (typeof params.category === "string") mask.category = params.category.trim();
     if ("instance" in params) {
       mask.instance = (params.instance as Instance | null) ?? null;
       if (mask.instance && !("track" in params)) mask.track = mask.instance.track ?? null;
@@ -246,6 +285,25 @@ export const SegmentBoxWithSAM: Command = {
       ctx.state.bumpOverlayVersion();
       ctx.state.markChanged();
     }
+  },
+};
+
+/**
+ * Add a category to the project's list (`Labels.categories`, saved with the
+ * project), so it can be picked for masks on any frame. Params: `name`. Not an
+ * undo step (it only adds a name to choose from); it marks the project changed
+ * and has the next autosave write it in full.
+ */
+export const AddCategory: Command = {
+  name: "AddCategory",
+  topics: [UpdateTopic.Labels],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    if (!labels || typeof params?.name !== "string") return;
+    if (!addCategory(labels, params.name)) return;
+    dirtyFrameTracker.markStructural();
+    ctx.state.markChanged();
   },
 };
 

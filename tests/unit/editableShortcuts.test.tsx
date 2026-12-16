@@ -537,20 +537,20 @@ describe("shortcuts.yaml", () => {
 });
 
 describe("review fixes", () => {
-  // Fit used to be ⌘= only; bound to a plain D it must not fire while typing
-  // (here in a text field), but still work on the canvas.
+  // Fit used to be ⌘= only; bound to a plain key (J, otherwise free) it must
+  // not fire while typing (here in a text field), but still work on the canvas.
   it("doesn't run plain-key actions while typing in a text field", () => {
-    useAppStore.setState({ shortcutOverrides: { fit: ["KeyD"] } });
+    useAppStore.setState({ shortcutOverrides: { fit: ["KeyJ"] } });
     renderHook(() => useKeyboardShortcuts());
     const input = document.createElement("input");
     document.body.appendChild(input);
     input.focus();
     const before = useAppStore.getState().fit;
-    const ev = new KeyboardEvent("keydown", { code: "KeyD", key: "d", bubbles: true, cancelable: true });
+    const ev = new KeyboardEvent("keydown", { code: "KeyJ", key: "j", bubbles: true, cancelable: true });
     act(() => void input.dispatchEvent(ev));
     expect(useAppStore.getState().fit).toBe(before);
     expect(ev.defaultPrevented).toBe(false);
-    press("KeyD");
+    press("KeyJ");
     expect(useAppStore.getState().fit).toBe(!before);
     input.remove();
   });

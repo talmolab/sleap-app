@@ -102,7 +102,7 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   // the whole project its all-frames snapshot is classified structural.
   "BboxesFromPoses",
   // Mask edits (maskCommands.ts): one mask on the current frame.
-  "EditMaskPolygon",
+  "PaintMask",
   "DeleteMask",
   "SetMaskProps",
   "AcceptMask",

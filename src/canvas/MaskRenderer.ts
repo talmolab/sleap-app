@@ -72,7 +72,8 @@ export function buildRenderedMasks(
       color: opts.colorFor(mask, index),
       isPredicted,
       score: isPredicted ? (mask as PredictedSegmentationMask).score : undefined,
-      label: mask.category || mask.name || mask.track?.name || null,
+      // The name first: an instance's ("mouse 2") already says its category.
+      label: mask.name || mask.category || mask.track?.name || null,
       origin: opts.toImage(mask.offset[0], mask.offset[1]),
       pixelSize: [1 / sx, 1 / sy],
       isSelected: !!opts.selected && mask === opts.selected,
@@ -366,5 +367,54 @@ export function renderPolygonPreview(
     ctx.strokeStyle = color;
     ctx.stroke();
   });
+  ctx.restore();
+}
+
+/**
+ * Brush / eraser preview: the stroke being painted (a band `radius` wide each
+ * side of its path, round ends) and a ring at the pointer showing the brush
+ * size, round or square (`square`: a square tip, side 2 × `radius`). Red for
+ * the eraser. Image coordinates; assumes the image transform is applied.
+ */
+export function renderBrushPreview(
+  ctx: CanvasRenderingContext2D,
+  stroke: readonly [number, number][] | null,
+  cursor: [number, number] | null,
+  radius: number,
+  opts: { zoom: number; erase?: boolean; square?: boolean },
+): void {
+  const px = 1 / Math.max(opts.zoom, 1e-6);
+  const rgb = opts.erase ? "248, 113, 113" : "255, 255, 255";
+  ctx.save();
+  if (stroke && stroke.length > 0 && opts.square) {
+    // One square per stroke point (they're close together), filled as one
+    // path so overlaps don't darken.
+    ctx.beginPath();
+    for (const [x, y] of stroke) ctx.rect(x - radius, y - radius, radius * 2, radius * 2);
+    ctx.fillStyle = `rgba(${rgb}, 0.35)`;
+    ctx.fill("nonzero");
+  } else if (stroke && stroke.length > 0) {
+    ctx.beginPath();
+    ctx.moveTo(stroke[0][0], stroke[0][1]);
+    // A lone point still draws a disc (round caps on a zero-length line).
+    if (stroke.length === 1) ctx.lineTo(stroke[0][0] + 1e-3, stroke[0][1]);
+    for (let i = 1; i < stroke.length; i++) ctx.lineTo(stroke[i][0], stroke[i][1]);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = radius * 2;
+    ctx.strokeStyle = `rgba(${rgb}, 0.35)`;
+    ctx.stroke();
+  }
+  if (cursor) {
+    ctx.beginPath();
+    if (opts.square) ctx.rect(cursor[0] - radius, cursor[1] - radius, radius * 2, radius * 2);
+    else ctx.arc(cursor[0], cursor[1], radius, 0, Math.PI * 2);
+    ctx.lineWidth = 1.5 * px;
+    ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
+    ctx.stroke();
+    ctx.lineWidth = 0.75 * px;
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.6)";
+    ctx.stroke();
+  }
   ctx.restore();
 }

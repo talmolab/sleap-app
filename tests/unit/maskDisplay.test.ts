@@ -105,7 +105,7 @@ describe("buildRenderedMasks", () => {
       index: 1,
       isPredicted: false,
       score: undefined,
-      label: "mouse",
+      label: "m1",
       origin: [90, 30],
       pixelSize: [2, 2],
       isSelected: true,
@@ -119,12 +119,14 @@ describe("buildRenderedMasks", () => {
     expect(out.map((m) => m.index)).toEqual([1]);
   });
 
-  it("labels fall back from category to name to track", () => {
+  it("labels fall back from name to category to track", () => {
     const { track } = setup();
+    const instance = UserSegmentationMask.fromArray(blockRaster(), 8, 8, { category: "mouse", name: "mouse 2" });
     const named = UserSegmentationMask.fromArray(blockRaster(), 8, 8, { name: "blob" });
+    const categorized = UserSegmentationMask.fromArray(blockRaster(), 8, 8, { category: "fly" });
     const tracked = UserSegmentationMask.fromArray(blockRaster(), 8, 8, { track });
-    const out = buildRenderedMasks([named, tracked], { toImage: (x, y) => [x, y], colorFor: () => RED });
-    expect(out.map((m) => m.label)).toEqual(["blob", "mouse"]);
+    const out = buildRenderedMasks([instance, named, categorized, tracked], { toImage: (x, y) => [x, y], colorFor: () => RED });
+    expect(out.map((m) => m.label)).toEqual(["mouse 2", "blob", "fly", "mouse"]);
   });
 
   it("captions combine label and score", () => {

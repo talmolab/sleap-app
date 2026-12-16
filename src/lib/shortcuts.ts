@@ -88,8 +88,14 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "toggle pan mode": "KeyP",
   // B: box tool — drag on the canvas to draw a bounding box (Esc leaves it).
   "box tool": "KeyB",
-  // L: mask polygon (lasso) tool — click to outline a mask (Enter / first point closes).
-  "polygon tool": "KeyL",
+  // O: ROI tool — click to outline a vector region (arena, zone, path).
+  "roi tool": "KeyO",
+  // D / E: mask brush and eraser — drag to paint into / erase from a mask.
+  "mask brush": "KeyD",
+  "mask eraser": "KeyE",
+  // , / . : brush and eraser size (smaller / bigger). [ and ] step suggestions.
+  "brush smaller": "Comma",
+  "brush bigger": "Period",
   "toggle place mode": "Shift+KeyN",
 
   // Tracks

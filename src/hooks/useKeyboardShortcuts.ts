@@ -62,6 +62,8 @@ import { handleProposalKey } from "@/lib/proposalReview";
 import { handleAiReviewKey } from "@/lib/aiReview";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { toggleModelPredictions } from "@/lib/modelOverlay/canvasActions";
+import { stepBrushSize } from "@/lib/maskPolygon";
+import { toggleRoiTool } from "@/lib/polygonTools";
 
 type Bindings = Record<string, (e: KeyboardEvent) => void>;
 
@@ -435,10 +437,30 @@ export function useKeyboardShortcuts() {
         e.preventDefault();
         store().toggle("bboxDrawMode");
       },
-      "polygon tool": (e) => {
+      "roi tool": (e) => {
         if (isTextInput(e)) return;
         e.preventDefault();
-        store().toggle("polygonToolMode");
+        toggleRoiTool();
+      },
+      "mask brush": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        store().set("maskPaintTool", store().maskPaintTool === "brush" ? null : "brush");
+      },
+      "mask eraser": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        store().set("maskPaintTool", store().maskPaintTool === "eraser" ? null : "eraser");
+      },
+      "brush smaller": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        store().set("brushSize", stepBrushSize(store().brushSize, -1));
+      },
+      "brush bigger": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        store().set("brushSize", stepBrushSize(store().brushSize, 1));
       },
 
       // Label QC review queue (F / Shift+F; 3 marks the selected flag OK).

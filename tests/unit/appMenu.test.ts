@@ -41,6 +41,8 @@ const BASE: MenuSnapshot = {
   samForBoxes: false,
   hasSelectedBbox: false,
   polygonToolMode: false,
+  maskPaintTool: null,
+  brushSquare: false,
   roiPolyline: false,
   roiWholeVideo: true,
   hasSelectedRoi: false,
