@@ -867,6 +867,29 @@ describe("protocolV1 WorkerClient", () => {
       });
     });
 
+    it("workerInfo maps compute capability and HF login, dropping malformed values", async () => {
+      const identity = await freshIdentity();
+      let answer: Record<string, unknown> = {};
+      const socket = new FakeWorkerSocket({
+        handleRequest: (method) => {
+          if (method === "pair.claim") return { result: {} };
+          if (method === "worker.info") return { result: answer };
+          return { error: { code: "proto.unknown_method", msg: "?" } };
+        },
+      });
+      const client = await pairedClient(identity, socket);
+
+      answer = { gpu_compute_capability: "12.0", hf_logged_in: false };
+      const info = await client.workerInfo();
+      expect(info.gpuComputeCapability).toBe("12.0");
+      expect(info.hfLoggedIn).toBe(false);
+
+      answer = { gpu_compute_capability: "[N/A]", hf_logged_in: "yes" };
+      const bad = await client.workerInfo();
+      expect("gpuComputeCapability" in bad).toBe(false);
+      expect("hfLoggedIn" in bad).toBe(false);
+    });
+
     it("jobsList converts the worker's Unix-second timestamps to ISO strings", async () => {
       const identity = await freshIdentity();
       const socket = new FakeWorkerSocket({

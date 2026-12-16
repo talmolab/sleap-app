@@ -306,7 +306,9 @@ export function remotePredictOptionsV3Problem(
 /**
  * Returns a warning string if the selected remote inference options require
  * `sleap-nn >= 0.4.0a0` (on a `< 0.4.0a0` worker) or `sleap-nn >= 0.4.0a2` +
- * `"predict_options_v3"` (when any v3 predict option is non-default), or `null`.
+ * `"predict_options_v3"` (when any v3 predict option is non-default), or the
+ * worker can't use the chosen Runtime / Precision (no GPU, missing extras,
+ * bf16 on a pre-Ampere GPU), or `null`.
  *
  * CenterNet/SSD box pipelines work on `sleap-nn >= 0.3.5` (guarded by
  * `bboxRemoteProblem` / `bboxRemoteInferenceProblem`), so they are NOT flagged
@@ -343,5 +345,109 @@ export function remoteInferenceVersionWarning(
   if (v3Problem) {
     warnings.push(v3Problem);
   }
+  warnings.push(...remoteComputeOptionWarnings(config, workerInfo));
   return warnings.length > 0 ? warnings.join(" ") : null;
+}
+
+/**
+ * Why a worker can't run one choice of an option, for a greyed-out select
+ * item: `short` goes in the item's label (disabled items take no hover), and
+ * `reason` is the full sentence for warnings and the item's title.
+ */
+export interface RemoteOptionBlock {
+  short: string;
+  reason: string;
+}
+
+/** Whether `worker.info` says the worker has no NVIDIA GPU (false while unknown). */
+function workerHasNoCudaGpu(info: WorkerInfo | undefined): boolean {
+  return !!info && info.gpuCount === 0;
+}
+
+/**
+ * Whether the worker can use an Inference "Runtime" choice: ONNX needs
+ * sleap-nn's export extra (onnx + onnxruntime), TensorRT also an NVIDIA GPU
+ * and the tensorrt package (`worker.info.sleap_nn_extras`). `null` when it
+ * can, or when the worker hasn't said.
+ */
+export function remoteRuntimeOptionBlock(
+  runtime: InferenceConfig["runtime"],
+  info: WorkerInfo | undefined,
+): RemoteOptionBlock | null {
+  if (!info || runtime === "auto") return null;
+  if (runtime === "tensorrt" && workerHasNoCudaGpu(info)) {
+    return { short: "no NVIDIA GPU on worker", reason: "TensorRT needs an NVIDIA GPU, and this worker has none." };
+  }
+  if (info.sleapNnExtras?.export === false) {
+    const name = runtime === "onnx" ? "ONNX" : "TensorRT";
+    return {
+      short: "not installed on worker",
+      reason: `${name} needs sleap-nn's export extra (onnx, onnxruntime), which isn't installed on this worker. Reinstall the worker with sleap-nn[export].`,
+    };
+  }
+  if (runtime === "tensorrt" && info.sleapNnExtras?.tensorrt === false) {
+    return {
+      short: "not installed on worker",
+      reason: "TensorRT isn't installed in this worker's sleap-nn environment. Install the tensorrt package there.",
+    };
+  }
+  return null;
+}
+
+/** Below this compute capability (Ampere), a GPU emulates bf16 slowly. */
+const MIN_BF16_COMPUTE_CAPABILITY = 8.0;
+
+function isAutocastPrecision(precision: string | undefined): boolean {
+  return !!precision && precision !== "32";
+}
+
+/**
+ * Whether the worker can use an inference "Precision" choice: autocast (bf16,
+ * fp16 and their encoder-only variants) runs on CUDA only, so a worker without
+ * an NVIDIA GPU (a Mac or CPU box) would run fp32 anyway. `null` when it can
+ * or when the worker hasn't said.
+ */
+export function remotePrecisionOptionBlock(
+  precision: string | undefined,
+  info: WorkerInfo | undefined,
+): RemoteOptionBlock | null {
+  if (!isAutocastPrecision(precision) || !workerHasNoCudaGpu(info)) return null;
+  return {
+    short: "no NVIDIA GPU on worker",
+    reason: `Precision ${precision} has no effect on this worker: autocast runs on NVIDIA GPUs only, and it has none (it runs fp32).`,
+  };
+}
+
+/**
+ * A note (not a block) when bf16 would run emulated: the worker's GPU is
+ * older than Ampere (compute capability < 8.0). `null` otherwise or unknown.
+ */
+export function remotePrecisionNote(precision: string | undefined, info: WorkerInfo | undefined): string | null {
+  if (!precision?.startsWith("bf16") || !info?.gpuComputeCapability) return null;
+  const cc = Number.parseFloat(info.gpuComputeCapability);
+  if (!Number.isFinite(cc) || cc >= MIN_BF16_COMPUTE_CAPABILITY) return null;
+  return `This worker's GPU (compute capability ${info.gpuComputeCapability}) emulates bf16 slowly; fp16 is faster there.`;
+}
+
+/**
+ * Why a gated Hugging Face model won't download on the worker: it reports no
+ * Hugging Face token (`worker.info.hf_logged_in: false`). `null` when it has
+ * one or hasn't said.
+ */
+export function remoteGatedModelProblem(info: WorkerInfo | undefined): string | null {
+  if (info?.hfLoggedIn !== false) return null;
+  const name = info.workerName ? `The worker ${info.workerName}` : "The selected worker";
+  return `${name} isn't logged in to Hugging Face, so it can't download this model: run \`hf auth login\` there (with an account that accepted the license) before training on it.`;
+}
+
+/** The runtime / precision problems of `config` on the worker, as sentences (empty when none). */
+function remoteComputeOptionWarnings(config: InferenceConfig, info: WorkerInfo | undefined): string[] {
+  const out: string[] = [];
+  const runtime = remoteRuntimeOptionBlock(config.runtime, info);
+  if (runtime) out.push(runtime.reason);
+  const precision = remotePrecisionOptionBlock(config.precision, info);
+  if (precision) out.push(precision.reason);
+  const note = remotePrecisionNote(config.precision, info);
+  if (note) out.push(note);
+  return out;
 }

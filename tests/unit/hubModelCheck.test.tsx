@@ -175,6 +175,32 @@ describe("PretrainedModelIdInput", () => {
     expect(committed).toEqual(["facebook/dinov2-small"]);
   });
 
+  it("says when the selected worker can't download a gated model (no Hugging Face login)", async () => {
+    const { useConnectStore } = await import("@/stores/connectStore");
+    const before = useConnectStore.getState();
+    useConnectStore.setState({
+      selectedWorkerId: "w1",
+      workerInfo: {
+        w1: { gpuModel: "GPU", gpuMemoryMb: 1, gpuCount: 1, cudaVersion: "13", sleapNnVersion: "0.4.0a5", busy: false, features: [], hfLoggedIn: false, workerName: "lab-gpu" },
+      },
+    });
+    try {
+      globalThis.fetch = vi.fn(() => answer(200, { library_name: "transformers", gated: "manual" })) as unknown as typeof fetch;
+      render(<PretrainedModelIdInput value="facebook/dinov3-vits16-pretrain-lvd1689m" onCommit={() => {}} />);
+      await waitFor(() => expect(screen.getByTestId("model-id-check").dataset.status).toBe("warn"), { timeout: 2000 });
+      expect(screen.getByTestId("model-id-worker-hf").textContent).toContain("lab-gpu isn't logged in to Hugging Face");
+
+      // Logged in: no extra line.
+      cleanup();
+      useConnectStore.setState({ workerInfo: { w1: { ...useConnectStore.getState().workerInfo.w1, hfLoggedIn: true } } });
+      render(<PretrainedModelIdInput value="facebook/dinov3-vits16-pretrain-lvd1689m" onCommit={() => {}} />);
+      await waitFor(() => expect(screen.getByTestId("model-id-check").dataset.status).toBe("warn"), { timeout: 2000 });
+      expect(screen.queryByTestId("model-id-worker-hf")).toBeNull();
+    } finally {
+      useConnectStore.setState({ selectedWorkerId: before.selectedWorkerId, workerInfo: before.workerInfo });
+    }
+  });
+
   it("shows a missing id as an error", async () => {
     globalThis.fetch = vi.fn(() => answer(401)) as unknown as typeof fetch;
     render(<PretrainedModelIdInput value="facebook/dinov2-smal" onCommit={() => {}} />);

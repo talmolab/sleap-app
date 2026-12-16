@@ -12,7 +12,7 @@ import { transportLabel, type TransportKind } from "@/lib/protocolV1/transport";
 import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { PairWorkerForm } from "./PairWorkerForm";
 import { forgetWorkerWithConfirm } from "./forgetWorker";
-import { badgeClassName, workerExposureBadge, workerLifecycleBadge } from "./workerBadges";
+import { badgeClassName, workerCapabilityBadges, workerExposureBadge, workerLifecycleBadge } from "./workerBadges";
 import { connectingLabel, connectionWithAttempt, useTickingNow } from "./connectingTimer";
 
 export type WorkerStatusBucket = "idle" | "busy" | "offline";
@@ -72,7 +72,11 @@ export function classifyWorkerStatus(
   }
 }
 
-/** `gpuModel · N GB ×count · CUDA x · sleap-nn y`, or `null` while unknown (not yet refreshed). */
+/**
+ * `gpuModel · N GB ×count · CUDA x · sleap-nn y`; `null` while unknown (not
+ * yet refreshed). Compute capability and Hugging Face login are badges
+ * (`workerCapabilityBadges`), where a narrow list can't cut them off.
+ */
 export function workerSpecsLine(info: WorkerInfo | undefined): string | null {
   if (!info) return null;
   const gb = info.gpuMemoryMb / 1024;
@@ -215,6 +219,7 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
               const lifecycle = workerLifecycleBadge(info, w.ephemeral);
               const exposure =
                 status.bucket !== "offline" ? workerExposureBadge(info, route, pathInfo) : null;
+              const capabilities = workerCapabilityBadges(info);
               const isSelected = selectedId === w.nodeId;
               return (
                 <div key={w.nodeId} className="space-y-1">
@@ -234,7 +239,7 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                         {status.label}
                       </span>
                     </div>
-                    {(lifecycle || exposure) && (
+                    {(lifecycle || exposure || capabilities.length > 0) && (
                       <div className="flex flex-wrap items-center gap-1 mt-1">
                         {lifecycle && (
                           <span
@@ -252,10 +257,20 @@ export function WorkerList({ selectedId, onSelect }: WorkerListProps) {
                             {exposure.label}
                           </span>
                         )}
+                        {capabilities.map((b) => (
+                          <span
+                            key={b.label}
+                            title={b.title}
+                            data-testid="worker-capability-badge"
+                            className={`rounded px-1.5 py-0.25 text-[9px] font-normal ${badgeClassName(b.tone)}`}
+                          >
+                            {b.label}
+                          </span>
+                        ))}
                       </div>
                     )}
                     {specs && (
-                      <div className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate">
+                      <div className="text-[10px] text-muted-foreground font-mono mt-0.5 truncate" title={specs}>
                         {specs}
                       </div>
                     )}

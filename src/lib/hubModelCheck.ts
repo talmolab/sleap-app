@@ -74,7 +74,7 @@ export interface HubModelInfo {
 
 export type HubCheck =
   | { status: "ok"; library?: "timm" | "transformers"; message: string }
-  | { status: "warn"; message: string }
+  | { status: "warn"; message: string; /** The repo needs an accepted license and a login to download. */ gated?: true }
   | { status: "error"; message: string }
   | { status: "unknown"; message: string };
 
@@ -93,6 +93,7 @@ export function judgeHubModel(info: HubModelInfo): HubCheck {
     return {
       status: "warn",
       message: `Found (${libText}), but gated: accept its license on huggingface.co and log in with \`hf auth login\` on the machine that trains.`,
+      gated: true,
     };
   }
   return { status: "ok", library: lib, message: `Found on HuggingFace (${libText}).` };

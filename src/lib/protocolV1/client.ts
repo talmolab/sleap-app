@@ -124,6 +124,10 @@ export interface WorkerInfo {
   gpuMemoryMb: number;
   gpuCount: number;
   cudaVersion: string;
+  /** The first GPU's CUDA compute capability, e.g. "8.6" (sleap-connect >= feat/connect-nn04-g); absent when unknown. */
+  gpuComputeCapability?: string;
+  /** Whether sleap-nn's environment on the worker has a Hugging Face token (gated models); absent when unknown. */
+  hfLoggedIn?: boolean;
   sleapNnVersion: string;
   sleapIoVersion?: string;
   sleapNnExtras?: {
@@ -734,6 +738,10 @@ export class WorkerClient {
       gpuMemoryMb: (result.gpu_memory_mb as number) ?? 0,
       gpuCount: (result.gpu_count as number) ?? 0,
       cudaVersion: (result.cuda_version as string) ?? "unknown",
+      ...(typeof result.gpu_compute_capability === "string" && /^\d+\.\d+$/.test(result.gpu_compute_capability)
+        ? { gpuComputeCapability: result.gpu_compute_capability }
+        : {}),
+      ...(typeof result.hf_logged_in === "boolean" ? { hfLoggedIn: result.hf_logged_in } : {}),
       sleapNnVersion: (result.sleap_nn_version as string) ?? "unknown",
       sleapIoVersion:
         typeof result.sleap_io_version === "string" ? result.sleap_io_version : undefined,
