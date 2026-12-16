@@ -632,6 +632,26 @@ export class CommandContext {
     if (this.state.frameIdx !== frameIdx) this.state.setFrameIdx(frameIdx);
   }
 
+  /**
+   * After a multi-frame restore, point `labeledFrame` at the frame on screen.
+   * Multi-frame undo leaves the view where it is, so this must be the viewed
+   * frame, not the one the snapshot was taken on — otherwise that frame's
+   * instances are drawn over the viewed frame's image and edits land there
+   * (#487). The snapshot's selection only applies when they are the same frame.
+   */
+  private showViewedFrame(snapshot: UndoSnapshot): void {
+    const { labels, video, frameIdx } = this.state;
+    if (!labels || !video) return;
+    const lf = labels.find({ video, frameIdx })[0] ?? null;
+    this.state.setLabeledFrame(lf);
+    const sameFrame = video === snapshot.activeVideo && frameIdx === snapshot.activeFrameIdx;
+    this.state.setInstance(
+      lf && sameFrame && snapshot.selectedIdx >= 0 && snapshot.selectedIdx < lf.instances.length
+        ? lf.instances[snapshot.selectedIdx]
+        : null,
+    );
+  }
+
   /** Restore state from a snapshot. Returns a snapshot of the state being replaced. */
   private restoreSnapshot(snapshot: UndoSnapshot): UndoSnapshot {
     const { labels } = this.state;
@@ -719,22 +739,7 @@ export class CommandContext {
       // the restored frames.
       labels.reindex();
 
-      // Restore view to the active frame
-      if (snapshot.activeVideo) {
-        const currentFrames = labels.find({ video: snapshot.activeVideo!, frameIdx: snapshot.activeFrameIdx });
-        const currentLf = currentFrames.length > 0 ? currentFrames[0] : null;
-        this.state.setLabeledFrame(currentLf);
-
-        if (
-          currentLf &&
-          snapshot.selectedIdx >= 0 &&
-          snapshot.selectedIdx < currentLf.instances.length
-        ) {
-          this.state.setInstance(currentLf.instances[snapshot.selectedIdx]);
-        } else {
-          this.state.setInstance(null);
-        }
-      }
+      this.showViewedFrame(snapshot);
     } else if (snapshot.editedFrames) {
       // Edited-frames restore: put each listed frame back as it was —
       // patched in place, re-created, or removed if it didn't exist. Every
@@ -761,15 +766,7 @@ export class CommandContext {
       applyFrames(targets);
       labels.reindex();
 
-      if (snapshot.activeVideo) {
-        const currentLf = labels.find({ video: snapshot.activeVideo, frameIdx: snapshot.activeFrameIdx })[0] ?? null;
-        this.state.setLabeledFrame(currentLf);
-        this.state.setInstance(
-          currentLf && snapshot.selectedIdx >= 0 && snapshot.selectedIdx < currentLf.instances.length
-            ? currentLf.instances[snapshot.selectedIdx]
-            : null,
-        );
-      }
+      this.showViewedFrame(snapshot);
     } else if (snapshot.scopedFrames) {
       // Scoped multi-frame restore: patch only the (video, frameIdx) frames
       // this snapshot covers, in place — every frame outside that scope
@@ -786,22 +783,7 @@ export class CommandContext {
       }
       applyFrames(targets);
 
-      // Restore view to the active frame (same as the `allFrames` branch).
-      if (snapshot.activeVideo) {
-        const currentFrames = labels.find({ video: snapshot.activeVideo!, frameIdx: snapshot.activeFrameIdx });
-        const currentLf = currentFrames.length > 0 ? currentFrames[0] : null;
-        this.state.setLabeledFrame(currentLf);
-
-        if (
-          currentLf &&
-          snapshot.selectedIdx >= 0 &&
-          snapshot.selectedIdx < currentLf.instances.length
-        ) {
-          this.state.setInstance(currentLf.instances[snapshot.selectedIdx]);
-        } else {
-          this.state.setInstance(null);
-        }
-      }
+      this.showViewedFrame(snapshot);
     } else if (snapshot.trackRefs) {
       // Track-only restore: put each holder's track back, by position, in
       // place. Nothing else on any frame changes, so the view and the

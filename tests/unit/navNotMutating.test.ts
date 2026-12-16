@@ -262,4 +262,28 @@ describe("undo/redo go to the frame they change (#487 part 1)", () => {
     expect(ctx.undo()).toBe(true);
     expect(useAppStore.getState().frameIdx).toBe(5);
   });
+
+  // ...and it shows the viewed frame's own instances, not those of the frame
+  // the bulk op ran on (#487 part 1, multi-frame variant).
+  for (const kind of ["all", "edited", "scoped"] as const) {
+    it(`a multi-frame (${kind}) undo keeps the viewed frame's own instances`, async () => {
+      const { labels, video } = setup();
+      const snap =
+        kind === "all"
+          ? ctx.takeAllFramesSnapshot("BulkOp")
+          : kind === "edited"
+            ? ctx.takeEditedFramesSnapshot("BulkOp", [{ video, frameIdx: 0 }, { video, frameIdx: 5 }])
+            : ctx.takeVideoFramesSnapshotFrom("BulkOp", video, -1).snapshot;
+      ctx.pushUndoSnapshot(snap); // taken on frame 0
+      await ctx.execute(nav.GoNextUserFrame); // → 5
+      expect(ctx.undo()).toBe(true);
+      const s = useAppStore.getState();
+      expect(s.frameIdx).toBe(5);
+      expect(s.labeledFrame?.frameIdx).toBe(5);
+      expect(s.labeledFrame).toBe(labels.find({ video, frameIdx: 5 })[0]);
+      // Redo back from frame 5 too.
+      expect(ctx.redo()).toBe(true);
+      expect(useAppStore.getState().labeledFrame?.frameIdx).toBe(5);
+    });
+  }
 });
