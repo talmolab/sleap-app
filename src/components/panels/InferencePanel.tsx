@@ -9,6 +9,7 @@
 
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useAppStore } from "../../stores/appStore";
+import { toast } from "@/lib/notify";
 import { useEnvironmentStore } from "../../stores/environmentStore";
 import {
   skeletonInferenceSettings,
@@ -1155,6 +1156,19 @@ function InferencePanelContent() {
 
   // Predict ▸ Inference… asks for the Full Configuration window too (not over
   // a running job).
+  // Models ▸ Run Inference: take the models (and their pipeline) it sent.
+  const inferenceModelsRequest = useAppStore((s) => s.inferenceModelsRequest);
+  useEffect(() => {
+    if (!inferenceModelsRequest || isRunning) return;
+    useAppStore.getState().set("inferenceModelsRequest", null);
+    if (remoteEnabled) {
+      toast.info("Turn off Remote to run models from this computer's Library.");
+      return;
+    }
+    setTrackOnly(false);
+    setPipeline(inferenceModelsRequest.pipeline);
+    setModelPaths(inferenceModelsRequest.paths);
+  }, [inferenceModelsRequest, isRunning, remoteEnabled]);
   const configDialogRequest = useAppStore((s) => s.configDialogRequest);
   useEffect(() => {
     if (configDialogRequest !== "inference") return;
@@ -2504,6 +2518,7 @@ function InferencePanelContent() {
       <InferenceConfigDialog
         open={configDialogOpen}
         onClose={() => setConfigDialogOpen(false)}
+        showModelsTabs
         // Several skeletons: the open skeleton's pipeline (its PAF options show
         // only when it runs bottom-up), tracking and Kalman nodes.
         pipeline={configDialogPipeline(multiSkeleton, activeRun, pipeline)}

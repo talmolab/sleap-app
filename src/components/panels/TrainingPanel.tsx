@@ -2883,6 +2883,7 @@ function TrainingPanelContent() {
       <TrainingConfigDialog
         open={configDialogOpen}
         onClose={() => setConfigDialogOpen(false)}
+        showModelsTabs
         modelType={config.modelType}
         configs={config.configs}
         onUpdateSlot={updateConfigHyperparams}

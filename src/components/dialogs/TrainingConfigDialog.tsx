@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/select";
 import { PretrainedModelIdInput } from "@/components/dialogs/PretrainedModelIdInput";
 import { TRAINING_MODEL_TYPE_LABELS } from "@/lib/models/pipelines";
+import { ModelsWindowTabs } from "@/components/models/ModelsWindowTabs";
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
@@ -106,6 +107,8 @@ export interface TrainingConfigActions {
 interface TrainingConfigDialogProps {
   open: boolean;
   onClose: () => void;
+  /** Show the Models window's Library / Train / Run tabs (opened from the Training panel). */
+  showModelsTabs?: boolean;
   modelType: ModelType;
   configs: ConfigFile[];
   onUpdateSlot: (slot: string, updates: Partial<ConfigHyperparams>) => void;
@@ -1964,6 +1967,7 @@ function HeadTabContent({
 export function TrainingConfigDialog({
   open,
   onClose,
+  showModelsTabs = false,
   modelType,
   configs,
   onUpdateSlot,
@@ -2165,7 +2169,10 @@ export function TrainingConfigDialog({
         <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col flex-1 min-h-0 gap-0">
           {/* Compact header: title (left) · flat centered tabs · saved indicator (right) */}
           <div className="relative flex items-center justify-between gap-4 px-6 py-2.5 border-b shrink-0">
-            <DialogTitle className="text-base font-semibold shrink-0">Training Configuration</DialogTitle>
+            <div className="flex items-center gap-3 shrink-0">
+              <DialogTitle className="text-base font-semibold shrink-0">Training Configuration</DialogTitle>
+              {showModelsTabs && <ModelsWindowTabs active="train" onLeave={onClose} />}
+            </div>
             <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
               <TabsList>
                 <TabsTrigger value="pipeline" className="text-sm px-4 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground dark:data-[state=active]:bg-primary dark:data-[state=active]:text-primary-foreground">Pipeline</TabsTrigger>
