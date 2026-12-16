@@ -10,9 +10,10 @@
  * short codes add no new pairing path.
  *
  * The mailbox (talmolab/sleap-connect-server, `codes/`) never sees the words
- * or a key. A wrong guess burns the code, and codes expire. Short codes are off
- * unless a service URL is configured (`getCodesUrl`); the long code always
- * works.
+ * or a key. A wrong guess burns the code, and codes expire. The service is
+ * `https://codes.sleap.ai` unless configured otherwise (`getCodesUrl`); the
+ * long code always works, and is what's shown when the service can't be
+ * reached.
  *
  * Mirrors sleap-connect's `sleap_connect/protocol_v1/short_code.py`; the
  * shared vectors (`tests/fixtures/short_code_vectors.json`) pin the bytes.
@@ -34,8 +35,18 @@ export const MAX_TTL_SECS = 600;
 export const CLAIM_TIMEOUT_MS = 60_000;
 const POLL_WAIT_SECS = 20;
 const HTTP_TIMEOUT_MS = 10_000;
+/**
+ * Making a code gives up after this, so a service that's down (or not
+ * deployed yet) costs a few seconds before the long code is shown instead.
+ */
+const ALLOCATE_TIMEOUT_MS = 4_000;
 
-/** `localStorage` key that overrides the build's service URL (testing). */
+/** The short-code service used unless the build or `sleap.codesUrl` says otherwise. */
+export const DEFAULT_CODES_URL = "https://codes.sleap.ai";
+/** Values (case ignored) that turn short codes off, like sleap-connect's `SLEAP_CODES_URL`. */
+const OFF_VALUES = new Set(["", "off", "0", "false", "no", "none"]);
+
+/** `localStorage` key that overrides the build's service URL (`off` turns short codes off). */
 export const CODES_URL_STORAGE_KEY = "sleap.codesUrl";
 
 export const MSG_BAD_CODE_CLAIMER =
@@ -74,27 +85,43 @@ export class ShortCodeError extends Error {
 
 // -- configuration ------------------------------------------------------------
 
-function buildCodesUrl(): string {
-  // Not defined under `bun test` (no Vite): `typeof` keeps that safe.
-  return typeof __SLEAP_CODES_URL__ === "string" ? __SLEAP_CODES_URL__ : "";
+/** The build's setting: a URL or an off word, `null` = default, `undefined` = not a Vite build. */
+function buildCodesUrl(): string | null | undefined {
+  // Not defined under `bun test` (no Vite): `typeof` keeps that safe, and
+  // tests then never reach the real service unless they opt in.
+  return typeof __SLEAP_CODES_URL__ === "undefined" ? undefined : __SLEAP_CODES_URL__;
+}
+
+function parseCodesUrl(raw: string): string | null {
+  const v = raw.trim();
+  if (OFF_VALUES.has(v.toLowerCase())) return null;
+  return v.replace(/\/+$/, "");
 }
 
 /**
  * The short-code service URL, or `null` when short codes are off.
  *
- * A `localStorage` override (`sleap.codesUrl`) wins, then the build's
- * `SLEAP_CODES_URL` / `VITE_SLEAP_CODES_URL`. Unset everywhere: off.
+ * A non-empty `localStorage` override (`sleap.codesUrl`: a URL, or `off`)
+ * wins. Then the build's `SLEAP_CODES_URL` / `VITE_SLEAP_CODES_URL`: a URL,
+ * or empty / `off` for none. Unset: {@link DEFAULT_CODES_URL}. Outside a Vite
+ * build (unit tests) it is off unless overridden.
  */
 export function getCodesUrl(): string | null {
-  let raw = "";
+  let override = "";
   try {
-    raw = globalThis.localStorage?.getItem(CODES_URL_STORAGE_KEY) ?? "";
+    override = globalThis.localStorage?.getItem(CODES_URL_STORAGE_KEY) ?? "";
   } catch {
-    raw = "";
+    override = "";
   }
-  if (!raw.trim()) raw = buildCodesUrl();
-  const url = raw.trim().replace(/\/+$/, "");
-  return url ? url : null;
+  return resolveCodesUrl(override, buildCodesUrl());
+}
+
+/** {@link getCodesUrl}'s rule, given the override and the build's setting. */
+export function resolveCodesUrl(override: string, built: string | null | undefined): string | null {
+  if (override.trim()) return parseCodesUrl(override);
+  if (built === undefined) return null;
+  if (built === null) return DEFAULT_CODES_URL;
+  return parseCodesUrl(built);
 }
 
 // -- the code itself ------------------------------------------------------------
@@ -331,13 +358,22 @@ export class CodesClient {
   private async request(
     method: string,
     path: string,
-    opts: { token?: string; body?: unknown; extraWaitMs?: number; signal?: AbortSignal } = {},
+    opts: {
+      token?: string;
+      body?: unknown;
+      extraWaitMs?: number;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+    } = {},
   ): Promise<{ status: number; data: unknown }> {
     const headers: Record<string, string> = {};
     if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), this.httpTimeoutMs + (opts.extraWaitMs ?? 0));
+    const timer = setTimeout(
+      () => ctrl.abort(),
+      (opts.timeoutMs ?? this.httpTimeoutMs) + (opts.extraWaitMs ?? 0),
+    );
     const onAbort = () => ctrl.abort();
     opts.signal?.addEventListener("abort", onAbort);
     try {
@@ -434,7 +470,10 @@ export class CodesClient {
     opts: { entropy?: (n: number) => Uint8Array; pick?: (n: number) => number } = {},
   ): Promise<ShortCodeOffer> {
     const ttl = Math.max(1, Math.min(Math.floor(ttlSecs), MAX_TTL_SECS));
-    const { status, data } = await this.request("POST", "/v1/codes", { body: { ttl } });
+    const { status, data } = await this.request("POST", "/v1/codes", {
+      body: { ttl },
+      timeoutMs: Math.min(this.httpTimeoutMs, ALLOCATE_TIMEOUT_MS),
+    });
     const d = data as { nameplate?: number; session?: string; token?: string; expires_in?: number };
     if (status !== 201 || !d?.session || !d.token || !d.nameplate) {
       throw new ShortCodeError(errorText(data), "unreachable");

@@ -6,6 +6,8 @@ export default defineConfig({
     command: "bun run dev",
     port: 5173,
     reuseExistingServer: true,
+    // E2E tests never reach the real short-code service (codes.sleap.ai).
+    env: { SLEAP_CODES_URL: "off" },
   },
   use: {
     baseURL: "http://localhost:5173",

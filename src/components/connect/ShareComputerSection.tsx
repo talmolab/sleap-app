@@ -37,6 +37,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { isTauri } from "@/platform/index";
+import { MSG_SHORT_CODES_UNAVAILABLE } from "@/lib/protocolV1/shortCodeOffer";
 import { ActiveStatusErrorBanner, CliErrorDetails } from "./StatusErrorNotice";
 import {
   requestRestartSharing,
@@ -125,6 +126,7 @@ export function ShareComputerSection({
   const folderWarning = useManagedWorkerStore((s) => s.folderWarning);
   const pairCode = useManagedWorkerStore((s) => s.pairCode);
   const pairCodeBusy = useManagedWorkerStore((s) => s.pairCodeBusy);
+  const pairShortCode = useManagedWorkerStore((s) => s.pairShortCode);
   const revokingNodeId = useManagedWorkerStore((s) => s.revokingNodeId);
   const stoppingExternal = useManagedWorkerStore((s) => s.stoppingExternal);
 
@@ -133,7 +135,7 @@ export function ShareComputerSection({
   const addSharedFolder = useManagedWorkerStore((s) => s.addSharedFolder);
   const removeSharedFolder = useManagedWorkerStore((s) => s.removeSharedFolder);
   const setCloseToTray = useManagedWorkerStore((s) => s.setCloseToTray);
-  const fetchPairCode = useManagedWorkerStore((s) => s.fetchPairCode);
+  const fetchPairCodeText = useManagedWorkerStore((s) => s.fetchPairCodeText);
   const revokeClient = useManagedWorkerStore((s) => s.revokeClient);
 
   const installStatus = useEnvironmentStore((s) => s.installStatus);
@@ -239,10 +241,11 @@ export function ShareComputerSection({
   };
 
   const handleCopyPairCode = async () => {
-    const res = await fetchPairCode();
-    if (!res?.code) return;
+    // The short code once made; the long one when short codes are off or unavailable.
+    const text = await fetchPairCodeText();
+    if (!text) return;
     try {
-      await navigator.clipboard?.writeText(res.code);
+      await navigator.clipboard?.writeText(text);
       setCopiedCode(true);
     } catch {
       // Clipboard may be unavailable in headless tests; code is still shown in UI.
@@ -758,16 +761,45 @@ export function ShareComputerSection({
             >
               <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
                 <span>
-                  Paste it into Add Worker in SLEAP on another device
+                  {pairShortCode.status === "ready"
+                    ? "Type it into Add Worker ▸ Worker already running? in SLEAP on another device"
+                    : "Paste it into Add Worker in SLEAP on another device"}
                   {fingerprint ? ` · Fingerprint ${fingerprint}` : ""}
                 </span>
-                {formatExpiry(pairCode.expires_at) && (
-                  <span>{formatExpiry(pairCode.expires_at)}</span>
+                {pairShortCode.status === "ready" ? (
+                  <span>renewed before it expires</span>
+                ) : (
+                  formatExpiry(pairCode.expires_at) && <span>{formatExpiry(pairCode.expires_at)}</span>
                 )}
               </div>
-              <code className="block select-all break-all font-mono text-[11px] text-foreground">
-                {pairCode.code}
-              </code>
+              {pairShortCode.status === "ready" ? (
+                <code
+                  data-testid="managed-worker-short-code"
+                  className="block select-all font-mono text-sm font-semibold text-foreground"
+                >
+                  {pairShortCode.code}
+                </code>
+              ) : pairShortCode.status === "making" ? (
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Making a short code…
+                </div>
+              ) : pairShortCode.status === "sent" ? (
+                <div className="text-[11px] text-emerald-400">
+                  The other device took the code and is connecting.
+                </div>
+              ) : (
+                <>
+                  <code className="block select-all break-all font-mono text-[11px] text-foreground">
+                    {pairCode.code}
+                  </code>
+                  {pairShortCode.status === "unavailable" && (
+                    <div className="text-[10px] text-muted-foreground/80">
+                      {MSG_SHORT_CODES_UNAVAILABLE}
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
 

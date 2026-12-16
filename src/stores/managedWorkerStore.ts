@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
 import { sleapCmd } from "@/lib/sleapPlugin";
+import { runShortCodeOffer, type ShortCodeOfferState } from "@/lib/protocolV1/shortCodeOffer";
 
 export type ManagedWorkerScope = "local" | "lan" | "remote";
 export type ManagedWorkerRunState = "stopped" | "starting" | "running" | "stopping" | "error";
@@ -289,6 +290,8 @@ interface ManagedWorkerState {
   error: string | null;
   folderWarning: string | null;
   pairCode: PairCodeResult | null;
+  /** The short code standing for `pairCode`, when short codes are on. */
+  pairShortCode: ShortCodeOfferState;
   pairCodeBusy: boolean;
   revokingNodeId: string | null;
   stoppingExternal: boolean;
@@ -303,6 +306,12 @@ interface ManagedWorkerState {
   removeSharedFolder: (folder: string) => void;
   setCloseToTray: (enabled: boolean) => Promise<void>;
   fetchPairCode: () => Promise<PairCodeResult | null>;
+  /**
+   * A fresh pairing code to hand to another device: its short code once made,
+   * or the long code when short codes are off or unavailable (or not ready
+   * within `timeoutMs`).
+   */
+  fetchPairCodeText: (timeoutMs?: number) => Promise<string | null>;
   revokeClient: (nodeId: string) => Promise<void>;
   stopExternal: (opts?: { cancelJobs?: boolean; which?: OtherWorkerGroup }) => Promise<void>;
   clearError: () => void;
@@ -310,6 +319,13 @@ interface ManagedWorkerState {
 }
 
 let syncedCloseToTrayOnce = false;
+
+/** Withdraws the short code on offer for `pairCode`. */
+let stopPairShortCode: (() => void) | null = null;
+let pairShortCodeGeneration = 0;
+
+/** Default life of a pairing code whose expiry `pair --json` didn't report. */
+const PAIR_CODE_FALLBACK_TTL_SECS = 600;
 
 export const useManagedWorkerStore = create<ManagedWorkerState>()(
   persist(
@@ -326,6 +342,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
       error: null,
       folderWarning: null,
       pairCode: null,
+      pairShortCode: { status: "off" },
       pairCodeBusy: false,
       revokingNodeId: null,
       stoppingExternal: false,
@@ -358,6 +375,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
 
       start: async (opts) => {
         if (get().busy) return false;
+        stopShortCodeFor(set);
         set({ busy: true, error: null, pairCode: null });
         try {
           const { networkScope, sharedFolders, closeToTray } = get();
@@ -400,6 +418,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
         set({ stopping: true, error: null });
         try {
           const status = await backend.stop(opts);
+          stopShortCodeFor(set);
           set({ status, pairCode: null, error: status.error ?? null });
           return !isManagedWorkerActive(status) && status.state !== "stopping";
         } catch (e) {
@@ -454,6 +473,7 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
         try {
           const result = await backend.pairCode();
           set({ pairCode: result });
+          startShortCodeFor(set, result);
           return result;
         } catch (e) {
           set({ error: errMessage(e) });
@@ -461,6 +481,27 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
         } finally {
           set({ pairCodeBusy: false });
         }
+      },
+
+      fetchPairCodeText: async (timeoutMs = 5000) => {
+        const result = await get().fetchPairCode();
+        if (!result?.code) return null;
+        const settled = (st: ShortCodeOfferState) => st.status !== "making";
+        if (!settled(get().pairShortCode)) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(done, timeoutMs);
+            const unsub = useManagedWorkerStore.subscribe((st) => {
+              if (settled(st.pairShortCode)) done();
+            });
+            function done() {
+              clearTimeout(timer);
+              unsub();
+              resolve();
+            }
+          });
+        }
+        const short = get().pairShortCode;
+        return short.status === "ready" ? short.code : result.code;
       },
 
       revokeClient: async (nodeId) => {
@@ -512,6 +553,26 @@ export const useManagedWorkerStore = create<ManagedWorkerState>()(
   ),
 );
 followOtherWindows(useManagedWorkerStore);
+
+type SetState = (partial: Partial<ManagedWorkerState>) => void;
+
+function stopShortCodeFor(set: SetState): void {
+  pairShortCodeGeneration++;
+  const stop = stopPairShortCode;
+  stopPairShortCode = null;
+  stop?.();
+  set({ pairShortCode: { status: "off" } });
+}
+
+/** Offer a short code for a fresh `pair --json` code (replacing the last one). */
+function startShortCodeFor(set: SetState, result: PairCodeResult): void {
+  stopShortCodeFor(set);
+  const gen = pairShortCodeGeneration;
+  const expiresAt = result.expires_at ?? Date.now() / 1000 + PAIR_CODE_FALLBACK_TTL_SECS;
+  stopPairShortCode = runShortCodeOffer(result.code, expiresAt, (state) => {
+    if (gen === pairShortCodeGeneration) set({ pairShortCode: state });
+  });
+}
 
 /**
  * Subscribe to Rust `"managed-worker-status"` push events and perform an initial

@@ -19,6 +19,8 @@ import {
   confirmTag,
   fromHex,
   getCodesUrl,
+  resolveCodesUrl,
+  DEFAULT_CODES_URL,
   isShortCode,
   makeShortCode,
   newSpake,
@@ -170,6 +172,35 @@ describe("getCodesUrl", () => {
   it("takes the localStorage override, without a trailing slash", () => {
     localStorage.setItem(CODES_URL_STORAGE_KEY, " http://127.0.0.1:9650/ ");
     expect(getCodesUrl()).toBe("http://127.0.0.1:9650");
+  });
+
+  it("is turned off by an `off` override", () => {
+    localStorage.setItem(CODES_URL_STORAGE_KEY, "off");
+    expect(getCodesUrl()).toBeNull();
+  });
+});
+
+describe("resolveCodesUrl", () => {
+  it("defaults to codes.sleap.ai in a build with SLEAP_CODES_URL unset", () => {
+    expect(resolveCodesUrl("", null)).toBe("https://codes.sleap.ai");
+    expect(DEFAULT_CODES_URL).toBe("https://codes.sleap.ai");
+  });
+
+  it("takes the build's URL, or an off word", () => {
+    expect(resolveCodesUrl("", "http://127.0.0.1:9650/")).toBe("http://127.0.0.1:9650");
+    for (const off of ["", " ", "off", "OFF", "0", "false", "no", "none"]) {
+      expect(resolveCodesUrl("", off)).toBeNull();
+    }
+  });
+
+  it("lets a non-empty override win over the build", () => {
+    expect(resolveCodesUrl("http://127.0.0.1:9650", null)).toBe("http://127.0.0.1:9650");
+    expect(resolveCodesUrl("off", "https://codes.sleap.ai")).toBeNull();
+    expect(resolveCodesUrl("  ", "http://x")).toBe("http://x");
+  });
+
+  it("is off outside a Vite build (unit tests never reach the real service)", () => {
+    expect(resolveCodesUrl("", undefined)).toBeNull();
   });
 });
 

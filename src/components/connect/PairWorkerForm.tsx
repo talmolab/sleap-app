@@ -262,7 +262,7 @@ export function PairWorkerForm({
               spellCheck={false}
               value={ticketText}
               onChange={(e) => setTicketText(e.target.value)}
-              placeholder={codesOn ? "sleap-… or 7-guitarist-revenge" : "sleap-…"}
+              placeholder={codesOn ? "7-guitarist-revenge or sleap-…" : "sleap-…"}
               aria-label="Worker's pairing code"
               className="w-full resize-none rounded-md border border-border bg-zinc-900 px-2 py-1.5 text-xs font-mono break-all focus:outline-none focus:ring-1 focus:ring-ring"
             />
@@ -324,9 +324,9 @@ export function PairWorkerForm({
 
   const help = (
     <p className="text-[10px] text-muted-foreground leading-relaxed">
-      The code{" "}
+      The {codesOn ? "short code" : "code"}{" "}
       <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">sleap-connect serve</code>{" "}
-      printed on the worker{codesOn ? ", or its short code" : ""}. For a fresh one, run{" "}
+      printed on the worker{codesOn ? " (or its long sleap-… code)" : ""}. For a fresh one, run{" "}
       <code className="bg-black/30 px-1 py-0.5 rounded text-[10px] font-mono">sleap-connect pair</code>{" "}
       there.
     </p>

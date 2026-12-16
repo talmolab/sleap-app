@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useDocsUrl } from "@/lib/docsUrl";
 import { openExternal } from "@/lib/openExternal";
 import { irohTransportAvailable } from "@/lib/protocolV1/transport";
+import { MSG_SHORT_CODES_UNAVAILABLE } from "@/lib/protocolV1/shortCodeOffer";
 import { cn } from "@/lib/utils";
 import {
   buildSshTunnelCommand,
@@ -578,7 +579,11 @@ export function WorkerQuickStart({
               </>
             ) : inviteSession && !remoteListenerFailed ? (
               <span
-                data-testid={shortOffer.status !== "off" ? "sleap-short-code" : undefined}
+                data-testid={
+                  shortOffer.status !== "off" && shortOffer.status !== "unavailable"
+                    ? "sleap-short-code"
+                    : undefined
+                }
                 className="flex min-w-0 flex-wrap items-center gap-1"
               >
                 {shortOffer.status === "making" ? (
@@ -600,13 +605,19 @@ export function WorkerQuickStart({
                   <>
                     <Loader2 className="h-3 w-3 shrink-0 animate-spin text-primary" />
                     Listening: the worker shows up here once it starts with your code {codeChip} ·{" "}
-                    {minsLeft(codeExpiresAt, nowSecs)} min left
+                    {shortOffer.status === "ready"
+                      ? "a new one replaces it before it expires"
+                      : `${minsLeft(codeExpiresAt, nowSecs)} min left`}
                   </>
+                ) : shortOffer.status === "ready" ? (
+                  <>Your code {codeChip} is renewed here before it expires.</>
                 ) : (
-                  <>
-                    Your code{codeChip ? <> {codeChip}</> : null} works for{" "}
-                    {minsLeft(codeExpiresAt, nowSecs)} more min.
-                  </>
+                  <>Your code works for {minsLeft(codeExpiresAt, nowSecs)} more min.</>
+                )}
+                {shortOffer.status === "unavailable" && (
+                  <span data-testid="short-code-unavailable" className="basis-full text-muted-foreground/80">
+                    {MSG_SHORT_CODES_UNAVAILABLE}
+                  </span>
                 )}
               </span>
             ) : null}

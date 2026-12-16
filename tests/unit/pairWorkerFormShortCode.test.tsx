@@ -15,6 +15,7 @@ import {
   MSG_SHORT_CODES_OFF,
 } from "@/lib/protocolV1/shortCode";
 import { EVEN_WORDS } from "@/lib/protocolV1/shortCodeWords";
+import { MSG_SHORT_CODES_UNAVAILABLE } from "@/lib/protocolV1/shortCodeOffer";
 import { buildPairCode, fakeBytes } from "./buildPairCode";
 import { FakeCodesService } from "./fakeCodesService";
 
@@ -87,7 +88,7 @@ describe("paste box", () => {
     const offer = await client().offer(long, 60); // The worker's side.
     const sent = offer.wait();
     render(<PairWorkerForm showCancel={false} pasteOnly />);
-    expect(box()).toHaveAttribute("placeholder", "sleap-… or 7-guitarist-revenge");
+    expect(box()).toHaveAttribute("placeholder", "7-guitarist-revenge or sleap-…");
 
     paste(offer.code.replace(/-/g, " "));
     await waitFor(() => expect(screen.getByText(/Short code: Pair fetches/)).toBeInTheDocument());
@@ -154,6 +155,22 @@ describe("SLEAP's own code", () => {
       new RegExp(`serve --local-only --background --pair ${short}$`),
     );
     expect(document.body.textContent).not.toContain("--pair sleap-");
+  });
+
+  it("uses the long code, with one plain line, when the service can't be reached", async () => {
+    localStorage.setItem(CODES_URL_STORAGE_KEY, "http://127.0.0.1:9");
+    globalThis.fetch = (async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    render(<PairWorkerForm showCancel={false} />);
+    await waitFor(() =>
+      expect(screen.getByTestId("short-code-unavailable")).toHaveTextContent(MSG_SHORT_CODES_UNAVAILABLE),
+    );
+    expect(screen.getByTestId("worker-uvx-command").textContent).toMatch(/--pair sleap-/);
+    // Not an error: no alert, no "No short code:" text.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("No short code");
+    expect(screen.getByTestId("invite-status")).toHaveTextContent(/Your code works for \d+ more min/);
   });
 
   it("withdraws the short code when the form closes", async () => {
