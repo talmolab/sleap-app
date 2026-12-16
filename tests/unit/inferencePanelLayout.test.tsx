@@ -75,11 +75,12 @@ describe("PanelSection", () => {
 });
 
 describe("Inference tab layout", () => {
-  it("has Training's section order: model, Data, settings, Remote", () => {
+  it("has Training's section order: model, Data, Run With, settings, Remote", () => {
     render(<InferencePanel />);
     expect(sectionTitles()).toEqual([
       "Model Type & Models",
       "Data",
+      "Run With",
       "Inference",
       "Tracking",
       "Post-processing",

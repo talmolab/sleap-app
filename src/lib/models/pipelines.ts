@@ -32,6 +32,11 @@ export interface PipelineStage {
 
 export interface PipelineDef {
   label: string;
+  /**
+   * How it works, shared by a pipeline and its identity variant (Top-Down and
+   * Top-Down + ID are both "top-down"): the Approach the panels offer.
+   */
+  approach: string;
   task: ModelTask;
   /** Predicts identity (multi-class heads). */
   identity: boolean;
@@ -53,6 +58,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Single Animal",
     task: "poses",
     identity: false,
+    approach: "single",
     modelType: "single_animal",
     pipelineType: "single-animal",
     stages: [config("single_instance")],
@@ -62,6 +68,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Top-Down",
     task: "poses",
     identity: false,
+    approach: "top-down",
     modelType: "top_down",
     pipelineType: "top-down",
     stages: [
@@ -74,6 +81,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Bottom-Up",
     task: "poses",
     identity: false,
+    approach: "bottom-up",
     modelType: "bottom_up",
     pipelineType: "bottom-up",
     stages: [config("bottomup")],
@@ -83,6 +91,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Top-Down + ID",
     task: "poses",
     identity: true,
+    approach: "top-down",
     modelType: "top_down_id",
     pipelineType: "top-down-id",
     stages: [
@@ -95,6 +104,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Bottom-Up + ID",
     task: "poses",
     identity: true,
+    approach: "bottom-up",
     modelType: "bottom_up_id",
     pipelineType: "bottom-up-id",
     stages: [config("multi_class_bottomup")],
@@ -104,6 +114,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Box Detector",
     task: "boxes",
     identity: false,
+    approach: "bbox",
     modelType: "bbox",
     pipelineType: "bbox",
     stages: [{ slot: "bbox", family: "bbox" }],
@@ -113,6 +124,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Top-Down (Box Crops)",
     task: "poses",
     identity: false,
+    approach: "top-down-bbox",
     modelType: "top_down_bbox",
     pipelineType: "top-down-bbox",
     stages: [
@@ -125,6 +137,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Top-Down + ID (Box Crops)",
     task: "poses",
     identity: true,
+    approach: "top-down-bbox",
     modelType: "top_down_bbox_id",
     pipelineType: "top-down-bbox-id",
     stages: [
@@ -138,6 +151,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Poses on Boxes",
     task: "poses",
     identity: false,
+    approach: "pose-from-boxes",
     modelType: null,
     pipelineType: "pose-from-boxes",
     stages: [{ slot: "centered_instance", family: "box_crop_model" }],
@@ -148,6 +162,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Centroid Only",
     task: "poses",
     identity: false,
+    approach: "centroid",
     modelType: "centroid",
     pipelineType: "centroid",
     stages: [{ slot: "centroid", family: "centroid" }],
@@ -158,6 +173,7 @@ export const PIPELINES: readonly PipelineDef[] = [
     label: "Re-ID Embedding",
     task: "embeddings",
     identity: false,
+    approach: "embedding",
     modelType: "embedding",
     pipelineType: null,
     stages: [config("embedding")],
@@ -260,4 +276,74 @@ export const HEAD_LABELS: Record<string, string> = {
 /** A head key's or head family's name; unknown ones are returned as they are. */
 export function headLabel(head: string): string {
   return HEAD_LABELS[head] ?? head;
+}
+
+/** Short names for a stage's head family, for its slot ("Stage 2 · Centered Instance"). */
+export function stageLabel(family: string): string {
+  if (family === "box_crop_model") return "Box-Crop Pose Model";
+  if (family === "centered_instance_bbox") return "Centered Instance (Box Crops)";
+  if (family === "multi_class_topdown_bbox") return "Multi-Class Top-Down (Box Crops)";
+  return headLabel(family);
+}
+
+/** An inference approach: its name and whether it has an identity variant. */
+export interface InferenceApproach {
+  approach: string;
+  label: string;
+  /** The pipeline without identity. */
+  pipelineType: PipelineType;
+  /** The identity variant, when there is one. */
+  identityPipelineType: PipelineType | null;
+}
+
+/** The approaches inference can run for `task`, in registry order. */
+export function inferenceApproaches(task: ModelTask): InferenceApproach[] {
+  const out: InferenceApproach[] = [];
+  for (const p of PIPELINES) {
+    if (p.task !== task || !p.pipelineType || p.identity) continue;
+    const id = PIPELINES.find((q) => q.identity && q.approach === p.approach && q.pipelineType);
+    out.push({ approach: p.approach, label: p.label, pipelineType: p.pipelineType, identityPipelineType: id?.pipelineType ?? null });
+  }
+  return out;
+}
+
+/** Which models fill which stage of `pipeline`: model indexes in stage order, or `null` when they don't fit it. */
+export function assignModelsToStages(
+  pipeline: PipelineType,
+  fits: (modelIndex: number, family: string) => boolean,
+  modelCount: number,
+): number[] | null {
+  const families = PIPELINE_HEADS[pipeline];
+  if (families.length !== modelCount) return null;
+  const used = new Set<number>();
+  const out: number[] = [];
+  for (const family of families) {
+    let found = -1;
+    for (let i = 0; i < modelCount; i++) {
+      if (!used.has(i) && fits(i, family)) {
+        found = i;
+        break;
+      }
+    }
+    if (found < 0) return null;
+    used.add(found);
+    out.push(found);
+  }
+  return out;
+}
+
+/**
+ * The inference pipeline a set of models makes up, or `null` when none fits.
+ * `fits(i, family)` says whether model `i` can be a stage of that family.
+ */
+export function pipelineTypeForModels(
+  modelCount: number,
+  fits: (modelIndex: number, family: string) => boolean,
+): PipelineType | null {
+  if (modelCount === 0) return null;
+  for (const p of PIPELINES) {
+    if (!p.pipelineType) continue;
+    if (assignModelsToStages(p.pipelineType, fits, modelCount)) return p.pipelineType;
+  }
+  return null;
 }

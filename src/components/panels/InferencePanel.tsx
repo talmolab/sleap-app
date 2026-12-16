@@ -30,7 +30,7 @@ import { DEFAULT_POSE_NMS_BOX_IOU, isBoxPipeline } from "@/platform/inferenceArg
 import { boxInferenceProblem, seedBoxCount } from "@/lib/boxInference";
 import { installedSleapNnVersion } from "@/lib/sleapNnVersion";
 import { centroidOnlyProblem } from "@/lib/centroidOnly";
-import { bboxRemoteInferenceProblem, bboxRemoteProblem } from "@/lib/bboxModels";
+import { bboxRemoteInferenceProblem, bboxRemoteProblem, headTypeMatches } from "@/lib/bboxModels";
 import {
   localPredictOptionsV3Problem,
   remoteInferenceVersionWarning,
@@ -49,7 +49,7 @@ import { RemoteFileBrowser } from "@/components/dialogs/RemoteFileBrowser";
 import { ModelDropzone } from "@/components/panels/ModelDropzone";
 import { addUniquePaths } from "@/lib/modelDrop";
 import { isTauri } from "../../platform/index";
-import { pipelineModelsProblem, readModelHead, type ModelHead } from "@/lib/modelDiscovery";
+import { pipelineModelsProblem, readModelHead, type DiscoveredModel, type ModelHead } from "@/lib/modelDiscovery";
 import { detectGpu } from "../../platform/backend";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -132,7 +132,15 @@ import {
   type SkeletonRunPlan,
   type SkeletonRunSettingKey,
 } from "@/lib/multiSkeletonInference";
-import { pipelineForPipelineType } from "@/lib/models/pipelines";
+import {
+  PIPELINE_HEADS,
+  assignModelsToStages,
+  inferenceApproaches,
+  pipelineForPipelineType,
+  pipelineTypeForModels,
+  stageLabel,
+  type ModelTask,
+} from "@/lib/models/pipelines";
 import { needsOnDemandExport, planOnDemandExport } from "@/lib/exportOnDemand";
 
 // ── Types & Constants ─────────────────────────────────────────────────────────
@@ -987,6 +995,7 @@ function InferencePanelContent() {
       const projectDir = await dirname(projectPath);
       const models = await findTrainedModels(projectDir);
       if (cancelled) return;
+      setDiscovered(models);
       const projectLabels = useAppStore.getState().labels;
       let picked: string[];
       if (multiSkeleton && projectLabels) {
@@ -1040,6 +1049,64 @@ function InferencePanelContent() {
       cancelled = true;
     };
   }, [modelPaths, modelHeads, remoteEnabled]);
+
+  // ── Stage slots (local, one skeleton) ──────────────────────────────
+  // Task → Approach (+ Identity) name the pipeline (lib/models/pipelines.ts);
+  // each of its stages is a slot holding one model, picked from the runs the
+  // scan found or browsed for. Worker runs and several skeletons keep the
+  // model list below.
+  const [discovered, setDiscovered] = useState<DiscoveredModel[]>([]);
+  const slotUi = isTauri && !remoteEnabled && !multiSkeleton;
+  const pipelineDef = pipelineForPipelineType(pipeline);
+  const task: ModelTask = pipelineDef?.task ?? "poses";
+  const approaches = inferenceApproaches(task);
+  const approach = approaches.find((a) => a.approach === pipelineDef?.approach) ?? approaches[0];
+  const stageFamilies = PIPELINE_HEADS[pipeline];
+  const modelFits = (path: string, family: string) => {
+    const head = modelHeads[path];
+    return !!head?.headKey && headTypeMatches(family, head);
+  };
+  // Each stage's model: the first not-yet-used path that fits it.
+  const stagePaths: (string | null)[] = (() => {
+    const used = new Set<string>();
+    return stageFamilies.map((family) => {
+      const p = modelPaths.find((q) => !used.has(q) && modelFits(q, family)) ?? null;
+      if (p) used.add(p);
+      return p;
+    });
+  })();
+  const unplacedPaths = modelPaths.filter((p) => !stagePaths.includes(p));
+  /** Switch pipeline; models that don't fit it are let go, so the scan can fill it. */
+  const choosePipeline = (next: PipelineType) => {
+    if (next === pipeline) return;
+    setPipeline(next);
+    const fits = assignModelsToStages(next, (i, family) => modelFits(modelPaths[i], family), modelPaths.length);
+    if (!fits) setModelPaths([]);
+  };
+  const chooseTask = (t: ModelTask) => {
+    const first = inferenceApproaches(t)[0];
+    if (first && t !== task) choosePipeline(first.pipelineType);
+  };
+  const chooseApproach = (a: string, identity: boolean) => {
+    const next = inferenceApproaches(task).find((x) => x.approach === a);
+    if (next) choosePipeline(identity && next.identityPipelineType ? next.identityPipelineType : next.pipelineType);
+  };
+  const setStagePath = (stage: number, path: string | null) => {
+    const next = stagePaths.map((p, i) => (i === stage ? path : p)).filter((p): p is string => !!p);
+    setModelPaths(addUniquePaths(next, unplacedPaths));
+  };
+  // Dropped or browsed folders set the pipeline they make up.
+  const detectPipelineRef = useRef(false);
+  useEffect(() => {
+    if (!slotUi || !detectPipelineRef.current || modelPaths.length === 0) return;
+    if (modelPaths.some((p) => !(p in modelHeads))) return;
+    detectPipelineRef.current = false;
+    const found = pipelineTypeForModels(modelPaths.length, (i, family) => {
+      const head = modelHeads[modelPaths[i]];
+      return !!head?.headKey && headTypeMatches(family, head);
+    });
+    if (found && found !== pipeline) setPipeline(found);
+  }, [slotUi, modelPaths, modelHeads, pipeline]);
 
   // Several skeletons: each model's head + node names (local file, or the
   // worker's copy over Connect), to match it to a project skeleton.
@@ -1420,7 +1487,10 @@ function InferencePanelContent() {
   /** Add model directories (picked or dropped) to the list in use, skipping repeats. */
   const addModelPaths = (paths: string[]) => {
     if (remoteEnabled) setRemoteModelPaths((prev) => addUniquePaths(prev, paths));
-    else setModelPaths((prev) => addUniquePaths(prev, paths));
+    else {
+      detectPipelineRef.current = true;
+      setModelPaths((prev) => addUniquePaths(prev, paths));
+    }
   };
 
   const handleAddModel = async () => {
@@ -1497,6 +1567,170 @@ function InferencePanelContent() {
     );
   };
 
+  /** "Poses on Boxes": which boxes the pose model crops. */
+  const givenBoxesBlock = pipeline === "pose-from-boxes" && !trackOnly ? (
+<div className="space-y-1 pt-1" data-testid="given-boxes">
+                        <PanelFieldLabel
+                          label="Boxes"
+                          help="Which boxes the pose model crops: the project's predicted boxes (from a box detector), the boxes drawn in the project, or a box around each labeled pose (re-predict poses on perfect boxes, e.g. to check the pose model alone)."
+                        />
+                        <Select value={givenBoxes} onValueChange={(v) => setGivenBoxes(v as "predicted" | "drawn" | "gt")} disabled={isRunning}>
+                          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="predicted">Predicted boxes</SelectItem>
+                            <SelectItem value="drawn">Drawn boxes</SelectItem>
+                            <SelectItem value="gt">Around labeled poses</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        {givenBoxes !== "gt" && (
+                          <NumField label="Min box score" value={boxScoreThreshold} onChange={setBoxScoreThreshold}
+                            hint="Boxes scoring below this are skipped (drawn boxes score 1)." min={0} max={1} step={0.05} disabled={isRunning} />
+                        )}
+                        <p className="text-[10px] text-muted-foreground" data-testid="given-boxes-count">
+                          {seedCount === 0 ? "None in this project." : `${seedCount} ${givenBoxes === "gt" ? "labeled poses" : "boxes"}; every frame with one is predicted.`}
+                        </p>
+                      </div>
+  ) : null;
+
+  const BROWSE = "__browse__";
+  const runtimeLabel = runtime === "onnx" ? "ONNX" : "TensorRT";
+
+  /** One stage of the pipeline: its model, picked from the scanned runs or browsed for. */
+  const renderStageSlot = (family: string, i: number) => {
+    const path = stagePaths[i];
+    const candidates = discovered.filter((m) => m.runnable !== false && headTypeMatches(family, m));
+    const head = path ? modelHeads[path] : null;
+    const scanned = path ? discovered.find((m) => m.path === path) : undefined;
+    const exportsOnRun = runtime === "onnx" || runtime === "tensorrt";
+    const status = !path
+      ? null
+      : scanned?.runnable === false
+        ? { text: "no best.ckpt: can't run", tone: "text-red-400" }
+        : exportsOnRun
+          ? head?.exported
+            ? { text: `${runtimeLabel} export`, tone: "text-green-500" }
+            : { text: "exports first", tone: "text-yellow-500" }
+          : null;
+    const name = (p: string) => p.split(/[\\/]/).pop() || p;
+    return (
+      <div key={`${pipeline}-${i}`} className="space-y-1" data-testid={`inference-stage-${i + 1}`}>
+        <PanelFieldLabel label={`Stage ${i + 1} · ${stageLabel(family)}`} />
+        <div className={`rounded-md border p-1.5 space-y-1 ${path ? "border-green-500/50 bg-green-500/5" : "border-dashed border-border"}`}>
+          <div className="flex items-center gap-1">
+            <Select
+              value={path ?? ""}
+              onValueChange={(v) => (v === BROWSE ? browseForModel() : setStagePath(i, v))}
+              disabled={isRunning}
+            >
+              <SelectTrigger className="h-7 text-xs flex-1 bg-background" aria-label={`Stage ${i + 1} model`}>
+                <SelectValue placeholder={candidates.length > 0 ? "Choose a run…" : "Browse for a model…"} />
+              </SelectTrigger>
+              <SelectContent>
+                {path && !candidates.some((c) => c.path === path) && <SelectItem value={path}>{name(path)}</SelectItem>}
+                {candidates.map((c) => (
+                  <SelectItem key={c.path} value={c.path}>{c.runName ?? name(c.path)}</SelectItem>
+                ))}
+                <SelectItem value={BROWSE}>Browse…</SelectItem>
+              </SelectContent>
+            </Select>
+            {path && (
+              <button
+                type="button"
+                className="text-muted-foreground hover:text-destructive shrink-0"
+                onClick={() => setStagePath(i, null)}
+                disabled={isRunning}
+                aria-label={`Remove the stage ${i + 1} model`}
+                title="Remove"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          {path ? (
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="font-mono text-muted-foreground truncate">head: {head?.headKey ?? "…"}</span>
+              {status && <span className={`shrink-0 ${status.tone}`} data-testid={`inference-stage-${i + 1}-status`}>{status.text}</span>}
+            </div>
+          ) : (
+            <p className="text-[10px] text-muted-foreground">
+              {candidates.length > 0
+                ? `${candidates.length} trained run${candidates.length === 1 ? "" : "s"} in models/ fit this stage.`
+                : "No trained run in models/ fits this stage: browse for one, or drop it below."}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  /** Task → Approach (+ Identity) → one slot per stage (local, one skeleton). */
+  const renderStageSlots = () => (
+    <div className="space-y-2" data-testid="inference-stage-slots">
+      <div className="space-y-1">
+        <PanelFieldLabel label="Task" help="What the models predict. Masks (segmentation) can't be run from the app yet." />
+        <div className="flex gap-0.5 p-[3px] rounded-md bg-muted" role="radiogroup" aria-label="Task">
+          {(["poses", "boxes", "masks"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="radio"
+              aria-checked={task === t}
+              disabled={isRunning || t === "masks"}
+              onClick={() => chooseTask(t)}
+              title={t === "masks" ? "Segmentation models can't be run from the app yet." : undefined}
+              className={`flex-1 h-6 rounded text-[10px] font-medium border transition-colors disabled:opacity-50 ${
+                task === t ? "bg-background border-input text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {t === "poses" ? "Poses" : t === "boxes" ? "Boxes" : "Masks"}
+            </button>
+          ))}
+        </div>
+      </div>
+      {approaches.length > 1 && (
+        <div className="space-y-1">
+          <PanelFieldLabel
+            label="Approach"
+            help="How the models find each animal: one animal per frame, the whole frame at once (bottom-up), or each animal's centroid or box first, then its pose on a crop (top-down)."
+          />
+          <Select value={approach.approach} onValueChange={(v) => chooseApproach(v, !!pipelineDef?.identity)} disabled={isRunning}>
+            <SelectTrigger className="h-7 text-xs" aria-label="Approach"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {approaches.map((a) => (
+                <SelectItem key={a.approach} value={a.approach}>{a.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      <p className="text-[10px] text-muted-foreground">{pipelineDef?.inferenceDesc}</p>
+      {approach?.identityPipelineType && (
+        <Check
+          label="Identity"
+          hint="Multi-class models that also predict which animal is which (trained with identity)."
+          checked={!!pipelineDef?.identity}
+          onChange={(v) => chooseApproach(approach.approach, v)}
+          disabled={isRunning}
+        />
+      )}
+      {givenBoxesBlock}
+      {stageFamilies.map((family, i) => renderStageSlot(family, i))}
+      {unplacedPaths.length > 0 && (
+        <div className="space-y-1" data-testid="inference-unplaced-models">
+          <p className="text-[10px] text-yellow-500">Not a stage of {pipelineDef?.label ?? "this pipeline"}:</p>
+          {unplacedPaths.map(renderModelRow)}
+        </div>
+      )}
+      <ModelDropzone remote={false} disabled={isRunning} onBrowse={browseForModel} onAdd={addModelPaths} />
+      {pipelineProblem && (
+        <p className="text-[10px] text-red-400" data-testid="inference-pipeline-problem">{pipelineProblem}</p>
+      )}
+      {modelsProblem && (
+        <p className="text-[10px] text-red-400" data-testid="inference-models-problem">{modelsProblem}</p>
+      )}
+    </div>
+  );
+
   /** A skeleton's tab: its models and its own run settings (several skeletons). */
   const renderSkeletonTab = (r: SkeletonRunPlan) => {
     const key = skeletonSettingsKey(r.skeleton);
@@ -1562,7 +1796,8 @@ function InferencePanelContent() {
           {multiSkeleton && trackOnly && (
             <p className="text-[10px] text-red-400">Track only with several skeletons isn&apos;t supported yet — untick it to run models.</p>
           )}
-          {!trackOnly && (
+          {!trackOnly && slotUi && renderStageSlots()}
+          {!trackOnly && !slotUi && (
             <>
               <div className="space-y-1">
                 <PanelFieldLabel
@@ -1589,29 +1824,7 @@ function InferencePanelContent() {
                     <p className="text-[10px] text-muted-foreground">
                       {PIPELINE_OPTIONS.find((o) => o.value === pipeline)?.desc}
                     </p>
-                    {pipeline === "pose-from-boxes" && !trackOnly && (
-                      <div className="space-y-1 pt-1" data-testid="given-boxes">
-                        <PanelFieldLabel
-                          label="Boxes"
-                          help="Which boxes the pose model crops: the project's predicted boxes (from a box detector), the boxes drawn in the project, or a box around each labeled pose (re-predict poses on perfect boxes, e.g. to check the pose model alone)."
-                        />
-                        <Select value={givenBoxes} onValueChange={(v) => setGivenBoxes(v as "predicted" | "drawn" | "gt")} disabled={isRunning}>
-                          <SelectTrigger className="h-7 text-xs"><SelectValue /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="predicted">Predicted boxes</SelectItem>
-                            <SelectItem value="drawn">Drawn boxes</SelectItem>
-                            <SelectItem value="gt">Around labeled poses</SelectItem>
-                          </SelectContent>
-                        </Select>
-                        {givenBoxes !== "gt" && (
-                          <NumField label="Min box score" value={boxScoreThreshold} onChange={setBoxScoreThreshold}
-                            hint="Boxes scoring below this are skipped (drawn boxes score 1)." min={0} max={1} step={0.05} disabled={isRunning} />
-                        )}
-                        <p className="text-[10px] text-muted-foreground" data-testid="given-boxes-count">
-                          {seedCount === 0 ? "None in this project." : `${seedCount} ${givenBoxes === "gt" ? "labeled poses" : "boxes"}; every frame with one is predicted.`}
-                        </p>
-                      </div>
-                    )}
+                    {givenBoxesBlock}
                     {pipelineProblem && (
                       <p className="text-[10px] text-red-400" data-testid="inference-pipeline-problem">{pipelineProblem}</p>
                     )}
@@ -1829,12 +2042,10 @@ function InferencePanelContent() {
 
         <Separator />
 
-        {/* ── Inference ───────────────────────────────────────────── */}
-        {!trackOnly && (
+        {/* ── Run With: what runs the models, and where ───────────────── */}
+        {!trackOnly && isTauri && (
           <>
-            <PanelSection title="Inference" testId="inference-section-inference" defaultOpen={true}>
-              <NumField label="Batch size" value={batchSize} onChange={setBatchSize} min={1} max={128} disabled={isRunning} />
-
+            <PanelSection title="Run With" testId="inference-section-runwith" defaultOpen={true}>
               {isTauri && (
                 <div className="flex items-center justify-between gap-2">
                   <PanelFieldLabel label="Device" help="The processor sleap-nn runs the models on. Auto lets sleap-nn choose." />
@@ -1875,6 +2086,17 @@ function InferencePanelContent() {
                   {engineExportNote.text}
                 </p>
               )}
+            </PanelSection>
+            <Separator />
+          </>
+        )}
+
+        {/* ── Inference ───────────────────────────────────────────── */}
+        {!trackOnly && (
+          <>
+            <PanelSection title="Inference" testId="inference-section-inference" defaultOpen={true}>
+              <NumField label="Batch size" value={batchSize} onChange={setBatchSize} min={1} max={128} disabled={isRunning} />
+
 
               {/* Several skeletons: set per skeleton, in the Models tabs. */}
               {!multiSkeleton && (

@@ -7,6 +7,9 @@ import {
   PIPELINES,
   PIPELINE_HEADS,
   PIPELINE_TYPE_LABELS,
+  assignModelsToStages,
+  inferenceApproaches,
+  pipelineTypeForModels,
   TRAINING_MODEL_TYPE_LABELS,
   headLabel,
   modelTypeForHeadKeys,
@@ -145,5 +148,32 @@ describe("pipeline registry", () => {
     expect(headLabel("embedding")).toBe("Re-ID Embedding");
     expect(headLabel("bbox")).toBe("Box Detector");
     expect(headLabel("something_new")).toBe("something_new");
+  });
+});
+
+describe("approaches and stage matching", () => {
+  it("lists each approach once, with its identity variant", () => {
+    const poses = inferenceApproaches("poses");
+    expect(poses.map((a) => a.label)).toEqual([
+      "Single Animal",
+      "Top-Down",
+      "Bottom-Up",
+      "Top-Down (Box Crops)",
+      "Poses on Boxes",
+      "Centroid Only",
+    ]);
+    expect(poses.find((a) => a.approach === "top-down")?.identityPipelineType).toBe("top-down-id");
+    expect(poses.find((a) => a.approach === "single")?.identityPipelineType).toBeNull();
+    expect(inferenceApproaches("boxes").map((a) => a.pipelineType)).toEqual(["bbox"]);
+  });
+
+  it("finds the pipeline a set of models makes up, in any order", () => {
+    const heads = ["centered_instance", "centroid"];
+    const fits = (i: number, family: string) => family === heads[i];
+    expect(pipelineTypeForModels(2, fits)).toBe("top-down");
+    expect(assignModelsToStages("top-down", fits, 2)).toEqual([1, 0]);
+    expect(pipelineTypeForModels(1, (_i, f) => f === "centroid")).toBe("centroid");
+    expect(pipelineTypeForModels(1, () => false)).toBeNull();
+    expect(pipelineTypeForModels(0, () => true)).toBeNull();
   });
 });
