@@ -259,6 +259,93 @@ One SLEAP window answers AI apps at a time: the one where you turned the switch
 on, or the first window at the next launch. Other windows show **Connect AI apps
 to this window** to take over.
 
+#### Labeling frames with an AI app
+
+An AI app that can see images can propose poses for you to check, following the
+approach of [Kawakita (2026)](https://arxiv.org/abs/2612.13460) and its Keypoint
+Draft tool: the AI app places each keypoint with how sure it is, and you check
+the unsure ones before accepting.
+
+Open the **AI labeling** panel. Its top line says whether an AI app is connected
+(**Set up** if not); below it, a dropdown picks the kind of AI labeling.
+**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI app can start:
+
+- **No skeleton yet.** **Create skeleton** opens the [Skeleton panel](guides/skeletons.md).
+  Or click **Copy setup prompt**, paste it into your AI app's chat and describe
+  your animal after it ("mouse, top view: snout, both ears, tail base"). The AI
+  app works out a skeleton with you — keypoints, the edges between them,
+  left/right pairs, and where each keypoint goes — and proposes it at the top of
+  the panel to **Accept** (one Undo step) or **Reject**.
+- **No frames to label.** The AI app labels the frames in the
+  [Suggestions](guides/suggestions.md) list that you haven't labeled. **Generate
+  20 frames** adds 20, spread evenly over your videos and away from frames already
+  suggested or labeled (clicking it again fills the gaps between them); **Open Suggestions** lets
+  you pick them another way.
+
+Then:
+
+1. **Label.** Click **Copy labeling prompt** and paste it into your AI app's chat
+   (many AI apps also list it as a slash command, `/label-suggested-frames`).
+   While the AI app is working, the panel says so, and its poses show up as they
+   arrive. If you've labeled some frames yourself, **Use my labeled frames as
+   examples** (on by default) lets the AI app look at up to 5 of them, spread
+   over your videos, before it starts, to see exactly where you put each
+   keypoint. Untick it to have it go by the keypoint descriptions alone. The
+   choice is kept on this computer and applies to every AI app.
+
+   Before it labels anything, the AI app shows you how it will place each
+   keypoint: a table of every node with where exactly it goes, and its
+   assumptions (whose left and right, which point on a part, how it tells
+   similar legs apart, what it does with hidden parts). Correct anything it got
+   wrong; once you agree, it proposes them as the keypoint descriptions, which you
+   accept at the top of the panel, and only then starts. Once every node has a
+   description and the notes cover hidden parts, it skips this check.
+
+   !!! tip "Label a few frames yourself first"
+       With no labels of yours, the panel asks you to label 3–5 frames first
+       (**Go to a suggested frame** takes you to one). Examples matter less for
+       where the AI app puts keypoints than for how much you can trust its
+       confidence: without them, the keypoints it says it's sure of are wrong
+       about as often as the ones it isn't, so reviewing the unsure ones first
+       misses errors. Poses made without examples say so in the review, and
+       **Accept N fully sure poses** leaves them out.
+2. **Review.** The panel shows the frame on screen: each proposed animal with
+   its keypoints, one row each, with a checkbox, the keypoint's name, and how sure
+   the AI app is (a bar and the number, rose below the threshold, 0.7 by
+   default). On the video each pose is drawn as an orange ghost with its node
+   names; unsure nodes have a larger rose ring and a **?** after their name.
+   Unsure keypoints start unchecked; pointing at a row rings that keypoint on the
+   video (and pointing at a keypoint on the video highlights its row), and
+   unchecking one fades it. To correct a keypoint, drag it on the video: it shows
+   as **moved**, stays checked, and is placed where you put it.
+   A keypoint the AI app can't see (under another animal or a wing, just out of
+   the frame) but could estimate is **hidden**: a dashed ring on the video and a
+   crossed-out eye at the end of its row. It's placed at the AI app's guess but
+   marked not visible, so training leaves it out. Click the eye to make it visible
+   (if you label hidden parts as visible) or to hide one it marked visible.
+3. **Accept.** **Accept & next** (++a++) places each animal's checked keypoints
+   (unchecked ones stay unplaced, for you to place; an animal with none checked is
+   dropped) and goes to the next frame with proposals. **Reject & next** (++x++)
+   drops them all. Each animal also has a checkbox beside its name: unticked, the
+   whole animal is dropped (half-ticked means only some of its keypoints are kept);
+   **×** drops it at once. **‹ ›** move between the frames with
+   proposals. **Accept & next** is one Undo step for the frame, and ++cmd+z++ puts its poses back for review. ++a++ and ++x++ work while
+   the panel is open.
+
+Under **More**:
+
+- **Unsure below** sets the threshold, and **Accept N fully sure poses** takes
+  every pose with no unsure keypoint at once.
+- **Keypoint descriptions**: a sentence for each node ("tail_base: where the fur
+  ends and the tail starts") and notes on hidden or out-of-frame parts, which every
+  AI app reads before placing a node. **Copy prompt** gets the AI app to draft them
+  with you; its proposal shows at the top of the panel to **Accept** or **Reject**.
+  They're kept for that skeleton in SLEAP's own settings on this computer (not in
+  the `.slp`), and show under each node in the [Skeleton panel](guides/skeletons.md).
+  **Export as Markdown…** saves them as a document; **Clear** removes them.
+- Other suggestions (track fixes, deletions, frames to label) open **AI suggested
+  changes**, the list of everything AI apps proposed.
+
 ### Accounts
 
 Some training and model features use accounts with outside services. Manage

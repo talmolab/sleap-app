@@ -21,7 +21,9 @@ export type ModelHead =
   | "multi_class_topdown"
   | "bbox_centernet"
   | "bbox_ssd"
-  | "bbox_detr";
+  | "bbox_detr"
+  /** sleap-nn's re-ID appearance model (lib/embeddingModel.ts). */
+  | "embedding";
 
 /**
  * The active head type of a sleap-nn model, from the text of its

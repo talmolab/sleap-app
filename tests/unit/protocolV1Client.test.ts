@@ -1,6 +1,8 @@
 import { describe, it, expect } from "../bun-test";
 import "fake-indexeddb/auto";
 import {
+  FEATURE_PAIR_CHECK,
+  pairCheckDigest,
   WorkerClient,
   type CloseInfo,
   type WorkerClientOptions,
@@ -214,6 +216,39 @@ describe("protocolV1 WorkerClient", () => {
       const pairReq = socket.sent.find((f) => f.method === "pair.claim");
       expect(pairReq?.params).toMatchObject({ secret: "the-secret", node_id: identity.nodeId });
       expect(typeof (pairReq?.params as Record<string, unknown>).sig).toBe("string");
+    });
+
+    it("pairCheckDigest matches sleap-connect's pair_check_digest", async () => {
+      // hashlib.sha256(b"sleap-connect:v2:pair-check:worker-nonce:s3cret").hexdigest()
+      expect(await pairCheckDigest("worker-nonce", "s3cret")).toBe(
+        "e6617a1e4a7bf6cf2dc770c6b5823ea9a694c5834290d015ff482d08acca563d",
+      );
+    });
+
+    it("pairCheck sends only the nonce-bound digest, never the secret, and stays unauthenticated", async () => {
+      const identity = await freshIdentity();
+      const socket = new FakeWorkerSocket({
+        workerNonce: "check-nonce",
+        features: [FEATURE_PAIR_CHECK],
+        handleRequest: async (method, params) => {
+          if (method !== "pair.check") return { result: {} };
+          const want = await pairCheckDigest("check-nonce", "the-secret");
+          return { result: { pending: params.secret_hash === want } };
+        },
+      });
+      const client = await connected(identity, socket);
+
+      expect(client.peerFeatures).toEqual([FEATURE_PAIR_CHECK]);
+      expect(await client.pairCheck("the-secret")).toBe(true);
+      expect(await client.pairCheck("another-secret")).toBe(false);
+      expect(client.authenticated).toBe(false);
+      expect(JSON.stringify(socket.sent)).not.toContain("the-secret");
+    });
+
+    it("peerFeatures is empty for a worker that announces none", async () => {
+      const identity = await freshIdentity();
+      const client = await connected(identity, new FakeWorkerSocket());
+      expect(client.peerFeatures).toEqual([]);
     });
 
     it("authProve signs the worker's hello nonce with real Ed25519 and authenticates", async () => {

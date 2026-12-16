@@ -15,8 +15,9 @@ import {
   type CropSizeHyperparamsLike,
 } from "@/lib/modelStats";
 
-/** Heads that crop around each animal (PyQt: `head in ("centered_instance", "multi_class_topdown")`). */
-const CROP_HEAD_TYPES = new Set(["centered_instance", "multi_class_topdown"]);
+/** Heads that crop around each animal (PyQt: `head in ("centered_instance", "multi_class_topdown")`; plus
+ *  sleap-nn's re-ID `embedding` model, which also trains on instance crops and ignores negative frames). */
+const CROP_HEAD_TYPES = new Set(["centered_instance", "multi_class_topdown", "embedding"]);
 
 /** True for heads that train on crops around each animal. */
 export function isCropHead(headType: string): boolean {

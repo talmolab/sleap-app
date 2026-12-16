@@ -28,6 +28,7 @@ import {
   type ChiralityModel,
 } from "@/lib/analyze/labelQcChirality";
 import { runBoxQc, type BoxFrame, type BoxIssueKind, type PlainBox } from "@/lib/analyze/labelQcBoxes";
+import { perSkeletonIncomplete } from "@/lib/analyze/labelQcSkeletons";
 
 export type QcIssueKind =
   | "duplicate"
@@ -261,7 +262,12 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
     const frames = [...labels.find({ video })];
 
     // Per-video expected instance count = median over labeled frames (user only).
-    const expected = medianCount(frames.map((f) => f.userInstances.length));
+    // Negative (background) frames are meant to be empty, so they stay out of
+    // the median and the incomplete-frame check (#489).
+    const isNeg = (f: unknown) => Boolean((f as { isNegative?: boolean }).isNegative);
+    const expected = medianCount(frames.filter((f) => !isNeg(f)).map((f) => f.userInstances.length));
+    // Several skeletons (mice + pellets): an expected count per skeleton.
+    const bySkeleton = perSkeletonIncomplete(frames.filter((f) => !isNeg(f)));
 
     // Frame bounds for out-of-range (video.shape = [frames, height, width, channels]).
     const shape = (video as unknown as { shape: number[] | null }).shape;
@@ -271,7 +277,7 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
     for (const lf of frames) {
       const insts = lf.userInstances;
       const count = insts.length;
-      const isNegative = Boolean((lf as unknown as { isNegative?: boolean }).isNegative);
+      const isNegative = isNeg(lf);
 
       if (isNegativeFrameWithInstances(isNegative, count)) {
         findings.push({
@@ -281,7 +287,10 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
           videoIdx: v,
           frameIdx: lf.frameIdx,
         });
-      } else if (Number.isFinite(expected) && isIncompleteFrame(count, expected)) {
+      } else if (!isNegative && bySkeleton) {
+        const message = bySkeleton(lf);
+        if (message) findings.push({ kind: "incomplete_frame", message, video, videoIdx: v, frameIdx: lf.frameIdx });
+      } else if (!isNegative && Number.isFinite(expected) && isIncompleteFrame(count, expected)) {
         findings.push({
           kind: "incomplete_frame",
           message: `${count} instance(s); expected ~${expected} for this video`,

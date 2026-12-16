@@ -9,7 +9,7 @@
  * (A tool given a render_id turns picture pixels into frame pixels before an
  * edit gets here: see editInFramePixels in render.ts.)
  */
-import { Instance, LabeledFrame, PredictedInstance, SuggestionFrame, Track } from "@talmolab/sleap-io.js";
+import { Instance, LabeledFrame, PredictedInstance, SuggestionFrame, Track, type Skeleton } from "@talmolab/sleap-io.js";
 import type { Labels, Video } from "@/types";
 import { UpdateTopic } from "@/types";
 import type { Command } from "@/commands/types";
@@ -19,6 +19,7 @@ import { frameHasContent } from "@/lib/frameLabeling";
 import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
 import { undoLabel } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
+import { skeletonLabel } from "@/lib/multiSkeletonInference";
 import { AutomationError } from "./errors";
 import { findInstance, type InstanceTarget } from "./instances";
 import { requireLabels } from "./qcFlags";
@@ -27,13 +28,43 @@ export type NodePositions = Record<string, [number, number] | null>;
 
 export type EditOp =
   | { op: "set_nodes"; instance: string; nodes: NodePositions }
-  | { op: "add_instance"; video: number; frame: number; nodes: NodePositions; track?: string | null }
+  | {
+      op: "add_instance";
+      video: number;
+      frame: number;
+      nodes: NodePositions;
+      track?: string | null;
+      skeleton?: string;
+      /** Placed nodes that aren't visible in the image (a best guess): placed, but marked not visible. */
+      hidden?: string[];
+    }
   | { op: "delete_instances"; instances: string[] }
   | { op: "set_track"; instance: string; track: string | null }
   | { op: "swap_tracks"; a: string; b: string }
   | { op: "accept_predictions"; instances: string[] }
   | { op: "mark_negative"; video: number; frame: number; negative: boolean }
   | { op: "add_suggestions"; video: number; frames: number[] };
+
+/**
+ * The skeleton a new instance gets: the one `name`d (as get_session lists
+ * them), else the active skeleton (what Add Instance in the app uses), else
+ * the project's only/first skeleton.
+ */
+export function skeletonForNewInstance(labels: Labels, name: string | undefined, what: string): Skeleton {
+  if (name !== undefined) {
+    const found = labels.skeletons.find((sk) => skeletonLabel(sk, labels.skeletons) === name);
+    if (!found) {
+      const names = labels.skeletons.map((sk) => skeletonLabel(sk, labels.skeletons)).join(", ");
+      throw new AutomationError("BAD_INPUT", `${what}: no skeleton named "${name}" (skeletons: ${names || "none"}).`);
+    }
+    return found;
+  }
+  const active = useAppStore.getState().skeleton;
+  if (active && labels.skeletons.includes(active)) return active;
+  const first = labels.skeletons[0];
+  if (!first) throw new AutomationError("BAD_INPUT", "The project has no skeleton.");
+  return first;
+}
 
 /** Most edits one call (or one proposal) may carry. */
 export const MAX_EDITS = 200;
@@ -233,8 +264,7 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
       }
       case "add_instance": {
         const video = videoAt(labels, op.video, op.frame);
-        const skeleton = labels.skeletons[0];
-        if (!skeleton) throw new AutomationError("BAD_INPUT", "The project has no skeleton.");
+        const skeleton = skeletonForNewInstance(labels, op.skeleton, what);
         const edits = nodeIndices(skeleton.nodeNames, op.nodes, what);
         if (!edits.some(([, v]) => v !== null)) throw new AutomationError("BAD_INPUT", `${what}: place at least one node.`);
         const there = frameAfter(video, op.frame);
@@ -252,6 +282,11 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
             track: trackName ? trackNamed(l, trackName) : null,
           });
           writeNodes(inst, edits);
+          // Hidden: the position is kept, but marked not visible (training leaves it out).
+          for (const name of op.hidden ?? []) {
+            const p = inst.points[skeleton.nodeNames.indexOf(name)];
+            if (p && Number.isFinite(p.xy[0])) p.visible = false;
+          }
           lf.instances.push(inst);
         });
         summary.push(`Add an instance (${edits.length} node(s)) on video ${op.video} frame ${op.frame}${trackName ? ` as ${trackName}` : ""}`);

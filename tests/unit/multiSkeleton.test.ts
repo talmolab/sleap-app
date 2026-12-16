@@ -368,14 +368,13 @@ describe("workflows that still need one skeleton refuse clearly", () => {
     expect(toastInfo).toHaveBeenCalledTimes(1);
   });
 
-  // Label QC's scorer would mix mouse and pellet poses into one model.
-  it("Label QC refuses (store) and the scorer throws a clear error", async () => {
+  // Label QC fits one pose model per skeleton (labelQcMultiSkeleton.test.ts):
+  // the mouse is scored, the 1-node pellet is skipped, nothing is refused.
+  it("Label QC runs per skeleton instead of mixing mouse and pellet poses", async () => {
     const { labels } = makeTwoSkeletonProject();
     await useQcStore.getState().run(labels);
-    expect(useQcStore.getState().state).toBe("idle");
-    expect(() => scoreLabelsAnomaly(labels)).toThrow(
-      "Label QC with several skeletons isn't supported yet.",
-    );
+    expect(useQcStore.getState().state).toBe("done");
+    expect(scoreLabelsAnomaly(labels).skippedSkeletons).toEqual(["pellet"]);
   });
 
   // Analysis CSV/HDF5 lay data out on one skeleton (sleap-io.js skeletons[0]):
@@ -506,8 +505,9 @@ describe("several skeletons: other single-skeleton paths", () => {
     expect(target.points[2].xy[0]).toBeLessThan(100); // not pulled to (1000, 1000)
   });
 
-  // Label QC results were scored on one skeleton: adding a second drops them.
-  it("adding a second skeleton clears Label QC results", async () => {
+  // Label QC scores per skeleton: adding a second skeleton keeps the results
+  // (its instances just weren't scored yet).
+  it("adding a second skeleton keeps Label QC results", async () => {
     const video = new Video({
       filename: "one.mp4",
       backendMetadata: { shape: [10, 64, 64, 3] },
@@ -521,6 +521,6 @@ describe("several skeletons: other single-skeleton paths", () => {
     await ctx.execute(AddInstance);
     expect(useQcStore.getState().state).toBe("done");
     await ctx.execute(AddSkeletonCommand, { name: "food" });
-    expect(useQcStore.getState().state).toBe("idle");
+    expect(useQcStore.getState().state).toBe("done");
   });
 });
