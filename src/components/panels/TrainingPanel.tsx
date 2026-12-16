@@ -8,7 +8,8 @@
  */
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, bboxSelectMetricProblem, isBoxPairModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings } from "@/stores/trainingStore";
+import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, bboxSelectMetricProblem, isBoxPairModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings, type TrainingConfig } from "@/stores/trainingStore";
+import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
 import { initialRemoteEnabled, startingPostTrainingExport, type PostTrainingExport } from "@/lib/computeDefaults";
@@ -87,7 +88,11 @@ import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility
 import { hasMultipleSkeletons } from "@/lib/multiSkeleton";
 import { labelsForSkeleton } from "@/lib/multiSkeletonInference";
 import {
+  TRAINING_MODEL_TYPE_LABELS,
   buildSkeletonTrainingQueue,
+  modelCountFor,
+  moveInOrder,
+  orderedEntries,
   flattenModelGroups,
   skeletonQueueModelGroups,
   skeletonQueueSummary,
@@ -103,16 +108,10 @@ import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = [
-  { value: "single_animal", label: "Single Animal" },
-  { value: "top_down", label: "Top-Down" },
-  { value: "bottom_up", label: "Bottom-Up" },
-  { value: "top_down_id", label: "Top-Down + ID" },
-  { value: "bottom_up_id", label: "Bottom-Up + ID" },
-  { value: "bbox", label: "Box Detector" },
-  { value: "top_down_bbox", label: "Top-Down (Box Crops)" },
-  { value: "top_down_bbox_id", label: "Top-Down + ID (Box Crops)" },
-];
+/** The model types (Centroid only joins them when training several skeletons). */
+const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = (
+  ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id"] as const
+).map((value) => ({ value, label: TRAINING_MODEL_TYPE_LABELS[value] }));
 
 const GPU_MEMORY_LEVEL_COLOR: Record<GpuMemoryLevel, string> = {
   ok: "text-green-400",
@@ -491,13 +490,20 @@ function AnchorPartField({
   hp,
   onUpdate,
   disabled,
+  skeletonOverride,
+  labelsOverride,
 }: {
   hp: ConfigHyperparams;
   onUpdate: (updates: Partial<ConfigHyperparams>) => void;
   disabled: boolean;
+  /** Several skeletons: the skeleton whose settings are shown, and its labels. */
+  skeletonOverride?: Skeleton | null;
+  labelsOverride?: Labels | null;
 }) {
-  const labels = useAppStore((s) => s.labels);
-  const skeleton = useAppStore((s) => s.skeleton);
+  const storeLabels = useAppStore((s) => s.labels);
+  const storeSkeleton = useAppStore((s) => s.skeleton);
+  const labels = labelsOverride !== undefined ? labelsOverride : storeLabels;
+  const skeleton = skeletonOverride !== undefined ? skeletonOverride : storeSkeleton;
   const overlayVersion = useAppStore((s) => s.overlayVersion);
   const pickedAnchorNode = useAppStore((s) => s.pickedAnchorNode);
   const [myPickRequestId, setMyPickRequestId] = useState<number | null>(null);
@@ -707,6 +713,109 @@ function HyperparamsFields({
 }
 
 
+// ── Config autoload ─────────────────────────────────────────────────────────
+
+/** Trained runs under the project's `models/` folder (none without a local project), and how to read them. */
+async function discoverTrainedModels(
+  preferTrained: boolean,
+  projectPath: string | null,
+): Promise<{ models: DiscoveredModel[]; fs: import("@/lib/trainedConfigAutoload").TrainedConfigFsAccess }> {
+  // No trained-model lookup possible without a local project dir (browser
+  // mode / no project yet) — every slot falls back to its baseline.
+  const noFs: import("@/lib/trainedConfigAutoload").TrainedConfigFsAccess = {
+    readTextFile: async () => {
+      throw new Error("no local project — trained-config lookup unavailable");
+    },
+    join: async () => {
+      throw new Error("no local project — trained-config lookup unavailable");
+    },
+  };
+  if (!(preferTrained && isTauri && projectPath)) return { models: [], fs: noFs };
+  try {
+    const [{ findTrainedModels }, { dirname, join }, { readTextFile }] = await Promise.all([
+      import("@/lib/modelDiscovery"),
+      import("@tauri-apps/api/path"),
+      import("@tauri-apps/plugin-fs"),
+    ]);
+    const projectDir = await dirname(projectPath);
+    return { models: await findTrainedModels(projectDir), fs: { readTextFile, join } };
+  } catch {
+    return { models: [], fs: noFs };
+  }
+}
+
+/** A queue run's name carries its skeleton's tag (`<time>.pellet.centroid.n=12`, `myrun.pellet`). */
+function runNameHasTag(runName: string | null, tag: string): boolean {
+  return !!runName && `.${runName}.`.includes(`.${tag}.`);
+}
+
+/**
+ * Config files for `slots` of `modelType`: each from that head's most recent
+ * trained run (with `runTag`, only a run of that skeleton), else the baseline
+ * preset tuned to `labels`' instance sizes.
+ */
+async function loadSlotConfigs(opts: {
+  slots: string[];
+  modelType: ModelType;
+  discovered: Awaited<ReturnType<typeof discoverTrainedModels>>;
+  preferTrained: boolean;
+  labels: Labels | null;
+  runTag: string | null;
+  parseConfig: (yaml: string, filename: string, slot: string, checkpointPath?: string | null) => ConfigFile | null;
+  isCancelled?: () => boolean;
+}): Promise<ConfigFile[]> {
+  const { resolveSlotConfigSource } = await import("@/lib/trainedConfigAutoload");
+  const pool = opts.runTag
+    ? opts.discovered.models.filter((m) => runNameHasTag(m.runName, opts.runTag!))
+    : opts.discovered.models;
+  // Size-derived Medium/Large RF recommendation for any slot that falls
+  // back to a baseline profile below (no trained run yet for that head).
+  const sizeStats = computeInstanceSizeStats(opts.labels);
+  const backboneRecommendation = sizeStats
+    ? recommendBackboneProfile(sizeStats.maxBboxDim, sizeStats.maxFrameDim)
+    : null;
+  // recommendCentroidScale handles a null avgBboxDim itself (e.g. a
+  // single-keypoint skeleton has no bounding box to measure) by
+  // defaulting to the standard 0.5 — always call it, don't gate on
+  // sizeStats.
+  const centroidScaleRecommendation = recommendCentroidScale(
+    sizeStats?.avgBboxDim ?? null,
+    sizeStats?.maxFrameDim ?? 0,
+  );
+  const detectedVideoChannels = detectVideoChannels(opts.labels);
+  const out: ConfigFile[] = [];
+  for (const slot of opts.slots) {
+    const source = await resolveSlotConfigSource(slot, opts.modelType, pool, opts.discovered.fs, {
+      preferTrained: opts.preferTrained,
+      recommendation: backboneRecommendation,
+    });
+    if (opts.isCancelled?.()) return [];
+    if (!source) continue;
+    const parsed = opts.parseConfig(source.yamlText, source.filename, slot, source.checkpointPath);
+    if (!parsed) continue;
+    // Fresh baseline configs keep the preset's fixed max_stride, as in
+    // SLEAP (Auto is opt-in; see recommendMaxStride in modelStats.ts).
+    // The centroid head's input scale starts from the size-derived
+    // recommendation instead of the baseline's static 0.5, for a
+    // small-in-frame animal (see recommendCentroidScale in modelStats.ts).
+    const hyperparams = { ...parsed.hyperparams };
+    if (source.source === "baseline") {
+      if (slot === "centroid" && centroidScaleRecommendation) {
+        hyperparams.scale = centroidScaleRecommendation.scale;
+      }
+      // Detect the project's actual video channels so a fresh config
+      // starts as RGB when the source video is RGB, instead of
+      // silently relying on "auto" passthrough (see
+      // resolveInputChannels in modelStats.ts).
+      if (detectedVideoChannels === 3) {
+        hyperparams.colorMode = "rgb";
+      }
+    }
+    out.push({ ...parsed, hyperparams });
+  }
+  return out;
+}
+
 // ── Panel ────────────────────────────────────────────────────────────────────
 
 /**
@@ -807,7 +916,17 @@ function TrainingPanelContent() {
   // other dependency, config.modelType, hasn't changed), so config.configs —
   // wiped to [] by reset() — would stay empty forever.
   const prevModelType = useRef(config.modelType);
+  // The shown skeleton's labels (set each render, below), for preset sizing.
+  const settingsLabelsRef = useRef<Labels | null>(null);
+  // Several skeletons: showing another skeleton's settings swaps `config`
+  // whole; its configs already fit its model type, so nothing is dropped.
+  const settingsSkeleton = useTrainingStore((s) => s.settingsSkeleton);
+  const prevSettingsSkeleton = useRef(settingsSkeleton);
   useEffect(() => {
+    if (prevSettingsSkeleton.current !== settingsSkeleton) {
+      prevSettingsSkeleton.current = settingsSkeleton;
+      prevModelType.current = config.modelType;
+    }
     const newSlots = getConfigSlots(config.modelType);
     const dropped = new Set<string>();
     if (prevModelType.current !== config.modelType) {
@@ -840,97 +959,34 @@ function TrainingPanelContent() {
 
     let cancelled = false;
     (async () => {
-      const { resolveSlotConfigSource } = await import("@/lib/trainedConfigAutoload");
-      let discovered: DiscoveredModel[] = [];
-      // No trained-model lookup possible without a local project dir (browser
-      // mode / no project yet) — `discovered` stays empty and every slot below
-      // just falls back to its baseline, same as before this feature existed.
-      let fsAccess: import("@/lib/trainedConfigAutoload").TrainedConfigFsAccess = {
-        readTextFile: async () => {
-          throw new Error("no local project — trained-config lookup unavailable");
-        },
-        join: async () => {
-          throw new Error("no local project — trained-config lookup unavailable");
-        },
-      };
-      if (preferTrained && isTauri && projectPath) {
-        try {
-          const [{ findTrainedModels }, { dirname, join }, { readTextFile }] =
-            await Promise.all([
-              import("@/lib/modelDiscovery"),
-              import("@tauri-apps/api/path"),
-              import("@tauri-apps/plugin-fs"),
-            ]);
-          const projectDir = await dirname(projectPath);
-          discovered = await findTrainedModels(projectDir);
-          fsAccess = { readTextFile, join };
-        } catch {
-          discovered = [];
-        }
-      }
+      const discovered = await discoverTrainedModels(preferTrained, projectPath);
       if (cancelled) return;
       // Kept in state (not just this closure) so the per-slot config
       // dropdown can list every discovered run for a head, not just
       // whichever one this effect happened to auto-load.
-      setDiscoveredModels(discovered);
+      setDiscoveredModels(discovered.models);
 
       if (missingSlots.length === 0) return;
-
-      // Size-derived Medium/Large RF recommendation for any slot that falls
-      // back to a baseline profile below (no trained run yet for that head).
-      const sizeStats = computeInstanceSizeStats(labels);
-      const backboneRecommendation = sizeStats
-        ? recommendBackboneProfile(sizeStats.maxBboxDim, sizeStats.maxFrameDim)
-        : null;
-      // recommendCentroidScale handles a null avgBboxDim itself (e.g. a
-      // single-keypoint skeleton has no bounding box to measure) by
-      // defaulting to the standard 0.5 — always call it, don't gate on
-      // sizeStats.
-      const centroidScaleRecommendation = recommendCentroidScale(
-        sizeStats?.avgBboxDim ?? null,
-        sizeStats?.maxFrameDim ?? 0,
-      );
-      const detectedVideoChannels = detectVideoChannels(labels);
-
-      for (const slot of missingSlots) {
-        const source = await resolveSlotConfigSource(
-          slot,
-          config.modelType,
-          discovered,
-          fsAccess,
-          { preferTrained, recommendation: backboneRecommendation },
-        );
-        if (cancelled) return;
-        if (source) {
-          const parsed = parseConfig(source.yamlText, source.filename, slot, source.checkpointPath);
-          if (parsed) {
-            // Fresh baseline configs keep the preset's fixed max_stride, as in
-            // SLEAP (Auto is opt-in; see recommendMaxStride in modelStats.ts).
-            // The centroid head's input scale starts from the size-derived
-            // recommendation instead of the baseline's static 0.5, for a
-            // small-in-frame animal (see recommendCentroidScale in modelStats.ts).
-            const hyperparams = { ...parsed.hyperparams };
-            if (source.source === "baseline") {
-              if (slot === "centroid" && centroidScaleRecommendation) {
-                hyperparams.scale = centroidScaleRecommendation.scale;
-              }
-              // Detect the project's actual video channels so a fresh config
-              // starts as RGB when the source video is RGB, instead of
-              // silently relying on "auto" passthrough (see
-              // resolveInputChannels in modelStats.ts).
-              if (detectedVideoChannels === 3) {
-                hyperparams.colorMode = "rgb";
-              }
-            }
-            addConfig({ ...parsed, hyperparams });
-          }
-        }
-      }
+      const st = useTrainingStore.getState();
+      const shownTag = st.settingsSkeleton;
+      const configs = await loadSlotConfigs({
+        slots: missingSlots,
+        modelType: config.modelType,
+        discovered,
+        preferTrained,
+        // Several skeletons: the shown skeleton's instances and trained runs.
+        labels: settingsLabelsRef.current,
+        runTag: shownTag,
+        parseConfig,
+        isCancelled: () => cancelled,
+      });
+      if (cancelled) return;
+      for (const cf of configs) addConfig(cf);
     })();
     return () => {
       cancelled = true;
     };
-  }, [config.modelType, resetSeq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [config.modelType, resetSeq, settingsSkeleton]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Config dialog state
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
@@ -1058,36 +1114,122 @@ function TrainingPanelContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
     [labels, skeleton, editSeq],
   );
+  // Each skeleton's own settings (the shown one's are `config`).
+  const skeletonSettings = useTrainingStore((s) => s.skeletonSettings);
+  const skeletonOrder = useTrainingStore((s) => s.skeletonOrder);
+  const syncSkeletonSettings = useTrainingStore((s) => s.syncSkeletonSettings);
+  const showSkeletonSettings = useTrainingStore((s) => s.showSkeletonSettings);
+  const patchSkeletonConfig = useTrainingStore((s) => s.patchSkeletonConfig);
+  const setSkeletonOrder = useTrainingStore((s) => s.setSkeletonOrder);
+  const configForSkeleton = (tag: string): TrainingConfig | undefined =>
+    tag === settingsSkeleton ? config : skeletonSettings[tag]?.config;
   const skeletonQueueEntries = useMemo(
-    () => (multiSkeleton && labels ? buildSkeletonTrainingQueue(labels, config.modelType) : []),
+    () =>
+      multiSkeleton && labels
+        ? orderedEntries(
+            buildSkeletonTrainingQueue(labels, (tag) => {
+              const c = (tag === settingsSkeleton ? config : skeletonSettings[tag]?.config) ?? config;
+              return {
+                modelType: c.modelType,
+                drawnBoxes:
+                  isBboxModelType(c.modelType) && c.configs.some((cf) => cf.hyperparams.bboxSource === "bboxes"),
+              };
+            }),
+            skeletonOrder,
+          )
+        : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
-    [multiSkeleton, labels, config.modelType, editSeq],
+    [multiSkeleton, labels, config, skeletonSettings, settingsSkeleton, skeletonOrder, editSeq],
   );
+  // Give every skeleton settings of its own (a new 1-node one: Centroid only).
+  const skeletonKey = skeletonQueueEntries.map((e) => `${e.tag}:${e.nodeCount}`).sort().join("|");
+  useEffect(() => {
+    if (!multiSkeleton) return;
+    syncSkeletonSettings(skeletonQueueEntries.map((e) => ({ tag: e.tag, name: e.name, nodeCount: e.nodeCount })));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- skeletonKey stands for the entries
+  }, [multiSkeleton, skeletonKey, syncSkeletonSettings, resetSeq]);
   const [unpickedSkeletons, setUnpickedSkeletons] = useState<ReadonlySet<string>>(() => new Set());
   const pickedSkeletonEntries = skeletonQueueEntries.filter(
     (e) => !e.problem && !unpickedSkeletons.has(e.tag),
   );
+  // The settings shown are for this skeleton: its nodes, sizes and fit.
+  const settingsEntry = multiSkeleton
+    ? (skeletonQueueEntries.find((e) => e.tag === settingsSkeleton) ?? null)
+    : null;
+  const settingsSkeletonObj = settingsEntry?.skeleton ?? skeleton;
+  const settingsLabels = useMemo(
+    () => (settingsEntry && labels ? labelsForSkeleton(labels, settingsEntry.skeleton) : labels),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
+    [labels, settingsEntry?.skeleton, editSeq],
+  );
+  settingsLabelsRef.current = settingsLabels;
+  // The shown skeleton unticked: show the first ticked one instead.
+  useEffect(() => {
+    if (!settingsEntry || pickedSkeletonEntries.length === 0) return;
+    if (!pickedSkeletonEntries.includes(settingsEntry)) showSkeletonSettings(pickedSkeletonEntries[0].tag);
+  }, [settingsEntry, pickedSkeletonEntries, showSkeletonSettings]);
+  // Load the presets of skeletons whose settings lack a config (a new
+  // Centroid only skeleton), so each can start without being shown first.
+  useEffect(() => {
+    if (!multiSkeleton) return;
+    const todo = Object.entries(skeletonSettings).filter(
+      ([tag, st]) =>
+        tag !== settingsSkeleton &&
+        getConfigSlots(st.config.modelType).some((slot) => !st.config.configs.some((c) => c.slot === slot)),
+    );
+    if (todo.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const discovered = await discoverTrainedModels(true, projectPath);
+      for (const [tag, st] of todo) {
+        const entry = skeletonQueueEntries.find((e) => e.tag === tag);
+        if (!entry || !labels) continue;
+        const missing = getConfigSlots(st.config.modelType).filter(
+          (slot) => !st.config.configs.some((c) => c.slot === slot),
+        );
+        const loaded = await loadSlotConfigs({
+          slots: missing,
+          modelType: st.config.modelType,
+          discovered,
+          preferTrained: true,
+          labels: labelsForSkeleton(labels, entry.skeleton),
+          runTag: tag,
+          parseConfig,
+          isCancelled: () => cancelled,
+        });
+        if (cancelled) return;
+        const now = useTrainingStore.getState().skeletonSettings[tag];
+        if (!now || now.config.modelType !== st.config.modelType || tag === useTrainingStore.getState().settingsSkeleton) continue;
+        patchSkeletonConfig(tag, {
+          ...now.config,
+          configs: [...now.config.configs, ...loaded.filter((c) => !now.config.configs.some((o) => o.slot === c.slot))],
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the settings change
+  }, [multiSkeleton, skeletonSettings, settingsSkeleton]);
   const skeletonCompat = useMemo(
-    () => getSkeletonCompatibility(multiSkeleton ? null : skeleton),
-    [skeleton, multiSkeleton],
+    () => getSkeletonCompatibility(settingsSkeletonObj),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
+    [settingsSkeletonObj, editSeq],
   );
   // Skeletons with no edges are already disabled for Bottom-Up above.
   const skeletonTreeProblem = useMemo(() => {
-    if (!skeleton || skeleton.edges.length === 0) return null;
-    const p = arborescenceProblems(skeleton);
+    if (!settingsSkeletonObj || settingsSkeletonObj.edges.length === 0) return null;
+    const p = arborescenceProblems(settingsSkeletonObj);
     return p ? arborescenceMessage(p) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
-  }, [skeleton, editSeq]);
+  }, [settingsSkeletonObj, editSeq]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
-  const hasIdTracks = useMemo(() => hasTrackedUserInstances(labels), [labels, editSeq]);
-  // Several skeletons: suggest for the active skeleton's instances (mixing a
+  const hasIdTracks = useMemo(() => hasTrackedUserInstances(settingsLabels), [settingsLabels, editSeq]);
+  // Several skeletons: suggest for the shown skeleton's instances (mixing a
   // mouse with 1-node pellets would read as "many small animals").
   const poseRec = useMemo(
-    () =>
-      recommendPipeline(
-        (multiSkeleton && labels && skeleton ? labelsForSkeleton(labels, skeleton) : labels) as LabelsLike | null,
-      ),
-    [labels, multiSkeleton, skeleton],
+    () => recommendPipeline(settingsLabels as LabelsLike | null),
+    [settingsLabels],
   );
   // No ground truth to train on (or to derive any suggestion from) — e.g. a
   // `labels_pr.*.slp` from inference, which holds predictions only. Every
@@ -1114,7 +1256,13 @@ function TrainingPanelContent() {
         reason: "Only bounding boxes are labeled, so a box detector is the model these labels can train. The other model types learn poses: label some poses to use them.",
         alternatives: [],
       }
-    : poseRec;
+    : multiSkeleton && settingsEntry?.nodeCount === 1
+      ? {
+          recommended: "centroid",
+          reason: "A 1-node skeleton: Centroid only predicts its point, with one model.",
+          alternatives: ["single_animal"],
+        }
+      : poseRec;
   const noLabeledData =
     labels != null && !hasUserPoses && !(hasUserBoxes && config.modelType === "bbox");
   const boxesOnlyForPoseModel =
@@ -1284,12 +1432,24 @@ function TrainingPanelContent() {
       ? null // a worker-side file is its own project, trained as before
       : !remoteEnabled && config.trainingLabelsPath
         ? "Training several skeletons needs this window's labels, not a separate labels file."
-        : config.configs.some((c) => c.reuse?.model)
+        : pickedSkeletonEntries.some((e) => configForSkeleton(e.tag)?.configs.some((c) => c.reuse?.model))
           ? "Reusing a trained model isn't supported when training several skeletons."
           : pickedSkeletonEntries.length === 0
             ? "Pick at least one skeleton to train."
-            : null;
+            : (() => {
+                // Each ticked skeleton needs a config for every model it trains.
+                const lacking = pickedSkeletonEntries.find((e) => {
+                  const c = configForSkeleton(e.tag);
+                  return !c || getConfigSlots(c.modelType).some((slot) => !c.configs.some((cf) => cf.slot === slot));
+                });
+                return lacking ? `${lacking.name}'s settings are missing a model config (loading…).` : null;
+              })();
   const queuesSkeletons = multiSkeleton && !(remoteEnabled && labelsSource === "worker-file");
+  // "Start Training (2 skeletons, 3 models)".
+  const queueModelCount = pickedSkeletonEntries.reduce((n, e) => n + modelCountFor(e.modelType), 0);
+  const queueStartSuffix = queuesSkeletons && pickedSkeletonEntries.length > 0
+    ? ` (${pickedSkeletonEntries.length} skeleton${pickedSkeletonEntries.length === 1 ? "" : "s"}, ${queueModelCount} model${queueModelCount === 1 ? "" : "s"})`
+    : "";
   const canStart =
     !skeletonQueueProblem &&
     !pipelineProblem &&
@@ -1353,7 +1513,15 @@ function TrainingPanelContent() {
   const startSkeletonQueue = useTrainingStore((s) => s.startSkeletonQueue);
   const skeletonQueue = useTrainingStore((s) => s.skeletonQueue);
   const startRun = (opts: Parameters<typeof startTraining>[0]) =>
-    queuesSkeletons ? startSkeletonQueue(skeletonRunsFor(pickedSkeletonEntries), opts) : startTraining(opts);
+    queuesSkeletons
+      ? startSkeletonQueue(
+          // Each skeleton with its own settings; the shown one's are `config`.
+          skeletonRunsFor(pickedSkeletonEntries, (tag) =>
+            tag === settingsSkeleton ? useTrainingStore.getState().config : useTrainingStore.getState().skeletonSettings[tag]?.config,
+          ),
+          opts,
+        )
+      : startTraining(opts);
 
   // A queue's results cover every skeleton: each run's models, grouped by
   // skeleton, in one flat list the loss viewer indexes into.
@@ -1639,8 +1807,38 @@ function TrainingPanelContent() {
       )}
       {/* ── Configuration ──────────────────────────────────────────── */}
       <div className="px-3 py-2 space-y-1">
+        {/* ── Skeletons to train (several skeletons) ─────────────────── */}
+        {multiSkeleton && (
+          <div className="pb-2">
+            <SkeletonQueueSection
+              entries={skeletonQueueEntries}
+              unpicked={unpickedSkeletons}
+              onToggle={(tag, picked) =>
+                setUnpickedSkeletons((prev) => {
+                  const next = new Set(prev);
+                  if (picked) next.delete(tag);
+                  else next.add(tag);
+                  return next;
+                })
+              }
+              onMove={(tag, by) => setSkeletonOrder(moveInOrder(skeletonQueueEntries.map((e) => e.tag), tag, by))}
+              settingsTag={settingsSkeleton}
+              onShowSettings={showSkeletonSettings}
+              startedFrom={settingsSkeleton ? (skeletonSettings[settingsSkeleton]?.startedFrom ?? null) : null}
+              queue={skeletonQueue}
+              disabled={isRunning}
+              workerFile={remoteEnabled && labelsSource === "worker-file"}
+            />
+            {skeletonQueueProblem && (
+              <p className="text-[10px] text-red-400" data-testid="skeleton-queue-problem">{skeletonQueueProblem}</p>
+            )}
+          </div>
+        )}
         {/* ── Model Type & Configs ─────────────────────────────────── */}
-        <PanelSection title="Model Type & Configs" defaultOpen={true}>
+        <PanelSection
+          title={settingsEntry && queuesSkeletons ? `Model Type & Configs — ${settingsEntry.name}` : "Model Type & Configs"}
+          defaultOpen={true}
+        >
           <div className="space-y-1">
             <span className="text-[10px] text-muted-foreground flex items-center gap-1">
               Model Type
@@ -1655,7 +1853,10 @@ function TrainingPanelContent() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {MODEL_TYPE_OPTIONS.map((o) => {
+                {(queuesSkeletons
+                  ? [...MODEL_TYPE_OPTIONS, { value: "centroid" as ModelType, label: TRAINING_MODEL_TYPE_LABELS.centroid }]
+                  : MODEL_TYPE_OPTIONS
+                ).map((o) => {
                   const needsPoses = boxesOnly && o.value !== "bbox";
                   const needsEdges = skeletonCompat.disabledTypes.has(o.value);
                   const isDisabled = needsPoses || needsEdges;
@@ -1689,26 +1890,6 @@ function TrainingPanelContent() {
             )}
           </div>
 
-          {multiSkeleton && (
-            <SkeletonQueueSection
-              entries={skeletonQueueEntries}
-              unpicked={unpickedSkeletons}
-              onToggle={(tag, picked) =>
-                setUnpickedSkeletons((prev) => {
-                  const next = new Set(prev);
-                  if (picked) next.delete(tag);
-                  else next.add(tag);
-                  return next;
-                })
-              }
-              queue={skeletonQueue}
-              disabled={isRunning}
-              workerFile={remoteEnabled && labelsSource === "worker-file"}
-            />
-          )}
-          {skeletonQueueProblem && (
-            <p className="text-[10px] text-red-400" data-testid="skeleton-queue-problem">{skeletonQueueProblem}</p>
-          )}
 
           {requiredSlots.map((slot) => {
             const configFile = config.configs.find((c) => c.slot === slot);
@@ -1932,9 +2113,10 @@ function TrainingPanelContent() {
               <HelpTooltip text="Which frames to run inference on after training completes. Predictions will be merged back into the project." />
             </span>
             <Select
-              value={inferenceTarget}
+              value={queuesSkeletons ? "nothing" : inferenceTarget}
               onValueChange={(v) => setInferenceTarget(v)}
-              disabled={isRunning}
+              // Several skeletons: no inference after training (see the skeleton list).
+              disabled={isRunning || queuesSkeletons}
             >
               <SelectTrigger
                 className="h-7 text-xs"
@@ -1982,15 +2164,19 @@ function TrainingPanelContent() {
               {/* Shared across the centroid/centered-instance split — it's one
                   concept (where to crop), so it lives above that division. */}
               {(() => {
-                const ciConfig = config.configs.find((cf) => cf.slot === "centered_instance");
+                // Centroid only: the point it predicts is the centroid's own anchor.
+                const anchorSlot = config.modelType === "centroid" ? "centroid" : "centered_instance";
+                const ciConfig = config.configs.find((cf) => cf.slot === anchorSlot);
                 // A top-down-box pipeline crops around each predicted box, not an anchor part.
                 if (!ciConfig || isBoxPairModelType(config.modelType)) return null;
                 return (
                   <>
                     <AnchorPartField
                       hp={ciConfig.hyperparams}
-                      onUpdate={(updates) => updateConfigHyperparams("centered_instance", updates)}
+                      onUpdate={(updates) => updateConfigHyperparams(anchorSlot, updates)}
                       disabled={isRunning || !!reusePin}
+                      skeletonOverride={multiSkeleton ? settingsSkeletonObj : undefined}
+                      labelsOverride={multiSkeleton ? settingsLabels : undefined}
                     />
                     {reusePin && <p className="text-[10px] text-muted-foreground">{reusePin}</p>}
                     <Separator className="my-2" />
@@ -2175,6 +2361,7 @@ function TrainingPanelContent() {
               >
                 <Upload className="h-3.5 w-3.5 mr-1.5" />
                 {remoteEnabled ? "Start Remote Training" : "Start Training"}
+                {queueStartSuffix}
               </Button>
               {/* sleap-nn's --dry-run runs here, on this machine; a worker has
                   no way to run one yet. */}
@@ -2600,14 +2787,20 @@ function TrainingPanelContent() {
         modelType={config.modelType}
         configs={config.configs}
         onUpdateSlot={updateConfigHyperparams}
-        inferenceTarget={inferenceTarget}
-        onInferenceTargetChange={setInferenceTarget}
+        // Several skeletons: no inference after training (see the skeleton list).
+        inferenceTarget={queuesSkeletons ? "nothing" : inferenceTarget}
+        onInferenceTargetChange={queuesSkeletons ? () => {} : setInferenceTarget}
         remoteEnabled={remoteEnabled}
         onRemoteEnabledChange={setRemoteEnabled}
-        skeletonNodes={(() => {
-          const skeleton = useAppStore.getState().skeleton;
-          return skeleton?.nodes?.map((n) => n.name) ?? [];
-        })()}
+        skeletonNodes={settingsSkeletonObj?.nodes?.map((n) => n.name) ?? []}
+        {...(queuesSkeletons && settingsEntry && settingsLabels
+          ? {
+              labelsOverride: settingsLabels,
+              skeletonTabs: pickedSkeletonEntries.map((e) => ({ value: e.tag, label: e.name })),
+              activeSkeleton: settingsEntry.tag,
+              onSkeletonChange: showSkeletonSettings,
+            }
+          : {})}
         sampleCount={sampleCount}
         onSampleCountChange={setSampleCount}
         skipUserLabeled={skipUserLabeled}
