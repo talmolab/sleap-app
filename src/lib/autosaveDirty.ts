@@ -106,6 +106,9 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   "DeleteMask",
   "SetMaskProps",
   "AcceptMask",
+  // MasksFromPoses, like BboxesFromPoses: the current frame takes a
+  // single-frame snapshot; the whole project's all-frames one is structural.
+  "MasksFromPoses",
   // AddMaskTrack adds a track (a track-set change), so it's structural.
   // ROI edits on the current frame (roiCommands.ts). A static (whole-video)
   // ROI edit is recorded as "EditStaticRoi" instead, which stays structural:
