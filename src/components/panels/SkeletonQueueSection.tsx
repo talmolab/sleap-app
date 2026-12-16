@@ -8,6 +8,7 @@
  */
 
 import { ArrowDown, ArrowUp, Check, Circle, Loader2, Minus, X } from "lucide-react";
+import { HelpTooltip } from "@/components/panels/PanelSection";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -162,7 +163,10 @@ export function SkeletonQueueSection({
       </ul>
       {picked.length > 0 && (
         <div className="flex items-center gap-1.5">
-          <span className="shrink-0 text-[10px] text-muted-foreground">Settings for</span>
+          <span className="shrink-0 text-[10px] text-muted-foreground flex items-center gap-1">
+            Settings for
+            <HelpTooltip text={`Model Type, Data and Hyperparameters below are ${shown ? `${shown.name}'s` : "this skeleton's"}. Where it runs and the labels file are shared. Each skeleton trains on its own instances. Inference after training is off: predict with the Inference panel afterwards.`} />
+          </span>
           <Select value={settingsTag ?? undefined} onValueChange={onShowSettings} disabled={disabled}>
             <SelectTrigger className="h-7 text-xs" data-testid="skeleton-settings-select">
               <SelectValue />
@@ -182,11 +186,6 @@ export function SkeletonQueueSection({
           Started from {startedFrom}&apos;s settings.
         </p>
       )}
-      <p className="text-[10px] text-muted-foreground">
-        Model Type, Data and Hyperparameters below are {shown ? `${shown.name}'s` : "this skeleton's"}; where it
-        runs and the labels file are shared. Each skeleton trains on its own instances. Inference after
-        training is off: predict with the Inference panel afterwards, which runs each skeleton&apos;s model.
-      </p>
     </div>
   );
 }

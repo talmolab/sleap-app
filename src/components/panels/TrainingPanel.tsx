@@ -93,7 +93,6 @@ import {
   modelCountFor,
   moveInOrder,
   orderedEntries,
-  skeletonOrderLine,
   flattenModelGroups,
   skeletonQueueModelGroups,
   skeletonQueueSummary,
@@ -1446,7 +1445,7 @@ function TrainingPanelContent() {
                 return lacking ? `${lacking.name}'s settings are missing a model config (loading…).` : null;
               })();
   const queuesSkeletons = multiSkeleton && !(remoteEnabled && labelsSource === "worker-file");
-  // "Start Training (2 skeletons, 3 models)" and "1. mouse (Top-Down) → 2. pellet (Centroid only)".
+  // "Start Training (2 skeletons, 3 models)".
   const queueModelCount = pickedSkeletonEntries.reduce((n, e) => n + modelCountFor(e.modelType), 0);
   const queueStartSuffix = queuesSkeletons && pickedSkeletonEntries.length > 0
     ? ` (${pickedSkeletonEntries.length} skeleton${pickedSkeletonEntries.length === 1 ? "" : "s"}, ${queueModelCount} model${queueModelCount === 1 ? "" : "s"})`
@@ -2352,11 +2351,6 @@ function TrainingPanelContent() {
                   </button>
                 </div>
               </div>
-            )}
-            {queuesSkeletons && pickedSkeletonEntries.length > 0 && (
-              <p className="text-[10px] text-muted-foreground" data-testid="skeleton-order-line">
-                {skeletonOrderLine(pickedSkeletonEntries)}
-              </p>
             )}
             <div className="flex gap-2">
               <Button

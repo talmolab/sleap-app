@@ -174,11 +174,6 @@ export function moveInOrder(order: readonly string[], tag: string, by: -1 | 1): 
   return next;
 }
 
-/** "1. mouse (Top-Down) → 2. pellet (Centroid only)". */
-export function skeletonOrderLine(entries: readonly Pick<SkeletonQueueEntry, "name" | "modelType">[]): string {
-  return entries.map((e, i) => `${i + 1}. ${e.name} (${trainingModelTypeLabel(e.modelType)})`).join(" → ");
-}
-
 /**
  * A per-skeleton run name. The default `<timestamp>.<model>.n=<frames>` gets
  * the skeleton after the timestamp (`<timestamp>.pellet.centroid.n=12`), so

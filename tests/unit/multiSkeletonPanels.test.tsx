@@ -52,11 +52,11 @@ describe("Training panel on a multi-skeleton project", () => {
     expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Top-Down");
     expect(screen.getByTestId("skeleton-queue-position-mouse").textContent).toBe("1");
     expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("2");
-    expect(screen.getByTestId("skeleton-order-line").textContent).toBe("1. mouse (Top-Down) → 2. pellet (Centroid only)");
     expect(screen.getByText(/\(2 skeletons, 3 models\)/)).toBeTruthy();
     // Moving the pellet up reorders the training.
     fireEvent.click(screen.getByLabelText("Move pellet up"));
-    expect(screen.getByTestId("skeleton-order-line").textContent).toBe("1. pellet (Centroid only) → 2. mouse (Top-Down)");
+    expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("1");
+    expect(screen.getByTestId("skeleton-queue-position-mouse").textContent).toBe("2");
     // The panel shows the mouse's settings to start with.
     expect(useTrainingStore.getState().settingsSkeleton).toBe("mouse");
   });

@@ -12,7 +12,6 @@ import {
   modelCountFor,
   moveInOrder,
   orderedEntries,
-  skeletonOrderLine,
   skeletonModelLabel,
   skeletonQueueModelGroups,
   skeletonQueueSummary,
@@ -295,8 +294,7 @@ describe("training order", () => {
     expect(moveInOrder(["a", "b", "c"], "a", -1)).toEqual(["a", "b", "c"]);
     expect(moveInOrder(["a", "b", "c"], "a", 1)).toEqual(["b", "a", "c"]);
   });
-  it("writes the order line and counts models", () => {
-    expect(skeletonOrderLine([e("mouse"), e("pellet", "centroid")])).toBe("1. mouse (Top-Down) → 2. pellet (Centroid only)");
+  it("counts models", () => {
     expect(modelCountFor("top_down")).toBe(2);
     expect(modelCountFor("centroid")).toBe(1);
     expect(modelCountFor("single_animal")).toBe(1);
