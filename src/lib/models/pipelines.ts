@@ -347,3 +347,24 @@ export function pipelineTypeForModels(
   }
   return null;
 }
+
+/** A training approach: its name, model type, and identity variant. */
+export interface TrainingApproach {
+  approach: string;
+  label: string;
+  /** The model type without identity. */
+  modelType: ModelType;
+  /** The identity variant, when there is one. */
+  identityModelType: ModelType | null;
+}
+
+/** The approaches training offers for `task`, in registry order. */
+export function trainingApproaches(task: ModelTask): TrainingApproach[] {
+  const out: TrainingApproach[] = [];
+  for (const p of PIPELINES) {
+    if (p.task !== task || !p.modelType || p.identity) continue;
+    const id = PIPELINES.find((q) => q.identity && q.approach === p.approach && q.modelType);
+    out.push({ approach: p.approach, label: p.label, modelType: p.modelType, identityModelType: id?.modelType ?? null });
+  }
+  return out;
+}
