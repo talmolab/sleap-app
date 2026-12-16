@@ -59,6 +59,7 @@ import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
 import { isNativeMenuShortcut } from "@/lib/menu/nativeMenuOwnership";
 import { handleQcReviewKey, qcOkTarget } from "@/stores/qcStore";
 import { handleProposalKey } from "@/lib/proposalReview";
+import { handleAiReviewKey } from "@/lib/aiReview";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import { toggleModelPredictions } from "@/lib/modelOverlay/canvasActions";
 
@@ -456,14 +457,16 @@ export function useKeyboardShortcuts() {
         if (isTextInput(e)) return;
         if (handleQcReviewKey("refit")) e.preventDefault();
       },
-      // Label QC Review only: A / X accept / reject the AI app's suggestion on screen.
+      // A / X accept / reject the AI app's suggestion on screen: in Label QC
+      // Review, its fix; with the AI labeling panel open, the frame's proposed
+      // poses (Accept & next / Reject & next).
       KeyA: (e) => {
         if (isTextInput(e)) return;
-        if (handleProposalKey("accept")) e.preventDefault();
+        if (handleProposalKey("accept") || handleAiReviewKey("accept")) e.preventDefault();
       },
       KeyX: (e) => {
         if (isTextInput(e)) return;
-        if (handleProposalKey("reject")) e.preventDefault();
+        if (handleProposalKey("reject") || handleAiReviewKey("reject")) e.preventDefault();
       },
 
       // Mark Frame as Negative (N, as in SLEAP) — asks first if it would remove instances.

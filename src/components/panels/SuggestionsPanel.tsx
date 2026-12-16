@@ -5,8 +5,16 @@
  * score display, and configurable generation methods.
  */
 
-import { useState, useMemo, useReducer, useRef, useEffect } from "react";
+import {
+  useState,
+  useMemo,
+  useReducer,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+} from "react";
 import { useAppStore } from "../../stores/appStore";
+import { computeVirtualWindow } from "../../lib/virtualWindow";
 import {
   suggestionExists,
   addSuggestionFrame,
@@ -75,6 +83,9 @@ function basename(path: string | string[]): string {
   const parts = p.split(/[\\/]/);
   return parts[parts.length - 1] ?? p;
 }
+
+/** Row height (px) assumed until a real row is measured (tests have no layout). */
+const DEFAULT_ROW_HEIGHT = 18;
 
 type SortColumn = "index" | "video" | "frame" | "score";
 type SortDir = "asc" | "desc";
@@ -169,6 +180,95 @@ export function computeFrameScore(
   return { min: scores[0], mean, scores };
 }
 
+/** One suggestion plus what its table row shows. */
+interface SuggestionEntry {
+  suggestion: SuggestionFrame;
+  /** Index into `labels.suggestions` (the table may be sorted differently). */
+  originalIndex: number;
+  score: FrameScoreInfo | null;
+  hasLabels: boolean;
+  isNegative: boolean;
+}
+
+/**
+ * One suggestions-table row. It asks the store whether it is the current frame
+ * itself, so a frame change re-renders only the rows whose highlight flips, not
+ * the whole panel (#711).
+ */
+function SuggestionRow({
+  entry,
+  selected,
+  onSelect,
+}: {
+  entry: SuggestionEntry;
+  selected: boolean;
+  onSelect: (entry: SuggestionEntry) => void;
+}) {
+  const { suggestion, score } = entry;
+  const isCurrent = useAppStore(
+    (s) => s.video === suggestion.video && s.frameIdx === suggestion.frameIdx
+  );
+  const videoName = basename(suggestion.video.filename);
+
+  return (
+    <TableRow
+      onClick={() => onSelect(entry)}
+      className={cn(
+        "cursor-pointer border-b-0",
+        selected || isCurrent
+          ? "bg-orange-500/10 border-l-2 border-l-orange-500 text-foreground"
+          : "hover:bg-muted/50 text-foreground"
+      )}
+    >
+      <TableCell className="py-0.5 px-2 text-xs overflow-hidden">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span className="block truncate">{videoName}</span>
+          </TooltipTrigger>
+          <TooltipContent side="left">{videoName}</TooltipContent>
+        </Tooltip>
+      </TableCell>
+      <TableCell className="py-0.5 px-2 text-xs text-right tabular-nums">
+        {suggestion.frameIdx}
+      </TableCell>
+      <TableCell className="py-0.5 px-2 text-xs text-right tabular-nums text-muted-foreground">
+        {suggestion.group || "0"}
+      </TableCell>
+      <TableCell className="py-0.5 px-1 text-xs text-center">
+        {entry.hasLabels && (
+          <span
+            className={cn(
+              "inline-block w-2 h-2 rounded-full",
+              entry.isNegative ? "bg-red-500" : "bg-green-500",
+            )}
+            title={entry.isNegative ? "Negative (background) frame" : "Has user labels"}
+          />
+        )}
+      </TableCell>
+      <TableCell className="py-0.5 px-2 text-xs text-right tabular-nums text-muted-foreground">
+        {score ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="cursor-help underline decoration-dotted decoration-muted-foreground/50 underline-offset-2">
+                {score.mean.toFixed(2)}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="left">
+              <div className="tabular-nums">
+                Instances: {score.scores.map((v) => v.toFixed(2)).join(", ")}
+                <br />
+                min {score.min.toFixed(2)}
+              </div>
+            </TooltipContent>
+          </Tooltip>
+        ) : (
+          "--"
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}
+
 /** Target video set for generation: all videos or just the current one. */
 type GenerationTarget = "all" | "current";
 
@@ -212,7 +312,6 @@ export function SuggestionsPanel({
 }: SuggestionsPanelProps = {}) {
   const labels = useAppStore((s) => s.labels);
   const currentVideo = useAppStore((s) => s.video);
-  const frameIdx = useAppStore((s) => s.frameIdx);
   const skeleton = useAppStore((s) => s.skeleton);
   const setVideo = useAppStore((s) => s.setVideo);
   const setFrameIdx = useAppStore((s) => s.setFrameIdx);
@@ -222,10 +321,13 @@ export function SuggestionsPanel({
   const setImageFeatureRoi = useAppStore((s) => s.setImageFeatureRoi);
   const imageFeatureRois = useAppStore((s) => s.imageFeatureRois);
   const resetImageFeatureRoi = useAppStore((s) => s.resetImageFeatureRoi);
-  // THE "underlying labels/instances changed" signal (bumped on canvas label
-  // edits). Subscribing here re-renders the panel when frames are labeled
-  // elsewhere; see Seekbar.tsx for the same pattern.
-  const overlayVersion = useAppStore((s) => s.overlayVersion);
+  // Re-render when labels are edited elsewhere. The edit counter, NOT
+  // `overlayVersion`: that one also ticks on every animation frame of a node
+  // drag, which rescanned and re-sorted every suggestion each tick (#711).
+  // See Seekbar.tsx for the same pattern.
+  const editSeq = useAppStore((s) => s.editSeq);
+  // Relinking a video changes its filename in place without being an edit.
+  const videoRevision = useAppStore((s) => s.videoRevision);
 
   // --- Generation method + per-method params (PyQt defaults) ---
   const [method, setMethod] = useState<GenerationMethod>(initialMethod);
@@ -300,7 +402,7 @@ export function SuggestionsPanel({
   const suggestions = labels?.suggestions ?? [];
 
   // Compute scores and sort
-  const sortedSuggestions = useMemo(() => {
+  const sortedSuggestions = useMemo<SuggestionEntry[]>(() => {
     // Build data with indices and scores
     const withMeta = suggestions.map((s, i) => ({
       suggestion: s,
@@ -339,17 +441,57 @@ export function SuggestionsPanel({
     });
 
     return withMeta;
-    // overlayVersion is in the deps so hasLabels/score (and thus the % status
-    // line + green dot) recompute when frames are labeled — labels is mutated
-    // in place, so its reference alone won't trigger a recompute (cf. Seekbar).
+    // editSeq is in the deps so hasLabels/score (and thus the % status line +
+    // green dot) recompute when frames are labeled — labels is mutated in
+    // place, so its reference alone won't trigger a recompute (cf. Seekbar).
+    // videoRevision likewise covers filenames, which the video sort uses.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [suggestions, sortCol, sortDir, labels, overlayVersion]);
+  }, [suggestions, sortCol, sortDir, labels, editSeq, videoRevision]);
+
+  // --- Row windowing: only the rows in view are rendered, with spacer rows
+  // standing in for the rest (same approach as FramesPanel, #160). ---
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  // Non-zero default, so windowing also applies before the first measurement.
+  const [viewportHeight, setViewportHeight] = useState(400);
+  const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const row = scrollRef.current?.querySelector("tbody tr:not([aria-hidden])");
+    const h = row?.getBoundingClientRect().height ?? 0;
+    if (h > 0) setRowHeight(h);
+  }, [sortedSuggestions]);
+
+  const win = computeVirtualWindow({
+    scrollTop,
+    viewportHeight,
+    rowHeight,
+    rowCount: sortedSuggestions.length,
+  });
 
   const navigateToSuggestion = (suggestion: SuggestionFrame) => {
     if (suggestion.video !== currentVideo) {
       setVideo(suggestion.video);
     }
     setFrameIdx(suggestion.frameIdx);
+  };
+
+  /** Row click: go to the suggestion and select it. */
+  const selectEntry = (entry: SuggestionEntry) => {
+    navigateToSuggestion(entry.suggestion);
+    setSelectedIdx(entry.originalIndex);
   };
 
   /** Replace labels.suggestions, mark dirty, and force a re-render. */
@@ -438,13 +580,12 @@ export function SuggestionsPanel({
     const len = sortedSuggestions.length;
     const nextPos =
       pos === -1 ? (delta === 1 ? 0 : len - 1) : (pos + delta + len) % len;
-    const entry = sortedSuggestions[nextPos];
-    navigateToSuggestion(entry.suggestion);
-    setSelectedIdx(entry.originalIndex);
+    selectEntry(sortedSuggestions[nextPos]);
   };
 
   const addCurrentFrame = () => {
     if (!labels || !currentVideo) return;
+    const { frameIdx } = useAppStore.getState();
     if (suggestionExists(labels.suggestions, currentVideo, frameIdx)) {
       toast.info("This frame is already a suggestion");
       return;
@@ -1224,6 +1365,8 @@ export function SuggestionsPanel({
           own scroll container and steals the sticky thead's "nearest
           scrolling ancestor" — making sticky a no-op. */}
       <div
+        ref={scrollRef}
+        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
         className="flex-1 min-h-24 overflow-y-auto [&_[data-slot=table-container]]:overflow-visible"
         data-tutorial="suggestions-table"
       >
@@ -1264,76 +1407,24 @@ export function SuggestionsPanel({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {sortedSuggestions.map((entry) => (
-                <TableRow
+              {win.topPad > 0 && (
+                <tr aria-hidden style={{ height: win.topPad }}>
+                  <td colSpan={5} style={{ padding: 0, border: 0 }} />
+                </tr>
+              )}
+              {sortedSuggestions.slice(win.startIdx, win.endIdx).map((entry) => (
+                <SuggestionRow
                   key={entry.originalIndex}
-                  onClick={() => {
-                    navigateToSuggestion(entry.suggestion);
-                    setSelectedIdx(entry.originalIndex);
-                  }}
-                  className={cn(
-                    "cursor-pointer border-b-0",
-                    entry.originalIndex === selectedIdx ||
-                      (entry.suggestion.video === currentVideo &&
-                        entry.suggestion.frameIdx === frameIdx)
-                      ? "bg-orange-500/10 border-l-2 border-l-orange-500 text-foreground"
-                      : "hover:bg-muted/50 text-foreground"
-                  )}
-                >
-                  <TableCell className="py-0.5 px-2 text-xs overflow-hidden">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="block truncate">
-                          {basename(entry.suggestion.video.filename)}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent side="left">
-                        {basename(entry.suggestion.video.filename)}
-                      </TooltipContent>
-                    </Tooltip>
-                  </TableCell>
-                  <TableCell className="py-0.5 px-2 text-xs text-right tabular-nums">
-                    {entry.suggestion.frameIdx}
-                  </TableCell>
-                  <TableCell className="py-0.5 px-2 text-xs text-right tabular-nums text-muted-foreground">
-                    {entry.suggestion.group || "0"}
-                  </TableCell>
-                  <TableCell className="py-0.5 px-1 text-xs text-center">
-                    {entry.hasLabels && (
-                      <span
-                        className={cn(
-                          "inline-block w-2 h-2 rounded-full",
-                          entry.isNegative ? "bg-red-500" : "bg-green-500",
-                        )}
-                        title={entry.isNegative ? "Negative (background) frame" : "Has user labels"}
-                      />
-                    )}
-                  </TableCell>
-                  <TableCell className="py-0.5 px-2 text-xs text-right tabular-nums text-muted-foreground">
-                    {entry.score ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className="cursor-help underline decoration-dotted decoration-muted-foreground/50 underline-offset-2">
-                            {entry.score.mean.toFixed(2)}
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent side="left">
-                          <div className="tabular-nums">
-                            Instances:{" "}
-                            {entry.score.scores
-                              .map((s) => s.toFixed(2))
-                              .join(", ")}
-                            <br />
-                            min {entry.score.min.toFixed(2)}
-                          </div>
-                        </TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      "--"
-                    )}
-                  </TableCell>
-                </TableRow>
+                  entry={entry}
+                  selected={entry.originalIndex === selectedIdx}
+                  onSelect={selectEntry}
+                />
               ))}
+              {win.bottomPad > 0 && (
+                <tr aria-hidden style={{ height: win.bottomPad }}>
+                  <td colSpan={5} style={{ padding: 0, border: 0 }} />
+                </tr>
+              )}
             </TableBody>
           </Table>
         )}

@@ -149,6 +149,7 @@ export function buildRunInferenceSpecs(
 const HEAD_TYPES_TO_MODEL_TYPE: Array<{ headTypes: string[]; modelType: ModelType }> = [
   { headTypes: ["centroid", "centered_instance"], modelType: "top_down" },
   { headTypes: ["single_instance"], modelType: "single_animal" },
+  { headTypes: ["centroid"], modelType: "centroid" },
   { headTypes: ["bottomup"], modelType: "bottom_up" },
   { headTypes: ["multi_class_bottomup"], modelType: "bottom_up_id" },
   { headTypes: ["centroid", "multi_class_topdown"], modelType: "top_down_id" },

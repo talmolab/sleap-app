@@ -18,7 +18,7 @@
  * {@link anomalyVerdict} combines them. Frame-level checks, chirality, ordering
  * and pose-split live in the rule-based labelQc.ts, not here.
  */
-import type { Labels, LabeledFrame, Instance } from "@/types";
+import type { Labels, LabeledFrame, Instance, Skeleton } from "@/types";
 import {
   cleanFeatureRow,
   LabelQCDetector,
@@ -26,7 +26,7 @@ import {
   type AsyncComputeOptions,
 } from "./detector";
 import { analyzerFromSkeleton } from "./skeletonIo";
-import { distinctSkeletonCount } from "@/lib/skeletonStructure";
+import { sameSkeletonStructure } from "@/lib/skeletonStructure";
 import { makeQCConfig, type QcConfig } from "./config";
 import { topIssue, confidence, issueForFeature, DIRECTIONAL_FEATURES } from "./explain";
 import type { AttributionEntry } from "./baseline";
@@ -102,6 +102,8 @@ export interface AnomalyResult {
    * or the instance wasn't scored. Absent on results not computed here.
    */
   rescore?: (videoIdx: number, frameIdx: number, instIdx: number, pose: Pose) => AnomalyInstance | null;
+  /** Several skeletons: those not scored (1-node skeletons have no pose geometry). */
+  skippedSkeletons?: string[];
 }
 
 /** How one instance reads once both scores are combined. */
@@ -159,25 +161,62 @@ function capReference(n: number, max: number): boolean[] {
 interface FrameRef {
   videoIdx: number;
   frameIdx: number;
-  count: number;
+  /** Indices (in the frame's picked instances) of the poses scored, in row order. */
+  idxs: number[];
 }
 
 /** Walk the labels once: frames (in a stable order) + the flat pose list whose
- *  row order aligns with the feature matrix. Shared by the sync + async paths. */
+ *  row order aligns with the feature matrix. Shared by the sync + async paths.
+ *  With `skeleton`, only that skeleton's instances (identical copies included)
+ *  are scored; `instIdx` stays the index among all of the frame's picks. */
 function gather(
   labels: Labels,
   pick: (lf: LabeledFrame) => Instance[],
+  skeleton: Skeleton | null = null,
 ): { frames: FrameRef[]; allPoses: Pose[] } {
   const frames: FrameRef[] = [];
   const allPoses: Pose[] = [];
   labels.videos.forEach((video, videoIdx) => {
     for (const lf of labels.find({ video })) {
-      const poses = pick(lf).map(qcPose);
-      frames.push({ videoIdx, frameIdx: lf.frameIdx, count: poses.length });
-      allPoses.push(...poses);
+      const idxs: number[] = [];
+      pick(lf).forEach((inst, i) => {
+        if (skeleton && !sameSkeletonStructure(inst.skeleton, skeleton)) return;
+        idxs.push(i);
+        allPoses.push(qcPose(inst));
+      });
+      frames.push({ videoIdx, frameIdx: lf.frameIdx, idxs });
     }
   });
   return { frames, allPoses };
+}
+
+/**
+ * The skeletons Label QC fits a pose model for: one per structurally distinct
+ * skeleton the picked instances use, in project order, when there are several
+ * (a 1-node skeleton, e.g. a pellet centroid, has no pose geometry to model
+ * and is left out). With one (or none) in use, `scored` is just that skeleton,
+ * scored over every picked instance as before.
+ */
+export function qcSkeletonGroups(
+  labels: Labels,
+  pick: (lf: LabeledFrame) => Instance[] = (lf) => lf.userInstances,
+): { several: boolean; scored: Skeleton[]; skipped: Skeleton[] } {
+  const used: Skeleton[] = [];
+  for (const lf of labels.labeledFrames)
+    for (const inst of pick(lf))
+      if (!used.some((sk) => sameSkeletonStructure(sk, inst.skeleton))) used.push(inst.skeleton);
+  // One skeleton in use (an unused second one doesn't count): as before.
+  if (used.length <= 1) return { several: false, scored: [used[0] ?? labels.skeletons[0]], skipped: [] };
+  const order = (sk: Skeleton) => {
+    const i = labels.skeletons.findIndex((p) => sameSkeletonStructure(p, sk));
+    return i < 0 ? Infinity : i;
+  };
+  used.sort((a, b) => order(a) - order(b));
+  return {
+    several: true,
+    scored: used.filter((sk) => sk.nodeNames.length >= 2),
+    skipped: used.filter((sk) => sk.nodeNames.length < 2),
+  };
 }
 
 /** GMM score, issue and blamed node for one feature row (raw + cleaned). */
@@ -274,8 +313,7 @@ function makeRescore(det: LabelQCDetector, frames: FrameRef[], allPoses: Pose[])
   const rows = new Map<string, number>();
   let row = 0;
   for (const f of frames)
-    for (let instIdx = 0; instIdx < f.count; instIdx++, row++)
-      rows.set(`${f.videoIdx}:${f.frameIdx}:${instIdx}`, row);
+    for (const instIdx of f.idxs) rows.set(`${f.videoIdx}:${f.frameIdx}:${instIdx}`, row++);
   const fitIdx = new Map(det.fitRows.map((r, i) => [r, i]));
   return (videoIdx, frameIdx, instIdx, pose) => {
     const r = rows.get(`${videoIdx}:${frameIdx}:${instIdx}`);
@@ -293,28 +331,76 @@ function fitMaskFor(config: QcConfig, n: number): boolean[] | null {
   return n > max ? capReference(n, max) : null;
 }
 
-/** The scorer fits one pose model on one skeleton's poses; with several
- *  skeletons it would mix e.g. mouse and pellet poses, so refuse clearly. */
-function assertSingleSkeleton(labels: Labels): void {
+/**
+ * Node names of the user instance a QC result is about (`instIdx` counts the
+ * frame's user instances): its own skeleton's, so a pellet's flag names a
+ * pellet node; `fallback` when it can't be found.
+ */
+export function qcInstanceNodeNames(
+  labels: Labels | null | undefined,
+  at: { videoIdx: number; frameIdx: number; instIdx: number },
+  fallback: readonly string[] = [],
+): readonly string[] {
+  const video = labels?.videos[at.videoIdx];
+  if (!labels || !video) return fallback;
+  return labels.find({ video, frameIdx: at.frameIdx })[0]?.userInstances[at.instIdx]?.skeleton.nodeNames ?? fallback;
+}
+
+function assertHasSkeleton(labels: Labels): void {
   if (!labels.skeletons?.length)
     throw new Error("Labels must have at least one skeleton");
-  // Identical duplicate skeleton objects (old files) are fine: points are
-  // positional, so skeletons[0] describes them all.
-  if (distinctSkeletonCount(labels) > 1)
-    throw new Error("Label QC with several skeletons isn't supported yet.");
+}
+
+/**
+ * One result from per-skeleton results (a pose model each, so a mouse is
+ * never judged against pellets): instances in frame order, the first GMM
+ * threshold (the same percentile for every fit), and a rescore that asks the
+ * skeleton whose run scored the instance.
+ */
+function mergeSkeletonResults(parts: AnomalyResult[], skipped: Skeleton[]): AnomalyResult {
+  const instances = parts
+    .flatMap((p) => p.instances)
+    .sort((a, b) => a.videoIdx - b.videoIdx || a.frameIdx - b.frameIdx || a.instIdx - b.instIdx);
+  const rescores = parts.map((p) => p.rescore).filter((r): r is NonNullable<AnomalyResult["rescore"]> => !!r);
+  return {
+    instances,
+    featureNames: [...new Set(parts.flatMap((p) => p.featureNames))],
+    gmmThreshold: parts.find((p) => p.gmmThreshold !== null)?.gmmThreshold ?? null,
+    // Each run knows only its own instances (null for the others).
+    rescore: (v, f, i, pose) => {
+      for (const r of rescores) {
+        const out = r(v, f, i, pose);
+        if (out) return out;
+      }
+      return null;
+    },
+    skippedSkeletons: skipped.map((sk) => sk.name?.trim() || "unnamed skeleton"),
+  };
 }
 
 /** Fit the QC detector over `labels` and score every (selected) instance.
  *  Synchronous — fine for small projects and unit tests; large projects should
  *  use {@link scoreLabelsAnomalyAsync} to keep the UI responsive. */
-export function scoreLabelsAnomaly(
+export function scoreLabelsAnomaly(labels: Labels, options: AnomalyOptions = {}): AnomalyResult {
+  assertHasSkeleton(labels);
+  const groups = qcSkeletonGroups(labels, options.getInstances);
+  if (!groups.several) return scoreSkeleton(labels, groups.scored[0], false, options);
+  return mergeSkeletonResults(
+    groups.scored.map((sk) => scoreSkeleton(labels, sk, true, options)),
+    groups.skipped,
+  );
+}
+
+/** {@link scoreLabelsAnomaly} for one skeleton (`only`: score just its instances). */
+function scoreSkeleton(
   labels: Labels,
-  { config = makeQCConfig(), getInstances }: AnomalyOptions = {},
+  skeleton: Skeleton,
+  only: boolean,
+  { config = makeQCConfig(), getInstances }: AnomalyOptions,
 ): AnomalyResult {
-  assertSingleSkeleton(labels);
-  const analyzer = analyzerFromSkeleton(labels.skeletons[0]);
+  const analyzer = analyzerFromSkeleton(skeleton);
   const pick = getInstances ?? ((lf: LabeledFrame) => lf.userInstances);
-  const { frames, allPoses } = gather(labels, pick);
+  const { frames, allPoses } = gather(labels, pick, only ? skeleton : null);
 
   const det = new LabelQCDetector(config).fit({
     instances: allPoses,
@@ -325,10 +411,12 @@ export function scoreLabelsAnomaly(
   const instances: AnomalyInstance[] = [];
   let row = 0;
   for (const f of frames)
-    for (let instIdx = 0; instIdx < f.count; instIdx++, row++)
+    for (const instIdx of f.idxs) {
       instances.push(
         scoreRow(det, det.rawMatrix[row], det.cleanMatrix[row], allPoses[row], f.videoIdx, f.frameIdx, instIdx),
       );
+      row++;
+    }
   return {
     instances,
     featureNames: det.featureNames,
@@ -349,18 +437,42 @@ export function scoreLabelsAnomaly(
  */
 export async function scoreLabelsAnomalyAsync(
   labels: Labels,
+  options: AnomalyOptions & AsyncComputeOptions = {},
+): Promise<AnomalyResult> {
+  assertHasSkeleton(labels);
+  const groups = qcSkeletonGroups(labels, options.getInstances);
+  if (!groups.several) return scoreSkeletonAsync(labels, groups.scored[0], false, options);
+  // One fit per skeleton, progress split evenly between them.
+  const parts: AnomalyResult[] = [];
+  const n = groups.scored.length;
+  for (let k = 0; k < n; k++) {
+    parts.push(
+      await scoreSkeletonAsync(labels, groups.scored[k], true, {
+        ...options,
+        onProgress: (f) => options.onProgress?.((k + f) / n),
+      }),
+    );
+  }
+  options.onProgress?.(1);
+  return mergeSkeletonResults(parts, groups.skipped);
+}
+
+/** {@link scoreLabelsAnomalyAsync} for one skeleton (`only`: score just its instances). */
+async function scoreSkeletonAsync(
+  labels: Labels,
+  skeleton: Skeleton,
+  only: boolean,
   {
     config = makeQCConfig(),
     getInstances,
     onProgress,
     signal,
     batchSize = 256,
-  }: AnomalyOptions & AsyncComputeOptions = {},
+  }: AnomalyOptions & AsyncComputeOptions,
 ): Promise<AnomalyResult> {
-  assertSingleSkeleton(labels);
-  const analyzer = analyzerFromSkeleton(labels.skeletons[0]);
+  const analyzer = analyzerFromSkeleton(skeleton);
   const pick = getInstances ?? ((lf: LabeledFrame) => lf.userInstances);
-  const { frames, allPoses } = gather(labels, pick);
+  const { frames, allPoses } = gather(labels, pick, only ? skeleton : null);
   onProgress?.(0.05);
 
   const det = new LabelQCDetector(config);
@@ -376,7 +488,7 @@ export async function scoreLabelsAnomalyAsync(
   const n = allPoses.length || 1;
   let row = 0;
   for (const f of frames) {
-    for (let instIdx = 0; instIdx < f.count; instIdx++) {
+    for (const instIdx of f.idxs) {
       if (signal?.aborted)
         throw new DOMException("QC analysis cancelled", "AbortError");
       instances.push(

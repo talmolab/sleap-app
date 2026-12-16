@@ -141,6 +141,15 @@ interface TrainingConfigDialogProps {
    * identical behavior to before (reads the open project).
    */
   labelsOverride?: Labels;
+  /**
+   * Training several skeletons: one switcher tab per ticked skeleton (as in
+   * the Inference Configuration window). Picking one shows that skeleton's
+   * own settings here and in the panel.
+   */
+  skeletonTabs?: { value: string; label: string }[];
+  /** The `skeletonTabs` value being edited. */
+  activeSkeleton?: string;
+  onSkeletonChange?: (value: string) => void;
   /** Launcher wizard: fetches the receptive-field preview's frame from the worker when `labelsOverride`'s video can't be decoded here (see `ModelStatsPreview`'s `remoteFrame`). */
   remoteFrame?: (videoIndex: number, frameIdx: number) => Promise<PreviewFrame>;
   /** See {@link TrainingConfigActions}. Absent -> identical behavior to before (writes `useTrainingStore` directly). */
@@ -167,6 +176,7 @@ const MODEL_TYPE_LABELS: Record<ModelType, string> = {
   top_down_bbox: "Top-Down (Box Crops)",
   top_down_bbox_id: "Top-Down + ID (Box Crops)",
   embedding: "Re-ID Embedding",
+  centroid: "Centroid only",
 };
 
 const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
@@ -179,6 +189,7 @@ const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
   top_down_bbox: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "centered-instance confidence map" model that predicts node locations inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs sleap-nn 0.3.5 or newer.',
   top_down_bbox_id: 'This pipeline uses two models: a "box detector" model to find a box around each animal in the frame, and a "top-down identity" model that predicts node locations and classifies identity inside each box, cropped and resized so animals of different sizes fill the crop the same way. Needs tracks (identities) on the labeled animals, and sleap-nn 0.3.5 or newer.',
   embedding: 'This pipeline trains a single "re-ID embedding" model that turns each animal\'s crop into an appearance vector, so animals that look alike end up close together. It predicts no poses: at inference it adds the vectors to existing detections for appearance tracking. It learns from tracks (the same track is the same animal), or self-supervised from augmented views. Needs sleap-nn 0.3.4 or newer.',
+  centroid: 'This pipeline uses a single "centroid" model that predicts one point per animal: its anchor node, or the center of its labeled nodes. For a 1-node skeleton (a pellet, a food port) that point is its whole pose. Offered when training several skeletons.',
 };
 
 const PIPELINE_NAV = [
@@ -1990,6 +2001,9 @@ export function TrainingConfigDialog({
   remoteFrame,
   configActions,
   mode = "project",
+  skeletonTabs,
+  activeSkeleton,
+  onSkeletonChange,
 }: TrainingConfigDialogProps) {
   const post = onPostInferenceChange ? postInference : undefined;
   const setPost = (patch: Partial<PostTrainingInferenceSettings>) => {
@@ -1998,6 +2012,11 @@ export function TrainingConfigDialog({
   const pipelineScrollRef = useRef<HTMLDivElement>(null);
   const headScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [activeTab, setActiveTab] = useState("pipeline");
+  // Another skeleton's settings may not have the open model tab (Top-Down's
+  // Centered Instance on a Centroid only skeleton): fall back to Pipeline.
+  useEffect(() => {
+    if (activeTab !== "pipeline" && !configs.some((c) => c.slot === activeTab)) setActiveTab("pipeline");
+  }, [activeTab, configs]);
   const [searchQuery, setSearchQuery] = useState("");
   const [view] = useFullConfigView();
   const condensed = view === "condensed";
@@ -2179,6 +2198,27 @@ export function TrainingConfigDialog({
               </span>
             </div>
           </div>
+
+          {/* Several skeletons: whose settings these are */}
+          {skeletonTabs && skeletonTabs.length > 0 && activeSkeleton !== undefined && onSkeletonChange && (
+            <div className="flex items-center gap-2 px-6 py-1.5 border-b shrink-0" data-testid="training-config-skeleton-switcher">
+              <span className="text-sm text-muted-foreground shrink-0">Skeleton:</span>
+              <Tabs value={activeSkeleton} onValueChange={onSkeletonChange}>
+                <TabsList className="h-7">
+                  {skeletonTabs.map((t) => (
+                    <TabsTrigger
+                      key={t.value}
+                      value={t.value}
+                      className="text-xs h-6 px-3 data-[state=active]:font-semibold data-[state=active]:text-green-600 dark:data-[state=active]:text-green-400"
+                      data-testid={`training-config-skeleton-tab-${t.label}`}
+                    >
+                      {t.label}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            </div>
+          )}
 
           {/* Field search — full-width row snug below the header */}
           <div className="relative px-6 py-2 border-b shrink-0">

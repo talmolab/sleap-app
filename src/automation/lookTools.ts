@@ -26,6 +26,7 @@ import {
 import { textResult, type JsonSchema, type Tool } from "./registry";
 import type { BBox } from "./coords";
 import { bytesToBase64 } from "./bytes";
+import { MAX_REFERENCE_FRAMES, protocolFor, useLabelingProtocolStore } from "@/stores/labelingProtocolStore";
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -333,7 +334,8 @@ export const listVideosTool: Tool = {
 export const getSkeletonTool: Tool = {
   name: "get_skeleton",
   level: "look",
-  description: "The skeleton(s): node names in order, edges and left/right symmetry pairs, by node name.",
+  description:
+    "The skeleton(s): node names in order, edges and left/right symmetry pairs, by node name, plus each skeleton's labeling protocol when it has one: descriptions (node name → where that keypoint goes) and labeling_notes. Follow them when placing nodes. reference_frames: frames the user labeled, to study as examples of how they place each node before labeling (render_frame shows their labels, get_frame their positions); empty when they have none or chose not to share them, and then label from the descriptions alone.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { title: "Get the skeleton", readOnlyHint: true, openWorldHint: false },
   async handler() {
@@ -345,10 +347,28 @@ export const getSkeletonTool: Tool = {
         nodes: s.nodeNames,
         edges: s.edgeIndices.map(([a, b]) => [s.nodeNames[a], s.nodeNames[b]]),
         symmetries: s.symmetryNames,
+        descriptions: protocolFor(s).nodes,
+        labeling_notes: protocolFor(s).notes || null,
       })),
+      reference_frames: useLabelingProtocolStore.getState().shareExamples ? referenceFrames(labels) : [],
     });
   },
 };
+
+/**
+ * Up to `max` frames with user labels, spread evenly over all of them (in
+ * video then frame order), so the examples cover the videos and the poses
+ * the user labeled rather than one stretch of one video.
+ */
+export function referenceFrames(labels: Labels, max = MAX_REFERENCE_FRAMES): { video: number; frame: number; user: number }[] {
+  const all = labels.labeledFrames
+    .filter((lf) => lf.userInstances.length > 0)
+    .map((lf) => ({ video: labels.videos.indexOf(lf.video), frame: lf.frameIdx, user: lf.userInstances.length }))
+    .filter((f) => f.video >= 0)
+    .sort((a, b) => a.video - b.video || a.frame - b.frame);
+  if (all.length <= max) return all;
+  return Array.from({ length: max }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / max)]);
+}
 
 const FILTERS = ["labeled", "user", "predicted", "suggested", "negative", "qc"] as const;
 type FrameFilter = (typeof FILTERS)[number];

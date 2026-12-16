@@ -213,7 +213,7 @@ describe("SuggestionsPanel controls (#159)", () => {
     ).toBeInTheDocument();
   });
 
-  it("status line + labeled dot update on label edit (overlayVersion), no remount (#159 AC4)", async () => {
+  it("status line + labeled dot update on label edit (editSeq), no remount (#159 AC4)", async () => {
     const { labels, skeleton, video } = makeProject();
     labels.suggestions = [{ video, frameIdx: 7 } as SuggestionFrame];
     useAppStore.getState().setLabels(labels, "test.slp");
@@ -231,13 +231,13 @@ describe("SuggestionsPanel controls (#159)", () => {
     ).toBe(0);
 
     // Simulate labeling that frame on the canvas: seed a user (non-predicted)
-    // Instance on its LabeledFrame, then bump the overlay-change signal. The
-    // panel subscribes to overlayVersion, so it must re-render WITHOUT a remount.
+    // Instance on its LabeledFrame, then mark the project changed as every edit
+    // does. The panel subscribes to editSeq, so it re-renders WITHOUT a remount.
     act(() => {
       const lf = new LabeledFrame({ video, frameIdx: 7 });
       lf.instances.push(Instance.empty({ skeleton }));
       labels.labeledFrames.push(lf);
-      useAppStore.getState().bumpOverlayVersion();
+      useAppStore.getState().markChanged();
     });
 
     await waitFor(() => {
