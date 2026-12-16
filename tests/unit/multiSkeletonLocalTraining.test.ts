@@ -189,6 +189,30 @@ describe("local skeleton queue", () => {
     expect(st.models.map((m) => m.label)).toEqual(["pellet · Centroid", "pellet · Centered Instance"]);
   });
 
+  it("each skeleton trains with its own settings: mouse Top-Down, pellet Centroid only", async () => {
+    const { labels } = makeTwoSkeletonProject();
+    useAppStore.getState().setLabels(labels, "arena.slp", "/data/arena.slp");
+    const runNames: string[] = [];
+    runTrainingMock.mockImplementation(async (_yaml: string, _labelsPath: string, runName: string) => {
+      runNames.push(runName);
+      return { success: true, command: "", modelPath: `/data/models/${runName}` };
+    });
+    const mouse = useTrainingStore.getState().config;
+    const pellet = { ...mouse, modelType: "centroid" as const, configs: mouse.configs.filter((c) => c.slot === "centroid") };
+    const entries = buildSkeletonTrainingQueue(labels, (tag) => ({ modelType: tag === "pellet" ? "centroid" : "top_down" }));
+    await useTrainingStore.getState().startSkeletonQueue(
+      skeletonRunsFor(entries, (tag) => (tag === "pellet" ? pellet : mouse)),
+    );
+    expect(runNames).toHaveLength(3);
+    expect(runNames[0]).toMatch(/\.mouse\.centroid\./);
+    expect(runNames[1]).toMatch(/\.mouse\.centered_instance\./);
+    expect(runNames[2]).toMatch(/\.pellet\.centroid\./);
+    const st = useTrainingStore.getState();
+    expect(st.status).toBe("completed");
+    expect(st.modelOutputDirs).toHaveLength(3);
+    expect(st.models.map((m) => m.label)).toEqual(["pellet · Centroid"]);
+  });
+
   it("a failed skeleton stops the queue", async () => {
     const { labels } = makeTwoSkeletonProject();
     useAppStore.getState().setLabels(labels, "arena.slp", "/data/arena.slp");

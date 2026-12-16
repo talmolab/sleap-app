@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from "../bun-test";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { emptyModelProgress, useTrainingStore } from "@/stores/trainingStore";
@@ -32,6 +32,7 @@ function renderWith(labels: Labels) {
 afterEach(() => {
   cleanup();
   useAppStore.setState(useAppStore.getInitialState());
+  useTrainingStore.getState().reset();
   useTrainingStore.setState({ status: "idle", skeletonQueue: null });
 });
 
@@ -42,6 +43,22 @@ describe("Training panel on a multi-skeleton project", () => {
     expect(screen.getByTestId("skeleton-queue")).toBeTruthy();
     expect(screen.getByTestId("skeleton-queue-mouse")).toBeTruthy();
     expect(screen.getByTestId("skeleton-queue-pellet")).toBeTruthy();
+  });
+
+  it("lists the skeletons to train with their order and own model types (layout A)", async () => {
+    renderWith(makeTwoSkeletonProject().labels);
+    // The 1-node pellet starts as Centroid only; the mouse keeps the panel's model type.
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Centroid only"));
+    expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Top-Down");
+    expect(screen.getByTestId("skeleton-queue-position-mouse").textContent).toBe("1");
+    expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("2");
+    expect(screen.getByTestId("skeleton-order-line").textContent).toBe("1. mouse (Top-Down) → 2. pellet (Centroid only)");
+    expect(screen.getByText(/\(2 skeletons, 3 models\)/)).toBeTruthy();
+    // Moving the pellet up reorders the training.
+    fireEvent.click(screen.getByLabelText("Move pellet up"));
+    expect(screen.getByTestId("skeleton-order-line").textContent).toBe("1. pellet (Centroid only) → 2. mouse (Top-Down)");
+    // The panel shows the mouse's settings to start with.
+    expect(useTrainingStore.getState().settingsSkeleton).toBe("mouse");
   });
 
   it("shows each skeleton's queue status while a queue runs", () => {

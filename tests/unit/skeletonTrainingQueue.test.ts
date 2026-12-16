@@ -9,6 +9,10 @@ import { PredictedInstance, Track } from "@talmolab/sleap-io.js";
 import {
   anchorPartForSkeleton,
   buildSkeletonTrainingQueue,
+  modelCountFor,
+  moveInOrder,
+  orderedEntries,
+  skeletonOrderLine,
   skeletonModelLabel,
   skeletonQueueModelGroups,
   skeletonQueueSummary,
@@ -18,8 +22,8 @@ import {
   type SkeletonQueueRunStatus,
   type SkeletonQueueState,
 } from "@/lib/skeletonTrainingQueue";
-import { emptyModelProgress, useTrainingStore } from "@/stores/trainingStore";
-import type { LocalTrainingOptions, ModelProgress, RemoteTrainingOptions } from "@/stores/trainingStore";
+import { defaultHyperparams, emptyModelProgress, useTrainingStore } from "@/stores/trainingStore";
+import type { ConfigFile, LocalTrainingOptions, ModelProgress, RemoteTrainingOptions } from "@/stores/trainingStore";
 import { makeDuplicateSkeletonProject, makeTwoSkeletonProject } from "./multiSkeletonFixture";
 
 describe("buildSkeletonTrainingQueue", () => {
@@ -49,11 +53,29 @@ describe("buildSkeletonTrainingQueue", () => {
     expect(q[1].problem).toMatch(/tracked/);
   });
 
-  it("refuses box model types (boxes belong to no skeleton)", () => {
+  it("allows box models per skeleton, unless they read drawn boxes", () => {
     const { labels } = makeTwoSkeletonProject();
-    for (const t of ["bbox", "top_down_bbox", "top_down_bbox_id"]) {
-      expect(buildSkeletonTrainingQueue(labels, t).every((e) => !!e.problem)).toBe(true);
+    // (Top-Down + ID box crops also needs tracks; this project has none.)
+    for (const t of ["bbox", "top_down_bbox"]) {
+      const q = buildSkeletonTrainingQueue(labels, (tag) => ({ modelType: tag === "mouse" ? t : "centroid" }));
+      expect(q[0].problem).toBeNull();
     }
+    const drawn = buildSkeletonTrainingQueue(labels, () => ({ modelType: "bbox", drawnBoxes: true }));
+    expect(drawn[0].problem).toMatch(/Drawn boxes/);
+  });
+
+  it("each skeleton has its own model type; a 1-node one with a body model gets a warning", () => {
+    const { labels } = makeTwoSkeletonProject();
+    const own = buildSkeletonTrainingQueue(labels, (tag) => ({ modelType: tag === "mouse" ? "top_down" : "centroid" }));
+    expect(own.map((e) => [e.name, e.nodeCount, e.modelType, e.warning])).toEqual([
+      ["mouse", 3, "top_down", null],
+      ["pellet", 1, "centroid", null],
+    ]);
+    const same = buildSkeletonTrainingQueue(labels, "top_down");
+    expect(same[1].warning).toMatch(/1-node skeleton/);
+    expect(same[1].problem).toBeNull();
+    // Centroid only on a skeleton with a body: one point, which inference won't run.
+    expect(buildSkeletonTrainingQueue(labels, "centroid")[0].warning).toMatch(/only for 1-node skeletons/);
   });
 
   it("flags a skeleton that only has predictions", () => {
@@ -260,5 +282,94 @@ describe("queue results and the Stop Early prompt", () => {
     expect(skeletonQueueSummary(q, [model("completed"), model("completed")])).toBe(
       "2 models for 1 skeleton trained. pellet and food were not trained.",
     );
+  });
+});
+
+describe("training order", () => {
+  const e = (tag: string, modelType = "top_down") => ({ tag, name: tag, modelType });
+  it("sorts by the order, unknown skeletons last in project order", () => {
+    expect(orderedEntries([e("a"), e("b"), e("c")], ["c", "a"]).map((x) => x.tag)).toEqual(["c", "a", "b"]);
+  });
+  it("moves a skeleton up or down, not past the ends", () => {
+    expect(moveInOrder(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
+    expect(moveInOrder(["a", "b", "c"], "a", -1)).toEqual(["a", "b", "c"]);
+    expect(moveInOrder(["a", "b", "c"], "a", 1)).toEqual(["b", "a", "c"]);
+  });
+  it("writes the order line and counts models", () => {
+    expect(skeletonOrderLine([e("mouse"), e("pellet", "centroid")])).toBe("1. mouse (Top-Down) → 2. pellet (Centroid only)");
+    expect(modelCountFor("top_down")).toBe(2);
+    expect(modelCountFor("centroid")).toBe(1);
+    expect(modelCountFor("single_animal")).toBe(1);
+  });
+  it("gives each run its own settings when given", () => {
+    const entries = buildSkeletonTrainingQueue(makeTwoSkeletonProject().labels, "top_down");
+    const cfg = { modelType: "centroid" as const, configs: [], trainingLabelsPath: "", validationLabelsPath: "" };
+    const runs = skeletonRunsFor(entries, (tag) => (tag === "pellet" ? cfg : undefined));
+    expect(runs[0].config).toBeUndefined();
+    expect(runs[1].config).toBe(cfg);
+  });
+});
+
+describe("per-skeleton settings", () => {
+  afterEach(() => useTrainingStore.getState().reset());
+  const entries = [
+    { tag: "mouse", name: "mouse", nodeCount: 3 },
+    { tag: "pellet", name: "pellet", nodeCount: 1 },
+    { tag: "rat", name: "rat", nodeCount: 5 },
+  ];
+  const cf = (slot: string, runName = ""): ConfigFile => ({
+    filename: `${slot}.yaml`,
+    content: "",
+    modelType: slot,
+    slot,
+    hyperparams: { ...defaultHyperparams, runName },
+    originalHyperparams: { ...defaultHyperparams },
+    hasTrainedModel: false,
+    checkpointPath: null,
+  });
+
+  it("a new 1-node skeleton starts as Centroid only; others copy the shown skeleton's", () => {
+    const s = useTrainingStore.getState();
+    s.setConfig("modelType", "top_down");
+    s.setConfig("configs", [cf("centroid"), cf("centered_instance")]);
+    s.syncSkeletonSettings(entries);
+    const st = useTrainingStore.getState();
+    expect(st.settingsSkeleton).toBe("mouse");
+    expect(st.config.modelType).toBe("top_down");
+    expect(st.skeletonSettings.pellet).toEqual({ config: expect.objectContaining({ modelType: "centroid", configs: [] }), startedFrom: null });
+    expect(st.skeletonSettings.rat.config.modelType).toBe("top_down");
+    expect(st.skeletonSettings.rat.startedFrom).toBe("mouse");
+    // A copy: editing the rat's doesn't reach the mouse's.
+    expect(st.skeletonSettings.rat.config.configs[0].hyperparams).not.toBe(st.config.configs[0].hyperparams);
+    expect(st.skeletonOrder).toEqual(["mouse", "pellet", "rat"]);
+  });
+
+  it("switching skeletons swaps the settings; labels files and a typed run name are shared", () => {
+    const s = useTrainingStore.getState();
+    s.setConfig("modelType", "top_down");
+    s.setConfig("configs", [cf("centroid"), cf("centered_instance")]);
+    s.syncSkeletonSettings(entries);
+    useTrainingStore.getState().patchSkeletonConfig("pellet", {
+      ...useTrainingStore.getState().skeletonSettings.pellet.config,
+      configs: [cf("centroid")],
+    });
+    useTrainingStore.getState().updateConfigHyperparams("centroid", { maxEpochs: 7, runName: "exp1" });
+    useTrainingStore.getState().showSkeletonSettings("pellet");
+    let st = useTrainingStore.getState();
+    expect(st.settingsSkeleton).toBe("pellet");
+    expect(st.config.modelType).toBe("centroid");
+    expect(st.config.configs[0].hyperparams.maxEpochs).not.toBe(7);
+    expect(st.config.configs[0].hyperparams.runName).toBe("exp1");
+    useTrainingStore.getState().showSkeletonSettings("mouse");
+    st = useTrainingStore.getState();
+    expect(st.config.modelType).toBe("top_down");
+    expect(st.config.configs.find((c) => c.slot === "centroid")!.hyperparams.maxEpochs).toBe(7);
+  });
+
+  it("reset forgets the per-skeleton settings", () => {
+    useTrainingStore.getState().syncSkeletonSettings(entries);
+    useTrainingStore.getState().reset();
+    expect(useTrainingStore.getState().skeletonSettings).toEqual({});
+    expect(useTrainingStore.getState().settingsSkeleton).toBeNull();
   });
 });

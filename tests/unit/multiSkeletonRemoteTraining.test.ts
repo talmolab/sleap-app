@@ -115,6 +115,24 @@ describe("remote training queue, one run per skeleton", () => {
     expect(st.log.some((l) => l.includes("pellet: skeleton 2 of 2"))).toBe(true);
   });
 
+  it("trains each skeleton with its own settings: the pellet as Centroid only", async () => {
+    const { labels } = setUp();
+    const shared = useTrainingStore.getState().config;
+    const pellet = {
+      ...shared,
+      modelType: "centroid" as const,
+      configs: [{ ...shared.configs[0], filename: "c.yaml", modelType: "centroid", slot: "centroid" }],
+    };
+    const runs = skeletonRunsFor(
+      buildSkeletonTrainingQueue(labels, (tag) => ({ modelType: tag === "pellet" ? "centroid" : "single_animal" })),
+      (tag) => (tag === "pellet" ? pellet : undefined),
+    );
+    await useTrainingStore.getState().startSkeletonQueue(runs, { remote: true, workerId: "w", labelsSource: "window" });
+    const specs = submitted as Extract<JobSpec, { type: "train" }>[];
+    expect(specs.map((s) => s.model_types)).toEqual([["single_instance"], ["centroid"]]);
+    expect(/run_name: (\S+)/.exec(specs[1].config_contents[0])?.[1]).toMatch(/\.pellet\.centroid\./);
+  });
+
   it("refuses a worker-side labels file inside a skeleton queue", async () => {
     const { labels } = setUp();
     const runs = skeletonRunsFor(buildSkeletonTrainingQueue(labels, "single_animal"));

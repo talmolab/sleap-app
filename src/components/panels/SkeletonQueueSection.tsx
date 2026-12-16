@@ -1,16 +1,21 @@
 /**
- * The Training panel's skeleton list on a project with several skeletons:
- * which skeletons Start trains (one run each, in this order), why a skeleton
- * can't train with the chosen model type, and — while or after a queue runs —
- * how far each skeleton's run got.
+ * The Training panel's "Skeletons to train" list on a project with several
+ * skeletons (layout A): tick a skeleton to train it, its place in the
+ * training order, its model type, and up/down buttons to reorder (the order
+ * is set at training time, not saved). Below it, "Settings for [skeleton]"
+ * picks whose Model Type & Configs, Data and Hyperparameters the panel shows.
+ * While or after a queue runs, each row says how far its run got.
  */
 
-import { Check, Circle, Loader2, Minus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Circle, Loader2, Minus, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import type {
-  SkeletonQueueEntry,
-  SkeletonQueueRunStatus,
-  SkeletonQueueState,
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  trainingModelTypeLabel,
+  type SkeletonQueueEntry,
+  type SkeletonQueueRunStatus,
+  type SkeletonQueueState,
 } from "@/lib/skeletonTrainingQueue";
 
 const STATUS_LABEL: Record<SkeletonQueueRunStatus, string> = {
@@ -41,14 +46,25 @@ export function SkeletonQueueSection({
   entries,
   unpicked,
   onToggle,
+  onMove,
+  settingsTag,
+  onShowSettings,
+  startedFrom,
   queue,
   disabled,
   workerFile,
 }: {
+  /** Every skeleton, in training order. */
   entries: readonly SkeletonQueueEntry[];
   /** Tags of skeletons the user unticked. */
   unpicked: ReadonlySet<string>;
   onToggle: (tag: string, picked: boolean) => void;
+  onMove: (tag: string, by: -1 | 1) => void;
+  /** The skeleton whose settings the panel shows. */
+  settingsTag: string | null;
+  onShowSettings: (tag: string) => void;
+  /** "Started from mouse's settings": the shown skeleton's settings were copied from it. */
+  startedFrom: string | null;
   /** The store's queue (running, or the last one's summary), or null. */
   queue: SkeletonQueueState | null;
   /** A run is going: the list is read-only. */
@@ -65,30 +81,43 @@ export function SkeletonQueueSection({
     );
   }
   const statusOf = (tag: string) => queue?.runs.find((r) => r.tag === tag)?.status ?? null;
+  const isPicked = (e: SkeletonQueueEntry) => !e.problem && !unpicked.has(e.tag);
+  const picked = entries.filter(isPicked);
+  const shown = entries.find((e) => e.tag === settingsTag) ?? null;
   return (
-    <div className="space-y-1" data-testid="skeleton-queue">
-      <span className="text-[10px] text-muted-foreground">
-        Skeletons — one training run each, in this order
-      </span>
-      <ul className="space-y-0.5">
-        {entries.map((e) => {
+    <div className="space-y-1.5" data-testid="skeleton-queue">
+      <span className="text-[10px] font-medium text-muted-foreground">Skeletons to train</span>
+      <ul className="space-y-0.5 rounded-md border border-border p-1">
+        {entries.map((e, i) => {
           const status = statusOf(e.tag);
-          const picked = !e.problem && !unpicked.has(e.tag);
+          const on = isPicked(e);
+          const position = on ? picked.indexOf(e) + 1 : null;
           return (
             <li key={e.tag} className="text-xs" data-testid={`skeleton-queue-${e.tag}`}>
-              <label className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5">
                 <Checkbox
-                  checked={picked}
+                  checked={on}
                   disabled={disabled || !!e.problem}
                   onCheckedChange={(v) => onToggle(e.tag, v === true)}
                   aria-label={`Train ${e.name}`}
                 />
-                <span className="text-foreground">{e.name}</span>
-                <span className="text-[10px] text-muted-foreground">
-                  {e.userInstances} instance{e.userInstances === 1 ? "" : "s"} · {e.userFrames} frame
-                  {e.userFrames === 1 ? "" : "s"}
+                <span
+                  className="w-3 text-right text-[10px] tabular-nums text-muted-foreground"
+                  data-testid={`skeleton-queue-position-${e.tag}`}
+                >
+                  {position ?? "–"}
                 </span>
-                {status && (
+                <span className={on ? "text-foreground" : "text-muted-foreground"}>{e.name}</span>
+                <span className="text-[10px] text-muted-foreground">
+                  {e.nodeCount} node{e.nodeCount === 1 ? "" : "s"}
+                </span>
+                <span
+                  className="rounded bg-muted px-1 text-[10px] text-muted-foreground"
+                  data-testid={`skeleton-queue-type-${e.tag}`}
+                >
+                  {trainingModelTypeLabel(e.modelType)}
+                </span>
+                {status ? (
                   <span
                     className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"
                     data-testid={`skeleton-queue-status-${e.tag}`}
@@ -96,18 +125,67 @@ export function SkeletonQueueSection({
                     <StatusIcon status={status} />
                     {STATUS_LABEL[status]}
                   </span>
+                ) : (
+                  <span className="ml-auto flex">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-5 w-5"
+                      disabled={disabled || i === 0}
+                      onClick={() => onMove(e.tag, -1)}
+                      aria-label={`Move ${e.name} up`}
+                    >
+                      <ArrowUp className="h-3 w-3" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-5 w-5"
+                      disabled={disabled || i === entries.length - 1}
+                      onClick={() => onMove(e.tag, 1)}
+                      aria-label={`Move ${e.name} down`}
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                    </Button>
+                  </span>
                 )}
-              </label>
-              {e.problem && <p className="pl-5 text-[10px] text-yellow-400">{e.problem}</p>}
+              </div>
+              {e.problem && <p className="pl-9 text-[10px] text-yellow-400">{e.problem}</p>}
+              {!e.problem && e.warning && on && (
+                <p className="pl-9 text-[10px] text-yellow-400" data-testid={`skeleton-queue-warning-${e.tag}`}>
+                  ⚠ {e.warning}
+                </p>
+              )}
             </li>
           );
         })}
       </ul>
+      {picked.length > 0 && (
+        <div className="flex items-center gap-1.5">
+          <span className="shrink-0 text-[10px] text-muted-foreground">Settings for</span>
+          <Select value={settingsTag ?? undefined} onValueChange={onShowSettings} disabled={disabled}>
+            <SelectTrigger className="h-7 text-xs" data-testid="skeleton-settings-select">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {picked.map((e) => (
+                <SelectItem key={e.tag} value={e.tag}>
+                  {e.name} · {trainingModelTypeLabel(e.modelType)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      {shown && startedFrom && (
+        <p className="text-[10px] text-muted-foreground" data-testid="skeleton-settings-started-from">
+          Started from {startedFrom}&apos;s settings.
+        </p>
+      )}
       <p className="text-[10px] text-muted-foreground">
-        Each run trains on that skeleton&apos;s instances only; its models are named after it. An
-        anchor node a skeleton doesn&apos;t have falls back to the instance&apos;s center.
-        Inference after training is off: predict with the Inference panel afterwards, which runs
-        each skeleton&apos;s model.
+        Model Type, Data and Hyperparameters below are {shown ? `${shown.name}'s` : "this skeleton's"}; where it
+        runs and the labels file are shared. Each skeleton trains on its own instances. Inference after
+        training is off: predict with the Inference panel afterwards, which runs each skeleton&apos;s model.
       </p>
     </div>
   );
