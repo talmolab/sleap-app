@@ -39,6 +39,7 @@ import {
 import { isBoxPipeline } from "@/platform/inferenceArgs";
 import type { WorkerInfo } from "@/lib/protocolV1/client";
 import { remotePrecisionNote, remotePrecisionOptionBlock } from "@/lib/remoteVersionGuard";
+import { ModelsWindowTabs } from "@/components/models/ModelsWindowTabs";
 import {
   CLASSIC_TRACKER_INFO,
   CLASSIC_TRACKER_METHODS,
@@ -121,6 +122,8 @@ export interface InferenceConfigValues extends TrackerOptions {
 interface InferenceConfigDialogProps {
   open: boolean;
   onClose: () => void;
+  /** Show the Models window's Library / Train / Run tabs (opened from the Inference panel). */
+  showModelsTabs?: boolean;
   values: InferenceConfigValues;
   onUpdate: (updates: Partial<InferenceConfigValues>) => void;
   pipeline: string;
@@ -484,6 +487,7 @@ function NodeMultiSelect({
 export function InferenceConfigDialog({
   open,
   onClose,
+  showModelsTabs = false,
   values: v,
   onUpdate,
   pipeline,
@@ -578,6 +582,7 @@ export function InferenceConfigDialog({
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
               <DialogTitle className="text-base font-semibold">Inference Configuration</DialogTitle>
+              {showModelsTabs && <ModelsWindowTabs active="run" onLeave={onClose} />}
               {skeletonTabs && skeletonTabs.length > 0 && activeSkeleton !== undefined && onSkeletonChange ? (
                 <div className="flex items-center gap-2 min-w-0" data-testid="inference-config-skeleton-switcher">
                   <span className="text-sm text-muted-foreground shrink-0">Skeleton:</span>

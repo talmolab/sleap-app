@@ -896,6 +896,10 @@ export interface AppState extends PoseStyleState {
   boxEvaluationOpen: boolean;
   /** Predict › Detect Boxes dialog (sleap-nn detect-boxes). */
   detectBoxesOpen: boolean;
+  /** Predict › Models: the Models window's Library tab. */
+  modelLibraryOpen: boolean;
+  /** Models ▸ Run Inference: models (and their pipeline) for the Inference panel to take. */
+  inferenceModelsRequest: { pipeline: import("@/stores/inferenceStore").PipelineType; paths: string[] } | null;
   /** Category given to boxes drawn with the Box tool (#659); null = none. */
   defaultBboxCategory: string | null;
   /** Labels › Bounding Boxes › Box Categories dialog. */
@@ -1542,6 +1546,8 @@ export const useAppStore = create<AppState>()(
       bboxFromPosesOpen: false,
       boxEvaluationOpen: false,
       detectBoxesOpen: false,
+      modelLibraryOpen: false,
+      inferenceModelsRequest: null,
       defaultBboxCategory: null,
       boxCategoriesOpen: false,
       bboxPosePreviewPadding: null,

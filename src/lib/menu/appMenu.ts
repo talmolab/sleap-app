@@ -813,6 +813,14 @@ function predictMenu(s: MenuSnapshot): TopMenu {
       { kind: "item", id: "predict.inference", label: "Inference / Run Prediction...", run: () => openWithConfig("inference") },
       { kind: "item", id: "predict.connect", label: "Connect (Remote Training / Inference)...", run: () => store().setConnectWindowOpen(true) },
       SEP,
+      {
+        kind: "item",
+        id: "predict.models",
+        label: "Models...",
+        enabled: s.projectLoaded,
+        title: "Every model next to this project: run it, see its metrics, export it (Library · Train · Run)",
+        run: () => store().set("modelLibraryOpen", true),
+      },
       { kind: "item", id: "predict.exportPackage", label: "Export Labels Package...", enabled: s.projectLoaded, run: () => store().setExportPackageDialogOpen(true) },
       {
         kind: "item",

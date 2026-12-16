@@ -56,6 +56,7 @@ import { DeletePredictionsDialog } from "../dialogs/DeletePredictionsDialog";
 import { BboxesFromPosesDialog } from "../dialogs/BboxesFromPosesDialog";
 import { BoxEvaluationDialog } from "../dialogs/BoxEvaluationDialog";
 import { DetectBoxesDialog } from "../dialogs/DetectBoxesDialog";
+import { ModelLibraryDialog } from "../models/ModelLibraryDialog";
 import { BoxCategoriesDialog } from "../dialogs/BoxCategoriesDialog";
 import { CustomInstanceDeleteDialog } from "../dialogs/CustomInstanceDeleteDialog";
 import { MergeProjectDialog } from "../dialogs/MergeProjectDialog";
@@ -391,6 +392,7 @@ export function AppShell() {
       <BboxesFromPosesDialog />
       <BoxEvaluationDialog />
       <DetectBoxesDialog />
+      <ModelLibraryDialog />
       <BoxCategoriesDialog />
       <CustomInstanceDeleteDialog />
       <DeletePredictionsDialog
