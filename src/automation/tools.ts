@@ -7,6 +7,9 @@
  * in Compare Models' Review disagreements window).
  */
 import { useAppStore } from "@/stores/appStore";
+import { hasMultipleSkeletons } from "@/lib/multiSkeleton";
+import { skeletonLabel } from "@/lib/multiSkeletonInference";
+import type { Skeleton } from "@talmolab/sleap-io.js";
 import { useQcStore } from "@/stores/qcStore";
 import { useModelOverlayStore } from "@/stores/modelOverlayStore";
 import {
@@ -117,7 +120,8 @@ function describeProposal(p: Proposal) {
 function proposalNodeNames(p: Proposal): string[] {
   const labels = useAppStore.getState().labels;
   const inst = proposalInstance(p) ?? correctionResult(p);
-  return inst?.skeleton.nodeNames ?? labels?.skeletons[0]?.nodeNames ?? [];
+  // A proposal names nodes of its own instance; without one, the active skeleton's.
+  return inst?.skeleton.nodeNames ?? useAppStore.getState().skeleton?.nodeNames ?? labels?.skeletons[0]?.nodeNames ?? [];
 }
 
 /** The latest correction proposal for each prediction, keyed by frame and pose. */
@@ -136,7 +140,7 @@ export const getSession: Tool = {
   name: "get_session",
   level: "look",
   description:
-    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges, the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, and which permission levels the user turned on for AI apps (access). Call this first.",
+    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges (every skeleton, when the project has several: e.g. a mouse pose skeleton and a 1-node pellet skeleton; new instances use the active one unless add_instance names another), the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, and which permission levels the user turned on for AI apps (access). Call this first.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { title: "Get SLEAP session", readOnlyHint: true, openWorldHint: false },
   async handler(_args, ctx) {
@@ -152,7 +156,24 @@ export const getSession: Tool = {
     const qcState = qc.labels === labels ? qc.state : "idle";
     let openFlags: number | null = null;
     if (qcState === "done") openFlags = listQcFlags().length;
+    // The active skeleton (what new instances use); the first only when none is.
     const skeleton = app.skeleton ?? labels.skeletons[0];
+    const describeSkeleton = (sk: Skeleton) => ({
+      name: skeletonLabel(sk, labels.skeletons),
+      nodes: sk.nodeNames,
+      edges: sk.edgeIndices.map(([a, b]) => [sk.nodeNames[a], sk.nodeNames[b]]),
+    });
+    let skeletons: (ReturnType<typeof describeSkeleton> & { active: boolean; instances: number })[] | undefined;
+    if (hasMultipleSkeletons(labels, app.skeleton)) {
+      const counts = new Map<Skeleton, number>();
+      for (const lf of labels.labeledFrames)
+        for (const inst of lf.instances) counts.set(inst.skeleton, (counts.get(inst.skeleton) ?? 0) + 1);
+      skeletons = labels.skeletons.map((sk) => ({
+        ...describeSkeleton(sk),
+        active: sk === skeleton,
+        instances: counts.get(sk) ?? 0,
+      }));
+    }
     const proposals = useProposalStore.getState().proposals;
     let predicted = 0;
     let predictedFrames = 0;
@@ -172,12 +193,8 @@ export const getSession: Tool = {
         height: v.shape?.[1] ?? null,
         width: v.shape?.[2] ?? null,
       })),
-      skeleton: skeleton
-        ? {
-            nodes: skeleton.nodeNames,
-            edges: skeleton.edgeIndices.map(([a, b]) => [skeleton.nodeNames[a], skeleton.nodeNames[b]]),
-          }
-        : null,
+      skeleton: skeleton ? describeSkeleton(skeleton) : null,
+      ...(skeletons ? { skeletons } : {}),
       on_screen: { video: app.video ? labels.videos.indexOf(app.video) : null, frame: app.frameIdx },
       label_qc: {
         state: qcState === "done" ? "done" : qcState === "running" ? "running" : "not run",
