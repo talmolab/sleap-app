@@ -22,6 +22,7 @@ import {
   GraduationCap,
   TableProperties,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 
 import { VideosPanel } from "../panels/VideosPanel";
@@ -37,6 +38,7 @@ import { ConnectPanel } from "../panels/ConnectPanel";
 import { FramesPanel } from "../panels/FramesPanel";
 import { TrainingPanel } from "../panels/TrainingPanel";
 import { LabelQcPanel } from "../panels/LabelQcPanel";
+import { AiLabelingPanel } from "../panels/AiLabelingPanel";
 
 /** Panel definitions with icons. Render order comes from the store's panelOrder. */
 export const PANELS = [
@@ -47,6 +49,7 @@ export const PANELS = [
   { id: "suggestions", label: "Suggestions", icon: Lightbulb, component: SuggestionsPanel },
   { id: "frames", label: "Frames", icon: TableProperties, component: FramesPanel },
   { id: "qc", label: "Label QC", icon: ShieldCheck, component: LabelQcPanel },
+  { id: "ai-labeling", label: "AI labeling", icon: Sparkles, component: AiLabelingPanel },
   { id: "inference", label: "Inference", icon: Zap, component: InferencePanel },
   { id: "training", label: "Training", icon: GraduationCap, component: TrainingPanel },
   { id: "environment", label: "Environment", icon: Cpu, component: EnvironmentPanel },

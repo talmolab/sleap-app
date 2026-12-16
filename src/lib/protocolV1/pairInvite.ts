@@ -29,6 +29,7 @@ import {
   isValidNonce,
   SIGN_DOMAIN_INVITE_ACCEPT,
 } from "./identity";
+import { AUTH_PAIRING_EXPIRED, WorkerProtocolError } from "./errors";
 import { encodePairInvite } from "./pairCode";
 import { DEFAULT_LOCAL_WS_PORT } from "./pairingPlan";
 import {
@@ -61,6 +62,10 @@ export const INVITE_ACK_WAIT_MS = 15_000;
 const RERUN_HINT = "Run the command on the worker again — this pairing code still works.";
 
 const INVITE_OFFER_DOMAIN_PREFIX = "sleap-connect:v2:invite-offer:";
+
+/** A local worker was approved but doesn't hold SLEAP's code (it was never given it). */
+export const MSG_WORKER_LACKS_CODE =
+  "That worker doesn't have SLEAP's code, so it can't pair this way. Copy the code again and paste it at the worker's prompt; SLEAP will then ask you to approve it.";
 
 export interface PairInviteAcceptedWorker {
   nodeId: string;
@@ -96,6 +101,13 @@ export interface PairInvitePendingOffer {
 export interface PairInviteSession {
   /** One-line `sleap-...` code (SLEAP-made) to pass to `sleap-connect serve --pair`. */
   inviteCode: string;
+  /**
+   * The same invite without the localhost port, for "Remote machine" mode,
+   * where SLEAP never polls `127.0.0.1`. A `--local-only` worker then says it
+   * can't use the code instead of waiting for a poll that never comes. `null`
+   * without an iroh listener (the code would carry no route at all).
+   */
+  remoteInviteCode: string | null;
   /** Unix timestamp (seconds) when this invite expires. */
   expiresAt: number;
   hasIroh: boolean;
@@ -276,6 +288,12 @@ export interface StartPairInviteOptions {
   onExpired?: () => void;
   /** Optional non-fatal status/error callback. */
   onError?: (message: string) => void;
+  /**
+   * Whether SLEAP is already paired with this worker node. Local polling
+   * never offers such a worker for approval: it can't hold this invite, so
+   * approving could only fail, and every poll would ask again.
+   */
+  isKnownWorker?: (nodeId: string) => boolean;
   /** Lifetime in seconds (default: 3600 = 60 min). */
   ttlSecs?: number;
   /** Localhost WS port to embed/poll (default: 9631). */
@@ -343,6 +361,11 @@ export async function startPairInviteSession(
   let activeProbeClient: { close(): void } | null = null;
   let pendingLocalApproval = false;
   const declinedLocalNodeIds = new Set<string>();
+  // Local workers whose claim said they don't hold this invite: approving
+  // them again could only fail, and each poll would ask again (a card loop).
+  // Cleared by `armLocalPolling()`, which a copy of SLEAP's code calls, so a
+  // worker that has since been given the code is asked once more.
+  const noInviteLocalNodeIds = new Set<string>();
 
   // Pending iroh offers waiting for user approval (offer_id -> pendingOfferId string).
   const pendingApprovalIds = new Map<number, string>();
@@ -781,6 +804,14 @@ export async function startPairInviteSession(
     relay_url: relayUrl,
     ws_port: wsPort,
   });
+  const remoteInviteCode = appIrohId
+    ? await encodePairInvite({
+        secret,
+        expires_at: expiresAt,
+        app_iroh_id: appIrohId,
+        relay_url: relayUrl,
+      })
+    : null;
 
   const pollLocalOnce = async () => {
     if (cancelled || claimed || pollInFlight || pendingLocalApproval) return;
@@ -792,7 +823,7 @@ export async function startPairInviteSession(
     pollInFlight = true;
     const url = `ws://127.0.0.1:${wsPort}`;
     try {
-      const [{ WorkerClient }, { getClientIdentity }] = await Promise.all([
+      const [{ WorkerClient, FEATURE_PAIR_CHECK }, { getClientIdentity }] = await Promise.all([
         import("./client"),
         import("./identity"),
       ]);
@@ -824,7 +855,15 @@ export async function startPairInviteSession(
         }
         if (cancelled || claimed) return;
         const nodeId = client.peerNodeId;
-        if (!nodeId || declinedLocalNodeIds.has(nodeId)) return;
+        if (!nodeId || declinedLocalNodeIds.has(nodeId) || noInviteLocalNodeIds.has(nodeId)) return;
+        if (opts.isKnownWorker?.(nodeId)) return;
+        // A worker that can say whether it holds SLEAP's code is offered only
+        // once it does: until the code is pasted at its prompt, approving could
+        // only fail. Older workers can't say, so they're offered as before.
+        if (client.peerFeatures.includes(FEATURE_PAIR_CHECK)) {
+          if (!(await client.pairCheck(secret))) return;
+          if (cancelled || claimed) return;
+        }
 
         const completeLocalClaim = async () => {
           try {
@@ -837,6 +876,10 @@ export async function startPairInviteSession(
               await client.pairClaim(secret);
             } catch (err) {
               releaseClaim(null); // reported by the outer catch
+              if (err instanceof WorkerProtocolError && err.code === AUTH_PAIRING_EXPIRED) {
+                noInviteLocalNodeIds.add(nodeId);
+                throw new Error(MSG_WORKER_LACKS_CODE);
+              }
               throw err;
             }
             if (cancelled) return;
@@ -913,6 +956,7 @@ export async function startPairInviteSession(
   };
 
   const armLocalPolling = () => {
+    noInviteLocalNodeIds.clear();
     // Not gated on `claimed`: an in-flight claim may yet fail, and each poll
     // tick already skips while one is pending.
     if (cancelled || pollTimer !== null) return;
@@ -939,6 +983,7 @@ export async function startPairInviteSession(
 
   return {
     inviteCode,
+    remoteInviteCode,
     expiresAt,
     hasIroh: appIrohId !== null,
     hasLocalWs: true,

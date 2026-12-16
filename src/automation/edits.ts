@@ -28,7 +28,16 @@ export type NodePositions = Record<string, [number, number] | null>;
 
 export type EditOp =
   | { op: "set_nodes"; instance: string; nodes: NodePositions }
-  | { op: "add_instance"; video: number; frame: number; nodes: NodePositions; track?: string | null; skeleton?: string }
+  | {
+      op: "add_instance";
+      video: number;
+      frame: number;
+      nodes: NodePositions;
+      track?: string | null;
+      skeleton?: string;
+      /** Placed nodes that aren't visible in the image (a best guess): placed, but marked not visible. */
+      hidden?: string[];
+    }
   | { op: "delete_instances"; instances: string[] }
   | { op: "set_track"; instance: string; track: string | null }
   | { op: "swap_tracks"; a: string; b: string }
@@ -273,6 +282,11 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
             track: trackName ? trackNamed(l, trackName) : null,
           });
           writeNodes(inst, edits);
+          // Hidden: the position is kept, but marked not visible (training leaves it out).
+          for (const name of op.hidden ?? []) {
+            const p = inst.points[skeleton.nodeNames.indexOf(name)];
+            if (p && Number.isFinite(p.xy[0])) p.visible = false;
+          }
           lf.instances.push(inst);
         });
         summary.push(`Add an instance (${edits.length} node(s)) on video ${op.video} frame ${op.frame}${trackName ? ` as ${trackName}` : ""}`);
