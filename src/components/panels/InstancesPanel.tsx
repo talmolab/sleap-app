@@ -79,6 +79,7 @@ import {
   projectUsesSeveralSkeletons,
   rangeInRowOrder,
 } from "@/lib/instanceGroups";
+import { MaskList } from "./MaskList";
 import type { Instance, Labels } from "../../types";
 
 function isPredicted(instance: Instance): instance is PredictedInstance {
@@ -1096,6 +1097,7 @@ export function InstancesPanel() {
       </div>
 
       <BboxList labeledFrame={labeledFrame} />
+      <MaskList labeledFrame={labeledFrame} />
 
       {currentInstance && (
         <>
