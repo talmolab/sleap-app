@@ -87,7 +87,8 @@ describe("ConnectPanel", () => {
     render(<ConnectPanel />);
     await waitFor(() => expect(screen.getByText(/This device:/)).toBeInTheDocument());
 
-    const commandEl = screen.getByTestId("worker-uvx-command");
+    fireEvent.click(screen.getByRole("button", { name: "Add Worker" }));
+    const commandEl = await screen.findByTestId("worker-uvx-command");
     await waitFor(() => expect(commandEl.textContent).toMatch(/--pair sleap2[a-z2-7]+/));
     const expectedCmd = commandEl.textContent!;
     expect(WORKER_UVX_COMMAND).toContain("uvx");

@@ -64,7 +64,7 @@ describe("WorkerQuickStart invite failures (desktop)", () => {
 
     const alert = await screen.findByTestId("remote-pairing-unavailable");
     expect(alert).toHaveTextContent(/address in use/);
-    expect(alert).toHaveTextContent(/This computer \/ SSH tunnel/);
+    expect(alert).toHaveTextContent(/SSH tunnel \(localhost\)/);
     expect(screen.queryByTestId("worker-uvx-command")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Copy worker command/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/Copy the command or code to start listening/)).not.toBeInTheDocument();
@@ -74,7 +74,7 @@ describe("WorkerQuickStart invite failures (desktop)", () => {
     await waitFor(() => expect(startPairInviteSessionMock).toHaveBeenCalledTimes(2));
 
     // Local / SSH mode doesn't need the listener, so its command is still usable.
-    fireEvent.click(screen.getByRole("button", { name: /This computer \/ SSH tunnel/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /SSH tunnel \(localhost\)/i }));
     await waitFor(() => expect(screen.getByTestId("worker-uvx-command")).toBeInTheDocument());
     expect(screen.queryByTestId("remote-pairing-unavailable")).not.toBeInTheDocument();
   });
@@ -121,7 +121,7 @@ describe("WorkerQuickStart invite failures (desktop)", () => {
     await waitFor(() => expect(screen.queryByTestId("pairing-approval-card")).not.toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent(/Run the command on the worker again/);
     expect(screen.getByTestId("worker-uvx-command").textContent).toContain("--pair sleap2testinvite");
-    expect(screen.getByText(/Waiting for worker/)).toBeInTheDocument();
+    expect(screen.getByTestId("invite-status")).toHaveTextContent(/Your code works for \d+ more min/);
 
     // A fresh offer replaces the error with a new card.
     act(() => lastOpts!.onOffer!({ ...offer, id: "iroh-2", workerName: "lab-gpu-again" }));

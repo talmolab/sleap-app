@@ -42,6 +42,14 @@ import {
 /** Default invite lifetime: 60 minutes (covers cold PyTorch installs and SLURM queue waits). */
 export const DEFAULT_INVITE_TTL_SECS = 3600;
 const LOCAL_POLL_INTERVAL_MS = 2000;
+/**
+ * Local ports polled besides the default (`wsPort`): a second worker on this
+ * computer can't take 9631, and `serve` then asks for `--port` (its blob port
+ * is the next one up), so look a few ports past it.
+ */
+export const LOCAL_POLL_EXTRA_PORTS = 9;
+/** Poll the extra ports on every Nth tick (the default port every tick). */
+const LOCAL_POLL_EXTRA_EVERY = 3;
 const LOCAL_PROBE_TIMEOUT_MS = 1500;
 
 /**
@@ -298,6 +306,8 @@ export interface StartPairInviteOptions {
   ttlSecs?: number;
   /** Localhost WS port to embed/poll (default: 9631). */
   wsPort?: number;
+  /** Every localhost WS port to poll (default: `wsPort` and the {@link LOCAL_POLL_EXTRA_PORTS} after it). */
+  localPorts?: number[];
   /** Device name reported to the worker in `agent.device_name`. */
   getDeviceName?: () => Promise<string>;
   /** Test injection hooks. */
@@ -334,6 +344,11 @@ export async function startPairInviteSession(
 ): Promise<PairInviteSession> {
   const ttlSecs = opts.ttlSecs ?? DEFAULT_INVITE_TTL_SECS;
   const wsPort = opts.wsPort ?? DEFAULT_LOCAL_WS_PORT;
+  const localPorts = opts.localPorts ?? [
+    wsPort,
+    ...Array.from({ length: LOCAL_POLL_EXTRA_PORTS }, (_, i) => wsPort + 1 + i).filter((p) => p <= 65535),
+  ];
+  let pollTick = 0;
   const secret = randomSecretB64Url();
   const now = opts.now ?? Date.now;
   const expiresAt = Math.floor(now() / 1000) + ttlSecs;
@@ -821,7 +836,21 @@ export async function startPairInviteSession(
       return;
     }
     pollInFlight = true;
-    const url = `ws://127.0.0.1:${wsPort}`;
+    try {
+      // The default port every tick; the others (a worker started with
+      // --port) every few, one after another (a closed port answers at once).
+      const ports = pollTick++ % LOCAL_POLL_EXTRA_EVERY === 0 ? localPorts : [wsPort];
+      for (const port of ports) {
+        if (cancelled || claimed || pendingLocalApproval) break;
+        await probeLocalPort(port);
+      }
+    } finally {
+      pollInFlight = false;
+    }
+  };
+
+  const probeLocalPort = async (port: number) => {
+    const url = `ws://127.0.0.1:${port}`;
     try {
       const [{ WorkerClient, FEATURE_PAIR_CHECK }, { getClientIdentity }] = await Promise.all([
         import("./client"),
@@ -950,8 +979,6 @@ export async function startPairInviteSession(
       }
     } catch {
       // No matching local worker yet — stay quiet and retry on next poll tick.
-    } finally {
-      pollInFlight = false;
     }
   };
 

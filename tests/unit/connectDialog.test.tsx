@@ -135,27 +135,25 @@ describe("ConnectDialog", () => {
     expect(screen.getAllByText("Lab GPU").length).toBeGreaterThan(0);
   });
 
-  it("links to Remote Compute docs from the header and shows the uvx quick-start in the empty state", async () => {
+  it("links to Remote Compute docs from the header, and the empty state's Add Worker opens the quick-start window", async () => {
     const { ConnectDialog } = await import("@/components/connect/ConnectDialog");
     const { WORKER_UVX_COMMAND } = await import("@/components/connect/PairWorkerForm");
     render(<ConnectDialog open onOpenChange={() => {}} />);
 
     const expectedUrl = `${getDocsUrl()}guides/remote-compute/`;
     expect(screen.getByText("Add a worker to see its jobs here.")).toBeInTheDocument();
-
-    const quickStart = screen.getByTestId("worker-quick-start");
-    expect(within(quickStart).getByTestId("worker-uvx-command").textContent).toBe(
-      WORKER_UVX_COMMAND,
-    );
-
-    const docsLinks = screen.getAllByRole("link", { name: /Docs/i });
-    expect(docsLinks.length).toBeGreaterThanOrEqual(2);
-    for (const link of docsLinks) {
-      expect(link).toHaveAttribute("href", expectedUrl);
-    }
-
-    fireEvent.click(docsLinks[0]!);
+    const headerDocs = screen.getByRole("link", { name: /Docs/i });
+    expect(headerDocs).toHaveAttribute("href", expectedUrl);
+    fireEvent.click(headerDocs);
     expect(openExternal).toHaveBeenCalledWith(expectedUrl);
+
+    expect(screen.queryByTestId("worker-quick-start")).not.toBeInTheDocument();
+    // The list's header has one too; the empty state's is the last.
+    fireEvent.click(screen.getAllByRole("button", { name: "+ Add Worker" }).at(-1)!);
+    const window_ = await screen.findByTestId("add-worker-dialog");
+    // SLEAP's code is appended once the invite session is ready.
+    expect(within(window_).getByTestId("worker-uvx-command").textContent).toStartWith(WORKER_UVX_COMMAND);
+    expect(within(window_).getByRole("link", { name: /Docs/i })).toHaveAttribute("href", expectedUrl);
   });
 
   it("closing (via the header close button) calls onOpenChange(false) and releases idle connections", async () => {

@@ -1,8 +1,8 @@
 /**
- * Desktop Add Worker: "Remote machine (anywhere)" mode hands out SLEAP's code
+ * Desktop Add Worker: the "Remote machine" tab hands out SLEAP's code
  * without the localhost port (SLEAP doesn't poll 127.0.0.1 in that mode), so
  * a `--local-only` worker says it can't use it instead of waiting forever.
- * "This computer / SSH tunnel" keeps the full code. Split out because the
+ * "SSH tunnel (localhost)" keeps the full code. Split out because the
  * `@/platform/index` mock must be registered before `PairWorkerForm` loads.
  */
 import { describe, it, expect, afterEach, vi } from "../bun-test";
@@ -18,6 +18,8 @@ async function renderForm() {
     acquireInviteSession: () => () => {},
     armInviteLocalPolling: () => {},
     disarmInviteLocalPolling: () => {},
+    pinInviteSession: () => {},
+    addWorkerLocation: "remote",
     inviteExpired: false,
     inviteSession: {
       inviteCode: "sleap-fullcode",
@@ -26,6 +28,7 @@ async function renderForm() {
       hasIroh: true,
       hasLocalWs: true,
       localPollingArmed: false,
+      pinned: false,
     },
   });
   const { PairWorkerForm } = await import("@/components/connect/PairWorkerForm");
@@ -40,7 +43,8 @@ async function copyCodeOnly(): Promise<string> {
     value: { writeText: async (t: string) => void (copied = t) },
   });
   try {
-    fireEvent.click(await screen.findByRole("button", { name: "Copy code only" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Worker already running\?/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Copy code" }));
     await waitFor(() => expect(copied).not.toBeNull());
     return copied!;
   } finally {
@@ -56,9 +60,9 @@ describe("PairWorkerForm SLEAP code per mode (desktop)", () => {
     expect(screen.getByTestId("worker-uvx-command").textContent).toContain("--pair sleap-remotecode");
   });
 
-  it("This computer mode keeps the full code", async () => {
+  it("SSH tunnel mode keeps the full code", async () => {
     await renderForm();
-    fireEvent.click(screen.getByRole("button", { name: /This computer \/ SSH tunnel/ }));
+    fireEvent.click(screen.getByRole("tab", { name: "SSH tunnel (localhost)" }));
     expect(await copyCodeOnly()).toBe("sleap-fullcode");
     expect(screen.getByTestId("worker-uvx-command").textContent).toContain("--pair sleap-fullcode");
   });

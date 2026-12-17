@@ -261,7 +261,7 @@ export function ShareComputerSection({
       <div className="space-y-2">
         <div className="flex items-center gap-2">
           <h4 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Share This Computer
+            Share this computer
           </h4>
           {isRunning && (
             <span

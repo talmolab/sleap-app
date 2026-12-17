@@ -84,3 +84,28 @@ export function buildSshTunnelCommand(opts?: {
   const target = opts?.target ?? "<user>@<host>";
   return `ssh -L ${wsPort}:127.0.0.1:${wsPort} -L ${blobPort}:127.0.0.1:${blobPort} ${target}`;
 }
+
+export type WorkerOs = "unix" | "windows";
+
+/** uv's official installer one-liner for the worker's OS. */
+export function buildUvInstallCommand(os: WorkerOs): string {
+  return os === "windows"
+    ? 'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"'
+    : "curl -LsSf https://astral.sh/uv/install.sh | sh";
+}
+
+/**
+ * Install `sleap-connect` as a uv tool, then start it in the background, so it
+ * keeps running after the terminal or SSH session closes. Two lines.
+ */
+export function buildWorkerBackgroundCommands(opts: {
+  mode?: WorkerExposureMode;
+  pairInvite?: string | null;
+} = {}): string {
+  const modeFlag = opts.mode === "remote" ? " --remote" : " --local-only";
+  const pairFlag = opts.pairInvite ? ` --pair ${opts.pairInvite}` : "";
+  return (
+    `uv tool install --python 3.11 --torch-backend auto "${SLEAP_CONNECT_PRERELEASE_SPEC}"\n` +
+    `sleap-connect serve${modeFlag} --background${pairFlag}`
+  );
+}
