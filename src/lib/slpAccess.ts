@@ -31,6 +31,7 @@ import { confirmDialog } from "@/stores/confirmStore";
 import {
   isSlpFormat3ChoiceError,
   isSlpFormatError,
+  isSlpReadError,
   isSlpTableError,
   isSlpViewOnlyError,
   isUnlabeledPoint,
@@ -95,6 +96,8 @@ export function describeFormat3Drops(
     ["instances", "Instance metadata"],
     ["frames", "Frame metadata"],
     ["bboxes", "Bounding box metadata"],
+    ["points", "Point metadata"],
+    ["pred_points", "Predicted point metadata"],
   ];
   for (const [table, what] of tables) {
     const keys = summary.metadataKeys?.[table] ?? [];
@@ -189,15 +192,64 @@ function normalizeFeatureList(err: SlpFormatErrorLike): string[] {
   return raw.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
+/** The file name for Python snippets, and its stem (without `.slp`). */
+function pythonInput(fileName: string): { input: string; stem: string } {
+  const input = fileName && fileName !== "This file" ? fileName : "input.slp";
+  return { input, stem: input.replace(/\.slp$/i, "") };
+}
+
 /** Python that saves a copy of `fileName` in the 2.x layout, which this app reads. */
 export function legacyCopyCommand(fileName: string): string {
-  const input = fileName && fileName !== "This file" ? fileName : "input.slp";
-  const stem = input.replace(/\.slp$/i, "");
+  const { input, stem } = pythonInput(fileName);
   return [
     "import sleap_io as sio",
     `labels = sio.load_slp(${JSON.stringify(input)})`,
     `labels.save(${JSON.stringify(`${stem}.v2.slp`)}, slp_version="v2")`,
   ].join("\n");
+}
+
+/** An HDF5 compression filter: its registered id and a readable name. */
+export interface HdfFilter {
+  id: number;
+  name: string;
+}
+
+/** HDF5's id for LZF, which h5py reads without plugins. */
+const LZF_FILTER_ID = 32000;
+
+/** Filters the `hdf5plugin` package adds to h5py (bzip2, Blosc, LZ4, Bitshuffle, ZFP, Zstandard, SZ, Blosc2). */
+const HDF5PLUGIN_FILTER_IDS = new Set([307, 32001, 32004, 32008, 32013, 32015, 32017, 32026]);
+
+/**
+ * Python that re-saves `fileName` (which uses `filter` compression) with gzip,
+ * which this app reads. Null for a filter Python can't be expected to read.
+ */
+export function gzipCopyCommand(fileName: string, filter: HdfFilter): string | null {
+  const needsPlugin = filter.id !== LZF_FILTER_ID;
+  if (needsPlugin && !HDF5PLUGIN_FILTER_IDS.has(filter.id)) return null;
+  const { input, stem } = pythonInput(fileName);
+  return [
+    "import sleap_io as sio",
+    ...(needsPlugin ? [`import hdf5plugin  # reads ${filter.name}: pip install hdf5plugin`] : []),
+    `labels = sio.load_slp(${JSON.stringify(input)})`,
+    `labels.save(${JSON.stringify(`${stem}.gzip.slp`)}, compression="gzip")`,
+  ].join("\n");
+}
+
+/** Fallback for a copy of an `SlpReadError` that kept only its name and message. */
+function parseMissingFilterFromMessage(message: string): HdfFilter | null {
+  const match = /\buses (.+?) compression \(HDF5 filter (\d+)\), which sleap-io\.js can't read\b/.exec(message);
+  return match ? { id: Number(match[2]), name: match[1] } : null;
+}
+
+/** The compression filter an `SlpReadError` says this version can't decompress, if any. */
+function missingFilterOf(err: SlpFormatErrorLike): HdfFilter | null {
+  if (err.filterMissing === true) {
+    const f = err.filter;
+    if (f && typeof f.id === "number" && typeof f.name === "string") return { id: f.id, name: f.name };
+  }
+  if (err.filterMissing === false) return null;
+  return parseMissingFilterFromMessage(err.message);
 }
 
 /** The last path segment of a path or URL, for messages. */
@@ -291,6 +343,7 @@ export function showSlpRefusal(
     formatId,
     unsupportedFeatures: normalizeFeatureList(err),
     damagedTables: isSlpTableError(err),
+    readFailure: isSlpReadError(err) ? { missingFilter: missingFilterOf(err) } : undefined,
     detail: err.message,
   });
 }

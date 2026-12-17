@@ -14,7 +14,7 @@ import type {
   SlpVersion,
   SlpWriteOptions,
 } from "@talmolab/sleap-io.js";
-import { isUnlabeledPoint, isViewOnlyLabels, metadataOf } from "@/lib/slpFormat";
+import { isUnlabeledPoint, isViewOnlyLabels, metadataOf, pointMetadataKeysOf } from "@/lib/slpFormat";
 import { toast } from "@/lib/notify";
 
 /** How unlabeled points are handled when explicitly writing the SLP 2.x layout. */
@@ -204,6 +204,8 @@ export function inspectProjectFormat(
   const frameMetaKeys = new Set<string>();
   const instanceMetaKeys = new Set<string>();
   const bboxMetaKeys = new Set<string>();
+  const pointMetaKeys = new Set<string>();
+  const predPointMetaKeys = new Set<string>();
 
   // Legacy 2.x files loaded with `cleanLegacyPoints: false` carry stale hidden
   // coordinates (`_rawLegacyPoints === true`) that sleap-io.js exempts from
@@ -233,6 +235,9 @@ export function inspectProjectFormat(
       if (iMeta) {
         for (const k of Object.keys(iMeta)) instanceMetaKeys.add(k);
       }
+      for (const k of pointMetadataKeysOf(inst)) {
+        (predicted ? predPointMetaKeys : pointMetaKeys).add(k);
+      }
     }
 
     const bboxes = Array.isArray((lf as { bboxes?: unknown[] }).bboxes)
@@ -251,6 +256,8 @@ export function inspectProjectFormat(
   const instancesKeys = [...instanceMetaKeys].sort();
   const framesKeys = [...frameMetaKeys].sort();
   const bboxesKeys = [...bboxMetaKeys].sort();
+  const pointsKeys = [...pointMetaKeys].sort();
+  const predPointsKeys = [...predPointMetaKeys].sort();
   const unknownColumns = readCarriedUnknownColumns(labels);
   const unreadTables = [...(labels.sourceFormat?.summary?.unreadTables ?? [])];
 
@@ -262,6 +269,8 @@ export function inspectProjectFormat(
     instancesKeys.length > 0 ||
     framesKeys.length > 0 ||
     bboxesKeys.length > 0 ||
+    pointsKeys.length > 0 ||
+    predPointsKeys.length > 0 ||
     unknownColumns.length > 0;
 
   const willWriteFormat3 = computeWillWriteFormat3(
@@ -302,6 +311,8 @@ export function inspectProjectFormat(
       instances: instancesKeys,
       frames: framesKeys,
       bboxes: bboxesKeys,
+      points: pointsKeys,
+      pred_points: predPointsKeys,
     },
     unknownColumns,
     unreadTables,
@@ -357,6 +368,8 @@ export function describeFormat3Features(summary: ProjectFormatSummary): string[]
     ["instances", "Instance metadata"],
     ["frames", "Frame metadata"],
     ["bboxes", "Bounding box metadata"],
+    ["points", "Point metadata"],
+    ["pred_points", "Predicted point metadata"],
   ];
   for (const [table, label] of tables) {
     const keys = summary.metadataKeys?.[table] ?? [];

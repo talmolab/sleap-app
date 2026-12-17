@@ -314,6 +314,28 @@ describe("SetPointState and ToggleNodeVisibility commands", () => {
     ]);
     expect(pasted.metadata).toEqual({ quality: "gold", score_override: 1 });
   });
+
+  it("CopyInstance + PasteInstance keep per-point metadata, as a copy", async () => {
+    const { userInst, video } = makeTestProject();
+    userInst.pointMetadata = {
+      source: ["click", "click", null, null],
+      error: new Float64Array([0.5, 1.5, Number.NaN, Number.NaN]),
+    };
+
+    await commandContext.execute(CopyInstance);
+    useAppStore.setState({ video, frameIdx: 2, labeledFrame: null, instance: null });
+    await commandContext.execute(PasteInstance);
+
+    const pasted = useAppStore.getState().labeledFrame!.instances[0];
+    expect(pasted).not.toBe(userInst);
+    expect(pasted.pointMetadata.source).toEqual(["click", "click", null, null]);
+    expect(pasted.pointMetadata.error).toBeInstanceOf(Float64Array);
+    expect(Array.from(pasted.pointMetadata.error)).toEqual([0.5, 1.5, Number.NaN, Number.NaN]);
+    // Its own columns: changing the original's leaves the copy as it was.
+    expect(pasted.pointMetadata.error).not.toBe(userInst.pointMetadata.error);
+    (userInst.pointMetadata.error as Float64Array)[0] = 9;
+    expect(pasted.pointMetadata.error[0]).toBe(0.5);
+  });
 });
 
 describe("SetRecordMetadata and frameHasContent", () => {

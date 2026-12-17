@@ -12,6 +12,7 @@ import type {
   Format3Summary,
   Labels,
   MarkSavedToSourceOptions,
+  PointMetadata,
   RecordMetadata,
   SlpLayout,
   SlpSourceFormat,
@@ -28,6 +29,10 @@ export interface SlpFormatErrorLike {
   formatId?: number | null;
   unsupportedFeatures?: string[];
   requiredFeatures?: string[];
+  /** `SlpReadError` only: the compression filter of the dataset that failed. */
+  filter?: { id: number; name: string } | null;
+  /** `SlpReadError` only: `filter` is one this version can't decompress. */
+  filterMissing?: boolean;
 }
 
 /** An `SlpFormat3ChoiceError` (live or Worker-serialized) with its summary. */
@@ -63,10 +68,19 @@ function errorNamed(
   );
 }
 
-/** True for any `SlpFormatError` (including `SlpFormat3ChoiceError`, `SlpTableError`, and Worker-serialized copies). */
+/** True for any `SlpFormatError` (including `SlpFormat3ChoiceError`, `SlpTableError`, `SlpReadError`, and Worker-serialized copies). */
 export function isSlpFormatError(err: unknown): err is SlpFormatErrorLike {
   if (typeof sio.SlpFormatError === "function" && err instanceof sio.SlpFormatError) return true;
-  return errorNamed(err, ["SlpFormatError", "SlpFormat3ChoiceError", "SlpTableError"]);
+  return errorNamed(err, ["SlpFormatError", "SlpFormat3ChoiceError", "SlpTableError", "SlpReadError"]);
+}
+
+/**
+ * True for an `SlpReadError`: part of the file could not be read (a compression
+ * filter this version lacks, or a damaged file), not a format it doesn't know.
+ */
+export function isSlpReadError(err: unknown): err is SlpFormatErrorLike {
+  if (typeof sio.SlpReadError === "function" && err instanceof sio.SlpReadError) return true;
+  return errorNamed(err, ["SlpReadError"]);
 }
 
 /** True for an `SlpTableError` (damaged/inconsistent format 3.0 tables). */
@@ -305,6 +319,39 @@ export function metadataOf(
   const md = record?.metadata;
   if (!md || typeof md !== "object" || Array.isArray(md)) return null;
   return Object.keys(md).length > 0 ? md : null;
+}
+
+/**
+ * The per-point metadata keys of an instance that hold a value for some point
+ * (SLP format 3.0; null, undefined and NaN mark a point without one).
+ */
+export function pointMetadataKeysOf(
+  instance: { pointMetadata?: PointMetadata | null } | null | undefined,
+): string[] {
+  const md = instance?.pointMetadata;
+  if (!md || typeof md !== "object") return [];
+  return Object.keys(md).filter((key) => {
+    for (const v of md[key] ?? []) {
+      if (v !== null && v !== undefined && !(typeof v === "number" && Number.isNaN(v))) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * Copy `source`'s per-point metadata (SLP format 3.0) onto `target`, a copy of
+ * it. Each column is copied, so editing one instance never changes the other.
+ * Only between instances of one skeleton: the columns follow its nodes.
+ */
+export function copyPointMetadata(
+  source: { skeleton: unknown; pointMetadata?: PointMetadata | null },
+  target: { skeleton: unknown; pointMetadata?: PointMetadata },
+): void {
+  const md = source.pointMetadata;
+  if (!md || source.skeleton !== target.skeleton || Object.keys(md).length === 0) return;
+  const out: PointMetadata = {};
+  for (const [key, values] of Object.entries(md)) out[key] = values.slice();
+  target.pointMetadata = out;
 }
 
 /** Set a record's metadata to a shallow copy of `metadata` (no-op if empty/null). */

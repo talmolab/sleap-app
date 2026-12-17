@@ -21,6 +21,7 @@ import {
   canSaveLegacyCopy,
   describeFormat3KeepDrops,
   formatLabel,
+  gzipCopyCommand,
   legacyCopyCommand,
   refusalReason,
   SLEAP_APP_RELEASES_PAGE_URL,
@@ -90,7 +91,7 @@ function CopyableCode({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="relative">
-      <pre className="overflow-x-auto rounded bg-muted/60 p-2 pr-9 font-mono text-[11px] leading-snug select-text">
+      <pre className="rounded bg-muted/60 p-2 pr-9 font-mono text-[11px] leading-snug break-all whitespace-pre-wrap select-text">
         {text}
       </pre>
       <Button
@@ -110,7 +111,58 @@ function CopyableCode({ text }: { text: string }) {
   );
 }
 
-function RefusedBody({ prompt }: { prompt: Extract<SlpFormatPrompt, { kind: "refused" }> }) {
+type RefusedPrompt = Extract<SlpFormatPrompt, { kind: "refused" }>;
+
+function TechnicalDetails({ detail }: { detail: string }) {
+  return (
+    <details className="text-xs text-muted-foreground">
+      <summary className="cursor-pointer select-none">Details</summary>
+      <p className="mt-1 whitespace-pre-line select-text">{detail}</p>
+    </details>
+  );
+}
+
+/** Part of the file couldn't be read (`SlpReadError`): not a format question. */
+function ReadFailureBody({
+  prompt,
+  missingFilter,
+}: {
+  prompt: RefusedPrompt;
+  missingFilter: { id: number; name: string } | null;
+}) {
+  const command = missingFilter ? gzipCopyCommand(prompt.fileName, missingFilter) : null;
+  return (
+    <div className="flex flex-col gap-3 text-sm">
+      {missingFilter ? (
+        <p>
+          <span className="font-medium">{prompt.fileName}</span> uses{" "}
+          {missingFilter.name} compression, which SLEAP can't read. Re-saving it
+          uncompressed or with gzip compression fixes it.
+        </p>
+      ) : (
+        <p>
+          Part of <span className="font-medium">{prompt.fileName}</span>{" "}
+          couldn't be read. The file may be damaged: try another copy of it, or
+          re-create it.
+        </p>
+      )}
+      {command && (
+        <div className="space-y-1.5">
+          <p className="text-muted-foreground">
+            To re-save it with gzip compression using Python sleap-io 0.10 or newer:
+          </p>
+          <CopyableCode text={command} />
+        </div>
+      )}
+      <TechnicalDetails detail={prompt.detail} />
+    </div>
+  );
+}
+
+function RefusedBody({ prompt }: { prompt: RefusedPrompt }) {
+  if (prompt.readFailure) {
+    return <ReadFailureBody prompt={prompt} missingFilter={prompt.readFailure.missingFilter} />;
+  }
   return (
     <div className="flex flex-col gap-3 text-sm">
       <p>
@@ -129,12 +181,18 @@ function RefusedBody({ prompt }: { prompt: Extract<SlpFormatPrompt, { kind: "ref
           <CopyableCode text={legacyCopyCommand(prompt.fileName)} />
         </div>
       )}
-      <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer select-none">Details</summary>
-        <p className="mt-1 whitespace-pre-line break-words select-text">{prompt.detail}</p>
-      </details>
+      <TechnicalDetails detail={prompt.detail} />
     </div>
   );
+}
+
+/** What a refusal dialog says to screen readers. */
+function refusalDescription(prompt: RefusedPrompt): string {
+  if (prompt.readFailure?.missingFilter) {
+    return `This file uses ${prompt.readFailure.missingFilter.name} compression, which SLEAP can't read.`;
+  }
+  if (prompt.readFailure) return "Part of this file couldn't be read. The file may be damaged.";
+  return "This file uses an SLP format that cannot be opened in this version of SLEAP.";
 }
 
 function title(prompt: SlpFormatPrompt): string {
@@ -195,14 +253,19 @@ export function SlpFormatDialog() {
         if (!open) respond(prompt?.kind === "refused" ? "ok" : null);
       }}
     >
-      <DialogContent className="sm:max-w-lg" data-testid="slp-format-dialog">
+      {/* One column no wider than the dialog, and long names, paths and code
+          lines wrap inside it (a grid track otherwise grows to fit them). */}
+      <DialogContent
+        className="grid-cols-[minmax(0,1fr)] break-words sm:max-w-lg"
+        data-testid="slp-format-dialog"
+      >
         {prompt && (
           <>
             <DialogHeader>
               <DialogTitle>{title(prompt)}</DialogTitle>
               {prompt.kind === "refused" ? (
                 <DialogDescription className="sr-only">
-                  This file uses an SLP format that cannot be opened in this version of SLEAP.
+                  {refusalDescription(prompt)}
                 </DialogDescription>
               ) : prompt.kind === "upgrade-on-save" ? (
                 <DialogDescription>
@@ -264,21 +327,24 @@ export function SlpFormatDialog() {
                 <>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant={prompt.readFailure ? "default" : "outline"}
                     size="sm"
                     data-testid="slp-format-refusal-cancel"
                     onClick={() => respond("ok")}
                   >
-                    Cancel
+                    {prompt.readFailure ? "Close" : "Cancel"}
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    data-testid="slp-format-refusal-upgrade"
-                    onClick={runSlpFormatUpgradeAction}
-                  >
-                    Upgrade
-                  </Button>
+                  {/* A read failure is fixed by re-saving the file, not by upgrading. */}
+                  {!prompt.readFailure && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      data-testid="slp-format-refusal-upgrade"
+                      onClick={runSlpFormatUpgradeAction}
+                    >
+                      Upgrade
+                    </Button>
+                  )}
                 </>
               ) : (
                 <>

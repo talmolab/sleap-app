@@ -23,6 +23,7 @@ import { DeleteBbox } from "./bboxCommands";
 import {
   copyMetadata,
   copyPoint,
+  copyPointMetadata,
   copySourceMark,
   isUnlabeledPoint,
   markPointLabeled,
@@ -348,6 +349,7 @@ export const CopyInstance: Command = {
       track: instance.track,
     });
     copyMetadata(instance, clone);
+    copyPointMetadata(instance, clone);
     copySourceMark(instance, clone);
     ctx.setState({ clipboardInstance: clone });
   },
@@ -389,6 +391,7 @@ export const PasteInstance: Command = {
       track: clipboardInstance.track,
     });
     copyMetadata(clipboardInstance, newInstance);
+    copyPointMetadata(clipboardInstance, newInstance);
     copySourceMark(clipboardInstance, newInstance);
 
     // Find or create the LabeledFrame
@@ -433,6 +436,7 @@ export const DuplicateInstance: Command = {
       track: source.track,
     });
     copyMetadata(source, newInstance);
+    copyPointMetadata(source, newInstance);
     copySourceMark(source, newInstance);
 
     const frames = labels.find({ video, frameIdx });
