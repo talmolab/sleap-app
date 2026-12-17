@@ -88,10 +88,10 @@ function makeConfig(over: Partial<InferenceConfig> = {}): InferenceConfig {
 
 function expectPinnedConnectSpec(msg: string | null) {
   expect(msg).not.toBeNull();
-  expect(msg).toContain("sleap-connect[nn]>=0.1.0a0");
+  expect(msg).toContain("sleap-connect[nn]>=0.1.0a3");
   expect(msg).toContain("sleap-nn >= 0.4.0a2");
-  // Never bare "sleap-connect[nn]" without the >=0.1.0a0 pin
-  expect(msg!.replaceAll("sleap-connect[nn]>=0.1.0a0", "")).not.toContain("sleap-connect[nn]");
+  // Never bare "sleap-connect[nn]" without the >=0.1.0a3 pin
+  expect(msg!.replaceAll("sleap-connect[nn]>=0.1.0a3", "")).not.toContain("sleap-connect[nn]");
 }
 
 beforeAll(async () => {

@@ -38,11 +38,11 @@ const WORKER_03: WorkerInfo = {
 };
 
 describe("workerCommand", () => {
-  it("builds single cross-platform uvx commands always pinning >=0.1.0a0 (never 0.0.8) with explicit --local-only / --remote and optional --pair", () => {
+  it("builds single cross-platform uvx commands always pinning >=0.1.0a3 (never 0.0.8) with explicit --local-only / --remote and optional --pair", () => {
     expect(buildWorkerUvxCommand({ channel: "prerelease" })).toBe(
       `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
     );
-    // Even if a caller passes channel: "stable", release/0.2 requires protocol v2 (>=0.1.0a0).
+    // Even if a caller passes channel: "stable", release/0.2 requires protocol v2 (>=0.1.0a3).
     expect(buildWorkerUvxCommand({ channel: "stable", mode: "local" })).toBe(
       `uvx --python 3.11 --from "${SLEAP_CONNECT_PRERELEASE_SPEC}" --torch-backend auto sleap-connect serve --local-only`,
     );
@@ -60,10 +60,10 @@ describe("workerCommand", () => {
     );
   });
 
-  it("always pins >=0.1.0a0 for a sleap-connect release", () => {
+  it("always pins >=0.1.0a3 for a sleap-connect release", () => {
     expect(sleapConnectToolSpec()).toBe(SLEAP_CONNECT_TOOL_SPEC);
     expect(sleapConnectToolSpec({ withNn: true })).toBe(SLEAP_CONNECT_PRERELEASE_SPEC);
-    expect(SLEAP_CONNECT_TOOL_SPEC).toBe("sleap-connect>=0.1.0a0");
+    expect(SLEAP_CONNECT_TOOL_SPEC).toBe("sleap-connect>=0.1.0a3");
   });
 
   it("uses accurate regional relay fallback in workerExposureBadge (never bare relay.sleap.ai)", () => {
@@ -144,14 +144,14 @@ describe("remoteVersionGuard", () => {
     };
     const ssdCfg = { modelType: "bbox_ssd" };
 
-    // < 0.3.5 blocked with pinned >=0.1.0a0 hint
+    // < 0.3.5 blocked with pinned >=0.1.0a3 hint
     const oldErr = remoteTrainingVersionProblem({
       modelType: "bbox",
       configs: [centernetCfg],
       workerInfo: WORKER_03_OLD,
     });
     expect(oldErr).toContain("0.3.5");
-    expect(oldErr).toContain("sleap-connect[nn]>=0.1.0a0");
+    expect(oldErr).toContain("sleap-connect[nn]>=0.1.0a3");
 
     // 0.3.5 CenterNet/SSD training without post-inference -> allowed (even when YAML has `bbox_detr: null`)
     expect(
@@ -196,7 +196,7 @@ describe("remoteVersionGuard", () => {
       }),
     ).toBeNull();
 
-    // 0.3.5 CenterNet/SSD + postInference without feature -> blocked with pinned >=0.1.0a0 hint
+    // 0.3.5 CenterNet/SSD + postInference without feature -> blocked with pinned >=0.1.0a3 hint
     const infErr = remoteTrainingVersionProblem({
       modelType: "bbox",
       configs: [centernetCfg],
@@ -204,7 +204,7 @@ describe("remoteVersionGuard", () => {
       postInference: true,
     });
     expect(infErr).toContain("can't run inference with box models");
-    expect(infErr).toContain("sleap-connect[nn]>=0.1.0a0");
+    expect(infErr).toContain("sleap-connect[nn]>=0.1.0a3");
 
     // 0.3.5 CenterNet/SSD + postInference with bbox_inference OR track_options_v2 -> allowed
     expect(
@@ -402,7 +402,7 @@ describe("remoteVersionGuard", () => {
     );
     expect(warn).toMatch(/DARK peak refinement.*Precision/);
     expect(warn).not.toContain("Pre-release channel");
-    expect(warn).toContain("sleap-connect[nn]>=0.1.0a0");
+    expect(warn).toContain("sleap-connect[nn]>=0.1.0a3");
 
     expect(
       remoteInferenceVersionWarning(

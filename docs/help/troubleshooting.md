@@ -115,7 +115,7 @@ instances' tracks. To find where it goes wrong, set the seekbar header to
 - **This worker runs an older sleap-connect** — the worker is a release this
   app can't talk to (for example the 0.0.x releases a bare
   `uvx sleap-connect` installs). Stop it and start it again with the
-  `uvx` command from the Connect panel (`sleap-connect[nn]>=0.1.0a0`); the
+  `uvx` command from the Connect panel (`sleap-connect[nn]>=0.1.0a3`); the
   message includes that command.
 - **This worker runs a newer sleap-connect** — update SLEAP.
 - **Connection closed by the worker: …** — the text after the colon is the

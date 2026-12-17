@@ -2,7 +2,7 @@
  * Box models on a sleap-connect worker (Split Policy):
  * - CenterNet / SSD training allowed once the worker reports sleap-nn >= 0.3.5
  *   (`worker.info.sleap_nn_version`), refused with the worker's version and
- *   pinned `sleap-connect[nn]>=0.1.0a0` upgrade command otherwise.
+ *   pinned `sleap-connect[nn]>=0.1.0a3` upgrade command otherwise.
  * - CenterNet / SSD post-training inference allowed when the worker reports
  *   `bbox_inference` OR `track_options_v2`.
  * - `bbox_detr` requires `sleap-nn >= 0.4.0a0` + `backbones` extra.
@@ -108,11 +108,11 @@ describe("bboxRemoteProblem", () => {
     }
   });
 
-  it("refuses older versions, naming the worker's version and pinned >=0.1.0a0 update command", () => {
+  it("refuses older versions, naming the worker's version and pinned >=0.1.0a3 update command", () => {
     const msg = bboxRemoteProblem("0.3.3")!;
     expect(msg).toContain("sleap-nn 0.3.5 or newer");
     expect(msg).toContain("has sleap-nn 0.3.3");
-    expect(msg).toContain('uv tool install "sleap-connect[nn]>=0.1.0a0"');
+    expect(msg).toContain('uv tool install "sleap-connect[nn]>=0.1.0a3"');
     expect(msg).toContain("uv tool upgrade sleap-nn");
     expect(msg).toContain("restart the worker");
     expect(bboxRemoteProblem("0.2.9")).toContain("0.2.9");
@@ -131,11 +131,11 @@ describe("bboxRemoteInferenceProblem", () => {
     expect(bboxRemoteInferenceProblem(["shared_folders", WORKER_ALL_TRACK_OPTIONS_FEATURE])).toBeNull();
   });
 
-  it("refuses an older sleap-connect, saying how to update with pinned >=0.1.0a0", () => {
+  it("refuses an older sleap-connect, saying how to update with pinned >=0.1.0a3", () => {
     for (const f of [[], ["output_dir"], null, undefined]) {
       const msg = bboxRemoteInferenceProblem(f)!;
       expect(msg).toContain("can't run inference with box models");
-      expect(msg).toContain('uv tool install "sleap-connect[nn]>=0.1.0a0"');
+      expect(msg).toContain('uv tool install "sleap-connect[nn]>=0.1.0a3"');
     }
   });
 });

@@ -17,10 +17,10 @@ Click **Add Worker** in the **Connect** panel (or the **Connect** window). It op
 
 ```bash
 cd /path/to/your/data
-uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect serve --remote --pair sleap-...
+uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a3" --torch-backend auto sleap-connect serve --remote --pair sleap-...
 ```
 
-The command pins `sleap-connect[nn]>=0.1.0a0` (protocol v2, bundling `sleap-nn 0.4` with backbones and `sleap-io 0.10` for SLP 3.0) and ends in `--remote` (desktop app: reachable from anywhere over iroh) or `--local-only` (this computer or an SSH tunnel; always used in the browser). That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:
+The command pins `sleap-connect[nn]>=0.1.0a3` (protocol v2, bundling `sleap-nn 0.4` with backbones and `sleap-io 0.10` for SLP 3.0) and ends in `--remote` (desktop app: reachable from anywhere over iroh) or `--local-only` (this computer or an SSH tunnel; always used in the browser). That single command works on macOS, Linux, Windows PowerShell, and cluster jobs:
 
 - **1-click pairing approval (`--pair sleap-...`):** The command carries SLEAP's one-time pairing code. The worker starts (or reuses an already-running worker on that machine) and dials back to SLEAP. An **Approve pairing request?** card appears in Add Worker showing the worker's name, GPU summary, transport (`iroh (remote)` or `local / SSH`), and short key fingerprint — click **Approve** (or **Decline**) to finish pairing; nothing is auto-accepted without your click. Once you copy the command, SLEAP keeps listening for that code even after you close Add Worker: the request then appears in the corner of the main window, wherever you are in the app. SLEAP's code stays valid for 60 minutes (covering cold PyTorch installs and SLURM queue waits) and stops working once used, when you click **New code**, when you decline the request, or when you close Add Worker without copying it.
 - **Automatic folder sharing:** The folder you run the command in (and all of its subfolders) is shared automatically with paired devices without an interactive prompt. Paired devices cannot browse outside shared folders or read the worker's settings folder (`~/.sleap/connect`, formerly `~/.sleap-connect`).
@@ -28,19 +28,19 @@ The command pins `sleap-connect[nn]>=0.1.0a0` (protocol v2, bundling `sleap-nn 0
 - **Checking on or stopping a background worker:** Use the same `uvx` prefix you started it with, so the command runs the same sleap-connect release as the worker:
 
     ```bash
-    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect status
-    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a0" --torch-backend auto sleap-connect stop
+    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a3" --torch-backend auto sleap-connect status
+    uvx --python 3.11 --from "sleap-connect[nn]>=0.1.0a3" --torch-backend auto sleap-connect stop
     ```
 
     A bare `uvx sleap-connect ...` runs the newest *stable* sleap-connect on PyPI instead, which is an older 0.0.x (protocol v1) release that cannot connect to SLEAP 0.2. `serve --stop` is the same as `stop`; `stop --cancel-jobs` cancels running and queued jobs first, and `stop --all` stops every worker on the machine.
 - **Parallel multi-node SLURM jobs:** Pass `--ephemeral` (and optionally `--worker-name "GPU Node 1"`) to give each job an isolated runtime directory under `$SLURM_TMPDIR` while inheriting paired devices and shared folders from `~/.sleap/connect/protocol_v1`. You can also pass SLEAP's code via `SLEAP_CONNECT_PAIR=sleap-...` instead of `--pair` on shared multi-user clusters. Ephemeral workers show an **Ephemeral** badge in SLEAP and auto-prune once offline with no unmerged results.
-- **Optional persistent install:** If you prefer a permanent `sleap-connect` binary on `PATH`, run `uv tool install --python 3.11 "sleap-connect[nn]>=0.1.0a0" --torch-backend auto`. For an opt-in new-terminal reminder while a worker runs, run `sleap-connect shell-hook install`.
+- **Optional persistent install:** If you prefer a permanent `sleap-connect` binary on `PATH`, run `uv tool install --python 3.11 "sleap-connect[nn]>=0.1.0a3" --torch-backend auto`. For an opt-in new-terminal reminder while a worker runs, run `sleap-connect shell-hook install`.
 
 !!! note "Upgrading from SLEAP 0.1.x / `sleap-connect 0.0.x` (protocol v1 → v2)"
 
-    SLEAP 0.2 uses **protocol v2** (`sleap-connect>=0.1.0a0`). Workers running older
+    SLEAP 0.2 uses **protocol v2** (`sleap-connect>=0.1.0a3`). Workers running older
     `sleap-connect 0.0.x` (or `sleap-rtc`) releases cannot connect to SLEAP 0.2 —
-    stop the old worker, start it again with the `sleap-connect[nn]>=0.1.0a0`
+    stop the old worker, start it again with the `sleap-connect[nn]>=0.1.0a3`
     command above, and re-pair if prompted.
 
 ## Sharing this computer (desktop app)
@@ -48,7 +48,7 @@ The command pins `sleap-connect[nn]>=0.1.0a0` (protocol v2, bundling `sleap-nn 0
 You can also turn the GPU machine running the SLEAP desktop app into a managed worker with no terminal commands:
 
 1. In the **Connect** panel, click **Share this computer…** (or open the **This Computer** tab in the Connect window).
-2. If `sleap-connect` is missing or older than `0.1.0a0`, click **Install sleap-connect** (or **Update sleap-connect**) to install `sleap-connect[nn]>=0.1.0a0` automatically.
+2. If `sleap-connect` is missing or older than `0.1.0a3`, click **Install sleap-connect** (or **Update sleap-connect**) to install `sleap-connect[nn]>=0.1.0a3` automatically.
 3. Choose the **folders to share** (paired devices can only read inside these folders) and pick who can reach this machine:
    - **Local / SSH** (default) — loopback `127.0.0.1` only (local or via SSH tunnel).
    - **Local network / VPN** — direct end-to-end encrypted QUIC on your LAN or VPN, with no relay server.
@@ -61,7 +61,7 @@ You can also turn the GPU machine running the SLEAP desktop app into a managed w
 
 ### Sharing more folders
 
-To share another root folder on a CLI worker, run `uvx --from "sleap-connect>=0.1.0a0" sleap-connect add-folder /path/to/folder` (or `sleap-connect add-folder /path/to/folder` if installed via `uv tool install`). `folders` lists what's shared and `remove-folder` stops sharing one; a running worker picks up changes right away.
+To share another root folder on a CLI worker, run `uvx --from "sleap-connect>=0.1.0a3" sleap-connect add-folder /path/to/folder` (or `sleap-connect add-folder /path/to/folder` if installed via `uv tool install`). `folders` lists what's shared and `remove-folder` stops sharing one; a running worker picks up changes right away.
 
 ### One code, pasted on the other side
 
@@ -166,7 +166,7 @@ model folders with **Browse Worker**.
 
 ### Worker version requirements
 
-Starting the worker with `sleap-connect[nn]>=0.1.0a0` installs the latest
+Starting the worker with `sleap-connect[nn]>=0.1.0a3` installs the latest
 `0.1.x` pre-release of `sleap-connect` along with `sleap-nn 0.4` and the
 pretrained backbones extra (`timm`, `transformers`). If you connect to a worker
 running an older environment, the app checks compatibility before starting a

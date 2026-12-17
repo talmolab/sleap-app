@@ -144,14 +144,14 @@ describe("updates on a branch", () => {
     }
     expect(installs.map(({ pkg, force }) => ({ pkg, force }))).toEqual([
       { pkg: "sleap-nn[torch-cpu]>=0.4.0a4,<0.5", force: true },
-      { pkg: "sleap-connect>=0.1.0a0", force: true },
+      { pkg: "sleap-connect>=0.1.0a3", force: true },
     ]);
   });
 
   it("says when the branch's sleap-connect is too old for this SLEAP", () => {
     useEnvironmentStore.setState({ tools: [tool("sleap-connect", { version: "0.0.8", commit: MAIN })] });
     render(<EnvironmentPanel />);
-    expect(document.body.textContent).toContain("needs sleap-connect 0.1.0a0 or newer");
+    expect(document.body.textContent).toContain("needs sleap-connect 0.1.0a3 or newer");
   });
 
   it("checks SLEAP's own updates on the chosen branch, and only on Dev", async () => {
