@@ -16,12 +16,12 @@ export type WorkerExposureMode = "local" | "remote";
  *
  * Unpinned `sleap-connect` / `sleap-connect[nn]` resolves to `0.0.8` (protocol v1)
  * on PyPI and always fails with protocol-v2 flags, so every worker command and
- * tool install on `0.2` must pin `>=0.1.0a0`.
+ * tool install on `0.2` must pin `>=0.1.0a3`.
  */
-export const SLEAP_CONNECT_PRERELEASE_SPEC = "sleap-connect[nn]>=0.1.0a0";
+export const SLEAP_CONNECT_PRERELEASE_SPEC = "sleap-connect[nn]>=0.1.0a3";
 
 /** Bare `sleap-connect` spec (no `[nn]` extra, for desktop `uv tool install`). */
-export const SLEAP_CONNECT_TOOL_SPEC = "sleap-connect>=0.1.0a0";
+export const SLEAP_CONNECT_TOOL_SPEC = "sleap-connect>=0.1.0a3";
 
 /**
  * Release channel for the `sleap-connect` uv tool on this computer. There is no
@@ -30,12 +30,12 @@ export const SLEAP_CONNECT_TOOL_SPEC = "sleap-connect>=0.1.0a0";
  */
 export type SleapConnectChannel = "latest" | "dev";
 
-/** The first `sleap-connect` this version of SLEAP can talk to (protocol v2). */
-export const MIN_SLEAP_CONNECT_VERSION = "0.1.0a0";
+/** The first `sleap-connect` this version of SLEAP pairs with (protocol v2 and the one `sleap-` code). */
+export const MIN_SLEAP_CONNECT_VERSION = "0.1.0a3";
 
 /**
  * The `sleap-connect` requirement for `uv tool install` on this computer:
- * `>=0.1.0a0` from PyPI whatever the local `sleap-nn` channel, because protocol
+ * `>=0.1.0a3` from PyPI whatever the local `sleap-nn` channel, because protocol
  * v2 (`--remote`, `--pair sleap-...`, `--managed`) needs it, or the source at
  * `commit` on the Dev channel. `withNn` adds the `[nn]` extra.
  */
@@ -56,7 +56,7 @@ export function sleapConnectToolSpec({
  * - `mode: "remote"` (desktop only): emits explicit `--remote` (E2EE iroh
  *   direct + `us.relay.sleap.ai` / `eu.relay.sleap.ai`).
  * - When `pairInvite` (SLEAP's `sleap-...` code) is provided, embeds `--pair <invite>`.
- * - Always pins `SLEAP_CONNECT_PRERELEASE_SPEC` (`>=0.1.0a0`) so `uvx` never
+ * - Always pins `SLEAP_CONNECT_PRERELEASE_SPEC` (`>=0.1.0a3`) so `uvx` never
  *   falls back to protocol-v1 `sleap-connect 0.0.8`.
  */
 export function buildWorkerUvxCommand(opts: {

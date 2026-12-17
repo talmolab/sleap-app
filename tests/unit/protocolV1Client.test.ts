@@ -1364,7 +1364,7 @@ describe("protocolV1 WorkerClient", () => {
       // Same wording (and Pre-release command) as when the worker refuses
       // our hello first — see connectCloseReason.test.ts.
       expect(err.message).toMatch(/older sleap-connect \(protocol v1\)/i);
-      expect(err.message).toContain('sleap-connect[nn]>=0.1.0a0');
+      expect(err.message).toContain('sleap-connect[nn]>=0.1.0a3');
     });
 
   });

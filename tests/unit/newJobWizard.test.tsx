@@ -860,7 +860,7 @@ describe("NewJobWizard — box models and split-policy version guards", () => {
     pickModelType("Box Detector");
 
     await waitFor(() => expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("has sleap-nn 0.3.3"));
-    expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("sleap-connect[nn]>=0.1.0a0");
+    expect(screen.getByTestId("wizard-bbox-problem").textContent).toContain("sleap-connect[nn]>=0.1.0a3");
     expect((screen.getByRole("button", { name: "Add to queue" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
