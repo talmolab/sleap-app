@@ -9,7 +9,8 @@ import { irohTransportAvailable, transportLabel, type TransportKind } from "@/li
 import { isPrunableOfflineEphemeral, useConnectStore } from "@/stores/connectStore";
 import { useAppStore } from "@/stores/appStore";
 import { isManagedWorkerActive, useManagedWorkerStore } from "@/stores/managedWorkerStore";
-import { PairWorkerForm, remoteComputeDocsUrl } from "@/components/connect/PairWorkerForm";
+import { remoteComputeDocsUrl } from "@/components/connect/PairWorkerForm";
+import { AddWorkerDialog } from "@/components/connect/AddWorkerDialog";
 import { forgetWorkerWithConfirm, stopWorkerWithConfirm } from "@/components/connect/forgetWorker";
 import {
   badgeClassName,
@@ -42,7 +43,7 @@ export function ConnectPanel() {
   ).length;
 
   const [deviceId, setDeviceId] = useState<string | null>(null);
-  const [showPairForm, setShowPairForm] = useState(pairedWorkers.length === 0);
+  const [showPairForm, setShowPairForm] = useState(false);
   const [connectingId, setConnectingId] = useState<string | null>(null);
 
   const irohAvailable = irohTransportAvailable();
@@ -115,7 +116,7 @@ export function ConnectPanel() {
         >
           <div className="flex items-center gap-1.5 text-xs font-medium">
             <Laptop className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <span className="truncate">This Computer</span>
+            <span className="truncate">Share this computer</span>
             <span
               className={`ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9px] font-normal ${
                 managedActive
@@ -327,22 +328,15 @@ export function ConnectPanel() {
 
       <div className="h-px bg-border" />
 
-      {!showPairForm ? (
-        <Button
-          size="sm"
-          variant="outline"
-          className="w-full h-7 text-xs"
-          onClick={() => setShowPairForm(true)}
-        >
-          Add Worker
-        </Button>
-      ) : (
-        <PairWorkerForm
-          onPaired={() => setShowPairForm(false)}
-          onCancel={() => setShowPairForm(false)}
-          showCancel={pairedWorkers.length > 0}
-        />
-      )}
+      <Button
+        size="sm"
+        variant="outline"
+        className="w-full h-7 text-xs"
+        onClick={() => setShowPairForm(true)}
+      >
+        Add Worker
+      </Button>
+      <AddWorkerDialog open={showPairForm} onOpenChange={setShowPairForm} />
 
       {deviceId && (
         <p className="text-[9px] text-muted-foreground/70 font-mono truncate pt-1">

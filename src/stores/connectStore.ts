@@ -290,7 +290,17 @@ interface ConnectState {
     hasIroh: boolean;
     hasLocalWs: boolean;
     localPollingArmed: boolean;
+    /**
+     * A command or code with it was copied: keep listening for it after Add
+     * Worker closes, until a worker pairs, the code expires, or a request is
+     * declined with no Add Worker open.
+     */
+    pinned: boolean;
   } | null;
+  /** How many Add Worker panels are open (they show the Approve card themselves). */
+  inviteViewers: number;
+  /** Add Worker's location tab, kept so a reopened panel matches what was copied. */
+  addWorkerLocation: "remote" | "local";
   inviteLoading: boolean;
   inviteExpired: boolean;
   inviteError: string | null;
@@ -385,6 +395,9 @@ interface ConnectState {
   armInviteLocalPolling: () => void;
   /** Disarm `127.0.0.1:9631` local/SSH polling on the shared invite session. */
   disarmInviteLocalPolling: () => void;
+  /** Keep listening for SLEAP's current code after Add Worker closes (it was copied). */
+  pinInviteSession: () => void;
+  setAddWorkerLocation: (location: "remote" | "local") => void;
   /** Approve the current pending pairing offer. */
   approveInviteOffer: () => Promise<void>;
   /** Decline the current pending pairing offer. */
@@ -1074,6 +1087,26 @@ let sharedInviteRefCount = 0;
 let sharedInviteGeneration = 0;
 let sharedInviteHandle: PairInviteSession | null = null;
 const sharedInvitePairedCallbacks = new Set<() => void>();
+/** End the shared invite session: stop listening. */
+function endSharedInviteSession(): void {
+  sharedInviteGeneration++;
+  const h = sharedInviteHandle;
+  sharedInviteHandle = null;
+  if (h) void h.cancel();
+  useConnectStore.setState({
+    inviteSession: null,
+    inviteLoading: false,
+    inviteExpired: false,
+    inviteError: null,
+    pendingInviteOffer: null,
+  });
+}
+
+/** A pinned session outlives its Add Worker panels; reopening one must not replace it. */
+function pinnedSessionAlive(): boolean {
+  const st = useConnectStore.getState();
+  return !!sharedInviteHandle && !!st.inviteSession?.pinned && !st.inviteExpired;
+}
 
 /** Test-only: reset shared invite session refcount and cancel any live listener. */
 export function __resetSharedInviteSession(): void {
@@ -1085,6 +1118,8 @@ export function __resetSharedInviteSession(): void {
   if (h) void h.cancel();
   useConnectStore.setState({
     inviteSession: null,
+    inviteViewers: 0,
+    addWorkerLocation: "remote",
     inviteLoading: false,
     inviteExpired: false,
     inviteError: null,
@@ -1140,6 +1175,11 @@ function startSharedInviteSession(): void {
         },
         onExpired: () => {
           if (gen !== sharedInviteGeneration) return;
+          // Nobody is looking at Add Worker: a kept-alive session just ends.
+          if (sharedInviteRefCount <= 0) {
+            endSharedInviteSession();
+            return;
+          }
           useConnectStore.setState({ inviteExpired: true, pendingInviteOffer: null });
         },
         onError: (message) => {
@@ -1164,6 +1204,7 @@ function startSharedInviteSession(): void {
           hasIroh: created.hasIroh,
           hasLocalWs: created.hasLocalWs,
           localPollingArmed: false,
+          pinned: false,
         },
         inviteLoading: false,
       });
@@ -1698,6 +1739,8 @@ export const useConnectStore = create<ConnectState>()(
       workerErrors: {},
       workerInfo: {},
       inviteSession: null,
+      inviteViewers: 0,
+      addWorkerLocation: "remote",
       inviteLoading: false,
       inviteExpired: false,
       inviteError: null,
@@ -2226,7 +2269,8 @@ export const useConnectStore = create<ConnectState>()(
       acquireInviteSession: (onPaired) => {
         if (onPaired) sharedInvitePairedCallbacks.add(onPaired);
         sharedInviteRefCount++;
-        if (sharedInviteRefCount === 1) {
+        set({ inviteViewers: sharedInviteRefCount });
+        if (sharedInviteRefCount === 1 && !pinnedSessionAlive()) {
           startSharedInviteSession();
         }
         let released = false;
@@ -2235,21 +2279,24 @@ export const useConnectStore = create<ConnectState>()(
           released = true;
           if (onPaired) sharedInvitePairedCallbacks.delete(onPaired);
           sharedInviteRefCount = Math.max(0, sharedInviteRefCount - 1);
-          if (sharedInviteRefCount === 0) {
-            sharedInviteGeneration++;
-            const h = sharedInviteHandle;
-            sharedInviteHandle = null;
-            if (h) void h.cancel();
-            set({
-              inviteSession: null,
-              inviteLoading: false,
-              inviteExpired: false,
-              inviteError: null,
-              pendingInviteOffer: null,
-            });
+          set({ inviteViewers: sharedInviteRefCount });
+          // A copied code keeps listening with Add Worker closed (the request
+          // then shows app-wide); otherwise the session ends with the panel.
+          if (sharedInviteRefCount === 0 && !pinnedSessionAlive()) {
+            endSharedInviteSession();
           }
         };
       },
+
+      pinInviteSession: () => {
+        set((s) =>
+          s.inviteSession && !s.inviteSession.pinned
+            ? { inviteSession: { ...s.inviteSession, pinned: true } }
+            : {},
+        );
+      },
+
+      setAddWorkerLocation: (location) => set({ addWorkerLocation: location }),
 
       refreshInviteSession: () => {
         if (sharedInviteRefCount <= 0) return;
@@ -2295,6 +2342,8 @@ export const useConnectStore = create<ConnectState>()(
         if (!offer) return;
         set((s) => (s.pendingInviteOffer?.id === offer.id ? { pendingInviteOffer: null } : {}));
         await offer.decline().catch(() => {});
+        // Declined from the app-wide notice: stop listening for this code.
+        if (sharedInviteRefCount <= 0) endSharedInviteSession();
       },
 
       browseRemoteDir: async (path, offset, limit) => {

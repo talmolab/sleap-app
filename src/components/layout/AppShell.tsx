@@ -77,6 +77,7 @@ import { LabelingTipsDialog } from "../dialogs/LabelingTipsDialog";
 import { HelpDialog } from "../dialogs/HelpDialog";
 import { DiagnosticsDialog } from "../dialogs/DiagnosticsDialog";
 import { ConnectDialog } from "../connect/ConnectDialog";
+import { PairingRequestNotice } from "../connect/PairingRequestNotice";
 import { MenuSearchDialog } from "../dialogs/MenuSearchDialog";
 import { TutorialOverlay } from "../tutorial/TutorialOverlay";
 import { useAppStore } from "../../stores/appStore";
@@ -436,6 +437,7 @@ export function AppShell() {
         onOpenChange={setDiagnosticsDialogOpen}
       />
       <ConnectDialog open={connectWindowOpen} onOpenChange={setConnectWindowOpen} />
+      <PairingRequestNotice />
       <MenuSearchDialog />
       <TutorialOverlay />
       <PathResolutionHost />
