@@ -195,7 +195,7 @@ describe("AI app names", () => {
 
 describe("Copy prompt to connect", () => {
   const prompt = (shimPath: string, docsUrl = "https://app.sleap.ai/docs/stable/") =>
-    connectPrompt({ shimPath, docsUrl, minSleapConnect: "0.1.0a0" });
+    connectPrompt({ shimPath, docsUrl, minSleapConnect: "0.1.0a3" });
 
   it("names the stdio server and its command, the same setup every other route writes", () => {
     const text = prompt(SHIM);
@@ -221,7 +221,7 @@ describe("Copy prompt to connect", () => {
 
   it("sends the AI app to SLEAP for a sleap-connect invite instead of letting it make one", () => {
     const text = prompt(SHIM);
-    expect(text).toContain("sleap-connect 0.1.0a0 or newer");
+    expect(text).toContain("sleap-connect 0.1.0a3 or newer");
     expect(text).toContain("+ Pair worker");
     expect(text).not.toMatch(/sleap[12][A-Za-z0-9]/);
   });

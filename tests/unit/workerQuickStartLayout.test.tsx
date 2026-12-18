@@ -63,7 +63,7 @@ describe("Add Worker layout", () => {
     await waitFor(() => expect(screen.getByTestId("worker-uvx-command").textContent).toContain("sleap2layoutinvite"));
     fireEvent.click(screen.getByRole("tab", { name: /Keep running in the background/ }));
     const lines = (screen.getByTestId("worker-background-command").textContent ?? "").split("\n");
-    expect(lines[0]).toMatch(/^uv tool install .*"sleap-connect\[nn\]>=0\.1\.0a0"$/);
+    expect(lines[0]).toMatch(/^uv tool install .*"sleap-connect\[nn\]>=0\.1\.0a3"$/);
     expect(lines[1]).toBe("sleap-connect serve --local-only --background --pair sleap2layoutinvite");
   });
 
