@@ -294,12 +294,13 @@ window in place of the system's file dialog:
   and shows the path it was **last seen at**, which you can copy.
 - **Likely matches** lists files with that name found near the project, where
   you located the last video, and where a remembered path change points.
-  **Use** takes one; **Show** opens its folder below. A file with the same
+  **Use** takes one; **Show** opens its folder below. A video with the same
   name in another format (`clip.avi` for `clip.mp4`) is listed too, marked as
-  such.
+  such; other files of that name, like `clip.slp`, are not.
 - Below is a file browser: drives and shares on the left, with the project's
   folder and your home folder; a path bar you can click to paste a folder
-  into; list, icon and column views. Files named like the one you're looking
+  into, written either way (`C:\data\videos`, `\\nas\share\videos`, with or
+  without quotes); list, icon and column views. Files named like the one you're looking
   for are marked **Same name**, and one that matches exactly is selected for
   you.
 - **Search this folder** looks through the folder on screen and everything

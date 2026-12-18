@@ -73,6 +73,23 @@ export function pathTrail(path: string, mounts: string[]): string[] {
   return trail;
 }
 
+/**
+ * How many folders at the START of a breadcrumb trail to fold into the "…"
+ * menu so the rest fit in `available` pixels at their full width. The folders
+ * nearest to where you are stay; the current one always does (it alone may
+ * then be cut short). `widths` are the crumbs' natural widths, root first;
+ * `moreWidth` is the "…" button's, counted once anything is folded away.
+ */
+export function foldedCrumbCount(widths: number[], available: number, moreWidth: number): number {
+  let total = widths.reduce((a, b) => a + b, 0);
+  let folded = 0;
+  while (folded < widths.length - 1 && total + (folded > 0 ? moreWidth : 0) > available) {
+    total -= widths[folded];
+    folded++;
+  }
+  return folded;
+}
+
 export type FileKind =
   | "folder"
   | "labels"

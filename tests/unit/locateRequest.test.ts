@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeEach } from "../bun-test";
 import { Video } from "@talmolab/sleap-io.js";
-import { locateRequestFor } from "@/lib/resolveVideos";
+import { locateRequestFor, pickFolderMatches } from "@/lib/resolveVideos";
 import { USE_SYSTEM_DIALOG, askLocate, useLocateStore } from "@/stores/locateStore";
 import { useAppStore } from "@/stores/appStore";
 
@@ -41,6 +41,11 @@ describe("locateRequestFor", () => {
     expect(request.extensions).toContain(".mp4");
     expect(request.extensions).toContain(".slp");
     expect(request.extensions.every((e) => e.startsWith("."))).toBe(true);
+    // Another format of the same name means another video container, not the
+    // project's own .slp or an analysis .h5 beside the video.
+    expect(request.otherFormats).toContain(".avi");
+    expect(request.otherFormats).not.toContain(".slp");
+    expect(request.otherFormats).not.toContain(".h5");
   });
 
   it("starts where a remembered path change puts the file", async () => {
@@ -89,5 +94,52 @@ describe("askLocate", () => {
     expect(useLocateStore.getState().request?.id).not.toBe(firstId);
     useLocateStore.getState().answer("x");
     expect(await second).toBe("x");
+  });
+});
+
+describe("pickFolderMatches (Locate All Missing on desktop)", () => {
+  it("gives each of two same-named videos the file in its own folder", () => {
+    const picks = pickFolderMatches(
+      ["/data/rig/cam1/video.mp4", "/data/rig/cam2/video.mp4"],
+      // Nearest first: cam2's copy happens to be found first.
+      [
+        { path: "D:\\new\\cam2\\video.mp4", wanted: "video.mp4" },
+        { path: "D:\\new\\cam1\\video.mp4", wanted: "video.mp4" },
+      ],
+    );
+    expect(picks.get("/data/rig/cam1/video.mp4")).toBe("D:\\new\\cam1\\video.mp4");
+    expect(picks.get("/data/rig/cam2/video.mp4")).toBe("D:\\new\\cam2\\video.mp4");
+  });
+
+  it("takes the nearest file when folders don't tell, and never one of another name", () => {
+    const picks = pickFolderMatches(
+      ["C:\\old\\A.MP4", "C:\\old\\b.mp4", "C:\\old\\gone.mp4"],
+      [
+        { path: "E:\\x\\a.mp4", wanted: "A.MP4" },
+        { path: "E:\\x\\deeper\\a.mp4", wanted: "A.MP4" },
+        { path: "E:\\x\\b.mp4", wanted: "b.mp4" },
+      ],
+    );
+    expect(picks.get("C:\\old\\A.MP4")).toBe("E:\\x\\a.mp4");
+    expect(picks.get("C:\\old\\b.mp4")).toBe("E:\\x\\b.mp4");
+    expect(picks.has("C:\\old\\gone.mp4")).toBe(false);
+  });
+
+  it("shares the one file found between videos of that name, as before", () => {
+    const picks = pickFolderMatches(
+      ["/a/cam1/v.mp4", "/a/cam2/v.mp4"],
+      [{ path: "/b/v.mp4", wanted: "v.mp4" }],
+    );
+    expect(picks.get("/a/cam1/v.mp4")).toBe("/b/v.mp4");
+    expect(picks.get("/a/cam2/v.mp4")).toBe("/b/v.mp4");
+  });
+});
+
+describe("locateRequestFor on a network share", () => {
+  it("searches the share's folders, never the bare server or a drive's root", async () => {
+    const video = new Video({ filename: STORED, openBackend: false });
+    const request = await locateRequestFor(video, async () => false, "\\\\nas\\share\\proj\\labels.slp");
+    expect(request.projectFolder).toBe("\\\\nas\\share\\proj");
+    expect(request.searchRoots).toEqual(["\\\\nas\\share\\proj", "\\\\nas\\share"]);
   });
 });

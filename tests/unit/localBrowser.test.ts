@@ -4,7 +4,15 @@
  * matched against the one being looked for.
  */
 import { describe, it, expect } from "../bun-test";
-import { isWindowsPath, nameMatch, rootOf, toBrowserPath, toNativePath } from "@/lib/localBrowser";
+import {
+  isWindowsPath,
+  nameMatch,
+  parseTypedPath,
+  rootOf,
+  shareRootFor,
+  toBrowserPath,
+  toNativePath,
+} from "@/lib/localBrowser";
 import { joinPath, mountRootFor, parentPath, pathTrail } from "@/lib/remoteBrowser";
 
 describe("browser paths", () => {
@@ -87,5 +95,31 @@ describe("nameMatch", () => {
     expect(nameMatch("cam10.mp4", "cam1.mp4")).toBeNull();
     expect(nameMatch("a.mp4", "ab.mp4")).toBeNull();
     expect(nameMatch("", wanted)).toBeNull();
+  });
+});
+
+describe("a folder typed into the path bar", () => {
+  it("is read in either spelling, without the quotes of Copy as path", () => {
+    expect(parseTypedPath("C:\\lab\\videos\\")).toBe("C:/lab/videos");
+    expect(parseTypedPath('"C:\\lab\\my videos"')).toBe("C:/lab/my videos");
+    expect(parseTypedPath("  \\\\nas\\share\\run1  ")).toBe("//nas/share/run1");
+    expect(parseTypedPath("//nas/share")).toBe("//nas/share");
+    expect(parseTypedPath("/home/u/data/")).toBe("/home/u/data");
+    expect(parseTypedPath("c:")).toBe("c:");
+  });
+
+  it("must be absolute", () => {
+    expect(parseTypedPath("videos\\run1")).toBeNull();
+    expect(parseTypedPath("~/data")).toBeNull();
+    expect(parseTypedPath('""')).toBeNull();
+    expect(parseTypedPath("")).toBeNull();
+  });
+
+  it("opens a share as a new root, and nothing else", () => {
+    expect(shareRootFor("//nas/share/run1/cam")).toBe("//nas/share");
+    expect(shareRootFor("//nas/share")).toBe("//nas/share");
+    expect(shareRootFor("//nas")).toBeNull();
+    expect(shareRootFor("Q:/data")).toBeNull();
+    expect(shareRootFor("/etc")).toBeNull();
   });
 });

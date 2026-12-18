@@ -15,6 +15,7 @@ import {
   parentPath,
   pathTrail,
   sortEntries,
+  foldedCrumbCount,
 } from "@/lib/remoteBrowser";
 
 const f = (name: string, extra: Partial<FileEntry> = {}): FileEntry => ({ name, isDir: false, ...extra });
@@ -106,5 +107,26 @@ describe("formatting", () => {
     expect(formatModified(at(-1), now)).toStartWith("Yesterday at");
     expect(formatModified(at(-3), now)).toContain("2026");
     expect(formatModified(undefined, now)).toBe("—");
+  });
+});
+
+describe("foldedCrumbCount (breadcrumbs that don't fit)", () => {
+  const widths = [30, 60, 60, 80, 90, 70]; // root first; 390 in all
+
+  it("folds nothing when the whole path fits", () => {
+    expect(foldedCrumbCount(widths, 390, 40)).toBe(0);
+    expect(foldedCrumbCount([], 100, 40)).toBe(0);
+  });
+
+  it("folds from the start until the rest fits beside the … button", () => {
+    // 389: the root alone (30) frees too little once the button (40) is counted.
+    expect(foldedCrumbCount(widths, 389, 40)).toBe(2);
+    expect(foldedCrumbCount(widths, 280, 40)).toBe(3); // 80 + 90 + 70 + 40
+    expect(foldedCrumbCount(widths, 279, 40)).toBe(4);
+  });
+
+  it("always keeps the current folder, however little room there is", () => {
+    expect(foldedCrumbCount(widths, 10, 40)).toBe(5);
+    expect(foldedCrumbCount([500], 10, 40)).toBe(0);
   });
 });

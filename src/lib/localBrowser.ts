@@ -41,6 +41,31 @@ export function toNativePath(browser: string): string {
 }
 
 /**
+ * A folder typed or pasted into the path bar, in the browser's form, or null
+ * when it is not an absolute path. Takes either separator, and the quotes
+ * Windows' "Copy as path" puts around a path.
+ */
+export function parseTypedPath(typed: string): string | null {
+  let t = typed.trim();
+  if (t.length >= 2 && ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'")))) {
+    t = t.slice(1, -1).trim();
+  }
+  if (!t) return null;
+  if (!isWindowsPath(t) && !t.startsWith("/")) return null;
+  return toBrowserPath(t);
+}
+
+/**
+ * The root to open for a typed folder that is on none of the listed ones: a
+ * network share (`//nas/share`), which no drive letter lists. Null for
+ * anything else, which is refused as outside.
+ */
+export function shareRootFor(browserPath: string): string | null {
+  const root = rootOf(browserPath);
+  return root.startsWith("//") ? root : null;
+}
+
+/**
  * The root a browser path lives under: its drive (`V:`), its share
  * (`//nas/share`), or `/`.
  */
@@ -114,7 +139,13 @@ export interface FindResult {
 export async function findFilesNamed(
   roots: string[],
   names: string[],
-  opts: { maxDepth?: number; maxEntries?: number; timeoutMs?: number } = {},
+  opts: {
+    /** Extensions (`.mp4`) a same-name file of another format must have to count; any when absent. */
+    extensions?: string[];
+    maxDepth?: number;
+    maxEntries?: number;
+    timeoutMs?: number;
+  } = {},
 ): Promise<FindResult> {
   const r = await invoke<{
     matches: { path: string; wanted: string; exact: boolean; size: number | null; modified: number | null }[];
@@ -123,6 +154,7 @@ export async function findFilesNamed(
   }>(sleapCmd("find_files_named"), {
     roots: roots.map(toNativePath),
     names,
+    extensions: opts.extensions,
     maxDepth: opts.maxDepth,
     maxEntries: opts.maxEntries,
     timeoutMs: opts.timeoutMs,

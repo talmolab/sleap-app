@@ -88,11 +88,7 @@ pub fn list_dir_impl(path: &str) -> Result<Vec<DirEntryInfo>, String> {
         let metadata = if is_link { std::fs::metadata(entry.path()).ok() } else { own };
         let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
         let size = metadata.as_ref().filter(|_| !is_dir).map(|m| m.len());
-        let modified = metadata
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs());
+        let modified = metadata.as_ref().and_then(modified_secs);
         entries.push(DirEntryInfo { name, is_dir, size, modified });
     }
     entries.sort_by(|a, b| {
@@ -173,8 +169,29 @@ pub struct FindResult {
     pub folders: usize,
 }
 
-/// Matches kept per search.
-const MAX_MATCHES: usize = 200;
+/// Whole-name matches kept per search ("Locate All Missing" looks for many
+/// names at once).
+const MAX_EXACT_MATCHES: usize = 2_000;
+/// Same-name-other-format matches kept per search. Counted apart, so they
+/// can never crowd out a whole-name match.
+const MAX_OTHER_MATCHES: usize = 200;
+/// Entries read between checks of the clock inside one folder: a folder of
+/// 100,000 entries on a slow share must not run far past the time limit.
+const CLOCK_EVERY: usize = 256;
+
+fn extension_of(name: &str) -> &str {
+    match name.rfind('.') {
+        Some(i) if i > 0 => &name[i + 1..],
+        _ => "",
+    }
+}
+
+fn modified_secs(m: &std::fs::Metadata) -> Option<u64> {
+    m.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+}
 
 fn stem_of(name: &str) -> &str {
     match name.rfind('.') {
@@ -185,11 +202,15 @@ fn stem_of(name: &str) -> &str {
 
 /// Search under `roots` (each to `max_depth` folders down, breadth first, so
 /// nearby files are found first) for files named like one of `names`: the same
-/// name, or the same name with another extension. Case-insensitive. Stops at
-/// `max_entries` entries read or after `timeout`, and says so.
+/// name, or the same name with another extension. Case-insensitive. A
+/// same-name file of another extension counts only if its extension is one of
+/// `extensions` (without dots; empty means any), so `clip.slp` or `clip.csv`
+/// beside `clip.mp4` is not offered as the video. Stops at `max_entries`
+/// entries read or after `timeout`, and says so.
 pub fn find_files_named_impl(
     roots: &[String],
     names: &[String],
+    extensions: &[String],
     max_depth: usize,
     max_entries: usize,
     timeout: Duration,
@@ -204,17 +225,24 @@ pub fn find_files_named_impl(
             (lower, stem, n)
         })
         .collect();
+    let extensions: Vec<String> = extensions
+        .iter()
+        .map(|e| e.trim_start_matches('.').to_lowercase())
+        .filter(|e| !e.is_empty())
+        .collect();
     let mut result = FindResult::default();
     if wanted.is_empty() {
         return result;
     }
+    let mut other_matches = 0usize;
     let mut queue: VecDeque<(PathBuf, usize)> =
         roots.iter().map(|r| (native_dir(r), 0usize)).collect();
     let mut seen: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
     let mut entries_read = 0usize;
 
     while let Some((dir, depth)) = queue.pop_front() {
-        if started.elapsed() > timeout || entries_read >= max_entries {
+        // The first folder is always read: a limit is about going on, not starting.
+        if result.folders > 0 && (started.elapsed() > timeout || entries_read >= max_entries) {
             result.truncated = true;
             break;
         }
@@ -226,12 +254,18 @@ pub fn find_files_named_impl(
         result.folders += 1;
         for entry in read.flatten() {
             entries_read += 1;
-            if entries_read >= max_entries {
+            if entries_read >= max_entries
+                || (entries_read % CLOCK_EVERY == 0 && started.elapsed() > timeout)
+            {
                 result.truncated = true;
                 break;
             }
             let name = entry.file_name().to_string_lossy().into_owned();
-            let own = entry.metadata().ok();
+            // On Windows the attributes come with the directory read, and the
+            // hidden test needs them. Elsewhere metadata is a stat per entry
+            // (a round trip each on a network mount), so it is only fetched
+            // for a match.
+            let own = if cfg!(windows) { entry.metadata().ok() } else { None };
             if is_hidden(&name, own.as_ref()) {
                 continue;
             }
@@ -253,21 +287,30 @@ pub fn find_files_named_impl(
             let stem = stem_of(&lower);
             for (want_name, want_stem, original) in &wanted {
                 let exact = &lower == want_name;
-                if !exact && stem != want_stem {
+                if !exact
+                    && (stem != want_stem
+                        || (!extensions.is_empty()
+                            && !extensions.iter().any(|e| e == extension_of(&lower))))
+                {
                     continue;
                 }
-                if result.matches.len() < MAX_MATCHES {
+                let room = if exact {
+                    result.matches.len() - other_matches < MAX_EXACT_MATCHES
+                } else {
+                    other_matches < MAX_OTHER_MATCHES
+                };
+                if room {
+                    let meta = own.clone().or_else(|| entry.metadata().ok());
                     result.matches.push(FoundFile {
                         path: entry.path().to_string_lossy().into_owned(),
                         wanted: (*original).clone(),
                         exact,
-                        size: own.as_ref().map(|m| m.len()),
-                        modified: own
-                            .as_ref()
-                            .and_then(|m| m.modified().ok())
-                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs()),
+                        size: meta.as_ref().map(|m| m.len()),
+                        modified: meta.as_ref().and_then(modified_secs),
                     });
+                    if !exact {
+                        other_matches += 1;
+                    }
                 }
                 break;
             }
@@ -284,6 +327,7 @@ pub fn find_files_named_impl(
 pub async fn find_files_named(
     roots: Vec<String>,
     names: Vec<String>,
+    extensions: Option<Vec<String>>,
     max_depth: Option<usize>,
     max_entries: Option<usize>,
     timeout_ms: Option<u64>,
@@ -292,7 +336,7 @@ pub async fn find_files_named(
     let entries = max_entries.unwrap_or(50_000).min(400_000);
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(3_000).min(20_000));
     tauri::async_runtime::spawn_blocking(move || {
-        find_files_named_impl(&roots, &names, depth, entries, timeout)
+        find_files_named_impl(&roots, &names, &extensions.unwrap_or_default(), depth, entries, timeout)
     })
     .await
     .map_err(|e| format!("find_files_named: {e}"))
@@ -394,6 +438,7 @@ mod tests {
         let found = find_files_named_impl(
             &[t.root()],
             &["cam01.mp4".to_string()],
+            &[],
             6,
             10_000,
             Duration::from_secs(10),
@@ -416,15 +461,15 @@ mod tests {
         }
         let names = ["deep.mp4".to_string()];
         let shallow =
-            find_files_named_impl(&[t.root()], &names, 2, 10_000, Duration::from_secs(10));
+            find_files_named_impl(&[t.root()], &names, &[], 2, 10_000, Duration::from_secs(10));
         assert!(shallow.matches.is_empty());
         assert!(shallow.truncated);
-        let deep = find_files_named_impl(&[t.root()], &names, 6, 10_000, Duration::from_secs(10));
+        let deep = find_files_named_impl(&[t.root()], &names, &[], 6, 10_000, Duration::from_secs(10));
         assert_eq!(deep.matches.len(), 1);
-        let few = find_files_named_impl(&[t.root()], &names, 6, 10, Duration::from_secs(10));
+        let few = find_files_named_impl(&[t.root()], &names, &[], 6, 10, Duration::from_secs(10));
         assert!(few.truncated);
         // Nothing to look for: nothing read.
-        let none = find_files_named_impl(&[t.root()], &[], 6, 10_000, Duration::from_secs(10));
+        let none = find_files_named_impl(&[t.root()], &[], &[], 6, 10_000, Duration::from_secs(10));
         assert_eq!(none.folders, 0);
     }
 
@@ -435,10 +480,68 @@ mod tests {
         let found = find_files_named_impl(
             &[t.root(), t.root()],
             &["v.mp4".to_string()],
+            &[],
             2,
             1_000,
             Duration::from_secs(10),
         );
         assert_eq!(found.matches.len(), 1);
+    }
+
+    #[test]
+    fn another_format_counts_only_with_a_video_extension() {
+        let t = TempTree::new("exts");
+        let avi = t.file("run/clip.avi", b"x");
+        t.file("run/clip.slp", b"x"); // the predictions, not the video
+        t.file("run/clip.csv", b"x");
+        let found = find_files_named_impl(
+            &[t.root()],
+            &["clip.mp4".to_string()],
+            &[".avi".to_string(), "MP4".to_string()],
+            4,
+            10_000,
+            Duration::from_secs(10),
+        );
+        let paths: Vec<PathBuf> = found.matches.iter().map(|m| PathBuf::from(&m.path)).collect();
+        assert_eq!(paths, [avi]);
+        assert!(found.matches[0].size.is_some());
+    }
+
+    #[test]
+    fn other_formats_never_crowd_out_a_whole_name_match() {
+        let t = TempTree::new("crowd");
+        for i in 0..(MAX_OTHER_MATCHES + 20) {
+            t.file(&format!("a/{i:04}/clip.avi"), b"x");
+        }
+        let exact = t.file("b/c/clip.mp4", b"x");
+        let found = find_files_named_impl(
+            &[t.root()],
+            &["clip.mp4".to_string()],
+            &[],
+            4,
+            100_000,
+            Duration::from_secs(30),
+        );
+        assert_eq!(PathBuf::from(&found.matches[0].path), exact);
+        assert!(found.matches[0].exact);
+        assert_eq!(found.matches.len(), 1 + MAX_OTHER_MATCHES);
+    }
+
+    #[test]
+    fn find_gives_up_inside_a_big_folder_once_out_of_time() {
+        let t = TempTree::new("clock");
+        for i in 0..(CLOCK_EVERY * 3) {
+            t.file(&format!("f{i}.txt"), b"x");
+        }
+        let found = find_files_named_impl(
+            &[t.root()],
+            &["clip.mp4".to_string()],
+            &[],
+            2,
+            100_000,
+            Duration::ZERO,
+        );
+        assert!(found.truncated);
+        assert_eq!(found.folders, 1);
     }
 }

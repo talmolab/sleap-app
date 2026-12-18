@@ -1327,7 +1327,10 @@ export async function locateRequestFor(
   const projectFolder = projectPath ? dirnameOf(projectPath) : null;
   const searchRoots: string[] = [];
   const add = (dir: string | null) => {
-    if (dir && !searchRoots.includes(dir)) searchRoots.push(dir);
+    // Not a lone separator or a bare server (`\\nas`), which the folders
+    // above a share's come to: neither is a folder to search.
+    if (!dir || /^[\\/]+$/.test(dir) || /^(\\\\|\/\/)[^\\/]+$/.test(dir)) return;
+    if (!searchRoots.includes(dir)) searchRoots.push(dir);
   };
   add(lastLocatedFolder);
   add(startFolder);
@@ -1344,6 +1347,9 @@ export async function locateRequestFor(
     searchRoots,
     projectFolder,
     extensions: relinkableVideoExts().map((ext) => `.${ext}`),
+    // A same-named .slp or .h5 beside a video is nearly always its labels or
+    // analysis, not the recording: only containers count as another format.
+    otherFormats: SUPPORTED_VIDEO_EXTS.map((ext) => `.${ext}`),
   };
 }
 
@@ -1673,6 +1679,62 @@ export async function collectHandlesByBasename(
   return found;
 }
 
+/** The folder names leading to a file, nearest first, lowercased. */
+function folderTail(path: string): string[] {
+  return path.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1).reverse().map((p) => p.toLowerCase());
+}
+
+/**
+ * Which found file each missing video gets, for "Locate All Missing" on
+ * desktop. `found` is the search's whole-name matches, nearest first. When
+ * several files have a video's name (`cam1/video.mp4`, `cam2/video.mp4`), the
+ * one whose folders end like the stored path's does; and a file another video
+ * of that name already took is the last choice, so two videos are not both
+ * pointed at one file while another of that name was found. Returns stored
+ * path → found path (native paths), for the videos that got one.
+ */
+export function pickFolderMatches(
+  storedPaths: string[],
+  found: { path: string; wanted: string }[],
+): Map<string, string> {
+  const byName = new Map<string, string[]>();
+  for (const m of found) {
+    const key = m.wanted.toLowerCase();
+    const list = byName.get(key);
+    if (list) {
+      if (!list.includes(m.path)) list.push(m.path);
+    } else byName.set(key, [m.path]);
+  }
+  const taken = new Set<string>();
+  const out = new Map<string, string>();
+  for (const stored of storedPaths) {
+    if (out.has(stored)) continue;
+    const candidates = byName.get(getBasename(stored).toLowerCase());
+    if (!candidates) continue;
+    const want = folderTail(stored);
+    const score = (path: string) => {
+      const have = folderTail(path);
+      let n = 0;
+      while (n < want.length && n < have.length && want[n] === have[n]) n++;
+      return n;
+    };
+    let best: string | null = null;
+    let bestKey: [number, number] = [-1, -1];
+    for (const c of candidates) {
+      const key: [number, number] = [taken.has(c) ? 0 : 1, score(c)];
+      if (key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] > bestKey[1])) {
+        best = c;
+        bestKey = key;
+      }
+    }
+    if (best) {
+      out.set(stored, best);
+      taken.add(best);
+    }
+  }
+  return out;
+}
+
 /**
  * Desktop "Locate All Missing": choose a folder in the app's Locate window,
  * then search it and its subfolders for each missing video's file name (a
@@ -1694,22 +1756,31 @@ async function locateAllInFolderDesktop(videos: Video[], missing: Video[]): Prom
   if (answer === null) return 0;
   if (answer === USE_SYSTEM_DIALOG) return resolveAllVideoFiles(videos);
 
-  const found = await findFilesNamed([toBrowserPath(answer)], names, {
-    maxDepth: 10,
-    maxEntries: 300_000,
-    timeoutMs: 15_000,
+  // The search can take a while on a big or network folder: say so.
+  const searchingId = "locate-all-searching";
+  toast.loading(`Searching ${getBasename(answer) || answer} for ${names.length} video${names.length === 1 ? "" : "s"}…`, {
+    id: searchingId,
   });
-  // The first whole-name match per name: the search is nearest first.
-  const byName = new Map<string, string>();
-  for (const m of found.matches) {
-    const key = m.wanted.toLowerCase();
-    if (m.exact && !byName.has(key)) byName.set(key, toNativePath(m.path));
+  let found: Awaited<ReturnType<typeof findFilesNamed>>;
+  try {
+    found = await findFilesNamed([toBrowserPath(answer)], names, {
+      maxDepth: 10,
+      maxEntries: 300_000,
+      timeoutMs: 15_000,
+    });
+  } finally {
+    toast.dismiss(searchingId);
   }
+  const storedOf = (v: Video) => (Array.isArray(v.filename) ? v.filename[0] ?? "" : v.filename);
+  const picks = pickFolderMatches(
+    missing.map(storedOf),
+    found.matches.filter((m) => m.exact).map((m) => ({ path: toNativePath(m.path), wanted: m.wanted })),
+  );
 
   let count = 0;
   for (const video of missing) {
-    const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
-    const path = byName.get(getBasename(stored).toLowerCase());
+    const stored = storedOf(video);
+    const path = picks.get(stored);
     if (!path) continue;
     if (!(await assignVideoBackendFromPath(video, path, { silent: true }))) continue;
     if (stored !== path) {

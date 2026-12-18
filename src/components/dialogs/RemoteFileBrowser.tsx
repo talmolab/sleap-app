@@ -10,7 +10,16 @@
  * pinned folders. All of that, plus the one view/sort used everywhere and
  * the window size, lives in `remoteBrowserStore`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowUpDown,
   BrainCircuit,
@@ -30,6 +39,7 @@ import {
   LayoutGrid,
   List,
   Loader2,
+  MoreHorizontal,
   Search,
   Star,
   X,
@@ -55,6 +65,7 @@ import {
   baseName,
   fileKind,
   filterLabel,
+  foldedCrumbCount,
   formatModified,
   formatSize,
   joinPath,
@@ -146,6 +157,16 @@ export interface BrowserSource {
   formatPath?: (path: string) => string;
   /** The footer's line about which files show, in place of the list of extensions. */
   filterHint?: string;
+  /**
+   * A typed or pasted folder in the browser's own path form (`C:\data` →
+   * `C:/data`), or null when it isn't one. Without it the text is taken as is.
+   */
+  parsePath?: (typed: string) => string | null;
+  /**
+   * The root to add for a typed folder outside every mount (a network share
+   * not open yet), or null to refuse it as outside.
+   */
+  rootFor?: (path: string) => string | null;
 }
 
 /** What a browser's owner can ask of it (see `controller`). */
@@ -153,6 +174,8 @@ export interface BrowserController {
   /** Show `folder`, with `select` (a path inside it) selected. */
   show: (folder: string, select?: string | null) => void;
 }
+
+const NO_MOUNTS: string[] = [];
 
 /** Remembered settings' key for the no-`workerId` (selected-worker) case. */
 const SELECTED_WORKER_KEY = "";
@@ -204,7 +227,7 @@ export function RemoteFileBrowser({
   open,
   onClose,
   onSelect,
-  mounts = [],
+  mounts: mountsProp = NO_MOUNTS,
   mountLabels,
   mode = "directory",
   fileFilter,
@@ -224,6 +247,13 @@ export function RemoteFileBrowser({
   const browseRemoteDir = useConnectStore((s) => s.browseRemoteDir);
   const browseRemoteDirOn = useConnectStore((s) => s.browseRemoteDirOn);
   const workerKey = source?.key ?? workerId ?? SELECTED_WORKER_KEY;
+
+  // The given mounts, plus any share a typed folder opened (`source.rootFor`).
+  const [addedMounts, setAddedMounts] = useState<string[]>([]);
+  const mounts = useMemo(
+    () => (addedMounts.length === 0 ? mountsProp : [...mountsProp, ...addedMounts.filter((m) => !mountsProp.includes(m))]),
+    [mountsProp, addedMounts],
+  );
 
   const view = useRemoteBrowserStore((s) => s.view);
   const sort = useRemoteBrowserStore((s) => s.sort);
@@ -384,8 +414,12 @@ export function RemoteFileBrowser({
 
   if (!open) return null;
 
-  const navigateTo = (path: string, opts: { select?: string | null; history?: boolean } = {}) => {
-    if (mounts.length > 0 && mountRootFor(path, mounts) === null) return;
+  const navigateTo = (
+    path: string,
+    opts: { select?: string | null; history?: boolean; /** A mount added in the same step. */ root?: string } = {},
+  ) => {
+    const known = opts.root ? [...mounts, opts.root] : mounts;
+    if (known.length > 0 && mountRootFor(path, known) === null) return;
     if (path === currentPath) {
       setSelected(opts.select ?? null);
       return;
@@ -476,26 +510,40 @@ export function RemoteFileBrowser({
   const submitGoto = () => {
     const raw = (goto ?? "").trim();
     if (!raw) return setGoto(null);
-    const path = raw.length > 1 ? raw.replace(/\/+$/, "") : raw;
-    if (mounts.length > 0 && mountRootFor(path, mounts) === null) {
+    const parsed = source?.parsePath ? source.parsePath(raw) : raw;
+    const path = parsed === null ? null : parsed.length > 1 ? parsed.replace(/\/+$/, "") : parsed;
+    const outside = () =>
       setGotoError(source?.outsideMountsText ?? "That folder isn't inside one of this worker's shared folders.");
-      return;
+    if (path === null) return outside();
+    let root: string | undefined;
+    if (mounts.length > 0 && mountRootFor(path, mounts) === null) {
+      root = source?.rootFor?.(path) ?? undefined;
+      if (root === undefined) return outside();
+      const added = root;
+      setAddedMounts((m) => (m.includes(added) ? m : [...m, added]));
     }
     setGoto(null);
     setGotoError(null);
-    navigateTo(path);
+    navigateTo(path, { root });
   };
+
+  const shownPath = (path: string) => (path && source?.formatPath ? source.formatPath(path) : path);
+  // A share (`//nas/share`) in the OS's spelling; a drive stays `C:`.
+  const rootLabel = (root: string) => mountLabels?.[root] ?? (root.startsWith("//") ? shownPath(root) : root);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
     const typing = target.tagName === "INPUT";
+    // A focused control outside the listing (Cancel, a toolbar button, the
+    // owner's banner) does its own thing on Enter: it must not open the pick.
+    const onControl = !!target.closest("button, a, select, textarea") && !contentRef.current?.contains(target);
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "f") {
       e.preventDefault();
       searchRef.current?.focus();
     } else if (mod && e.shiftKey && e.key.toLowerCase() === "g") {
       e.preventDefault();
-      setGoto(currentPath ?? "");
+      setGoto(shownPath(currentPath ?? ""));
     } else if (mod && e.key === "ArrowUp") {
       e.preventDefault();
       goUp();
@@ -522,14 +570,13 @@ export function RemoteFileBrowser({
       const next = items[Math.min(items.length - 1, Math.max(0, i < 0 ? 0 : i + step))];
       if (view === "columns" && next.isDir) navigateTo(currentPath, { select: joinPath(currentPath, next.name) });
       else setSelected(joinPath(currentPath, next.name));
-    } else if (!typing && e.key === "Enter" && currentPath) {
+    } else if (!typing && !onControl && e.key === "Enter" && currentPath) {
       e.preventDefault();
       if (selectedEntry?.isDir && selected) navigateTo(selected);
       else confirm();
     }
   };
 
-  const shownPath = (path: string) => (path && source?.formatPath ? source.formatPath(path) : path);
   const isFavorite = !!currentPath && (favorites ?? []).includes(currentPath);
   const size = savedSize ?? DEFAULT_SIZE;
   const noMounts = mounts.length === 0;
@@ -575,7 +622,8 @@ export function RemoteFileBrowser({
             <ChevronRight />
           </Button>
 
-          <div className="flex-1 min-w-0">
+          {/* In a narrow window the search field gives way before the path does. */}
+          <div className="flex-1 min-w-[12rem]">
             {goto !== null ? (
               <div className="relative">
                 <input
@@ -597,7 +645,7 @@ export function RemoteFileBrowser({
                   }}
                   onBlur={() => !gotoError && setGoto(null)}
                   placeholder={source?.gotoPlaceholder ?? "/path/on/worker"}
-                  className="w-full h-7 rounded-md border border-ring bg-background px-2 font-mono text-xs outline-none"
+                  className="w-full h-7 rounded-md border border-ring bg-background px-2 text-xs outline-none"
                 />
                 {gotoError && (
                   <p className="absolute left-0 top-8 z-10 rounded border border-red-500/30 bg-popover px-2 py-1 text-[11px] text-red-400 shadow">
@@ -606,39 +654,13 @@ export function RemoteFileBrowser({
                 )}
               </div>
             ) : (
-              <div
-                className="flex items-center gap-0.5 h-7 px-1 rounded-md hover:bg-accent/40 cursor-text overflow-hidden text-xs"
-                title="Click, or press ⌘⇧G, to go to a folder"
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) setGoto(currentPath ?? "");
-                }}
-              >
-                {trail.map((p, i) => {
-                  const last = i === trail.length - 1;
-                  return (
-                    <span
-                      key={p}
-                      className="flex items-center gap-0.5 min-w-0"
-                      // In a deep path the folders at the end, where you are,
-                      // keep their names; the ones leading there give way first.
-                      style={{ flexShrink: i >= trail.length - 2 ? 1 : 12 }}
-                    >
-                      {i > 0 && <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />}
-                      <button
-                        type="button"
-                        className={cn(
-                          "truncate rounded px-1 py-0.5",
-                          last ? "font-medium text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-accent",
-                        )}
-                        onClick={() => !last && navigateTo(p)}
-                      >
-                        {i === 0 ? (mountLabels?.[p] ?? p) : baseName(p)}
-                      </button>
-                    </span>
-                  );
-                })}
-                <span className="flex-1 self-stretch" onClick={() => setGoto(currentPath ?? "")} />
-              </div>
+              <Breadcrumbs
+                trail={trail}
+                label={(p, i) => (i === 0 ? rootLabel(p) : baseName(p))}
+                fullPath={shownPath}
+                onGo={(p) => navigateTo(p)}
+                onEdit={() => setGoto(shownPath(currentPath ?? ""))}
+              />
             )}
           </div>
 
@@ -711,7 +733,7 @@ export function RemoteFileBrowser({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <div className="relative w-44 shrink-0">
+          <div className="relative w-44 min-w-[6rem] shrink">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               ref={searchRef}
@@ -792,7 +814,7 @@ export function RemoteFileBrowser({
                 <SidebarItem
                   key={m}
                   icon={<HardDrive className="h-3.5 w-3.5 text-muted-foreground" />}
-                  label={mountLabels?.[m] ?? m}
+                  label={rootLabel(m)}
                   title={m}
                   active={!!currentPath && mountRootFor(currentPath, mounts) === m.replace(/\/+$/, "") && currentPath === m}
                   onClick={() => navigateTo(m)}
@@ -885,6 +907,7 @@ export function RemoteFileBrowser({
                     {currentEntries.map((e) => {
                       const path = joinPath(currentPath!, e.name);
                       const enabled = pickable(e);
+                      const badge = entryBadge?.(e) ?? null;
                       return (
                         <button
                           key={e.name}
@@ -901,9 +924,9 @@ export function RemoteFileBrowser({
                         >
                           <KindIcon entry={e} className="h-10 w-10" />
                           <MiddleTruncate text={e.name} className="max-w-full justify-center leading-tight" />
-                          {entryBadge?.(e) && (
+                          {badge && (
                             <span className="rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
-                              {entryBadge(e)}
+                              {badge}
                             </span>
                           )}
                         </button>
@@ -952,7 +975,7 @@ export function RemoteFileBrowser({
                           columns={
                             <>
                               <span className="text-muted-foreground truncate">{formatModified(e.modified)}</span>
-                              <span className="text-muted-foreground font-mono">{e.isDir ? "—" : e.size != null ? formatSize(e.size) : ""}</span>
+                              <span className="text-muted-foreground">{e.isDir ? "—" : e.size != null ? formatSize(e.size) : ""}</span>
                               <span className="text-muted-foreground truncate">{KIND_LABELS[fileKind(e)]}</span>
                             </>
                           }
@@ -971,7 +994,7 @@ export function RemoteFileBrowser({
           <div className="min-w-0 flex-1">
             <StartTruncate
               text={shownPath(selected ?? currentPath ?? "")}
-              className="font-mono select-text"
+              className="select-text"
             />
             {exts && (
               <p className="text-muted-foreground truncate">
@@ -1188,6 +1211,140 @@ function MiddleTruncate({ text, className }: { text: string; className?: string 
         {tail}
       </span>
     </span>
+  );
+}
+
+/** Room always left after the crumbs: the place to click to type a folder. */
+const CRUMBS_BLANK = 16;
+/** Width of the "…" button that holds the folders folded away, with its chevron. */
+const CRUMBS_MORE = 38;
+
+/**
+ * The path bar's breadcrumbs. Every folder shown has its whole name: when the
+ * path doesn't fit, the folders at its START fold into a "…" menu (as in
+ * Explorer), so the ones nearest to where you are stay readable. Only the
+ * current folder's name is ever cut short, when it alone is too long.
+ */
+function Breadcrumbs({
+  trail,
+  label,
+  fullPath,
+  onGo,
+  onEdit,
+}: {
+  /** Every folder from the root down to the current one. */
+  trail: string[];
+  label: (path: string, index: number) => string;
+  /** A path as written out in a tooltip. */
+  fullPath: (path: string) => string;
+  onGo: (path: string) => void;
+  /** Blank space clicked: type a folder instead. */
+  onEdit: () => void;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const widths = useRef<number[]>([]);
+  const key = trail.join("\n");
+  // Until a trail has been measured (with every crumb laid out), none is folded.
+  const [fit, setFit] = useState<{ key: string; folded: number } | null>(null);
+  const measured = fit?.key === key;
+  const folded = measured ? Math.min(fit.folded, Math.max(0, trail.length - 1)) : 0;
+
+  const refit = useCallback(() => {
+    const box = boxRef.current;
+    // No layout (a test's DOM): nothing to fold.
+    const count =
+      box && box.clientWidth > 0
+        ? foldedCrumbCount(widths.current, box.clientWidth - CRUMBS_BLANK, CRUMBS_MORE)
+        : 0;
+    setFit((prev) => (prev?.key === key && prev.folded === count ? prev : { key, folded: count }));
+  }, [key]);
+
+  useLayoutEffect(() => {
+    if (measured) return;
+    const box = boxRef.current;
+    if (!box) return;
+    // Each crumb's own width plus the gap before the next.
+    widths.current = [...box.querySelectorAll<HTMLElement>("[data-crumb]")].map(
+      (el) => el.getBoundingClientRect().width + 2,
+    );
+    refit();
+  }, [measured, refit]);
+
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => refit());
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [refit]);
+
+  return (
+    <div
+      ref={boxRef}
+      className="flex items-center gap-0.5 h-7 px-1 rounded-md hover:bg-accent/40 cursor-text overflow-hidden text-xs whitespace-nowrap"
+      title="Click, or press ⌘⇧G, to go to a folder"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onEdit();
+      }}
+    >
+      {folded > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label="Folders above"
+              title={fullPath(trail[folded - 1])}
+              className="flex shrink-0 items-center rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="max-w-[28rem]">
+            {trail.slice(0, folded).map((p, i) => (
+              <DropdownMenuItem key={p} onSelect={() => onGo(p)} title={fullPath(p)} className="text-xs">
+                {/* Indented a step per level, so the list reads as the path it is. */}
+                <span style={{ paddingLeft: Math.min(i, 8) * 10 }} className="flex min-w-0 items-center gap-1.5">
+                  {i === 0 ? (
+                    <HardDrive className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-primary fill-primary/20" />
+                  )}
+                  <span className="truncate">{label(p, i)}</span>
+                </span>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      {trail.map((p, i) => {
+        if (i < folded) return null;
+        const last = i === trail.length - 1;
+        return (
+          <span
+            key={p}
+            data-crumb
+            // Only the current folder gives way, and only once it stands alone.
+            className={cn("flex items-center gap-0.5", last && measured ? "min-w-0" : "shrink-0")}
+          >
+            {i > 0 && <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />}
+            <button
+              type="button"
+              title={fullPath(p)}
+              className={cn(
+                "rounded px-1 py-0.5",
+                last
+                  ? "truncate font-medium text-foreground"
+                  : "text-muted-foreground hover:text-foreground hover:bg-accent",
+              )}
+              onClick={() => !last && onGo(p)}
+            >
+              {label(p, i)}
+            </button>
+          </span>
+        );
+      })}
+      <span className="flex-1 self-stretch" style={{ minWidth: CRUMBS_BLANK - 8 }} onClick={onEdit} />
+    </div>
   );
 }
 

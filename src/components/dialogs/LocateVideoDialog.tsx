@@ -27,7 +27,9 @@ import {
   listLocalDir,
   localRoots,
   nameMatch,
+  parseTypedPath,
   rootOf,
+  shareRootFor,
   toBrowserPath,
   toNativePath,
   type FoundFile,
@@ -46,6 +48,8 @@ const LOCAL_SOURCE: BrowserSource = {
   outsideMountsText: "That folder isn't on one of this computer's drives.",
   noMountsText: "No drives found.",
   formatPath: toNativePath,
+  parsePath: parseTypedPath,
+  rootFor: shareRootFor,
   filterHint: "Shows videos, image stacks, HDF5 files and SLEAP packages. Other files are greyed out.",
 };
 
@@ -88,6 +92,8 @@ function LocateWindow({ request }: { request: LocateRequest }) {
     for (const p of [startFolder, projectFolder, home, ...request.searchRoots.map(toBrowserPath)]) {
       if (!p) continue;
       const root = rootOf(p);
+      // "/" is a root only where the OS says so (not on Windows).
+      if (root === "/" && !roots.includes("/")) continue;
       if (!all.includes(root)) all.push(root);
     }
     return all;
@@ -102,11 +108,16 @@ function LocateWindow({ request }: { request: LocateRequest }) {
 
   // --- Likely matches -----------------------------------------------------
   const [matches, setMatches] = useState<FoundFile[]>([]);
-  const [searching, setSearching] = useState<"nearby" | "here" | null>(null);
-  const [searchNote, setSearchNote] = useState<string | null>(null);
+  // The search near the project, as the window opens, and the one the user
+  // starts in the folder on screen. They run independently: a slow or
+  // unreachable folder near the project must not hold up "Search this folder".
+  const [nearbyBusy, setNearbyBusy] = useState(false);
+  const [nearbyNote, setNearbyNote] = useState<string | null>(null);
+  const [here, setHere] = useState<{ folder: string; busy: boolean; note: string | null } | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
   const controller = useRef<BrowserController | null>(null);
   const searchSeq = useRef(0);
+  const searchOpts = { extensions: request.otherFormats ?? request.extensions };
 
   const addMatches = useCallback((found: FoundFile[]) => {
     setMatches((prev) => {
@@ -120,71 +131,112 @@ function LocateWindow({ request }: { request: LocateRequest }) {
   // As the window opens: look near the project for a file of this name.
   useEffect(() => {
     if (!isFile || !wanted || request.searchRoots.length === 0) return;
-    const seq = ++searchSeq.current;
-    setSearching("nearby");
+    let alive = true;
+    setNearbyBusy(true);
     findFilesNamed(request.searchRoots.map(toBrowserPath), [wanted], {
+      ...searchOpts,
       maxDepth: 4,
       maxEntries: 60_000,
       timeoutMs: 4_000,
     }).then(
       (r) => {
-        if (seq !== searchSeq.current) return;
+        if (!alive) return;
         addMatches(r.matches);
-        setSearching(null);
+        setNearbyBusy(false);
         if (r.matches.length === 0) {
-          setSearchNote(
+          setNearbyNote(
             r.truncated
               ? "Nothing of that name close by. Browse to where the videos are, then search that folder."
               : "Nothing of that name near the project.",
           );
         }
       },
-      () => seq === searchSeq.current && setSearching(null),
+      () => alive && setNearbyBusy(false),
     );
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const searchHere = () => {
     if (!folder || !wanted) return;
     const seq = ++searchSeq.current;
-    setSearching("here");
-    setSearchNote(null);
-    findFilesNamed([folder], [wanted], { maxDepth: 10, maxEntries: 300_000, timeoutMs: 15_000 }).then(
+    const searched = folder;
+    const where = baseName(searched);
+    const done = (note: string | null) => {
+      if (seq === searchSeq.current) setHere({ folder: searched, busy: false, note });
+    };
+    setHere({ folder: searched, busy: true, note: null });
+    findFilesNamed([searched], [wanted], {
+      ...searchOpts,
+      maxDepth: 10,
+      maxEntries: 300_000,
+      timeoutMs: 15_000,
+    }).then(
       (r) => {
-        if (seq !== searchSeq.current) return;
+        // Matches are kept even from a search since superseded: they are real.
         addMatches(r.matches);
-        setSearching(null);
-        const where = baseName(folder);
         if (r.matches.length === 0) {
-          setSearchNote(
+          done(
             r.truncated
               ? `Nothing found in “${where}” before the search gave up: it is a large folder. Try one closer to the videos.`
               : `Nothing of that name in “${where}” or its subfolders.`,
           );
-        } else if (r.truncated) {
-          setSearchNote(`“${where}” is large: the search stopped before it had looked everywhere.`);
+        } else {
+          done(r.truncated ? `“${where}” is large: the search stopped before it had looked everywhere.` : null);
         }
       },
-      (err) => {
-        if (seq !== searchSeq.current) return;
-        setSearching(null);
-        setSearchNote(`The search failed: ${err instanceof Error ? err.message : String(err)}`);
-      },
+      (err) => done(`The search failed: ${err instanceof Error ? err.message : String(err)}`),
     );
   };
+
+  // Which entries are named like a wanted file. Worked out once per name: in
+  // "Locate All Missing" every entry is compared with every missing name.
+  const badgeCache = useMemo(() => new Map<string, string | null>(), []);
+  const entryBadge = useCallback(
+    (e: { name: string; isDir: boolean }) => {
+      if (e.isDir) return null;
+      const cached = badgeCache.get(e.name);
+      if (cached !== undefined) return cached;
+      let badge: string | null = null;
+      for (const name of request.names) {
+        const match = nameMatch(e.name, name);
+        if (match === "same") {
+          badge = NAME_MATCH_LABELS.same;
+          break;
+        }
+        if (match && !badge) badge = NAME_MATCH_LABELS[match];
+      }
+      badgeCache.set(e.name, badge);
+      return badge;
+    },
+    [badgeCache, request.names],
+  );
 
   const use = (browserPath: string) => answer(toNativePath(browserPath));
 
   if (!roots) return null;
 
   const shown = matches.slice(0, MAX_SHOWN_MATCHES);
+  const hereBusy = here?.busy === true;
+  const status = here?.busy
+    ? `Searching “${baseName(here.folder)}”…`
+    : nearbyBusy
+      ? "Looking near the project…"
+      : null;
+  const note = here?.note ?? (here ? null : nearbyNote);
   const banner = (
-    <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-2 text-xs space-y-1.5" data-testid="locate-banner">
+    // Everything said here can be selected and copied: names, paths, sizes, notes.
+    <div
+      className="shrink-0 border-b border-border bg-muted/30 px-3 py-2 text-xs space-y-1.5 select-text cursor-default"
+      data-testid="locate-banner"
+    >
       {isFile ? (
         <>
           <div className="flex items-baseline gap-2 min-w-0">
             <span className="text-muted-foreground shrink-0">Locate</span>
-            <span className="font-medium text-foreground truncate select-text" title={wanted}>
+            <span className="font-medium text-foreground truncate cursor-text" title={wanted}>
               {wanted}
             </span>
             {request.details && <span className="text-muted-foreground shrink-0">{request.details}</span>}
@@ -192,7 +244,7 @@ function LocateWindow({ request }: { request: LocateRequest }) {
           {request.storedPath && request.storedPath !== wanted && (
             <div className="flex items-center gap-1.5 min-w-0 text-muted-foreground">
               <span className="shrink-0">Last seen at</span>
-              <StartTruncate text={request.storedPath} className="min-w-0 font-mono text-[11px] select-text" />
+              <StartTruncate text={request.storedPath} className="min-w-0 cursor-text" />
               <button
                 type="button"
                 aria-label="Copy the last known path"
@@ -218,12 +270,12 @@ function LocateWindow({ request }: { request: LocateRequest }) {
                   key={m.path}
                   className="flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1"
                 >
-                  <span className="shrink-0 rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
+                  <span className="shrink-0 select-none rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
                     {m.exact ? NAME_MATCH_LABELS.same : NAME_MATCH_LABELS["same-stem"]}
                   </span>
                   <StartTruncate
                     text={toNativePath(m.path)}
-                    className="min-w-0 flex-1 font-mono text-[11px] select-text"
+                    className="min-w-0 flex-1 cursor-text"
                   />
                   <span className="shrink-0 text-muted-foreground">
                     {m.size != null && formatSize(m.size)}
@@ -232,11 +284,12 @@ function LocateWindow({ request }: { request: LocateRequest }) {
                   <Button
                     variant="ghost"
                     size="xs"
+                    className="select-none"
                     onClick={() => controller.current?.show(parentPath(m.path), m.path)}
                   >
                     Show
                   </Button>
-                  <Button size="xs" onClick={() => use(m.path)}>
+                  <Button size="xs" className="select-none" onClick={() => use(m.path)}>
                     Use
                   </Button>
                 </div>
@@ -248,19 +301,24 @@ function LocateWindow({ request }: { request: LocateRequest }) {
           )}
 
           <div className="flex items-center gap-2 text-muted-foreground">
-            {searching ? (
-              <span className="inline-flex items-center gap-1.5">
+            {status ? (
+              <span className="inline-flex items-center gap-1.5" role="status">
                 <Loader2 className="h-3 w-3 animate-spin" />
-                {searching === "nearby" ? "Looking near the project…" : `Searching “${folder ? baseName(folder) : ""}”…`}
+                {status}
               </span>
             ) : (
-              searchNote && <span className="min-w-0 truncate" title={searchNote}>{searchNote}</span>
+              note && (
+                <span className="min-w-0 truncate" title={note} role="status">
+                  {note}
+                </span>
+              )
             )}
             <span className="flex-1" />
             <Button
               variant="outline"
               size="xs"
-              disabled={!folder || searching !== null}
+              className="select-none"
+              disabled={!folder || hereBusy}
               onClick={searchHere}
               title="Look for this file in the folder shown below and everything under it"
             >
@@ -280,7 +338,7 @@ function LocateWindow({ request }: { request: LocateRequest }) {
               Choose a folder that holds them: it and its subfolders are searched by file name.
             </span>
           </div>
-          <p className="truncate font-mono text-[11px] text-muted-foreground select-text" title={request.names.join("\n")}>
+          <p className="truncate text-muted-foreground cursor-text" title={request.names.join("\n")}>
             {request.names.slice(0, 6).join(", ")}
             {request.names.length > 6 && `, and ${request.names.length - 6} more`}
           </p>
@@ -302,14 +360,7 @@ function LocateWindow({ request }: { request: LocateRequest }) {
       title={isFile ? `Locate ${wanted}` : "Locate missing videos"}
       banner={banner}
       preselectName={isFile ? wanted : undefined}
-      entryBadge={(e) => {
-        if (e.isDir) return null;
-        for (const name of request.names) {
-          const match = nameMatch(e.name, name);
-          if (match) return NAME_MATCH_LABELS[match];
-        }
-        return null;
-      }}
+      entryBadge={entryBadge}
       confirmLabel="Use This File"
       controller={controller}
       onFolder={setFolder}

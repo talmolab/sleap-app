@@ -322,3 +322,75 @@ describe("RemoteFileBrowser — stays inside the worker's mounts", () => {
     expect(screen.getByText(/isn.t inside one of this worker.s shared folders/)).toBeInTheDocument();
   });
 });
+
+describe("RemoteFileBrowser — keyboard and a local source", () => {
+  it("Enter on a focused button does that button's job, not Open", async () => {
+    const selected: string[] = [];
+    let closeCalls = 0;
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => closeCalls++}
+        onSelect={(p) => selected.push(p)}
+        mounts={["/mnt/data"]}
+        mode="file"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("a.mp4"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open" })).not.toBeDisabled());
+    // Enter reaches the dialog's handler from the Cancel button: no pick.
+    const keyDown = fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Enter" });
+    expect(keyDown).toBe(true); // not cancelled, so the button still activates
+    expect(selected).toEqual([]);
+    // From the listing it still opens the selected file.
+    fireEvent.keyDown(screen.getByText("a.mp4"), { key: "Enter" });
+    expect(selected).toEqual(["/mnt/data/a.mp4"]);
+    expect(closeCalls).toBe(1);
+  });
+
+  it("Go to Folder takes a pasted native path, and opens a share that wasn't listed", async () => {
+    const listed: string[] = [];
+    const source = {
+      key: "test-local",
+      list: async (path: string) => {
+        listed.push(path);
+        return entries({ name: "clip.mp4", isDir: false });
+      },
+      parsePath: (typed: string) => typed.replace(/\\/g, "/").replace(/^\/\/+/, "//"),
+      rootFor: (path: string) => (path.startsWith("//") ? path.split("/").slice(0, 4).join("/") : null),
+      formatPath: (path: string) => path.replace(/\//g, "\\"),
+    };
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["C:"]} source={source} mode="file" />);
+    await waitFor(() => expect(listed).toEqual(["C:"]));
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "g", metaKey: true, shiftKey: true });
+    let input = await screen.findByRole("textbox", { name: "Go to folder" });
+    // Prefilled in the OS's spelling.
+    expect((input as HTMLInputElement).value).toBe("C:");
+    fireEvent.change(input, { target: { value: "C:\\lab\\videos" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(listed).toContain("C:/lab/videos"));
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "g", metaKey: true, shiftKey: true });
+    input = await screen.findByRole("textbox", { name: "Go to folder" });
+    fireEvent.change(input, { target: { value: "\\\\nas\\share\\run1" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(listed).toContain("//nas/share/run1"));
+    // The share is now a location of its own, and its crumbs start there.
+    expect(screen.getAllByText("\\\\nas\\share").length).toBeGreaterThan(0);
+    // A drive keeps its short name.
+    expect(screen.getAllByText("C:").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/isn.t inside/)).toBeNull();
+  });
+
+  it("without rootFor, a typed folder outside the mounts is still refused", async () => {
+    const source = { key: "test-local-2", list: async () => entries(), outsideMountsText: "Not on this computer." };
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["C:"]} source={source} />);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "g", metaKey: true, shiftKey: true });
+    const input = await screen.findByRole("textbox", { name: "Go to folder" });
+    fireEvent.change(input, { target: { value: "//nas/share" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText("Not on this computer.")).toBeInTheDocument();
+  });
+});

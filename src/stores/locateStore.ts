@@ -30,6 +30,12 @@ export interface LocateRequest {
   projectFolder?: string | null;
   /** Extensions a pick may have, with their dots (`.mp4`). */
   extensions: string[];
+  /**
+   * Extensions a same-named file of another format must have to be offered as
+   * a likely match (video containers: `clip.avi` for `clip.mp4`, but not the
+   * `clip.slp` or `clip.h5` beside it). Defaults to {@link extensions}.
+   */
+  otherFormats?: string[];
 }
 
 interface LocateState {
