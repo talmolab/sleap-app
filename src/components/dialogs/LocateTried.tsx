@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import type { LocateRequest, TriedPlace } from "@/stores/locateStore";
 import { useAppStore } from "@/stores/appStore";
 import { nativePathExists } from "@/lib/fsGrants";
-import { deepestExistingFolder, isWindowsPath, toBrowserPath, toNativePath } from "@/lib/localBrowser";
+import { deepestExistingFolder, isWindowsPath, toBrowserPath, toNativePath, typedFolder } from "@/lib/localBrowser";
 import { splitAtBreak } from "@/lib/locateExplain";
 import { parentPath } from "@/lib/remoteBrowser";
 import { applyPrefixSwap, type VideoPrefixSwap } from "@/lib/videoPrefixSwaps";
@@ -66,6 +66,15 @@ function BrokenPath({ path, at }: { path: string; at: Break }) {
       {!found && <span className="whitespace-nowrap text-muted-foreground"> (the drive or share isn&apos;t there)</span>}
     </span>
   );
+}
+
+/** The start of a stored path as typed: quotes and a trailing separator off, separators as stored paths are compared. */
+function typedOldPrefix(typed: string): string {
+  return typed
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
 }
 
 /** A guess at the part of a stored path that names another computer's root. */
@@ -126,7 +135,8 @@ export function LocateTried({
   >(null);
   const candidate = useMemo(() => {
     if (!newPrefix.trim()) return null;
-    return applyPrefixSwap(stored, oldPrefix.replace(/\\/g, "/").replace(/\/+$/, ""), toBrowserPath(newPrefix.trim()));
+    // Quotes come with a path copied from Explorer ("Copy as path").
+    return applyPrefixSwap(stored, typedOldPrefix(oldPrefix), typedFolder(newPrefix));
   }, [stored, oldPrefix, newPrefix]);
 
   const tryIt = () => {

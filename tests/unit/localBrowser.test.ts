@@ -12,6 +12,7 @@ import {
   shareRootFor,
   toBrowserPath,
   toNativePath,
+  typedFolder,
 } from "@/lib/localBrowser";
 import { joinPath, mountRootFor, parentPath, pathTrail } from "@/lib/remoteBrowser";
 
@@ -121,5 +122,18 @@ describe("a folder typed into the path bar", () => {
     expect(shareRootFor("//nas")).toBeNull();
     expect(shareRootFor("Q:/data")).toBeNull();
     expect(shareRootFor("/etc")).toBeNull();
+  });
+});
+
+describe("a folder typed into a field", () => {
+  it("drops the quotes of Copy as path and takes either separator", () => {
+    expect(typedFolder('"C:\\lab\\my videos"')).toBe("C:/lab/my videos");
+    expect(typedFolder(" V:\\ ")).toBe("V:");
+    expect(typedFolder("//nas/share/x/")).toBe("//nas/share/x");
+  });
+
+  it("keeps text that isn't an absolute path, separators turned", () => {
+    expect(typedFolder("videos\\run1")).toBe("videos/run1");
+    expect(typedFolder('"videos"')).toBe("videos");
   });
 });

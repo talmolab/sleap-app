@@ -102,7 +102,8 @@ describe("LocateInspector — a video that matches", () => {
     const [oldInput, newInput] = screen.getAllByRole("textbox");
     // A longer prefix on both sides: still this file.
     fireEvent.change(oldInput, { target: { value: "/mnt/vast/lab" } });
-    fireEvent.change(newInput, { target: { value: "V:\\lab" } });
+    // Quoted, as Explorer's "Copy as path" gives it.
+    fireEvent.change(newInput, { target: { value: '"V:\\lab"' } });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(decisions.at(-1)?.swap).toEqual({ oldPrefix: "/mnt/vast/lab", newPrefix: "V:/lab" }));
     // One that leads elsewhere is refused, and says so.

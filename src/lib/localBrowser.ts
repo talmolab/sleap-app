@@ -56,6 +56,15 @@ export function parseTypedPath(typed: string): string | null {
 }
 
 /**
+ * A folder typed into a field, in the browser's form: as
+ * {@link parseTypedPath} reads it (quotes and either separator), and for text
+ * that isn't an absolute path, the text itself with its separators turned.
+ */
+export function typedFolder(typed: string): string {
+  return parseTypedPath(typed) ?? toBrowserPath(typed.trim().replace(/^["']|["']$/g, ""));
+}
+
+/**
  * The root to open for a typed folder that is on none of the listed ones: a
  * network share (`//nas/share`), which no drive letter lists. Null for
  * anything else, which is refused as outside.

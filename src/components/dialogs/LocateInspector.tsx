@@ -27,7 +27,7 @@ import { SlpPreviewView } from "@/components/dialogs/SlpPreviewView";
 import { StartTruncate, WrappingPath, type BrowserSelection } from "@/components/dialogs/RemoteFileBrowser";
 import type { LocateRequest } from "@/stores/locateStore";
 import { nativePathExists } from "@/lib/fsGrants";
-import { findFilesNamed, isWindowsPath, toBrowserPath, toNativePath } from "@/lib/localBrowser";
+import { findFilesNamed, isWindowsPath, toBrowserPath, toNativePath, typedFolder } from "@/lib/localBrowser";
 import {
   VERDICT_LABELS,
   applySwapToAll,
@@ -301,7 +301,15 @@ function PathChangeCard({
           className="space-y-2 rounded-md border border-border bg-background/60 p-2.5"
           onSubmit={(e) => {
             e.preventDefault();
-            setEdited({ oldPrefix: draft.oldPrefix.replace(/\\/g, "/").replace(/\/+$/, ""), newPrefix: toBrowserPath(draft.newPrefix) });
+            setEdited({
+              oldPrefix: draft.oldPrefix
+                .trim()
+                .replace(/^["']|["']$/g, "")
+                .replace(/\\/g, "/")
+                .replace(/\/+$/, ""),
+              // Quotes come with a path copied from Explorer ("Copy as path").
+              newPrefix: typedFolder(draft.newPrefix),
+            });
             setEditing(false);
           }}
         >
