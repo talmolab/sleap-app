@@ -96,6 +96,9 @@ libc = "0.2"
 # Connect desktop identity, async runtime, and iroh QUIC transport
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 base64 = "0.22"
+# The reader behind the Explorer / Finder previews of .slp files, for the file
+# browser's own preview pane (slp_preview.rs). Pure Rust, no C HDF5.
+slp-ql-core = { path = "slp-ql-core" }
 tokio = { version = "1", features = ["sync", "time", "macros", "fs", "io-util"] }
 futures-util = "0.3"
 dirs = "6"
@@ -117,7 +120,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Already in the build at 0.60 with these features (the updater's own Windows
 # dependency), so no new crate.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 # `tauri::test::mock_app()` for the fs-scope grant tests in fs_grants.rs, which

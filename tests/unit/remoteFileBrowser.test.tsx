@@ -21,14 +21,24 @@ import { useConnectStore } from "@/stores/connectStore";
 import { useRemoteBrowserStore } from "@/stores/remoteBrowserStore";
 import type { FileEntry } from "@/lib/sleapConnect";
 import { DEFAULT_SORT } from "@/lib/remoteBrowser";
-import { RemoteFileBrowser, mountRootFor } from "@/components/dialogs/RemoteFileBrowser";
+import { RemoteFileBrowser, SidebarItem, SidebarSection, mountRootFor } from "@/components/dialogs/RemoteFileBrowser";
 
 function entries(...names: Array<{ name: string; isDir: boolean }>): FileEntry[] {
   return names;
 }
 
 beforeEach(() => {
-  useRemoteBrowserStore.setState({ view: "list", sort: DEFAULT_SORT, size: null, favorites: {}, recents: {} });
+  useRemoteBrowserStore.setState({
+    view: "list",
+    sort: DEFAULT_SORT,
+    size: null,
+    sizes: {},
+    sidebarWidth: null,
+    inspectorWidth: null,
+    inspectorOpen: true,
+    favorites: {},
+    recents: {},
+  });
   useConnectStore.setState({
     browseRemoteDir: async () => entries({ name: "a.mp4", isDir: false }),
     browseRemoteDirOn: async () => entries({ name: "a.mp4", isDir: false }),
@@ -320,5 +330,262 @@ describe("RemoteFileBrowser — stays inside the worker's mounts", () => {
     fireEvent.change(input, { target: { value: "/etc" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(screen.getByText(/isn.t inside one of this worker.s shared folders/)).toBeInTheDocument();
+  });
+});
+
+describe("RemoteFileBrowser — keyboard and a local source", () => {
+  it("Enter on a focused button does that button's job, not Open", async () => {
+    const selected: string[] = [];
+    let closeCalls = 0;
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => closeCalls++}
+        onSelect={(p) => selected.push(p)}
+        mounts={["/mnt/data"]}
+        mode="file"
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("a.mp4"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open" })).not.toBeDisabled());
+    // Enter reaches the dialog's handler from the Cancel button: no pick.
+    const keyDown = fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Enter" });
+    expect(keyDown).toBe(true); // not cancelled, so the button still activates
+    expect(selected).toEqual([]);
+    // From the listing it still opens the selected file.
+    fireEvent.keyDown(screen.getByText("a.mp4"), { key: "Enter" });
+    expect(selected).toEqual(["/mnt/data/a.mp4"]);
+    expect(closeCalls).toBe(1);
+  });
+
+  it("Go to Folder takes a pasted native path, and opens a share that wasn't listed", async () => {
+    const listed: string[] = [];
+    const source = {
+      key: "test-local",
+      list: async (path: string) => {
+        listed.push(path);
+        return entries({ name: "clip.mp4", isDir: false });
+      },
+      parsePath: (typed: string) => typed.replace(/\\/g, "/").replace(/^\/\/+/, "//"),
+      rootFor: (path: string) => (path.startsWith("//") ? path.split("/").slice(0, 4).join("/") : null),
+      formatPath: (path: string) => path.replace(/\//g, "\\"),
+    };
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["C:"]} source={source} mode="file" />);
+    await waitFor(() => expect(listed).toEqual(["C:"]));
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "g", metaKey: true, shiftKey: true });
+    let input = await screen.findByRole("textbox", { name: "Go to folder" });
+    // Prefilled in the OS's spelling.
+    expect((input as HTMLInputElement).value).toBe("C:");
+    fireEvent.change(input, { target: { value: "C:\\lab\\videos" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(listed).toContain("C:/lab/videos"));
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "g", metaKey: true, shiftKey: true });
+    input = await screen.findByRole("textbox", { name: "Go to folder" });
+    fireEvent.change(input, { target: { value: "\\\\nas\\share\\run1" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(listed).toContain("//nas/share/run1"));
+    // The share is now a location of its own, and its crumbs start there.
+    expect(screen.getAllByText("\\\\nas\\share").length).toBeGreaterThan(0);
+    // A drive keeps its short name.
+    expect(screen.getAllByText("C:").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/isn.t inside/)).toBeNull();
+  });
+
+  it("without rootFor, a typed folder outside the mounts is still refused", async () => {
+    const source = { key: "test-local-2", list: async () => entries(), outsideMountsText: "Not on this computer." };
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["C:"]} source={source} />);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "g", metaKey: true, shiftKey: true });
+    const input = await screen.findByRole("textbox", { name: "Go to folder" });
+    fireEvent.change(input, { target: { value: "//nas/share" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText("Not on this computer.")).toBeInTheDocument();
+  });
+});
+
+describe("RemoteFileBrowser — the details pane and the window's size", () => {
+  const source = {
+    key: "test-inspector",
+    list: async () => entries({ name: "clip.mp4", isDir: false }, { name: "sub", isDir: true }),
+  };
+  const inspector = (sel: { selected: { path: string } | null; folder: string | null }) => (
+    <p data-testid="details">{sel.selected ? `about ${sel.selected.path}` : `nothing selected in ${sel.folder}`}</p>
+  );
+
+  it("shows what the owner knows of the selection, and tells it what is selected", async () => {
+    const seen: (string | null)[] = [];
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["C:"]}
+        source={source}
+        mode="file"
+        defaultSize={{ width: 1100, height: 700 }}
+        inspector={inspector}
+        onSelection={(sel) => seen.push(sel.selected?.path ?? null)}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("clip.mp4")).toBeInTheDocument());
+    expect(screen.getByTestId("details")).toHaveTextContent("nothing selected in C:");
+    fireEvent.click(screen.getByText("clip.mp4"));
+    await waitFor(() => expect(screen.getByTestId("details")).toHaveTextContent("about C:/clip.mp4"));
+    expect(seen.at(-1)).toBe("C:/clip.mp4");
+    expect(seen[0]).toBeNull();
+  });
+
+  it("hides from the toolbar, and the choice is remembered", async () => {
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["C:"]}
+        source={source}
+        defaultSize={{ width: 1100, height: 700 }}
+        inspector={inspector}
+      />,
+    );
+    await waitFor(() => expect(screen.getByTestId("details")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Hide the details pane" }));
+    expect(screen.queryByTestId("details")).toBeNull();
+    expect(useRemoteBrowserStore.getState().inspectorOpen).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Show the details pane" }));
+    expect(screen.getByTestId("details")).toBeInTheDocument();
+  });
+
+  it("gives way when the window is too narrow for it and the browser both", async () => {
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["C:"]}
+        source={source}
+        defaultSize={{ width: 800, height: 600 }}
+        inspector={inspector}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("clip.mp4")).toBeInTheDocument());
+    expect(screen.queryByTestId("details")).toBeNull();
+    // The toolbar says why, instead of offering to hide what isn't showing.
+    expect(screen.getByRole("button", { name: "Hide the details pane" })).toHaveAttribute(
+      "title",
+      "The window is too narrow for the details pane",
+    );
+  });
+
+  it("has no details pane or its button without an owner that gives one (a worker's browser)", async () => {
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} />);
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: /details pane/ })).toBeNull();
+    expect(screen.queryByRole("complementary", { name: "Details" })).toBeNull();
+  });
+
+  it("keeps a size of its own for a browser with its own source, apart from the worker browser's", async () => {
+    useRemoteBrowserStore.setState({ size: { width: 700, height: 500 }, sizes: { "test-inspector": { width: 1000, height: 640 } } });
+    const { unmount } = render(
+      <RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["C:"]} source={source} />,
+    );
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    expect(screen.getByRole("dialog").style.width).toBe("1000px");
+    unmount();
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} />);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    expect(screen.getByRole("dialog").style.width).toBe("700px");
+  });
+
+  it("can be resized from any edge or corner", async () => {
+    render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} />);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
+    expect(within(screen.getByRole("dialog")).getAllByRole("separator", { name: /^Resize from the / })).toHaveLength(8);
+  });
+});
+
+describe("RemoteFileBrowser — what an owner adds to the sidebar and the footer", () => {
+  it("puts the owner's section above the sidebar's own, its rows reachable by keyboard", async () => {
+    const shown: string[] = [];
+    const removed: string[] = [];
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["/mnt/data"]}
+        sidebarTop={
+          <SidebarSection title="Found nearby">
+            <SidebarItem
+              icon={null}
+              label="run1/cam1"
+              title="/mnt/data/run1/cam1/a.mp4"
+              active={false}
+              onClick={() => shown.push("cam1")}
+              onRemove={() => removed.push("cam1")}
+              removeLabel="Not this one"
+            />
+          </SidebarSection>
+        }
+      />,
+    );
+    const sidebar = await screen.findByRole("navigation", { name: "Sidebar" });
+    // First in the sidebar.
+    expect(sidebar.firstElementChild).toHaveTextContent("Found nearby");
+    const item = within(sidebar).getByRole("button", { name: /run1\/cam1/ });
+    fireEvent.keyDown(item, { key: "Enter" });
+    fireEvent.click(item);
+    expect(shown).toEqual(["cam1", "cam1"]);
+    // Taking it off the list is named for what it does here, and isn't a click on the row.
+    fireEvent.click(within(item).getByRole("button", { name: "Not this one" }));
+    expect(removed).toEqual(["cam1"]);
+    expect(shown).toHaveLength(2);
+  });
+
+  it("Enter on a sidebar row acts on that row, not on the selected file", async () => {
+    const selected: string[] = [];
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={(p) => selected.push(p)}
+        mounts={["/mnt/data"]}
+        mode="file"
+        sidebarTop={<SidebarItem icon={null} label="elsewhere" title="" active={false} onClick={() => {}} />}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("a.mp4"));
+    fireEvent.keyDown(screen.getByRole("button", { name: "elsewhere" }), { key: "Enter" });
+    expect(selected).toEqual([]);
+  });
+
+  it("says under the path what the confirm button will do, in place of the line about which files show", async () => {
+    const { rerender } = render(
+      <RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} mode="file" fileFilter={[".mp4"]} />,
+    );
+    await waitFor(() => expect(screen.getByText(/^Shows /)).toBeInTheDocument());
+    rerender(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["/mnt/data"]}
+        mode="file"
+        fileFilter={[".mp4"]}
+        confirmLabel="Locate 2 Videos"
+        footerNote="Locates this video and the other one found the same way."
+      />,
+    );
+    expect(screen.queryByText(/^Shows /)).toBeNull();
+    expect(screen.getByText("Locates this video and the other one found the same way.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Locate 2 Videos" })).toBeInTheDocument();
+    // Given as nothing: no second line at all.
+    rerender(
+      <RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} mode="file" fileFilter={[".mp4"]} footerNote={null} />,
+    );
+    expect(screen.queryByText(/^Shows /)).toBeNull();
+    expect(screen.queryByText(/^Locates /)).toBeNull();
   });
 });

@@ -33,7 +33,18 @@ import {
   candidateFolders,
   tailGraftCandidates,
 } from "./pathCandidates";
-import { applyPrefixSwap } from "./videoPrefixSwaps";
+import {
+  USE_SYSTEM_DIALOG,
+  askLocate,
+  type LocatePick,
+  type LocateRequest,
+  type StartReason,
+  type TriedPlace,
+} from "@/stores/locateStore";
+import { findFilesNamed, toBrowserPath, toNativePath } from "./localBrowser";
+import { applyPrefixSwap, computePrefixSwap, type VideoPrefixSwap } from "./videoPrefixSwaps";
+
+export { computePrefixSwap };
 import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
 import { isTiffName, withoutUrlQuery } from "./mediaNames";
@@ -934,6 +945,10 @@ export async function resolveExternalVideos(
   if (unresolvedVideos.length === 0) return;
 
   let resolvedCount = 0;
+  // Videos found through a path change saved on this computer earlier, per
+  // change: said in the summary, so a project that "just opens" from another
+  // machine's paths shows what made it work.
+  const byRemembered = new Map<string, { swap: VideoPrefixSwap; count: number }>();
 
   // Try auto-resolution if we have filesystem access and a project path
   if (options) {
@@ -994,6 +1009,21 @@ export async function resolveExternalVideos(
             // same place. Only ever adopted where the remapped file exists.
             const swap =
               stored !== candidatePath ? computePrefixSwap(stored, candidatePath) : null;
+            const remembered = savedSwaps.find(
+              (s) => applyPrefixSwap(stored, s.oldPrefix, s.newPrefix) === candidatePath,
+            );
+            const noteRemembered = () => {
+              if (!remembered || stored === candidatePath) return;
+              const key = `${remembered.oldPrefix}\n${remembered.newPrefix}`;
+              const entry = byRemembered.get(key) ?? { swap: remembered, count: 0 };
+              entry.count++;
+              byRemembered.set(key, entry);
+              (video.backendMetadata as Record<string, unknown>).resolvedBy = {
+                kind: "remembered",
+                oldPrefix: remembered.oldPrefix,
+                newPrefix: remembered.newPrefix,
+              };
+            };
             const learn = () => {
               if (!swap) return;
               if (
@@ -1018,6 +1048,7 @@ export async function resolveExternalVideos(
               meta.lazyPath = candidatePath;
               setVideoPath(video, candidatePath);
               resolvedCount++;
+              noteRemembered();
               learn();
               break;
             }
@@ -1031,6 +1062,7 @@ export async function resolveExternalVideos(
               }
               setVideoPath(video, candidatePath);
               resolvedCount++;
+              noteRemembered();
               learn();
               break;
             }
@@ -1071,54 +1103,26 @@ export async function resolveExternalVideos(
   }
 
   if (resolvedCount > 0) {
-    toast.success(
-      `Auto-resolved ${resolvedCount} video${resolvedCount > 1 ? "s" : ""}`
-    );
+    toast.success(`Auto-resolved ${resolvedCount} video${resolvedCount > 1 ? "s" : ""}`, {
+      description: rememberedSummary([...byRemembered.values()]),
+    });
   }
 }
 
 /**
- * Given a video path as originally stored (`oldPath`) and the absolute path the
- * user just located it at (`newPath`), derive the leading-prefix substitution
- * that maps one to the other: the longest common trailing run of path segments
- * is the unchanged tail, and the differing heads are `oldPrefix` → `newPrefix`.
- *
- * Port of SLEAP-python's `find_changed_subpath` (`sleap/io/pathutils.py`): once
- * one moved video is located, the same head swap usually relocates its siblings.
- * `oldPrefix` is `""` when the stored path was fully relative (the whole path is
- * the common tail) — i.e. "prepend `newPrefix` to the relative siblings".
- *
- * Returns null when the basenames don't line up (user picked an unrelated file —
- * don't propagate) or the swap is a no-op. Separator-insensitive (compares on
- * `/`). Exported for unit testing.
+ * "2 by a path fix remembered on this computer: /mnt/vast → V:", for the
+ * auto-resolve summary; `undefined` when no remembered change was used.
+ * Exported for unit tests.
  */
-export function computePrefixSwap(
-  oldPath: string,
-  newPath: string
-): { oldPrefix: string; newPrefix: string } | null {
-  const oldParts = oldPath.replace(/\\/g, "/").split("/");
-  const newParts = newPath.replace(/\\/g, "/").split("/");
-
-  let common = 0;
-  let oi = oldParts.length - 1;
-  let ni = newParts.length - 1;
-  while (oi >= 0 && ni >= 0 && oldParts[oi] === newParts[ni]) {
-    common++;
-    oi--;
-    ni--;
-  }
-
-  // Basenames must match: otherwise the user located a differently-named file
-  // (a rename), which shouldn't relocate siblings.
-  if (common === 0) return null;
-
-  const oldPrefix = oldParts.slice(0, oldParts.length - common).join("/");
-  const newPrefix = newParts.slice(0, newParts.length - common).join("/");
-
-  // No-op swap (paths already agree up to the shared tail).
-  if (oldPrefix === newPrefix) return null;
-
-  return { oldPrefix, newPrefix };
+export function rememberedSummary(used: { swap: VideoPrefixSwap; count: number }[]): string | undefined {
+  if (used.length === 0) return undefined;
+  const total = used.reduce((n, u) => n + u.count, 0);
+  const shown = used
+    .slice(0, 2)
+    .map((u) => `${u.swap.oldPrefix || "(relative paths)"} → ${u.swap.newPrefix}`)
+    .join("; ");
+  const more = used.length > 2 ? `, and ${used.length - 2} more` : "";
+  return `${total} by ${used.length === 1 ? "a path fix" : "path fixes"} remembered on this computer: ${shown}${more}. Preferences ▸ Files lists them.`;
 }
 
 /** Minimal filesystem surface needed to relocate-and-verify a sibling video. */
@@ -1259,6 +1263,22 @@ export async function locateDialogStart(
     .videoPrefixSwaps,
   lastFolder: string | null = lastLocatedFolder,
 ): Promise<string | undefined> {
+  return (await locateDialogStartInfo(video, exists, projectPath, swaps, lastFolder))?.path;
+}
+
+/**
+ * {@link locateDialogStart}, with which of its rules chose the folder: the
+ * Locate window says so, so that opening on a remembered path change (or on
+ * the last folder used) is not a mystery.
+ */
+export async function locateDialogStartInfo(
+  video: Video,
+  exists: (path: string) => Promise<boolean>,
+  projectPath: string | null = useAppStore.getState().projectPath,
+  swaps: readonly { oldPrefix: string; newPrefix: string }[] = useAppStore.getState()
+    .videoPrefixSwaps,
+  lastFolder: string | null = lastLocatedFolder,
+): Promise<{ path: string; reason: StartReason } | undefined> {
   const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
   const name = getBasename(stored);
   if (!name) return undefined;
@@ -1281,19 +1301,139 @@ export async function locateDialogStart(
   for (const swap of swaps) {
     const moved = applyPrefixSwap(stored, swap.oldPrefix, swap.newPrefix);
     const dir = moved ? await deepestExisting(moved) : null;
-    if (dir) return here(dir);
+    if (dir) {
+      return {
+        path: here(dir),
+        reason: { kind: "remembered", swap: { oldPrefix: swap.oldPrefix, newPrefix: swap.newPrefix } },
+      };
+    }
   }
-  if (lastFolder && (await present(lastFolder))) return here(lastFolder);
+  if (lastFolder && (await present(lastFolder))) {
+    return { path: here(lastFolder), reason: { kind: "last-located" } };
+  }
   if (projectPath) {
     const folders = candidateFolders(getVideoPathCandidates(video, projectPath)).filter(
       (dir) => dir !== projectDir && dir !== dirnameOf(stored)
     );
     const found = await Promise.all(folders.slice(0, 12).map((dir) => present(dir)));
     const i = found.indexOf(true);
-    if (i >= 0) return here(folders[i]);
+    if (i >= 0) return { path: here(folders[i]), reason: { kind: "near-project" } };
   }
-  if (projectDir && (await present(projectDir))) return here(projectDir);
+  if (projectDir && (await present(projectDir))) {
+    return { path: here(projectDir), reason: { kind: "project" } };
+  }
   return undefined;
+}
+
+/**
+ * Every place the app looks for `video` on its own when a project opens, in
+ * the order it looks, with what sent it there: the stored path under each
+ * path change saved on this computer, then the stored path itself and its
+ * re-rootings on the project's folder and the ones above
+ * ({@link getVideoPathCandidates}). For the Locate window's "where the app
+ * looked", so a video that wasn't found says where it was expected.
+ */
+export function explainVideoCandidates(
+  video: Video,
+  projectPath: string | null = useAppStore.getState().projectPath,
+  swaps: readonly VideoPrefixSwap[] = useAppStore.getState().videoPrefixSwaps,
+): TriedPlace[] {
+  const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
+  if (!stored) return [];
+  const out: TriedPlace[] = [];
+  const add = (place: TriedPlace) => {
+    if (place.path && !out.some((p) => p.path === place.path)) out.push(place);
+  };
+  for (const swap of swaps) {
+    const moved = applyPrefixSwap(stored, swap.oldPrefix, swap.newPrefix);
+    if (moved) {
+      add({ path: moved, via: "remembered", swap: { oldPrefix: swap.oldPrefix, newPrefix: swap.newPrefix } });
+    }
+  }
+  const absolute = stored.startsWith("/") || /^[A-Za-z]:[\\/]/.test(stored);
+  if (projectPath) {
+    for (const path of getVideoPathCandidates(video, projectPath)) {
+      add({ path, via: path === stored ? "stored" : "near-project" });
+    }
+  } else if (absolute) {
+    add({ path: stored, via: "stored" });
+  }
+  return out;
+}
+
+/** "23,957 frames · 1280 × 1024", from what the project stores of a video. */
+function videoDetails(video: Video): string | undefined {
+  const shape = video.shape;
+  if (!shape) return undefined;
+  const [frames, height, width] = shape;
+  const parts: string[] = [];
+  if (frames > 0) parts.push(`${frames.toLocaleString()} frame${frames === 1 ? "" : "s"}`);
+  if (width > 0 && height > 0) parts.push(`${width} × ${height}`);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/**
+ * What the app's Locate window is told about a missing video: its name, where
+ * the project last saw it, the folder to open on (see
+ * {@link locateDialogStart}) and the folders to search for the name as the
+ * window opens, nearest first: where the last video was located, the opening
+ * folder, then the project's folder and the two above it.
+ */
+export async function locateRequestFor(
+  video: Video,
+  exists: (path: string) => Promise<boolean>,
+  projectPath: string | null = useAppStore.getState().projectPath,
+  /** The project's videos: the other missing ones are told to the window too. */
+  videos: readonly Video[] = [],
+): Promise<LocateRequest> {
+  const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
+  const start = await locateDialogStartInfo(video, exists, projectPath).catch(() => undefined);
+  const startFolder = start ? dirnameOf(start.path) : null;
+  const shape = video.shape;
+  const otherMissing = videos
+    .filter((v) => v !== video && isVideoMissing(v) && !isImageSequenceVideo(v))
+    .map((v) => (Array.isArray(v.filename) ? v.filename[0] ?? "" : v.filename))
+    .filter((p) => p !== "");
+  const projectFolder = projectPath ? dirnameOf(projectPath) : null;
+  const searchRoots: string[] = [];
+  const add = (dir: string | null) => {
+    // Not a lone separator or a bare server (`\\nas`), which the folders
+    // above a share's come to: neither is a folder to search.
+    if (!dir || /^[\\/]+$/.test(dir) || /^(\\\\|\/\/)[^\\/]+$/.test(dir)) return;
+    if (!searchRoots.includes(dir)) searchRoots.push(dir);
+  };
+  add(lastLocatedFolder);
+  add(startFolder);
+  add(projectFolder);
+  const parent = projectFolder ? dirnameOf(projectFolder) : "";
+  add(parent || null);
+  add(parent ? dirnameOf(parent) || null : null);
+  return {
+    kind: "file",
+    names: [getBasename(stored)],
+    storedPath: stored,
+    details: videoDetails(video),
+    startFolder,
+    startReason: start?.reason,
+    expected: shape
+      ? {
+          frames: shape[0] > 0 ? shape[0] : undefined,
+          height: shape[1] > 0 ? shape[1] : undefined,
+          width: shape[2] > 0 ? shape[2] : undefined,
+        }
+      : undefined,
+    otherMissing,
+    tried: explainVideoCandidates(video, projectPath),
+    searchRoots,
+    projectFolder,
+    extensions: relinkableVideoExts().map((ext) => `.${ext}`),
+    // A same-named .slp or .h5 beside a video is nearly always its labels or
+    // analysis, not the recording: only containers count as another format.
+    // Nor does a still image: `clip.png` beside `clip.mp4` is its thumbnail.
+    otherFormats: SUPPORTED_VIDEO_EXTS.filter((ext) => backendKindForFilename(`x.${ext}`) !== "image").map(
+      (ext) => `.${ext}`,
+    ),
+  };
 }
 
 /**
@@ -1311,35 +1451,56 @@ export async function resolveVideoFile(
   const platform = await getPlatform();
   console.log(`[video] Picking video file via ${platform.isTauri ? "Tauri" : "browser"} dialog`);
 
-  // Say which file is wanted. The dialog's title does where the OS shows one
-  // (Windows, Linux); macOS and the browser's picker show none, so the name
-  // and where the project last saw the file also stay up in the app.
   const wantedName = getBasename(video.filename);
   const storedPath = Array.isArray(video.filename)
     ? video.filename[0] ?? ""
     : video.filename;
-  const hintId = "locate-video-hint";
-  if (wantedName) {
-    toast.info(`Locate ${wantedName}`, {
-      id: hintId,
-      description: storedPath && storedPath !== wantedName ? `Last seen at ${storedPath}` : undefined,
-      duration: Infinity,
-    });
+
+  let result: Awaited<ReturnType<typeof platform.showOpenDialog>> | undefined;
+  // What the Locate window decided about the path change (absent: the system
+  // dialog was used, and the change is worked out and applied as before).
+  let pick: LocatePick | undefined;
+
+  // Desktop: the app's own Locate window, which names the file, shows where
+  // the project last saw it and lists files of that name found nearby. The
+  // system dialog stays one click away from it.
+  if (platform.isTauri && wantedName) {
+    const answer = await askLocate(
+      await locateRequestFor(video, platform.exists, undefined, labels?.videos ?? []),
+    );
+    if (answer === null) return false;
+    if (answer !== USE_SYSTEM_DIALOG) {
+      pick = answer;
+      result = answer.path;
+    }
   }
 
-  // Filter by the missing source's OWN extension first (legacy-GUI parity), so
-  // a missing `.pkg.slp` video source is selectable at all.
-  let result: Awaited<ReturnType<typeof platform.showOpenDialog>>;
-  try {
-    result = await platform.showOpenDialog({
-      filters: locateVideoFilters(video.filename),
-      title: wantedName ? `Locate ${wantedName}` : "Locate video",
-      defaultPath: platform.isTauri
-        ? await locateDialogStart(video, platform.exists)
-        : undefined,
-    });
-  } finally {
-    toast.dismiss(hintId);
+  if (result === undefined) {
+    // The system dialog (the browser's only one). Its title names the file
+    // where the OS shows a title (Windows, Linux); macOS and the browser's
+    // picker show none, so the name and where the project last saw the file
+    // also stay up in the app.
+    const hintId = "locate-video-hint";
+    if (wantedName) {
+      toast.info(`Locate ${wantedName}`, {
+        id: hintId,
+        description: storedPath && storedPath !== wantedName ? `Last seen at ${storedPath}` : undefined,
+        duration: Infinity,
+      });
+    }
+    // Filter by the missing source's OWN extension first (legacy-GUI parity), so
+    // a missing `.pkg.slp` video source is selectable at all.
+    try {
+      result = await platform.showOpenDialog({
+        filters: locateVideoFilters(video.filename),
+        title: wantedName ? `Locate ${wantedName}` : "Locate video",
+        defaultPath: platform.isTauri
+          ? await locateDialogStart(video, platform.exists)
+          : undefined,
+      });
+    } finally {
+      toast.dismiss(hintId);
+    }
   }
 
   if (!result) return false;
@@ -1365,19 +1526,18 @@ export async function resolveVideoFile(
 
       // Propagate the same move to the other missing videos (#188).
       if (labels) {
-        const swap = computePrefixSwap(oldFilename, result);
+        // The Locate window shows the path change and lets the user edit it,
+        // or keep it to this one video; without it, work it out as before.
+        const swap = pick?.swap !== undefined ? pick.swap : computePrefixSwap(oldFilename, result);
         if (swap) {
           // Remember the swap globally so future opens of OTHER projects from
           // the same relocated root auto-resolve without re-locating. Safe: it's
           // only ever adopted when the remapped file exists (superset of PyQt).
-          useAppStore.getState().addVideoPrefixSwap(swap);
-          const n = await propagatePrefixSwap(
-            labels,
-            video,
-            swap.oldPrefix,
-            swap.newPrefix,
-            platform
-          );
+          if (pick?.remember !== false) useAppStore.getState().addVideoPrefixSwap(swap);
+          const n =
+            pick?.applyToOthers === false
+              ? 0
+              : await propagatePrefixSwap(labels, video, swap.oldPrefix, swap.newPrefix, platform);
           if (n > 0) {
             toast.success(
               `Located ${n} more video${n > 1 ? "s" : ""} by the same path change`
@@ -1609,6 +1769,138 @@ export async function collectHandlesByBasename(
   return found;
 }
 
+/** The folder names leading to a file, nearest first, lowercased. */
+function folderTail(path: string): string[] {
+  return path.replace(/\\/g, "/").split("/").filter(Boolean).slice(0, -1).reverse().map((p) => p.toLowerCase());
+}
+
+/**
+ * Which found file each missing video gets, for "Locate All Missing" on
+ * desktop. `found` is the search's whole-name matches, nearest first. When
+ * several files have a video's name (`cam1/video.mp4`, `cam2/video.mp4`), the
+ * one whose folders end like the stored path's does; and a file another video
+ * of that name already took is the last choice, so two videos are not both
+ * pointed at one file while another of that name was found. Returns stored
+ * path → found path (native paths), for the videos that got one.
+ */
+export function pickFolderMatches(
+  storedPaths: string[],
+  found: { path: string; wanted: string }[],
+): Map<string, string> {
+  const byName = new Map<string, string[]>();
+  for (const m of found) {
+    const key = m.wanted.toLowerCase();
+    const list = byName.get(key);
+    if (list) {
+      if (!list.includes(m.path)) list.push(m.path);
+    } else byName.set(key, [m.path]);
+  }
+  const taken = new Set<string>();
+  const out = new Map<string, string>();
+  for (const stored of storedPaths) {
+    if (out.has(stored)) continue;
+    const candidates = byName.get(getBasename(stored).toLowerCase());
+    if (!candidates) continue;
+    const want = folderTail(stored);
+    const score = (path: string) => {
+      const have = folderTail(path);
+      let n = 0;
+      while (n < want.length && n < have.length && want[n] === have[n]) n++;
+      return n;
+    };
+    let best: string | null = null;
+    let bestKey: [number, number] = [-1, -1];
+    for (const c of candidates) {
+      const key: [number, number] = [taken.has(c) ? 0 : 1, score(c)];
+      if (key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] > bestKey[1])) {
+        best = c;
+        bestKey = key;
+      }
+    }
+    if (best) {
+      out.set(stored, best);
+      taken.add(best);
+    }
+  }
+  return out;
+}
+
+/**
+ * Desktop "Locate All Missing": choose a folder in the app's Locate window,
+ * then search it and its subfolders for each missing video's file name (a
+ * native walk, bounded in depth, entries and time). The same thing the
+ * browser build does with a picked folder handle. Returns how many were found.
+ */
+async function locateAllInFolderDesktop(videos: Video[], missing: Video[]): Promise<number> {
+  const projectPath = useAppStore.getState().projectPath;
+  const projectFolder = projectPath ? dirnameOf(projectPath) : null;
+  const names = missing.map((v) => getBasename(v.filename)).filter(Boolean);
+  const answer = await askLocate({
+    kind: "folder",
+    names,
+    startFolder: lastLocatedFolder ?? projectFolder,
+    // Their stored paths: what a folder finds is matched against these.
+    otherMissing: missing.map((v) => (Array.isArray(v.filename) ? v.filename[0] ?? "" : v.filename)),
+    searchRoots: [],
+    projectFolder,
+    extensions: [],
+  });
+  if (answer === null) return 0;
+  if (answer === USE_SYSTEM_DIALOG) return resolveAllVideoFiles(videos);
+  const folder = answer.path;
+
+  // The search can take a while on a big or network folder: say so.
+  const searchingId = "locate-all-searching";
+  toast.loading(`Searching ${getBasename(folder) || folder} for ${names.length} video${names.length === 1 ? "" : "s"}…`, {
+    id: searchingId,
+  });
+  let found: Awaited<ReturnType<typeof findFilesNamed>>;
+  try {
+    found = await findFilesNamed([toBrowserPath(folder)], names, {
+      maxDepth: 10,
+      maxEntries: 300_000,
+      timeoutMs: 15_000,
+    });
+  } finally {
+    toast.dismiss(searchingId);
+  }
+  const storedOf = (v: Video) => (Array.isArray(v.filename) ? v.filename[0] ?? "" : v.filename);
+  const picks = pickFolderMatches(
+    missing.map(storedOf),
+    found.matches.filter((m) => m.exact).map((m) => ({ path: toNativePath(m.path), wanted: m.wanted })),
+  );
+
+  let count = 0;
+  for (const video of missing) {
+    const stored = storedOf(video);
+    const path = picks.get(stored);
+    if (!path) continue;
+    if (!(await assignVideoBackendFromPath(video, path, { silent: true }))) continue;
+    if (stored !== path) {
+      (video.backendMetadata as Record<string, unknown>).sourceFilename = stored;
+      // How the path changed, for the next project from the same place.
+      const swap = computePrefixSwap(stored, path);
+      if (swap && swap.oldPrefix !== "") useAppStore.getState().addVideoPrefixSwap(swap);
+    }
+    setVideoPath(video, path);
+    lastLocatedFolder = dirnameOf(path);
+    count++;
+  }
+  if (count > 0) {
+    markVideoRelinked();
+    toast.success(`Located ${count} video${count > 1 ? "s" : ""} in the folder`);
+  }
+  const remaining = missing.length - count;
+  if (remaining > 0) {
+    toast.warning(`${remaining} video${remaining > 1 ? "s" : ""} not found in that folder`, {
+      description: found.truncated
+        ? "It is a large folder, and the search stopped before it had looked everywhere. Pick a folder closer to the videos."
+        : "Pick a folder that contains the missing video file(s).",
+    });
+  }
+  return count;
+}
+
 /**
  * Locate all missing (regular, single-file) videos from ONE user-picked folder:
  * recursively match each missing video by basename under the folder and open its
@@ -1633,11 +1925,8 @@ export async function resolveAllVideosFromFolder(
   }
 
   const platform = await getPlatform();
-  if (
-    platform.isTauri ||
-    typeof window === "undefined" ||
-    !("showDirectoryPicker" in window)
-  ) {
+  if (platform.isTauri) return locateAllInFolderDesktop(videos, missing);
+  if (typeof window === "undefined" || !("showDirectoryPicker" in window)) {
     // No folder picker available — select the files directly instead.
     return resolveAllVideoFiles(videos);
   }
