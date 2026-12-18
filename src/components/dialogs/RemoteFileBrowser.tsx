@@ -139,6 +139,14 @@ interface RemoteFileBrowserProps {
   onFolder?: (path: string) => void;
   /** Extra controls at the left of the footer's buttons. */
   footerExtra?: ReactNode;
+  /**
+   * The footer's second line, under the path: what the confirm button will
+   * do, when that is more than it says. Given (even as null), it takes the
+   * place of the line about which files show.
+   */
+  footerNote?: ReactNode;
+  /** Shown at the top of the sidebar, above Favorites (see {@link SidebarSection}, {@link SidebarItem}). */
+  sidebarTop?: ReactNode;
   /** Folders worth a shortcut here (the project's, the home folder): a sidebar section above Locations. */
   places?: { path: string; label: string }[];
   /**
@@ -285,6 +293,8 @@ export function RemoteFileBrowser({
   controller,
   onFolder,
   footerExtra,
+  footerNote,
+  sidebarTop,
   places,
   inspector,
   onSelection,
@@ -628,7 +638,7 @@ export function RemoteFileBrowser({
     const typing = target.tagName === "INPUT";
     // A focused control outside the listing (Cancel, a toolbar button, the
     // owner's banner) does its own thing on Enter: it must not open the pick.
-    const onControl = !!target.closest("button, a, select, textarea") && !contentRef.current?.contains(target);
+    const onControl = !!target.closest("button, a, select, textarea, [role=button]") && !contentRef.current?.contains(target);
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "f") {
       e.preventDefault();
@@ -905,6 +915,7 @@ export function RemoteFileBrowser({
             style={{ width: sidebarWidth }}
             aria-label="Sidebar"
           >
+            {sidebarTop}
             {(favorites ?? []).length > 0 && (
               <SidebarSection title="Favorites">
                 {(favorites ?? []).map((p) => (
@@ -1176,10 +1187,14 @@ export function RemoteFileBrowser({
               text={shownPath(selected ?? currentPath ?? "")}
               className="select-text"
             />
-            {exts && (
-              <p className="text-muted-foreground truncate">
-                {source?.filterHint ?? `Shows ${filterLabel(exts)}`}
-              </p>
+            {footerNote !== undefined ? (
+              footerNote && <p className="truncate text-muted-foreground">{footerNote}</p>
+            ) : (
+              exts && (
+                <p className="text-muted-foreground truncate">
+                  {source?.filterHint ?? `Shows ${filterLabel(exts)}`}
+                </p>
+              )
             )}
           </div>
           {mode === "browse" ? (
@@ -1203,7 +1218,8 @@ export function RemoteFileBrowser({
   );
 }
 
-function SidebarSection({ title, children }: { title: string; children: ReactNode }) {
+/** A titled group in the browser's sidebar. Exported for an owner's `sidebarTop`. */
+export function SidebarSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
       <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</p>
@@ -1212,13 +1228,15 @@ function SidebarSection({ title, children }: { title: string; children: ReactNod
   );
 }
 
-function SidebarItem({
+/** One row of a {@link SidebarSection}: an icon, a name, and (on hover) a way to take it off the list. */
+export function SidebarItem({
   icon,
   label,
   title,
   active,
   onClick,
   onRemove,
+  removeLabel,
 }: {
   icon: ReactNode;
   label: string;
@@ -1226,23 +1244,33 @@ function SidebarItem({
   active: boolean;
   onClick: () => void;
   onRemove?: () => void;
+  /** What the remove button says it does (default: remove from Favorites). */
+  removeLabel?: string;
 }) {
   return (
     <div
+      role="button"
+      tabIndex={0}
       className={cn(
-        "group flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer",
+        "group flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer outline-none focus-visible:ring-1 focus-visible:ring-ring",
         active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
       )}
       title={title}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+        e.preventDefault();
+        onClick();
+      }}
     >
       {icon}
       <MiddleTruncate text={label} className="flex-1" />
       {onRemove && (
         <button
           type="button"
-          aria-label={`Remove ${label} from Favorites`}
-          className="invisible group-hover:visible text-muted-foreground hover:text-foreground"
+          aria-label={removeLabel ?? `Remove ${label} from Favorites`}
+          title={removeLabel}
+          className="invisible group-hover:visible group-focus-within:visible text-muted-foreground hover:text-foreground"
           onClick={(e) => {
             e.stopPropagation();
             onRemove();

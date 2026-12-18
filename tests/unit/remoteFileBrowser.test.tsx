@@ -21,7 +21,7 @@ import { useConnectStore } from "@/stores/connectStore";
 import { useRemoteBrowserStore } from "@/stores/remoteBrowserStore";
 import type { FileEntry } from "@/lib/sleapConnect";
 import { DEFAULT_SORT } from "@/lib/remoteBrowser";
-import { RemoteFileBrowser, mountRootFor } from "@/components/dialogs/RemoteFileBrowser";
+import { RemoteFileBrowser, SidebarItem, SidebarSection, mountRootFor } from "@/components/dialogs/RemoteFileBrowser";
 
 function entries(...names: Array<{ name: string; isDir: boolean }>): FileEntry[] {
   return names;
@@ -502,5 +502,90 @@ describe("RemoteFileBrowser — the details pane and the window's size", () => {
     render(<RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} />);
     await waitFor(() => expect(screen.getByRole("dialog")).toBeInTheDocument());
     expect(within(screen.getByRole("dialog")).getAllByRole("separator", { name: /^Resize from the / })).toHaveLength(8);
+  });
+});
+
+describe("RemoteFileBrowser — what an owner adds to the sidebar and the footer", () => {
+  it("puts the owner's section above the sidebar's own, its rows reachable by keyboard", async () => {
+    const shown: string[] = [];
+    const removed: string[] = [];
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["/mnt/data"]}
+        sidebarTop={
+          <SidebarSection title="Found nearby">
+            <SidebarItem
+              icon={null}
+              label="run1/cam1"
+              title="/mnt/data/run1/cam1/a.mp4"
+              active={false}
+              onClick={() => shown.push("cam1")}
+              onRemove={() => removed.push("cam1")}
+              removeLabel="Not this one"
+            />
+          </SidebarSection>
+        }
+      />,
+    );
+    const sidebar = await screen.findByRole("navigation", { name: "Sidebar" });
+    // First in the sidebar.
+    expect(sidebar.firstElementChild).toHaveTextContent("Found nearby");
+    const item = within(sidebar).getByRole("button", { name: /run1\/cam1/ });
+    fireEvent.keyDown(item, { key: "Enter" });
+    fireEvent.click(item);
+    expect(shown).toEqual(["cam1", "cam1"]);
+    // Taking it off the list is named for what it does here, and isn't a click on the row.
+    fireEvent.click(within(item).getByRole("button", { name: "Not this one" }));
+    expect(removed).toEqual(["cam1"]);
+    expect(shown).toHaveLength(2);
+  });
+
+  it("Enter on a sidebar row acts on that row, not on the selected file", async () => {
+    const selected: string[] = [];
+    render(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={(p) => selected.push(p)}
+        mounts={["/mnt/data"]}
+        mode="file"
+        sidebarTop={<SidebarItem icon={null} label="elsewhere" title="" active={false} onClick={() => {}} />}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText("a.mp4")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("a.mp4"));
+    fireEvent.keyDown(screen.getByRole("button", { name: "elsewhere" }), { key: "Enter" });
+    expect(selected).toEqual([]);
+  });
+
+  it("says under the path what the confirm button will do, in place of the line about which files show", async () => {
+    const { rerender } = render(
+      <RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} mode="file" fileFilter={[".mp4"]} />,
+    );
+    await waitFor(() => expect(screen.getByText(/^Shows /)).toBeInTheDocument());
+    rerender(
+      <RemoteFileBrowser
+        open
+        onClose={() => {}}
+        onSelect={() => {}}
+        mounts={["/mnt/data"]}
+        mode="file"
+        fileFilter={[".mp4"]}
+        confirmLabel="Locate 2 Videos"
+        footerNote="Locates this video and the other one found the same way."
+      />,
+    );
+    expect(screen.queryByText(/^Shows /)).toBeNull();
+    expect(screen.getByText("Locates this video and the other one found the same way.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Locate 2 Videos" })).toBeInTheDocument();
+    // Given as nothing: no second line at all.
+    rerender(
+      <RemoteFileBrowser open onClose={() => {}} onSelect={() => {}} mounts={["/mnt/data"]} mode="file" fileFilter={[".mp4"]} footerNote={null} />,
+    );
+    expect(screen.queryByText(/^Shows /)).toBeNull();
+    expect(screen.queryByText(/^Locates /)).toBeNull();
   });
 });

@@ -288,67 +288,64 @@ on another machine, and those paths stop resolving.
 ### The Locate window
 
 When the app can't find a video itself, **Locate** (desktop) opens its own
-window in place of the system's file dialog. It has four parts.
+window in place of the system's file dialog. The top names the file and the
+path it was **last seen at**, which you can copy. The rest is a file browser
+with two additions.
 
-**The top** names the file, says what the project knows of it (frames, frame
-size) and shows the path it was **last seen at**, which you can copy.
-**Where the app looked** unfolds the places it already tried and why, each
-path shown as far as it exists with the missing part struck through. A path
-change remembered on this computer is named there, with **Forget**. Under it
-you can **try a path change** by hand: replace the start of the stored path
-with a folder here, and the app says whether the file is there.
-
-**Files of that name nearby** lists what a quick search found near the
-project, where you located the last video, and where a remembered path change
-points, best first. A file whose folders are named as in the project says so.
-**Show** opens a file's folder below, **Use** takes it, and **×** takes it off
-the list. A video with the same name in another format (`clip.avi` for
-`clip.mp4`) is listed too, marked as such; other files of that name, like
-`clip.slp` or `clip.png`, are not. When one file stands out it is shown for you
-(shown, not chosen). **Search** looks through the folder on screen and
-everything under it, for up to 15 seconds.
-
-**The browser** has drives and shares on the left, with the project's folder
-and your home folder; a path bar you can click to paste a folder into, written
-either way (`C:\data\videos`, `\\nas\share\videos`, with or without quotes);
-and list, icon and column views. Files named like the one you're looking for
-are marked, and one that matches exactly is selected for you.
+**Found nearby**, at the top of the sidebar, lists files of that name found
+near the project, where you located the last video, and where a remembered
+path fix points. They are named by their folders, best first: one in folders
+named as in the project has a green icon. Click one to see it; the **×** on a
+row takes it off the list. A video with the same name in another format
+(`clip.avi` for `clip.mp4`) is listed too, with its extension; other files of
+that name, like `clip.slp` or `clip.png`, are not. When one file stands out it
+is shown as the window opens (shown, not chosen). **Search** under the list
+looks through the folder on screen and everything under it, for up to 15
+seconds.
 
 **The details pane**, at the right, is about the file selected:
 
 - A **preview**: a video's first frame, or for a `.slp` file a labeled frame
-  with its poses, a slider through its frames, and what the file holds
-  (labeled frames, instances, videos, skeleton). The file is not opened in the
-  project.
-- **Is it the right file?** The name, then the video's own length and frame
-  size against what the project stores, then its folders. The answer is in
-  words: *looks like the same video*, *probably the same*, *can't tell*, or
-  *looks like a different video* (another length or frame size, whatever its
-  name).
-- **Path change**: what choosing the file replaces with what
-  (`/mnt/vast/lab` → `V:\lab`), and under the new place the project's other
-  missing videos as a tree, each found or not. Two boxes decide whether to
-  **also locate the other videos it finds** and whether to **remember it on
-  this computer**, so other projects stored under the same place open without
-  asking. **Edit** changes either side of it. For a file that looks like a
-  different video, neither box is ticked.
+  with its poses, a slider through its frames, and what the file holds. The
+  file is not opened in the project.
+- **Whether it looks like the video**, in a line: *looks like the same video*,
+  *probably the same*, *can't tell*, or *looks like a different video*. The
+  app compares the name, the video's own length and frame size with what the
+  project stores, and the folder names. What speaks against a file is spelled
+  out; **What was checked** lists everything.
+- **The other missing videos.** Locating one video shows how its path changed
+  (`/mnt/vast/lab` became `V:\lab`). The project's other missing videos are
+  looked for where the same change would put them, and listed as found or
+  not. **Locate them too** is ticked unless the file looks like a different
+  video.
+- **Path fix** unfolds the change itself: what was replaced by what, **Edit**,
+  and whether to **remember it on this computer** so other projects stored
+  under the same place open without asking. Remembered fixes are listed in
+  Preferences ▸ Files.
 
-The button at the bottom says how many videos choosing the file locates. The
+The button says what it does: **Locate Video**, or **Locate 3 Videos** when
+the others found the same way are located with it, and the line beside it
+says so.
+
+**Why wasn't it found?** unfolds the places the app already looked and what
+sent it there, each path shown as far as it exists with the missing part
+struck through. A remembered path fix that was tried is named there, with
+**Forget**. Under it you can try a path fix by hand: replace the start of the
+stored path with a folder here, and the app says whether the file is there.
+
+The browser's path bar takes a pasted folder written either way
+(`C:\data\videos`, `\\nas\share\videos`, with or without quotes). The
 window resizes from any edge or corner, the dividers between its panes drag,
 and the details pane hides from the toolbar; all of it is remembered.
-**System Dialog…** opens the system's file dialog instead.
-
-It opens in the likeliest folder and says which rule chose it: where a
-remembered path change puts the file, else where you located the last one,
-else the project's folder. In a browser the app can't list your folders, so
-there the browser's own file picker is used.
+**System Dialog…** opens the system's file dialog instead. In a browser the
+app can't list your folders, so there the browser's own file picker is used.
 
 **Locate All Missing** uses the same window to choose a folder. The details
 pane lists the missing videos, and **See what this folder finds** runs the
 search before you choose, marking each video found or not.
 
-When a project opens and videos are found through a remembered path change,
-the "Auto-resolved" message says so and names the change.
+When a project opens and videos are found through a remembered path fix, the
+"Auto-resolved" message says so and names the fix.
 
 For remote jobs there is a dedicated **path resolution** dialog that maps every
 file the job needs onto a path the worker can see — including auto-detecting the

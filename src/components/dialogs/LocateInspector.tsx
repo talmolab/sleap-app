@@ -1,8 +1,15 @@
 /**
- * The Locate window's details pane: what the selected file is, the evidence
- * that it is (or isn't) the video being looked for, and the path change that
- * choosing it implies, with where the project's other missing videos land
- * under that change.
+ * The Locate window's details pane. For the selected file it shows, and by
+ * default no more than:
+ *
+ * - a preview (a video's first frame, a `.slp`'s labeled frame);
+ * - whether it looks like the video wanted, in one line, with what speaks
+ *   against it spelled out;
+ * - the project's other missing videos that moved the same way, and whether
+ *   to locate them too.
+ *
+ * The full list of what was checked and the path fix itself (what is replaced
+ * by what, editing it, remembering it) are behind disclosures.
  *
  * Nothing here changes the project: the pane reports what the user decided
  * (`onDecision`) and the window answers with it when the file is chosen.
@@ -10,16 +17,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
   CircleHelp,
-  CornerDownRight,
   FileVideoCamera,
   Folder,
   FolderSearch,
   Loader2,
   Minus,
-  Pencil,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -31,6 +37,7 @@ import { findFilesNamed, isWindowsPath, toBrowserPath, toNativePath, typedFolder
 import {
   VERDICT_LABELS,
   applySwapToAll,
+  evidenceSummary,
   matchEvidence,
   pathChangeBetween,
   swapTree,
@@ -38,7 +45,7 @@ import {
   type SwapTreeNode,
   type Verdict,
 } from "@/lib/locateExplain";
-import { KIND_LABELS, baseName, fileKind, formatModified, formatSize } from "@/lib/remoteBrowser";
+import { baseName } from "@/lib/remoteBrowser";
 import { pickFolderMatches } from "@/lib/resolveVideos";
 import { applyPrefixSwap, type VideoPrefixSwap } from "@/lib/videoPrefixSwaps";
 import { canProbeVideo, probeVideo, type VideoProbe } from "@/lib/videoProbe";
@@ -48,20 +55,20 @@ import { cn } from "@/lib/utils";
 export interface LocateDecision {
   /** Native path of the file the decision is about. */
   path: string;
-  /** The path change to carry to the other missing videos; null for none. */
+  /** The path fix to carry to the other missing videos; null for none. */
   swap: VideoPrefixSwap | null;
   applyToOthers: boolean;
   remember: boolean;
-  /** How many other missing videos the change finds (checked on disk). */
+  /** How many other missing videos choosing the file also locates. */
   alsoFinds: number;
 }
 
-/** What the path change card has worked out and the user has ticked. */
+/** What the "other missing videos" part has worked out and the user has ticked. */
 interface SwapState {
   swap: VideoPrefixSwap | null;
   applyToOthers: boolean;
   remember: boolean;
-  /** Of the other missing videos the change reaches, how many are there. */
+  /** Of the other missing videos the fix reaches, how many are there. */
   alsoFinds: number;
   /** How many it reaches at all. */
   reaches: number;
@@ -79,24 +86,43 @@ function samePath(a: string, b: string): boolean {
   return isWindowsPath(a) || isWindowsPath(b) ? na.toLowerCase() === nb.toLowerCase() : na === nb;
 }
 
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+function SectionTitle({ children }: { children: ReactNode }) {
+  return <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{children}</h3>;
+}
+
+/** A line that unfolds what is under it. */
+function Disclosure({
+  label,
+  open,
+  onToggle,
+  children,
+}: {
+  label: ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
   return (
-    <section className="space-y-2">
-      <div className="flex items-center gap-2">
-        <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</h3>
-        <span className="flex-1" />
-        {aside}
-      </div>
-      {children}
-    </section>
+    <div>
+      <button
+        type="button"
+        aria-expanded={open}
+        className="-ml-1 flex max-w-full items-center gap-1 rounded px-1 py-0.5 text-left text-muted-foreground hover:bg-accent hover:text-foreground"
+        onClick={onToggle}
+      >
+        <ChevronRight className={cn("h-3.5 w-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+        <span className="min-w-0 truncate">{label}</span>
+      </button>
+      {open && <div className="pt-2">{children}</div>}
+    </div>
   );
 }
 
 const VERDICT_STYLE: Record<Verdict, { icon: typeof CircleCheck; className: string }> = {
-  same: { icon: CircleCheck, className: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" },
-  likely: { icon: CircleCheck, className: "border-sky-500/30 bg-sky-500/10 text-sky-300" },
-  unsure: { icon: CircleHelp, className: "border-amber-500/30 bg-amber-500/10 text-amber-300" },
-  different: { icon: CircleAlert, className: "border-red-500/30 bg-red-500/10 text-red-300" },
+  same: { icon: CircleCheck, className: "text-emerald-400" },
+  likely: { icon: CircleCheck, className: "text-sky-400" },
+  unsure: { icon: CircleHelp, className: "text-amber-400" },
+  different: { icon: CircleAlert, className: "text-red-400" },
 };
 
 function SignalRow({ signal }: { signal: MatchSignal }) {
@@ -118,20 +144,70 @@ function SignalRow({ signal }: { signal: MatchSignal }) {
   );
 }
 
+/**
+ * Whether the file looks like the video wanted: the verdict, the short reason
+ * for it, and in full only what speaks against it. Everything checked is one
+ * click away.
+ */
+function VerdictBlock({
+  verdict,
+  signals,
+  probe,
+  probeError,
+}: {
+  verdict: Verdict;
+  signals: MatchSignal[];
+  probe: "idle" | "checking" | "done" | "failed";
+  probeError: string | null;
+}) {
+  const [showAll, setShowAll] = useState(false);
+  const style = VERDICT_STYLE[verdict];
+  const Icon = style.icon;
+  const summary = evidenceSummary(signals);
+  const against = signals.filter((s) => s.tone === "bad");
+  return (
+    <section className="space-y-2" aria-label="Is it the right file?">
+      <p className="flex items-center gap-2 text-[13px] font-medium text-foreground" role="status">
+        <Icon aria-hidden className={cn("h-4 w-4 shrink-0", style.className)} />
+        {VERDICT_LABELS[verdict]}
+      </p>
+      {against.length > 0 && (
+        <ul className="space-y-1.5 select-text">
+          {against.map((s) => (
+            <SignalRow key={s.id} signal={s} />
+          ))}
+        </ul>
+      )}
+      {summary && <p className="text-muted-foreground select-text">{summary}</p>}
+      {probe === "checking" && (
+        <p className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+          Checking its length and frame size…
+        </p>
+      )}
+      {probe === "failed" && (
+        <p className="text-muted-foreground [overflow-wrap:anywhere]">
+          Its length and frame size couldn&apos;t be read{probeError ? `: ${probeError}` : "."}
+        </p>
+      )}
+      <Disclosure label="What was checked" open={showAll} onToggle={() => setShowAll((v) => !v)}>
+        <ul className="space-y-1.5 select-text">
+          {signals.map((s) => (
+            <SignalRow key={s.id} signal={s} />
+          ))}
+        </ul>
+      </Disclosure>
+    </section>
+  );
+}
+
+/** Up to this many other videos are listed one per line; more are drawn as a tree. */
+const FLAT_LIST_MAX = 6;
+
 /** One leaf's state on disk: found, not there, or not checked yet. */
 type Presence = boolean | undefined;
 
-function TreeRows({
-  nodes,
-  depth,
-  presence,
-  thisStored,
-}: {
-  nodes: SwapTreeNode[];
-  depth: number;
-  presence: (stored: string) => Presence;
-  thisStored: string;
-}) {
+function TreeRows({ nodes, depth, presence }: { nodes: SwapTreeNode[]; depth: number; presence: (stored: string) => Presence }) {
   return (
     <>
       {nodes.map((node) => {
@@ -152,21 +228,15 @@ function TreeRows({
                 <Folder aria-hidden className="h-3.5 w-3.5 shrink-0 text-primary fill-primary/20" />
               )}
               <span
-                className={cn(
-                  "min-w-0 truncate",
-                  isFile ? (here === false ? "text-muted-foreground line-through decoration-red-400/60" : "text-foreground") : "text-muted-foreground",
-                )}
+                className={cn("min-w-0 truncate", isFile && here !== false ? "text-foreground" : "text-muted-foreground")}
                 title={node.name}
               >
                 {node.name}
               </span>
-              {isFile && node.stored === thisStored && (
-                <span className="shrink-0 rounded-sm bg-primary/15 px-1.5 py-px text-[10px] font-medium text-primary">this video</span>
-              )}
             </div>
             {node.children.length > 0 && (
               <ul>
-                <TreeRows nodes={node.children} depth={depth + 1} presence={presence} thisStored={thisStored} />
+                <TreeRows nodes={node.children} depth={depth + 1} presence={presence} />
               </ul>
             )}
           </li>
@@ -177,11 +247,13 @@ function TreeRows({
 }
 
 /**
- * The path change choosing `located` implies: what is replaced by what, the
- * missing videos under the new place as a tree (found or not), and whether to
- * carry it to them and keep it for later.
+ * What choosing `located` means for the project's other missing videos: the
+ * path fix it implies (the start of the stored path replaced by where the
+ * file is now) puts each of them somewhere, and they are looked for there.
+ * Shows which were found and asks whether to locate them too. The fix itself
+ * is a line that unfolds.
  */
-function PathChangeCard({
+function OtherVideos({
   stored,
   located,
   otherMissing,
@@ -192,7 +264,7 @@ function PathChangeCard({
   stored: string;
   located: string;
   otherMissing: readonly string[];
-  /** The saved path change that leads here, when one does. */
+  /** The saved path fix that leads here, when one does. */
   remembered?: VideoPrefixSwap;
   /**
    * The file doesn't look like the video wanted: nothing is carried to other
@@ -203,6 +275,7 @@ function PathChangeCard({
 }) {
   const derived = useMemo(() => pathChangeBetween(stored, located), [stored, located]);
   const [edited, setEdited] = useState<VideoPrefixSwap | null>(null);
+  const [showFix, setShowFix] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ oldPrefix: "", newPrefix: "" });
   // What the user ticked, when they have; else yes, unless the file looks wrong.
@@ -217,7 +290,7 @@ function PathChangeCard({
     () => edited ?? (derived ? { oldPrefix: derived.oldPrefix, newPrefix: derived.newPrefix } : null),
     [edited, derived],
   );
-  // An edited change only counts while it still leads to the file selected.
+  // An edited fix only counts while it still leads to the file selected.
   const leadsHere = !swap || (() => {
     const moved = applyPrefixSwap(stored, swap.oldPrefix, swap.newPrefix);
     return moved !== null && samePath(moved, located);
@@ -228,7 +301,7 @@ function PathChangeCard({
   const reachable = outcomes.filter((o): o is { stored: string; candidate: string } => o.candidate !== null);
   const outside = outcomes.length - reachable.length;
 
-  // Look for each of the other videos where the change puts it.
+  // Look for each of the other videos where the fix puts it.
   const candidatesKey = reachable.map((o) => o.candidate).join("\n");
   useEffect(() => {
     let alive = true;
@@ -259,189 +332,211 @@ function PathChangeCard({
     });
   }, [usable, swap, applyToOthers, remember, found, pending, reachable.length]);
 
-  if (!derived && !edited) {
-    return (
-      <Section title="Path change">
-        <p className="text-muted-foreground">
-          The file has another name than the project&apos;s, so only this video is located. A rename says nothing about
-          where the others went.
-        </p>
-      </Section>
-    );
+  const others = otherMissing.length;
+  if (!swap) {
+    // Another file name: nothing to carry over. Only worth saying when there are others.
+    return others > 0 ? (
+      <p className="text-muted-foreground">
+        This file has another name than the project&apos;s, so the{" "}
+        {others === 1 ? "other missing video isn't" : `other ${others} missing videos aren't`} looked for from it.
+      </p>
+    ) : null;
   }
 
   const presence = (s: string): Presence => {
-    if (s === stored) return true;
     const candidate = reachable.find((o) => o.stored === s)?.candidate;
     return candidate ? exists[candidate] : undefined;
   };
-  const tree = swap && usable ? swapTree(swap, [stored, ...reachable.map((o) => o.stored)]) : [];
+  const tree = usable ? swapTree(swap, reachable.map((o) => o.stored)) : [];
+  const fixLine = `${swap.oldPrefix || "a relative path"} → ${shown(swap.newPrefix)}`;
 
   return (
-    <Section
-      title="Path change"
-      aside={
-        !editing && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
-            onClick={() => {
-              setDraft({ oldPrefix: swap?.oldPrefix ?? "", newPrefix: swap ? shown(swap.newPrefix) : "" });
-              setEditing(true);
+    <section className="space-y-2.5" aria-label="Other missing videos">
+      {/* Only when this file's move says something about them: otherwise there is nothing to decide. */}
+      {usable && reachable.length > 0 && (
+        <>
+          <SectionTitle>{others === 1 ? "The other missing video" : `The ${others} other missing videos`}</SectionTitle>
+          {
+            <>
+              <p className={cn(found > 0 ? "text-foreground" : "text-muted-foreground")} role="status">
+                {pending
+                  ? "Looking for them where this file's move would put them…"
+                  : found === 0
+                    ? reachable.length === 1
+                      ? "It isn't where this file's move would put it."
+                      : "None is where this file's move would put it."
+                    : found === reachable.length
+                      ? reachable.length === 1
+                        ? "Found too, moved the same way as this file."
+                        : `All ${found} found too, moved the same way as this file.`
+                      : `${found} of ${reachable.length} found too, moved the same way as this file.`}
+              </p>
+              <ul aria-label="The other missing videos, where the same move puts them">
+                {reachable.length <= FLAT_LIST_MAX ? (
+                  // A few: one line each, its folder and name. Many: the tree they form.
+                  reachable.map((o) => {
+                    const here = exists[o.candidate];
+                    return (
+                      <li key={o.stored} className="flex items-center gap-1.5 py-0.5">
+                        {here === undefined ? (
+                          <Loader2 aria-label="Checking" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground" />
+                        ) : here ? (
+                          <Check aria-label="Found" className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                        ) : (
+                          <X aria-label="Not there" className="h-3.5 w-3.5 shrink-0 text-red-400" />
+                        )}
+                        <StartTruncate
+                          text={shown(o.candidate)}
+                          className={cn("min-w-0 flex-1", here === false ? "text-muted-foreground" : "text-foreground")}
+                        />
+                      </li>
+                    );
+                  })
+                ) : (
+                  <TreeRows nodes={tree} depth={0} presence={presence} />
+                )}
+              </ul>
+              {found > 0 && (
+                <label className="flex cursor-pointer items-start gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-primary"
+                    checked={applyToOthers}
+                    onChange={(e) => setApplyToOthers(e.target.checked)}
+                  />
+                  <span>{found === 1 ? "Locate it too" : `Locate these ${found} too`}</span>
+                </label>
+              )}
+            </>
+          }
+          {outside > 0 && (
+            <p className="text-muted-foreground">
+              {outside} more {outside === 1 ? "is" : "are"} stored somewhere else.
+            </p>
+          )}
+        </>
+      )}
+
+      {!leadsHere && (
+        <p className="flex items-start gap-2 text-amber-300">
+          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>That path fix doesn&apos;t lead to the file selected, so it won&apos;t be used.</span>
+        </p>
+      )}
+
+      <Disclosure
+        label={<>Path fix: {fixLine}</>}
+        open={showFix || editing}
+        onToggle={() => {
+          setShowFix(!(showFix || editing));
+          setEditing(false);
+        }}
+      >
+        {editing ? (
+          <form
+            className="space-y-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setEdited({
+                oldPrefix: draft.oldPrefix
+                  .trim()
+                  .replace(/^["']|["']$/g, "")
+                  .replace(/\\/g, "/")
+                  .replace(/\/+$/, ""),
+                // Quotes come with a path copied from Explorer ("Copy as path").
+                newPrefix: typedFolder(draft.newPrefix),
+              });
+              setEditing(false);
+              setShowFix(true);
             }}
           >
-            <Pencil className="h-3 w-3" />
-            Edit
-          </button>
-        )
-      }
-    >
-      {editing ? (
-        <form
-          className="space-y-2 rounded-md border border-border bg-background/60 p-2.5"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setEdited({
-              oldPrefix: draft.oldPrefix
-                .trim()
-                .replace(/^["']|["']$/g, "")
-                .replace(/\\/g, "/")
-                .replace(/\/+$/, ""),
-              // Quotes come with a path copied from Explorer ("Copy as path").
-              newPrefix: typedFolder(draft.newPrefix),
-            });
-            setEditing(false);
-          }}
-        >
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">Replace this start of the stored paths</span>
-            <input
-              autoFocus
-              value={draft.oldPrefix}
-              onChange={(e) => setDraft((d) => ({ ...d, oldPrefix: e.target.value }))}
-              spellCheck={false}
-              className="h-7 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-ring"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-muted-foreground">with this folder</span>
-            <input
-              value={draft.newPrefix}
-              onChange={(e) => setDraft((d) => ({ ...d, newPrefix: e.target.value }))}
-              spellCheck={false}
-              className="h-7 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-ring"
-            />
-          </label>
-          <div className="flex items-center justify-end gap-2">
-            {edited && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="mr-auto"
-                onClick={() => {
-                  setEdited(null);
-                  setEditing(false);
-                }}
-              >
-                Reset
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">Replace this start of the stored paths</span>
+              <input
+                autoFocus
+                value={draft.oldPrefix}
+                onChange={(e) => setDraft((d) => ({ ...d, oldPrefix: e.target.value }))}
+                spellCheck={false}
+                className="h-7 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-ring"
+              />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-muted-foreground">with this folder</span>
+              <input
+                value={draft.newPrefix}
+                onChange={(e) => setDraft((d) => ({ ...d, newPrefix: e.target.value }))}
+                spellCheck={false}
+                className="h-7 w-full rounded-md border border-border bg-background px-2 outline-none focus:border-ring"
+              />
+            </label>
+            <div className="flex items-center justify-end gap-2">
+              {edited && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="mr-auto"
+                  onClick={() => {
+                    setEdited(null);
+                    setEditing(false);
+                  }}
+                >
+                  Reset
+                </Button>
+              )}
+              <Button type="button" variant="ghost" size="xs" onClick={() => setEditing(false)}>
+                Cancel
               </Button>
-            )}
-            <Button type="button" variant="ghost" size="xs" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" size="xs">
-              Apply
-            </Button>
-          </div>
-        </form>
-      ) : (
-        swap && (
-          <div className="rounded-md border border-border bg-background/60 p-2.5">
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1">
+              <Button type="submit" size="xs">
+                Apply
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-2.5">
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 select-text">
               <dt className="text-muted-foreground">was</dt>
-              <dd className="text-muted-foreground line-through decoration-muted-foreground/50" data-testid="path-change-old">
-                {swap.oldPrefix ? <WrappingPath text={swap.oldPrefix} /> : <span className="italic no-underline">a relative path</span>}
+              <dd className="text-muted-foreground" data-testid="path-change-old">
+                {swap.oldPrefix ? <WrappingPath text={swap.oldPrefix} /> : <span className="italic">a relative path</span>}
               </dd>
               <dt className="text-muted-foreground">now</dt>
-              <dd className="font-medium text-foreground" data-testid="path-change-new">
+              <dd className="text-foreground" data-testid="path-change-new">
                 <WrappingPath text={shown(swap.newPrefix)} />
               </dd>
             </dl>
-            {usable && tree.length > 0 && (
-              <ul className="mt-2 border-t border-border pt-2" aria-label="Videos under the new place">
-                <li className="flex items-center gap-1.5 pb-0.5 text-muted-foreground">
-                  <CornerDownRight aria-hidden className="h-3.5 w-3.5 shrink-0" />
-                  <span>under it</span>
-                </li>
-                <TreeRows nodes={tree} depth={1} presence={presence} thisStored={stored} />
-              </ul>
+            {usable && (
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 accent-primary"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                />
+                <span>
+                  Remember on this computer
+                  <span className="block text-muted-foreground">
+                    {remembered
+                      ? "Already remembered from an earlier project."
+                      : "Other projects stored under the same place then open without asking."}
+                  </span>
+                </span>
+              </label>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                setDraft({ oldPrefix: swap.oldPrefix, newPrefix: shown(swap.newPrefix) });
+                setEditing(true);
+              }}
+            >
+              Edit
+            </Button>
           </div>
-        )
-      )}
-
-      {!editing && swap && !leadsHere && (
-        <p className="flex items-start gap-2 text-amber-300">
-          <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>
-            That change doesn&apos;t lead to the file selected, so it won&apos;t be used: only this video is located.
-          </span>
-        </p>
-      )}
-
-      {!editing && usable && remembered && (
-        <p className="text-muted-foreground">
-          This is a path change remembered on this computer from an earlier project (Preferences ▸ Files).
-        </p>
-      )}
-
-      {!editing && usable && reachable.length > 0 && (
-        <p className={cn(found > 0 ? "text-foreground" : "text-muted-foreground")} role="status">
-          {pending
-            ? "Checking the other missing videos…"
-            : found === reachable.length
-              ? `Finds ${reachable.length === 1 ? "the other missing video" : `all ${reachable.length} other missing videos`}.`
-              : `Finds ${found} of ${reachable.length} other missing videos; ${reachable.length - found} still missing.`}
-        </p>
-      )}
-      {!editing && usable && outside > 0 && (
-        <p className="text-muted-foreground">
-          {outside} other missing video{outside === 1 ? " is" : "s are"} stored somewhere else, so this change doesn&apos;t
-          reach {outside === 1 ? "it" : "them"}.
-        </p>
-      )}
-
-      {!editing && usable && (
-        <div className="space-y-1.5 pt-0.5">
-          {reachable.length > 0 && (
-            <label className="flex cursor-pointer items-start gap-2">
-              <input
-                type="checkbox"
-                className="mt-0.5 accent-primary"
-                checked={applyToOthers}
-                onChange={(e) => setApplyToOthers(e.target.checked)}
-              />
-              <span>Also locate the other videos it finds</span>
-            </label>
-          )}
-          <label className="flex cursor-pointer items-start gap-2">
-            <input
-              type="checkbox"
-              className="mt-0.5 accent-primary"
-              checked={remember}
-              onChange={(e) => setRemember(e.target.checked)}
-            />
-            <span>
-              Remember it on this computer
-              <span className="block text-muted-foreground">
-                Other projects stored under the same place then open without asking.
-              </span>
-            </span>
-          </label>
-        </div>
-      )}
-    </Section>
+        )}
+      </Disclosure>
+    </section>
   );
 }
 
@@ -473,7 +568,7 @@ function FilePanel({
   request: LocateRequest;
   /** Browser path of the selected file. */
   path: string;
-  entry: { name: string; size?: number; modified?: number };
+  entry: { name: string };
   onDecision: (decision: LocateDecision) => void;
 }) {
   const native = toNativePath(path);
@@ -512,38 +607,10 @@ function FilePanel({
         : undefined,
     remembered,
   });
-  const style = VERDICT_STYLE[verdict];
-  const VerdictIcon = style.icon;
 
-  const facts = (
-    <div className="space-y-1">
-      <p className="font-medium text-foreground select-text [overflow-wrap:anywhere]">{entry.name}</p>
-      <p className="text-muted-foreground select-text">
-        {[
-          KIND_LABELS[fileKind({ name: entry.name, isDir: false })],
-          entry.size != null ? formatSize(entry.size) : null,
-          entry.modified ? formatModified(entry.modified) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
-      {probe && (probe.frames || probe.width) && (
-        <p className="text-muted-foreground select-text">
-          {[
-            probe.frames ? `${probe.frames.toLocaleString()} frames` : null,
-            probe.width && probe.height ? `${probe.width} × ${probe.height}` : null,
-            probe.fps ? `${Math.round(probe.fps * 100) / 100} fps` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      )}
-    </div>
-  );
-
-  // Said right under the name: for locating a video it is the first thing to know.
+  // Said right under the picture: for locating a video it is the first thing to know.
   const slpNote = noFrames ? (
-    <p className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-amber-300" role="status">
+    <p className="flex items-start gap-2 text-amber-300" role="status">
       <CircleAlert aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
       <span>This file holds labels but no frames (its videos are in other files), so it can&apos;t stand in for the video.</span>
     </p>
@@ -554,18 +621,9 @@ function FilePanel({
   );
 
   return (
-    <div className="space-y-4 p-4" data-testid="locate-inspector">
+    <div className="space-y-5 p-4" data-testid="locate-inspector">
       {isSlp ? (
-        <SlpPreviewView
-          path={native}
-          header={
-            <div className="space-y-3">
-              {facts}
-              {slpNote}
-            </div>
-          }
-          onSummary={(s) => setSlpEmbedded(s.counts.embedded_videos)}
-        />
+        <SlpPreviewView path={native} header={slpNote} onSummary={(s) => setSlpEmbedded(s.counts.embedded_videos)} />
       ) : (
         <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-md border border-border bg-black">
           {probe?.poster ? (
@@ -581,51 +639,19 @@ function FilePanel({
         </div>
       )}
 
-      {!isSlp && facts}
-
-      {!isSlp && (
-        <Section title="Is it the right file?">
-          <div className={cn("flex items-center gap-2 rounded-md border px-2.5 py-1.5 font-medium", style.className)} role="status">
-            <VerdictIcon aria-hidden className="h-4 w-4 shrink-0" />
-            {VERDICT_LABELS[verdict]}
-          </div>
-          <ul className="space-y-1.5 select-text">
-            {signals.map((s) => (
-              <SignalRow key={s.id} signal={s} />
-            ))}
-            {state === "checking" && (
-              <li className="flex items-center gap-2 text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-                Checking its length and frame size…
-              </li>
-            )}
-            {state === "failed" && (
-              <li className="flex items-start gap-2 text-muted-foreground">
-                <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span className="min-w-0 break-words">Its length and frame size couldn&apos;t be read{error ? `: ${error}` : "."}</span>
-              </li>
-            )}
-            {!probeable && !request.expected?.frames && (
-              <li className="flex items-start gap-2 text-muted-foreground">
-                <Minus className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                The project stores nothing of this video to compare with.
-              </li>
-            )}
-          </ul>
-        </Section>
-      )}
+      {!isSlp && <VerdictBlock verdict={verdict} signals={signals} probe={state} probeError={error} />}
 
       {!noFrames && (
-      <PathChangeCard
-        // Edits belong to one file: a new selection starts from what its own paths say.
-        key={native}
-        stored={stored}
-        located={native}
-        otherMissing={otherMissing}
-        remembered={remembered}
-        cautious={verdict === "different"}
-        onChange={setSwapState}
-      />
+        <OtherVideos
+          // Edits belong to one file: a new selection starts from what its own paths say.
+          key={native}
+          stored={stored}
+          located={native}
+          otherMissing={otherMissing}
+          remembered={remembered}
+          cautious={verdict === "different"}
+          onChange={setSwapState}
+        />
       )}
     </div>
   );
@@ -662,32 +688,28 @@ function FolderPanel({ request, folder }: { request: LocateRequest; folder: stri
   const foundCount = current ? stored.filter((s) => current.found.has(s)).length : 0;
   return (
     <div className="space-y-4 p-4" data-testid="locate-inspector">
-      <Section title={`Missing videos (${stored.length})`}>
-        <ul className="space-y-1 select-text">
-          {stored.slice(0, 200).map((s) => {
-            const at = current?.found.get(s);
-            return (
-              <li key={s} className="flex items-start gap-2">
-                {current ? (
-                  at ? (
-                    <Check aria-label="Found" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                  ) : (
-                    <X aria-label="Not found" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
-                  )
+      <SectionTitle>Missing videos ({stored.length})</SectionTitle>
+      <ul className="space-y-1.5 select-text">
+        {stored.slice(0, 200).map((s) => {
+          const at = current?.found.get(s);
+          return (
+            <li key={s} className="flex items-start gap-2">
+              {current ? (
+                at ? (
+                  <Check aria-label="Found" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                 ) : (
-                  <Minus aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                )}
-                <span className="min-w-0 flex-1">
-                  {/* Cut at the start: two videos of one name differ in their folders. */}
-                  <StartTruncate text={s} className="text-foreground" />
-                  {at && <StartTruncate text={at} className="text-muted-foreground" />}
-                </span>
-              </li>
-            );
-          })}
-          {stored.length > 200 && <li className="text-muted-foreground">and {stored.length - 200} more</li>}
-        </ul>
-      </Section>
+                  <X aria-label="Not found" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                )
+              ) : (
+                <Minus aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              )}
+              {/* Cut at the start: two videos of one name differ in their folders. */}
+              <StartTruncate text={s} className="min-w-0 flex-1 text-foreground" />
+            </li>
+          );
+        })}
+        {stored.length > 200 && <li className="text-muted-foreground">and {stored.length - 200} more</li>}
+      </ul>
       <div className="space-y-2">
         <Button variant="outline" size="xs" disabled={!folder || busy !== null} onClick={check}>
           {busy ? <Loader2 className="animate-spin" /> : <FolderSearch />}
@@ -701,9 +723,6 @@ function FolderPanel({ request, folder }: { request: LocateRequest; folder: stri
             {current.truncated && " It is a large folder, and the search stopped before it had looked everywhere."}
           </p>
         )}
-        <p className="text-muted-foreground">
-          Choosing a folder searches it and its subfolders for each name. Nothing changes until you choose.
-        </p>
       </div>
     </div>
   );
@@ -725,7 +744,7 @@ export function LocateInspector({
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-muted-foreground" data-testid="locate-inspector">
         <FileVideoCamera aria-hidden className="h-8 w-8 opacity-40" />
-        <p>Select a file to see what it holds and how it compares with the video the project expects.</p>
+        <p>Select a file to see it and how it compares with the video the project expects.</p>
       </div>
     );
   }

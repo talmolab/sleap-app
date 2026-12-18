@@ -254,13 +254,13 @@ export function matchEvidence(input: MatchInput): { signals: MatchSignal[]; verd
             tone: "good",
             text:
               siblings.found === siblings.total
-                ? `The same path change finds ${siblings.total === 1 ? "the other missing video" : `all ${siblings.total} other missing videos`}`
-                : `The same path change finds ${siblings.found} of ${siblings.total} other missing videos`,
+                ? `The same path fix finds ${siblings.total === 1 ? "the other missing video" : `all ${siblings.total} other missing videos`}`
+                : `The same path fix finds ${siblings.found} of ${siblings.total} other missing videos`,
           }
         : {
             id: "siblings",
             tone: "neutral",
-            text: `The same path change finds none of the ${siblings.total} other missing video${siblings.total === 1 ? "" : "s"}`,
+            text: `The same path fix finds none of the ${siblings.total} other missing video${siblings.total === 1 ? "" : "s"}`,
           },
     );
   }
@@ -268,7 +268,7 @@ export function matchEvidence(input: MatchInput): { signals: MatchSignal[]; verd
     signals.push({
       id: "remembered",
       tone: "good",
-      text: `Where a path change remembered on this computer points (${remembered.oldPrefix || "relative paths"} → ${remembered.newPrefix})`,
+      text: `Where a path fix remembered on this computer points (${remembered.oldPrefix || "relative paths"} → ${remembered.newPrefix})`,
     });
   }
 
@@ -280,6 +280,25 @@ export function matchEvidence(input: MatchInput): { signals: MatchSignal[]; verd
   else if (nameTone === "neutral") verdict = shared.length > 0 || (siblings?.found ?? 0) > 0 ? "likely" : "unsure";
   else verdict = "unsure";
   return { signals, verdict };
+}
+
+const SUMMARY_WORDS: Partial<Record<MatchSignal["id"], string>> = {
+  name: "name",
+  frames: "length",
+  size: "frame size",
+  folders: "folder names",
+};
+
+/**
+ * What agrees with the project, in one sentence ("Same name, length and frame
+ * size as in the project."), or null when nothing does. The short form of the
+ * evidence: what speaks against a file is said in full beside it.
+ */
+export function evidenceSummary(signals: readonly MatchSignal[]): string | null {
+  const words = signals.flatMap((s) => (s.tone === "good" && SUMMARY_WORDS[s.id] ? [SUMMARY_WORDS[s.id]!] : []));
+  if (words.length === 0) return null;
+  const list = words.length === 1 ? words[0] : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
+  return `Same ${list} as in the project.`;
 }
 
 /**

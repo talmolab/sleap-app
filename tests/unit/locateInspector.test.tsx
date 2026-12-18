@@ -55,29 +55,45 @@ function show(path: string, req: LocateRequest = request) {
   return decisions;
 }
 
+const openFix = () => fireEvent.click(screen.getByRole("button", { name: /^Path fix:/ }));
+
 describe("LocateInspector — a video that matches", () => {
-  it("says so, with what it checked", async () => {
+  it("says so in a line, and keeps the full list of checks one click away", async () => {
     show("V:/lab/rig/cam1/clip.mp4");
     await waitFor(() => expect(screen.getByText("Looks like the same video")).toBeInTheDocument());
+    expect(screen.getByText("Same name, length, frame size and folder names as in the project.")).toBeInTheDocument();
+    // Not all at once.
+    expect(screen.queryByText("1,100 frames, as in the project")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "What was checked" }));
     expect(screen.getByText("1,100 frames, as in the project")).toBeInTheDocument();
     expect(screen.getByText("384 × 384, as in the project")).toBeInTheDocument();
     expect(screen.getByText("Same last 3 folders (lab/rig/cam1)")).toBeInTheDocument();
   });
 
-  it("shows the path change, where the other missing videos land under it, and which are there", async () => {
+  it("lists the other missing videos that moved the same way, found or not", async () => {
     show("V:/lab/rig/cam1/clip.mp4");
-    expect(screen.getByTestId("path-change-old")).toHaveTextContent("/mnt/vast");
-    expect(screen.getByTestId("path-change-new")).toHaveTextContent("V:\\");
-    const tree = screen.getByRole("list", { name: "Videos under the new place" });
-    await waitFor(() => expect(within(tree).getAllByLabelText("Found")).toHaveLength(2));
-    expect(within(tree).getAllByLabelText("Not there")).toHaveLength(1);
-    expect(within(tree).getByText("this video")).toBeInTheDocument();
-    expect(screen.getByText("Finds 1 of 2 other missing videos; 1 still missing.")).toBeInTheDocument();
-    // The one stored under another root is said to be out of reach, not counted as missing.
-    expect(screen.getByText(/1 other missing video is stored somewhere else/)).toBeInTheDocument();
+    const list = screen.getByRole("list", { name: "The other missing videos, where the same move puts them" });
+    await waitFor(() => expect(within(list).getAllByLabelText("Found")).toHaveLength(1));
+    expect(within(list).getAllByLabelText("Not there")).toHaveLength(1);
+    // Where each would be, not just its name: two of them can share one.
+    expect(within(list).getByText("V:\\lab\\rig\\cam2\\clip.mp4")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 found too, moved the same way as this file.")).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Locate it too" })).toBeChecked();
+    // The one stored under another root is out of reach, not counted as missing.
+    expect(screen.getByText("1 more is stored somewhere else.")).toBeInTheDocument();
   });
 
-  it("reports the decision: the change, carried to the others and remembered unless unticked", async () => {
+  it("keeps the path fix itself folded, with what it replaces and whether to remember it", async () => {
+    show("V:/lab/rig/cam1/clip.mp4");
+    expect(screen.getByRole("button", { name: "Path fix: /mnt/vast → V:\\" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("path-change-old")).toBeNull();
+    openFix();
+    expect(screen.getByTestId("path-change-old")).toHaveTextContent("/mnt/vast");
+    expect(screen.getByTestId("path-change-new")).toHaveTextContent("V:\\");
+    expect(screen.getByRole("checkbox", { name: /Remember on this computer/ })).toBeChecked();
+  });
+
+  it("reports the decision: the fix, carried to the others and remembered unless unticked", async () => {
     const decisions = show("V:/lab/rig/cam1/clip.mp4");
     await waitFor(() => expect(decisions.at(-1)?.alsoFinds).toBe(1));
     expect(decisions.at(-1)).toEqual({
@@ -88,16 +104,18 @@ describe("LocateInspector — a video that matches", () => {
       remember: true,
       alsoFinds: 1,
     });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Also locate the other videos it finds" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Locate it too" }));
     await waitFor(() => expect(decisions.at(-1)?.applyToOthers).toBe(false));
     // Nothing else is located then, so nothing else is promised.
     expect(decisions.at(-1)?.alsoFinds).toBe(0);
-    fireEvent.click(screen.getByRole("checkbox", { name: /Remember it on this computer/ }));
+    openFix();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Remember on this computer/ }));
     await waitFor(() => expect(decisions.at(-1)?.remember).toBe(false));
   });
 
-  it("takes an edited change only while it still leads to the file selected", async () => {
+  it("takes an edited fix only while it still leads to the file selected", async () => {
     const decisions = show("V:/lab/rig/cam1/clip.mp4");
+    openFix();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const [oldInput, newInput] = screen.getAllByRole("textbox");
     // A longer prefix on both sides: still this file.
@@ -113,24 +131,48 @@ describe("LocateInspector — a video that matches", () => {
     await waitFor(() => expect(screen.getByText(/doesn.t lead to the file selected/)).toBeInTheDocument());
     expect(decisions.at(-1)).toMatchObject({ swap: null, applyToOthers: false, remember: false });
   });
+
+  it("says nothing of other videos when there are none, or none moved this way", async () => {
+    show("V:/lab/rig/cam1/clip.mp4", { ...request, otherMissing: [] });
+    await waitFor(() => expect(screen.getByText("Looks like the same video")).toBeInTheDocument());
+    expect(screen.queryByText(/other missing video/i)).toBeNull();
+    cleanup();
+    show("V:/lab/rig/cam1/clip.mp4", { ...request, otherMissing: ["/home/x/elsewhere.mp4"] });
+    await waitFor(() => expect(screen.getByText("Looks like the same video")).toBeInTheDocument());
+    expect(screen.queryByRole("list", { name: /other missing videos/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Locate/ })).toBeNull();
+  });
+
+  it("draws many other videos as the tree they form", async () => {
+    const many = Array.from({ length: 8 }, (_, i) => `/mnt/vast/lab/rig/cam${i + 2}/clip.mp4`);
+    show("V:/lab/rig/cam1/clip.mp4", { ...request, otherMissing: many });
+    const list = screen.getByRole("list", { name: "The other missing videos, where the same move puts them" });
+    // Folders once each, not a path per video.
+    await waitFor(() => expect(within(list).getByText("lab/rig")).toBeInTheDocument());
+    expect(within(list).getByText("cam9")).toBeInTheDocument();
+    expect(within(list).queryByText("V:\\lab\\rig\\cam2\\clip.mp4")).toBeNull();
+  });
 });
 
 describe("LocateInspector — a file that isn't it", () => {
-  it("calls a video of another length a different video, and carries nothing over unless asked", async () => {
+  it("calls a video of another length a different video, says why, and carries nothing over unless asked", async () => {
     probeResult = { frames: 3, width: 384, height: 384, poster: null };
     const decisions = show("V:/lab/rig/cam1/clip.mp4");
     await waitFor(() => expect(screen.getByText("Looks like a different video")).toBeInTheDocument());
+    // What speaks against it is said outright, not folded away.
     expect(screen.getByText("3 frames (the project has 1,100)")).toBeInTheDocument();
     await waitFor(() => expect(decisions.at(-1)).toMatchObject({ applyToOthers: false, remember: false }));
-    expect(screen.getByRole("checkbox", { name: /Remember it on this computer/ })).not.toBeChecked();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Locate it too" })).not.toBeChecked());
+    openFix();
+    expect(screen.getByRole("checkbox", { name: /Remember on this computer/ })).not.toBeChecked();
     // The user can still ask for it.
-    fireEvent.click(screen.getByRole("checkbox", { name: /Remember it on this computer/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Remember on this computer/ }));
     await waitFor(() => expect(decisions.at(-1)?.remember).toBe(true));
   });
 
   it("says a renamed file tells nothing about the others", async () => {
     const decisions = show("V:/lab/rig/cam1/take3.mp4");
-    expect(screen.getByText(/another name than the project.s, so only this video is located/)).toBeInTheDocument();
+    expect(screen.getByText(/another name than the project.s, so the other 3 missing videos aren.t looked for/)).toBeInTheDocument();
     await waitFor(() => expect(decisions.at(-1)).toMatchObject({ swap: null, applyToOthers: false, alsoFinds: 0 }));
   });
 
@@ -145,13 +187,13 @@ describe("LocateInspector — a file that isn't it", () => {
 describe("LocateInspector — nothing to judge", () => {
   it("asks for a selection when there is none, or a folder is selected", () => {
     render(<LocateInspector request={request} selection={{ selected: null, folder: "V:/lab" }} onDecision={() => {}} />);
-    expect(screen.getByText(/Select a file to see what it holds/)).toBeInTheDocument();
+    expect(screen.getByText(/Select a file to see it/)).toBeInTheDocument();
   });
 
   it("previews a SLEAP file instead of judging it as a video", () => {
     show("V:/lab/rig/cam1/clip.slp");
-    expect(screen.getByTestId("slp-preview")).toHaveTextContent("clip.slp");
-    expect(screen.queryByText("Is it the right file?")).toBeNull();
+    expect(screen.getByTestId("slp-preview")).toHaveTextContent("can stand in for a video when it holds the frames");
+    expect(screen.queryByRole("region", { name: "Is it the right file?" })).toBeNull();
   });
 
   it("lists the missing videos for Locate All Missing, to check a folder against", () => {

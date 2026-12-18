@@ -21,7 +21,7 @@ import { WrappingPath } from "@/components/dialogs/RemoteFileBrowser";
 import { cn } from "@/lib/utils";
 
 const VIA_LABELS: Record<TriedPlace["via"], string> = {
-  remembered: "Remembered path change",
+  remembered: "Remembered path fix",
   stored: "As the project stores it",
   "near-project": "Near the project",
 };
@@ -91,9 +91,12 @@ export function LocateTried({
   posix,
   /** The folder showing in the browser (a browser path), to offer as the new place. */
   folder,
+  startNote,
   onShow,
 }: {
   request: LocateRequest;
+  /** Why the window opened in the folder it did, said first. */
+  startNote?: string;
   posix: boolean;
   folder: string | null;
   /** Show `file` (a browser path) in the browser, selected. */
@@ -158,7 +161,8 @@ export function LocateTried({
       ) : (
         <ul className="space-y-2.5">
           <li className="text-muted-foreground">
-            Each path is shown as far as it exists; the part struck through is missing.
+            The app looked in these places when the project opened. Each path is shown as far as it exists; the part
+            struck through is missing.{startNote ? ` ${startNote}` : ""}
           </li>
           {main.map((place) => {
             const forgotten = place.swap ? !isSaved(place.swap) : false;
@@ -178,8 +182,8 @@ export function LocateTried({
                         className="rounded px-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                         title={
                           forgotten
-                            ? "Keep this path change after all"
-                            : "Stop using this path change on this computer (Preferences ▸ Files lists them all)"
+                            ? "Keep this path fix after all"
+                            : "Stop using this path fix on this computer (Preferences ▸ Files lists them all)"
                         }
                         onClick={() => {
                           const store = useAppStore.getState();
@@ -227,7 +231,7 @@ export function LocateTried({
           tryIt();
         }}
       >
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Try a path change</p>
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Try a path fix</p>
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1.4fr)_auto] items-center gap-2">
           <label htmlFor="locate-old-prefix" className="text-muted-foreground">
             Replace

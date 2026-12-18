@@ -1110,7 +1110,7 @@ export async function resolveExternalVideos(
 }
 
 /**
- * "2 by a path change remembered on this computer: /mnt/vast → V:", for the
+ * "2 by a path fix remembered on this computer: /mnt/vast → V:", for the
  * auto-resolve summary; `undefined` when no remembered change was used.
  * Exported for unit tests.
  */
@@ -1122,7 +1122,7 @@ export function rememberedSummary(used: { swap: VideoPrefixSwap; count: number }
     .map((u) => `${u.swap.oldPrefix || "(relative paths)"} → ${u.swap.newPrefix}`)
     .join("; ");
   const more = used.length > 2 ? `, and ${used.length - 2} more` : "";
-  return `${total} by ${used.length === 1 ? "a path change" : "path changes"} remembered on this computer: ${shown}${more}. Preferences ▸ Files lists them.`;
+  return `${total} by ${used.length === 1 ? "a path fix" : "path fixes"} remembered on this computer: ${shown}${more}. Preferences ▸ Files lists them.`;
 }
 
 /** Minimal filesystem surface needed to relocate-and-verify a sibling video. */

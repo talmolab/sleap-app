@@ -6,6 +6,7 @@
 import { describe, it, expect } from "../bun-test";
 import {
   applySwapToAll,
+  evidenceSummary,
   matchEvidence,
   pathChangeBetween,
   sharedFolders,
@@ -142,16 +143,16 @@ describe("matchEvidence", () => {
       siblings: { found: 2, total: 3 },
       remembered: { oldPrefix: "/mnt/vast", newPrefix: "V:" },
     });
-    expect(signals.find((s) => s.id === "siblings")?.text).toBe("The same path change finds 2 of 3 other missing videos");
+    expect(signals.find((s) => s.id === "siblings")?.text).toBe("The same path fix finds 2 of 3 other missing videos");
     expect(signals.find((s) => s.id === "remembered")?.tone).toBe("good");
     const none = matchEvidence({ stored: STORED, candidate: LOCATED, siblings: { found: 0, total: 1 } });
     expect(none.signals.find((s) => s.id === "siblings")).toEqual({
       id: "siblings",
       tone: "neutral",
-      text: "The same path change finds none of the 1 other missing video",
+      text: "The same path fix finds none of the 1 other missing video",
     });
     const all = matchEvidence({ stored: STORED, candidate: LOCATED, siblings: { found: 1, total: 1 } });
-    expect(all.signals.find((s) => s.id === "siblings")?.text).toBe("The same path change finds the other missing video");
+    expect(all.signals.find((s) => s.id === "siblings")?.text).toBe("The same path fix finds the other missing video");
   });
 });
 
@@ -169,5 +170,31 @@ describe("splitAtBreak", () => {
   it("is all missing when nothing of it exists, or the folder isn't on its way", () => {
     expect(splitAtBreak("V:\\lab\\clip.mp4", null)).toEqual({ found: "", missing: "V:\\lab\\clip.mp4" });
     expect(splitAtBreak("V:\\lab\\clip.mp4", "V:\\la")).toEqual({ found: "", missing: "V:\\lab\\clip.mp4" });
+  });
+});
+
+describe("evidenceSummary", () => {
+  const expected = { frames: 1100, width: 384, height: 384 };
+
+  it("says in one sentence what agrees with the project", () => {
+    const all = matchEvidence({ stored: STORED, candidate: LOCATED, expected, found: expected }).signals;
+    expect(evidenceSummary(all)).toBe("Same name, length, frame size and folder names as in the project.");
+    const two = matchEvidence({ stored: STORED, candidate: "D:\\x\\clip.mp4", expected: { frames: 1100 }, found: { frames: 1100 } }).signals;
+    expect(evidenceSummary(two)).toBe("Same name and length as in the project.");
+  });
+
+  it("leaves out what disagrees, and what has no bearing", () => {
+    const signals = matchEvidence({
+      stored: STORED,
+      candidate: LOCATED,
+      expected,
+      found: { frames: 3, width: 384, height: 384 },
+      siblings: { found: 1, total: 1 },
+    }).signals;
+    expect(evidenceSummary(signals)).toBe("Same name, frame size and folder names as in the project.");
+  });
+
+  it("is nothing when nothing agrees", () => {
+    expect(evidenceSummary(matchEvidence({ stored: STORED, candidate: "D:\\x\\take3.mp4" }).signals)).toBeNull();
   });
 });

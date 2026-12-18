@@ -217,7 +217,7 @@ describe("rememberedSummary (the auto-resolve note)", () => {
 
   it("names the change and how many videos it found", () => {
     expect(rememberedSummary([{ swap: { oldPrefix: "/mnt/vast", newPrefix: "V:" }, count: 3 }])).toBe(
-      "3 by a path change remembered on this computer: /mnt/vast → V:. Preferences ▸ Files lists them.",
+      "3 by a path fix remembered on this computer: /mnt/vast → V:. Preferences ▸ Files lists them.",
     );
   });
 
@@ -228,7 +228,7 @@ describe("rememberedSummary (the auto-resolve note)", () => {
       { swap: { oldPrefix: "/c", newPrefix: "C:" }, count: 1 },
     ];
     expect(rememberedSummary(used)).toBe(
-      "4 by path changes remembered on this computer: /a → A:; (relative paths) → B:/x, and 1 more. Preferences ▸ Files lists them.",
+      "4 by path fixes remembered on this computer: /a → A:; (relative paths) → B:/x, and 1 more. Preferences ▸ Files lists them.",
     );
   });
 });
