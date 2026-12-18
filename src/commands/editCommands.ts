@@ -9,7 +9,7 @@
 import { unusedPredictions } from "@/lib/usedPredictions";
 import { linkPosesToDrawnBoxes, restoreSeedBoxes, snapshotSeedBoxes } from "@/lib/boxInference";
 import { frameHasContent } from "@/lib/frameLabeling";
-import { acceptPredictedPoses } from "@/lib/acceptPredictions";
+import { acceptPredictedPoses, userInstanceFromPrediction } from "@/lib/acceptPredictions";
 import { relinkMergedAnnotations, repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { dropPredictionsOnUserLabeledFrames, predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import { Instance, LabeledFrame, PredictedInstance } from "@talmolab/sleap-io.js";
@@ -45,7 +45,6 @@ import {
 import {
   placeInstance,
   findNearestPriorFrame,
-  clonePredictedPoints,
   fillMissingPredictedNodes,
   fillMissingUserNodes,
   centerInstanceAt,
@@ -516,15 +515,9 @@ export const ConvertPredictionToInstance: Command = {
 
     // Clone as a user Instance (no score property), keeping the fromPredicted
     // link so the user→prediction provenance round-trips to the SLP (Python
-    // parity — sleap-io.js persists Instance.fromPredicted).
-    const userInstance = new Instance({
-      skeleton: predicted.skeleton,
-      points: clonePredictedPoints(predicted.points),
-      track: predicted.track,
-      fromPredicted: predicted,
-    });
-    // The conversion keeps the content's source (its format 3.0 choice).
-    copySourceMark(predicted, userInstance);
+    // parity — sleap-io.js persists Instance.fromPredicted), its metadata and
+    // per-point metadata, and the content's source (its format 3.0 choice).
+    const userInstance = userInstanceFromPrediction(predicted);
     const hadMissingNodes = userInstance.points.some(
       (p) => isNaN(p.xy[0]) || isNaN(p.xy[1])
     );

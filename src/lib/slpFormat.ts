@@ -338,20 +338,46 @@ export function pointMetadataKeysOf(
   });
 }
 
+/** Whether an instance holds any per-point metadata column. */
+function hasPointMetadata(md: PointMetadata | null | undefined): md is PointMetadata {
+  return !!md && typeof md === "object" && Object.keys(md).length > 0;
+}
+
+/** A deep copy of per-point metadata (new column arrays); `{}` for none. */
+export function clonePointMetadata(md: PointMetadata | null | undefined): PointMetadata {
+  return hasPointMetadata(md) ? sio.copyPointMetadata(md) : {};
+}
+
 /**
  * Copy `source`'s per-point metadata (SLP format 3.0) onto `target`, a copy of
- * it. Each column is copied, so editing one instance never changes the other.
- * Only between instances of one skeleton: the columns follow its nodes.
+ * it whose points are `source`'s points in the same order. Each column is
+ * copied, so editing one instance never changes the other. The metadata
+ * follows the points: a target with another point count gets none (its
+ * columns would not have one value per point, and the save would throw).
  */
 export function copyPointMetadata(
-  source: { skeleton: unknown; pointMetadata?: PointMetadata | null },
-  target: { skeleton: unknown; pointMetadata?: PointMetadata },
+  source: { points: ArrayLike<unknown>; pointMetadata?: PointMetadata | null },
+  target: { points: ArrayLike<unknown>; pointMetadata?: PointMetadata },
 ): void {
   const md = source.pointMetadata;
-  if (!md || source.skeleton !== target.skeleton || Object.keys(md).length === 0) return;
-  const out: PointMetadata = {};
-  for (const [key, values] of Object.entries(md)) out[key] = values.slice();
-  target.pointMetadata = out;
+  if (!hasPointMetadata(md) || source.points.length !== target.points.length) return;
+  target.pointMetadata = sio.copyPointMetadata(md);
+}
+
+/**
+ * Move `instance`'s per-point metadata to a new order of its points, as its
+ * points are moved: point `i` of the new points takes the values of old point
+ * `sourceIndex[i]` (none for -1), and a key left with no value is dropped
+ * (sleap-io.js `remapPointMetadata`, the rule `Labels.merge` follows). Call it
+ * with the same mapping the points are rebuilt with, before or after
+ * assigning them.
+ */
+export function remapPointMetadataOf(
+  instance: { pointMetadata?: PointMetadata | null },
+  sourceIndex: readonly number[],
+): void {
+  if (!hasPointMetadata(instance.pointMetadata)) return;
+  instance.pointMetadata = sio.remapPointMetadata(instance.pointMetadata, sourceIndex);
 }
 
 /** Set a record's metadata to a shallow copy of `metadata` (no-op if empty/null). */

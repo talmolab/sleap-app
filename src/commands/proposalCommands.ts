@@ -15,8 +15,9 @@ import { Instance, PredictedInstance } from "@talmolab/sleap-io.js";
 import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
-import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
-import { copyMetadata, copySourceMark, markPointLabeled } from "@/lib/slpFormat";
+import { fillMissingPredictedNodes } from "@/lib/instancePlacement";
+import { userInstanceFromPrediction } from "@/lib/acceptPredictions";
+import { markPointLabeled } from "@/lib/slpFormat";
 
 /**
  * Params:
@@ -35,14 +36,7 @@ export const AcceptCorrectedPrediction: Command = {
     const idx = lf.instances.indexOf(predicted);
     if (idx < 0) return;
 
-    const user = new Instance({
-      skeleton: predicted.skeleton,
-      points: clonePredictedPoints(predicted.points),
-      track: predicted.track,
-      fromPredicted: predicted,
-    });
-    copyMetadata(predicted, user);
-    copySourceMark(predicted, user);
+    const user = userInstanceFromPrediction(predicted);
     for (const [k, v] of Object.entries(nodes)) {
       const p = user.points[Number(k)];
       if (!p) continue;

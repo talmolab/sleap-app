@@ -7,7 +7,7 @@
  */
 
 import { Node, Edge, Instance, Skeleton, Symmetry } from "@talmolab/sleap-io.js";
-import type { Labels } from "@talmolab/sleap-io.js";
+import type { Labels, PointMetadata } from "@talmolab/sleap-io.js";
 import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
@@ -15,10 +15,10 @@ import {
   SKELETON_TEMPLATES,
   type SkeletonTemplate,
 } from "../lib/skeletonTemplates";
-import { remapInstancePoints, type UnmappedNodeFill } from "../lib/skeletonIO";
+import { remapInstanceInPlace, type UnmappedNodeFill } from "../lib/skeletonIO";
 import { dirtyFrameTracker } from "../lib/autosaveDirty";
 import { sameSkeletonStructure } from "../lib/skeletonStructure";
-import { copyPoint } from "@/lib/slpFormat";
+import { clonePointMetadata, copyPoint, remapPointMetadataOf } from "@/lib/slpFormat";
 
 // ---------------------------------------------------------------------------
 // Snapshot helpers
@@ -50,6 +50,8 @@ interface SkeletonSnapshot {
     /** The instance's own skeleton when the snapshot was taken. */
     skeleton: Skeleton;
     points: Instance["points"];
+    /** The instance's per-point metadata (a deep copy), aligned with `points`. */
+    pointMetadata: PointMetadata;
   }[];
 }
 
@@ -117,6 +119,7 @@ function takeSkeletonSnapshot(
           instance: inst,
           skeleton: inst.skeleton,
           points: inst.points.map(clonePoint),
+          pointMetadata: clonePointMetadata(inst.pointMetadata),
         });
       }
     }
@@ -214,6 +217,9 @@ function restoreSkeletonSnapshot(
         liveInstances[i].points = snapshot.instancePoints[i].points.map(
           clonePoint
         );
+        liveInstances[i].pointMetadata = clonePointMetadata(
+          snapshot.instancePoints[i].pointMetadata,
+        );
         liveInstances[i].skeleton = ownerOf(snapshot.instancePoints[i]);
       }
       restoredPositionally = true;
@@ -225,6 +231,7 @@ function restoreSkeletonSnapshot(
   if (!restoredPositionally) {
     for (const entry of snapshot.instancePoints) {
       entry.instance.points = entry.points.map(clonePoint);
+      entry.instance.pointMetadata = clonePointMetadata(entry.pointMetadata);
       entry.instance.skeleton = ownerOf(entry);
     }
   }
@@ -324,7 +331,10 @@ export const AddNodeCommand: Command = {
                   complete: false,
                   name: newNode.name,
                 };
-          inst.points = [...inst.points.map(clonePoint), addedPoint];
+          const kept = inst.points.map(clonePoint);
+          inst.points = [...kept, addedPoint];
+          // Per-point metadata follows the points: the new node has no value.
+          remapPointMetadataOf(inst, [...kept.keys(), -1]);
         }
       }
     }
@@ -367,6 +377,8 @@ export const DeleteNodeCommand: Command = {
     // Clone the surviving points BEFORE the skeleton changes: a point's name
     // is read from the skeleton by index, so cloning afterwards shifts names.
     const keptPoints = new Map<Instance, Instance["points"]>();
+    // For each kept point, the index of the point it was (for the metadata).
+    const keptFrom = new Map<Instance, number[]>();
     if (labels) {
       for (const lf of labels.labeledFrames) {
         for (const inst of lf.instances) {
@@ -375,6 +387,10 @@ export const DeleteNodeCommand: Command = {
             const kept = inst.points.map(clonePoint);
             kept.splice(nodeIdx, 1);
             keptPoints.set(inst, kept);
+            keptFrom.set(
+              inst,
+              [...inst.points.keys()].filter((i) => i !== nodeIdx),
+            );
           }
         }
       }
@@ -393,7 +409,12 @@ export const DeleteNodeCommand: Command = {
 
     // Reassign, don't splice in place: `inst.points` is a columnar snapshot
     // array since sleap-io.js 0.5.x (see AddNode).
-    for (const [inst, kept] of keptPoints) inst.points = kept;
+    // Per-point metadata follows the points (a key only the deleted node held
+    // is dropped).
+    for (const [inst, kept] of keptPoints) {
+      inst.points = kept;
+      remapPointMetadataOf(inst, keptFrom.get(inst) ?? []);
+    }
 
     const afterSnapshot = takeSkeletonSnapshot(ctx);
     storeSkeletonUndo(ctx, "DeleteNode", before, afterSnapshot);
@@ -523,6 +544,7 @@ export const DeleteSkeletonCommand: Command = {
         for (const inst of lf.instances) {
           if (!instanceUsesSkeleton(labels, inst, skeleton)) continue;
           inst.points = [];
+          inst.pointMetadata = {};
         }
       }
     }
@@ -695,7 +717,7 @@ export const OpenSkeletonCommand: Command = {
     for (const lf of labels.labeledFrames) {
       for (const inst of lf.instances) {
         if (!instanceUsesSkeleton(labels, inst, skeleton)) continue;
-        inst.points = remapInstancePoints(inst, oldNodes, newNodes, linkMap, unmapped);
+        remapInstanceInPlace(inst, oldNodes, newNodes, linkMap, unmapped);
         inst.skeleton = skeleton;
       }
     }
@@ -747,6 +769,8 @@ function applyTemplate(
         complete: false,
         name: node.name,
       }));
+      // No point keeps its position, so no per-point metadata is left.
+      inst.pointMetadata = {};
       inst.skeleton = skeleton;
     }
   }

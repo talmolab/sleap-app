@@ -16,7 +16,8 @@ import type { Command } from "@/commands/types";
 import type { CommandContext } from "@/commands/CommandContext";
 import { repairBboxLinks } from "@/lib/bboxLinks";
 import { frameHasContent } from "@/lib/frameLabeling";
-import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
+import { fillMissingPredictedNodes } from "@/lib/instancePlacement";
+import { userInstanceFromPrediction } from "@/lib/acceptPredictions";
 import { undoLabel } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
 import { skeletonLabel } from "@/lib/multiSkeletonInference";
@@ -350,12 +351,7 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
             const pred = t.instance as PredictedInstance;
             const i = t.lf.instances.indexOf(pred);
             if (i < 0) continue;
-            const user = new Instance({
-              skeleton: pred.skeleton,
-              points: clonePredictedPoints(pred.points),
-              track: pred.track,
-              fromPredicted: pred,
-            });
+            const user = userInstanceFromPrediction(pred);
             fillMissingPredictedNodes(user);
             t.lf.instances.splice(i, 1, user);
             repairBboxLinks(t.lf);

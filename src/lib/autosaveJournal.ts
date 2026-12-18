@@ -10,12 +10,13 @@
  * Fidelity: a delta captures ONE frame's imageless annotation state at exactly
  * the fidelity the app's own undo system preserves (mirrors CommandContext's
  * `cloneInstances`: skeleton, points {xy, visible, complete, name, score,
- * labeled}, track, predicted + score, isNegative, and the instance, frame and
- * box metadata of SLP format 3.0), plus the frame's bounding boxes. A recovered edited frame therefore
- * matches what an undo would have produced. Instances reference the base's
- * videos/tracks/skeletons BY INDEX — valid because any structural change (new/
- * removed/renamed track, skeleton edit, new video, merge) rewrites the base and
- * truncates the journal, so a live journal never outlives the indices it uses.
+ * labeled}, track, predicted + score, isNegative, the instance, frame and box
+ * metadata and per-point metadata of SLP format 3.0), plus the frame's
+ * bounding boxes. A recovered edited frame therefore matches what an undo
+ * would have produced. Instances reference the base's videos/tracks/skeletons
+ * BY INDEX — valid because any structural change (new/removed/renamed track,
+ * skeleton edit, new video, merge) rewrites the base and truncates the
+ * journal, so a live journal never outlives the indices it uses.
  *
  * On-disk framing is WAL-style: each record is `[u32 len][u32 crc32][payload]`
  * (big-endian, JSON payload). A crash mid-append leaves a torn or corrupt final
@@ -34,8 +35,10 @@ import {
   type Labels,
   type Video,
   type Track,
+  type PointMetadata,
   type Skeleton,
 } from "@talmolab/sleap-io.js";
+import * as sio from "@talmolab/sleap-io.js";
 import {
   copyPoint,
   copySourceMark,
@@ -77,6 +80,26 @@ export interface InstanceDelta {
   pts: PointDelta[];
   /** Instance metadata (SLP format 3.0); absent when none. */
   md?: RecordMetadata;
+  /**
+   * Per-point metadata (SLP format 3.0), by key; absent when none, and in
+   * journals written before it was recorded (replay then gives none).
+   */
+  pm?: Record<string, PointMetadataDelta>;
+}
+
+/**
+ * One per-point metadata column, in a form JSON keeps exactly (it has no NaN,
+ * no Infinity and no Float64Array).
+ */
+export interface PointMetadataDelta {
+  /** `"f"`: a `Float64Array` (a float column); `"a"`: an array. */
+  k: "f" | "a";
+  /** One value per point; null for a point without one (NaN, null, undefined). */
+  v: (boolean | number | string | null)[];
+  /** Indices of points holding +Infinity (null in `v`); absent when none. */
+  pi?: number[];
+  /** Indices of points holding -Infinity (null in `v`); absent when none. */
+  ni?: number[];
 }
 
 /** One bounding box's state. */
@@ -230,6 +253,7 @@ function encodeBbox(box: BoundingBox, frame: LabeledFrame, index: BaseIndex): Bb
 function encodeInstance(inst: Instance, index: BaseIndex): InstanceDelta {
   const predicted = inst instanceof PredictedInstance;
   const md = metadataOf(inst);
+  const pm = encodePointMetadata(inst.pointMetadata);
   return {
     t: inst.track ? index.tracks.get(inst.track) ?? -1 : -1,
     k: index.skeletons.get(inst.skeleton) ?? -1,
@@ -245,7 +269,72 @@ function encodeInstance(inst: Instance, index: BaseIndex): InstanceDelta {
       ...(isPointLabeled(pt) ? {} : { l: false as const }),
     })),
     ...(md ? { md: { ...md } } : {}),
+    ...(pm ? { pm } : {}),
   };
+}
+
+/**
+ * Encode per-point metadata for the journal, or `undefined` for none (so
+ * journals of projects without it don't grow). A missing value (NaN, null,
+ * undefined) becomes null; ±Infinity is listed by index, since JSON writes it
+ * as null too.
+ */
+export function encodePointMetadata(
+  md: PointMetadata | null | undefined,
+): Record<string, PointMetadataDelta> | undefined {
+  if (!md || typeof md !== "object") return undefined;
+  const keys = Object.keys(md);
+  if (keys.length === 0) return undefined;
+  const out: Record<string, PointMetadataDelta> = {};
+  for (const key of keys) {
+    const values = md[key];
+    const pi: number[] = [];
+    const ni: number[] = [];
+    const v = Array.from(values as ArrayLike<unknown>, (x, i) => {
+      if (x === Infinity || x === -Infinity) {
+        (x > 0 ? pi : ni).push(i);
+        return null;
+      }
+      return sio.isMissingPointValue(x) ? null : (x as boolean | number | string);
+    });
+    out[key] = {
+      k: values instanceof Float64Array ? "f" : "a",
+      v,
+      ...(pi.length ? { pi } : {}),
+      ...(ni.length ? { ni } : {}),
+    };
+  }
+  return out;
+}
+
+/**
+ * Decode journaled per-point metadata for an instance of `nPoints` points:
+ * the exact columns {@link encodePointMetadata} was given (a float column back
+ * as a `Float64Array` with NaN gaps, other columns as arrays with null gaps).
+ * A column that doesn't fit (another point count, mixed kinds) is dropped:
+ * recovery must not throw, nor restore a project that can't be saved.
+ */
+export function decodePointMetadata(
+  pm: Record<string, PointMetadataDelta> | undefined,
+  nPoints: number,
+): PointMetadata {
+  const out: PointMetadata = {};
+  if (!pm || typeof pm !== "object") return out;
+  for (const [key, col] of Object.entries(pm)) {
+    if (!col || !Array.isArray(col.v)) continue;
+    const values: (boolean | number | string | null)[] = col.v.slice();
+    for (const i of col.pi ?? []) if (i >= 0 && i < values.length) values[i] = Infinity;
+    for (const i of col.ni ?? []) if (i >= 0 && i < values.length) values[i] = -Infinity;
+    const column =
+      col.k === "f" ? Float64Array.from(values, (x) => (x === null ? Number.NaN : Number(x))) : values;
+    try {
+      sio.checkPointMetadata({ [key]: column }, nPoints);
+    } catch {
+      continue;
+    }
+    out[key] = column;
+  }
+  return out;
 }
 
 // --- On-disk record framing --------------------------------------------------
@@ -435,6 +524,9 @@ function rebuildInstance(ins: InstanceDelta, base: Labels): Instance | null {
     });
   }
   setMetadata(inst, ins.md);
+  // Journals written before per-point metadata was recorded have no `pm`.
+  const pm = decodePointMetadata(ins.pm, ins.pts.length);
+  if (Object.keys(pm).length > 0) inst.pointMetadata = pm;
   return inst;
 }
 
