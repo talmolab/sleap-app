@@ -20,11 +20,15 @@ import {
 } from "@talmolab/sleap-io.js";
 import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
 import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
-import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
+import { copyMetadata, copyPointMetadata, copySourceMark } from "@/lib/slpFormat";
 
 /**
- * A user pose made from a prediction: its points (missing nodes filled), its
- * track, its source mark, and `fromPredicted` pointing at the prediction.
+ * A user pose made from a prediction: its points, its track, its metadata and
+ * per-point metadata (copies; the points keep their order, so the columns
+ * follow them), its source mark, and `fromPredicted` pointing at the
+ * prediction. Missing nodes are not filled here (see
+ * `fillMissingPredictedNodes`). Every path that turns a prediction into a
+ * user pose builds it here.
  */
 export function userInstanceFromPrediction(predicted: PredictedInstance): Instance {
   const user = new Instance({
@@ -33,6 +37,8 @@ export function userInstanceFromPrediction(predicted: PredictedInstance): Instan
     track: predicted.track,
     fromPredicted: predicted,
   });
+  copyMetadata(predicted, user);
+  copyPointMetadata(predicted, user);
   copySourceMark(predicted, user);
   return user;
 }

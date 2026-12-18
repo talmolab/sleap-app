@@ -37,6 +37,12 @@ export type SlpFormatPrompt =
       unsupportedFeatures: string[];
       /** The file's format 3.0 tables are inconsistent (`SlpTableError`). */
       damagedTables?: boolean;
+      /**
+       * Part of the file couldn't be read (`SlpReadError`): `missingFilter` is
+       * the compression this version can't decompress, or null when the file
+       * may be damaged.
+       */
+      readFailure?: { missingFilter: { id: number; name: string } | null };
       /** sleap-io.js's own message, shown as detail. */
       detail: string;
     }

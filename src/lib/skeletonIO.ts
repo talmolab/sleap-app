@@ -19,7 +19,7 @@ import {
   StreamingH5File,
 } from "@talmolab/sleap-io.js";
 import { loadSlp } from "@/lib/slpRead";
-import { copyPoint } from "@/lib/slpFormat";
+import { copyPoint, remapPointMetadataOf } from "@/lib/slpFormat";
 import type { Skeleton, Instance, Node } from "@talmolab/sleap-io.js";
 import { distinctSkeletonCount } from "./skeletonStructure";
 
@@ -251,6 +251,31 @@ export async function parseSkeletonFile(
 }
 
 /**
+ * For each NEW node, the index of the instance point it takes under a
+ * node-name remap, or -1 for a node with none: `linkMap.get(newName)` (an
+ * explicit link / rename), else the OLD node of the same name. `nPoints` is
+ * the instance's point count (points past it don't exist). This is the
+ * mapping {@link remapInstancePoints} moves the points by, so per-point
+ * metadata moved by it stays aligned with them.
+ */
+export function remapSourceIndex(
+  nPoints: number,
+  oldNodes: Node[],
+  newNodes: Node[],
+  linkMap: Map<string, string>,
+): number[] {
+  // Map old node NAME → its point index (aligned by index to oldNodes).
+  const oldByName = new Map<string, number>();
+  for (let i = 0; i < oldNodes.length && i < nPoints; i++) {
+    oldByName.set(oldNodes[i].name, i);
+  }
+  return newNodes.map((newNode) => {
+    const srcName = linkMap.get(newNode.name) ?? newNode.name;
+    return oldByName.get(srcName) ?? -1;
+  });
+}
+
+/**
  * Build the NEW point array for one instance under a node-name remap. Port of
  * the point side of `OpenSkeleton.do_action`.
  *
@@ -266,6 +291,9 @@ export async function parseSkeletonFile(
  * `score`, with `name` set to the NEW node's name. The returned array always
  * has `newNodes.length` entries, in `newNodes` order.
  *
+ * This builds points only: to change an instance, use
+ * {@link remapInstanceInPlace}, which moves its per-point metadata too.
+ *
  * @param linkMap newName → oldName explicit links from the replace dialog.
  * @param unmapped How truly added (unlinked) nodes are filled (`"absent"` by default,
  *   or `"unlabeled"` to mark them `labeled: false` for SLP 3.0).
@@ -277,19 +305,11 @@ export function remapInstancePoints(
   linkMap: Map<string, string>,
   unmapped: UnmappedNodeFill = "absent",
 ): Instance["points"] {
-  // Map old node NAME → its point (aligned by index to oldNodes).
-  const oldByName = new Map<string, Instance["points"][number]>();
-  for (let i = 0; i < oldNodes.length; i++) {
-    const point = instance.points[i];
-    if (point) {
-      oldByName.set(oldNodes[i].name, point);
-    }
-  }
+  const points = instance.points;
+  const sourceIndex = remapSourceIndex(points.length, oldNodes, newNodes, linkMap);
 
-  return newNodes.map((newNode) => {
-    const linked = linkMap.get(newNode.name);
-    const srcName = linked ?? (oldByName.has(newNode.name) ? newNode.name : null);
-    const src = srcName != null ? oldByName.get(srcName) : undefined;
+  return newNodes.map((newNode, i) => {
+    const src = sourceIndex[i] >= 0 ? points[sourceIndex[i]] : undefined;
 
     if (src) {
       // Copy each field explicitly — do NOT spread `src`. Since sleap-io.js
@@ -317,6 +337,26 @@ export function remapInstancePoints(
       name: newNode.name,
     };
   });
+}
+
+/**
+ * Remap an instance onto `newNodes` in place: its points
+ * ({@link remapInstancePoints}) and its per-point metadata, which follows the
+ * points (a node keeps its values, a new node has none, a key left with no
+ * value is dropped). Leaving the metadata as it was would make the project
+ * unsaveable once the node count changes.
+ */
+export function remapInstanceInPlace(
+  instance: Instance,
+  oldNodes: Node[],
+  newNodes: Node[],
+  linkMap: Map<string, string>,
+  unmapped: UnmappedNodeFill = "absent",
+): void {
+  const sourceIndex = remapSourceIndex(instance.points.length, oldNodes, newNodes, linkMap);
+  const points = remapInstancePoints(instance, oldNodes, newNodes, linkMap, unmapped);
+  remapPointMetadataOf(instance, sourceIndex);
+  instance.points = points;
 }
 
 /**

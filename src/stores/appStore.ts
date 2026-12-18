@@ -11,7 +11,7 @@ import { persist } from "zustand/middleware";
 import { SCROLL_WHEEL_ACTIONS, type ScrollWheelAction } from "@/lib/canvasNavigation";
 import { subscribeWithSelector } from "zustand/middleware";
 import { crossWindowStorage, followOtherWindows } from "@/lib/settings/crossWindowStorage";
-import { enableMapSet, type Draft } from "immer";
+import { castDraft, enableMapSet, type Draft } from "immer";
 import type {
   Labels,
   LabeledFrame,
@@ -131,9 +131,9 @@ enableMapSet();
  * reset action so the lifecycle stays in one place.
  */
 function clearTransientVisibility(state: Draft<AppState>) {
-  state.hiddenInstances = new Set<Instance>();
+  state.hiddenInstances = castDraft(new Set<Instance>());
   state.viewOnlyInstance = null;
-  state.showNonVisibleOverride = new Map<Instance, boolean>();
+  state.showNonVisibleOverride = castDraft(new Map<Instance, boolean>());
 }
 
 /** Which desktop self-update channel to check: full releases only, the
@@ -1558,7 +1558,7 @@ export const useAppStore = create<AppState>()(
       // Actions
       setLabels: (labels, filename, projectPath, projectFile, projectFileHandle) => {
         set((state) => {
-          state.labels = labels;
+          state.labels = castDraft(labels);
           state.filename = filename ?? null;
           state.projectPath = projectPath ?? null;
           state.projectFile = projectFile ?? null;
@@ -1713,7 +1713,7 @@ export const useAppStore = create<AppState>()(
           // Compute labeledFrame synchronously to avoid race condition during fast scrubbing
           if (state.labels && state.video) {
             const frames = state.labels.find({ video: state.video as Video, frameIdx: state.frameIdx });
-            state.labeledFrame = frames.length > 0 ? frames[0] : null;
+            state.labeledFrame = castDraft(frames.length > 0 ? frames[0] : null);
           } else {
             state.labeledFrame = null;
           }
@@ -1799,20 +1799,20 @@ export const useAppStore = create<AppState>()(
 
       setInstanceHidden: (instance, hidden) =>
         set((state) => {
-          if (hidden) state.hiddenInstances.add(instance);
-          else state.hiddenInstances.delete(instance);
+          if (hidden) state.hiddenInstances.add(castDraft(instance));
+          else state.hiddenInstances.delete(castDraft(instance));
           state.viewOnlyInstance = null; // clicking any Visibility box exits view-only
         }),
 
       setViewOnlyInstance: (instance) =>
         set((state) => {
-          state.viewOnlyInstance = instance;
+          state.viewOnlyInstance = castDraft(instance);
         }),
 
       setInstanceInvisibleOverride: (instance, value) =>
         set((state) => {
-          if (value === undefined) state.showNonVisibleOverride.delete(instance);
-          else state.showNonVisibleOverride.set(instance, value);
+          if (value === undefined) state.showNonVisibleOverride.delete(castDraft(instance));
+          else state.showNonVisibleOverride.set(castDraft(instance), value);
         }),
 
       setNonVisibleNodesScope: (scope) =>
@@ -1911,7 +1911,7 @@ export const useAppStore = create<AppState>()(
 
       setInstance: (instance) =>
         set((state) => {
-          state.instance = instance;
+          state.instance = castDraft(instance);
           // Selecting a pose drops a box selection, so Delete Instance (which
           // deletes a selected box first) acts on what was picked last.
           if (instance) state.selectedBboxIdx = null;
@@ -1919,12 +1919,12 @@ export const useAppStore = create<AppState>()(
 
       setMergePartner: (instance) =>
         set((state) => {
-          state.mergePartner = instance;
+          state.mergePartner = castDraft(instance);
         }),
 
       setLabeledFrame: (frame) =>
         set((state) => {
-          state.labeledFrame = frame;
+          state.labeledFrame = castDraft(frame);
         }),
 
       setMarkedFrame: (marked) =>
@@ -2460,10 +2460,10 @@ export const useAppStore = create<AppState>()(
         const collected = [...pick.collected, instance];
         set((state) => {
           if (collected.length >= pick.seqLen) {
-            state.instanceSequenceResult = { instances: collected, requestId: pick.requestId };
+            state.instanceSequenceResult = { instances: castDraft(collected), requestId: pick.requestId };
             state.instanceSequencePick = null;
           } else {
-            state.instanceSequencePick = { ...pick, collected };
+            state.instanceSequencePick = { ...pick, collected: castDraft(collected) };
           }
         });
       },

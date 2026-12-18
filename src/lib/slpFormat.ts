@@ -12,6 +12,7 @@ import type {
   Format3Summary,
   Labels,
   MarkSavedToSourceOptions,
+  PointMetadata,
   RecordMetadata,
   SlpLayout,
   SlpSourceFormat,
@@ -28,6 +29,10 @@ export interface SlpFormatErrorLike {
   formatId?: number | null;
   unsupportedFeatures?: string[];
   requiredFeatures?: string[];
+  /** `SlpReadError` only: the compression filter of the dataset that failed. */
+  filter?: { id: number; name: string } | null;
+  /** `SlpReadError` only: `filter` is one this version can't decompress. */
+  filterMissing?: boolean;
 }
 
 /** An `SlpFormat3ChoiceError` (live or Worker-serialized) with its summary. */
@@ -63,10 +68,19 @@ function errorNamed(
   );
 }
 
-/** True for any `SlpFormatError` (including `SlpFormat3ChoiceError`, `SlpTableError`, and Worker-serialized copies). */
+/** True for any `SlpFormatError` (including `SlpFormat3ChoiceError`, `SlpTableError`, `SlpReadError`, and Worker-serialized copies). */
 export function isSlpFormatError(err: unknown): err is SlpFormatErrorLike {
   if (typeof sio.SlpFormatError === "function" && err instanceof sio.SlpFormatError) return true;
-  return errorNamed(err, ["SlpFormatError", "SlpFormat3ChoiceError", "SlpTableError"]);
+  return errorNamed(err, ["SlpFormatError", "SlpFormat3ChoiceError", "SlpTableError", "SlpReadError"]);
+}
+
+/**
+ * True for an `SlpReadError`: part of the file could not be read (a compression
+ * filter this version lacks, or a damaged file), not a format it doesn't know.
+ */
+export function isSlpReadError(err: unknown): err is SlpFormatErrorLike {
+  if (typeof sio.SlpReadError === "function" && err instanceof sio.SlpReadError) return true;
+  return errorNamed(err, ["SlpReadError"]);
 }
 
 /** True for an `SlpTableError` (damaged/inconsistent format 3.0 tables). */
@@ -305,6 +319,65 @@ export function metadataOf(
   const md = record?.metadata;
   if (!md || typeof md !== "object" || Array.isArray(md)) return null;
   return Object.keys(md).length > 0 ? md : null;
+}
+
+/**
+ * The per-point metadata keys of an instance that hold a value for some point
+ * (SLP format 3.0; null, undefined and NaN mark a point without one).
+ */
+export function pointMetadataKeysOf(
+  instance: { pointMetadata?: PointMetadata | null } | null | undefined,
+): string[] {
+  const md = instance?.pointMetadata;
+  if (!md || typeof md !== "object") return [];
+  return Object.keys(md).filter((key) => {
+    for (const v of md[key] ?? []) {
+      if (v !== null && v !== undefined && !(typeof v === "number" && Number.isNaN(v))) return true;
+    }
+    return false;
+  });
+}
+
+/** Whether an instance holds any per-point metadata column. */
+function hasPointMetadata(md: PointMetadata | null | undefined): md is PointMetadata {
+  return !!md && typeof md === "object" && Object.keys(md).length > 0;
+}
+
+/** A deep copy of per-point metadata (new column arrays); `{}` for none. */
+export function clonePointMetadata(md: PointMetadata | null | undefined): PointMetadata {
+  return hasPointMetadata(md) ? sio.copyPointMetadata(md) : {};
+}
+
+/**
+ * Copy `source`'s per-point metadata (SLP format 3.0) onto `target`, a copy of
+ * it whose points are `source`'s points in the same order. Each column is
+ * copied, so editing one instance never changes the other. The metadata
+ * follows the points: a target with another point count gets none (its
+ * columns would not have one value per point, and the save would throw).
+ */
+export function copyPointMetadata(
+  source: { points: ArrayLike<unknown>; pointMetadata?: PointMetadata | null },
+  target: { points: ArrayLike<unknown>; pointMetadata?: PointMetadata },
+): void {
+  const md = source.pointMetadata;
+  if (!hasPointMetadata(md) || source.points.length !== target.points.length) return;
+  target.pointMetadata = sio.copyPointMetadata(md);
+}
+
+/**
+ * Move `instance`'s per-point metadata to a new order of its points, as its
+ * points are moved: point `i` of the new points takes the values of old point
+ * `sourceIndex[i]` (none for -1), and a key left with no value is dropped
+ * (sleap-io.js `remapPointMetadata`, the rule `Labels.merge` follows). Call it
+ * with the same mapping the points are rebuilt with, before or after
+ * assigning them.
+ */
+export function remapPointMetadataOf(
+  instance: { pointMetadata?: PointMetadata | null },
+  sourceIndex: readonly number[],
+): void {
+  if (!hasPointMetadata(instance.pointMetadata)) return;
+  instance.pointMetadata = sio.remapPointMetadata(instance.pointMetadata, sourceIndex);
 }
 
 /** Set a record's metadata to a shallow copy of `metadata` (no-op if empty/null). */

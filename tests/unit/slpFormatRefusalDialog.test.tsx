@@ -9,7 +9,7 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "../bun-test";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
-import { SlpFormatError } from "@talmolab/sleap-io.js";
+import { SlpFormatError, SlpReadError } from "@talmolab/sleap-io.js";
 
 vi.mock("@/platform/index", () => ({
   isTauri: false,
@@ -17,8 +17,9 @@ vi.mock("@/platform/index", () => ({
   getPlatform: async () => ({ isTauri: false }),
 }));
 
-const { isSlpFormatError } = await import("@/lib/slpFormat");
+const { isSlpFormatError, isSlpReadError } = await import("@/lib/slpFormat");
 const {
+  gzipCopyCommand,
   handleSlpFormatError,
   legacyCopyCommand,
   SLEAP_APP_RELEASES_PAGE_URL,
@@ -206,6 +207,89 @@ describe("SlpFormatDialog refusal UI and Web actions", () => {
     );
   });
 
+  it("SlpReadError for a compression SLEAP lacks: says so, shows a gzip re-save, no Upgrade", () => {
+    const err = new SlpReadError({
+      datasetPath: "/points/xy",
+      filter: { id: 32001, name: "Blosc" },
+      filterMissing: true,
+      labelsPath: "/data/blosc_labels.slp",
+    });
+    expect(isSlpFormatError(err)).toBe(true);
+    expect(isSlpReadError(err)).toBe(true);
+    expect(handleSlpFormatError(err)).toBe(true);
+
+    render(<SlpFormatDialog />);
+    const dialog = screen.getByTestId("slp-format-dialog");
+    const text = dialog.textContent ?? "";
+    expect(text).toContain("blosc_labels.slp uses Blosc compression, which SLEAP can't read.");
+    expect(text).toContain("Re-saving it uncompressed or with gzip compression fixes it.");
+    expect(text).toContain('labels.save("blosc_labels.gzip.slp", compression="gzip")');
+    expect(text).toContain("import hdf5plugin");
+    // Not a format question: no "newer format" wording, 2.x re-save or Upgrade.
+    expect(text).not.toContain('slp_version="v2"');
+    expect(text).not.toContain("SLP format");
+    expect(screen.queryByTestId("slp-format-refusal-upgrade")).toBeNull();
+    expect(screen.getByRole("dialog").getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText("This file uses Blosc compression, which SLEAP can't read.")).toBeTruthy();
+    // The library's message stays under Details.
+    expect(dialog.querySelector("details")?.textContent).toContain("HDF5 filter 32001");
+
+    fireEvent.click(screen.getByTestId("slp-format-refusal-cancel"));
+    expect(useSlpFormatStore.getState().prompt).toBeNull();
+    expect(windowOpenMock).not.toHaveBeenCalled();
+  });
+
+  it("a name-only SlpReadError copy still finds the missing compression in its message", () => {
+    const serialized = {
+      name: "SlpReadError",
+      message:
+        "Can't read an HDF5 file: '/frames' uses LZF compression (HDF5 filter 32000), which sleap-io.js can't read. Re-save the file.",
+    };
+    expect(handleSlpFormatError(serialized, "dir/lzf.slp")).toBe(true);
+    expect(useSlpFormatStore.getState().prompt).toMatchObject({
+      kind: "refused",
+      fileName: "lzf.slp",
+      readFailure: { missingFilter: { id: 32000, name: "LZF" } },
+    });
+  });
+
+  it("SlpReadError for a damaged file: may be damaged, no code, no Python promise, no Upgrade", () => {
+    const err = new SlpReadError({
+      datasetPath: "/points/xy",
+      labelsPath: "broken.slp",
+    });
+    expect(handleSlpFormatError(err)).toBe(true);
+    expect(useSlpFormatStore.getState().prompt).toMatchObject({
+      readFailure: { missingFilter: null },
+    });
+
+    render(<SlpFormatDialog />);
+    const dialog = screen.getByTestId("slp-format-dialog");
+    const text = dialog.textContent ?? "";
+    expect(text).toContain(
+      "Part of broken.slp couldn't be read. The file may be damaged: try another copy of it, or re-create it.",
+    );
+    expect(text).not.toContain("Python");
+    expect(dialog.querySelector("pre")).toBeNull();
+    expect(screen.queryByTestId("slp-format-refusal-upgrade")).toBeNull();
+    expect(screen.getByTestId("slp-format-refusal-cancel").textContent).toBe("Close");
+    expect(screen.getByText("Part of this file couldn't be read. The file may be damaged.")).toBeTruthy();
+  });
+
+  it("gzipCopyCommand: plain for LZF, hdf5plugin for its filters, none for unknown ones", () => {
+    expect(gzipCopyCommand("a.slp", { id: 32000, name: "LZF" })).toBe(
+      [
+        "import sleap_io as sio",
+        'labels = sio.load_slp("a.slp")',
+        'labels.save("a.gzip.slp", compression="gzip")',
+      ].join("\n"),
+    );
+    expect(gzipCopyCommand("a.slp", { id: 32015, name: "Zstandard" })).toContain(
+      "import hdf5plugin",
+    );
+    expect(gzipCopyCommand("a.slp", { id: 40000, name: "HDF5 filter 40000" })).toBeNull();
+  });
+
   it("renders native 3.0 unread-tables choice dialog with View only vs Edit (drop unread tables)", () => {
     const answerPromise = useSlpFormatStore.getState().ask({
       kind: "open",
@@ -215,7 +299,7 @@ describe("SlpFormatDialog refusal UI and Web actions", () => {
         unlabeledPoints: 1,
         unlabeledUserPoints: 1,
         unlabeledPredictedPoints: 0,
-        metadataKeys: { instances: ["annotator"], frames: [], bboxes: [] },
+        metadataKeys: { instances: ["annotator"], frames: [], bboxes: [], points: [], pred_points: [] },
         unknownColumns: [],
         unreadTables: ["event_types", "events"],
         lossless: false,

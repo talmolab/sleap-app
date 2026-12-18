@@ -24,7 +24,11 @@ import {
   type MergeResult,
 } from "@talmolab/sleap-io.js";
 import type { Video } from "@/types";
-import { remapInstancePoints, type UnmappedNodeFill } from "@/lib/skeletonIO";
+import {
+  remapInstanceInPlace,
+  remapInstancePoints,
+  type UnmappedNodeFill,
+} from "@/lib/skeletonIO";
 import { buildClusters, type Conflict } from "@/lib/mergeConflicts";
 import { mergeIntoProjectMatchers } from "@/lib/mergeVideoMatch";
 
@@ -318,7 +322,8 @@ function applyStructureInPlace(
   const emptyLinks = new Map<string, string>();
   for (const lf of labels.labeledFrames) {
     for (const inst of lf.instances) {
-      inst.points = remapInstancePoints(inst, oldNodes, newNodes, emptyLinks, unmapped);
+      // Points and their per-point metadata move by node name.
+      remapInstanceInPlace(inst, oldNodes, newNodes, emptyLinks, unmapped);
       inst.skeleton = target;
     }
   }

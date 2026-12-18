@@ -65,7 +65,7 @@ const SUMMARY: Format3Summary = {
   unlabeledPoints: 0,
   unlabeledUserPoints: 0,
   unlabeledPredictedPoints: 0,
-  metadataKeys: { instances: ["annotator"], frames: [], bboxes: [] },
+  metadataKeys: { instances: ["annotator"], frames: [], bboxes: [], points: [], pred_points: [] },
   unknownColumns: [],
   unreadTables: [],
   lossless: false,

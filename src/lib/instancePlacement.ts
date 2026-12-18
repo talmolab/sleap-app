@@ -10,6 +10,7 @@ import type { Labels, Skeleton, Video, LabeledFrame, InstancePlacementMethod } f
 import { toSourceCoords } from "@/lib/cropTransform";
 import {
   copyMetadata,
+  copyPointMetadata,
   copyPoint,
   copyPointLabeled,
   copySourceMark,
@@ -456,6 +457,7 @@ function placePrediction(
       fromPredicted: source,
     });
     copyMetadata(source, instance);
+    copyPointMetadata(source, instance);
     copySourceMark(source, instance);
     return instance;
   }

@@ -6,7 +6,13 @@
  * to update. Includes frame-level undo/redo via instance snapshots.
  */
 
-import { Category, LabeledFrame, type Instance, type Labels } from "@talmolab/sleap-io.js";
+import {
+  Category,
+  LabeledFrame,
+  type Instance,
+  type Labels,
+  type PointMetadata,
+} from "@talmolab/sleap-io.js";
 
 /** The category catalog, by value (see `UndoSnapshot.categories`). */
 function captureCategories(labels: Labels): { name: string; metadata: Record<string, string> }[] {
@@ -20,7 +26,7 @@ import { toast } from "@/lib/notify";
 import { humanizeCommandName } from "@/lib/humanizeCommand";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { countCommand } from "@/lib/analytics";
-import { captureSourceMark, copySourceMark } from "@/lib/slpFormat";
+import { captureSourceMark, clonePointMetadata, copySourceMark } from "@/lib/slpFormat";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { frameTrackHolders, staticRoiHolders, type TrackHolder } from "@/lib/trackHolders";
 
@@ -199,11 +205,12 @@ interface UndoSnapshot {
  *
  * Small mutable containers are copied so a later edit of the live object never
  * leaks into the snapshot: plain arrays (`_names`, `scale`, `offset`), plain
- * objects (`metadata`), Maps (a label image's `objects`, with each entry object
- * copied), and — when `copyTypedArrays` — typed arrays (an instance's point
- * columns, including `_labeled`, which point edits write in place). Annotation
- * payloads (mask RLE, label-image pixels, score maps, ROI geometry, embeddings)
- * are shared: they're large and nothing edits them in place.
+ * objects (`metadata`; an instance's `pointMetadata`, column by column), Maps
+ * (a label image's `objects`, with each entry object copied), and — when
+ * `copyTypedArrays` — typed arrays (an instance's point columns, including
+ * `_labeled`, which point edits write in place). Annotation payloads (mask
+ * RLE, label-image pixels, score maps, ROI geometry, embeddings) are shared:
+ * they're large and nothing edits them in place.
  */
 function cloneObject<T extends object>(src: T, copyTypedArrays: boolean): T {
   const copy = Object.create(Object.getPrototypeOf(src)) as Record<string, unknown>;
@@ -220,6 +227,9 @@ function cloneObject<T extends object>(src: T, copyTypedArrays: boolean): T {
       typeof (value as unknown as { slice?: unknown }).slice === "function"
     ) {
       copy[key] = (value as unknown as Uint8Array).slice();
+    } else if (key === "pointMetadata" && isPlainObject(value)) {
+      // Its columns are arrays: shared, an edit of one would reach the other.
+      copy[key] = clonePointMetadata(value as PointMetadata);
     } else if (isPlainObject(value)) {
       copy[key] = { ...value };
     } else {
