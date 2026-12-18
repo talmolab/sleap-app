@@ -247,8 +247,13 @@ describe("MOT trackers", () => {
     expect(trackingSlice(argv)).toEqual(["--tracking", "--tracker", "bytetrack", "--link_tracklets"]);
   });
 
-  it("isn't sent where the run can't track (a box detector alone)", () => {
+  it("is sent for a box detector alone (sleap-nn tracks its boxes)", () => {
     const argv = args({ pipeline: "bbox", tracking: true, trackerMethod: "bytetrack", linkTracklets: true });
+    expect(trackingSlice(argv)).toEqual(["--tracking", "--tracker", "bytetrack", "--link_tracklets"]);
+  });
+
+  it("isn't sent where the run can't track (Centroid Only writing centroids)", () => {
+    const argv = args({ pipeline: "centroid", centroidOutput: "centroid", tracking: true, trackerMethod: "bytetrack" });
     for (const flag of ["--tracking", ...MOT_ONLY_FLAGS, "--link_tracklets"]) expect(argv).not.toContain(flag);
   });
 });

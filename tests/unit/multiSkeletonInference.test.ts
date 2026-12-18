@@ -748,12 +748,12 @@ describe("per-skeleton settings (one tab per skeleton)", () => {
   });
 
   // A box detector alone can't be tracked, whatever its tab says.
-  it("never tracks a box-detector run", () => {
+  it("keeps tracking on for a box-detector run (sleap-nn tracks its boxes)", () => {
     const cfg = configForSkeletonRun({ kfNodeIndices: [] } as unknown as InferenceConfig, {
       skeletonName: "mouse", skeletonIndex: 0, modelPaths: ["/m/bbox"], pipeline: "bbox",
       settings: { ...DEFAULT_SKELETON_RUN_SETTINGS, tracking: true },
     });
-    expect(cfg.tracking).toBe(false);
+    expect(cfg.tracking).toBe(true);
   });
 
   // Saved under name + node set: a renamed or re-noded skeleton starts fresh.
