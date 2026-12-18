@@ -113,6 +113,8 @@ describe("qcStore", () => {
     toastInfo.mockClear();
   });
 
+  // A real run over a real project: about 1 s alone, 3.5 s in CI with the
+  // whole suite in parallel, and past bun's 5 s default on a slow runner.
   it("runs the rule checks and the anomaly scores in one go", async () => {
     const labels = await loadSlp(await Bun.file("tests/fixtures/centered_pair.slp").arrayBuffer(), {
       openVideos: false,
@@ -122,7 +124,7 @@ describe("qcStore", () => {
     expect(s.state).toBe("done");
     expect(s.labels).toBe(labels);
     expect(s.anomaly?.instances.length).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   it("drops results when a different project loads", () => {
     const labels = project();

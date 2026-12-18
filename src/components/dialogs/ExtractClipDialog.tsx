@@ -66,8 +66,13 @@ export function ExtractClipDialog() {
   const range = video ? extractRange(frameRange, video) : null;
   const inRange = (v: unknown, f: number) =>
     v === video && !!range && f >= range.start && f <= range.end;
-  const labeled = labels?.labeledFrames.filter((lf) => inRange(lf.video, lf.frameIdx)).length ?? 0;
-  const suggested = labels?.suggestions.filter((s) => inRange(s.video, s.frameIdx)).length ?? 0;
+  // Counted only while the dialog is open: each walks every labeled frame.
+  const labeled = variant
+    ? (labels?.labeledFrames.filter((lf) => inRange(lf.video, lf.frameIdx)).length ?? 0)
+    : 0;
+  const suggested = variant
+    ? (labels?.suggestions.filter((s) => inRange(s.video, s.frameIdx)).length ?? 0)
+    : 0;
   const fpsValid = Number.isFinite(fps) && fps >= 1 && fps <= 200;
 
   const handleExtract = useCallback(async () => {

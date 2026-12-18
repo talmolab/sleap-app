@@ -28,6 +28,7 @@ import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { countCommand } from "@/lib/analytics";
 import { captureSourceMark, clonePointMetadata, copySourceMark } from "@/lib/slpFormat";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
+import { pointsPending, waitForPoints } from "@/lib/pointsLoading";
 import { frameTrackHolders, staticRoiHolders, type TrackHolder } from "@/lib/trackHolders";
 
 /** Record of an executed command for change tracking. */
@@ -341,6 +342,28 @@ const MAX_UNDO_STACK = 100;
  * View only project does not refuse.
  */
 const PROJECT_REPLACING_COMMANDS: ReadonlySet<string> = new Set(["NewProject"]);
+
+/**
+ * Commands that read every pose of the project without changing it (saves and
+ * exports). While a large predictions file's poses are still being read in
+ * the background (lib/pointsLoading.ts), these wait for the rest, as edits do.
+ */
+const WHOLE_PROJECT_COMMANDS: ReadonlySet<string> = new Set([
+  "SaveProject",
+  "SaveAsProject",
+  "SaveAsJson",
+  "ExportJson",
+  "ExportCSV",
+  "ExportAnalysisH5",
+  "ExportNwb",
+  "ExportPackage",
+  "ExportUserLabelsPackage",
+  "ExportTrainingPackage",
+  "ExportFullPackage",
+  "ExtractClipAndLabels",
+  "ExtractClipLabelsPackage",
+  "CopyTrack",
+]);
 
 /** Topics that only move the playhead/camera — never a data edit (#468). */
 const NAVIGATION_TOPICS: ReadonlySet<UpdateTopic> = new Set([
@@ -892,6 +915,23 @@ export class CommandContext {
       (this.isMutating(command) || command.editsWithoutTopics) &&
       !PROJECT_REPLACING_COMMANDS.has(command.name) &&
       refuseEditIfViewOnly()
+    ) {
+      return;
+    }
+
+    // A project whose poses are still being read (a large predictions file
+    // opens before they are all in): an edit, a save or an export would work
+    // on, or write, empty poses. They wait for the rest; moving around and
+    // opening another project do not.
+    // (Checked without awaiting when nothing is pending, the usual case: a
+    // synchronous command must still take effect before execute() first yields.)
+    if (
+      pointsPending() &&
+      (this.isMutating(command) ||
+        command.editsWithoutTopics ||
+        WHOLE_PROJECT_COMMANDS.has(command.name)) &&
+      !PROJECT_REPLACING_COMMANDS.has(command.name) &&
+      !(await waitForPoints(humanizeCommandName(command.name)))
     ) {
       return;
     }

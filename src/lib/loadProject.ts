@@ -52,6 +52,8 @@ import { applyHashState } from "./urlState";
 import { isReportedSlpError, toastLoadError, type Format3Policy } from "./slpAccess";
 import { isStreamingIncompleteError } from "./slpFormat";
 import { markDiskRangeBackedLabels } from "./rangeReadGuard";
+import { followPointsLoading } from "./pointsLoading";
+import { openSlpRangeSource } from "./slpRangeSource";
 import {
   detectSleapShareUrl,
   fetchShareMembers,
@@ -69,8 +71,34 @@ import { useSleapShareStore } from "@/stores/sleapShareStore";
 
 // Files larger than this open via the B-seam native range reader (lazy, on-disk)
 // instead of reading the whole file into WASM memory. Below it, eager is simpler
-// and avoids per-chunk IPC overhead.
-const RANGE_READER_THRESHOLD = 1_000_000_000; // 1 GB
+// and avoids per-chunk IPC overhead. Reading a whole file first is what a
+// network drive makes slow (a 490 MB predictions file took 8 s to arrive
+// before anything was parsed), so the cut-off is low: above it only the bytes
+// the reader asks for cross the wire.
+const RANGE_READER_THRESHOLD = 64_000_000; // 64 MB
+
+// A `.pkg.slp` keeps the cut-off it has always had. A package opened through
+// the range reader keeps reading its embedded frames from the file on disk,
+// which changes how it is saved afterwards (see rangeReadGuard.ts): that path
+// is the one large packages have always taken, and smaller ones stay on
+// theirs until it has been run on them.
+const PACKAGE_RANGE_READER_THRESHOLD = 1_000_000_000; // 1 GB
+
+/** The size past which the file at `path` opens through the range reader. */
+export function rangeReaderThreshold(path: string): number {
+  return /\.pkg\.slp$/i.test(path)
+    ? PACKAGE_RANGE_READER_THRESHOLD
+    : RANGE_READER_THRESHOLD;
+}
+
+// Files larger than this are never read whole: the WebView cannot hold them
+// (a 2.4 GB read ends the app with an out-of-memory exit), so a file the range
+// reader can't open is refused with a message instead.
+const WHOLE_FILE_READ_LIMIT = 1_500_000_000; // 1.5 GB
+
+// Open large format 3.0 predictions files from their small tables and read
+// the poses in the background (sleap-io.js `deferPoints`, see pointsLoading.ts).
+const DEFER_POINTS = true;
 
 // Defer opening external video decoders until a video is first viewed (open one,
 // not all N): resolveExternalVideos records the located path and
@@ -206,6 +234,9 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
       openVideos: true,
       h5: { h5wasmUrl: H5WASM_URL },
       onProgress: reportParseProgress,
+      // The worker reads a File in place: a large predictions file opens
+      // from its small tables here too, its poses read in the background.
+      deferPoints: DEFER_POINTS,
     });
     store.setLoading(true, "Locating videos...");
     await resolveExternalVideos(labels);
@@ -221,6 +252,7 @@ export async function loadProjectFromFile(file: File): Promise<boolean> {
     store.setLabels(labels, file.name, undefined, file, handle);
     removeDiscardedDraft();
     await openFirstLabeledFrame(labels);
+    followPointsLoading(labels);
     // Labels made before frames were numbered like ffmpeg? Ask (never silent).
     void runEditListCheck(labels);
     toast.success(`Loaded ${file.name}`, {
@@ -392,6 +424,9 @@ export async function loadProjectFromUrl(
         // session links) fall back to the full reader below so those tables are
         // never silently dropped.
         failIfIncomplete: true,
+        // Over HTTP the poses are most of the download: open without them and
+        // fetch them in the background, the frames on screen first.
+        deferPoints: DEFER_POINTS,
       });
     } catch (streamErr) {
       if (httpRangeSource?.lastError && !isStreamingIncompleteError(streamErr)) {
@@ -459,6 +494,7 @@ export async function loadProjectFromUrl(
     );
 
     await openFirstLabeledFrame(labels);
+    followPointsLoading(labels);
 
     // Restore explicit viewState (from sleap:// or #v=&f= handoff) if provided.
     if (opts?.viewState) {
@@ -566,6 +602,7 @@ export async function loadProjectFromPath(
     }
 
     const loadEager = async (): Promise<Labels> => {
+      if (fileBytes > WHOLE_FILE_READ_LIMIT) throw new WholeFileTooLargeError(fileBytes);
       const bytes = await readFile(path);
       store.setLoading(true, `Parsing ${filename}...`);
       return loadSlp(bytes, {
@@ -577,13 +614,9 @@ export async function loadProjectFromPath(
     };
 
     let labels: Labels;
-    if (fileBytes > RANGE_READER_THRESHOLD) {
-      store.setLoading(true, `Streaming ${filename}...`);
-      const rangeSource = {
-        size: fileBytes,
-        readRange: (offset: number, length: number) =>
-          readRange(path, offset, length),
-      };
+    if (fileBytes > rangeReaderThreshold(path)) {
+      store.setLoading(true, `Opening ${filename}...`);
+      const rangeSource = openSlpRangeSource(path, fileBytes);
       try {
         labels = await readSlpStreaming(rangeSource, {
           fileName: path,
@@ -596,6 +629,7 @@ export async function loadProjectFromPath(
           h5wasmUrl: H5WASM_URL,
           onProgress: reportParseProgress,
           failIfIncomplete: true,
+          deferPoints: DEFER_POINTS,
         });
         markDiskRangeBackedLabels(labels, path);
       } catch (streamErr) {
@@ -629,6 +663,9 @@ export async function loadProjectFromPath(
     store.setLabels(labels, filename, path);
     removeDiscardedDraft();
     await openFirstLabeledFrame(labels);
+    // Poses still being read in the background (deferPoints): read the frames
+    // around the playhead first, and repaint as they arrive.
+    followPointsLoading(labels);
     if (isTauri && isRecordableRecentPath(path)) {
       useAppStore.getState().addRecentProject(path);
     }
@@ -647,6 +684,13 @@ export async function loadProjectFromPath(
     // resolveExternalVideos above — no separate toast here (avoids a duplicate).
     return true;
   } catch (err) {
+    if (err instanceof WholeFileTooLargeError) {
+      toast.error(`${filename} is too large to open`, {
+        description: err.message,
+        duration: 20000,
+      });
+      return false;
+    }
     // A refused file or a cancelled format 3.0 choice was already shown in
     // its own dialog (slpRead.ts).
     toastLoadError("Failed to load project", err);
@@ -654,6 +698,22 @@ export async function loadProjectFromPath(
     return false;
   } finally {
     store.setLoading(false);
+  }
+}
+
+/**
+ * A file the range reader can't open (it holds tables only the in-memory
+ * reader reads: ROIs, masks, label images) and that is too large to read
+ * whole. Reading it anyway ends the app with an out-of-memory exit.
+ */
+class WholeFileTooLargeError extends Error {
+  constructor(bytes: number) {
+    super(
+      `It is ${(bytes / 1e9).toFixed(1)} GB and holds ROIs, masks or label images, ` +
+        "which have to be read into memory all at once. Files like that open up to " +
+        `${(WHOLE_FILE_READ_LIMIT / 1e9).toFixed(1)} GB.`,
+    );
+    this.name = "WholeFileTooLargeError";
   }
 }
 
@@ -713,12 +773,8 @@ export async function reloadProjectFromPath(
   };
 
   let labels: Labels;
-  if (fileBytes > RANGE_READER_THRESHOLD) {
-    const rangeSource = {
-      size: fileBytes,
-      readRange: (offset: number, length: number) =>
-        readRange(path, offset, length),
-    };
+  if (fileBytes > rangeReaderThreshold(path)) {
+    const rangeSource = openSlpRangeSource(path, fileBytes);
     try {
       labels = await readSlpStreaming(rangeSource, {
         fileName: path,
@@ -728,6 +784,7 @@ export async function reloadProjectFromPath(
         h5wasmUrl: H5WASM_URL,
         onProgress: reportParseProgress,
         failIfIncomplete: true,
+        deferPoints: DEFER_POINTS,
         format3: "keep",
         refusal: "throw",
       });
@@ -795,6 +852,7 @@ export async function reloadProjectFromPath(
 
   store.markVideoUpdated();
   store.bumpBackendSwapNonce();
+  followPointsLoading(labels);
   return labels;
 }
 

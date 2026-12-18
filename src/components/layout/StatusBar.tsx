@@ -35,6 +35,7 @@ import { computeStatusStats, formatLabeledCount, instancesToShowCount } from "@/
 import {
   describeFormat3Features,
   inspectProjectFormat,
+  isHeavyProject,
   maybeNotifyFormat3Upgrade,
 } from "@/lib/slpFormatStatus";
 import { useShortcut } from "@/lib/shortcutPrefs";
@@ -66,9 +67,46 @@ export function formatManagedWorkerStatusPill(status: ManagedWorkerStatus): stri
  */
 const TABULAR = "[font-variant-numeric:tabular-nums]";
 
+/** How long after an edit a heavy project's format is inspected (see below). */
+const HEAVY_FORMAT_STATUS_DELAY_MS = 400;
+
 /** A value inside a status-bar item (see the tone rule above). */
 function V({ children }: { children: ReactNode }) {
   return <span className="text-foreground">{children}</span>;
+}
+
+/**
+ * "Loading poses 43%" with a small bar, while a large predictions file's
+ * poses are still being read in the background (see lib/pointsLoading.ts).
+ * Its own component, so progress updates re-render only this.
+ */
+function PointsLoadingMarker() {
+  const load = useAppStore((s) => s.pointsLoad);
+  if (!load || load.total <= 0) return null;
+  const pct = Math.min(100, Math.floor((100 * load.loaded) / load.total));
+  return (
+    <>
+      <Separator orientation="vertical" className="h-3.5" />
+      <span
+        className="whitespace-nowrap inline-flex items-center gap-1.5"
+        title="This project opened before all of its poses were read. Frames you go to are read first; editing, saving and exporting wait until every pose is in."
+        role="status"
+        aria-live="off"
+      >
+        Loading poses
+        <span
+          className="inline-block h-1 w-16 rounded-full bg-muted overflow-hidden"
+          aria-hidden="true"
+        >
+          <span
+            className="block h-full bg-sky-500 transition-[width] duration-150"
+            style={{ width: `${pct}%` }}
+          />
+        </span>
+        <span className={cn("text-foreground", TABULAR)}>{pct}%</span>
+      </span>
+    </>
+  );
 }
 
 export function StatusBar() {
@@ -100,11 +138,37 @@ export function StatusBar() {
   // Live SLP format status (SLP 2.x vs SLP 3.0 vs pending upgrade). Keyed on
   // edits, dirty flag, and format access changes — NOT frameIdx — so frame
   // stepping never re-scans the project.
-  const formatStatus = useMemo(
-    () => inspectProjectFormat(labels),
+  // A project with millions of points (a long predictions file) is not
+  // inspected inside the render: the inspection reads every point, which took
+  // half a second on the main thread each time the project opened or an edit
+  // landed. It runs shortly after instead, and while the poses are still
+  // being read in the background it leaves the per-point counts out.
+  const heavy = useMemo(() => isHeavyProject(labels), [labels]);
+  const pointsLoading = useAppStore((s) => s.pointsLoad !== null);
+  const syncFormatStatus = useMemo(
+    () => (heavy ? null : inspectProjectFormat(labels)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [labels, editSeq, hasChanges, slpAccessNonce]
+    [heavy, labels, editSeq, hasChanges, slpAccessNonce]
   );
+  const [laterFormatStatus, setLaterFormatStatus] = useState<{
+    labels: unknown;
+    status: ReturnType<typeof inspectProjectFormat>;
+  } | null>(null);
+  useEffect(() => {
+    if (!heavy || !labels) return;
+    const timer = setTimeout(() => {
+      setLaterFormatStatus({
+        labels,
+        status: inspectProjectFormat(labels, { skipPointScan: pointsLoading }),
+      });
+    }, HEAVY_FORMAT_STATUS_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [heavy, labels, editSeq, hasChanges, slpAccessNonce, pointsLoading]);
+  const formatStatus = heavy
+    ? laterFormatStatus?.labels === labels
+      ? laterFormatStatus.status
+      : null
+    : syncFormatStatus;
 
   // One-time non-blocking info toast when a 2.x project first acquires
   // SLP 3.0-only data during an editing session.
@@ -233,6 +297,7 @@ export function StatusBar() {
               </>
             )}
             <SkeletonCountMarker />
+            <PointsLoadingMarker />
             {isNegative && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />

@@ -12,6 +12,8 @@ import type {
 } from "@talmolab/sleap-io.js";
 import type { UnlabeledAs } from "@/lib/slpFormatStatus";
 import { saveSlpToBytes } from "@talmolab/sleap-io.js";
+import { waitForPoints } from "@/lib/pointsLoading";
+import { invalidateSlpRangeCache } from "@/lib/slpRangeSource";
 import { useAppStore } from "../stores/appStore";
 import {
   askSlpFormat,
@@ -258,6 +260,23 @@ async function ensureReadWritePermission(
  * @param forceDialog - When true, always show the save dialog (Save As).
  */
 export async function saveProjectAsSlp(
+  labels: Labels,
+  filename?: string,
+  forceDialog = false
+): Promise<void> {
+  // A project whose poses are still being read in the background must not be
+  // written before they are all in (see lib/pointsLoading.ts).
+  if (!(await waitForPoints("Saving"))) return;
+  try {
+    await saveProjectAsSlpNow(labels, filename, forceDialog);
+  } finally {
+    // The file on disk may have changed: readers still open on it must not
+    // answer from blocks cached before the save.
+    invalidateSlpRangeCache();
+  }
+}
+
+async function saveProjectAsSlpNow(
   labels: Labels,
   filename?: string,
   forceDialog = false

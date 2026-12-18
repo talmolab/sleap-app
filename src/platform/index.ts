@@ -30,6 +30,16 @@ export interface PlatformAPI {
      * native dialog already restricts to the filter extensions.
      */
     excludeAcceptAll?: boolean;
+    /**
+     * Desktop only: the dialog's title, e.g. "Locate clip01.mp4". (macOS shows
+     * no title on its open panel, and a browser's picker has none to set.)
+     */
+    title?: string;
+    /**
+     * Desktop only: where the dialog opens. A folder opens that folder; a
+     * file path opens its folder with the file name filled in.
+     */
+    defaultPath?: string;
   }): Promise<string | string[] | File | File[] | null>;
   /** Show a file save dialog. Returns path or null if cancelled. */
   showSaveDialog(options?: {
@@ -192,6 +202,8 @@ async function createTauriPlatform(): Promise<PlatformAPI> {
         `[platform] showOpenDialog (Tauri native, multiple=${multi}, directory=${directory})`
       );
       const selected = await open({
+        title: options?.title,
+        defaultPath: options?.defaultPath,
         multiple: multi,
         directory,
         // Tauri ignores filters in directory mode; omit them.

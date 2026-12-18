@@ -69,7 +69,18 @@ function RenameField({ name, others }: { name: string; others: string[] }) {
   );
 }
 
+/**
+ * Mounted only while open: the dialog recounts every box of the project on
+ * each edit tick (`overlayVersion` ticks on every animation frame of a drag),
+ * which on a project with a box per frame stalled dragging and frame steps
+ * for as long as the app ran, with the dialog closed.
+ */
 export function BoxCategoriesDialog() {
+  const open = useAppStore((s) => s.boxCategoriesOpen);
+  return open ? <BoxCategoriesDialogBody /> : null;
+}
+
+function BoxCategoriesDialogBody() {
   const open = useAppStore((s) => s.boxCategoriesOpen);
   const set = useAppStore((s) => s.set);
   const labels = useAppStore((s) => s.labels);

@@ -288,6 +288,94 @@ fn cached_read_handle(path: &str) -> Result<Arc<std::fs::File>, String> {
     Ok(file)
 }
 
+/// A read handle kept for a burst of range reads of a file that is NOT a video
+/// (a `.slp`, a `.pkg.slp`, an `.h5`), and when it was last used.
+struct BurstHandle {
+    file: Arc<std::fs::File>,
+    last_used: std::time::Instant,
+}
+
+/// Short-lived read handles for non-video files: `path -> handle`.
+///
+/// Opening a project is hundreds of small range reads of one `.slp`, and
+/// reading its poses in the background is hundreds more. Each used to open the
+/// file again, and on a network drive the open (and the close) is a round trip
+/// of its own: about 10 ms a read on an SMB share, whatever its size. Reads
+/// that follow each other closely now share one handle.
+///
+/// Unlike a video (see `READ_HANDLES`), these files are rewritten by a save,
+/// so a handle is never kept for long:
+/// - it is dropped after [`BURST_HANDLE_IDLE`] without a read (a sweeper thread
+///   closes it, so an idle app holds no handle on the user's file);
+/// - the app's own writes drop it first ([`forget_burst_handle`], called by
+///   `write_open`, `write_open_append`, `rename_file`, `copy_file` and
+///   `remove_file`), so a read after a save always opens the new file.
+static BURST_HANDLES: OnceLock<Mutex<HashMap<String, BurstHandle>>> = OnceLock::new();
+
+/// How long a burst handle outlives its last read.
+const BURST_HANDLE_IDLE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Bound on burst handles (one per file being read; a safety valve).
+const MAX_BURST_HANDLES: usize = 8;
+
+fn burst_handles() -> &'static Mutex<HashMap<String, BurstHandle>> {
+    BURST_HANDLES.get_or_init(|| {
+        // The sweeper: closes handles nobody has read from lately.
+        std::thread::Builder::new()
+            .name("sleap-read-handle-sweeper".into())
+            .spawn(|| loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if let Some(map) = BURST_HANDLES.get() {
+                    if let Ok(mut map) = map.lock() {
+                        map.retain(|_, h| h.last_used.elapsed() < BURST_HANDLE_IDLE);
+                    }
+                }
+            })
+            .ok();
+        Mutex::new(HashMap::new())
+    })
+}
+
+/// A read handle for `path`, shared with the reads just before it.
+fn burst_read_handle(path: &str) -> Result<Arc<std::fs::File>, String> {
+    if let Some(h) = burst_handles().lock().unwrap().get_mut(path) {
+        if h.last_used.elapsed() < BURST_HANDLE_IDLE {
+            h.last_used = std::time::Instant::now();
+            return Ok(Arc::clone(&h.file));
+        }
+    }
+    // Open OUTSIDE the lock: it can be a slow network round trip.
+    let file =
+        Arc::new(std::fs::File::open(path).map_err(|e| format!("read_range open({path}): {e}"))?);
+    let mut map = burst_handles().lock().unwrap();
+    if map.len() >= MAX_BURST_HANDLES {
+        map.clear();
+    }
+    map.insert(
+        path.to_string(),
+        BurstHandle { file: Arc::clone(&file), last_used: std::time::Instant::now() },
+    );
+    Ok(file)
+}
+
+/// Close the burst read handle of `path`, if any: the file is about to change.
+fn forget_burst_handle(path: &str) {
+    if let Some(map) = BURST_HANDLES.get() {
+        if let Ok(mut map) = map.lock() {
+            map.remove(path);
+        }
+    }
+}
+
+/// Whether a burst handle is open for `path` (tests).
+#[cfg(test)]
+fn burst_handle_cached(path: &str) -> bool {
+    BURST_HANDLES
+        .get()
+        .and_then(|m| m.lock().ok().map(|m| m.contains_key(path)))
+        .unwrap_or(false)
+}
+
 /// Core of `read_range`, extracted so it's testable without a Tauri runtime.
 fn read_range_impl(path: &str, offset: u64, length: u32) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; length as usize];
@@ -305,9 +393,19 @@ fn read_range_impl(path: &str, offset: u64, length: u32) -> Result<Vec<u8>, Stri
                 let _ = read_handles().lock().map(|mut m| m.remove(path));
             }
         }
+    } else if let Ok(handle) = burst_read_handle(path) {
+        // Not a video: share a handle with the reads just before this one.
+        match read_exact_at(&handle, &mut buf, offset) {
+            Ok(filled) => {
+                buf.truncate(filled);
+                return Ok(buf);
+            }
+            // Replaced or gone underneath us: open it again below.
+            Err(_) => forget_burst_handle(path),
+        }
     }
 
-    // Fresh-open path: non-video files, or a retry after a stale cached handle.
+    // Fresh-open path: a retry after a stale handle, or a file that didn't open.
     use std::io::{Read, Seek, SeekFrom};
     let mut f =
         std::fs::File::open(path).map_err(|e| format!("read_range open({path}): {e}"))?;
@@ -372,6 +470,7 @@ struct WriteHandle(Mutex<Option<std::fs::File>>);
 /// `create(true).truncate(true)` mirrors starting a fresh save file.
 #[tauri::command]
 fn write_open(state: tauri::State<WriteHandle>, path: String) -> Result<(), String> {
+    forget_burst_handle(&path);
     // Ensure the parent directory exists — the streaming writer may stage into a
     // freshly-resolved local dir (e.g. the app cache dir) that hasn't been
     // created yet. create_dir_all is a no-op when it already exists.
@@ -399,6 +498,7 @@ fn write_open(state: tauri::State<WriteHandle>, path: String) -> Result<(), Stri
 /// append phase must read AND extend, never clobber.
 #[tauri::command]
 fn write_open_append(state: tauri::State<WriteHandle>, path: String) -> Result<(), String> {
+    forget_burst_handle(&path);
     if let Some(parent) = std::path::Path::new(&path).parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("write_open_append({path}): create parent dir: {e}"))?;
@@ -505,6 +605,10 @@ fn write_close(state: tauri::State<WriteHandle>) -> Result<(), String> {
 /// verified, so a failure anywhere before this call leaves the original untouched.
 #[tauri::command]
 fn rename_file(from: String, to: String) -> Result<(), String> {
+    // Neither file may still be open for reading here: Windows refuses to
+    // replace an open file on some shares.
+    forget_burst_handle(&from);
+    forget_burst_handle(&to);
     std::fs::rename(&from, &to).map_err(|e| format!("rename_file({from} -> {to}): {e}"))
 }
 
@@ -517,6 +621,7 @@ fn rename_file(from: String, to: String) -> Result<(), String> {
 /// writer's many scattered reads/writes. Overwrites `to` if it exists.
 #[tauri::command]
 fn copy_file(from: String, to: String) -> Result<(), String> {
+    forget_burst_handle(&to);
     std::fs::copy(&from, &to)
         .map(|_| ())
         .map_err(|e| format!("copy_file({from} -> {to}): {e}"))
@@ -528,6 +633,7 @@ fn copy_file(from: String, to: String) -> Result<(), String> {
 /// success so cleanup is idempotent and never masks the real error.
 #[tauri::command]
 fn remove_file(path: String) -> Result<(), String> {
+    forget_burst_handle(&path);
     match std::fs::remove_file(&path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -1860,7 +1966,41 @@ mod tests {
         assert_eq!(read_range_impl(&p, 0, 5).unwrap(), b"hello".to_vec());
         // .slp can be rewritten by a save -> must NOT keep a cached fd (stale bytes).
         assert!(!read_handle_cached(&p));
+        forget_burst_handle(&p);
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn read_range_shares_a_handle_between_close_reads_of_a_non_video() {
+        let file = std::env::temp_dir().join("sleap_rr_burst.slp");
+        std::fs::write(&file, b"abcdefghij").unwrap();
+        let p = file.to_string_lossy().into_owned();
+        assert!(!burst_handle_cached(&p));
+        assert_eq!(read_range_impl(&p, 0, 4).unwrap(), b"abcd".to_vec());
+        assert!(burst_handle_cached(&p)); // kept for the reads that follow
+        assert_eq!(read_range_impl(&p, 6, 10).unwrap(), b"ghij".to_vec()); // short at EOF
+        // Not for long: an idle file is closed again by the sweeper.
+        std::thread::sleep(BURST_HANDLE_IDLE + std::time::Duration::from_millis(1200));
+        assert!(!burst_handle_cached(&p));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn read_range_reads_the_new_file_after_the_apps_own_replace() {
+        let dir = std::env::temp_dir();
+        let dest = dir.join("sleap_rr_replace.slp");
+        let temp = dir.join("sleap_rr_replace.slp.sleap-tmp-1");
+        std::fs::write(&dest, b"old bytes!").unwrap();
+        let p = dest.to_string_lossy().into_owned();
+        assert_eq!(read_range_impl(&p, 0, 3).unwrap(), b"old".to_vec());
+        assert!(burst_handle_cached(&p));
+        // An atomic save: write a sibling, then rename it over the open file.
+        std::fs::write(&temp, b"new bytes!").unwrap();
+        rename_file(temp.to_string_lossy().into_owned(), p.clone()).unwrap();
+        assert!(!burst_handle_cached(&p)); // dropped before the rename
+        assert_eq!(read_range_impl(&p, 0, 3).unwrap(), b"new".to_vec());
+        forget_burst_handle(&p);
+        let _ = std::fs::remove_file(&dest);
     }
 
     #[test]

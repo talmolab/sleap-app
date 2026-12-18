@@ -125,6 +125,23 @@ export function countUnlabeledAndOccluded(inst: Instance): { unlabeled: number; 
   return { unlabeled, occluded };
 }
 
+const NO_POINT_COUNTS = { unlabeled: 0, occluded: 0 } as const;
+
+/**
+ * Points a project holds, roughly (labeled frames x nodes of its largest
+ * skeleton), past which {@link inspectProjectFormat} is too slow to run
+ * inside a render: it reads every point. See `useProjectFormatStatus`.
+ */
+export const HEAVY_PROJECT_POINTS = 2_000_000;
+
+/** Whether `labels` is past {@link HEAVY_PROJECT_POINTS}. */
+export function isHeavyProject(labels: Labels | null | undefined): boolean {
+  if (!labels || !Array.isArray(labels.labeledFrames)) return false;
+  let nodes = 0;
+  for (const sk of labels.skeletons ?? []) nodes = Math.max(nodes, sk?.nodes?.length ?? 0);
+  return labels.labeledFrames.length * Math.max(1, nodes) > HEAVY_PROJECT_POINTS;
+}
+
 function isPredictedInstance(inst: Instance): boolean {
   if (typeof sio.PredictedInstance === "function" && inst instanceof sio.PredictedInstance) {
     return true;
@@ -194,8 +211,17 @@ function computeWillWriteFormat3(
  */
 export function inspectProjectFormat(
   labels: Labels | null | undefined,
+  options?: {
+    /**
+     * Leave out the per-point counts (unlabeled and occluded points read as
+     * 0): for a project whose poses are still being read in the background,
+     * where the counts would be of empty points and walking them all is slow.
+     */
+    skipPointScan?: boolean;
+  },
 ): ProjectFormatStatus | null {
   if (!labels) return null;
+  const skipPointScan = options?.skipPointScan ?? false;
 
   let unlabeledUserPoints = 0;
   let unlabeledPredictedPoints = 0;
@@ -224,7 +250,9 @@ export function inspectProjectFormat(
     const instances = Array.isArray(lf.instances) ? lf.instances : [];
     for (const inst of instances) {
       const predicted = isPredictedInstance(inst);
-      const { unlabeled, occluded } = countUnlabeledAndOccluded(inst);
+      const { unlabeled, occluded } = skipPointScan
+        ? NO_POINT_COUNTS
+        : countUnlabeledAndOccluded(inst);
       if (predicted) unlabeledPredictedPoints += unlabeled;
       else unlabeledUserPoints += unlabeled;
       if (countOccluded) {

@@ -1049,9 +1049,9 @@ describe("external HDF5 video sources (.pkg.slp as the video)", () => {
 
 describe("resolveExternalVideos (persisted prefix-swap reapply on open)", () => {
   // .slp lives under /Volumes/talmo/elise; the video's stored compute-node path
-  // is under a SIBLING subtree /root/vast/mustafa. Tail-grafting onto the .slp
-  // dir + ancestors can never reach /Volumes/talmo/mustafa — only a remembered
-  // /root/vast → /Volumes/talmo swap does.
+  // is under a SIBLING subtree /root/vast/mustafa. A remembered
+  // /root/vast → /Volumes/talmo swap reaches it on the first probe; without
+  // one, re-rooting the stored path above the project does.
   const storedPath = "/root/vast/mustafa/session/clip.mp4";
   const realPath = "/Volumes/talmo/mustafa/session/clip.mp4";
   const projectPath = "/Volumes/talmo/elise/proj.slp";
@@ -1087,12 +1087,72 @@ describe("resolveExternalVideos (persisted prefix-swap reapply on open)", () => 
     }
   });
 
-  it("without a remembered swap, the sibling-subtree file is NOT auto-located", async () => {
+  it("without a remembered swap, a sibling subtree is found by re-rooting above the project, and remembered", async () => {
+    // Used to stay missing until the user located one video by hand: the
+    // candidates only grafted onto the .slp's own folder. Re-rooting the
+    // stored path above the project (ancestorGraftCandidates) reaches it.
+    const { video, labels } = missingVideo();
+    useAppStore.setState({ videoPrefixSwaps: [] });
+    try {
+      const probed: string[] = [];
+      await resolveExternalVideos(labels, {
+        projectPath,
+        exists: async (p) => {
+          probed.push(p);
+          return p === realPath;
+        },
+        readFile: async () => new Uint8Array(),
+        lazy: true,
+      });
+      expect(
+        (video.backendMetadata as Record<string, unknown>).lazyPath,
+      ).toBe(realPath);
+      expect(isVideoMissing(video)).toBe(false);
+      expect(probed).toContain(realPath);
+      // The path change it found is kept for the next project from there.
+      expect(useAppStore.getState().videoPrefixSwaps).toEqual([
+        { oldPrefix: "/root/vast", newPrefix: "/Volumes/talmo" },
+      ]);
+    } finally {
+      useAppStore.setState({ videoPrefixSwaps: [] });
+    }
+  });
+
+  it("uses the path change of the first video for the ones after it", async () => {
+    const first = new Video({ filename: storedPath, openBackend: false });
+    const second = new Video({
+      // Too deep a move for any graft: only the learned swap reaches it.
+      filename: "/root/vast/other/lab/a/b/c/d/e/f/second.mp4",
+      openBackend: false,
+    });
+    first.backend = null;
+    second.backend = null;
+    const labels = new Labels();
+    labels.addVideo(first);
+    labels.addVideo(second);
+    useAppStore.setState({ videoPrefixSwaps: [] });
+    const secondReal = "/Volumes/talmo/other/lab/a/b/c/d/e/f/second.mp4";
+    try {
+      await resolveExternalVideos(labels, {
+        projectPath,
+        exists: async (p) => p === realPath || p === secondReal,
+        readFile: async () => new Uint8Array(),
+        lazy: true,
+      });
+      expect((second.backendMetadata as Record<string, unknown>).lazyPath).toBe(secondReal);
+      expect(isVideoMissing(second)).toBe(false);
+    } finally {
+      useAppStore.setState({ videoPrefixSwaps: [] });
+    }
+  });
+
+  it("a file no re-rooting reaches stays missing", async () => {
     const { video, labels } = missingVideo();
     useAppStore.setState({ videoPrefixSwaps: [] });
     await resolveExternalVideos(labels, {
       projectPath,
-      exists: async (p) => p === realPath,
+      // Renamed on the way: nothing derived from the stored path names it.
+      exists: async (p) => p === "/Volumes/talmo/mustafa/renamed/clip-final.mp4",
       readFile: async () => new Uint8Array(),
       lazy: true,
     });
@@ -1100,6 +1160,7 @@ describe("resolveExternalVideos (persisted prefix-swap reapply on open)", () => 
       (video.backendMetadata as Record<string, unknown>).lazyPath,
     ).toBeUndefined();
     expect(isVideoMissing(video)).toBe(true);
+    expect(useAppStore.getState().videoPrefixSwaps).toEqual([]);
   });
 });
 
