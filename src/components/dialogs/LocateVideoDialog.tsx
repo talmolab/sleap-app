@@ -2,27 +2,36 @@
  * The app's own "Locate" window, for a video the project can't find (desktop).
  *
  * The system file dialog can't say what it is looking for. This one does:
- * it names the file and shows where the project last saw it, searches nearby
- * folders for files of that name and lists them to use with one click, marks
- * same-named files in the folder being browsed, and can search the folder on
- * screen and everything under it. The browser itself is the one the app
- * already has for a worker's files (`RemoteFileBrowser`), fed this
- * computer's folders (`lib/localBrowser.ts`).
+ *
+ * - The top names the file, what the project knows of it and where it was
+ *   last seen. On request it lists where the app already looked and why
+ *   (`LocateTried`), naming any path change remembered on this computer.
+ * - "Likely matches" are files of that name found near the project, each with
+ *   why it is listed. One click shows a match in the browser, one uses it.
+ * - The browser itself is the one the app already has for a worker's files
+ *   (`RemoteFileBrowser`), fed this computer's folders (`lib/localBrowser.ts`).
+ * - The details pane (`LocateInspector`) previews the selected file, checks
+ *   it against what the project stores of the video, and shows the path
+ *   change that choosing it implies and which other missing videos it finds.
  *
  * Mounted once in the app shell; shown for the request in `locateStore`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Copy, FolderSearch, Loader2, Search } from "lucide-react";
+import { ChevronRight, Copy, FolderSearch, Loader2, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   RemoteFileBrowser,
   StartTruncate,
   type BrowserController,
+  type BrowserSelection,
   type BrowserSource,
 } from "@/components/dialogs/RemoteFileBrowser";
-import { USE_SYSTEM_DIALOG, useLocateStore, type LocateRequest } from "@/stores/locateStore";
+import { LocateInspector, type LocateDecision } from "@/components/dialogs/LocateInspector";
+import { LocateTried } from "@/components/dialogs/LocateTried";
+import { USE_SYSTEM_DIALOG, useLocateStore, type LocateRequest, type StartReason } from "@/stores/locateStore";
 import {
   NAME_MATCH_LABELS,
+  NAME_MATCH_SHORT,
   findFilesNamed,
   listLocalDir,
   localRoots,
@@ -34,11 +43,16 @@ import {
   toNativePath,
   type FoundFile,
 } from "@/lib/localBrowser";
+import { sharedFolders } from "@/lib/locateExplain";
 import { baseName, formatModified, formatSize, parentPath } from "@/lib/remoteBrowser";
 import { toast } from "@/lib/notify";
+import { cn } from "@/lib/utils";
 
-/** Matches listed in the banner before "and N more". */
-const MAX_SHOWN_MATCHES = 4;
+/** Matches listed until the rest are asked for. */
+const MAX_SHOWN_MATCHES = 3;
+
+/** The window opens larger than a worker's browser: it has a pane more. */
+const DEFAULT_SIZE = { width: 1180, height: 760 };
 
 const LOCAL_SOURCE: BrowserSource = {
   key: "local",
@@ -52,6 +66,20 @@ const LOCAL_SOURCE: BrowserSource = {
   rootFor: shareRootFor,
   filterHint: "Shows videos, image stacks, HDF5 files and SLEAP packages. Other files are greyed out.",
 };
+
+/** Why the window opened where it did, in a few words. */
+function startReasonText(reason: StartReason): string {
+  switch (reason.kind) {
+    case "remembered":
+      return `a path change remembered on this computer points here (${reason.swap.oldPrefix || "relative paths"} → ${toNativePath(toBrowserPath(reason.swap.newPrefix))})`;
+    case "last-located":
+      return "where you located the last video";
+    case "near-project":
+      return "the stored path leads here when re-rooted near the project";
+    case "project":
+      return "the project's folder";
+  }
+}
 
 export function LocateVideoDialog() {
   const request = useLocateStore((s) => s.request);
@@ -108,6 +136,8 @@ function LocateWindow({ request }: { request: LocateRequest }) {
 
   // --- Likely matches -----------------------------------------------------
   const [matches, setMatches] = useState<FoundFile[]>([]);
+  // Matches the user has said are not it: gone from the list for this window.
+  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   // The search near the project, as the window opens, and the one the user
   // starts in the folder on screen. They run independently: a slow or
   // unreachable folder near the project must not hold up "Search this folder".
@@ -115,18 +145,40 @@ function LocateWindow({ request }: { request: LocateRequest }) {
   const [nearbyNote, setNearbyNote] = useState<string | null>(null);
   const [here, setHere] = useState<{ folder: string; busy: boolean; note: string | null } | null>(null);
   const [folder, setFolder] = useState<string | null>(null);
+  // One of the two sections above the browser is open at a time, so the
+  // browser always keeps room: the matches (open at first) or where the app looked.
+  const [panel, setPanel] = useState<"matches" | "tried" | null>("matches");
+  const showTried = panel === "tried";
+  const [showAllMatches, setShowAllMatches] = useState(false);
+  // A match to show in the browser as soon as the browser is there.
+  const [autoShow, setAutoShow] = useState<string | null>(null);
   const controller = useRef<BrowserController | null>(null);
+  const selectionRef = useRef<BrowserSelection>({ selected: null, folder: null });
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const decision = useRef<LocateDecision | null>(null);
+  const [alsoFinds, setAlsoFinds] = useState(0);
   const searchSeq = useRef(0);
   const searchOpts = { extensions: request.otherFormats ?? request.extensions };
 
-  const addMatches = useCallback((found: FoundFile[]) => {
-    setMatches((prev) => {
-      const seen = new Set(prev.map((m) => m.path));
-      const merged = [...prev, ...found.filter((m) => !seen.has(m.path))];
-      // The same name before the same name in another format.
-      return merged.sort((a, b) => Number(b.exact) - Number(a.exact));
-    });
-  }, []);
+  // How many of the stored path's last folders a match's own path ends with.
+  const storedPath = request.storedPath;
+  const foldersShared = useCallback(
+    (m: FoundFile) => (storedPath ? sharedFolders(storedPath, m.path).length : 0),
+    [storedPath],
+  );
+  const addMatches = useCallback(
+    (found: FoundFile[]) => {
+      setMatches((prev) => {
+        const seen = new Set(prev.map((m) => m.path));
+        const merged = [...prev, ...found.filter((m) => !seen.has(m.path))];
+        // The same name before the same name in another format; among those,
+        // the ones whose folders are named as the project's first. The sort
+        // is stable, so the nearest stays first where nothing tells two apart.
+        return merged.sort((a, b) => Number(b.exact) - Number(a.exact) || foldersShared(b) - foldersShared(a));
+      });
+    },
+    [foldersShared],
+  );
 
   // As the window opens: look near the project for a file of this name.
   useEffect(() => {
@@ -150,6 +202,15 @@ function LocateWindow({ request }: { request: LocateRequest }) {
               : "Nothing of that name near the project.",
           );
         }
+        // Nothing picked yet: show the one file of exactly that name, or of
+        // several the one whose folders say the most, so its evidence is on
+        // screen. Showing is not choosing; a tie is left for the user.
+        const exact = r.matches
+          .filter((m) => m.exact)
+          .sort((a, b) => foldersShared(b) - foldersShared(a));
+        const clear =
+          exact.length === 1 || (exact.length > 1 && foldersShared(exact[0]) > foldersShared(exact[1]));
+        if (clear) setAutoShow(exact[0].path);
       },
       () => alive && setNearbyBusy(false),
     );
@@ -158,6 +219,18 @@ function LocateWindow({ request }: { request: LocateRequest }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Shown once the browser is up (the search can finish before the drives are
+  // listed), and a moment after it mounts: the browser starts every opening
+  // from a clean state, which would undo a selection made in the same pass.
+  useEffect(() => {
+    if (!autoShow || !roots) return;
+    const timer = setTimeout(() => {
+      if (!selectionRef.current.selected) controller.current?.show(parentPath(autoShow), autoShow);
+      setAutoShow(null);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [autoShow, roots]);
 
   const searchHere = () => {
     if (!folder || !wanted) return;
@@ -203,10 +276,10 @@ function LocateWindow({ request }: { request: LocateRequest }) {
       for (const name of request.names) {
         const match = nameMatch(e.name, name);
         if (match === "same") {
-          badge = NAME_MATCH_LABELS.same;
+          badge = NAME_MATCH_SHORT.same;
           break;
         }
-        if (match && !badge) badge = NAME_MATCH_LABELS[match];
+        if (match && !badge) badge = NAME_MATCH_SHORT[match];
       }
       badgeCache.set(e.name, badge);
       return badge;
@@ -214,135 +287,257 @@ function LocateWindow({ request }: { request: LocateRequest }) {
     [badgeCache, request.names],
   );
 
-  const use = (browserPath: string) => answer(toNativePath(browserPath));
+  /** Answer with `browserPath`, and with what the details pane decided if it is about that file. */
+  const use = (browserPath: string) => {
+    const path = toNativePath(browserPath);
+    const d = decision.current;
+    if (isFile && d && d.path === path) {
+      answer({ path, swap: d.swap, applyToOthers: d.applyToOthers, remember: d.remember });
+    } else {
+      answer({ path });
+    }
+  };
+
+  const inspector = useCallback(
+    (selection: BrowserSelection) => {
+      return (
+        <LocateInspector
+          request={request}
+          selection={selection}
+          onDecision={(d) => {
+            decision.current = d;
+            setAlsoFinds(d.alsoFinds);
+          }}
+        />
+      );
+    },
+    [request],
+  );
+
+  // The file selected in the browser: its row among the matches is marked,
+  // and a decision about another file no longer stands.
+  const onSelection = useCallback((selection: BrowserSelection) => {
+    selectionRef.current = selection;
+    const path = selection.selected && !selection.selected.entry.isDir ? selection.selected.path : null;
+    setSelectedPath(path);
+    if (!path || decision.current?.path !== toNativePath(path)) {
+      decision.current = null;
+      setAlsoFinds(0);
+    }
+  }, []);
 
   if (!roots) return null;
 
-  const shown = matches.slice(0, MAX_SHOWN_MATCHES);
-  const hereBusy = here?.busy === true;
+  const visible = matches.filter((m) => !dismissed.has(m.path));
+  const shown = showAllMatches ? visible : visible.slice(0, MAX_SHOWN_MATCHES);
   const status = here?.busy
     ? `Searching “${baseName(here.folder)}”…`
     : nearbyBusy
       ? "Looking near the project…"
       : null;
   const note = here?.note ?? (here ? null : nearbyNote);
+  const tried = request.tried ?? [];
+  const remembered = tried.filter((t) => t.via === "remembered").length;
+
   const banner = (
     // Everything said here can be selected and copied: names, paths, sizes, notes.
     <div
-      className="shrink-0 border-b border-border bg-muted/30 px-3 py-2 text-xs space-y-1.5 select-text cursor-default"
+      // Never more than about half the window: the browser keeps the rest.
+      className="shrink-0 max-h-[60%] overflow-y-auto border-b border-border bg-muted/30 text-xs select-text cursor-default"
       data-testid="locate-banner"
     >
       {isFile ? (
         <>
-          <div className="flex items-baseline gap-2 min-w-0">
-            <span className="text-muted-foreground shrink-0">Locate</span>
-            <span className="font-medium text-foreground truncate cursor-text" title={wanted}>
-              {wanted}
-            </span>
-            {request.details && <span className="text-muted-foreground shrink-0">{request.details}</span>}
-          </div>
-          {request.storedPath && request.storedPath !== wanted && (
-            <div className="flex items-center gap-1.5 min-w-0 text-muted-foreground">
-              <span className="shrink-0">Last seen at</span>
-              <StartTruncate text={request.storedPath} className="min-w-0 cursor-text" />
+          <div className="space-y-2 px-4 pb-3 pt-3.5">
+            <div className="flex items-baseline gap-2 min-w-0">
+              <span className="text-muted-foreground shrink-0">Locate</span>
+              <span className="text-sm font-semibold text-foreground truncate cursor-text" title={wanted}>
+                {wanted}
+              </span>
+              {request.details && <span className="text-muted-foreground shrink-0">{request.details}</span>}
+            </div>
+            {request.storedPath && request.storedPath !== wanted && (
+              <div className="flex items-center gap-2 min-w-0 text-muted-foreground">
+                <span className="shrink-0">Last seen at</span>
+                <StartTruncate text={request.storedPath} className="min-w-0 cursor-text text-foreground/80" />
+                <button
+                  type="button"
+                  aria-label="Copy the last known path"
+                  title="Copy the last known path"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md select-none hover:bg-accent hover:text-foreground"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(request.storedPath ?? "");
+                    toast.success("Path copied", { duration: 1200 });
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+            <div className="flex items-center gap-x-3 gap-y-1 min-w-0 flex-wrap">
               <button
                 type="button"
-                aria-label="Copy the last known path"
-                title="Copy the last known path"
-                className="shrink-0 hover:text-foreground"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(request.storedPath ?? "");
-                  toast.success("Path copied", { duration: 1200 });
-                }}
+                aria-expanded={showTried}
+                className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 -ml-1.5 select-none text-muted-foreground hover:bg-accent hover:text-foreground"
+                onClick={() => setPanel((p) => (p === "tried" ? "matches" : "tried"))}
               >
-                <Copy className="h-3 w-3" />
+                <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", showTried && "rotate-90")} />
+                Where the app looked
+                {tried.length > 0 && (
+                  <span className="text-muted-foreground/80">
+                    · {tried.length} place{tried.length === 1 ? "" : "s"}
+                    {remembered > 0 && `, ${remembered} from a remembered path change`}
+                  </span>
+                )}
               </button>
-            </div>
-          )}
-
-          {shown.length > 0 && (
-            <div className="space-y-0.5" aria-label="Likely matches">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Likely {matches.length === 1 ? "match" : "matches"}
-              </p>
-              {shown.map((m) => (
-                <div
-                  key={m.path}
-                  className="flex items-center gap-2 rounded-md border border-emerald-500/20 bg-emerald-500/5 px-2 py-1"
-                >
-                  <span className="shrink-0 select-none rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
-                    {m.exact ? NAME_MATCH_LABELS.same : NAME_MATCH_LABELS["same-stem"]}
-                  </span>
-                  <StartTruncate
-                    text={toNativePath(m.path)}
-                    className="min-w-0 flex-1 cursor-text"
-                  />
-                  <span className="shrink-0 text-muted-foreground">
-                    {m.size != null && formatSize(m.size)}
-                    {m.modified != null && ` · ${formatModified(m.modified)}`}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="xs"
-                    className="select-none"
-                    onClick={() => controller.current?.show(parentPath(m.path), m.path)}
-                  >
-                    Show
-                  </Button>
-                  <Button size="xs" className="select-none" onClick={() => use(m.path)}>
-                    Use
-                  </Button>
-                </div>
-              ))}
-              {matches.length > shown.length && (
-                <p className="text-muted-foreground">and {matches.length - shown.length} more with that name</p>
+              {request.startReason && startFolder && (
+                <span className="min-w-0 truncate text-muted-foreground" title={`Opened in ${toNativePath(startFolder)}: ${startReasonText(request.startReason)}`}>
+                  Opened in “{baseName(startFolder)}”: {startReasonText(request.startReason)}
+                </span>
               )}
             </div>
-          )}
-
-          <div className="flex items-center gap-2 text-muted-foreground">
-            {status ? (
-              <span className="inline-flex items-center gap-1.5" role="status">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                {status}
-              </span>
-            ) : (
-              note && (
-                <span className="min-w-0 truncate" title={note} role="status">
-                  {note}
-                </span>
-              )
+            {showTried && (
+              // Its own scroll, so the line that unfolds the matches stays in view below it.
+              <div className="max-h-56 overflow-y-auto rounded-md">
+                <LocateTried
+                  request={request}
+                  posix={roots.includes("/")}
+                  folder={folder}
+                  onShow={(dir, file) => controller.current?.show(dir, file)}
+                />
+              </div>
             )}
-            <span className="flex-1" />
-            <Button
-              variant="outline"
-              size="xs"
-              className="select-none"
-              disabled={!folder || hereBusy}
-              onClick={searchHere}
-              title="Look for this file in the folder shown below and everything under it"
-            >
-              <FolderSearch />
-              Search this folder
-            </Button>
+          </div>
+
+          <div className="space-y-2 border-t border-border px-4 py-3">
+            <div className="flex items-center gap-2 min-h-6">
+              {visible.length > 0 ? (
+                <button
+                  type="button"
+                  aria-expanded={panel === "matches"}
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 -ml-1.5 select-none text-[10px] font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => setPanel((p) => (p === "matches" ? null : "matches"))}
+                >
+                  <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", panel === "matches" && "rotate-90")} />
+                  {visible.length} file{visible.length === 1 ? "" : "s"} of that name nearby
+                </button>
+              ) : (
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground select-none">
+                  No file of that name found yet
+                </p>
+              )}
+              <span className="min-w-0 flex-1 truncate text-muted-foreground" role="status">
+                {status ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {status}
+                  </span>
+                ) : (
+                  note && <span title={note}>{note}</span>
+                )}
+              </span>
+              <Button
+                variant="outline"
+                size="xs"
+                className="select-none"
+                disabled={!folder || here?.busy === true}
+                onClick={searchHere}
+                title="Look for this file in the folder shown below and everything under it (up to 15 seconds)"
+              >
+                <FolderSearch />
+                Search {folder ? `“${baseName(folder)}”` : "This Folder"}
+              </Button>
+            </div>
+
+            {panel === "matches" && shown.length > 0 && (
+              <ul className={cn("space-y-1.5", showAllMatches && "max-h-52 overflow-y-auto pr-1")} aria-label="Likely matches">
+                {shown.map((m) => {
+                  const active = selectedPath === m.path;
+                  const shared = request.storedPath ? sharedFolders(request.storedPath, m.path) : [];
+                  return (
+                    <li
+                      key={m.path}
+                      className={cn(
+                        "group flex items-center gap-2.5 rounded-md border px-2.5 py-1.5",
+                        active ? "border-primary/50 bg-primary/10" : "border-border bg-background/40 hover:bg-accent/40",
+                      )}
+                    >
+                      {/* Every row is a file of that name: only what sets one apart is labeled. */}
+                      {!m.exact && (
+                        <span
+                          className="shrink-0 select-none rounded-sm bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300"
+                          title={NAME_MATCH_LABELS["same-stem"]}
+                        >
+                          {NAME_MATCH_SHORT["same-stem"]}
+                        </span>
+                      )}
+                      {shared.length > 0 && (
+                        <span
+                          className="shrink-0 select-none rounded-sm bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-400"
+                          title={`Its last ${shared.length === 1 ? "folder is" : `${shared.length} folders are`} named as in the project: ${shared.join("/")}`}
+                        >
+                          {shared.length === 1 ? "Same folder name" : `Same ${shared.length} folders`}
+                        </span>
+                      )}
+                      <StartTruncate text={toNativePath(m.path)} className="min-w-0 flex-1 cursor-text" />
+                      <span
+                        className="shrink-0 text-muted-foreground"
+                        title={m.modified != null ? `Modified ${formatModified(m.modified)}` : undefined}
+                      >
+                        {m.size != null && formatSize(m.size)}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        className="select-none"
+                        title="Show this file in its folder below, with what it holds"
+                        onClick={() => controller.current?.show(parentPath(m.path), m.path)}
+                      >
+                        Show
+                      </Button>
+                      <Button size="xs" className="select-none" onClick={() => use(m.path)}>
+                        Use
+                      </Button>
+                      <button
+                        type="button"
+                        aria-label={`Not this one: ${baseName(m.path)} in ${baseName(parentPath(m.path))}`}
+                        title="Not this one: take it off the list"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md select-none text-muted-foreground hover:bg-accent hover:text-foreground"
+                        onClick={() => setDismissed((d) => new Set(d).add(m.path))}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {panel === "matches" && visible.length > MAX_SHOWN_MATCHES && (
+              <button
+                type="button"
+                aria-expanded={showAllMatches}
+                className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 -ml-1.5 select-none text-muted-foreground hover:bg-accent hover:text-foreground"
+                onClick={() => setShowAllMatches((v) => !v)}
+              >
+                <ChevronRight className={cn("h-3.5 w-3.5 transition-transform", showAllMatches && "rotate-90")} />
+                {showAllMatches ? "Show the best 3" : `${visible.length - MAX_SHOWN_MATCHES} more with that name`}
+              </button>
+            )}
           </div>
         </>
       ) : (
-        <>
+        <div className="space-y-2 px-4 py-3.5">
           <div className="flex items-baseline gap-2">
-            <Search className="h-3 w-3 self-center text-muted-foreground" />
-            <span className="font-medium text-foreground">
+            <Search className="h-3.5 w-3.5 self-center text-muted-foreground" />
+            <span className="text-sm font-semibold text-foreground">
               Locate {request.names.length} missing video{request.names.length === 1 ? "" : "s"}
             </span>
-            <span className="text-muted-foreground">
-              Choose a folder that holds them: it and its subfolders are searched by file name.
-            </span>
           </div>
-          <p className="truncate text-muted-foreground cursor-text" title={request.names.join("\n")}>
-            {request.names.slice(0, 6).join(", ")}
-            {request.names.length > 6 && `, and ${request.names.length - 6} more`}
+          <p className="text-muted-foreground">
+            Choose a folder that holds them. It and its subfolders are searched for each file name, and the details pane
+            shows what a folder would find before you choose it.
           </p>
-        </>
+        </div>
       )}
     </div>
   );
@@ -361,10 +556,13 @@ function LocateWindow({ request }: { request: LocateRequest }) {
       banner={banner}
       preselectName={isFile ? wanted : undefined}
       entryBadge={entryBadge}
-      confirmLabel="Use This File"
+      confirmLabel={alsoFinds > 0 ? `Use for ${alsoFinds + 1} Videos` : "Use This File"}
       controller={controller}
       onFolder={setFolder}
       places={places}
+      defaultSize={DEFAULT_SIZE}
+      inspector={inspector}
+      onSelection={onSelection}
       footerExtra={
         <Button
           variant="ghost"

@@ -5,7 +5,13 @@
  */
 import { describe, it, expect, beforeEach } from "../bun-test";
 import { Video } from "@talmolab/sleap-io.js";
-import { locateRequestFor, pickFolderMatches } from "@/lib/resolveVideos";
+import {
+  explainVideoCandidates,
+  locateDialogStartInfo,
+  locateRequestFor,
+  pickFolderMatches,
+  rememberedSummary,
+} from "@/lib/resolveVideos";
 import { USE_SYSTEM_DIALOG, askLocate, useLocateStore } from "@/stores/locateStore";
 import { useAppStore } from "@/stores/appStore";
 
@@ -71,8 +77,15 @@ describe("askLocate", () => {
   it("shows the request and resolves with the window's answer", async () => {
     const pending = askLocate(request);
     expect(useLocateStore.getState().request?.names).toEqual(["a.mp4"]);
-    useLocateStore.getState().answer("C:\\videos\\a.mp4");
-    expect(await pending).toBe("C:\\videos\\a.mp4");
+    const pick = {
+      path: "C:\\videos\\a.mp4",
+      swap: { oldPrefix: "/data", newPrefix: "C:/videos" },
+      applyToOthers: false,
+      remember: true,
+    };
+    useLocateStore.getState().answer(pick);
+    // The window's decision about the path change comes back with the path.
+    expect(await pending).toEqual(pick);
     expect(useLocateStore.getState().request).toBeNull();
   });
 
@@ -92,8 +105,8 @@ describe("askLocate", () => {
     expect(await first).toBeNull();
     expect(useLocateStore.getState().request?.names).toEqual(["b.mp4"]);
     expect(useLocateStore.getState().request?.id).not.toBe(firstId);
-    useLocateStore.getState().answer("x");
-    expect(await second).toBe("x");
+    useLocateStore.getState().answer({ path: "x" });
+    expect(await second).toEqual({ path: "x" });
   });
 });
 
@@ -141,5 +154,81 @@ describe("locateRequestFor on a network share", () => {
     const request = await locateRequestFor(video, async () => false, "\\\\nas\\share\\proj\\labels.slp");
     expect(request.projectFolder).toBe("\\\\nas\\share\\proj");
     expect(request.searchRoots).toEqual(["\\\\nas\\share\\proj", "\\\\nas\\share"]);
+  });
+});
+
+describe("what the Locate window is told, to explain itself", () => {
+  const SWAP = { oldPrefix: "/data", newPrefix: "V:" };
+
+  it("lists where the app looked, a remembered path change first and named", () => {
+    const video = new Video({ filename: STORED, openBackend: false });
+    const tried = explainVideoCandidates(video, PROJECT, [SWAP]);
+    expect(tried[0]).toEqual({ path: "V:/rig3/2022-02-17/cam01.mp4", via: "remembered", swap: SWAP });
+    expect(tried[1]).toEqual({ path: STORED, via: "stored" });
+    expect(tried.slice(2).every((t) => t.via === "near-project")).toBe(true);
+    // Beside the project is one of them.
+    expect(tried.map((t) => t.path)).toContain("C:\\lab\\projects\\mouse\\labels\\cam01.mp4");
+    // No two the same.
+    expect(new Set(tried.map((t) => t.path)).size).toBe(tried.length);
+  });
+
+  it("has only the stored path to show for a project that isn't saved", () => {
+    const video = new Video({ filename: STORED, openBackend: false });
+    expect(explainVideoCandidates(video, null, [])).toEqual([{ path: STORED, via: "stored" }]);
+    const relative = new Video({ filename: "videos/a.mp4", openBackend: false });
+    expect(explainVideoCandidates(relative, null, [])).toEqual([]);
+  });
+
+  it("says which rule chose the folder the window opens in", async () => {
+    const video = new Video({ filename: STORED, openBackend: false });
+    const remembered = await locateDialogStartInfo(video, async (p) => p === "V:/rig3", PROJECT, [SWAP], null);
+    expect(remembered?.reason).toEqual({ kind: "remembered", swap: SWAP });
+    const last = await locateDialogStartInfo(video, async (p) => p === "D:\\videos", PROJECT, [], "D:\\videos");
+    expect(last?.reason).toEqual({ kind: "last-located" });
+    const project = await locateDialogStartInfo(
+      video,
+      async (p) => p === "C:\\lab\\projects\\mouse\\labels",
+      PROJECT,
+      [],
+      null,
+    );
+    expect(project?.reason).toEqual({ kind: "project" });
+  });
+
+  it("passes on what the project stores of the video and its other missing videos", async () => {
+    const video = new Video({ filename: STORED, openBackend: false });
+    video.shape = [64, 1024, 1280, 1];
+    const sibling = new Video({ filename: "/data/rig3/2022-02-17/cam02.mp4", openBackend: false });
+    const request = await locateRequestFor(video, async () => false, PROJECT, [video, sibling]);
+    expect(request.expected).toEqual({ frames: 64, height: 1024, width: 1280 });
+    // Not the video itself.
+    expect(request.otherMissing).toEqual(["/data/rig3/2022-02-17/cam02.mp4"]);
+    expect(request.tried?.[0]).toEqual({ path: STORED, via: "stored" });
+    expect(request.startReason).toBeUndefined();
+    // Another format of the same name is another container, never a still image.
+    expect(request.otherFormats).not.toContain(".png");
+  });
+});
+
+describe("rememberedSummary (the auto-resolve note)", () => {
+  it("is silent when no remembered path change was used", () => {
+    expect(rememberedSummary([])).toBeUndefined();
+  });
+
+  it("names the change and how many videos it found", () => {
+    expect(rememberedSummary([{ swap: { oldPrefix: "/mnt/vast", newPrefix: "V:" }, count: 3 }])).toBe(
+      "3 by a path change remembered on this computer: /mnt/vast → V:. Preferences ▸ Files lists them.",
+    );
+  });
+
+  it("names two and counts the rest", () => {
+    const used = [
+      { swap: { oldPrefix: "/a", newPrefix: "A:" }, count: 1 },
+      { swap: { oldPrefix: "", newPrefix: "B:/x" }, count: 2 },
+      { swap: { oldPrefix: "/c", newPrefix: "C:" }, count: 1 },
+    ];
+    expect(rememberedSummary(used)).toBe(
+      "4 by path changes remembered on this computer: /a → A:; (relative paths) → B:/x, and 1 more. Preferences ▸ Files lists them.",
+    );
   });
 });

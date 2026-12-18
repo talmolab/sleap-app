@@ -13,6 +13,7 @@ mod mcp_bridge;
 mod preferences_file;
 mod sleap_home;
 mod sleap_share;
+mod slp_preview;
 mod tray;
 pub mod mcp_shim;
 mod update_channels;
@@ -1014,6 +1015,8 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             file_browser::list_roots,
             file_browser::find_files_named,
             file_browser::is_dir,
+            slp_preview::slp_preview,
+            slp_preview::slp_preview_frame,
             reveal_in_file_manager,
             open_in_default_app,
             open_preferences_directory,

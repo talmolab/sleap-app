@@ -40,6 +40,7 @@ import {
   List,
   Loader2,
   MoreHorizontal,
+  PanelRight,
   Search,
   Star,
   X,
@@ -59,6 +60,7 @@ import { useConnectStore } from "@/stores/connectStore";
 import { useRemoteBrowserStore, type RecentItem } from "@/stores/remoteBrowserStore";
 import type { FileEntry } from "@/lib/sleapConnect";
 import { cn } from "@/lib/utils";
+import { PaneSplitter, ResizeHandles, clampWindowSize, type WindowSize } from "@/components/dialogs/browserChrome";
 import {
   KIND_LABELS,
   SORT_LABELS,
@@ -139,6 +141,25 @@ interface RemoteFileBrowserProps {
   footerExtra?: ReactNode;
   /** Folders worth a shortcut here (the project's, the home folder): a sidebar section above Locations. */
   places?: { path: string; label: string }[];
+  /**
+   * A pane at the right for what is selected: a preview, details, whatever
+   * the owner knows of it. Called with the selected entry (null when nothing
+   * is) and the folder showing. The pane can be hidden from the toolbar and
+   * resized; it gives way when the window is too narrow for it.
+   */
+  inspector?: (selection: BrowserSelection) => ReactNode;
+  /** Called with what is selected and the folder showing, each time either changes. */
+  onSelection?: (selection: BrowserSelection) => void;
+  /** The window's size until the user resizes it (default 900 × 600). */
+  defaultSize?: WindowSize;
+}
+
+/** What a browser's inspector pane is shown for. */
+export interface BrowserSelection {
+  /** The selected entry, or null when nothing is selected. */
+  selected: { path: string; entry: FileEntry } | null;
+  /** The folder showing. */
+  folder: string | null;
 }
 
 /** Where a browser's listings come from, when not from a worker. */
@@ -180,7 +201,19 @@ const NO_MOUNTS: string[] = [];
 /** Remembered settings' key for the no-`workerId` (selected-worker) case. */
 const SELECTED_WORKER_KEY = "";
 
-const DEFAULT_SIZE = { width: 900, height: 600 };
+const DEFAULT_SIZE: WindowSize = { width: 900, height: 600 };
+/** The window can't be dragged smaller than this: below it the panes stop making sense. */
+const MIN_SIZE: WindowSize = { width: 600, height: 400 };
+const SIDEBAR = { default: 196, min: 140, max: 340 };
+const INSPECTOR = { default: 360, min: 264, max: 600 };
+/** The least room the listing keeps beside the sidebar. */
+const MIN_CONTENT = 300;
+/**
+ * The least room the browser itself keeps (sidebar, listing and the toolbar
+ * over them, which doesn't fold): the details pane narrows, then hides,
+ * rather than take more.
+ */
+const MIN_MAIN = 600;
 
 /** Last browsed folder per worker key, for this session — a wizard for one worker shouldn't resume another's position. */
 const lastBrowsedPaths = new Map<string, string>();
@@ -204,6 +237,16 @@ interface Listing {
   /** More entries left on the worker — loaded a batch at a time (`BATCH`). */
   hasMore: boolean;
 }
+
+/**
+ * List view's columns, by the room the listing has (a container query, so it
+ * follows the panes and not the screen): Name and Size always; the date once
+ * there is room for it; the kind last.
+ */
+const LIST_GRID =
+  "grid grid-cols-[minmax(0,1fr)_4.75rem] @[32rem]:grid-cols-[minmax(0,1fr)_10rem_4.75rem] @[46rem]:grid-cols-[minmax(0,1fr)_10rem_4.75rem_6.5rem]";
+const LIST_DATE = "hidden @[32rem]:block";
+const LIST_KIND = "hidden @[46rem]:block";
 
 /** Entries fetched per batch; big folders load more on scroll. */
 const BATCH = 100;
@@ -243,6 +286,9 @@ export function RemoteFileBrowser({
   onFolder,
   footerExtra,
   places,
+  inspector,
+  onSelection,
+  defaultSize,
 }: RemoteFileBrowserProps) {
   const browseRemoteDir = useConnectStore((s) => s.browseRemoteDir);
   const browseRemoteDirOn = useConnectStore((s) => s.browseRemoteDirOn);
@@ -257,10 +303,30 @@ export function RemoteFileBrowser({
 
   const view = useRemoteBrowserStore((s) => s.view);
   const sort = useRemoteBrowserStore((s) => s.sort);
-  const savedSize = useRemoteBrowserStore((s) => s.size);
+  // A browser with a source of its own (the Locate window) keeps its own size.
+  const savedSize = useRemoteBrowserStore((s) => (source ? (s.sizes[source.key] ?? null) : s.size));
+  const savedSidebarWidth = useRemoteBrowserStore((s) => s.sidebarWidth);
+  const savedInspectorWidth = useRemoteBrowserStore((s) => s.inspectorWidth);
+  const inspectorOpen = useRemoteBrowserStore((s) => s.inspectorOpen);
+  // While a drag is under way: the size it has reached, not yet remembered.
+  const [liveSize, setLiveSize] = useState<WindowSize | null>(null);
+  const [liveSidebar, setLiveSidebar] = useState<number | null>(null);
+  const [liveInspector, setLiveInspector] = useState<number | null>(null);
   const favorites = useRemoteBrowserStore((s) => s.favorites[workerKey]);
   const recents = useRemoteBrowserStore((s) => s.recents[workerKey]);
-  const { setView, setSort, setSize, setColumnWidth, toggleFavorite, removeFavorite, addRecent } = useRemoteBrowserStore.getState();
+  const {
+    setView,
+    setSort,
+    setSize,
+    setSizeFor,
+    setColumnWidth,
+    setSidebarWidth,
+    setInspectorWidth,
+    setInspectorOpen,
+    toggleFavorite,
+    removeFavorite,
+    addRecent,
+  } = useRemoteBrowserStore.getState();
 
   const exts = mode === "file" ? normalizeFilter(fileFilter) : null;
   const pickable = (e: FileEntry) => {
@@ -393,6 +459,20 @@ export function RemoteFileBrowser({
     if (open && currentPath) onFolderRef.current?.(currentPath);
   }, [open, currentPath]);
 
+  // Tell the owner what is selected (once its folder's listing knows the entry).
+  const onSelectionRef = useRef(onSelection);
+  onSelectionRef.current = onSelection;
+  const selectedKnown = selected
+    ? listings[parentPath(selected)]?.entries.some((e) => e.name === baseName(selected)) === true
+    : false;
+  useEffect(() => {
+    if (!open) return;
+    const entry = selected
+      ? listingsRef.current[parentPath(selected)]?.entries.find((e) => e.name === baseName(selected))
+      : undefined;
+    onSelectionRef.current?.({ selected: selected && entry ? { path: selected, entry } : null, folder: currentPath });
+  }, [open, selected, selectedKnown, currentPath]);
+
   // The file being looked for is in this folder: select it, unless the user
   // (or the owner) has selected something already.
   useEffect(() => {
@@ -443,7 +523,19 @@ export function RemoteFileBrowser({
   };
 
   if (controller) {
-    controller.current = { show: (folder, select) => navigateTo(folder, { select: select ?? null }) };
+    controller.current = {
+      show: (folder, select) => {
+        // A folder on a share that isn't listed yet opens it, as a typed one does.
+        let root: string | undefined;
+        if (mounts.length > 0 && mountRootFor(folder, mounts) === null) {
+          root = source?.rootFor?.(folder) ?? undefined;
+          if (root === undefined) return;
+          const added = root;
+          setAddedMounts((m) => (m.includes(added) ? m : [...m, added]));
+        }
+        navigateTo(folder, { select: select ?? null, root });
+      },
+    };
   }
 
   const goBack = () => {
@@ -578,8 +670,18 @@ export function RemoteFileBrowser({
   };
 
   const isFavorite = !!currentPath && (favorites ?? []).includes(currentPath);
-  const size = savedSize ?? DEFAULT_SIZE;
+  const size = liveSize ?? savedSize ?? defaultSize ?? DEFAULT_SIZE;
   const noMounts = mounts.length === 0;
+  const sidebarWidth = liveSidebar ?? savedSidebarWidth ?? SIDEBAR.default;
+  // The inspector never takes the browser below its minimum: it narrows, then hides.
+  const inspectorRoom = size.width - Math.max(MIN_MAIN, sidebarWidth + MIN_CONTENT);
+  const inspectorWidth = Math.min(liveInspector ?? savedInspectorWidth ?? INSPECTOR.default, inspectorRoom);
+  const showInspector = !!inspector && inspectorOpen && !noMounts && inspectorWidth >= INSPECTOR.min;
+  const mainWidth = size.width - (showInspector ? inspectorWidth : 0);
+  const selection: BrowserSelection = {
+    selected: selected && selectedEntry ? { path: selected, entry: selectedEntry } : null,
+    folder: currentPath,
+  };
 
   return (
     <Dialog
@@ -591,18 +693,29 @@ export function RemoteFileBrowser({
       <DialogContent
         showCloseButton={false}
         onKeyDown={onKeyDown}
-        // Fixed size whatever the folder holds; drag-resizable, and the size
-        // is remembered. inset-0 + m-auto centers it without the default
-        // translate, so the resize handle tracks the pointer.
-        style={{ width: size.width, height: size.height }}
-        className="inset-0 m-auto translate-x-0 translate-y-0 min-w-[560px] min-h-[380px] max-w-[96vw] sm:max-w-[96vw] max-h-[92vh] resize overflow-hidden p-0 gap-0 flex flex-col"
-        onPointerUp={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          if (Math.abs(r.width - size.width) > 2 || Math.abs(r.height - size.height) > 2) {
-            setSize({ width: Math.round(r.width), height: Math.round(r.height) });
-          }
+        // Start in the listing, where the arrow keys and Enter act, not on
+        // whichever button comes first.
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          contentRef.current?.focus();
         }}
+        // Fixed size whatever the folder holds; resizable from any edge or
+        // corner, and the size is remembered. inset-0 + m-auto centers it
+        // without the default translate, so an edge tracks the pointer.
+        style={{ width: size.width, height: size.height }}
+        className="inset-0 m-auto translate-x-0 translate-y-0 max-w-[96vw] sm:max-w-[96vw] max-h-[92vh] overflow-hidden p-0 gap-0 flex flex-col"
       >
+        <ResizeHandles
+          size={size}
+          min={MIN_SIZE}
+          onResize={setLiveSize}
+          onDone={(next) => {
+            setLiveSize(null);
+            const fitted = clampWindowSize(next, MIN_SIZE, { width: window.innerWidth, height: window.innerHeight });
+            if (source) setSizeFor(source.key, fitted);
+            else setSize(fitted);
+          }}
+        />
         <DialogTitle className="sr-only">{title ?? "Browse Worker Files"}</DialogTitle>
         <DialogDescription className="sr-only">
           {source
@@ -611,10 +724,13 @@ export function RemoteFileBrowser({
               ? "Files on this worker"
               : "Choose a file or folder on the worker"}
         </DialogDescription>
+        {/* The browser, and beside it (for the window's whole height) the details pane. */}
+        <div className="flex flex-1 min-h-0">
+          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {banner}
 
         {/* Toolbar */}
-        <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-border shrink-0">
+        <div className="flex items-center gap-2 px-3 py-2 border-b border-border shrink-0">
           <Button variant="ghost" size="icon-xs" aria-label="Back" disabled={back.length === 0} onClick={goBack}>
             <ChevronLeft />
           </Button>
@@ -733,7 +849,7 @@ export function RemoteFileBrowser({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          <div className="relative w-44 min-w-[6rem] shrink">
+          <div className="relative w-36 min-w-[6rem] shrink">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               ref={searchRef}
@@ -760,11 +876,35 @@ export function RemoteFileBrowser({
               </button>
             )}
           </div>
+
+          {inspector && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={inspectorOpen ? "Hide the details pane" : "Show the details pane"}
+              aria-pressed={inspectorOpen}
+              title={
+                inspectorOpen
+                  ? showInspector
+                    ? "Hide the details pane"
+                    : "The window is too narrow for the details pane"
+                  : "Show the details pane"
+              }
+              className={cn(showInspector && "bg-accent text-foreground")}
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+            >
+              <PanelRight />
+            </Button>
+          )}
         </div>
 
         <div className="flex flex-1 min-h-0">
           {/* Sidebar */}
-          <nav className="w-48 shrink-0 overflow-y-auto border-r border-border bg-muted/20 px-2 py-2 text-xs space-y-3" aria-label="Sidebar">
+          <nav
+            className="shrink-0 overflow-y-auto bg-muted/20 px-2 py-3 text-xs space-y-4"
+            style={{ width: sidebarWidth }}
+            aria-label="Sidebar"
+          >
             {(favorites ?? []).length > 0 && (
               <SidebarSection title="Favorites">
                 {(favorites ?? []).map((p) => (
@@ -822,9 +962,22 @@ export function RemoteFileBrowser({
               ))}
             </SidebarSection>
           </nav>
+          <PaneSplitter
+            side="left"
+            label="Resize the sidebar"
+            width={sidebarWidth}
+            min={SIDEBAR.min}
+            max={Math.min(SIDEBAR.max, mainWidth - MIN_CONTENT)}
+            onResize={setLiveSidebar}
+            onDone={(w) => {
+              setLiveSidebar(null);
+              setSidebarWidth(w);
+            }}
+          />
 
           {/* Content */}
-          <div ref={contentRef} className="flex-1 min-w-0 flex flex-col">
+          {/* Focusable so the keys work as the window opens; it shows no ring of its own (the selected row is the cue). */}
+          <div ref={contentRef} tabIndex={-1} style={{ outline: "none" }} className="@container flex-1 min-w-0 flex flex-col">
             {notice && (
               <div className="flex items-center gap-2 border-b border-border bg-yellow-500/10 px-3 py-1.5 text-[11px] text-yellow-200">
                 <span className="flex-1">{notice}</span>
@@ -888,7 +1041,7 @@ export function RemoteFileBrowser({
                     </div>
                   );
                 })}
-                {selectedEntry && !selectedEntry.isDir && selected && (
+                {!showInspector && selectedEntry && !selectedEntry.isDir && selected && (
                   <div className="w-64 shrink-0 p-4 flex flex-col items-center gap-2 text-center text-xs">
                     <KindIcon entry={selectedEntry} className="h-16 w-16 mt-4" />
                     <p className="font-medium break-all">{selectedEntry.name}</p>
@@ -937,19 +1090,19 @@ export function RemoteFileBrowser({
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto">
-                <div className="sticky top-0 z-[1] grid grid-cols-[minmax(0,1fr)_10.5rem_5.5rem_7rem] gap-2 border-b border-border bg-background px-3 py-1 text-[11px] text-muted-foreground">
+                <div className={cn("sticky top-0 z-[1] gap-3 border-b border-border bg-background px-4 py-1.5 text-[11px] text-muted-foreground", LIST_GRID)}>
                   {(
                     [
-                      ["name", "Name"],
-                      ["modified", "Date Modified"],
-                      ["size", "Size"],
-                      ["kind", "Kind"],
-                    ] as [SortKey, string][]
-                  ).map(([key, label]) => (
+                      ["name", "Name", ""],
+                      ["modified", "Date Modified", LIST_DATE],
+                      ["size", "Size", ""],
+                      ["kind", "Kind", LIST_KIND],
+                    ] as [SortKey, string, string][]
+                  ).map(([key, label, when]) => (
                     <button
                       key={key}
                       type="button"
-                      className={cn("text-left hover:text-foreground", sort.key === key && "text-foreground font-medium")}
+                      className={cn("truncate text-left hover:text-foreground", when, sort.key === key && "text-foreground font-medium")}
                       onClick={() =>
                         setSort(sort.key === key ? { ...sort, dir: sort.dir === "asc" ? "desc" : "asc" } : { ...sort, key, dir: "asc" })
                       }
@@ -960,7 +1113,7 @@ export function RemoteFileBrowser({
                   ))}
                 </div>
                 <FolderBody listing={current} empty={currentEntries.length === 0} query={query} onMore={() => currentPath && load(currentPath)}>
-                  <div className="px-1 py-1">
+                  <div className="px-2 py-1.5">
                     {currentEntries.map((e) => {
                       const path = joinPath(currentPath!, e.name);
                       return (
@@ -974,9 +1127,9 @@ export function RemoteFileBrowser({
                           onDoubleClick={() => activate(currentPath!, e)}
                           columns={
                             <>
-                              <span className="text-muted-foreground truncate">{formatModified(e.modified)}</span>
-                              <span className="text-muted-foreground">{e.isDir ? "—" : e.size != null ? formatSize(e.size) : ""}</span>
-                              <span className="text-muted-foreground truncate">{KIND_LABELS[fileKind(e)]}</span>
+                              <span className={cn("text-muted-foreground truncate", LIST_DATE)}>{formatModified(e.modified)}</span>
+                              <span className="text-muted-foreground truncate">{e.isDir ? "—" : e.size != null ? formatSize(e.size) : ""}</span>
+                              <span className={cn("text-muted-foreground truncate", LIST_KIND)}>{KIND_LABELS[fileKind(e)]}</span>
                             </>
                           }
                         />
@@ -987,10 +1140,37 @@ export function RemoteFileBrowser({
               </div>
             )}
           </div>
+
+        </div>
+          </div>
+
+          {showInspector && (
+            <>
+              <PaneSplitter
+                side="right"
+                label="Resize the details pane"
+                width={inspectorWidth}
+                min={INSPECTOR.min}
+                max={Math.min(INSPECTOR.max, inspectorRoom)}
+                onResize={setLiveInspector}
+                onDone={(w) => {
+                  setLiveInspector(null);
+                  setInspectorWidth(w);
+                }}
+              />
+              <aside
+                className="shrink-0 overflow-y-auto bg-muted/10 text-xs"
+                style={{ width: inspectorWidth }}
+                aria-label="Details"
+              >
+                {inspector(selection)}
+              </aside>
+            </>
+          )}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center gap-3 px-3 py-2 border-t border-border shrink-0 text-[11px]">
+        <div className="flex items-center gap-3 px-4 py-2.5 border-t border-border shrink-0 text-[11px]">
           <div className="min-w-0 flex-1">
             <StartTruncate
               text={shownPath(selected ?? currentPath ?? "")}
@@ -1026,7 +1206,7 @@ export function RemoteFileBrowser({
 function SidebarSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</p>
+      <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{title}</p>
       <div className="space-y-px">{children}</div>
     </div>
   );
@@ -1050,7 +1230,7 @@ function SidebarItem({
   return (
     <div
       className={cn(
-        "group flex items-center gap-1.5 rounded-md px-2 py-1 cursor-pointer",
+        "group flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer",
         active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
       )}
       title={title}
@@ -1106,8 +1286,8 @@ function EntryRow({
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       className={cn(
-        "items-center gap-2 rounded px-2 py-1 text-xs",
-        columns ? "grid grid-cols-[minmax(0,1fr)_10.5rem_5.5rem_7rem]" : "flex",
+        "items-center rounded-md px-2 py-1.5 text-xs",
+        columns ? cn("gap-3", LIST_GRID) : "flex gap-2",
         !enabled ? "opacity-40 cursor-default" : "cursor-pointer",
         selected ? (dimSelected ? "bg-accent" : "bg-primary/15 text-foreground") : enabled && "hover:bg-accent/50",
       )}
@@ -1116,9 +1296,18 @@ function EntryRow({
         <KindIcon entry={entry} className="h-4 w-4" />
         <MiddleTruncate text={entry.name} />
         {badge && (
-          <span className="shrink-0 rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
-            {badge}
-          </span>
+          <>
+            {/* In a narrow listing the name matters more: the note shrinks to a dot. */}
+            <span className="hidden shrink-0 rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400 @[30rem]:inline-block">
+              {badge}
+            </span>
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 @[30rem]:hidden"
+              role="img"
+              aria-label={badge}
+              title={badge}
+            />
+          </>
         )}
       </span>
       {columns}
@@ -1214,6 +1403,8 @@ function MiddleTruncate({ text, className }: { text: string; className?: string 
   );
 }
 
+/** The bar's own left and right padding (`px-1`), which crumbs can't use. */
+const CRUMBS_PADDING = 8;
 /** Room always left after the crumbs: the place to click to type a folder. */
 const CRUMBS_BLANK = 16;
 /** Width of the "…" button that holds the folders folded away, with its chevron. */
@@ -1254,7 +1445,7 @@ function Breadcrumbs({
     // No layout (a test's DOM): nothing to fold.
     const count =
       box && box.clientWidth > 0
-        ? foldedCrumbCount(widths.current, box.clientWidth - CRUMBS_BLANK, CRUMBS_MORE)
+        ? foldedCrumbCount(widths.current, box.clientWidth - CRUMBS_PADDING - CRUMBS_BLANK, CRUMBS_MORE)
         : 0;
     setFit((prev) => (prev?.key === key && prev.folded === count ? prev : { key, folded: count }));
   }, [key]);
@@ -1345,6 +1536,26 @@ function Breadcrumbs({
       })}
       <span className="flex-1 self-stretch" style={{ minWidth: CRUMBS_BLANK - 8 }} onClick={onEdit} />
     </div>
+  );
+}
+
+/**
+ * A path that wraps where its folders meet, not in the middle of a name
+ * (a browser sees no place to break in `C:\Users\name\videos`). For a path
+ * shown whole, over as many lines as it takes.
+ */
+export function WrappingPath({ text, className }: { text: string; className?: string }) {
+  // Each folder with the separator after it (no lookbehind: older WebKit lacks it).
+  const parts = text.match(/[^\\/]*[\\/]?/g)?.filter(Boolean) ?? [text];
+  return (
+    <span className={cn("[overflow-wrap:anywhere]", className)}>
+      {parts.map((part, i) => (
+        <span key={i}>
+          {part}
+          {i < parts.length - 1 && <wbr />}
+        </span>
+      ))}
+    </span>
   );
 }
 

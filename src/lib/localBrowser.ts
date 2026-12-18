@@ -108,6 +108,30 @@ export async function isLocalDir(browserPath: string): Promise<boolean> {
   }
 }
 
+/**
+ * The deepest folder of `browserPath`'s own chain that exists, looking at most
+ * `maxUp` levels above it, or null when none of them does (the drive or share
+ * isn't there). Says where a path that leads nowhere stops being real. The
+ * levels are asked about at once: on a network drive each is a round trip.
+ */
+export async function deepestExistingFolder(browserPath: string, maxUp = 10): Promise<string | null> {
+  const chain: string[] = [];
+  const root = rootOf(browserPath);
+  let at = browserPath;
+  for (let i = 0; i <= maxUp; i++) {
+    chain.push(at);
+    if (at === root) break;
+    const cut = at.lastIndexOf("/");
+    // The level above, never above the root (a drive, a share or `/`).
+    const parent = cut < root.length ? root : at.slice(0, cut) || "/";
+    if (parent === at || parent.length < root.length) break;
+    at = parent;
+  }
+  const found = await Promise.all(chain.map((p) => isLocalDir(p)));
+  const i = found.indexOf(true);
+  return i >= 0 ? chain[i] : null;
+}
+
 /** The drives (or `/`) and the home folder, as browser paths. */
 export async function localRoots(): Promise<{ roots: string[]; home: string | null }> {
   const r = await invoke<{ roots: string[]; home: string | null }>(sleapCmd("list_roots"));
@@ -209,4 +233,11 @@ export const NAME_MATCH_LABELS: Record<NameMatch, string> = {
   same: "Same name",
   "same-stem": "Same name, other format",
   related: "Related name",
+};
+
+/** The same, short enough to sit beside a file's name in a list. */
+export const NAME_MATCH_SHORT: Record<NameMatch, string> = {
+  same: "Same name",
+  "same-stem": "Other format",
+  related: "Related",
 };

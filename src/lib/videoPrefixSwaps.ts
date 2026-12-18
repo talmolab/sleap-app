@@ -87,3 +87,47 @@ export function mergeVideoPrefixSwap(
   );
   return [swap, ...deduped].slice(0, MAX_VIDEO_PREFIX_SWAPS);
 }
+
+/**
+ * Given a video path as originally stored (`oldPath`) and the absolute path the
+ * user just located it at (`newPath`), derive the leading-prefix substitution
+ * that maps one to the other: the longest common trailing run of path segments
+ * is the unchanged tail, and the differing heads are `oldPrefix` → `newPrefix`.
+ *
+ * Port of SLEAP-python's `find_changed_subpath` (`sleap/io/pathutils.py`): once
+ * one moved video is located, the same head swap usually relocates its siblings.
+ * `oldPrefix` is `""` when the stored path was fully relative (the whole path is
+ * the common tail) — i.e. "prepend `newPrefix` to the relative siblings".
+ *
+ * Returns null when the basenames don't line up (user picked an unrelated file —
+ * don't propagate) or the swap is a no-op. Separator-insensitive (compares on
+ * `/`). Also exported from `resolveVideos.ts`, where it used to live.
+ */
+export function computePrefixSwap(
+  oldPath: string,
+  newPath: string
+): { oldPrefix: string; newPrefix: string } | null {
+  const oldParts = oldPath.replace(/\\/g, "/").split("/");
+  const newParts = newPath.replace(/\\/g, "/").split("/");
+
+  let common = 0;
+  let oi = oldParts.length - 1;
+  let ni = newParts.length - 1;
+  while (oi >= 0 && ni >= 0 && oldParts[oi] === newParts[ni]) {
+    common++;
+    oi--;
+    ni--;
+  }
+
+  // Basenames must match: otherwise the user located a differently-named file
+  // (a rename), which shouldn't relocate siblings.
+  if (common === 0) return null;
+
+  const oldPrefix = oldParts.slice(0, oldParts.length - common).join("/");
+  const newPrefix = newParts.slice(0, newParts.length - common).join("/");
+
+  // No-op swap (paths already agree up to the shared tail).
+  if (oldPrefix === newPrefix) return null;
+
+  return { oldPrefix, newPrefix };
+}
