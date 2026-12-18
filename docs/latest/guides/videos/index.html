@@ -1390,6 +1390,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="When videos move">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-locate-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The Locate window
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2528,6 +2545,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="When videos move">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-locate-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The Locate window
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2751,9 +2785,15 @@ is set to 30 fps), times a playback speed from 0.25× to 8×. A high-speed video
 <p>To make stepping and playback instant, each open video keeps recently decoded
 frames in memory and decodes a little ahead of where you are. A decoded frame
 is uncompressed (4 bytes per pixel), so this is where most of the viewer's
-memory goes: 120 frames of a 1600×960 video is about 700 MB, and every video you
-have viewed in a project keeps its own. On a computer that runs short of memory,
-lower these under <strong>Preferences ▸ Navigation &amp; playback ▸ Memory &amp; read-ahead</strong>:</p>
+memory goes: 120 frames of a 1600×960 video is about 700 MB, and every open video
+keeps its own. SLEAP keeps the video you are viewing and the two you viewed
+before it open, and closes the others; a closed one opens again when you go back
+to it. (Image sequences, TIFF stacks and embedded frames stay open.) One total
+bounds the frames of all open videos: past it, the video you viewed longest ago
+gives up its frames first, and decodes them again when you come back to it. The
+video you are viewing is never trimmed by the total. On a computer that runs
+short of memory, lower these under
+<strong>Preferences ▸ Navigation &amp; playback ▸ Memory &amp; read-ahead</strong>:</p>
 <table>
 <thead>
 <tr>
@@ -2767,6 +2807,11 @@ lower these under <strong>Preferences ▸ Navigation &amp; playback ▸ Memory &
 <td><strong>Frames kept in memory</strong></td>
 <td>120</td>
 <td>Decoded frames each open MP4, MOV, MKV, WebM or AVI video keeps. The row shows what that costs for the open video.</td>
+</tr>
+<tr>
+<td><strong>Memory for all videos</strong></td>
+<td>2048 MB</td>
+<td>Decoded frames all open videos keep together, image sequences and TIFF stacks included. The row shows how many videos like the open one that holds.</td>
 </tr>
 <tr>
 <td><strong>Frames decoded ahead</strong></td>
@@ -2790,10 +2835,10 @@ lower these under <strong>Preferences ▸ Navigation &amp; playback ▸ Memory &
 </tr>
 </tbody>
 </table>
-<p>The two toggles apply right away. The sizes are set when a video is opened, so
-a change applies to videos opened from then on: reopen the project to apply it
-to the ones already open. Videos opened from a URL, embedded frames and image
-sequences use built-in sizes.</p>
+<p>Every setting applies right away, to the videos already open too: a smaller
+size frees the frames over it at once. Image sequences keep built-in sizes of
+their own and count toward the total. Frames embedded in a project file are not
+cached, so none of this applies to them.</p>
 <h2 id="codecs">Codecs<a class="headerlink" href="#codecs" title="Permanent link">&para;</a></h2>
 <p>WebCodecs decodes, at 8-bit:</p>
 <ul>
@@ -2919,12 +2964,71 @@ on another machine, and those paths stop resolving.</p>
 <li><strong>File ▸ Replace Videos… ▸ <em>(video name)</em></strong>, or <strong>Replace Video</strong> in the
   <strong>Videos</strong> panel, re-points one video at a new file.</li>
 <li><strong>Locate All Missing</strong> in the <strong>Videos</strong> panel (shown only when videos are
-  missing) finds them all at once. In Chrome / Edge you pick one folder and the
-  app matches each missing video by file name anywhere inside it; elsewhere you
-  pick the files.</li>
-<li>The app also looks for the file near the project and next to the old path
-  before asking you.</li>
+  missing) finds them all at once. You pick one folder (in the desktop app and
+  in Chrome / Edge) and the app matches each missing video by file name
+  anywhere inside it; in other browsers you pick the files.</li>
+<li>The app also looks for the file before asking you: at the old path, near the
+  project, and wherever the old path lands when re-rooted above the project. A
+  project written on a cluster as <code>/mnt/storage/lab/data/run1/a.mp4</code> and opened
+  from <code>V:\lab\results\run1\a.slp</code> finds its video at
+  <code>V:\lab\data\run1\a.mp4</code>, because both paths go through <code>lab</code>. How the path
+  changed is remembered (<a href="../preferences/">Preferences ▸ Files</a>), so the next
+  project from the same place finds its videos on the first try.</li>
 </ul>
+<h3 id="the-locate-window">The Locate window<a class="headerlink" href="#the-locate-window" title="Permanent link">&para;</a></h3>
+<p>When the app can't find a video itself, <strong>Locate</strong> (desktop) opens its own
+window in place of the system's file dialog. The top names the file and the
+path it was <strong>last seen at</strong>, which you can copy. The rest is a file browser
+with two additions.</p>
+<p><strong>Found nearby</strong>, at the top of the sidebar, lists files of that name found
+near the project, where you located the last video, and where a remembered
+path fix points. They are named by their folders, best first: one in folders
+named as in the project has a green icon. Click one to see it; the <strong>×</strong> on a
+row takes it off the list. A video with the same name in another format
+(<code>clip.avi</code> for <code>clip.mp4</code>) is listed too, with its extension; other files of
+that name, like <code>clip.slp</code> or <code>clip.png</code>, are not. When one file stands out it
+is shown as the window opens (shown, not chosen). <strong>Search</strong> under the list
+looks through the folder on screen and everything under it, for up to 15
+seconds.</p>
+<p><strong>The details pane</strong>, at the right, is about the file selected:</p>
+<ul>
+<li>A <strong>preview</strong>: a video's first frame, or for a <code>.slp</code> file a labeled frame
+  with its poses, a slider through its frames, and what the file holds. The
+  file is not opened in the project.</li>
+<li><strong>Whether it looks like the video</strong>, in a line: <em>looks like the same video</em>,
+  <em>probably the same</em>, <em>can't tell</em>, or <em>looks like a different video</em>. The
+  app compares the name, the video's own length and frame size with what the
+  project stores, and the folder names. What speaks against a file is spelled
+  out; <strong>What was checked</strong> lists everything.</li>
+<li><strong>The other missing videos.</strong> Locating one video shows how its path changed
+  (<code>/mnt/vast/lab</code> became <code>V:\lab</code>). The project's other missing videos are
+  looked for where the same change would put them, and listed as found or
+  not. <strong>Locate them too</strong> is ticked unless the file looks like a different
+  video.</li>
+<li><strong>Path fix</strong> unfolds the change itself: what was replaced by what, <strong>Edit</strong>,
+  and whether to <strong>remember it on this computer</strong> so other projects stored
+  under the same place open without asking. Remembered fixes are listed in
+  Preferences ▸ Files.</li>
+</ul>
+<p>The button says what it does: <strong>Locate Video</strong>, or <strong>Locate 3 Videos</strong> when
+the others found the same way are located with it, and the line beside it
+says so.</p>
+<p><strong>Why wasn't it found?</strong> unfolds the places the app already looked and what
+sent it there, each path shown as far as it exists with the missing part
+struck through. A remembered path fix that was tried is named there, with
+<strong>Forget</strong>. Under it you can try a path fix by hand: replace the start of the
+stored path with a folder here, and the app says whether the file is there.</p>
+<p>The browser's path bar takes a pasted folder written either way
+(<code>C:\data\videos</code>, <code>\\nas\share\videos</code>, with or without quotes). The
+window resizes from any edge or corner, the dividers between its panes drag,
+and the details pane hides from the toolbar; all of it is remembered.
+<strong>System Dialog…</strong> opens the system's file dialog instead. In a browser the
+app can't list your folders, so there the browser's own file picker is used.</p>
+<p><strong>Locate All Missing</strong> uses the same window to choose a folder. The details
+pane lists the missing videos, and <strong>See what this folder finds</strong> runs the
+search before you choose, marking each video found or not.</p>
+<p>When a project opens and videos are found through a remembered path fix, the
+"Auto-resolved" message says so and names the fix.</p>
 <p>For remote jobs there is a dedicated <strong>path resolution</strong> dialog that maps every
 file the job needs onto a path the worker can see — including auto-detecting the
 rest of a folder and cascade-filling once it works out the prefix difference. See
@@ -2952,12 +3056,63 @@ a live preview before rendering.</p>
 <li><strong>Every frame is written</strong> by default. Turn off <strong>Include unlabeled frames
   in range</strong> to write only frames with instances, back to back, as older SLEAP
   did.</li>
-<li><strong>Quality</strong> holds a constant quality where the encoder supports it (H.264
-  QP 30 / 25 / 20 / 15 for Low / Medium / High / Very high), so fast motion
-  stays sharp. Where it doesn't, Quality sets a bitrate from the clip's size
-  and frame rate. <strong>Advanced encoding</strong> sets a QP or a target bitrate
-  (variable or constant) directly, the key-frame interval, and whether to
-  prefer the GPU or software encoder.</li>
+<li><strong>Scale (%)</strong> sets the output size; the pixel size it gives is shown under
+  it. 100% (the source size) is the default.</li>
+<li>
+<p><strong>Encoding (H.264)</strong> applies to every clip. The defaults (constant QP 20,
+  High profile, a key frame every 2 s) give a clean clip without touching
+  anything. The options match ffmpeg's, and the dialog shows the ffmpeg
+  options that ask for the same thing:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>ffmpeg</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Rate control: <strong>Constant quality</strong></td>
+<td><code>-qp</code></td>
+<td>Every frame gets the same quantizer (0–51). Lower is sharper and larger; 18–23 looks clean</td>
+</tr>
+<tr>
+<td>Rate control: <strong>Target bitrate</strong>, VBR or CBR</td>
+<td><code>-b:v</code> (CBR: also <code>-maxrate</code>, <code>-bufsize</code>)</td>
+<td>Aim for a bitrate, varying it with the content or holding it constant</td>
+</tr>
+<tr>
+<td><strong>Key frame every (s)</strong></td>
+<td><code>-g</code> (in frames)</td>
+<td>Seconds between key frames; 0 makes every frame one</td>
+</tr>
+<tr>
+<td><strong>Profile</strong></td>
+<td><code>-profile:v</code></td>
+<td>High, Main or Baseline. The level is picked from the size, frame rate and bitrate, as ffmpeg does without <code>-level</code></td>
+</tr>
+<tr>
+<td><strong>Encoder</strong></td>
+<td><code>h264_videotoolbox</code>, <code>libopenh264</code>, …</td>
+<td>Prefer the GPU or the software encoder</td>
+</tr>
+<tr>
+<td><strong>Frame rate</strong> (per clip)</td>
+<td><code>-r</code></td>
+<td>Playback rate of the clip</td>
+</tr>
+</tbody>
+</table>
+<p>Clips are encoded by the browser's or the system's H.264 encoder (the
+same one in the desktop app), not by ffmpeg. That is why there is no
+CRF, no speed presets (<code>-preset</code>, <code>-tune</code>) and no B-frames, and why the
+output is always 8-bit 4:2:0 (<code>-pix_fmt yuv420p</code>). Some encoders can't
+hold a constant QP (the software encoder in Chrome and Edge, for
+example). There <strong>Constant quality</strong> sets the bitrate that QP typically
+needs for the clip's size and frame rate, and the dialog says so. A
+profile the encoder doesn't support can't be picked.</p>
+</li>
 </ul>
 
 
