@@ -1178,6 +1178,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#large-predictions-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Large predictions files
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#multiple-videos" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2374,6 +2385,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#large-predictions-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Large predictions files
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#multiple-videos" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2574,6 +2596,22 @@ Graph</strong>, or <strong>Preferences ▸ Navigation &amp; playback ▸ Show se
 last two bring it back).</p>
 <p>Spikes in point displacement and dips in min centroid proximity are where
 tracking breaks — jump there and check.</p>
+<h2 id="large-predictions-files">Large predictions files<a class="headerlink" href="#large-predictions-files" title="Permanent link">&para;</a></h2>
+<p>A predictions file with many nodes and many frames is mostly poses: a
+747-node skeleton over 120,000 frames is 2.3 GB of them. The desktop app opens
+such a project from its small tables (frames, instances, videos, skeleton) in
+a few seconds, and reads the poses in the background. The status bar shows
+<strong>Loading poses</strong> with a percentage until they are all in.</p>
+<ul>
+<li>You can move around right away. The frames around the playhead are read
+  first, so a frame you jump to gets its poses within a moment; until then it
+  shows the image without them.</li>
+<li>Editing, saving and exporting wait for the rest of the poses, with a
+  message saying so.</li>
+<li>Over a network drive only the parts of the file being read cross the wire.</li>
+</ul>
+<p>This applies to projects saved in SLP format 3.0 (sleap-io 0.10 and later)
+over 64 MB. Files in the older layout are read in full before they open.</p>
 <h2 id="multiple-videos">Multiple videos<a class="headerlink" href="#multiple-videos" title="Permanent link">&para;</a></h2>
 <p>Projects can hold many videos. The <strong>Videos</strong> panel lists them; switch with:</p>
 <table>
