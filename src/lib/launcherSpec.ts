@@ -21,6 +21,7 @@ import {
 } from "@/stores/trainingStore";
 import { detectVideoChannels, resolveInputChannels } from "@/lib/modelStats";
 import { formatRunTimestamp } from "@/lib/timestamp";
+import { modelTypeForHeadKeys } from "@/lib/models/pipelines";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
 import type { InferenceConfig } from "@/stores/inferenceStore";
 
@@ -145,28 +146,6 @@ export function buildRunInferenceSpecs(
   );
 }
 
-/** Reverses `slotToHeadType`'s forward mapping (trainingProfiles.ts) for the head-type sets `getConfigSlots` can actually produce. */
-const HEAD_TYPES_TO_MODEL_TYPE: Array<{ headTypes: string[]; modelType: ModelType }> = [
-  { headTypes: ["centroid", "centered_instance"], modelType: "top_down" },
-  { headTypes: ["single_instance"], modelType: "single_animal" },
-  { headTypes: ["centroid"], modelType: "centroid" },
-  { headTypes: ["bottomup"], modelType: "bottom_up" },
-  { headTypes: ["multi_class_bottomup"], modelType: "bottom_up_id" },
-  { headTypes: ["centroid", "multi_class_topdown"], modelType: "top_down_id" },
-  // Box models: a config's head key is the detector style. A centered-instance
-  // model after a detector always crops to boxes (it can't follow a centroid).
-  { headTypes: ["bbox_centernet"], modelType: "bbox" },
-  { headTypes: ["bbox_ssd"], modelType: "bbox" },
-  { headTypes: ["bbox_detr"], modelType: "bbox" },
-  { headTypes: ["bbox_centernet", "centered_instance"], modelType: "top_down_bbox" },
-  { headTypes: ["bbox_ssd", "centered_instance"], modelType: "top_down_bbox" },
-  { headTypes: ["bbox_detr", "centered_instance"], modelType: "top_down_bbox" },
-  { headTypes: ["bbox_centernet", "multi_class_topdown"], modelType: "top_down_bbox_id" },
-  { headTypes: ["bbox_ssd", "multi_class_topdown"], modelType: "top_down_bbox_id" },
-  { headTypes: ["bbox_detr", "multi_class_topdown"], modelType: "top_down_bbox_id" },
-  { headTypes: ["embedding"], modelType: "embedding" },
-];
-
 /**
  * Reverses `slotToHeadType` from a run's ordered head-type list (one per
  * sibling job, `run.index` order) to the pipeline `ModelType` — shared by
@@ -176,10 +155,7 @@ const HEAD_TYPES_TO_MODEL_TYPE: Array<{ headTypes: string[]; modelType: ModelTyp
  * `null`/fallback guess there is harmless.
  */
 export function inferModelType(headTypes: string[]): ModelType | null {
-  const match = HEAD_TYPES_TO_MODEL_TYPE.find(
-    (m) => m.headTypes.length === headTypes.length && m.headTypes.every((h, i) => h === headTypes[i]),
-  );
-  return match?.modelType ?? null;
+  return modelTypeForHeadKeys(headTypes);
 }
 
 /**

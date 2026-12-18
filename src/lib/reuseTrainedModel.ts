@@ -102,7 +102,8 @@ export function reuseCandidatesForSlot(
 ): ReuseCandidate[] {
   const headType = slotToHeadType(modelType, slot);
   return scanned
-    .filter((m) => headTypeMatches(headType, m))
+    // A run sleap-nn can't load (only last.ckpt so far) can't stand in for a stage.
+    .filter((m) => m.runnable !== false && headTypeMatches(headType, m))
     .map((m) => ({
       model: {
         path: m.path,
@@ -256,7 +257,7 @@ export async function reusedModelsStartProblem(
         return `The trained model picked for ${label(slot)} is no longer there (${stored.path}). Pick it again, or uncheck "Use a trained model".`;
       }
       if (!info.hasCheckpoint) {
-        return `The trained model picked for ${label(slot)} has no checkpoint (.ckpt) anymore (${stored.path}).`;
+        return `The trained model picked for ${label(slot)} has no checkpoint sleap-nn can load (best.ckpt) anymore (${stored.path}).`;
       }
       current = info;
     }
@@ -417,7 +418,8 @@ export async function readModelFolder(
   }
   let hasCheckpoint = false;
   try {
-    hasCheckpoint = (await fs.readDir(path)).some((e) => !e.isDirectory && e.name.endsWith(".ckpt"));
+    // What sleap-nn loads from a model folder: best.ckpt, or model.safetensors.
+    hasCheckpoint = (await fs.readDir(path)).some((e) => !e.isDirectory && (e.name === "best.ckpt" || e.name === "model.safetensors"));
   } catch {
     // Can't list it: treat as no checkpoint.
   }

@@ -14,6 +14,7 @@ import { getConfigSlots, type ModelProgress, type ModelType, type TrainingConfig
 import { exportableSkeletons } from "@/lib/exportSkeletonChoice";
 import { skeletonFileTag, skeletonLabel } from "@/lib/multiSkeletonInference";
 import { sameSkeletonStructure } from "@/lib/skeletonStructure";
+import { TRAINING_MODEL_TYPE_LABELS } from "@/lib/models/pipelines";
 
 /** One skeleton's run in a queue (what `startTraining` gets as `skeletonRun`). */
 export interface SkeletonRun {
@@ -54,18 +55,7 @@ export interface SkeletonEntrySettings {
 }
 
 /** Model type names as the Training panel lists them. */
-export const TRAINING_MODEL_TYPE_LABELS: Record<ModelType, string> = {
-  single_animal: "Single Animal",
-  top_down: "Top-Down",
-  bottom_up: "Bottom-Up",
-  top_down_id: "Top-Down + ID",
-  bottom_up_id: "Bottom-Up + ID",
-  bbox: "Box Detector",
-  top_down_bbox: "Top-Down (Box Crops)",
-  top_down_bbox_id: "Top-Down + ID (Box Crops)",
-  embedding: "Re-ID Embedding",
-  centroid: "Centroid only",
-};
+export { TRAINING_MODEL_TYPE_LABELS };
 
 export function trainingModelTypeLabel(modelType: string): string {
   return TRAINING_MODEL_TYPE_LABELS[modelType as ModelType] ?? modelType;
@@ -127,9 +117,9 @@ export function buildSkeletonTrainingQueue(
     const warning = problem
       ? null
       : nodeCount === 1 && NEEDS_BODY.has(modelType)
-        ? `${trainingModelTypeLabel(modelType)} crops or boxes each animal's body; a 1-node skeleton has none. Centroid only predicts its point.`
+        ? `${trainingModelTypeLabel(modelType)} crops or boxes each animal's body; a 1-node skeleton has none. Centroid Only predicts its point.`
         : nodeCount > 1 && modelType === "centroid"
-          ? `Centroid only predicts one point per animal, not its ${nodeCount} nodes; the Inference panel runs it only for 1-node skeletons.`
+          ? `Centroid Only predicts one point per animal, not its ${nodeCount} nodes; the Inference panel runs it only for 1-node skeletons.`
           : null;
     return { skeleton, name, tag, nodeCount, modelType, userInstances, userFrames, problem, warning };
   });

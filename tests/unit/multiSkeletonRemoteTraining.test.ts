@@ -115,7 +115,7 @@ describe("remote training queue, one run per skeleton", () => {
     expect(st.log.some((l) => l.includes("pellet: skeleton 2 of 2"))).toBe(true);
   });
 
-  it("trains each skeleton with its own settings: the pellet as Centroid only", async () => {
+  it("trains each skeleton with its own settings: the pellet as Centroid Only", async () => {
     const { labels } = setUp();
     const shared = useTrainingStore.getState().config;
     const pellet = {

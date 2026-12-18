@@ -111,7 +111,7 @@ import { setTrainingPanelStart } from "@/stores/trainingPanelStart";
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-/** The model types (Centroid only joins them when training several skeletons). */
+/** The model types (Centroid Only joins them when training several skeletons). */
 const MODEL_TYPE_OPTIONS: { value: ModelType; label: string }[] = (
   ["single_animal", "top_down", "bottom_up", "top_down_id", "bottom_up_id", "bbox", "top_down_bbox", "top_down_bbox_id", "embedding"] as const
 ).map((value) => ({ value, label: TRAINING_MODEL_TYPE_LABELS[value] }));
@@ -1151,7 +1151,7 @@ function TrainingPanelContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
     [multiSkeleton, labels, config, skeletonSettings, settingsSkeleton, skeletonOrder, editSeq],
   );
-  // Give every skeleton settings of its own (a new 1-node one: Centroid only).
+  // Give every skeleton settings of its own (a new 1-node one: Centroid Only).
   const skeletonKey = skeletonQueueEntries.map((e) => `${e.tag}:${e.nodeCount}`).sort().join("|");
   useEffect(() => {
     if (!multiSkeleton) return;
@@ -1179,7 +1179,7 @@ function TrainingPanelContent() {
     if (!pickedSkeletonEntries.includes(settingsEntry)) showSkeletonSettings(pickedSkeletonEntries[0].tag);
   }, [settingsEntry, pickedSkeletonEntries, showSkeletonSettings]);
   // Load the presets of skeletons whose settings lack a config (a new
-  // Centroid only skeleton), so each can start without being shown first.
+  // Centroid Only skeleton), so each can start without being shown first.
   useEffect(() => {
     if (!multiSkeleton) return;
     const todo = Object.entries(skeletonSettings).filter(
@@ -1269,7 +1269,7 @@ function TrainingPanelContent() {
     : multiSkeleton && settingsEntry?.nodeCount === 1
       ? {
           recommended: "centroid",
-          reason: "A 1-node skeleton: Centroid only predicts its point, with one model.",
+          reason: "A 1-node skeleton: Centroid Only predicts its point, with one model.",
           alternatives: ["single_animal"],
         }
       : poseRec;
@@ -2194,7 +2194,7 @@ function TrainingPanelContent() {
               {/* Shared across the centroid/centered-instance split — it's one
                   concept (where to crop), so it lives above that division. */}
               {(() => {
-                // Centroid only: the point it predicts is the centroid's own anchor.
+                // Centroid Only: the point it predicts is the centroid's own anchor.
                 const anchorSlot = config.modelType === "centroid" ? "centroid" : "centered_instance";
                 const ciConfig = config.configs.find((cf) => cf.slot === anchorSlot);
                 // A top-down-box pipeline crops around each predicted box, not an anchor part.

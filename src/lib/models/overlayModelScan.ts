@@ -2,17 +2,16 @@
  * Discover trained sleap-nn models on disk for the overlay picker (#283).
  *
  * On open, the "Set Overlay Models" dialog scans the folder next to the loaded
- * project (and its `models/` subfolder) for trained model dirs — a dir with both
- * a `training_config.yaml` and a `best.ckpt` — and classifies each by head type
- * via {@link detectModelHead}. The Browse… escape hatch classifies a single
- * user-picked dir the same way.
+ * project (and its `models/` subfolder) for model dirs sleap-nn can run, with
+ * the same reader as the Inference panel (`readModelDir`). The Browse… escape
+ * hatch classifies a single user-picked dir the same way.
  *
  * Filesystem access is injectable ({@link ScanFs}) so the assembly logic is
  * unit-testable without the Tauri runtime; the default reader lazily imports
  * `@tauri-apps/plugin-fs` (desktop-only — the overlay is desktop-only anyway).
  */
 
-import { detectModelHead } from "@/lib/models/detectModel";
+import { readModelDir, scanModels, type ModelFsAccess } from "@/lib/modelDiscovery";
 import type { ModelCatalogEntry } from "@/lib/models/overlayModelSelectionCore";
 
 /** Minimal filesystem surface the scan needs (injectable for tests). */
@@ -31,8 +30,6 @@ export interface ClassifiedModelDir {
   trained: boolean;
 }
 
-const CONFIG_FILE = "training_config.yaml";
-const CKPT_FILE = "best.ckpt";
 
 /** The separator this path uses (Windows backslash only when there's no forward slash). */
 function sep(p: string): "\\" | "/" {
@@ -79,59 +76,32 @@ async function defaultFs(): Promise<ScanFs> {
   };
 }
 
-/** Classify one directory as a (possibly untrained / non-model) model dir. */
-export async function classifyModelDir(path: string, fs?: ScanFs): Promise<ClassifiedModelDir> {
-  const io = fs ?? (await defaultFs());
-  const cfgPath = joinPath(path, CONFIG_FILE);
-  const base: ClassifiedModelDir = { path, runName: baseName(path), head: null, trained: false };
-  if (!(await io.exists(cfgPath))) return base;
-  let head: string | null = null;
-  try {
-    head = detectModelHead(await io.readTextFile(cfgPath));
-  } catch {
-    head = null;
-  }
-  const trained = await io.exists(joinPath(path, CKPT_FILE));
-  return { ...base, head, trained };
+/** The model scanner's filesystem, from a {@link ScanFs} (which has no mtimes). */
+function modelFs(io: ScanFs): ModelFsAccess {
+  return { ...io, mtimeMs: async () => 0 };
 }
 
 /**
- * Scan `roots` for trained model dirs, returning one {@link ModelCatalogEntry}
- * per dir that has a `training_config.yaml`, a `best.ckpt`, and a detectable
- * head. Deduped by path; roots that can't be listed are skipped.
+ * Classify one directory as a (possibly untrained / non-model) model dir.
+ * `trained` is whether sleap-nn can run it (`best.ckpt`, safetensors, an export).
+ */
+export async function classifyModelDir(path: string, fs?: ScanFs): Promise<ClassifiedModelDir> {
+  const io = fs ?? (await defaultFs());
+  const m = await readModelDir(path, modelFs(io));
+  return { path, runName: baseName(path), head: m?.headKey ?? null, trained: m?.runnable ?? false };
+}
+
+/**
+ * Scan `roots` for model dirs the overlay can run, one {@link ModelCatalogEntry}
+ * each (the Inference panel's scanner, lib/modelDiscovery.ts). Deduped by
+ * path; roots that can't be listed are skipped.
  */
 export async function scanModelCatalog(
   roots: string[],
   fs?: ScanFs,
 ): Promise<ModelCatalogEntry[]> {
   const io = fs ?? (await defaultFs());
-  const out: ModelCatalogEntry[] = [];
-  const seen = new Set<string>();
-
-  for (const root of roots) {
-    let entries: { name: string; isDirectory: boolean }[];
-    try {
-      entries = await io.readDir(root);
-    } catch {
-      continue; // root missing / unreadable — skip
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory) continue;
-      const path = joinPath(root, entry.name);
-      if (seen.has(path)) continue;
-      const cfgPath = joinPath(path, CONFIG_FILE);
-      if (!(await io.exists(cfgPath))) continue;
-      if (!(await io.exists(joinPath(path, CKPT_FILE)))) continue; // untrained
-      let head: string | null;
-      try {
-        head = detectModelHead(await io.readTextFile(cfgPath));
-      } catch {
-        head = null;
-      }
-      if (!head) continue;
-      seen.add(path);
-      out.push({ path, runName: entry.name, head });
-    }
-  }
-  return out;
+  return (await scanModels(roots, modelFs(io)))
+    .filter((m) => m.kind === "trained" && m.runnable)
+    .map((m) => ({ path: m.path, runName: baseName(m.path), head: m.headKey }));
 }

@@ -189,7 +189,7 @@ describe("local skeleton queue", () => {
     expect(st.models.map((m) => m.label)).toEqual(["pellet · Centroid", "pellet · Centered Instance"]);
   });
 
-  it("each skeleton trains with its own settings: mouse Top-Down, pellet Centroid only", async () => {
+  it("each skeleton trains with its own settings: mouse Top-Down, pellet Centroid Only", async () => {
     const { labels } = makeTwoSkeletonProject();
     useAppStore.getState().setLabels(labels, "arena.slp", "/data/arena.slp");
     const runNames: string[] = [];

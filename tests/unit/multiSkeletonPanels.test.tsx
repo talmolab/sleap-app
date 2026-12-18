@@ -47,8 +47,8 @@ describe("Training panel on a multi-skeleton project", () => {
 
   it("lists the skeletons to train with their order and own model types (layout A)", async () => {
     renderWith(makeTwoSkeletonProject().labels);
-    // The 1-node pellet starts as Centroid only; the mouse keeps the panel's model type.
-    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Centroid only"));
+    // The 1-node pellet starts as Centroid Only; the mouse keeps the panel's model type.
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Centroid Only"));
     expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Top-Down");
     expect(screen.getByTestId("skeleton-queue-position-mouse").textContent).toBe("1");
     expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("2");

@@ -73,7 +73,7 @@ describe("buildSkeletonTrainingQueue", () => {
     const same = buildSkeletonTrainingQueue(labels, "top_down");
     expect(same[1].warning).toMatch(/1-node skeleton/);
     expect(same[1].problem).toBeNull();
-    // Centroid only on a skeleton with a body: one point, which inference won't run.
+    // Centroid Only on a skeleton with a body: one point, which inference won't run.
     expect(buildSkeletonTrainingQueue(labels, "centroid")[0].warning).toMatch(/only for 1-node skeletons/);
   });
 
@@ -326,7 +326,7 @@ describe("per-skeleton settings", () => {
     checkpointPath: null,
   });
 
-  it("a new 1-node skeleton starts as Centroid only; others copy the shown skeleton's", () => {
+  it("a new 1-node skeleton starts as Centroid Only; others copy the shown skeleton's", () => {
     const s = useTrainingStore.getState();
     s.setConfig("modelType", "top_down");
     s.setConfig("configs", [cf("centroid"), cf("centered_instance")]);

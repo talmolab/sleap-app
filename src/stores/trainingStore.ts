@@ -79,6 +79,7 @@ import { DEFAULT_QAT_SETTINGS, readQatSettings, writeQatSettings, type QatSettin
 import { convertLegacyConfig, isLegacySleapConfig } from "@/lib/legacyTrainingConfig";
 import { toast } from "@/lib/notify";
 import { projectHeadContext, reconcileHeadNameLists, type ProjectHeadContext } from "@/lib/trainingConfigProject";
+import { configSlotsFor, pipelineTypeFor } from "@/lib/models/pipelines";
 import type {
   SkeletonQueueRunState,
   SkeletonQueueRunStatus,
@@ -1072,7 +1073,7 @@ interface TrainingState {
    */
   /**
    * Several skeletons: give every listed skeleton settings of its own (a new
-   * 1-node skeleton starts as Centroid only, any other from the shown
+   * 1-node skeleton starts as Centroid Only, any other from the shown
    * skeleton's settings), pick the shown one, and keep the training order.
    */
   syncSkeletonSettings: (entries: readonly SkeletonSettingsEntry[]) => void;
@@ -1116,20 +1117,7 @@ interface TrainingState {
 
 /** Get required config slots for a model type */
 export function getConfigSlots(modelType: ModelType): string[] {
-  switch (modelType) {
-    case "top_down":
-    case "top_down_id":
-      return ["centroid", "centered_instance"];
-    case "top_down_bbox":
-    case "top_down_bbox_id":
-      return ["bbox", "centered_instance"];
-    case "bbox":
-      return ["bbox"];
-    case "centroid":
-      return ["centroid"];
-    default:
-      return ["config"];
-  }
+  return configSlotsFor(modelType);
 }
 
 /** Get display label for a config slot */
@@ -1300,18 +1288,8 @@ export function buildPostTrainingInferenceConfig(opts: {
   postInference?: PostTrainingInferenceSettings;
 }): InferenceConfig {
   const post = opts.postInference ?? DEFAULT_POST_TRAINING_INFERENCE;
-  const pipelineMap: Record<string, InferenceConfig["pipeline"]> = {
-    single_animal: "single-animal",
-    top_down: "top-down",
-    bottom_up: "bottom-up",
-    top_down_id: "top-down-id",
-    bottom_up_id: "bottom-up-id",
-    bbox: "bbox",
-    top_down_bbox: "top-down-bbox",
-    top_down_bbox_id: "top-down-bbox-id",
-  };
   return {
-    pipeline: pipelineMap[opts.modelType] || "top-down",
+    pipeline: pipelineTypeFor(opts.modelType),
     trackOnly: false,
     modelPaths: opts.modelPaths,
     videoIndex: opts.videoIndex,
@@ -2383,7 +2361,7 @@ export function copyTrainingConfig(config: TrainingConfig): TrainingConfig {
 }
 
 /**
- * A new 1-node skeleton's settings: Centroid only, with no config yet (the
+ * A new 1-node skeleton's settings: Centroid Only, with no config yet (the
  * panel loads the centroid preset for it), sharing `from`'s labels files.
  */
 export function centroidOnlyConfig(from: TrainingConfig): TrainingConfig {

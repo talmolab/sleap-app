@@ -152,7 +152,7 @@ describe("per-skeleton tabs", () => {
     fireEvent.mouseDown(screen.getByTestId("skeleton-tab-pellet"));
     const pelletTab = await screen.findByTestId("skeleton-tab-content-pellet");
     expect(within(pelletTab).getByText("/w/pellet_centroid")).toBeTruthy();
-    expect(within(pelletTab).getByText(/Centroid only/)).toBeTruthy();
+    expect(within(pelletTab).getByText(/Centroid Only/)).toBeTruthy();
 
     // A 1-node skeleton's tracking shows point distance and says why.
     expect(within(mouseTab).queryByTestId("single-point-similarity-note")).toBeNull();

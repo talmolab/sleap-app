@@ -23,7 +23,11 @@ export type ModelHead =
   | "bbox_ssd"
   | "bbox_detr"
   /** sleap-nn's re-ID appearance model (lib/embeddingModel.ts). */
-  | "embedding";
+  | "embedding"
+  /** sleap-nn 0.4 segmentation models. The app lists and labels them but can't train or run them yet. */
+  | "bottomup_segmentation"
+  | "semantic_segmentation"
+  | "centered_instance_segmentation";
 
 /**
  * The active head type of a sleap-nn model, from the text of its
