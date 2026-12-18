@@ -28,7 +28,11 @@ import {
 import { toast } from "@/lib/notify";
 import type { Labels } from "../types";
 import { getPlatform } from "../platform/index";
-import { tailGraftCandidates } from "./pathCandidates";
+import {
+  ancestorGraftCandidates,
+  candidateFolders,
+  tailGraftCandidates,
+} from "./pathCandidates";
 import { applyPrefixSwap } from "./videoPrefixSwaps";
 import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
@@ -724,7 +728,9 @@ const MAX_ANCESTOR_WALK = 8;
 /**
  * Generate candidate absolute paths for a video file, given the project path.
  * Returns paths to try in priority order:
- * 1. The raw filename if it's already absolute.
+ * 1. The raw filename if it's already absolute, then that path re-rooted
+ *    above the labels file (`ancestorGraftCandidates`): wherever the two
+ *    trees share a folder name, then near ancestors with short tails.
  * 2. The relative path grafted onto the project directory AND each of its
  *    ancestors, closest-first (see #188).
  * 3. The basename resolved against the project directory (for moved projects).
@@ -756,6 +762,11 @@ export function getVideoPathCandidates(
   //    absolute path (e.g. a Linux `/home/...` path on a Windows/macOS mount).
   if (isAbsolute) {
     add(raw);
+    // Re-rooted above the labels file: where the stored path and the labels
+    // file's own path share a folder name (predictions written on a cluster
+    // and opened from a mounted share), best match first. Reaches sibling
+    // subtrees that grafting onto the labels folder alone cannot.
+    for (const c of ancestorGraftCandidates(raw, projectDir)) add(c);
     const rawParts = raw.replace(/\\/g, "/").split("/").filter(Boolean);
     const rawDirParts = rawParts.slice(0, -1);
     const dirParts = projectDir.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -932,6 +943,9 @@ export async function resolveExternalVideos(
     // dir + ancestors). Each swapped path is still gated by exists() in the
     // candidate loop, so a stale/coincidental mapping never adopts a wrong file.
     const savedSwaps = useAppStore.getState().videoPrefixSwaps;
+    // Path changes learned from the videos located so far in THIS open: the
+    // next video usually moved the same way, so its first probe is a hit.
+    const learnedSwaps: { oldPrefix: string; newPrefix: string }[] = [];
     for (const video of unresolvedVideos) {
       // Image sequences (ImageVideo) never go through the single-file (mp4box)
       // path below (it would hang on a JPEG). The SLP reader's FsResolver opens
@@ -952,7 +966,7 @@ export async function resolveExternalVideos(
       const stored = Array.isArray(video.filename)
         ? video.filename[0] ?? ""
         : video.filename;
-      const swapCandidates = savedSwaps
+      const swapCandidates = [...learnedSwaps, ...savedSwaps]
         .map((s) => applyPrefixSwap(stored, s.oldPrefix, s.newPrefix))
         .filter((p): p is string => p !== null);
       const raw = [
@@ -964,11 +978,34 @@ export async function resolveExternalVideos(
         `[video] Resolving "${Array.isArray(video.filename) ? video.filename[0] : video.filename}", candidates:`,
         candidates
       );
-      for (const candidatePath of candidates) {
+      // Probe every candidate at once (each is a round trip on a network
+      // drive; one after another, a video with no match cost dozens of them),
+      // then take them in priority order.
+      const present = await Promise.all(
+        candidates.map((c) => options.exists(c).catch(() => false))
+      );
+      for (const [i, candidatePath] of candidates.entries()) {
         try {
-          const found = await options.exists(candidatePath);
+          const found = present[i];
           if (found) {
             console.log(`[video] Found at: ${candidatePath}`);
+            // Remember how the path changed: for the videos after this one,
+            // and (kept in Preferences ▸ Files) for other projects from the
+            // same place. Only ever adopted where the remapped file exists.
+            const swap =
+              stored !== candidatePath ? computePrefixSwap(stored, candidatePath) : null;
+            const learn = () => {
+              if (!swap) return;
+              if (
+                !learnedSwaps.some(
+                  (s) => s.oldPrefix === swap.oldPrefix && s.newPrefix === swap.newPrefix
+                )
+              ) {
+                learnedSwaps.unshift(swap);
+                // A relative stored path has no prefix to swap for other projects.
+                if (swap.oldPrefix !== "") useAppStore.getState().addVideoPrefixSwap(swap);
+              }
+            };
             // Preserve the original SLP path before rewriting video.filename.
             const origFilename = Array.isArray(video.filename)
               ? video.filename[0] ?? ""
@@ -981,6 +1018,7 @@ export async function resolveExternalVideos(
               meta.lazyPath = candidatePath;
               setVideoPath(video, candidatePath);
               resolvedCount++;
+              learn();
               break;
             }
             // Eager path: byte-range open, no whole-file read (#200).
@@ -993,6 +1031,7 @@ export async function resolveExternalVideos(
               }
               setVideoPath(video, candidatePath);
               resolvedCount++;
+              learn();
               break;
             }
           }
@@ -1188,6 +1227,75 @@ export function locateVideoFilters(
   ];
 }
 
+/** Folder of the video located last, this session: its siblings are often beside it. */
+let lastLocatedFolder: string | null = null;
+
+/** Everything before the last separator of `p` ("" when it has none). */
+function dirnameOf(p: string): string {
+  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  return i > 0 ? p.slice(0, i) : "";
+}
+
+/**
+ * Where a "Locate" dialog for `video` should open, with the wanted file name
+ * filled in: the first of these folders that exists.
+ *
+ * 1. Where the stored path would be after each remembered path change, or as
+ *    much of that as exists (the share is mounted, a subfolder was renamed).
+ * 2. The folder the last video was located in, this session.
+ * 3. Where the stored path lands when re-rooted above the project (see
+ *    `ancestorGraftCandidates`), or as much of that as exists, skipping the
+ *    project's own folder: auto-resolve already looked there.
+ * 4. The project's folder.
+ *
+ * `undefined` when there is nothing to go on (the dialog opens where the OS
+ * last left it). Exported for unit tests.
+ */
+export async function locateDialogStart(
+  video: Video,
+  exists: (path: string) => Promise<boolean>,
+  projectPath: string | null = useAppStore.getState().projectPath,
+  swaps: readonly { oldPrefix: string; newPrefix: string }[] = useAppStore.getState()
+    .videoPrefixSwaps,
+  lastFolder: string | null = lastLocatedFolder,
+): Promise<string | undefined> {
+  const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
+  const name = getBasename(stored);
+  if (!name) return undefined;
+  const projectDir = projectPath ? dirnameOf(projectPath) : "";
+  const sepOf = (dir: string) => (dir.includes("\\") ? "\\" : "/");
+  const here = (dir: string) => dir + (/[\\/]$/.test(dir) ? "" : sepOf(dir)) + name;
+  const present = async (dir: string) => !!dir && (await exists(dir).catch(() => false));
+
+  // The deepest folder of `path`'s own chain that exists, at most `maxUp`
+  // levels above its folder (so a guess is never just a drive root).
+  const deepestExisting = async (path: string, maxUp = 3): Promise<string | null> => {
+    let dir = dirnameOf(path);
+    for (let up = 0; dir && up <= maxUp; up += 1) {
+      if (await present(dir)) return dir;
+      dir = dirnameOf(dir);
+    }
+    return null;
+  };
+
+  for (const swap of swaps) {
+    const moved = applyPrefixSwap(stored, swap.oldPrefix, swap.newPrefix);
+    const dir = moved ? await deepestExisting(moved) : null;
+    if (dir) return here(dir);
+  }
+  if (lastFolder && (await present(lastFolder))) return here(lastFolder);
+  if (projectPath) {
+    const folders = candidateFolders(getVideoPathCandidates(video, projectPath)).filter(
+      (dir) => dir !== projectDir && dir !== dirnameOf(stored)
+    );
+    const found = await Promise.all(folders.slice(0, 12).map((dir) => present(dir)));
+    const i = found.indexOf(true);
+    if (i >= 0) return here(folders[i]);
+  }
+  if (projectDir && (await present(projectDir))) return here(projectDir);
+  return undefined;
+}
+
 /**
  * Open a file picker for a single video and assign its backend.
  * Returns true if a video was successfully loaded.
@@ -1203,11 +1311,36 @@ export async function resolveVideoFile(
   const platform = await getPlatform();
   console.log(`[video] Picking video file via ${platform.isTauri ? "Tauri" : "browser"} dialog`);
 
+  // Say which file is wanted. The dialog's title does where the OS shows one
+  // (Windows, Linux); macOS and the browser's picker show none, so the name
+  // and where the project last saw the file also stay up in the app.
+  const wantedName = getBasename(video.filename);
+  const storedPath = Array.isArray(video.filename)
+    ? video.filename[0] ?? ""
+    : video.filename;
+  const hintId = "locate-video-hint";
+  if (wantedName) {
+    toast.info(`Locate ${wantedName}`, {
+      id: hintId,
+      description: storedPath && storedPath !== wantedName ? `Last seen at ${storedPath}` : undefined,
+      duration: Infinity,
+    });
+  }
+
   // Filter by the missing source's OWN extension first (legacy-GUI parity), so
   // a missing `.pkg.slp` video source is selectable at all.
-  const result = await platform.showOpenDialog({
-    filters: locateVideoFilters(video.filename),
-  });
+  let result: Awaited<ReturnType<typeof platform.showOpenDialog>>;
+  try {
+    result = await platform.showOpenDialog({
+      filters: locateVideoFilters(video.filename),
+      title: wantedName ? `Locate ${wantedName}` : "Locate video",
+      defaultPath: platform.isTauri
+        ? await locateDialogStart(video, platform.exists)
+        : undefined,
+    });
+  } finally {
+    toast.dismiss(hintId);
+  }
 
   if (!result) return false;
 
@@ -1227,6 +1360,7 @@ export async function resolveVideoFile(
       // Update the video's filename to the resolved absolute path
       setVideoPath(video, result);
       markVideoRelinked();
+      lastLocatedFolder = dirnameOf(result);
       toast.success(`Loaded video: ${name}`);
 
       // Propagate the same move to the other missing videos (#188).
@@ -1287,10 +1421,36 @@ export async function resolveAllVideoFiles(
   // than any single video's extension (see locateVideoFilters).
   const videoFilters = locateVideoFilters(null);
 
-  const result = await platform.showOpenDialog({
-    filters: videoFilters,
-    multiple: true,
-  });
+  const names = unresolvedVideos.map((v) => getBasename(v.filename)).filter(Boolean);
+  const hintId = "locate-video-hint";
+  toast.info(
+    names.length === 1 ? `Locate ${names[0]}` : `Locate ${names.length} missing videos`,
+    {
+      id: hintId,
+      description:
+        names.length > 1
+          ? `Select them all at once: ${names.slice(0, 4).join(", ")}${names.length > 4 ? `, and ${names.length - 4} more` : ""}`
+          : undefined,
+      duration: Infinity,
+    }
+  );
+  let result: Awaited<ReturnType<typeof platform.showOpenDialog>>;
+  try {
+    result = await platform.showOpenDialog({
+      filters: videoFilters,
+      multiple: true,
+      title:
+        names.length === 1 ? `Locate ${names[0]}` : `Locate ${names.length} missing videos`,
+      defaultPath: platform.isTauri
+        ? await locateDialogStart(unresolvedVideos[0], platform.exists).then((p) =>
+            // Several files: open the folder, with no single name filled in.
+            p && names.length > 1 ? dirnameOf(p) : p
+          )
+        : undefined,
+    });
+  } finally {
+    toast.dismiss(hintId);
+  }
 
   if (!result) {
     toast.warning("No video files selected");

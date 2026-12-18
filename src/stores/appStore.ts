@@ -467,6 +467,12 @@ export interface AppState extends PoseStyleState {
   /** The shown frame's histogram, over its native range. Transient. */
   frameHistogram: FrameHistogram | null;
   /**
+   * How many views are showing the frame histogram right now. With none, the
+   * viewer does not read a frame's pixels back from the GPU to compute one
+   * (a readback stalls the page for ~100 ms each time navigation settles).
+   */
+  frameHistogramWatchers: number;
+  /**
    * True while VideoPlayer has a frame read in flight. Transient (never
    * persisted); read via getState() — do NOT subscribe with a selector or it
    * will re-render on every frame. Used by the seekbar scrub loop to serialize
@@ -911,6 +917,14 @@ export interface AppState extends PoseStyleState {
   // === Overlay version ===
   overlayVersion: number;
 
+  /**
+   * Set while a project's poses are still being read in the background (a
+   * large predictions file opens from its small tables, see
+   * `lib/pointsLoading.ts`): point rows read so far and in total. `null` once
+   * everything is read, and for projects read in full.
+   */
+  pointsLoad: { loaded: number; total: number } | null;
+
   // Bumped when a video's backend loads late (deferred embedded backend, opened
   // on first view) so the seekbar/status bar re-read the now-corrected
   // `video.shape[0]` (true source frame count vs. the JSON-seeded stand-in).
@@ -1120,6 +1134,14 @@ export interface AppState extends PoseStyleState {
   toggle: (key: keyof AppState) => void;
   set: <K extends keyof AppState>(key: K, value: AppState[K]) => void;
   bumpOverlayVersion: () => void;
+  /** Progress of the background pose read (see `pointsLoad`). */
+  setPointsLoad: (progress: { loaded: number; total: number } | null) => void;
+  /**
+   * Every pose has now been read: refresh what was computed from the labels
+   * while some were still empty (canvas overlays, seekbar series). Not an
+   * edit: the project stays unmodified.
+   */
+  notifyPointsLoaded: () => void;
 }
 
 /** View ▸ zoom modes that keep applying as you move around (see `setZoomMode`). */
@@ -1386,6 +1408,7 @@ export const useAppStore = create<AppState>()(
       intensityDtype: "uint8" as PixelDtype,
       intensityDefault: [0, 255] as IntensityWindow,
       frameHistogram: null,
+      frameHistogramWatchers: 0,
       frameLoading: false,
       isScrubbing: false,
       isPlaying: false,
@@ -1552,6 +1575,7 @@ export const useAppStore = create<AppState>()(
 
       // Overlay version (bumped to force re-render)
       overlayVersion: 0,
+      pointsLoad: null,
       videoRevision: 0,
       backendSwapNonce: 0,
 
@@ -1571,6 +1595,9 @@ export const useAppStore = create<AppState>()(
           // from a previous project) — the first large-pkg ⌘S writes one.
           state.labelsDraftPath = null;
           state.pendingExport = false;
+          // Background pose loading belongs to the project it was for; a
+          // project that has some publishes it after this (pointsLoading.ts).
+          state.pointsLoad = null;
 
           // A clip selected in the previous project means nothing here.
           state.frameRange = null;
@@ -2647,6 +2674,18 @@ export const useAppStore = create<AppState>()(
         set((state) => {
           (state as Record<string, unknown>)[key] = value;
           if (key === "defaultToPan") state.defaultToPanExplicitlySet = true;
+        }),
+
+      setPointsLoad: (progress) =>
+        set((state) => {
+          state.pointsLoad = progress;
+        }),
+
+      notifyPointsLoaded: () =>
+        set((state) => {
+          state.pointsLoad = null;
+          state.overlayVersion += 1;
+          state.editSeq += 1;
         }),
 
       bumpOverlayVersion: () =>

@@ -105,7 +105,8 @@ export function DeletePredictionsDialog({
   // Compute preview counts (instances, and predicted boxes from a box
   // detector) based on current filter settings
   const { count: previewCount, boxCount: previewBoxCount } = useMemo(() => {
-    if (!labels) return { count: 0, boxCount: 0 };
+    // Closed: nothing shows the counts, and each walks the whole project.
+    if (!labels || !open) return { count: 0, boxCount: 0 };
     let count = 0;
     let boxCount = 0;
 
@@ -167,7 +168,7 @@ export function DeletePredictionsDialog({
     }
 
     return { count, boxCount };
-  }, [labels, video, mode, scoreThreshold, rangeStart, rangeEnd, maxCount, selectedTrack, instanceType, labeledAllVideos, unlinkedOnly]);
+  }, [open, labels, video, mode, scoreThreshold, rangeStart, rangeEnd, maxCount, selectedTrack, instanceType, labeledAllVideos, unlinkedOnly]);
 
   const handleDelete = useCallback(async () => {
     // Double-confirm for "all" type deletion

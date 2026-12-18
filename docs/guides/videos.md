@@ -277,8 +277,16 @@ on another machine, and those paths stop resolving.
   missing) finds them all at once. In Chrome / Edge you pick one folder and the
   app matches each missing video by file name anywhere inside it; elsewhere you
   pick the files.
-- The app also looks for the file near the project and next to the old path
-  before asking you.
+- The app also looks for the file before asking you: at the old path, near the
+  project, and wherever the old path lands when re-rooted above the project. A
+  project written on a cluster as `/mnt/storage/lab/data/run1/a.mp4` and opened
+  from `V:\lab\results\run1\a.slp` finds its video at
+  `V:\lab\data\run1\a.mp4`, because both paths go through `lab`. How the path
+  changed is remembered ([Preferences ▸ Files](preferences.md)), so the next
+  project from the same place finds its videos on the first try.
+- When you do have to locate one, the dialog is titled with the file's name,
+  the name is filled in, and it opens in the likeliest folder: where a
+  remembered path change puts the file, else where you located the last one.
 
 For remote jobs there is a dedicated **path resolution** dialog that maps every
 file the job needs onto a path the worker can see — including auto-detecting the

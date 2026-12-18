@@ -110,6 +110,24 @@ last two bring it back).
 Spikes in point displacement and dips in min centroid proximity are where
 tracking breaks — jump there and check.
 
+## Large predictions files
+
+A predictions file with many nodes and many frames is mostly poses: a
+747-node skeleton over 120,000 frames is 2.3 GB of them. The desktop app opens
+such a project from its small tables (frames, instances, videos, skeleton) in
+a few seconds, and reads the poses in the background. The status bar shows
+**Loading poses** with a percentage until they are all in.
+
+- You can move around right away. The frames around the playhead are read
+  first, so a frame you jump to gets its poses within a moment; until then it
+  shows the image without them.
+- Editing, saving and exporting wait for the rest of the poses, with a
+  message saying so.
+- Over a network drive only the parts of the file being read cross the wire.
+
+This applies to projects saved in SLP format 3.0 (sleap-io 0.10 and later)
+over 64 MB. Files in the older layout are read in full before they open.
+
 ## Multiple videos
 
 Projects can hold many videos. The **Videos** panel lists them; switch with:

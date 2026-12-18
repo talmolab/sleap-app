@@ -3,6 +3,7 @@
  * rebuilt when anything it shows changes.
  */
 
+import { PredictedInstance } from "@talmolab/sleap-io.js";
 import { instancesToShow } from "@/lib/usedPredictions";
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -17,9 +18,13 @@ import type { AppMenu } from "./types";
 /**
  * The store fields the menus depend on — raw values and object references
  * only, so `useShallow` can tell when one changed (derived arrays built here
- * would be new on every call). `labeledFrame`, `hasChanges` and
- * `overlayVersion` carry no menu text themselves: they change when the undo
- * stack, the skeleton or the frame's instances do, which aren't store fields.
+ * would be new on every call). `hasChanges`, `editSeq` and `overlayVersion`
+ * carry no menu text themselves: they change when the undo stack, the
+ * skeleton or the frame's instances do, which aren't store fields.
+ *
+ * The frame on screen is NOT an input, only what the menus say about it
+ * (`frameIsNegative`): the menus used to be rebuilt on every frame step and
+ * every frame of playback, which on a long project was most of a step's cost.
  */
 export function pickInputs(s: AppState) {
   return {
@@ -27,8 +32,9 @@ export function pickInputs(s: AppState) {
     projectPath: s.projectPath,
     recentProjects: s.recentProjects,
     labels: s.labels,
-    labeledFrame: s.labeledFrame,
+    frameIsNegative: s.labeledFrame?.isNegative ?? false,
     hasChanges: s.hasChanges,
+    editSeq: s.editSeq,
     overlayVersion: s.overlayVersion,
     instance: s.instance,
     selectedBboxIdx: s.selectedBboxIdx,
@@ -72,6 +78,32 @@ function videoName(v: { filename: string | string[] }, idx: number): string {
   return first?.split("/").pop() || `Video ${idx + 1}`;
 }
 
+/** The last instance count of each project, and the edit it was counted at. */
+const instanceTotals = new WeakMap<object, { editSeq: number; frames: number; total: number }>();
+
+/**
+ * Instances in the project, not counting accepted predictions (they stay on
+ * their frames, hidden). Counted once per edit: it walks every labeled frame,
+ * and the menus are rebuilt far more often than the labels change.
+ */
+function totalInstances(labels: MenuInputs["labels"], editSeq: number): number {
+  if (!labels) return 0;
+  const frames = labels.labeledFrames;
+  const cached = instanceTotals.get(labels);
+  if (cached && cached.editSeq === editSeq && cached.frames === frames.length) {
+    return cached.total;
+  }
+  let total = 0;
+  for (const lf of frames) {
+    // Only a frame with a user pose can have an accepted prediction.
+    total += lf.instances.some((inst) => !(inst instanceof PredictedInstance))
+      ? instancesToShow(lf).length
+      : lf.instances.length;
+  }
+  instanceTotals.set(labels, { editSeq, frames: frames.length, total });
+  return total;
+}
+
 /** What the menus show, from the store's current inputs. */
 export function snapshotFrom(i: MenuInputs): MenuSnapshot {
   const canUndo = commandContext.canUndo;
@@ -111,12 +143,10 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     colorPredicted: i.colorPredicted,
     hiddenPanels: i.hiddenPanels,
     instanceInitMethod: i.instanceInitMethod,
-    frameIsNegative: i.labeledFrame?.isNegative ?? false,
+    frameIsNegative: i.frameIsNegative,
     hasFrameRange: i.frameRange !== null,
     totalLabeled: i.labels?.labeledFrames.length ?? 0,
-    totalInstances:
-      // Accepted predictions stay on their frames, hidden: not counted.
-      i.labels?.labeledFrames.reduce((sum, lf) => sum + instancesToShow(lf).length, 0) ?? 0,
+    totalInstances: totalInstances(i.labels, i.editSeq),
     overlayModelCount: i.overlayModelPaths.length,
     overlayModelOutputs: i.overlayModelOutputs,
     propagateTrackLabels: i.propagateTrackLabels,

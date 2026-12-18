@@ -153,6 +153,10 @@ import { toImageCoords, toSourceCoords } from "@/lib/cropTransform";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { shouldPrefetch, shouldDecodeAhead, backendDropsStaleReads } from "@/lib/videoPrefetch";
 import { expandFrameBytesToRGBA, inferFrameChannels } from "@/lib/videoExport";
+import { grayDisplaySource, isNeutralFrame, rejectGraySource } from "@/lib/grayDisplayFastPath";
+
+/** Width of the reduced frame copy the intensity histogram is computed from. */
+const HISTOGRAM_SAMPLE_WIDTH = 320;
 import { frameToCanvas, releaseCanvas } from "@/lib/frameCanvas";
 import {
   FUTURE_TINT,
@@ -1385,6 +1389,10 @@ export function VideoPlayer() {
   // What the last read was for, to tell a forced re-read (new video, readNonce,
   // backend swap) from an ordinary frame change.
   const readKeyRef = useRef<{ video: unknown; readNonce: number; backendSwapNonce: number } | null>(null);
+  /** The reduced copy of the frame the histogram is read from. */
+  const histogramCanvasRef = useRef<OffscreenCanvas | null>(null);
+  // A histogram coming on screen computes one for the frame already shown.
+  const histogramWanted = useAppStore((s) => s.frameHistogramWatchers > 0);
 
   // Load the current frame (convert to ImageBitmap, trigger dimension update)
   useEffect(() => {
@@ -1495,7 +1503,27 @@ export function VideoPlayer() {
         signal: AbortSignal;
         scrub?: boolean;
       } = { prefetch, signal, scrub: isScrubbing };
-      const frame = await video.getFrame(frameIdx, getFrameOpts);
+      // A grayscale video whose decoder already gives gray frames: draw the
+      // decoder's bitmap (a GPU blit) instead of the wrapper's one-channel
+      // bytes, which cost a GPU readback and three passes over the pixels per
+      // frame shown. See lib/grayDisplayFastPath.ts.
+      let frame: Awaited<ReturnType<typeof video.getFrame>> = null;
+      let drewDecoderFrame = false;
+      const graySource = grayDisplaySource(video.backend);
+      if (graySource) {
+        const direct = await graySource.getFrame(frameIdx, getFrameOpts);
+        if (direct == null) {
+          drewDecoderFrame = true; // no such frame, or superseded: as below
+        } else if (!(direct instanceof ImageBitmap)) {
+          // Not a decoder that hands out bitmaps (an image sequence, an HDF5
+          // video): never ask it first again.
+          rejectGraySource(graySource);
+        } else if (isNeutralFrame(graySource, direct)) {
+          frame = direct;
+          drewDecoderFrame = true;
+        }
+      }
+      if (!drewDecoderFrame) frame = await video.getFrame(frameIdx, getFrameOpts);
       followTiffFrameCount(video, framesBefore);
       // The frame count can become known here two ways: a deferred embedded
       // backend corrects video.shape[0] on this first getFrame, or a lazy/
@@ -1686,6 +1714,29 @@ export function VideoPlayer() {
     return data;
   }
 
+  /**
+   * RGBA pixels of a reduced copy of the shown frame (at most
+   * `HISTOGRAM_SAMPLE_WIDTH` wide, nearest-pixel so values are real ones).
+   * The frame is scaled down on the GPU and only the small copy is read back.
+   */
+  function sampledFrameRgba(): Uint8ClampedArray | null {
+    const bmp = frameBitmapRef.current;
+    if (!bmp || bmp.width === 0 || bmp.height === 0) return null;
+    const scale = Math.min(1, HISTOGRAM_SAMPLE_WIDTH / bmp.width);
+    const w = Math.max(1, Math.round(bmp.width * scale));
+    const h = Math.max(1, Math.round(bmp.height * scale));
+    let canvas = histogramCanvasRef.current;
+    if (!canvas || canvas.width !== w || canvas.height !== h) {
+      canvas = new OffscreenCanvas(w, h);
+      histogramCanvasRef.current = canvas;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(bmp, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h).data;
+  }
+
   // Frame histogram, computed OFF the seek path. A full-frame getImageData is a
   // GPU->CPU readback (~200-340ms in WKWebView) — doing it inline blocked every
   // jump. Keyed on bitmapVersion and debounced, so rapid arrow/scrub navigation
@@ -1706,12 +1757,18 @@ export function VideoPlayer() {
         st.set("frameHistogram", computeHistogram(raw, lo, hi));
         return;
       }
-      const d = frameRgba();
+      // The backend's own pixels when it gave them. Else they have to be
+      // read back from the GPU, which stalls the page for ~100 ms however
+      // few are read: done only while a histogram is on screen (the View
+      // panel's intensity window), from a reduced copy of the frame.
+      const inHand = frameImageDataRef.current?.data ?? null;
+      if (!inHand && st.frameHistogramWatchers <= 0) return;
+      const d = inHand ?? sampledFrameRgba();
       if (!d) return;
       st.set("frameHistogram", histogramFromRgba(d));
     }, 150);
     return () => clearTimeout(id);
-  }, [bitmapVersion]);
+  }, [bitmapVersion, histogramWanted]);
 
   // Spawn/kill the warm overlay-serve sidecar with the toggle (desktop-only). The
   // returned loopback port feeds the compute effect below; the model loads once in

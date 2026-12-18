@@ -317,6 +317,17 @@ function IntensityHistogram() {
   const defaultWindow = useAppStore((s) => s.intensityDefault);
   const set = useAppStore((s) => s.set);
 
+  // Tell the viewer a histogram is on screen: it computes one for frames
+  // whose pixels it would otherwise have to read back only while one is.
+  useEffect(() => {
+    const st = useAppStore.getState();
+    st.set("frameHistogramWatchers", st.frameHistogramWatchers + 1);
+    return () => {
+      const now = useAppStore.getState();
+      now.set("frameHistogramWatchers", Math.max(0, now.frameHistogramWatchers - 1));
+    };
+  }, []);
+
   const [dragging, setDragging] = useState<"min" | "max" | null>(null);
   // The axis is frozen while dragging so the bars don't rescale under the cursor.
   const dragAxisRef = useRef<[number, number] | null>(null);
