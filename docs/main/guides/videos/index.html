@@ -1390,6 +1390,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="When videos move">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-locate-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The Locate window
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2528,6 +2545,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="When videos move">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-locate-window" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The Locate window
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2930,9 +2964,9 @@ on another machine, and those paths stop resolving.</p>
 <li><strong>File ▸ Replace Videos… ▸ <em>(video name)</em></strong>, or <strong>Replace Video</strong> in the
   <strong>Videos</strong> panel, re-points one video at a new file.</li>
 <li><strong>Locate All Missing</strong> in the <strong>Videos</strong> panel (shown only when videos are
-  missing) finds them all at once. In Chrome / Edge you pick one folder and the
-  app matches each missing video by file name anywhere inside it; elsewhere you
-  pick the files.</li>
+  missing) finds them all at once. You pick one folder (in the desktop app and
+  in Chrome / Edge) and the app matches each missing video by file name
+  anywhere inside it; in other browsers you pick the files.</li>
 <li>The app also looks for the file before asking you: at the old path, near the
   project, and wherever the old path lands when re-rooted above the project. A
   project written on a cluster as <code>/mnt/storage/lab/data/run1/a.mp4</code> and opened
@@ -2940,10 +2974,61 @@ on another machine, and those paths stop resolving.</p>
   <code>V:\lab\data\run1\a.mp4</code>, because both paths go through <code>lab</code>. How the path
   changed is remembered (<a href="../preferences/">Preferences ▸ Files</a>), so the next
   project from the same place finds its videos on the first try.</li>
-<li>When you do have to locate one, the dialog is titled with the file's name,
-  the name is filled in, and it opens in the likeliest folder: where a
-  remembered path change puts the file, else where you located the last one.</li>
 </ul>
+<h3 id="the-locate-window">The Locate window<a class="headerlink" href="#the-locate-window" title="Permanent link">&para;</a></h3>
+<p>When the app can't find a video itself, <strong>Locate</strong> (desktop) opens its own
+window in place of the system's file dialog. The top names the file and the
+path it was <strong>last seen at</strong>, which you can copy. The rest is a file browser
+with two additions.</p>
+<p><strong>Found nearby</strong>, at the top of the sidebar, lists files of that name found
+near the project, where you located the last video, and where a remembered
+path fix points. They are named by their folders, best first: one in folders
+named as in the project has a green icon. Click one to see it; the <strong>×</strong> on a
+row takes it off the list. A video with the same name in another format
+(<code>clip.avi</code> for <code>clip.mp4</code>) is listed too, with its extension; other files of
+that name, like <code>clip.slp</code> or <code>clip.png</code>, are not. When one file stands out it
+is shown as the window opens (shown, not chosen). <strong>Search</strong> under the list
+looks through the folder on screen and everything under it, for up to 15
+seconds.</p>
+<p><strong>The details pane</strong>, at the right, is about the file selected:</p>
+<ul>
+<li>A <strong>preview</strong>: a video's first frame, or for a <code>.slp</code> file a labeled frame
+  with its poses, a slider through its frames, and what the file holds. The
+  file is not opened in the project.</li>
+<li><strong>Whether it looks like the video</strong>, in a line: <em>looks like the same video</em>,
+  <em>probably the same</em>, <em>can't tell</em>, or <em>looks like a different video</em>. The
+  app compares the name, the video's own length and frame size with what the
+  project stores, and the folder names. What speaks against a file is spelled
+  out; <strong>What was checked</strong> lists everything.</li>
+<li><strong>The other missing videos.</strong> Locating one video shows how its path changed
+  (<code>/mnt/vast/lab</code> became <code>V:\lab</code>). The project's other missing videos are
+  looked for where the same change would put them, and listed as found or
+  not. <strong>Locate them too</strong> is ticked unless the file looks like a different
+  video.</li>
+<li><strong>Path fix</strong> unfolds the change itself: what was replaced by what, <strong>Edit</strong>,
+  and whether to <strong>remember it on this computer</strong> so other projects stored
+  under the same place open without asking. Remembered fixes are listed in
+  Preferences ▸ Files.</li>
+</ul>
+<p>The button says what it does: <strong>Locate Video</strong>, or <strong>Locate 3 Videos</strong> when
+the others found the same way are located with it, and the line beside it
+says so.</p>
+<p><strong>Why wasn't it found?</strong> unfolds the places the app already looked and what
+sent it there, each path shown as far as it exists with the missing part
+struck through. A remembered path fix that was tried is named there, with
+<strong>Forget</strong>. Under it you can try a path fix by hand: replace the start of the
+stored path with a folder here, and the app says whether the file is there.</p>
+<p>The browser's path bar takes a pasted folder written either way
+(<code>C:\data\videos</code>, <code>\\nas\share\videos</code>, with or without quotes). The
+window resizes from any edge or corner, the dividers between its panes drag,
+and the details pane hides from the toolbar; all of it is remembered.
+<strong>System Dialog…</strong> opens the system's file dialog instead. In a browser the
+app can't list your folders, so there the browser's own file picker is used.</p>
+<p><strong>Locate All Missing</strong> uses the same window to choose a folder. The details
+pane lists the missing videos, and <strong>See what this folder finds</strong> runs the
+search before you choose, marking each video found or not.</p>
+<p>When a project opens and videos are found through a remembered path fix, the
+"Auto-resolved" message says so and names the fix.</p>
 <p>For remote jobs there is a dedicated <strong>path resolution</strong> dialog that maps every
 file the job needs onto a path the worker can see — including auto-detecting the
 rest of a folder and cascade-filling once it works out the prefix difference. See
