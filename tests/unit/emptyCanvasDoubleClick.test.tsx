@@ -135,7 +135,7 @@ function setupProject(options: {
         unlabeledPoints: 0,
         unlabeledUserPoints: 0,
         unlabeledPredictedPoints: 0,
-        metadataKeys: { instances: [], frames: [], bboxes: [] },
+        metadataKeys: { instances: [], frames: [], bboxes: [], points: [], pred_points: [] },
         unknownColumns: [],
         unreadTables: [],
         lossless: false,

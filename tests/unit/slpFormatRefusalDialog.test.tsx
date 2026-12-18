@@ -299,7 +299,7 @@ describe("SlpFormatDialog refusal UI and Web actions", () => {
         unlabeledPoints: 1,
         unlabeledUserPoints: 1,
         unlabeledPredictedPoints: 0,
-        metadataKeys: { instances: ["annotator"], frames: [], bboxes: [] },
+        metadataKeys: { instances: ["annotator"], frames: [], bboxes: [], points: [], pred_points: [] },
         unknownColumns: [],
         unreadTables: ["event_types", "events"],
         lossless: false,

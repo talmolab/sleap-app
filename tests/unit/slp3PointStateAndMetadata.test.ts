@@ -115,7 +115,7 @@ function makeViewOnly(labels: Labels) {
       unlabeledPoints: 1,
       unlabeledUserPoints: 1,
       unlabeledPredictedPoints: 0,
-      metadataKeys: { instances: [], frames: [], bboxes: [] },
+      metadataKeys: { instances: [], frames: [], bboxes: [], points: [], pred_points: [] },
       unknownColumns: [],
       unreadTables: ["label_images"],
       lossless: false,

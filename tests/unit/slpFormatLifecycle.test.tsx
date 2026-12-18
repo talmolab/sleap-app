@@ -200,7 +200,7 @@ describe("slpFormatStatus pure inspection helpers", () => {
         occludedPoints: 3,
         occludedUserPoints: 2,
         occludedPredictedPoints: 1,
-        metadataKeys: { instances: [], frames: [], bboxes: [] },
+        metadataKeys: { instances: [], frames: [], bboxes: [], points: [], pred_points: [] },
         unknownColumns: [],
         unreadTables: [],
         lossless: false,

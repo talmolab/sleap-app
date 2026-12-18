@@ -449,7 +449,8 @@ describe("the AI app's accept_predictions edit", () => {
     lf.instances.push(pred);
 
     const res = await registry.call("get_frame", { frame: 10 });
-    const text = res.content.find((c: { type: string }) => c.type === "text")!.text!;
+    const first = res.content.find((c) => c.type === "text");
+    const text = first && first.type === "text" ? first.text : "";
     const predId = (JSON.parse(text).instances as { id: string }[])[1].id;
     await registry.call(
       "accept_predictions",

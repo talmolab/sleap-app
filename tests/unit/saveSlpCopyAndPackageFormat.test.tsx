@@ -129,7 +129,7 @@ function makeFormat3Project() {
       unlabeledPoints: 1,
       unlabeledUserPoints: 1,
       unlabeledPredictedPoints: 0,
-      metadataKeys: { instances: ["annotator"], frames: ["note"], bboxes: [] },
+      metadataKeys: { instances: ["annotator"], frames: ["note"], bboxes: [], points: [], pred_points: [] },
       unknownColumns: [],
       unreadTables: [],
       lossless: false,
