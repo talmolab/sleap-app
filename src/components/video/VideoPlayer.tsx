@@ -222,7 +222,7 @@ import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush,
 import { toggleRoiTool } from "@/lib/polygonTools";
 import { maskToolHint } from "@/lib/maskToolHints";
 import { MaskCategorySelect, startNewMaskInstance } from "@/components/video/MaskCategorySelect";
-import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
+import { resegmentMovedBox, segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
@@ -5122,15 +5122,21 @@ export function VideoPlayer() {
       const orig = rectOfCorners(boxGesture.corners);
       const dx = r.x1 - orig.x1;
       const dy = r.y1 - orig.y1;
+      // A box whose SAM mask still waits for review gets a fresh one for its new extent.
+      const redoMask = () => void resegmentMovedBox(box);
       if (boxGesture.handle === "move") {
         if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return; // a click just selects
-        commandContext.execute(SetBboxGeometry, {
-          index: boxGesture.index,
-          x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy,
-        });
+        void commandContext
+          .execute(SetBboxGeometry, {
+            index: boxGesture.index,
+            x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy,
+          })
+          .then(redoMask);
       } else {
         if (r.x2 - r.x1 < MIN_BBOX_SIZE || r.y2 - r.y1 < MIN_BBOX_SIZE) return;
-        commandContext.execute(SetBboxGeometry, { index: boxGesture.index, x1: sx1, y1: sy1, x2: sx2, y2: sy2 });
+        void commandContext
+          .execute(SetBboxGeometry, { index: boxGesture.index, x1: sx1, y1: sy1, x2: sx2, y2: sy2 })
+          .then(redoMask);
       }
       return;
     }

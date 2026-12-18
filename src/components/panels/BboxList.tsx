@@ -30,6 +30,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useSamQueueStore, wasSegmented } from "@/lib/sam/samQueue";
 import { segmentBoxWithSam } from "@/lib/sam/segmentBox";
+import { pickNewCategory } from "@/lib/newCategory";
 import type { LabeledFrame } from "../../types";
 
 /** Short label for a pose instance in a picker: "1 · fly_A". */
@@ -188,7 +189,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
             title="Category given to boxes drawn with the Box tool"
             className={select}
             value={defaultCategory ?? ""}
-            onChange={(e) => useAppStore.getState().set("defaultBboxCategory", e.target.value || null)}
+            onChange={(e) => void pickNewCategory(e.target.value || null)}
           >
             <option value="">New: no category</option>
             {categories.map((c) => <option key={c} value={c}>New: {c}</option>)}

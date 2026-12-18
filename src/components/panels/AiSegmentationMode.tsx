@@ -29,6 +29,7 @@ import { commandContext } from "@/commands/CommandContext";
 import { SetBboxProps } from "@/commands/bboxCommands";
 import { SetMaskProps } from "@/commands/maskCommands";
 import { categoryNames } from "@/lib/maskInstances";
+import { pickNewCategory } from "@/lib/newCategory";
 import { projectCategories } from "@/lib/boxCategories";
 import { NEW_CATEGORY, askNewCategory } from "@/components/video/MaskCategorySelect";
 import { EditableText } from "./MaskList";
@@ -155,13 +156,11 @@ function NewCategory() {
         value={category}
         label="Category for new boxes and masks"
         none="none"
-        onPick={(c) => {
-          const st = useAppStore.getState();
-          st.set("defaultBboxCategory", c || null);
-          st.set("maskCategory", c);
-        }}
+        onPick={(c) => void pickNewCategory(c)}
       />
-      <span className="text-muted-foreground">new masks are numbered: {category || "mask"} 1, 2…</span>
+      <span className="text-muted-foreground">
+        {category ? `new masks are numbered: ${category} 1, 2…` : "pick one to name new masks (mouse 1, 2…)"}
+      </span>
     </div>
   );
 }

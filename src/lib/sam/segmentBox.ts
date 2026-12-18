@@ -7,12 +7,12 @@
  * with {@link setDisplayedFrameSource}, and the frame image (and so SAM's mask)
  * is the displayed frame, which a cropped video offsets by its crop origin.
  */
-import type { BoundingBox, Video } from "@talmolab/sleap-io.js";
+import type { BoundingBox, SegmentationMask, Video } from "@talmolab/sleap-io.js";
 import { cropOrigin } from "@/lib/cropTransform";
 import { toast } from "@/lib/notify";
 import { useAppStore } from "@/stores/appStore";
 import { samFrameKey } from "./samClient";
-import { enqueueSamBox, samBackend, useSamQueueStore, wasSegmented } from "./samQueue";
+import { enqueueSamBox, reviewableSamMaskOf, samBackend, useSamQueueStore, wasSegmented } from "./samQueue";
 
 /** What the video player is showing: the decoded frame and which one it is. */
 export interface DisplayedFrame {
@@ -45,14 +45,14 @@ let lastImage: { frameKey: string; image: ImageData } | null = null;
  * the user has moved on (see samQueue.ts). The frame's pixels are copied now,
  * while it is displayed.
  */
-export function segmentBoxWithSam(box: BoundingBox): boolean {
+export function segmentBoxWithSam(box: BoundingBox, opts: { replace?: SegmentationMask } = {}): boolean {
   const st = useAppStore.getState();
   const video = st.video;
   const frameIdx = st.frameIdx;
   if (!video) return false;
   if (!samBackend().needsImage) {
     // sleap-nn reads the frame from the video (or the project's embedded copy).
-    return enqueueSamBox(box, { video, frameIdx, frameKey: `${frameIdx}`, image: null, offset: [0, 0] });
+    return enqueueSamBox(box, { video, frameIdx, frameKey: `${frameIdx}`, image: null, offset: [0, 0], ...opts });
   }
   const shown = displayedFrame();
   if (!video || !shown || shown.video !== video || shown.frameIdx !== frameIdx) {
@@ -70,7 +70,27 @@ export function segmentBoxWithSam(box: BoundingBox): boolean {
     image = ctx2d.getImageData(0, 0, width, height);
     lastImage = { frameKey, image };
   }
-  return enqueueSamBox(box, { video, frameIdx, frameKey, image, offset: cropOrigin(video) ?? [0, 0] });
+  return enqueueSamBox(box, { video, frameIdx, frameKey, image, offset: cropOrigin(video) ?? [0, 0], ...opts });
+}
+
+/**
+ * `box` (on the frame on screen) was just moved or resized. If its SAM mask is
+ * still waiting for review (not accepted, deleted or corrected), queue the box
+ * again: the new mask replaces the old one, so box and mask stay in step.
+ * Returns whether it was queued.
+ */
+export function resegmentMovedBox(box: BoundingBox): boolean {
+  const st = useAppStore.getState();
+  const lf = st.labeledFrame;
+  const mask = lf && lf.bboxes.includes(box) ? reviewableSamMaskOf(box, lf) : null;
+  if (!mask || useSamQueueStore.getState().pending.has(box)) return false;
+  if (!segmentBoxWithSam(box, { replace: mask })) return false;
+  toast.info(
+    st.samAutoRun
+      ? "Box changed: SAM is redoing its mask."
+      : "Box changed: its SAM mask will be redone when you press Segment.",
+  );
+  return true;
 }
 
 /** Segment the selected box on the current frame. */

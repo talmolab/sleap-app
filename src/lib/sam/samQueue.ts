@@ -20,12 +20,13 @@
  * frame.
  */
 import { create } from "zustand";
-import type { BoundingBox, LabeledFrame, Video } from "@talmolab/sleap-io.js";
+import { PredictedSegmentationMask, type BoundingBox, type LabeledFrame, type SegmentationMask, type Video } from "@talmolab/sleap-io.js";
 import { commandContext } from "@/commands/CommandContext";
 import { SegmentBoxWithSAM } from "@/commands/maskCommands";
 import { toast } from "@/lib/notify";
 import { useAppStore } from "@/stores/appStore";
 import { segmentWithSam } from "./samClient";
+import { isSamMaskEdited } from "./samEdits";
 import { SAM_NO_WEBGPU, clampBox, type SamBox, type SamMaskResult } from "./samMask";
 
 /** One box for a backend, on one frame. */
@@ -91,6 +92,8 @@ interface Job {
   frameKey: string;
   image: ImageData | null;
   offset: [number, number];
+  /** The box's earlier SAM mask, which the new one replaces (the box was moved or resized). */
+  replace?: SegmentationMask;
 }
 
 /** One box in the queue, for the panel's table. */
@@ -175,6 +178,21 @@ export function wasSegmented(box: BoundingBox): boolean {
   return segmented.has(box);
 }
 
+/** The mask SAM made for each box (this session), so moving the box can redo it. */
+const maskOfBox = new WeakMap<BoundingBox, SegmentationMask>();
+
+/**
+ * The SAM mask `box` got on `lf`, while it still waits for review: still on the
+ * frame, still a prediction, and not corrected with the brush or eraser. Null
+ * once it was accepted, deleted or edited, since redoing it would throw away
+ * the user's work.
+ */
+export function reviewableSamMaskOf(box: BoundingBox, lf: LabeledFrame): SegmentationMask | null {
+  const mask = maskOfBox.get(box);
+  if (!mask || !(mask instanceof PredictedSegmentationMask) || !lf.masks.includes(mask) || isSamMaskEdited(mask)) return null;
+  return mask;
+}
+
 /** Take a queued box out of the queue (the box itself stays). Returns whether it was queued. */
 export function removeFromSamQueue(box: BoundingBox): boolean {
   const i = queued.findIndex((j) => j.box === box);
@@ -182,6 +200,14 @@ export function removeFromSamQueue(box: BoundingBox): boolean {
   queued.splice(i, 1);
   publish();
   return true;
+}
+
+/**
+ * The queued boxes (not yet sent) with no category, so picking a category
+ * after drawing them gives it to them, and to their masks.
+ */
+export function uncategorizedQueuedBoxes(): BoundingBox[] {
+  return queued.map((j) => j.box).filter((b) => !(b.category ?? "").trim());
 }
 
 /** The box as a region of `image` (its pixels); null when off the image. */
@@ -199,7 +225,14 @@ function regionOf(extent: readonly number[], offset: readonly number[], image: {
  */
 export function enqueueSamBox(
   box: BoundingBox,
-  where: { video: Video; frameIdx: number; frameKey: string; image: ImageData | null; offset: [number, number] },
+  where: {
+    video: Video;
+    frameIdx: number;
+    frameKey: string;
+    image: ImageData | null;
+    offset: [number, number];
+    replace?: SegmentationMask;
+  },
 ): boolean {
   if (useSamQueueStore.getState().pending.has(box)) return true;
   const job: Job = { box, extent: extentOf(box), ...where };
@@ -330,6 +363,7 @@ async function deliver(job: Job, r: SamResult | null): Promise<void> {
     publish();
     return;
   }
+  const before = new Set(at.lf.masks);
   await commandContext.execute(SegmentBoxWithSAM, {
     box: at.box,
     video: job.video,
@@ -339,6 +373,9 @@ async function deliver(job: Job, r: SamResult | null): Promise<void> {
     width: r.width,
     offset: r.offset,
     score: r.score,
+    replace: job.replace,
   });
   segmented.add(at.box);
+  const made = at.lf.masks.find((m) => !before.has(m));
+  if (made) maskOfBox.set(at.box, made);
 }

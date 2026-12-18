@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import { AddCategory } from "@/commands/maskCommands";
 import { commandContext } from "@/commands/CommandContext";
 import { categoryNames, nextInstanceName } from "@/lib/maskInstances";
+import { pickNewCategory, setNewCategory } from "@/lib/newCategory";
 import { toast } from "@/lib/notify";
 import { useAppStore } from "@/stores/appStore";
 import { promptDialog } from "@/stores/promptStore";
@@ -63,7 +64,7 @@ export function MaskCategorySelect() {
   const selectedCategory = selectedMask?.category ?? "";
   useEffect(() => {
     if (selectedCategory && selectedCategory !== useAppStore.getState().maskCategory) {
-      useAppStore.getState().set("maskCategory", selectedCategory);
+      setNewCategory(selectedCategory);
     }
   }, [selectedMask, selectedCategory]);
   const names = categoryNames(labels, labeledFrame?.masks ?? []);
@@ -81,11 +82,11 @@ export function MaskCategorySelect() {
         // the tool keys work right after picking.
         e.target.blur();
         if (v !== NEW_CATEGORY) {
-          useAppStore.getState().set("maskCategory", v);
+          await pickNewCategory(v);
           return;
         }
         const name = await askNewCategory();
-        if (name) useAppStore.getState().set("maskCategory", name);
+        if (name) await pickNewCategory(name);
       }}
     >
       <option value="">No category</option>

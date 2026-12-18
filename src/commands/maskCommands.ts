@@ -228,6 +228,84 @@ export const AcceptMask: Command = {
   },
 };
 
+/** A predicted mask's score, -Infinity when it has none. */
+const maskScore = (m: PredictedSegmentationMask) => (Number.isFinite(m.score) ? m.score : -Infinity);
+
+/**
+ * Accept predicted masks scoring at least `minScore` (default 0) on every
+ * frame: each becomes a user mask in place, as Accept in the Masks list does.
+ * One with no name takes its category's next instance name ("mouse 2"), as
+ * the SAM review does. One undo step.
+ */
+export const AcceptPredictedMasks: Command = {
+  name: "AcceptPredictedMasks",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    if (!labels) return;
+    const raw = Number(params?.minScore ?? 0);
+    const minScore = Number.isFinite(raw) ? raw : 0;
+    const want = (m: SegmentationMask): m is PredictedSegmentationMask =>
+      m instanceof PredictedSegmentationMask && maskScore(m) >= minScore;
+    if (!labels.labeledFrames.some((lf) => lf.masks.some(want))) {
+      toast.info("No predicted masks to accept.");
+      return;
+    }
+    const snapshot = ctx.takeAllFramesSnapshot("AcceptPredictedMasks");
+    let n = 0;
+    for (const lf of labels.labeledFrames) {
+      lf.masks.forEach((mask, i) => {
+        if (!want(mask)) return;
+        const user = mask.toUser(false);
+        if (!user.name && user.category) {
+          user.name = nextInstanceName(lf.masks.filter((_, j) => j !== i), user.category);
+        }
+        lf.masks[i] = user;
+        n++;
+      });
+    }
+    ctx.pushUndoSnapshot(snapshot);
+    touched(ctx, ctx.state.labeledFrame);
+    toast.success(`Accepted ${n} predicted mask${n === 1 ? "" : "s"}`);
+  },
+};
+
+/**
+ * Delete predicted masks scoring below `maxScore` (default: every predicted
+ * mask) on every frame. Frames left empty are removed. One undo step.
+ */
+export const DeletePredictedMasks: Command = {
+  name: "DeletePredictedMasks",
+  topics: [UpdateTopic.Labels, UpdateTopic.Frame, UpdateTopic.Instance],
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    if (!labels) return;
+    const raw = params?.maxScore;
+    const maxScore = raw === undefined || raw === null ? Infinity : Number(raw);
+    const doomed = (m: SegmentationMask) => m instanceof PredictedSegmentationMask && maskScore(m) < maxScore;
+    if (!labels.labeledFrames.some((lf) => lf.masks.some(doomed))) {
+      toast.info("No predicted masks to delete.");
+      return;
+    }
+    const snapshot = ctx.takeAllFramesSnapshot("DeletePredictedMasks");
+    let n = 0;
+    for (const lf of labels.labeledFrames) {
+      const before = lf.masks.length;
+      lf.masks = lf.masks.filter((m) => !doomed(m));
+      n += before - lf.masks.length;
+    }
+    labels.labeledFrames = labels.labeledFrames.filter(frameHasContent);
+    labels.reindex();
+    ctx.pushUndoSnapshot(snapshot);
+    ctx.state.set("selectedMaskIdx", null);
+    const { video, frameIdx } = ctx.state;
+    touched(ctx, video ? (labels.find({ video, frameIdx })[0] ?? null) : null);
+    toast.success(`Deleted ${n} predicted mask${n === 1 ? "" : "s"}`);
+  },
+};
+
 /**
  * Review the SAM masks on the current frame (the AI labeling panel's
  * Segmentation mode): `accept` (mask indices) become user masks, `reject`
@@ -278,6 +356,10 @@ export const ReviewSamMasks: Command = {
  * its mask stay paired (there is no direct box-mask link in SLP). A box with no
  * name gives its mask the category's next instance name ("mouse 2"), as the
  * brush names new masks.
+ *
+ * `replace`: the box's earlier SAM mask (the box was moved or resized while that
+ * mask waited for review). If it is still on the frame as a prediction, the new
+ * mask takes its place, keeping the name and category given to it in review.
  */
 export const SegmentBoxWithSAM: Command = {
   name: "SegmentBoxWithSAM",
@@ -302,24 +384,28 @@ export const SegmentBoxWithSAM: Command = {
     const offset: [number, number] =
       off && Number.isFinite(off[0]) && Number.isFinite(off[1]) ? [off[0], off[1]] : [0, 0];
     const score = Number(params?.score);
+    const old = params?.replace as SegmentationMask | undefined;
+    const at = old instanceof PredictedSegmentationMask ? lf.masks.indexOf(old) : -1;
+    const others = at >= 0 ? lf.masks.filter((_, i) => i !== at) : lf.masks;
+    const category = (at >= 0 && old?.category) || box.category || "";
     const snapshot = ctx.takeFrameSnapshot("SegmentBoxWithSAM", video, frameIdx);
-    lf.masks.push(
-      new PredictedSegmentationMask({
-        rleCounts: encodeRle(raster, height, width),
-        height,
-        width,
-        offset,
-        score: Number.isFinite(score) ? score : 0,
-        instance: box.instance && lf.instances.includes(box.instance) ? box.instance : null,
-        track: box.track ?? null,
-        category: box.category ?? "",
-        name: box.name || (box.category ? nextInstanceName(lf.masks, box.category) : ""),
-        source: "sam3",
-      }),
-    );
+    const mask = new PredictedSegmentationMask({
+      rleCounts: encodeRle(raster, height, width),
+      height,
+      width,
+      offset,
+      score: Number.isFinite(score) ? score : 0,
+      instance: box.instance && lf.instances.includes(box.instance) ? box.instance : null,
+      track: box.track ?? null,
+      category,
+      name: (at >= 0 && old?.name) || box.name || (category ? nextInstanceName(others, category) : ""),
+      source: "sam3",
+    });
+    if (at >= 0) lf.masks[at] = mask;
+    else lf.masks.push(mask);
     ctx.pushUndoSnapshot(snapshot);
     if (video === ctx.state.video && frameIdx === ctx.state.frameIdx) {
-      ctx.state.set("selectedMaskIdx", lf.masks.length - 1);
+      ctx.state.set("selectedMaskIdx", at >= 0 ? at : lf.masks.length - 1);
       touched(ctx, lf);
     } else {
       ctx.state.bumpOverlayVersion();
