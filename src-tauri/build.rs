@@ -46,6 +46,11 @@ fn main() {
                     "read_image_file",
                     "list_image_files",
                     "path_exists",
+                    // the app's own file browser (file_browser.rs)
+                    "list_dir",
+                    "list_roots",
+                    "find_files_named",
+                    "is_dir",
                     "reveal_in_file_manager",
                     "open_in_default_app",
                     "open_preferences_directory",

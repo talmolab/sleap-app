@@ -274,9 +274,9 @@ on another machine, and those paths stop resolving.
 - **File ▸ Replace Videos… ▸ *(video name)***, or **Replace Video** in the
   **Videos** panel, re-points one video at a new file.
 - **Locate All Missing** in the **Videos** panel (shown only when videos are
-  missing) finds them all at once. In Chrome / Edge you pick one folder and the
-  app matches each missing video by file name anywhere inside it; elsewhere you
-  pick the files.
+  missing) finds them all at once. You pick one folder (in the desktop app and
+  in Chrome / Edge) and the app matches each missing video by file name
+  anywhere inside it; in other browsers you pick the files.
 - The app also looks for the file before asking you: at the old path, near the
   project, and wherever the old path lands when re-rooted above the project. A
   project written on a cluster as `/mnt/storage/lab/data/run1/a.mp4` and opened
@@ -284,9 +284,32 @@ on another machine, and those paths stop resolving.
   `V:\lab\data\run1\a.mp4`, because both paths go through `lab`. How the path
   changed is remembered ([Preferences ▸ Files](preferences.md)), so the next
   project from the same place finds its videos on the first try.
-- When you do have to locate one, the dialog is titled with the file's name,
-  the name is filled in, and it opens in the likeliest folder: where a
-  remembered path change puts the file, else where you located the last one.
+
+### The Locate window
+
+When the app can't find a video itself, **Locate** (desktop) opens its own
+window in place of the system's file dialog:
+
+- The top names the file, says what the project knows of it (frames, size)
+  and shows the path it was **last seen at**, which you can copy.
+- **Likely matches** lists files with that name found near the project, where
+  you located the last video, and where a remembered path change points.
+  **Use** takes one; **Show** opens its folder below. A file with the same
+  name in another format (`clip.avi` for `clip.mp4`) is listed too, marked as
+  such.
+- Below is a file browser: drives and shares on the left, with the project's
+  folder and your home folder; a path bar you can click to paste a folder
+  into; list, icon and column views. Files named like the one you're looking
+  for are marked **Same name**, and one that matches exactly is selected for
+  you.
+- **Search this folder** looks through the folder on screen and everything
+  under it for the name. Large folders are searched for up to 15 seconds.
+- **System Dialog…** opens the system's file dialog instead.
+
+It opens in the likeliest folder: where a remembered path change puts the
+file, else where you located the last one, else the project's folder. In a
+browser the app can't list your folders, so there the browser's own file
+picker is used.
 
 For remote jobs there is a dedicated **path resolution** dialog that maps every
 file the job needs onto a path the worker can see — including auto-detecting the

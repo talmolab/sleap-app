@@ -98,6 +98,60 @@ interface RemoteFileBrowserProps {
    * target a worker before it's the one selected in the Connect window.
    */
   workerId?: string;
+  /**
+   * Browse something other than a worker: this computer's own files (the
+   * "Locate video" window, see `LocateVideoDialog`). `mounts` are then its
+   * roots (drives, shares, `/`). Favorites and Recents are kept under
+   * `source.key`.
+   */
+  source?: BrowserSource;
+  /** The folder to open on, when it is inside a mount (else as remembered). */
+  initialPath?: string | null;
+  /** The window's name, for assistive technology (default "Browse Worker Files"). */
+  title?: string;
+  /** Shown above the toolbar: what is being looked for, and matches found. */
+  banner?: ReactNode;
+  /**
+   * A name to look out for: a file of that name in the folder being shown is
+   * selected when nothing else is.
+   */
+  preselectName?: string;
+  /** A short note beside an entry's name ("Same name"), or null. */
+  entryBadge?: (entry: FileEntry) => string | null;
+  /** The Open button's label in `file` mode (default "Open"). */
+  confirmLabel?: string;
+  /** Lets the owner move the browser: set while it is open. */
+  controller?: { current: BrowserController | null };
+  /** Called with the folder being shown, each time it changes. */
+  onFolder?: (path: string) => void;
+  /** Extra controls at the left of the footer's buttons. */
+  footerExtra?: ReactNode;
+  /** Folders worth a shortcut here (the project's, the home folder): a sidebar section above Locations. */
+  places?: { path: string; label: string }[];
+}
+
+/** Where a browser's listings come from, when not from a worker. */
+export interface BrowserSource {
+  /** Names the place in the remembered Favorites and Recents. */
+  key: string;
+  /** Lists `path`; `offset`/`limit` page a long folder (a source may ignore them and return it whole at offset 0). */
+  list: (path: string, offset: number, limit: number) => Promise<FileEntry[]>;
+  /** Placeholder of the go-to-folder field. */
+  gotoPlaceholder?: string;
+  /** Said when a typed folder is outside every mount. */
+  outsideMountsText?: string;
+  /** Said when there are no mounts at all. */
+  noMountsText?: string;
+  /** How a path is written out (footer, tooltips): the OS's own spelling for local files. */
+  formatPath?: (path: string) => string;
+  /** The footer's line about which files show, in place of the list of extensions. */
+  filterHint?: string;
+}
+
+/** What a browser's owner can ask of it (see `controller`). */
+export interface BrowserController {
+  /** Show `folder`, with `select` (a path inside it) selected. */
+  show: (folder: string, select?: string | null) => void;
 }
 
 /** Remembered settings' key for the no-`workerId` (selected-worker) case. */
@@ -155,10 +209,21 @@ export function RemoteFileBrowser({
   mode = "directory",
   fileFilter,
   workerId,
+  source,
+  initialPath: initialPathProp,
+  title,
+  banner,
+  preselectName,
+  entryBadge,
+  confirmLabel,
+  controller,
+  onFolder,
+  footerExtra,
+  places,
 }: RemoteFileBrowserProps) {
   const browseRemoteDir = useConnectStore((s) => s.browseRemoteDir);
   const browseRemoteDirOn = useConnectStore((s) => s.browseRemoteDirOn);
-  const workerKey = workerId ?? SELECTED_WORKER_KEY;
+  const workerKey = source?.key ?? workerId ?? SELECTED_WORKER_KEY;
 
   const view = useRemoteBrowserStore((s) => s.view);
   const sort = useRemoteBrowserStore((s) => s.sort);
@@ -177,6 +242,9 @@ export function RemoteFileBrowser({
   // Start where this worker was last browsed (if still inside a mount), else
   // the first mount. With no mounts there's nothing to browse.
   const initialPath = (): string | null => {
+    if (initialPathProp && (mounts.length === 0 || mountRootFor(initialPathProp, mounts) !== null)) {
+      return initialPathProp;
+    }
     const remembered = lastBrowsedPaths.get(workerKey);
     if (remembered && (mounts.length === 0 || mountRootFor(remembered, mounts) !== null)) return remembered;
     return mounts[0] ?? null;
@@ -225,9 +293,11 @@ export function RemoteFileBrowser({
       }));
       void (async () => {
         try {
-          const batch = workerId
-            ? await browseRemoteDirOn(workerId, path, offset, BATCH)
-            : await browseRemoteDir(path, offset, BATCH);
+          const batch = source
+            ? await source.list(path, offset, BATCH)
+            : workerId
+              ? await browseRemoteDirOn(workerId, path, offset, BATCH)
+              : await browseRemoteDir(path, offset, BATCH);
           setListings((l) => ({
             ...l,
             [path]: { entries: [...(l[path]?.entries ?? []), ...batch], loading: false, error: null, hasMore: batch.length >= BATCH },
@@ -247,7 +317,7 @@ export function RemoteFileBrowser({
         }
       })();
     },
-    [workerId, browseRemoteDir, browseRemoteDirOn],
+    [source, workerId, browseRemoteDir, browseRemoteDirOn],
   );
 
   // Columns view shows every folder from the mount root down; the others
@@ -286,6 +356,23 @@ export function RemoteFileBrowser({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, listings, visibleFolders.join("\n")]);
 
+  // Tell the owner which folder is showing.
+  const onFolderRef = useRef(onFolder);
+  onFolderRef.current = onFolder;
+  useEffect(() => {
+    if (open && currentPath) onFolderRef.current?.(currentPath);
+  }, [open, currentPath]);
+
+  // The file being looked for is in this folder: select it, unless the user
+  // (or the owner) has selected something already.
+  useEffect(() => {
+    if (!open || !preselectName || !currentPath || selected) return;
+    const wanted = preselectName.toLowerCase();
+    const hit = currentListing?.entries.find((e) => !e.isDir && e.name.toLowerCase() === wanted);
+    if (hit) setSelected(joinPath(currentPath, hit.name));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, preselectName, currentPath, currentListing]);
+
   const columnWidth = useRemoteBrowserStore((s) => s.columnWidth) ?? DEFAULT_COLUMN_WIDTH;
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
 
@@ -320,6 +407,10 @@ export function RemoteFileBrowser({
     });
     lastBrowsedPaths.set(workerKey, path);
   };
+
+  if (controller) {
+    controller.current = { show: (folder, select) => navigateTo(folder, { select: select ?? null }) };
+  }
 
   const goBack = () => {
     const prev = back[back.length - 1];
@@ -387,7 +478,7 @@ export function RemoteFileBrowser({
     if (!raw) return setGoto(null);
     const path = raw.length > 1 ? raw.replace(/\/+$/, "") : raw;
     if (mounts.length > 0 && mountRootFor(path, mounts) === null) {
-      setGotoError("That folder isn't inside one of this worker's shared folders.");
+      setGotoError(source?.outsideMountsText ?? "That folder isn't inside one of this worker's shared folders.");
       return;
     }
     setGoto(null);
@@ -438,6 +529,7 @@ export function RemoteFileBrowser({
     }
   };
 
+  const shownPath = (path: string) => (path && source?.formatPath ? source.formatPath(path) : path);
   const isFavorite = !!currentPath && (favorites ?? []).includes(currentPath);
   const size = savedSize ?? DEFAULT_SIZE;
   const noMounts = mounts.length === 0;
@@ -464,10 +556,15 @@ export function RemoteFileBrowser({
           }
         }}
       >
-        <DialogTitle className="sr-only">Browse Worker Files</DialogTitle>
+        <DialogTitle className="sr-only">{title ?? "Browse Worker Files"}</DialogTitle>
         <DialogDescription className="sr-only">
-          {mode === "browse" ? "Files on this worker" : "Choose a file or folder on the worker"}
+          {source
+            ? "Choose a file or folder on this computer"
+            : mode === "browse"
+              ? "Files on this worker"
+              : "Choose a file or folder on the worker"}
         </DialogDescription>
+        {banner}
 
         {/* Toolbar */}
         <div className="flex items-center gap-1.5 px-2.5 py-2 border-b border-border shrink-0">
@@ -499,7 +596,7 @@ export function RemoteFileBrowser({
                     }
                   }}
                   onBlur={() => !gotoError && setGoto(null)}
-                  placeholder="/path/on/worker"
+                  placeholder={source?.gotoPlaceholder ?? "/path/on/worker"}
                   className="w-full h-7 rounded-md border border-ring bg-background px-2 font-mono text-xs outline-none"
                 />
                 {gotoError && (
@@ -519,7 +616,13 @@ export function RemoteFileBrowser({
                 {trail.map((p, i) => {
                   const last = i === trail.length - 1;
                   return (
-                    <span key={p} className="flex items-center gap-0.5 min-w-0 shrink">
+                    <span
+                      key={p}
+                      className="flex items-center gap-0.5 min-w-0"
+                      // In a deep path the folders at the end, where you are,
+                      // keep their names; the ones leading there give way first.
+                      style={{ flexShrink: i >= trail.length - 2 ? 1 : 12 }}
+                    >
                       {i > 0 && <ChevronRight className="h-3 w-3 text-muted-foreground shrink-0" />}
                       <button
                         type="button"
@@ -669,6 +772,20 @@ export function RemoteFileBrowser({
                 ))}
               </SidebarSection>
             )}
+            {(places ?? []).length > 0 && (
+              <SidebarSection title="Places">
+                {(places ?? []).map((pl) => (
+                  <SidebarItem
+                    key={pl.path}
+                    icon={<Folder className="h-3.5 w-3.5 text-primary fill-primary/20" />}
+                    label={pl.label}
+                    title={shownPath(pl.path)}
+                    active={currentPath === pl.path}
+                    onClick={() => navigateTo(pl.path)}
+                  />
+                ))}
+              </SidebarSection>
+            )}
             <SidebarSection title="Locations">
               {noMounts && <p className="px-2 text-muted-foreground">No shared folders</p>}
               {mounts.map((m) => (
@@ -695,7 +812,11 @@ export function RemoteFileBrowser({
               </div>
             )}
             {noMounts ? (
-              <EmptyState>This worker isn&apos;t sharing any folders. On the worker, run sleap-connect add-folder &lt;folder&gt; to browse.</EmptyState>
+              <EmptyState>
+                {source?.noMountsText ?? (
+                  <>This worker isn&apos;t sharing any folders. On the worker, run sleap-connect add-folder &lt;folder&gt; to browse.</>
+                )}
+              </EmptyState>
             ) : view === "columns" ? (
               <div className="flex flex-1 min-h-0 overflow-x-auto">
                 {trail.map((dir, i) => {
@@ -732,6 +853,7 @@ export function RemoteFileBrowser({
                               key={e.name}
                               entry={e}
                               enabled={pickable(e)}
+                              badge={entryBadge?.(e) ?? null}
                               selected={path === selected || path === openChild}
                               dimSelected={path === openChild && path !== selected}
                               onClick={() => clickEntry(dir, e)}
@@ -779,6 +901,11 @@ export function RemoteFileBrowser({
                         >
                           <KindIcon entry={e} className="h-10 w-10" />
                           <MiddleTruncate text={e.name} className="max-w-full justify-center leading-tight" />
+                          {entryBadge?.(e) && (
+                            <span className="rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
+                              {entryBadge(e)}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -818,6 +945,7 @@ export function RemoteFileBrowser({
                           key={e.name}
                           entry={e}
                           enabled={pickable(e)}
+                          badge={entryBadge?.(e) ?? null}
                           selected={path === selected}
                           onClick={() => clickEntry(currentPath!, e)}
                           onDoubleClick={() => activate(currentPath!, e)}
@@ -841,10 +969,15 @@ export function RemoteFileBrowser({
         {/* Footer */}
         <div className="flex items-center gap-3 px-3 py-2 border-t border-border shrink-0 text-[11px]">
           <div className="min-w-0 flex-1">
-            <p className="font-mono truncate" title={selected ?? currentPath ?? undefined}>
-              {selected ?? currentPath ?? ""}
-            </p>
-            {exts && <p className="text-muted-foreground">Shows {filterLabel(exts)}</p>}
+            <StartTruncate
+              text={shownPath(selected ?? currentPath ?? "")}
+              className="font-mono select-text"
+            />
+            {exts && (
+              <p className="text-muted-foreground truncate">
+                {source?.filterHint ?? `Shows ${filterLabel(exts)}`}
+              </p>
+            )}
           </div>
           {mode === "browse" ? (
             <Button size="sm" onClick={onClose}>
@@ -852,11 +985,12 @@ export function RemoteFileBrowser({
             </Button>
           ) : (
             <>
+              {footerExtra}
               <Button variant="outline" size="sm" onClick={onClose}>
                 Cancel
               </Button>
               <Button size="sm" onClick={() => confirm()} disabled={!pickPath}>
-                {mode === "directory" ? "Choose Folder" : "Open"}
+                {mode === "directory" ? "Choose Folder" : (confirmLabel ?? "Open")}
               </Button>
             </>
           )}
@@ -927,10 +1061,13 @@ function EntryRow({
   onDoubleClick,
   columns,
   trailing,
+  badge,
 }: {
   entry: FileEntry;
   enabled: boolean;
   selected: boolean;
+  /** A short note after the name ("Same name"). */
+  badge?: string | null;
   /** Columns view: the open folder in a non-active column. */
   dimSelected?: boolean;
   onClick: () => void;
@@ -955,6 +1092,11 @@ function EntryRow({
       <span className="flex items-center gap-2 min-w-0 flex-1">
         <KindIcon entry={entry} className="h-4 w-4" />
         <MiddleTruncate text={entry.name} />
+        {badge && (
+          <span className="shrink-0 rounded-sm bg-emerald-500/15 px-1.5 py-px text-[10px] font-medium text-emerald-400">
+            {badge}
+          </span>
+        )}
       </span>
       {columns}
       {trailing}
@@ -1045,6 +1187,24 @@ function MiddleTruncate({ text, className }: { text: string; className?: string 
       <span className="shrink-0 whitespace-pre" aria-hidden>
         {tail}
       </span>
+    </span>
+  );
+}
+
+/**
+ * A path cut at its START when it doesn't fit ("…\\run1\\videos\\clip.mp4"):
+ * the end of a path, the folder and the name, is the part that tells one
+ * from another. The text is laid out right to left so the ellipsis lands at
+ * the start, inside a `bdi` so the path itself still reads left to right.
+ */
+export function StartTruncate({ text, className }: { text: string; className?: string }) {
+  return (
+    <span
+      className={cn("block truncate text-left", className)}
+      style={{ direction: "rtl" }}
+      title={text}
+    >
+      <bdi>{text}</bdi>
     </span>
   );
 }

@@ -57,6 +57,7 @@ import { BboxesFromPosesDialog } from "../dialogs/BboxesFromPosesDialog";
 import { BoxEvaluationDialog } from "../dialogs/BoxEvaluationDialog";
 import { DetectBoxesDialog } from "../dialogs/DetectBoxesDialog";
 import { BoxCategoriesDialog } from "../dialogs/BoxCategoriesDialog";
+import { LocateVideoDialog } from "../dialogs/LocateVideoDialog";
 import { CustomInstanceDeleteDialog } from "../dialogs/CustomInstanceDeleteDialog";
 import { MergeProjectDialog } from "../dialogs/MergeProjectDialog";
 import { ExportModelDialog } from "../dialogs/ExportModelDialog";
@@ -393,6 +394,7 @@ export function AppShell() {
       <BoxEvaluationDialog />
       <DetectBoxesDialog />
       <BoxCategoriesDialog />
+      {isTauri && <LocateVideoDialog />}
       <CustomInstanceDeleteDialog />
       <DeletePredictionsDialog
         open={deletePredictionsDialogOpen}

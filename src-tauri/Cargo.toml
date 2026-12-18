@@ -117,7 +117,7 @@ tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Already in the build at 0.60 with these features (the updater's own Windows
 # dependency), so no new crate.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 # `tauri::test::mock_app()` for the fs-scope grant tests in fs_grants.rs, which

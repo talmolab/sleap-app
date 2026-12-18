@@ -5,6 +5,7 @@ mod connect_identity;
 mod credentials;
 mod dev_branches;
 mod environment;
+mod file_browser;
 mod fs_grants;
 mod iroh_client;
 mod managed_worker;
@@ -1009,6 +1010,10 @@ fn sleap_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             read_image_file,
             list_image_files,
             path_exists,
+            file_browser::list_dir,
+            file_browser::list_roots,
+            file_browser::find_files_named,
+            file_browser::is_dir,
             reveal_in_file_manager,
             open_in_default_app,
             open_preferences_directory,

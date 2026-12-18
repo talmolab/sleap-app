@@ -33,6 +33,8 @@ import {
   candidateFolders,
   tailGraftCandidates,
 } from "./pathCandidates";
+import { USE_SYSTEM_DIALOG, askLocate, type LocateRequest } from "@/stores/locateStore";
+import { findFilesNamed, toBrowserPath, toNativePath } from "./localBrowser";
 import { applyPrefixSwap } from "./videoPrefixSwaps";
 import { fileSize, readRange } from "./nativeRange";
 import { nativeImageBytesReader } from "./nativeImageReader";
@@ -1296,6 +1298,55 @@ export async function locateDialogStart(
   return undefined;
 }
 
+/** "23,957 frames · 1280 × 1024", from what the project stores of a video. */
+function videoDetails(video: Video): string | undefined {
+  const shape = video.shape;
+  if (!shape) return undefined;
+  const [frames, height, width] = shape;
+  const parts: string[] = [];
+  if (frames > 0) parts.push(`${frames.toLocaleString()} frame${frames === 1 ? "" : "s"}`);
+  if (width > 0 && height > 0) parts.push(`${width} × ${height}`);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
+
+/**
+ * What the app's Locate window is told about a missing video: its name, where
+ * the project last saw it, the folder to open on (see
+ * {@link locateDialogStart}) and the folders to search for the name as the
+ * window opens, nearest first: where the last video was located, the opening
+ * folder, then the project's folder and the two above it.
+ */
+export async function locateRequestFor(
+  video: Video,
+  exists: (path: string) => Promise<boolean>,
+  projectPath: string | null = useAppStore.getState().projectPath,
+): Promise<LocateRequest> {
+  const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
+  const start = await locateDialogStart(video, exists, projectPath).catch(() => undefined);
+  const startFolder = start ? dirnameOf(start) : null;
+  const projectFolder = projectPath ? dirnameOf(projectPath) : null;
+  const searchRoots: string[] = [];
+  const add = (dir: string | null) => {
+    if (dir && !searchRoots.includes(dir)) searchRoots.push(dir);
+  };
+  add(lastLocatedFolder);
+  add(startFolder);
+  add(projectFolder);
+  const parent = projectFolder ? dirnameOf(projectFolder) : "";
+  add(parent || null);
+  add(parent ? dirnameOf(parent) || null : null);
+  return {
+    kind: "file",
+    names: [getBasename(stored)],
+    storedPath: stored,
+    details: videoDetails(video),
+    startFolder,
+    searchRoots,
+    projectFolder,
+    extensions: relinkableVideoExts().map((ext) => `.${ext}`),
+  };
+}
+
 /**
  * Open a file picker for a single video and assign its backend.
  * Returns true if a video was successfully loaded.
@@ -1311,35 +1362,48 @@ export async function resolveVideoFile(
   const platform = await getPlatform();
   console.log(`[video] Picking video file via ${platform.isTauri ? "Tauri" : "browser"} dialog`);
 
-  // Say which file is wanted. The dialog's title does where the OS shows one
-  // (Windows, Linux); macOS and the browser's picker show none, so the name
-  // and where the project last saw the file also stay up in the app.
   const wantedName = getBasename(video.filename);
   const storedPath = Array.isArray(video.filename)
     ? video.filename[0] ?? ""
     : video.filename;
-  const hintId = "locate-video-hint";
-  if (wantedName) {
-    toast.info(`Locate ${wantedName}`, {
-      id: hintId,
-      description: storedPath && storedPath !== wantedName ? `Last seen at ${storedPath}` : undefined,
-      duration: Infinity,
-    });
+
+  let result: Awaited<ReturnType<typeof platform.showOpenDialog>> | undefined;
+
+  // Desktop: the app's own Locate window, which names the file, shows where
+  // the project last saw it and lists files of that name found nearby. The
+  // system dialog stays one click away from it.
+  if (platform.isTauri && wantedName) {
+    const answer = await askLocate(await locateRequestFor(video, platform.exists));
+    if (answer === null) return false;
+    if (answer !== USE_SYSTEM_DIALOG) result = answer;
   }
 
-  // Filter by the missing source's OWN extension first (legacy-GUI parity), so
-  // a missing `.pkg.slp` video source is selectable at all.
-  let result: Awaited<ReturnType<typeof platform.showOpenDialog>>;
-  try {
-    result = await platform.showOpenDialog({
-      filters: locateVideoFilters(video.filename),
-      title: wantedName ? `Locate ${wantedName}` : "Locate video",
-      defaultPath: platform.isTauri
-        ? await locateDialogStart(video, platform.exists)
-        : undefined,
-    });
-  } finally {
-    toast.dismiss(hintId);
+  if (result === undefined) {
+    // The system dialog (the browser's only one). Its title names the file
+    // where the OS shows a title (Windows, Linux); macOS and the browser's
+    // picker show none, so the name and where the project last saw the file
+    // also stay up in the app.
+    const hintId = "locate-video-hint";
+    if (wantedName) {
+      toast.info(`Locate ${wantedName}`, {
+        id: hintId,
+        description: storedPath && storedPath !== wantedName ? `Last seen at ${storedPath}` : undefined,
+        duration: Infinity,
+      });
+    }
+    // Filter by the missing source's OWN extension first (legacy-GUI parity), so
+    // a missing `.pkg.slp` video source is selectable at all.
+    try {
+      result = await platform.showOpenDialog({
+        filters: locateVideoFilters(video.filename),
+        title: wantedName ? `Locate ${wantedName}` : "Locate video",
+        defaultPath: platform.isTauri
+          ? await locateDialogStart(video, platform.exists)
+          : undefined,
+      });
+    } finally {
+      toast.dismiss(hintId);
+    }
   }
 
   if (!result) return false;
@@ -1610,6 +1674,70 @@ export async function collectHandlesByBasename(
 }
 
 /**
+ * Desktop "Locate All Missing": choose a folder in the app's Locate window,
+ * then search it and its subfolders for each missing video's file name (a
+ * native walk, bounded in depth, entries and time). The same thing the
+ * browser build does with a picked folder handle. Returns how many were found.
+ */
+async function locateAllInFolderDesktop(videos: Video[], missing: Video[]): Promise<number> {
+  const projectPath = useAppStore.getState().projectPath;
+  const projectFolder = projectPath ? dirnameOf(projectPath) : null;
+  const names = missing.map((v) => getBasename(v.filename)).filter(Boolean);
+  const answer = await askLocate({
+    kind: "folder",
+    names,
+    startFolder: lastLocatedFolder ?? projectFolder,
+    searchRoots: [],
+    projectFolder,
+    extensions: [],
+  });
+  if (answer === null) return 0;
+  if (answer === USE_SYSTEM_DIALOG) return resolveAllVideoFiles(videos);
+
+  const found = await findFilesNamed([toBrowserPath(answer)], names, {
+    maxDepth: 10,
+    maxEntries: 300_000,
+    timeoutMs: 15_000,
+  });
+  // The first whole-name match per name: the search is nearest first.
+  const byName = new Map<string, string>();
+  for (const m of found.matches) {
+    const key = m.wanted.toLowerCase();
+    if (m.exact && !byName.has(key)) byName.set(key, toNativePath(m.path));
+  }
+
+  let count = 0;
+  for (const video of missing) {
+    const stored = Array.isArray(video.filename) ? video.filename[0] ?? "" : video.filename;
+    const path = byName.get(getBasename(stored).toLowerCase());
+    if (!path) continue;
+    if (!(await assignVideoBackendFromPath(video, path, { silent: true }))) continue;
+    if (stored !== path) {
+      (video.backendMetadata as Record<string, unknown>).sourceFilename = stored;
+      // How the path changed, for the next project from the same place.
+      const swap = computePrefixSwap(stored, path);
+      if (swap && swap.oldPrefix !== "") useAppStore.getState().addVideoPrefixSwap(swap);
+    }
+    setVideoPath(video, path);
+    lastLocatedFolder = dirnameOf(path);
+    count++;
+  }
+  if (count > 0) {
+    markVideoRelinked();
+    toast.success(`Located ${count} video${count > 1 ? "s" : ""} in the folder`);
+  }
+  const remaining = missing.length - count;
+  if (remaining > 0) {
+    toast.warning(`${remaining} video${remaining > 1 ? "s" : ""} not found in that folder`, {
+      description: found.truncated
+        ? "It is a large folder, and the search stopped before it had looked everywhere. Pick a folder closer to the videos."
+        : "Pick a folder that contains the missing video file(s).",
+    });
+  }
+  return count;
+}
+
+/**
  * Locate all missing (regular, single-file) videos from ONE user-picked folder:
  * recursively match each missing video by basename under the folder and open its
  * backend. The browser-convenience analogue of the desktop's auto-resolve — pick
@@ -1633,11 +1761,8 @@ export async function resolveAllVideosFromFolder(
   }
 
   const platform = await getPlatform();
-  if (
-    platform.isTauri ||
-    typeof window === "undefined" ||
-    !("showDirectoryPicker" in window)
-  ) {
+  if (platform.isTauri) return locateAllInFolderDesktop(videos, missing);
+  if (typeof window === "undefined" || !("showDirectoryPicker" in window)) {
     // No folder picker available — select the files directly instead.
     return resolveAllVideoFiles(videos);
   }
