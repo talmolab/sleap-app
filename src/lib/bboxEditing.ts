@@ -19,6 +19,7 @@ export interface Rect {
 export type BboxHandle = "move" | "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 const RESIZE_HANDLES: Exclude<BboxHandle, "move">[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+const CORNER_HANDLES = ["nw", "ne", "se", "sw"] as const;
 
 /** Rectangle spanned by two points, normalized. */
 export function rectFromPoints(a: { x: number; y: number }, b: { x: number; y: number }): Rect {
@@ -88,7 +89,8 @@ export interface BboxHit {
  * image pixels. The selected box wins: its resize handles first (axis-aligned
  * boxes only), then its border or inside (move). Other boxes are grabbed by
  * their border only, so clicking on an animal inside a box still reaches the
- * pose underneath. Later boxes (drawn on top) win ties.
+ * pose underneath: a corner resizes, the rest of the border moves. Later
+ * boxes (drawn on top) win ties.
  */
 export function hitTestBbox(
   boxes: readonly RenderedBbox[],
@@ -110,7 +112,18 @@ export function hitTestBbox(
     }
   }
   for (let i = boxes.length - 1; i >= 0; i--) {
-    if (onBorder(boxes[i], x, y, tol)) return { index: boxes[i].index, handle: "move" };
+    const b = boxes[i];
+    if (!onBorder(b, x, y, tol)) continue;
+    // A corner resizes even before the box is selected, as the cursor there
+    // suggests; elsewhere on the border the box moves. (Edge midpoints stay
+    // "move" until it is selected and its handles show.)
+    if (!b.isRotated) {
+      const pts = handlePoints(rectOfCorners(b.corners));
+      for (const h of CORNER_HANDLES) {
+        if (Math.hypot(x - pts[h][0], y - pts[h][1]) <= tol) return { index: b.index, handle: h };
+      }
+    }
+    return { index: b.index, handle: "move" };
   }
   return null;
 }

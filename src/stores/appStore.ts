@@ -39,7 +39,7 @@ import { migrateDisplayMode, type NonVisibleNodesScope } from "@/lib/instanceVis
 import type { UsageDataPreference } from "@/lib/analytics/consent";
 import type { CropRect } from "@/lib/imageFeaturesCore";
 import type { FrameHistogram, IntensityWindow } from "@/lib/intensity";
-import type { PixelDtype } from "@talmolab/sleap-io.js";
+import type { BoundingBox, PixelDtype } from "@talmolab/sleap-io.js";
 import type { RoiKey, RoiShape } from "@/lib/roiGeometry";
 import type { BrushShape } from "@/lib/maskPolygon";
 import type { PoseMaskSettings } from "@/lib/poseMasks";
@@ -899,8 +899,24 @@ export interface AppState extends PoseStyleState {
   bboxDrawMode: boolean;
   /** Index into the current frame's `bboxes` of the selected box, or null. */
   selectedBboxIdx: number | null;
+  /**
+   * A box to select once its frame is on screen (after the frame-change clear
+   * of `selectedBboxIdx`), e.g. a row of the SAM queue table. Cleared then.
+   */
+  bboxToSelect: BoundingBox | null;
   /** Box tool: segment each new box with SAM and add the mask. Persisted. */
   samForBoxes: boolean;
+  /**
+   * SAM boxes are sent as they're drawn, instead of waiting for Segment in the
+   * AI labeling panel (lib/sam/samQueue.ts). Persisted.
+   */
+  samAutoRun: boolean;
+  /**
+   * Where SAM runs on desktop: sleap-nn on this computer (SAM3's no-sign-in
+   * ONNX files, a batch per Segment) or the in-app WebGPU worker. The browser
+   * always uses WebGPU. Persisted.
+   */
+  samBackendChoice: "sleap-nn" | "webgpu";
 
   // === Segmentation masks ===
   /** ROI tool (O): clicks on the canvas draw a vector ROI (lib/polygonTools.ts). */
@@ -1202,6 +1218,8 @@ export const PERSISTED_KEYS: (keyof AppState)[] = [
   "roiShape",
   "roiWholeVideo",
   "samForBoxes",
+  "samAutoRun",
+  "samBackendChoice",
   "brushSize",
   "brushShape",
   "nodeLabelSize",
@@ -1617,7 +1635,10 @@ export const useAppStore = create<AppState>()(
       areaDeleteMode: false,
       bboxDrawMode: false,
       selectedBboxIdx: null,
+      bboxToSelect: null,
       samForBoxes: false,
+      samAutoRun: false,
+      samBackendChoice: "sleap-nn",
       polygonToolMode: false,
       maskPaintTool: null,
       brushSize: 16,

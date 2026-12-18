@@ -157,6 +157,34 @@ export const SetBboxProps: Command = {
   },
 };
 
+/**
+ * Give several boxes, on any frames, one category: the boxes waiting in the SAM
+ * queue when a category is picked after drawing them, so their masks come back
+ * with it. Params: `boxes` (box objects), `category`. Boxes no longer in the
+ * project are skipped. One undo step.
+ */
+export const SetBoxesCategory: Command = {
+  name: "SetBoxesCategory",
+  topics: TOPICS,
+  skipAutoSnapshot: true,
+  execute(ctx, params) {
+    const { labels } = ctx.state;
+    const want = new Set((Array.isArray(params?.boxes) ? params.boxes : []) as BoundingBox[]);
+    const category = typeof params?.category === "string" ? params.category.trim() : "";
+    if (!labels || want.size === 0) return;
+    const frames = labels.labeledFrames.filter((lf) => lf.bboxes.some((b) => want.has(b) && (b.category ?? "") !== category));
+    if (frames.length === 0) return;
+    const snapshot =
+      frames.length === 1
+        ? ctx.takeFrameSnapshot("SetBoxesCategory", frames[0].video, frames[0].frameIdx)
+        : ctx.takeAllFramesSnapshot("SetBoxesCategory");
+    // The snapshot copies the boxes, so set the category after it, on the live ones.
+    for (const lf of frames) for (const b of lf.bboxes) if (want.has(b)) b.category = category;
+    ctx.pushUndoSnapshot(snapshot);
+    touched(ctx, ctx.state.labeledFrame);
+  },
+};
+
 /** Re-exported: accepting predictions lives in lib/acceptPredictions.ts. */
 export { toUserBbox };
 
@@ -515,6 +543,8 @@ export const RenameBoxCategory: Command = {
     ctx.pushUndoSnapshot(snapshot);
     categoriesTouched(ctx);
     if (ctx.state.defaultBboxCategory === from) ctx.state.set("defaultBboxCategory", to);
+    // The brush's category is the same choice (lib/newCategory.ts).
+    if (ctx.state.maskCategory === from) ctx.state.set("maskCategory", to);
     toast.success(merging ? `Merged "${from}" into "${to}" (${n} box${n === 1 ? "" : "es"})` : `Renamed "${from}" to "${to}"`);
   },
 };
@@ -584,6 +614,7 @@ export const RemoveBoxCategory: Command = {
     ctx.pushUndoSnapshot(snapshot);
     categoriesTouched(ctx);
     if (ctx.state.defaultBboxCategory === name) ctx.state.set("defaultBboxCategory", null);
+    if (ctx.state.maskCategory === name) ctx.state.set("maskCategory", "");
   },
 };
 

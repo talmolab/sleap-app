@@ -23,7 +23,7 @@ import { promptDialog } from "@/stores/promptStore";
 import { AcceptAllBboxes, DeletePredictedBboxes } from "@/commands/bboxCommands";
 import { toggleRoiTool } from "@/lib/polygonTools";
 import { segmentSelectedBoxWithSam } from "@/lib/sam/segmentBox";
-import { DeleteMask } from "@/commands/maskCommands";
+import { AcceptPredictedMasks, DeleteMask, DeletePredictedMasks } from "@/commands/maskCommands";
 import { DeleteRoi } from "@/commands/roiCommands";
 import { AcceptAllCentroids, DeletePredictedCentroids } from "@/commands/centroidCommands";
 import {
@@ -784,6 +784,43 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
           },
           SEP,
           { kind: "item", id: "labels.masks.fromPoses", label: "Masks from Poses...", enabled: loaded, run: () => store().set("maskFromPosesOpen", true) },
+          {
+            kind: "item",
+            id: "labels.masks.acceptPredicted",
+            label: "Accept Predicted Masks...",
+            enabled: loaded,
+            run: async () => {
+              const v = await promptDialog({
+                title: "Accept predicted masks",
+                message: "Turn every predicted mask (SAM's included) scoring at least this much into a user mask, across all frames.",
+                defaultValue: "0.5",
+                confirmLabel: "Accept",
+              });
+              if (v === null) return;
+              const minScore = Number(v);
+              if (!Number.isFinite(minScore)) return void toast.error("Enter a number, e.g. 0.5");
+              commandContext.execute(AcceptPredictedMasks, { minScore });
+            },
+          },
+          {
+            kind: "item",
+            id: "labels.masks.deletePredicted",
+            label: "Delete Predicted Masks...",
+            enabled: loaded,
+            run: async () => {
+              const v = await promptDialog({
+                title: "Delete predicted masks",
+                message: "Delete predicted masks (SAM's included) scoring below this, across all frames. Leave it empty to delete every predicted mask.",
+                defaultValue: "0.3",
+                confirmLabel: "Delete",
+              });
+              if (v === null) return;
+              const t = v.trim();
+              const maxScore = t === "" ? undefined : Number(t);
+              if (maxScore !== undefined && !Number.isFinite(maxScore)) return void toast.error("Enter a number, or leave it empty");
+              commandContext.execute(DeletePredictedMasks, { maxScore });
+            },
+          },
           SEP,
           {
             kind: "item",

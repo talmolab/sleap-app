@@ -4,7 +4,7 @@
  * linked pose instance; delete it. Every edit is one undo step.
  */
 import { useEffect, useState } from "react";
-import { Check, Tag, X } from "lucide-react";
+import { Check, Tag, WandSparkles, X } from "lucide-react";
 import { PredictedBoundingBox, type BoundingBox, type PredictedInstance } from "@talmolab/sleap-io.js";
 import { useAppStore } from "@/stores/appStore";
 import { useSlpAccessNonce } from "@/stores/slpFormatStore";
@@ -28,6 +28,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { useSamQueueStore, wasSegmented } from "@/lib/sam/samQueue";
+import { segmentBoxWithSam } from "@/lib/sam/segmentBox";
+import { pickNewCategory } from "@/lib/newCategory";
 import type { LabeledFrame } from "../../types";
 
 /** Short label for a pose instance in a picker: "1 · fly_A". */
@@ -49,6 +52,7 @@ const BBOX_COLUMNS: { label: string; tip: string; right?: boolean }[] = [
   { label: "Category", tip: "The box's class, e.g. mouse. Used to train a multi-class detector" },
   { label: "Track", tip: "The animal's track. Sets the box's color" },
   { label: "Linked instance", tip: "The pose instance this box belongs to" },
+  { label: "SAM", tip: "Add the box to SAM's queue for a mask (AI labeling ▸ Segmentation): queued, then segmenting…" },
 ];
 
 /** The `<datalist>` id the category inputs suggest from (the project's categories). */
@@ -81,6 +85,28 @@ function CategoryInput({ box, index, color }: { box: BoundingBox; index: number;
       onClick={(e) => e.stopPropagation()}
     />
     </span>
+  );
+}
+
+/** The SAM column: add the box to SAM's queue, or where it is in it. */
+function SamCell({ box, num }: { box: BoundingBox; num: number }) {
+  const pending = useSamQueueStore((s) => s.pending.has(box));
+  const sent = useSamQueueStore((s) => s.running.has(box));
+  if (pending) return <span className={cn(sent ? "text-sky-400" : "text-muted-foreground")}>{sent ? "segmenting…" : "queued"}</span>;
+  const done = wasSegmented(box);
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={`Add box ${num} to SAM's queue`}
+      title={done ? "SAM already segmented this box; add it again" : "Add to SAM's queue (AI labeling ▸ Segmentation)"}
+      onClick={(e) => {
+        e.stopPropagation();
+        segmentBoxWithSam(box);
+      }}
+    >
+      <WandSparkles className={cn(done && "opacity-50")} />
+    </Button>
   );
 }
 
@@ -163,7 +189,7 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
             title="Category given to boxes drawn with the Box tool"
             className={select}
             value={defaultCategory ?? ""}
-            onChange={(e) => useAppStore.getState().set("defaultBboxCategory", e.target.value || null)}
+            onChange={(e) => void pickNewCategory(e.target.value || null)}
           >
             <option value="">New: no category</option>
             {categories.map((c) => <option key={c} value={c}>New: {c}</option>)}
@@ -338,6 +364,9 @@ export function BboxList({ labeledFrame }: { labeledFrame: LabeledFrame | null }
                           ),
                         )}
                       </select>
+                    </TableCell>
+                    <TableCell className="px-1 py-0.5">
+                      <SamCell box={box} num={num} />
                     </TableCell>
                   </TableRow>
                 );

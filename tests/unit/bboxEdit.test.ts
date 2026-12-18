@@ -66,6 +66,15 @@ describe("hitTestBbox", () => {
     expect(hitTestBbox(boxes, 200, 200, 2, null)).toBeNull();
   });
 
+  it("an unselected box's corner resizes it; the rest of its border moves it", () => {
+    expect(hitTestBbox(boxes, 90, 90, 2, null)).toEqual({ index: 1, handle: "se" });
+    expect(hitTestBbox(boxes, 11, 9, 2, null)).toEqual({ index: 0, handle: "nw" });
+    // An edge's middle still moves it (its handles show only once selected).
+    expect(hitTestBbox(boxes, 30, 10, 2, null)).toEqual({ index: 0, handle: "move" });
+    // A rotated box has no corner handles.
+    expect(hitTestBbox([rb(0, 10, 10, 50, 50, true)], 10, 10, 2, null)).toEqual({ index: 0, handle: "move" });
+  });
+
   it("the top-most box wins on overlapping borders", () => {
     // (50, 45): right edge of box 0 and inside-ish of box 1's left... (40,45) is box 1's left edge.
     expect(hitTestBbox(boxes, 40, 45, 1, null)?.index).toBe(1);

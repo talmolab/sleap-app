@@ -222,7 +222,7 @@ import { Circle, Eraser, Film, Frame, Hand, ImageOff, MousePointer2, Paintbrush,
 import { toggleRoiTool } from "@/lib/polygonTools";
 import { maskToolHint } from "@/lib/maskToolHints";
 import { MaskCategorySelect, startNewMaskInstance } from "@/components/video/MaskCategorySelect";
-import { segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
+import { resegmentMovedBox, segmentBoxWithSam, setDisplayedFrameSource } from "@/lib/sam/segmentBox";
 import { useSamQueueStore } from "@/lib/sam/samQueue";
 import { renderProposalGhosts } from "@/canvas/proposalGhost";
 import { useProposalGhosts } from "@/hooks/useProposalGhosts";
@@ -442,6 +442,7 @@ export function VideoPlayer() {
   const bboxDrawMode = useAppStore((s) => s.bboxDrawMode);
   const samForBoxes = useAppStore((s) => s.samForBoxes);
   const samPendingBoxes = useSamQueueStore((s) => s.pending);
+  const samSegmentingBoxes = useSamQueueStore((s) => s.running);
   const selectedBboxIdx = useAppStore((s) => s.selectedBboxIdx);
   const polygonToolMode = useAppStore((s) => s.polygonToolMode);
   const roiToolOn = polygonToolMode;
@@ -2274,6 +2275,7 @@ export function VideoPlayer() {
       hidden: usedPredictedBoxes(labeledFrame),
       selected: selectedBboxIdx !== null ? boxes[selectedBboxIdx] ?? null : null,
       pending: samPendingBoxes,
+      segmenting: samSegmentingBoxes,
       toImage: (x, y) => toImageCoords(video, x, y),
       ignoreCategory: ignore,
       colorFor: (box, idx) =>
@@ -2306,6 +2308,7 @@ export function VideoPlayer() {
     overlayVersion,
     selectedBboxIdx,
     samPendingBoxes,
+    samSegmentingBoxes,
   ]);
   renderedBboxesRef.current = renderedBboxes;
 
@@ -2719,6 +2722,17 @@ export function VideoPlayer() {
   useEffect(() => {
     useAppStore.getState().set("selectedBboxIdx", null);
   }, [frameIdx, video]);
+
+  // A box to select once its frame is on screen (the SAM queue table's rows),
+  // after the frame-change clear above.
+  const bboxToSelect = useAppStore((s) => s.bboxToSelect);
+  useEffect(() => {
+    if (!bboxToSelect || !labeledFrame) return;
+    const idx = labeledFrame.bboxes.indexOf(bboxToSelect);
+    if (idx < 0) return;
+    useAppStore.getState().set("bboxToSelect", null);
+    useAppStore.getState().set("selectedBboxIdx", idx);
+  }, [bboxToSelect, labeledFrame]);
 
   // Label QC: select a flagged box once its frame is on screen (after the
   // frame-change clear above, which runs first), and zoom to it (with a
@@ -4148,6 +4162,24 @@ export function VideoPlayer() {
         }
         if (st.bboxDrawMode && st.labels && st.video) {
           e.preventDefault();
+          // A press on a box's border or handles (or inside the selected box)
+          // edits it, as with the tool off, so boxes stay editable while
+          // drawing; anywhere else draws a new box.
+          const grab = hitTestBbox(renderedBboxesRef.current, x, y, 6 / (baseScale * zoom), st.selectedBboxIdx);
+          const grabbed = grab ? renderedBboxesRef.current.find((b) => b.index === grab.index) : undefined;
+          if (grab && grabbed) {
+            st.set("selectedBboxIdx", grab.index);
+            if (!grabbed.isPredicted) {
+              bboxGestureRef.current = {
+                kind: "edit",
+                start: { x, y },
+                index: grab.index,
+                handle: grabbed.isRotated ? "move" : grab.handle,
+                corners: grabbed.corners,
+              };
+            }
+            return;
+          }
           bboxGestureRef.current = { kind: "draw", start: { x, y } };
           setBboxPreview(null);
           return;
@@ -4717,7 +4749,19 @@ export function VideoPlayer() {
         } else if (hadVertex) {
           setVertexTip(null);
         }
-        if (st.bboxDrawMode || st.polygonToolMode || st.maskPaintTool) {
+        // The box tool shows a box's move / resize cursor over it (a press there edits it).
+        const toolBoxHit =
+          st.bboxDrawMode && renderedBboxesRef.current.length > 0
+            ? (() => {
+                const p = canvasToScene(e.clientX, e.clientY);
+                const hit = hitTestBbox(renderedBboxesRef.current, p.x, p.y, 6 / (baseScale * zoom), st.selectedBboxIdx);
+                const rb = hit ? renderedBboxesRef.current.find((b) => b.index === hit.index) : undefined;
+                return hit && rb ? (rb.isPredicted ? "pointer" : handleCursor(rb.isRotated ? "move" : hit.handle)) : null;
+              })()
+            : null;
+        if (toolBoxHit) {
+          if (bboxHoverCursor !== toolBoxHit) setBboxHoverCursor(toolBoxHit);
+        } else if (st.bboxDrawMode || st.polygonToolMode || st.maskPaintTool) {
           if (bboxHoverCursor !== "crosshair") setBboxHoverCursor("crosshair");
         } else if (vhit) {
           if (bboxHoverCursor !== "move") setBboxHoverCursor("move");
@@ -5078,15 +5122,21 @@ export function VideoPlayer() {
       const orig = rectOfCorners(boxGesture.corners);
       const dx = r.x1 - orig.x1;
       const dy = r.y1 - orig.y1;
+      // A box whose SAM mask still waits for review gets a fresh one for its new extent.
+      const redoMask = () => void resegmentMovedBox(box);
       if (boxGesture.handle === "move") {
         if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return; // a click just selects
-        commandContext.execute(SetBboxGeometry, {
-          index: boxGesture.index,
-          x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy,
-        });
+        void commandContext
+          .execute(SetBboxGeometry, {
+            index: boxGesture.index,
+            x1: box.x1 + dx, y1: box.y1 + dy, x2: box.x2 + dx, y2: box.y2 + dy,
+          })
+          .then(redoMask);
       } else {
         if (r.x2 - r.x1 < MIN_BBOX_SIZE || r.y2 - r.y1 < MIN_BBOX_SIZE) return;
-        commandContext.execute(SetBboxGeometry, { index: boxGesture.index, x1: sx1, y1: sy1, x2: sx2, y2: sy2 });
+        void commandContext
+          .execute(SetBboxGeometry, { index: boxGesture.index, x1: sx1, y1: sy1, x2: sx2, y2: sy2 })
+          .then(redoMask);
       }
       return;
     }

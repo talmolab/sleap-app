@@ -10,6 +10,7 @@
 import { useState } from "react";
 import { useAppStore } from "@/stores/appStore";
 import { confirmDialog } from "@/stores/confirmStore";
+import { pickNewCategory } from "@/lib/newCategory";
 import { commandContext } from "@/commands";
 import {
   AddBoxCategory,
@@ -138,7 +139,7 @@ export function BoxCategoriesDialog() {
                           name="default-box-category"
                           aria-label={`New boxes are ${name}`}
                           checked={defaultCategory === name}
-                          onChange={() => set("defaultBboxCategory", name)}
+                          onChange={() => void pickNewCategory(name)}
                         />
                       </td>
                       <td className="py-1 text-center">
@@ -191,7 +192,7 @@ export function BoxCategoriesDialog() {
             />
             <Button variant="outline" size="sm" onClick={add} disabled={!newName.trim() || categories.includes(newName.trim())}>Add</Button>
             <label className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
-              <input type="radio" name="default-box-category" checked={!defaultCategory} onChange={() => set("defaultBboxCategory", null)} />
+              <input type="radio" name="default-box-category" checked={!defaultCategory} onChange={() => void pickNewCategory(null)} />
               New boxes: no category
             </label>
           </div>
