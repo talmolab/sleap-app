@@ -1,6 +1,6 @@
 // Why: the user must see who wants in (and answer once), and see which AI apps are connected and cut them off.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
-import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import { MAX_PENDING_APPROVALS, useAiConnectorStore, setConnectorBackend, type McpStatus } from "@/stores/aiConnectorStore";
 import { AiApprovalDialog } from "@/components/dialogs/AiApprovalDialog";
 import { AiConnectedIndicator } from "@/components/layout/AiConnectedIndicator";
@@ -170,51 +170,27 @@ describe("taking AI apps over", () => {
   });
 });
 
-describe("permission levels in the panel", () => {
-  // Why: the user turns levels on and off here; Look can't be turned off, and only Look and Suggest start on.
-  it("shows the ready levels and saves a change", async () => {
+describe("permission levels", () => {
+  // Why: every level starts on, so the panel leaves them to Preferences (no
+  // checkboxes there); Look still can't be turned off.
+  it("all start on, and the panel shows none of them", async () => {
+    const { enabledLevels, LEVELS } = await import("@/automation/levels");
+    expect([...enabledLevels({})].sort()).toEqual(LEVELS.map((l) => l.id).sort());
     useAiConnectorStore.setState({ enabled: true });
     render(<AiConnectorSection />);
     await act(async () => {
       await new Promise((r) => setTimeout(r, 0));
     });
-    const look = screen.getByRole("checkbox", { name: "Look" });
-    expect(look.getAttribute("data-state")).toBe("checked");
-    expect(look.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("checkbox", { name: "Suggest" }).getAttribute("data-state")).toBe("checked");
-    const nav = screen.getByRole("checkbox", { name: "Navigate" });
-    expect(nav.getAttribute("data-state")).toBe("unchecked");
-    expect(screen.getByRole("checkbox", { name: "Run jobs" }).getAttribute("data-state")).toBe("unchecked");
-    await act(async () => {
-      fireEvent.click(nav);
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    await waitFor(() => expect(useAiConnectorStore.getState().levels).toEqual({ navigate: true }));
-  });
-
-  // Why: Edit asks first in Preferences; the panel goes through the same
-  // setting, so it must ask first too, and change nothing until confirmed.
-  it("asks before turning on Edit, like Preferences", async () => {
-    useAiConnectorStore.setState({ enabled: true });
-    render(<AiConnectorSection />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("checkbox", { name: "Edit" }));
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    expect(screen.getByTestId("ai-confirm-change").textContent).toContain("change labels directly");
-    expect(useAiConnectorStore.getState().levels.edit).toBeUndefined();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    await waitFor(() => expect(useAiConnectorStore.getState().levels.edit).toBe(true));
+    expect(screen.queryByTestId("ai-levels")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Edit" })).toBeNull();
+    expect(screen.getByText("AI Agents")).toBeTruthy();
   });
 });
 
 describe("approval lists the levels", () => {
   // Why: levels are global, so the popup must say what this app would get right now.
   it("shows exactly the levels that are on", () => {
-    useAiConnectorStore.setState({ levels: { navigate: true } });
+    useAiConnectorStore.setState({ levels: { edit: false, jobs: false } });
     render(<AiApprovalDialog />);
     act(() => useAiConnectorStore.getState().requestApproval("cursor-vscode", "Cursor"));
     const text = screen.getByTestId("ai-approval-levels").textContent ?? "";

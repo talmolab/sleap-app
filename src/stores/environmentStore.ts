@@ -137,6 +137,86 @@ let sleapNnCheckInFlight: Promise<void> | null = null;
 export type DetectionStatus = "idle" | "checking" | "done" | "error";
 export type InstallStatus = "idle" | "installing" | "done" | "error";
 
+/**
+ * The actions that change what's installed, and the component each one works
+ * on. They run one at a time, in the order asked for: two `uv` commands at
+ * once fight over uv's lock and the shared install log, and updating uv
+ * itself under a running tool install breaks that install. So a second click
+ * (another component's Update, or Update all) waits its turn instead of
+ * starting at once. Asking again for the same action on the same component
+ * while it still waits does nothing.
+ */
+const QUEUED_ACTIONS = {
+  doInstallPython: (version: string) => `Python ${version}`,
+  doInstallTool: (pkg: string) => pkg,
+  installExtras: () => "sleap-nn",
+  doUpgradeTool: (pkg: string) => pkg,
+  doSwitchSleapNnChannel: () => "sleap-nn",
+  doReinstallTool: (pkg: string) => pkg,
+  switchToSleapConnect: () => "sleap-connect",
+  installSleapConnect: () => "sleap-connect",
+  doUpdateUv: () => "uv",
+  doInstallUv: () => "uv",
+} satisfies Record<string, (...args: never[]) => string>;
+
+type QueuedAction = keyof typeof QUEUED_ACTIONS;
+
+/** A job waiting its turn: which action on which component. */
+export interface QueuedInstall {
+  key: string;
+  component: string;
+}
+
+/** The end of the line of installs: each new one starts after it settles. */
+let installChain: Promise<void> = Promise.resolve();
+const waiting = new Map<string, Promise<void>>();
+
+type StoreSet = (
+  partial: Partial<EnvironmentState> | ((s: EnvironmentState) => Partial<EnvironmentState>)
+) => void;
+
+/** Wrap the install actions of `state` so they go through the queue. */
+function withInstallQueue(set: StoreSet, get: () => EnvironmentState, state: EnvironmentState): EnvironmentState {
+  const wrapped = { ...state };
+  for (const action of Object.keys(QUEUED_ACTIONS) as QueuedAction[]) {
+    const run = state[action] as (...args: unknown[]) => Promise<void>;
+    const componentOf = QUEUED_ACTIONS[action] as (...args: unknown[]) => string;
+    (wrapped as Record<string, unknown>)[action] = (...args: unknown[]) => {
+      const component = componentOf(...args);
+      const key = `${action}:${component}`;
+      const already = waiting.get(key);
+      if (already) return already;
+      set((s) => ({ installQueue: [...s.installQueue, { key, component }] }));
+      const job = installChain.then(async () => {
+        waiting.delete(key);
+        set((s) => ({
+          installQueue: s.installQueue.filter((q) => q.key !== key),
+          installRunning: component,
+        }));
+        try {
+          await run(...args);
+        } catch (err) {
+          // The actions report their own failures; this is only a backstop.
+          console.error(`[env] ${action} failed:`, err);
+        } finally {
+          set({ installRunning: null });
+        }
+        // The log is replaced by the next job's, so a failure followed by
+        // more work is also said where it stays visible.
+        if (get().installStatus === "error" && get().installQueue.length > 0) {
+          toast.error(`Couldn't install ${component}`, {
+            description: "The next install in line has started. Its log replaces this one's.",
+          });
+        }
+      });
+      waiting.set(key, job);
+      installChain = job;
+      return job;
+    };
+  }
+  return wrapped;
+}
+
 export interface EnvironmentState {
   // Detection results (re-detected on launch)
   uv: UvInfo | null;
@@ -196,6 +276,10 @@ export interface EnvironmentState {
   installStatus: InstallStatus;
   installLog: string[];
   installTarget: string | null;
+  /** The component whose install is running (see QUEUED_ACTIONS), or null. */
+  installRunning: string | null;
+  /** Installs asked for and waiting their turn, oldest first. */
+  installQueue: QueuedInstall[];
 
   // Actions
   refresh: () => Promise<void>;
@@ -272,7 +356,7 @@ const PERSISTED_KEYS: (keyof EnvironmentState)[] = [
 
 export const useEnvironmentStore = create<EnvironmentState>()(
   persist(
-    (set, get) => ({
+    (set, get) => withInstallQueue(set, get, {
       // Detection results
       uv: null,
       tools: [],
@@ -306,6 +390,8 @@ export const useEnvironmentStore = create<EnvironmentState>()(
       installStatus: "idle",
       installLog: [],
       installTarget: null,
+      installRunning: null,
+      installQueue: [],
 
       // Actions
 

@@ -100,6 +100,7 @@ describe("AppUpdateSection release-notes button (local build)", () => {
     );
 
     render(<AppUpdateSection />);
+    fireEvent.click(screen.getByTitle("Show SLEAP details"));
     const button = await waitFor(() =>
       screen.getByRole("button", { name: /release notes/i }),
     );

@@ -72,6 +72,17 @@ export function macFolderAccessHint(error: string, os: string): string | null {
   );
 }
 
+/**
+ * Whether the probe's error means sleap-nn itself fails to import: the
+ * install is broken (e.g. a wheel built without its subpackages), not the GPU
+ * setup. Such a sleap-nn can't train either, so it deserves more than
+ * "Unknown". A macOS folder-access block is excluded: it has its own hint.
+ */
+export function sleapNnImportError(error: string | null | undefined): boolean {
+  if (!error) return false;
+  return /\b(ModuleNotFoundError|ImportError)\b/.test(error) && !/Operation not permitted/i.test(error);
+}
+
 function pluralGpus(count: number): string {
   return `${count} GPU${count === 1 ? "" : "s"}`;
 }
@@ -82,6 +93,17 @@ export function summarizeAccelerator(
   const platform = OS_LABEL[info.os] ?? info.os;
   const rows: AcceleratorRow[] = [];
   if (info.torchVersion) rows.push({ label: "PyTorch", value: info.torchVersion });
+
+  if (info.error && sleapNnImportError(info.error)) {
+    return {
+      level: "warn",
+      label: "sleap-nn won't start",
+      rows,
+      devices: [],
+      platform,
+      hint: `sleap-nn's Python couldn't import it, so it can't train or run inference either. Reinstall sleap-nn.\n\n${info.error}`,
+    };
+  }
 
   if (info.error || !info.accelerator) {
     return {

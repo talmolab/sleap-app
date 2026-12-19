@@ -101,12 +101,12 @@ async function answerable(title: string) {
 }
 
 describe("Run jobs", () => {
-  it("are hidden and refused until the user turns Run jobs on; Look gets list_models and get_jobs", async () => {
-    const names = registry.list(enabledLevels({})).map((t) => t.name);
+  it("are hidden and refused while the user has Run jobs off; Look gets list_models and get_jobs", async () => {
+    const names = registry.list(enabledLevels({ jobs: false })).map((t) => t.name);
     expect(names).toContain("list_models");
     expect(names).toContain("get_jobs");
     expect(names).not.toContain("start_training");
-    expect(await code(() => registry.call("start_training", {}, { levels: enabledLevels({}) }))).toBe("LEVEL_OFF");
+    expect(await code(() => registry.call("start_training", {}, { levels: enabledLevels({ jobs: false }) }))).toBe("LEVEL_OFF");
   });
 
   it("list_models and get_jobs report what's there", async () => {

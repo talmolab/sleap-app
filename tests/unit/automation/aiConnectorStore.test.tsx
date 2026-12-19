@@ -1,6 +1,6 @@
 // Why: AI apps may only reach SLEAP while the user has the setting on, through one window, on the port they know, and only once the user allowed each app.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
-import { render, screen, cleanup, fireEvent, act, waitFor } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import {
   useAiConnectorStore,
   setConnectorBackend,
@@ -117,7 +117,7 @@ describe("AI connector setting", () => {
     expect(screen.getByTestId("ai-connector-elsewhere").textContent).toContain("was closed");
     expect(screen.queryByTestId("ai-connect-app")).toBeNull();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Connect AI apps to this window" }));
+      fireEvent.click(screen.getByRole("button", { name: "Connect AI agents to this window" }));
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(b.calls).toEqual(["start"]);
@@ -133,7 +133,7 @@ describe("AI connector setting", () => {
     usePreferencesStore.setState({ open: false, focusId: null });
     render(<AiConnectorSection />);
     expect(screen.getByTestId("ai-connector-state").textContent).toContain("Off");
-    expect(screen.queryByRole("checkbox", { name: "Allow AI apps to control SLEAP" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Allow AI agents to control SLEAP" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Turn on in Preferences" }));
     expect(usePreferencesStore.getState()).toMatchObject({ open: true, page: "privacy", focusId: "privacy.aiConnector" });
     expect(screen.queryByTestId("ai-connect-app")).toBeNull();
@@ -156,7 +156,9 @@ describe("AI apps in both places", () => {
     const { getSetting } = await import("@/lib/settings/registry");
     const row = getSetting("privacy.aiApps");
     expect(row?.page).toBe("privacy");
-    expect(row?.alsoIn).toBe("Environment panel ▸ AI apps");
+    expect(row?.alsoIn).toBe("Environment panel ▸ AI Agents");
+    // The levels are only in Preferences now.
+    expect(getSetting("privacy.aiLevel.edit")?.alsoIn).toBeUndefined();
     expect(getSetting("privacy.aiConnector")?.alsoIn).toBeUndefined();
     if (row?.control.kind !== "custom") throw new Error("expected a custom row");
     useAiConnectorStore.setState({
@@ -166,27 +168,6 @@ describe("AI apps in both places", () => {
     render(<>{row.control.render()}</>);
     expect(screen.getByTestId("ai-apps-manager")).toBeTruthy();
     expect(screen.getByTestId("ai-app-list").textContent).toContain("Claude Desktop");
-  });
-
-  // Why: the panel's level checkboxes skipped the "asks first" prompt that
-  // Preferences shows for Edit; they now change the same setting.
-  it("the panel's Edit checkbox asks first, like Preferences", async () => {
-    const { enabledLevels } = await import("@/automation/levels");
-    fakeBackend("main");
-    render(<AiConnectorSection />);
-    const edit = screen.getByRole("checkbox", { name: "Edit" });
-    await act(async () => {
-      fireEvent.click(edit);
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    expect(screen.getByTestId("ai-confirm-change")).toBeTruthy();
-    expect(enabledLevels(useAiConnectorStore.getState().levels).has("edit")).toBe(false);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
-      await new Promise((r) => setTimeout(r, 0));
-    });
-    await waitFor(() => expect(enabledLevels(useAiConnectorStore.getState().levels).has("edit")).toBe(true));
-    expect(screen.queryByTestId("ai-confirm-change")).toBeNull();
   });
 });
 
@@ -323,7 +304,7 @@ describe("AI app approval", () => {
   it("takes levels saved by another window", () => {
     useAiConnectorStore.setState({ enabled: true, levels: { navigate: true } });
     expect(currentLevels().has("navigate")).toBe(true);
-    syncAiConnectorFromStorage(JSON.stringify({ state: { enabled: true, clients: {}, levels: {} }, version: 0 }));
+    syncAiConnectorFromStorage(JSON.stringify({ state: { enabled: true, clients: {}, levels: { navigate: false } }, version: 0 }));
     expect(currentLevels().has("navigate")).toBe(false);
     useAiConnectorStore.getState().noteActivity("cursor", "Cursor");
     expect(currentLevels().has("navigate")).toBe(false);

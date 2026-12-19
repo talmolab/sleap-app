@@ -193,7 +193,7 @@ describe("recent projects", () => {
 describe("permission levels", () => {
   // Why: a level that's off must hide its tools and refuse calls to them.
   it("hides and refuses the tools of levels that are off", async () => {
-    const levels = enabledLevels({});
+    const levels = enabledLevels({ navigate: false });
     const names = registry.list(levels).map((t) => t.name);
     expect(names).toContain("get_frame");
     expect(names).toContain("propose_fix");
@@ -213,7 +213,7 @@ describe("permission levels", () => {
   });
 
   it("get_session tells the AI app who it is and what it may do", async () => {
-    const out = json(await registry.call("get_session", {}, { client: "Cursor", levels: enabledLevels({ navigate: true }) }));
+    const out = json(await registry.call("get_session", {}, { client: "Cursor", levels: enabledLevels({ edit: false, jobs: false }) }));
     expect(out.access).toEqual({ you_are: "Cursor", levels_on: ["Look", "Suggest", "Navigate"], levels_off: ["Edit", "Run jobs"] });
   });
 });

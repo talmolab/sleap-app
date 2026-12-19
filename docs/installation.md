@@ -100,19 +100,22 @@ reports is always the version it actually is.
 
 ## Updating
 
-Open the **Environment** panel and click **Update**. The app downloads the new
-version while you keep working (its badge then reads **v… ready**), and installs
-it when you quit SLEAP. To install it now, click **Restart now**; it asks first
-if you have unsaved changes. An update never closes SLEAP on its own.
+Open the **Environment** panel and click **Update** on the **SLEAP** row, or
+**Update all** to update everything that has a newer version. The app downloads
+the new version while you keep working (the row then shows **Restart now**), and
+installs it when you quit SLEAP. To install it now, click **Restart now**; it
+asks first if you have unsaved changes. An update never closes SLEAP on its own.
 
-- **Channel** — **Preferences ▸ Updates & environment** picks which builds you
-  get: *Stable*, *Latest* or *Dev*. Installed from `/latest/`? Switch it to
-  **Latest**; the app starts on Stable. On **Dev** you can also
-  [pick a branch](#dev-branches).
-- **Auto-update** — on the same page. *Off — just tell me* (the default)
-  shows a notice once per new version on your channel, with a **Download**
-  button. *Install when I quit* downloads it in the background
-  and installs it the next time you quit.
+- **Channel** — click **SLEAP** in the Environment panel to pick which builds
+  you get: *Stable*, *Latest* or *Dev* (also in **Preferences ▸ Updates &
+  environment**). Installed from `/latest/`? Switch it to **Latest**; the app
+  starts on Stable. On **Dev** you can also [pick a branch](#dev-branches).
+- **Auto-update** — the **Auto-update SLEAP** checkbox in the Environment panel
+  (or **Preferences ▸ Updates & environment**). Off (the default), SLEAP shows a
+  notice once per new version on your channel, with a **Download** button. On,
+  it downloads new versions in the background and installs them the next time
+  you quit. It applies to SLEAP only: `uv`, `sleap-nn` and `sleap-connect`
+  update when you click **Update** or **Update all**.
 - **Update badge** — a pulsing orange dot on the **Environment** button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.
@@ -125,8 +128,9 @@ The browser app has nothing to update — reload the page.
 
 On the **Dev** channel, SLEAP, `sleap-nn` and `sleap-connect` each follow a
 branch of their GitHub repository, so you can try a change before it's released.
-Set the channel to **Dev** in **Preferences ▸ Updates & environment** and a
-branch row appears under it. It starts on `main`.
+Set a channel to **Dev** (in the component's details in the Environment panel,
+or in **Preferences ▸ Updates & environment**) and a branch row appears under
+it. It starts on `main`.
 
 - **SLEAP** lists the branches that have a build: `main`, built nightly, and
   any release branches the developers have built.
@@ -167,15 +171,16 @@ never touch conda, pip, or a shell:
 
 You do not need to pick a Python interpreter — `uv` resolves a suitable one on its own
 and downloads a managed Python if it needs to. Each piece — SLEAP itself, `uv`,
-`sleap-nn` and `sleap-connect` — shows its version with a badge beside it
-(**up to date**, **↑ v…** when a newer version is out, **not installed**), and an **Install** or
-**Update** button appears only when there is something to do. The channels and
-the interpreter are changed in Preferences: the panel's **Preferences** button
-opens it.
+`sleap-nn` and `sleap-connect` — is one row: its version, with **↑ v…** when a
+newer version is out, and either an **Install** / **Update** button or **up to
+date**. **Update all** updates every row that has a newer version. Installs run
+one at a time: a row whose turn hasn't come says **Waiting**.
 
-The **Advanced** options are there if you want to override that: choose a
-specific interpreter that `uv` found, or install a particular Python version for
-it to use.
+Click a row's name for its details: its channel, release notes, **Reinstall**,
+and for `sleap-nn` its `sleap-io`, accelerator and extras. The `uv` row's
+details list the Python in use and let you install another Python version; to
+choose a specific interpreter, use **Preferences ▸ Updates & environment** (the
+panel's **Preferences** button).
 
 ### GPU detection
 
@@ -185,17 +190,18 @@ version by hand.
 
 If you plan to [export models](guides/inference.md#exporting-a-model) to ONNX or
 TensorRT, or train DETR / pretrained ViT models, use the **Extras** field in the
-panel's `sleap-nn` section: tick **ONNX**, **TensorRT**, and/or **Pretrained
+`sleap-nn` row's details: tick **ONNX**, **TensorRT**, and/or **Pretrained
 backbones** (`timm`, `transformers`), then click **Apply**, which reinstalls
 `sleap-nn` with exactly those extras. **TensorRT** is greyed out where it can't
 be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.
 
 ### Keeping sleap-nn up to date
 
-The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
-version), links to release notes, and offers **Update** when a newer version is
-out, and **Reinstall** at any time.
-Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
+The panel reports the installed `sleap-nn` version (and, in its details, its
+companion `sleap-io` version and release notes), offers **Update** when a newer
+version is out, and **Reinstall** at any time. If `sleap-nn` can't even start
+(its install is broken), the row says **won't start** and offers **Reinstall**.
+Its channel, in the row's details or **Preferences ▸ Updates & environment**, is **Stable** (full
 releases `<0.5`), **Latest** (`>=0.4.0a4,<0.5` with `sleap-io >=0.10.0a0`, for
 native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
 **Dev** ([a branch](#dev-branches)). `uv` itself and `sleap-connect` can be
@@ -211,32 +217,31 @@ updated from the same panel; `sleap-connect` has its own channel, **Latest** or
 
 ### AI apps
 
-**Allow AI apps to control SLEAP**, in **Preferences ▸ Privacy & integrations**
-([Preferences](guides/preferences.md)), lets AI apps on this computer —
+**Allow AI agents to control SLEAP**, in **Preferences ▸ Privacy & integrations**
+([Preferences](guides/preferences.md)), lets AI agents (AI apps) on this computer —
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.
 
-The Environment panel's **AI apps** section shows whether it is on, and has the
-same controls as Preferences for the rest (the levels, **Connect an AI app…** and
-the apps you've answered), so a change in one place shows in the other.
+The Environment panel's **AI Agents** section shows whether it is on, and has the
+same connection controls as Preferences (**Connect an AI agent…** and the agents
+you've answered), so a change in one place shows in the other.
 
-With it on, what an AI app you allow can do comes in levels. Turn them on and
-off under **What AI apps may do** in Preferences, or in the Environment panel's
-**AI apps** section:
+With it on, what an agent you allow can do comes in levels. All of them start
+on; turn one off under **What AI agents may do** in Preferences:
 
-| Level | What AI apps can do | On at first |
+| Level | What AI agents can do | On at first |
 |---|---|---|
 | **Look** | See the open project: videos, labels, predictions and [Label QC](guides/label-qc.md) flags. Always on | Yes |
 | **Suggest** | Propose changes, such as fixes for Label QC flags or corrected poses. Nothing changes until you accept them | Yes |
-| **Navigate** | Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project | No |
-| **Edit** | Change labels directly. Each change is one Undo step named after the AI app | No |
-| **Run jobs** | Train, predict and save on this computer. SLEAP asks you before each one | No |
+| **Navigate** | Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project | Yes |
+| **Edit** | Change labels directly. Each change is one Undo step named after the AI agent | Yes |
+| **Run jobs** | Train, predict and save on this computer. SLEAP asks you before each one | Yes |
 
-SLEAP asks before turning on **Edit** or **Run jobs**, in either place. AI apps can't delete
+SLEAP asks before turning **Edit** or **Run jobs** back on. AI agents can't delete
 files or change settings.
 
-To set an app up, turn the switch on in Preferences, click **Connect an AI app…**
+To set an agent up, turn the switch on in Preferences, click **Connect an AI agent…**
 (in either place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
 entry SLEAP adds to the app's config file after showing you the change and
 backing the file up). Every app runs the same small helper SLEAP installs in

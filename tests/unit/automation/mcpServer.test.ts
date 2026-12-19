@@ -75,10 +75,10 @@ describe("MCP server", () => {
 
   // Why: the same switch and levels are in Preferences and the Environment
   // panel; AI apps repeat this to the user, so it names both.
-  it("points at both places for the levels", () => {
+  it("points at Preferences for the levels", () => {
     for (const s of [SERVER_INSTRUCTIONS, levelOffMessage("set_nodes", "edit")]) {
       expect(s).toContain("Preferences ▸ Privacy & integrations");
-      expect(s).toContain("Environment panel ▸ AI apps");
+      expect(s).not.toContain("Environment panel");
     }
   });
 });
@@ -256,7 +256,6 @@ describe("AI app approval and attribution", () => {
       expect(res.result.content[0].text).toContain("Cursor");
       expect(useProposalStore.getState().proposals).toHaveLength(0);
     }
-    expect(approvalMessage("denied", "Zed")).toContain("Environment panel ▸ AI apps");
     expect(approvalMessage("denied", "Zed")).toContain("Preferences ▸ Privacy & integrations");
   });
 
@@ -278,7 +277,7 @@ describe("AI app approval and attribution", () => {
 
   // Why: what an AI app sees, live or from the cache, must follow the levels the user turned on.
   it("serves only the tools and prompts of the levels that are on", async () => {
-    let levels = enabledLevels({});
+    let levels = enabledLevels({ navigate: false });
     const server = createMcpServer(undefined, { levels: () => levels });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await server.connect(a);
@@ -289,7 +288,7 @@ describe("AI app approval and attribution", () => {
     const off = await client.callTool({ name: "go_to_frame", arguments: { frame: 1 } });
     expect(off.isError).toBe(true);
     expect(text(off)).toContain("LEVEL_OFF");
-    levels = enabledLevels({ navigate: true });
+    levels = enabledLevels({ jobs: false });
     expect(await names()).toContain("go_to_frame");
 
     expect((await client.listPrompts()).prompts.map((p) => p.name)).toEqual([
@@ -301,12 +300,12 @@ describe("AI app approval and attribution", () => {
     ]);
     const got = await client.getPrompt({ name: "review-qc-flags", arguments: { batch: "3" } });
     expect((got.messages[0].content as { text: string }).text).toContain("up to 3 Label QC flags");
-    levels = enabledLevels({ suggest: false });
+    levels = enabledLevels({ suggest: false, jobs: false });
     expect((await client.listPrompts()).prompts).toEqual([]);
     await expect(client.getPrompt({ name: "review-qc-flags" })).rejects.toThrow(/turned off/);
     await client.close();
 
-    const cache = toolCache(enabledLevels({}));
+    const cache = toolCache(enabledLevels({ navigate: false }));
     expect(cache.tools.map((t) => t.name)).not.toContain("go_to_frame");
     expect(cache.prompts.map((p) => p.name)).toContain("review-qc-flags");
   });

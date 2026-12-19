@@ -40,8 +40,8 @@ beforeEach(async () => {
 });
 
 describe("Edit tools", () => {
-  it("are hidden and refused until the user turns Edit on", async () => {
-    const levels = enabledLevels({});
+  it("are hidden and refused while the user has Edit off", async () => {
+    const levels = enabledLevels({ edit: false });
     expect(registry.list(levels).some((t) => t.name === "set_nodes")).toBe(false);
     const [id] = await ids(10);
     expect(await code(() => registry.call("set_nodes", { instance: id, nodes: { nose: [1, 2] }, reason: "x" }, { levels }))).toBe("LEVEL_OFF");

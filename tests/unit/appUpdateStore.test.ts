@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "../bun-test";
 import { createElement } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const calls: string[] = [];
 let checkResult: { version: string } | null = null;
@@ -176,7 +176,8 @@ describe("Environment panel", () => {
     const { AppUpdateSection } = await import("@/components/panels/EnvironmentPanel");
     const { baseElement } = render(createElement(AppUpdateSection));
     await waitFor(() => expect(baseElement.textContent).toContain("v1.2.0 ready"));
-    expect(baseElement.textContent).toContain("Installs when you quit SLEAP.");
+    fireEvent.click(screen.getByTitle("Show SLEAP details"));
+    expect(baseElement.textContent).toContain("It installs when you quit SLEAP.");
     expect(screen.getByRole("button", { name: /Restart now/ })).toBeInTheDocument();
     // Showing it installs nothing.
     expect(calls).not.toContain("install_downloaded_update");
