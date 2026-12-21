@@ -570,7 +570,7 @@ describe("reviewing frame by frame", () => {
 
 describe("AI labeling panel", () => {
   it("starts in Pose labeling, the first kind in its dropdown", () => {
-    expect(AI_LABELING_MODES.map((m) => m.label)).toEqual(["Pose labeling", "Segmentation (boxes → SAM)"]);
+    expect(AI_LABELING_MODES.map((m) => m.label)).toEqual(["Pose labeling", "Segmentation (boxes → SAM)", "Box labeling"]);
     render(<AiLabelingContent />);
     expect(screen.getByTestId("ai-labeling-mode").textContent).toContain("Pose labeling");
   });

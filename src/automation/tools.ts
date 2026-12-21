@@ -48,6 +48,7 @@ import { EDIT_TOOLS } from "./editTools";
 import { JOB_LOOK_TOOLS, JOB_TOOLS } from "./jobTools";
 import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
 import { LEVELS } from "./levels";
+import { boxCatalog } from "./boxes";
 
 const FLAG_ID = { type: "string", description: 'A flag id from list_qc_flags, e.g. "v0:f120:i1:anomaly".' };
 const REASON = {
@@ -140,7 +141,7 @@ export const getSession: Tool = {
   name: "get_session",
   level: "look",
   description:
-    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges (every skeleton, when the project has several: e.g. a mouse pose skeleton and a 1-node pellet skeleton; new instances use the active one unless add_instance names another), the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, and which permission levels the user turned on for AI apps (access). Call this first.",
+    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges (every skeleton, when the project has several: e.g. a mouse pose skeleton and a 1-node pellet skeleton; new instances use the active one unless add_instance names another), the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, the box categories (box_categories: name, color, which one marks ignore regions, how many boxes use it), and which permission levels the user turned on for AI apps (access). Call this first.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { title: "Get SLEAP session", readOnlyHint: true, openWorldHint: false },
   async handler(_args, ctx) {
@@ -201,6 +202,7 @@ export const getSession: Tool = {
         open_flags: openFlags,
       },
       predictions: { instances: predicted, frames: predictedFrames },
+      box_categories: boxCatalog(labels),
       compare_models:
         compared.length > 0
           ? {

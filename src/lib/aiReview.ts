@@ -5,9 +5,13 @@
  * nodes (one with none picked is rejected) as one undo step, Reject & next
  * drops them all. ⌘Z after Accept & next takes the frame back for review. The
  * A / X keys do the same while the AI labeling panel is open.
+ *
+ * Box labeling (the panel's "boxes" mode) reviews proposed boxes the same
+ * way: Accept selected & next adds the ticked boxes as one undo step and drops
+ * the unticked ones.
  */
 import { useAppStore } from "@/stores/appStore";
-import { pendingInstances, pickedNodes, useAiChangeStore, type AiChange } from "@/stores/aiChangeStore";
+import { boxPicked, pendingBoxes, pendingInstances, pickedNodes, useAiChangeStore, waitsOnCategory, type AiChange } from "@/stores/aiChangeStore";
 import { toast } from "@/lib/notify";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
@@ -75,6 +79,78 @@ export function goToNeighbour(dir: 1 | -1): void {
   goTo(neighbourFrame(useAiChangeStore.getState().changes, here(), dir));
 }
 
+/** The frames with pending proposed boxes, in video then frame order (each once). */
+export function boxReviewFrames(changes: readonly AiChange[]): Spot[] {
+  const out: Spot[] = [];
+  for (const c of pendingBoxes(changes)) {
+    const last = out[out.length - 1];
+    if (!last || last.video !== c.video || last.frameIdx !== c.frameIdx) out.push({ video: c.video!, frameIdx: c.frameIdx });
+  }
+  return out;
+}
+
+/** The pending proposed boxes on (video, frame). */
+export function boxProposalsOn(changes: readonly AiChange[], video: Video | null, frameIdx: number): AiChange[] {
+  return pendingBoxes(changes).filter((c) => c.video === video && c.frameIdx === frameIdx);
+}
+
+/** The frame with proposed boxes after (dir 1) or before (dir -1) `here`, wrapping; null with none elsewhere. */
+export function neighbourBoxFrame(changes: readonly AiChange[], at: Spot | null, dir: 1 | -1): Spot | null {
+  const frames = boxReviewFrames(changes);
+  if (frames.length === 0) return null;
+  const videos = useAppStore.getState().labels?.videos ?? [];
+  const cmp = (a: Spot, b: Spot) => videos.indexOf(a.video) - videos.indexOf(b.video) || a.frameIdx - b.frameIdx;
+  if (!at) return dir === 1 ? frames[0] : frames[frames.length - 1];
+  const others = frames.filter((f) => cmp(f, at) !== 0);
+  if (others.length === 0) return null;
+  if (dir === 1) return others.find((f) => cmp(f, at) > 0) ?? others[0];
+  return [...others].reverse().find((f) => cmp(f, at) < 0) ?? others[others.length - 1];
+}
+
+/** Go to the next (or previous) frame with proposed boxes. */
+export function goToBoxNeighbour(dir: 1 | -1): void {
+  goTo(neighbourBoxFrame(useAiChangeStore.getState().changes, here(), dir));
+}
+
+/** Start reviewing boxes: open the AI labeling panel in Box labeling and go to the first frame with proposed boxes (if this one has none). */
+export function startBoxReview(): void {
+  const st = useAiChangeStore.getState();
+  st.setOpen(false);
+  st.setLabelingMode("boxes");
+  useAppStore.getState().openPanel(AI_LABELING_PANEL_ID);
+  const at = here();
+  if (at && boxProposalsOn(st.changes, at.video, at.frameIdx).length > 0) return;
+  goTo(neighbourBoxFrame(st.changes, null, 1));
+}
+
+/**
+ * Decide every proposed box on the frame on screen, then go to the next frame
+ * with some. Accept adds the ticked ones (one undo step) and drops the rest;
+ * a box waiting on a new category the user hasn't accepted is left as is.
+ * Returns whether there was anything to decide.
+ */
+export async function decideBoxFrameAndNext(action: "accept" | "reject"): Promise<boolean> {
+  const st = useAiChangeStore.getState();
+  const at = here();
+  const list = at ? boxProposalsOn(st.changes, at.video, at.frameIdx) : [];
+  if (list.length === 0) return false;
+  try {
+    const keep: string[] = [];
+    for (const c of list) {
+      // Accepting leaves a box that waits on its new category for later.
+      if (action === "accept" && waitsOnCategory(c)) continue;
+      if (action === "accept" && boxPicked(c, st.threshold, st.boxPicks)) keep.push(c.id);
+      else st.reject(c.id);
+    }
+    if (keep.length > 0) await st.acceptBoxes(keep);
+  } catch (e) {
+    toast.error((e as Error).message);
+    return true;
+  }
+  goTo(neighbourBoxFrame(useAiChangeStore.getState().changes, at, 1));
+  return true;
+}
+
 /** Start reviewing: open the AI labeling panel and go to the first frame with proposals (if this one has none). */
 export function startReview(): void {
   const st = useAiChangeStore.getState();
@@ -112,6 +188,12 @@ export async function decideFrameAndNext(action: "accept" | "reject"): Promise<b
 /** A / X: Accept & next / Reject & next, while the AI labeling panel is open and the frame has proposals. */
 export function handleAiReviewKey(key: "accept" | "reject"): boolean {
   if (!useAppStore.getState().sidebarOpenPanels?.includes(AI_LABELING_PANEL_ID)) return false;
+  if (useAiChangeStore.getState().labelingMode === "boxes") {
+    const spot = here();
+    if (!spot || boxProposalsOn(useAiChangeStore.getState().changes, spot.video, spot.frameIdx).length === 0) return false;
+    void decideBoxFrameAndNext(key);
+    return true;
+  }
   const at = here();
   if (!at || proposalsOn(useAiChangeStore.getState().changes, at.video, at.frameIdx).length === 0) return false;
   void decideFrameAndNext(key);

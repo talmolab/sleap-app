@@ -11,10 +11,8 @@
 import {
   Category,
   LabeledFrame,
-  type Labels,
   PredictedBoundingBox,
   PredictedInstance,
-  UserBoundingBox,
   type BoundingBox,
   type Instance,
   type Track,
@@ -26,7 +24,8 @@ import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { baseName } from "@/lib/boxTools";
-import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories, newCategoryColor } from "@/lib/boxCategories";
+import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories } from "@/lib/boxCategories";
+import { ensureCategory, makeUserBbox } from "@/lib/bboxCreate";
 import { acceptPredictedBoxes, toUserBbox } from "@/lib/acceptPredictions";
 import { usedPredictedBoxes } from "@/lib/usedPredictions";
 
@@ -76,15 +75,14 @@ export const AddBbox: Command = {
     if (!finite(x1, y1, x2, y2)) return;
     const lf = currentFrame(ctx, true);
     if (!lf) return;
-    const instance = (params?.instance as Instance | null | undefined) ?? null;
-    const track = (params?.track as Track | null | undefined) ?? instance?.track ?? null;
-    const box = new UserBoundingBox({
-      x1: Math.min(x1, x2),
-      y1: Math.min(y1, y2),
-      x2: Math.max(x1, x2),
-      y2: Math.max(y1, y2),
-      instance,
-      track,
+    // The same box an AI app's add_box makes (lib/bboxCreate.ts).
+    const box = makeUserBbox({
+      x1,
+      y1,
+      x2,
+      y2,
+      instance: (params?.instance as Instance | null | undefined) ?? null,
+      track: params?.track as Track | null | undefined,
       category: typeof params?.category === "string" ? params.category : "",
     });
     lf.bboxes.push(box);
@@ -474,15 +472,6 @@ export const AddDetectedBboxes: Command = {
 };
 
 // ── Box categories (#659) ─────────────────────────────────────────
-
-/** The catalog entry named `name`, added (with the next palette color) when missing. */
-function ensureCategory(labels: Labels, name: string): Category {
-  const found = labels.categories.find((c) => c.name === name);
-  if (found) return found;
-  const entry = new Category({ name, metadata: { [CATEGORY_COLOR_KEY]: newCategoryColor(labels, name) } });
-  labels.categories = [...labels.categories, entry];
-  return entry;
-}
 
 /** Category edits change the canvas and the project; refresh both. */
 function categoriesTouched(ctx: CommandContext): void {

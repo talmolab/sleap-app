@@ -16,7 +16,9 @@ import {
 } from "@/stores/aiChangeStore";
 import { MAX_DESCRIPTION, MAX_NOTES } from "@/stores/labelingProtocolStore";
 import { AutomationError } from "./errors";
-import { INSTANCE_ID, MAX_TRACK_NAME, NODES_SCHEMA, planEdits, type EditOp, type NodePositions } from "./edits";
+import { INSTANCE_ID, MAX_CATEGORY_NAME, MAX_TRACK_NAME, NODES_SCHEMA, planEdits, type BoxCorners, type EditOp, type NodePositions } from "./edits";
+import { projectCategories } from "@/lib/boxCategories";
+import { categoryProposal } from "@/stores/aiChangeStore";
 import { textResult, type JsonSchema, type Tool, type ToolContext } from "./registry";
 import { editInFramePixels } from "./render";
 import { requireLabels } from "./qcFlags";
@@ -34,11 +36,22 @@ export const RENDER_ID_ARG: JsonSchema = {
     "Optional: the render_id of a picture of this same frame (render_frame, render_flag or render_prediction). With it, nodes are [x, y] in THAT PICTURE'S PIXELS and the app converts them exactly; without it, nodes are in frame pixels.",
 };
 const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, maxItems: 200 };
+export const BOX_ID: JsonSchema = { type: "string", description: "Box id from get_frame." };
+const BOX_ID_LIST: JsonSchema = { type: "array", items: BOX_ID, minItems: 1, maxItems: 200 };
+/** [x1, y1, x2, y2]: a box's corners. */
+export const BOX_CORNERS_ARG: JsonSchema = {
+  type: "array",
+  items: { type: "number" },
+  minItems: 4,
+  maxItems: 4,
+  description: "[x1, y1, x2, y2]: two opposite corners in FRAME PIXELS (as get_frame reports them), or in the picture's pixels when render_id is given.",
+};
 
 const PROPOSE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
 /** Where the user reviews a proposal of this kind, for the AI app to tell them. */
 export function reviewedIn(kind: ChangeKind): string {
+  if (kind === "box" || kind === "box_category") return "the AI labeling panel's Box labeling mode";
   return kind === "instance" || kind === "skeleton" || kind === "protocol"
     ? "the AI labeling panel"
     : "AI suggested changes";
@@ -214,6 +227,126 @@ export const proposeInstancesTool: Tool = {
   },
 };
 
+/** Most boxes one propose_boxes call may carry. */
+export const MAX_BATCH_BOXES = 50;
+
+export const proposeBoxesTool: Tool = {
+  name: "propose_boxes",
+  level: "suggest",
+  description: `Propose up to ${MAX_BATCH_BOXES} new bounding boxes, on any frames: each [x1, y1, x2, y2] in FRAME PIXELS (or, with render_id, in that render_frame picture's pixels), a category from the project's list (get_session's box_categories), optionally the instance it belongs to (an id from get_frame on that frame; left out = the one pose it encloses, if exactly one does, as when the user draws a box), how sure you are of it (0 to 1) and a short reason. Each becomes its own proposal the user ticks and accepts in SLEAP's AI labeling panel (Box labeling). For a category the project doesn't have, list it in new_categories: the user accepts the new category first, as its own proposal. A box in the ignore category marks a region a detector should ignore. All or nothing: if one can't be proposed (unknown category, frame out of range, ...), none are, and the error says which.`,
+  inputSchema: {
+    type: "object",
+    properties: {
+      boxes: {
+        type: "array",
+        minItems: 1,
+        maxItems: MAX_BATCH_BOXES,
+        items: {
+          type: "object",
+          properties: {
+            video: { type: "integer", minimum: 0 },
+            frame: { type: "integer", minimum: 0 },
+            box: BOX_CORNERS_ARG,
+            render_id: RENDER_ID_ARG,
+            category: { type: "string", maxLength: MAX_CATEGORY_NAME, description: 'The box\'s category: one of the project\'s, or one in new_categories; "" for none.' },
+            instance: { ...INSTANCE_ID, description: "Optional: the instance (id from get_frame, on this frame) the box goes around." },
+            confidence: { type: "number", minimum: 0, maximum: 1, description: "How sure you are the box is right (0 to 1). Boxes below the user's threshold (default 0.7) start unticked." },
+            reason: { ...REASON_ARG, description: "Optional: why, for this one (else the call's reason)." },
+          },
+          required: ["video", "frame", "box"],
+          additionalProperties: false,
+        },
+      },
+      new_categories: {
+        type: "array",
+        maxItems: 10,
+        description: "Optional: categories the project doesn't have yet that your boxes use, each proposed to the user on its own (ask the user before inventing categories).",
+        items: {
+          type: "object",
+          properties: {
+            name: { type: "string", minLength: 1, maxLength: MAX_CATEGORY_NAME },
+            color: { type: "string", description: 'Optional: "#rrggbb" (default: the next unused color).' },
+          },
+          required: ["name"],
+          additionalProperties: false,
+        },
+      },
+      reason: REASON_ARG,
+    },
+    required: ["boxes", "reason"],
+    additionalProperties: false,
+  },
+  annotations: { title: "Propose boxes", ...PROPOSE },
+  async handler(args, ctx) {
+    const labels = requireLabels();
+    const items = args.boxes as Array<Record<string, unknown>>;
+    if (!Array.isArray(items) || items.length === 0) throw new AutomationError("BAD_INPUT", "No boxes given.");
+    if (items.length > MAX_BATCH_BOXES) throw new AutomationError("BAD_INPUT", `At most ${MAX_BATCH_BOXES} boxes at once.`);
+    const have = new Set(projectCategories(labels));
+    // New categories: each checked, and proposed once (one already pending is reused).
+    const newCats = ((args.new_categories as Array<{ name: string; color?: string }> | undefined) ?? []).map((c) => ({ ...c, name: c.name.trim() }));
+    const newNames = new Set<string>();
+    for (const c of newCats) {
+      if (have.has(c.name)) throw new AutomationError("BAD_INPUT", `new_categories: the project already has "${c.name}"; just use it.`);
+      if (newNames.has(c.name)) throw new AutomationError("BAD_INPUT", `new_categories: "${c.name}" is listed twice.`);
+      newNames.add(c.name);
+      planEdits(labels, [{ op: "add_box_category", name: c.name, ...(c.color ? { color: c.color } : {}) }]);
+    }
+    const store = useAiChangeStore.getState();
+    // Check every box before storing any, so the call is all or nothing.
+    const checked = items.map((it, n) => {
+      const what = `boxes[${n}] (video ${String(it.video)} frame ${String(it.frame)})`;
+      try {
+        const category = typeof it.category === "string" ? it.category.trim() : "";
+        if (category && !have.has(category) && !newNames.has(category)) {
+          const list = [...have];
+          throw new AutomationError(
+            "BAD_INPUT",
+            `no box category "${category}". Categories: ${list.length ? list.join(", ") : "none yet"}. Use one of them, or list it in new_categories to propose it.`,
+          );
+        }
+        const op = editInFramePixels(
+          labels,
+          {
+            op: "add_box",
+            video: it.video as number,
+            frame: it.frame as number,
+            box: it.box as BoxCorners,
+            category,
+            ...(it.instance !== undefined ? { instance: it.instance as string } : {}),
+            render_id: it.render_id as string | undefined,
+          },
+          "propose_boxes",
+        );
+        const waits = category && !have.has(category) ? category : undefined;
+        planEdits(labels, waits ? [{ op: "add_box_category", name: waits }, op] : [op]);
+        const confidence = it.confidence;
+        if (confidence !== undefined && (typeof confidence !== "number" || !(confidence >= 0 && confidence <= 1))) {
+          throw new AutomationError("BAD_INPUT", "confidence should be a number from 0 to 1.");
+        }
+        return { op, waits, confidence: confidence as number | undefined, reason: (it.reason as string | undefined) ?? (args.reason as string) };
+      } catch (e) {
+        if (e instanceof AutomationError) throw new AutomationError(e.code, e.message.startsWith(what) ? e.message : `${what}: ${e.message}`);
+        throw e;
+      }
+    });
+    const categories = newCats.map(
+      (c) =>
+        categoryProposal(store.changes, c.name) ??
+        store.propose("box_category", [{ op: "add_box_category", name: c.name, ...(c.color ? { color: c.color } : {}) }], args.reason as string, ctx.client),
+    );
+    const made = checked.map((c) =>
+      store.propose("box", [c.op], c.reason, ctx.client, { boxConfidence: c.confidence, needsCategory: c.waits }),
+    );
+    return textResult({
+      proposed: made.map((c) => ({ proposal_id: c.id, will: c.summary, ...(c.needsCategory ? { waits_on_category: c.needsCategory } : {}) })),
+      ...(categories.length ? { new_categories: categories.map((c) => ({ proposal_id: c.id, will: c.summary })) } : {}),
+      status: "pending",
+      message: `Proposed ${made.length} box${made.length === 1 ? "" : "es"}${categories.length ? ` and ${categories.length} new categor${categories.length === 1 ? "y" : "ies"}` : ""}. Nothing changes until the user accepts them in SLEAP (${reviewedIn("box")}).`,
+    });
+  },
+};
+
 export const proposeLabelingProtocolTool: Tool = {
   name: "propose_labeling_protocol",
   level: "suggest",
@@ -299,16 +432,21 @@ export const proposeTrackFixTool: Tool = {
 export const proposeDeleteTool: Tool = {
   name: "propose_delete",
   level: "suggest",
-  description: "Propose deleting instances (e.g. false-positive predictions, or duplicate labels). The user sees how many and accepts or rejects them together.",
+  description:
+    "Propose deleting instances and/or bounding boxes (e.g. false-positive predictions, duplicate labels, a box around nothing), by their ids from get_frame. The user sees how many and accepts or rejects them together.",
   inputSchema: {
     type: "object",
-    properties: { instances: ID_LIST, reason: REASON_ARG },
-    required: ["instances", "reason"],
+    properties: { instances: ID_LIST, boxes: BOX_ID_LIST, reason: REASON_ARG },
+    required: ["reason"],
     additionalProperties: false,
   },
-  annotations: { title: "Propose deleting instances", ...PROPOSE },
+  annotations: { title: "Propose deleting instances or boxes", ...PROPOSE },
   async handler(args, ctx) {
-    return propose("delete", [{ op: "delete_instances", instances: args.instances as string[] }], args, ctx);
+    const ops: EditOp[] = [];
+    if ((args.instances as string[] | undefined)?.length) ops.push({ op: "delete_instances", instances: args.instances as string[] });
+    if ((args.boxes as string[] | undefined)?.length) ops.push({ op: "delete_boxes", boxes: args.boxes as string[] });
+    if (ops.length === 0) throw new AutomationError("BAD_INPUT", "Give instances or boxes to delete.");
+    return propose("delete", ops, args, ctx);
   },
 };
 
@@ -421,6 +559,7 @@ export const SUGGEST_TOOLS: Tool[] = [
   proposeSkeletonTool,
   proposeInstanceTool,
   proposeInstancesTool,
+  proposeBoxesTool,
   proposeTrackFixTool,
   proposeDeleteTool,
   proposeFramesToLabelTool,

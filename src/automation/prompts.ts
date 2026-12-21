@@ -110,6 +110,22 @@ My animal and what I want to track:`,
 If the project has no skeleton yet, my animal and the keypoints I want:`,
   },
   {
+    name: "label-boxes",
+    title: "Label boxes",
+    description: "Propose a bounding box, with a category, around each object on the suggested frames, for the user to review and accept in SLEAP's AI labeling panel (Box labeling).",
+    level: "suggest",
+    arguments: [{ name: "batch", description: "How many frames to go through (default 20)." }],
+    text: (a) =>
+      `Draw bounding boxes on up to ${count(a.batch, 20)} suggested frames in SLEAP for me to review.
+1. get_session: box_categories is the project's list of box categories (one may mark ignore regions: areas a detector should skip). If it is empty, or what I want boxed isn't in it, ask me which categories to use (short names, e.g. "mouse", "pellet") and wait; you'll propose new ones with your boxes and I accept them first.
+2. Find a few frames that already have boxes (list_frames with filter "boxes", then get_frame: its boxes list each box's id, [x1, y1, x2, y2] in frame pixels, category and the instance it goes around) and render_frame them with boxes true, to see how tightly I draw them and what each category covers. If there are none, ask me how tight to draw (snug to the body, or with a margin) and whether a box goes around a whole animal including its tail.
+3. list_frames with filter "suggested"; take the frames with no user boxes yet (no user_boxes). If there are none, stop and tell me to generate frames in SLEAP's AI labeling panel.
+4. For each frame: render_frame with grid true and boxes true to see it and read positions in frame pixels (crops or levels when an object is small or dark). Box every object of my categories, tight to its edges as I do; get_frame shows the poses on the frame, and a box around a labeled animal goes with its instance (pass its id, or leave it out and SLEAP links the one pose the box encloses). Don't box what's already boxed.
+5. Give each box a confidence, 0 to 1: high when the object and its edges are clear, low when it is blurry, cut off, overlapping another, or you're unsure of the category. Be honest: boxes below my threshold start unticked. Skip an object you can't make out (say so).
+6. Send them with propose_boxes, several frames per call, [x1, y1, x2, y2] in frame pixels (or the picture's pixels with its render_id), with category and confidence; give a box that needs a look a short reason. A category I agreed to that the project doesn't have yet goes in new_categories.
+7. Finish with a short table (frame, boxes by category, unsure ones), then tell me they're waiting in SLEAP's AI labeling panel, Box labeling: accept any new categories first, then frame by frame tick the boxes to keep (change a category there if it's wrong) and Accept selected & next (A).`,
+  },
+  {
     name: "train-and-evaluate",
     title: "Train and evaluate",
     description: "Train models on this computer, watch the run, then predict and check the results with the user.",

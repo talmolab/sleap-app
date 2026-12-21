@@ -1,6 +1,7 @@
 /**
- * "AI suggested changes": the list of the new instances, track fixes, deletions, frames
- * to label and keypoint descriptions AI apps proposed. Each shows who proposed
+ * "AI suggested changes": the list of the new instances, new boxes (and box
+ * categories), track fixes, deletions, frames to label and keypoint
+ * descriptions AI apps proposed. Each shows who proposed
  * it, why, and what it will do; Go to closes the dialog to show it on its frame
  * (a new instance as a dashed ghost there), Accept applies it as one undo step,
  * Reject drops it.
@@ -20,13 +21,17 @@ import {
   changeState,
   pendingInstances,
   leastSure,
+  pendingBoxes,
   unsureNodes,
   useAiChangeStore,
+  waitsOnCategory,
   type AiChange,
 } from "@/stores/aiChangeStore";
+import { proposedBoxColor } from "@/hooks/useAiBoxProposals";
+import { newCategoryColor } from "@/lib/boxCategories";
 import { useAppStore } from "@/stores/appStore";
 import { toast } from "@/lib/notify";
-import { startReview } from "@/lib/aiReview";
+import { startBoxReview, startReview } from "@/lib/aiReview";
 
 const KIND_LABEL: Record<AiChange["kind"], string> = {
   instance: "New instance",
@@ -35,6 +40,8 @@ const KIND_LABEL: Record<AiChange["kind"], string> = {
   frames_to_label: "Frames to label",
   protocol: "Keypoint descriptions",
   skeleton: "Skeleton",
+  box: "New box",
+  box_category: "New box category",
 };
 
 /** Show the change's first frame. */
@@ -62,6 +69,28 @@ export function unsureText(c: AiChange, threshold: number): string {
   return unsureNodes(c, threshold)
     .map((n) => (c.confidence && n in c.confidence ? `${n} ${c.confidence[n].toFixed(2)}` : `${n} (no confidence)`))
     .join(", ");
+}
+
+/**
+ * A proposed box (or new box category) as a small dashed box in its category's
+ * color, as it is drawn on the video: the category, and for a box how sure the
+ * AI app is and whether it waits on a new category.
+ */
+function ProposedBoxChip({ c }: { c: AiChange }) {
+  const labels = useAppStore((s) => s.labels);
+  const op = c.ops[0];
+  const name = op?.op === "add_box" ? op.category || "(no category)" : op?.op === "add_box_category" ? op.name : "";
+  const color =
+    c.kind === "box" ? proposedBoxColor(c, labels) : op?.op === "add_box_category" ? (op.color ?? newCategoryColor(labels, op.name)) : "#38bdf8";
+  const waits = waitsOnCategory(c, labels);
+  return (
+    <div className="mt-1 flex items-center gap-1.5 text-[11px]" data-testid="ai-change-box">
+      <span className="inline-block h-3.5 w-5 rounded-[2px] border-2 border-dashed" style={{ borderColor: color }} aria-hidden />
+      <span style={{ color }}>{name}</span>
+      {c.boxConfidence !== undefined && <span className="tabular-nums text-muted-foreground">{c.boxConfidence.toFixed(2)}</span>}
+      {waits && <span className="text-amber-500">waits on the new category "{waits}"</span>}
+    </div>
+  );
 }
 
 type Order = "newest" | "least_sure";
@@ -156,6 +185,7 @@ export function AiChangesDialog() {
                     )}
                   </dl>
                 )}
+                {(c.kind === "box" || c.kind === "box_category") && <ProposedBoxChip c={c} />}
                 {unsure && (
                   <p className="mt-1 text-[11px] text-rose-400" data-testid="ai-change-unsure">
                     Unsure: {unsure}
@@ -220,10 +250,15 @@ useAiChangeStore.subscribe((s, prev) => {
       id: "ai-changes",
       description: "Nothing changes until you accept them.",
       duration: 15_000,
-      // Proposed poses are reviewed in the AI labeling panel; anything else in the list.
+      // Proposed poses and boxes are reviewed in the AI labeling panel; anything else in the list.
       action: {
         label: "Review",
-        onClick: () => (pendingInstances(useAiChangeStore.getState().changes).length > 0 ? startReview() : useAiChangeStore.getState().setOpen(true)),
+        onClick: () => {
+          const all = useAiChangeStore.getState().changes;
+          if (pendingInstances(all).length > 0) startReview();
+          else if (pendingBoxes(all).length > 0 || all.some((x) => x.kind === "box_category" && changeState(x) === "pending")) startBoxReview();
+          else useAiChangeStore.getState().setOpen(true);
+        },
       },
     });
   }, TOAST_DELAY_MS);
