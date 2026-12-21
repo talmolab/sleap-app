@@ -6,11 +6,18 @@
  *
  * Desktop only (it runs sleap-nn). Ground truth defaults to the saved project,
  * predictions to the newest `*.predictions.slp` in its `predictions/` folder.
+ *
+ * With two or more box categories, the app then reads both files and scores
+ * each category itself (`lib/boxEvalByCategory.ts`, a port of sleap-nn's
+ * scorer), for the metrics window's per-category table.
  */
 import { useEffect, useState } from "react";
 import { useAppStore } from "@/stores/appStore";
 import type { BboxSource } from "@/stores/trainingStore";
 import type { ModelMetricsRow } from "@/lib/metrics/types";
+import type { Labels } from "@talmolab/sleap-io.js";
+import { buildBoxCategoryBreakdown, type BoxCategoryBreakdown } from "@/lib/boxEvalByCategory";
+import { categoryColor, ignoreCategory } from "@/lib/boxCategories";
 import {
   boxEvalMetricsPath,
   boxEvalRow,
@@ -77,11 +84,39 @@ async function newestPredictions(projectPath: string): Promise<string | null> {
   }
 }
 
+/**
+ * Score each box category: read the ground truth (or use the open project's
+ * labels, when they are what was saved) and the predictions, and match boxes
+ * within their category. Null when the boxes have no categories to break down.
+ */
+async function categoryBreakdown(
+  groundTruthPath: string,
+  predictedPath: string,
+  projectLabels: Labels | null,
+): Promise<BoxCategoryBreakdown | null> {
+  const { readFile } = await import("@tauri-apps/plugin-fs");
+  const { loadSlp } = await import("@/lib/slpRead");
+  const read = async (path: string) =>
+    loadSlp(await readFile(path), {
+      openVideos: false,
+      h5: { filenameHint: baseName(path) },
+      format3: "view",
+      refusal: "throw",
+    });
+  const gt = projectLabels ?? (await read(groundTruthPath));
+  const pred = await read(predictedPath);
+  return buildBoxCategoryBreakdown(gt, pred, {
+    ignoreCategory: ignoreCategory(gt),
+    colorOf: (name) => categoryColor(gt, name),
+  });
+}
+
 export function BoxEvaluationDialog() {
   const open = useAppStore((s) => s.boxEvaluationOpen);
   const set = useAppStore((s) => s.set);
   const projectPath = useAppStore((s) => s.projectPath);
   const hasChanges = useAppStore((s) => s.hasChanges);
+  const labels = useAppStore((s) => s.labels);
 
   const [groundTruth, setGroundTruth] = useState<string | null>(null);
   const [predicted, setPredicted] = useState<string | null>(null);
@@ -130,7 +165,20 @@ export function BoxEvaluationDialog() {
       const { readTextFile } = await import("@tauri-apps/plugin-fs");
       // sleap-nn writes NaN as null in the JSON, so plain JSON.parse reads it.
       const raw = JSON.parse(await readTextFile(metricsJsonPath(metricsPath)));
-      setRow(boxEvalRow(predicted, raw));
+      const evalRow = boxEvalRow(predicted, raw);
+      // sleap-nn scored the categories as separate classes: break them down. Its
+      // GT boxes are the drawn ones only under the "auto" / "bboxes" sources
+      // (boxes derived from poses or masks have no category).
+      const classes = evalRow.metrics?.bbox?.categories ?? [];
+      if (classes.length >= 2 && (bboxSource === "auto" || bboxSource === "bboxes")) {
+        try {
+          const useProject = groundTruth === projectPath && !hasChanges ? labels : null;
+          evalRow.boxCategories = (await categoryBreakdown(groundTruth, predicted, useProject)) ?? undefined;
+        } catch (e) {
+          evalRow.boxCategoriesNote = `No per-category breakdown: ${e instanceof Error ? e.message : String(e)}`;
+        }
+      }
+      setRow(evalRow);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
