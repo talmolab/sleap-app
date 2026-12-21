@@ -120,7 +120,7 @@ import { usedPredictedBoxes, usedPredictions } from "@/lib/usedPredictions";
 import { categoryColor, hexToRgb, ignoreCategory } from "@/lib/boxCategories";
 import { derivePoseBboxes, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { derivePoseMasks, maskGridFor } from "@/lib/poseMasks";
-import { instanceInsideRect } from "@/lib/bboxLinking";
+import { enclosedInstance } from "@/lib/bboxCreate";
 import {
   commandContext,
   AddInstance,
@@ -229,6 +229,8 @@ import { useProposalGhosts } from "@/hooks/useProposalGhosts";
 import { hitGhostNode, renderNewInstanceGhosts } from "@/canvas/newInstanceGhost";
 import { useAiChangeStore } from "@/stores/aiChangeStore";
 import { useAiInstanceProposals } from "@/hooks/useAiInstanceProposals";
+import { useAiBoxProposals } from "@/hooks/useAiBoxProposals";
+import { renderBoxGhosts } from "@/canvas/boxGhost";
 import { refuseEditIfViewOnly } from "@/lib/slpAccess";
 import { isUnlabeledPoint, isViewOnlyLabels, markPointLabeled } from "@/lib/slpFormat";
 import {
@@ -393,6 +395,8 @@ export function VideoPlayer() {
   const proposalGhosts = useProposalGhosts();
   // New instances AI apps proposed for this frame, drawn as ghosts (reviewed in the AI labeling panel).
   const { ghosts: aiInstanceGhosts } = useAiInstanceProposals();
+  // New boxes AI apps proposed for this frame, dashed in their category's color (Box labeling reviews them).
+  const aiBoxGhosts = useAiBoxProposals();
   // For the mouse handlers, without adding to their dependencies.
   const aiGhostsRef = useRef(aiInstanceGhosts);
   aiGhostsRef.current = aiInstanceGhosts;
@@ -3026,6 +3030,7 @@ export function VideoPlayer() {
         modelLayers.length > 0 ||
         bboxPreview ||
         aiInstanceGhosts.length > 0 ||
+        aiBoxGhosts.length > 0 ||
         roiDraft ||
         renderedRois.length > 0
       ) {
@@ -3041,6 +3046,7 @@ export function VideoPlayer() {
         if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
         // New instances AI apps proposed here (usually a frame with no labels yet).
         if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize, showLabels, nodeLabelSize });
+        if (aiBoxGhosts.length > 0) renderBoxGhosts(ctx, aiBoxGhosts, { zoom: baseScale * zoom, showLabels });
         // An ROI or brush stroke on a frame with no labels yet.
         paintRoiDraft();
         paintBrush();
@@ -3165,6 +3171,9 @@ export function VideoPlayer() {
 
     // New instances AI apps proposed here: ghosts, with the unsure nodes marked.
     if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, renderOpts);
+
+    // New boxes AI apps proposed here: dashed, in their category's color.
+    if (aiBoxGhosts.length > 0) renderBoxGhosts(ctx, aiBoxGhosts, { zoom: baseScale * zoom, showLabels });
 
     // Compute effective selection (includes live marquee preview)
     let effectiveSelection = selectedNodes;
@@ -3335,6 +3344,7 @@ export function VideoPlayer() {
     qcOverlay,
     proposalGhosts,
     aiInstanceGhosts,
+    aiBoxGhosts,
     modelLayers,
     modelOverlay,
     selectedModelId,
@@ -5095,13 +5105,11 @@ export function VideoPlayer() {
       const [sx2, sy2] = toSourceCoords(st.video, r.x2, r.y2);
       if (boxGesture.kind === "draw") {
         if (r.x2 - r.x1 < MIN_BBOX_SIZE || r.y2 - r.y1 < MIN_BBOX_SIZE) return;
-        // Link the box to the pose instance it encloses, if exactly one does.
-        const inside = (st.labeledFrame?.instances ?? []).filter((inst) =>
-          instanceInsideRect(inst, { x1: sx1, y1: sy1, x2: sx2, y2: sy2 })
-        );
+        // Link the box to the pose instance it encloses, if exactly one does
+        // (as an AI app's add_box does).
         const added = commandContext.execute(AddBbox, {
           x1: sx1, y1: sy1, x2: sx2, y2: sy2,
-          instance: inside.length === 1 ? inside[0] : null,
+          instance: enclosedInstance(st.labeledFrame?.instances ?? [], { x1: sx1, y1: sy1, x2: sx2, y2: sy2 }),
           // The Boxes list's "new boxes" category (#659), if one is set.
           category: st.defaultBboxCategory ?? "",
         });

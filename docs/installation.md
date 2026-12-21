@@ -268,7 +268,8 @@ the unsure ones before accepting.
 
 Open the **AI labeling** panel. Its top line says whether an AI app is connected
 (**Set up** if not); below it, a dropdown picks the kind of AI labeling.
-**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI app can start:
+**Pose labeling**, described here, places your skeleton's keypoints
+([Box labeling](#labeling-boxes-with-an-ai-app) draws bounding boxes). Two banners say what's missing before the AI app can start:
 
 - **No skeleton yet.** **Create skeleton** opens the [Skeleton panel](guides/skeletons.md).
   Or click **Copy setup prompt**, paste it into your AI app's chat and describe
@@ -345,6 +346,35 @@ Under **More**:
   **Export as Markdown…** saves them as a document; **Clear** removes them.
 - Other suggestions (track fixes, deletions, frames to label) open **AI suggested
   changes**, the list of everything AI apps proposed.
+
+#### Labeling boxes with an AI app
+
+**Box labeling**, the third kind in the panel's dropdown, has an AI app draw
+bounding boxes, each with a category from your project's list (**Labels ▸ Bounding
+Boxes ▸ Box Categories**), for you to check. The AI app sees the boxes already on a frame,
+with their categories and the pose each goes around, and draws them on its
+pictures of the frame.
+
+1. **Label.** Click **Copy box labeling prompt** and paste it into your AI app's
+   chat (or use its slash command, `/label-boxes`). It looks at boxes you've
+   drawn to see how tightly you draw them, then boxes the objects on the
+   suggested frames, saying how sure it is of each box. A box around a labeled
+   animal is linked to that animal's pose, as when you draw one.
+2. **New categories.** If it needs a category your project doesn't have (it
+   asks you first), the category shows at the top of the panel to **Accept**
+   (it joins your list) or **Reject** (its boxes go too). Boxes in it wait until
+   you accept it.
+3. **Review.** The panel shows the frame on screen: each proposed box with a
+   checkbox, its category (change it in the dropdown if it's wrong), and how sure
+   the AI app is (rose below the threshold; those start unticked). On the video
+   the boxes are drawn dashed in their category's color.
+4. **Accept.** **Accept selected & next** (++a++) adds the ticked boxes as one
+   Undo step and drops the unticked ones; **Reject all & next** (++x++) drops
+   them all; **‹ ›** move between frames with boxes. ++cmd+z++ puts the boxes
+   back for review.
+
+With **Edit** on, an AI app can also add, move, recategorize and delete boxes
+directly, each change one Undo step.
 
 ### Accounts
 

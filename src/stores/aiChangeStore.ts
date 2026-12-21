@@ -19,6 +19,15 @@
  * (labelingProtocolStore.ts): it has no edits and no frame, and accepting it
  * saves the descriptions in SLEAP's settings for that skeleton (not an undo
  * step; nothing in the project changes).
+ *
+ * A "box" proposal adds one bounding box (add_box), with how sure the AI app
+ * is of it (0–1); the AI labeling panel's Box labeling mode reviews them frame
+ * by frame, ticked unless below the threshold (`boxPicks` holds the user's
+ * ticks). A box in a category the project doesn't have waits on that
+ * category's own "box_category" proposal (`needsCategory`): it can't be
+ * accepted until the user accepts the category, and is outdated once they
+ * reject it. Like a new instance, an accepted box the user undoes is back for
+ * review.
  */
 import { create } from "zustand";
 import type { CommandContext } from "@/commands/CommandContext";
@@ -27,10 +36,13 @@ import { applyAiEdits, editVideos, planEdits, renumberEdits, type EditOp } from 
 import { requireLabels } from "@/automation/qcFlags";
 import { useAppStore } from "@/stores/appStore";
 import { useLabelingProtocolStore } from "@/stores/labelingProtocolStore";
+import type { BoundingBox } from "@talmolab/sleap-io.js";
 import type { Instance, Labels, Skeleton, Video } from "@/types";
 import { poseFingerprint } from "@/stores/proposalStore";
+import { boxFingerprint } from "@/automation/boxes";
+import { projectCategories } from "@/lib/boxCategories";
 
-export type ChangeKind = "instance" | "track_fix" | "delete" | "frames_to_label" | "protocol" | "skeleton";
+export type ChangeKind = "instance" | "track_fix" | "delete" | "frames_to_label" | "protocol" | "skeleton" | "box" | "box_category";
 
 /** A skeleton an AI app proposes for a project whose skeleton has no nodes yet. */
 export interface SkeletonDraft {
@@ -91,12 +103,20 @@ export interface AiChange {
    * again, back for review.
    */
   made?: { instance: Instance; fingerprint: string };
+  /** A new box: how sure the AI app is of it (0–1). */
+  boxConfidence?: number;
+  /** A new box in a category the project lacked when proposed: the category it waits on. */
+  needsCategory?: string;
+  /** An accepted new box: the box accepting made, and where it was (undo check, as `made`). */
+  madeBox?: { box: BoundingBox; fingerprint: string };
 }
 
 export interface ProposeExtras {
   confidence?: Record<string, number>;
   protocol?: ProtocolChange;
   skeleton?: SkeletonDraft;
+  boxConfidence?: number;
+  needsCategory?: string;
 }
 
 /** Whether the project's skeleton has no nodes yet (what a skeleton proposal needs). */
@@ -145,6 +165,19 @@ interface AiChangeState {
   /** Move one node of a pending new instance (frame pixels), before it is accepted. */
   moveProposalNode: (id: string, node: string, xy: [number, number]) => void;
   reject: (id: string) => void;
+  /**
+   * Accept several new boxes of one frame as ONE undo step (Box labeling's
+   * Accept selected). Undo takes them all back for review.
+   */
+  acceptBoxes: (ids: readonly string[], ctx?: CommandContext) => Promise<void>;
+  /** Which new boxes the user ticked or unticked (by proposal); none recorded = ticked unless unsure (boxPicked). */
+  boxPicks: Record<string, boolean>;
+  setBoxPicked: (id: string, on: boolean) => void;
+  /** Give a pending new box another of the project's categories, before it is accepted. */
+  setBoxCategory: (id: string, category: string) => void;
+  /** The AI labeling panel's mode (AI_LABELING_MODES id); kept across projects. */
+  labelingMode: string;
+  setLabelingMode: (mode: string) => void;
   clear: () => void;
 }
 
@@ -220,6 +253,42 @@ const protocolSummary = (p: ProtocolChange): string[] => {
   return out;
 };
 
+/** A new box proposal's edit. */
+export function boxOp(c: AiChange): Extract<EditOp, { op: "add_box" }> | null {
+  const op = c.ops[0];
+  return c.kind === "box" && op?.op === "add_box" ? op : null;
+}
+
+/** The pending proposal adding the box category `name`, if any. */
+export function categoryProposal(changes: readonly AiChange[], name: string): AiChange | undefined {
+  return changes.find((c) => c.kind === "box_category" && c.ops[0]?.op === "add_box_category" && c.ops[0].name === name && changeState(c) === "pending");
+}
+
+/** The new category a pending box waits on (the project doesn't have it yet), or null. */
+export function waitsOnCategory(c: AiChange, labels: Labels | null = useAppStore.getState().labels): string | null {
+  if (c.kind !== "box" || !c.needsCategory || !labels) return null;
+  return projectCategories(labels).includes(c.needsCategory) ? null : c.needsCategory;
+}
+
+/** Whether a new box is unsure: below `threshold` (no confidence given = sure). */
+export function boxUnsure(c: AiChange, threshold: number): boolean {
+  return c.boxConfidence !== undefined && c.boxConfidence < threshold;
+}
+
+/** Whether accepting the frame keeps this new box: the user's tick, else ticked unless unsure or waiting on a category. */
+export function boxPicked(c: AiChange, threshold: number, picks: Record<string, boolean>): boolean {
+  if (waitsOnCategory(c)) return false;
+  return picks[c.id] ?? !boxUnsure(c, threshold);
+}
+
+/** Pending new boxes, in video then frame order: what Box labeling reviews. */
+export function pendingBoxes(changes: readonly AiChange[]): AiChange[] {
+  const videos = useAppStore.getState().labels?.videos ?? [];
+  return changes
+    .filter((c) => c.kind === "box" && c.video && changeState(c) === "pending")
+    .sort((a, b) => videos.indexOf(a.video!) - videos.indexOf(b.video!) || a.frameIdx - b.frameIdx);
+}
+
 let seq = 0;
 
 /** A change's edits with the project's video numbers now. Throws OUTDATED if a video is gone. */
@@ -250,13 +319,27 @@ function userInstancesOn(labels: Labels, c: AiChange): Instance[] {
   return labels.find({ video: c.video, frameIdx: c.frameIdx })[0]?.userInstances ?? [];
 }
 
+/** The boxes on a change's frame (none if the frame or video is gone). */
+function boxesOn(labels: Labels, c: AiChange): BoundingBox[] {
+  if (!c.video || !labels.videos.includes(c.video)) return [];
+  return labels.find({ video: c.video, frameIdx: c.frameIdx })[0]?.bboxes ?? [];
+}
+
 /**
  * Whether an accepted new instance was undone: the instance it made isn't on
  * its frame any more, and no instance there has the pose it was made with
  * (Redo brings back an equal pose, as a new object).
  */
 export function wasUndone(c: AiChange, labels: Labels | null = useAppStore.getState().labels): boolean {
-  if (c.status !== "accepted" || c.kind !== "instance" || !c.made || !labels) return false;
+  if (c.status !== "accepted" || !labels) return false;
+  if (c.kind === "box" && c.madeBox) {
+    // Undo restores copies, so look for an equal box too (as Redo brings back).
+    const made = c.madeBox;
+    const here = boxesOn(labels, c);
+    return !here.includes(made.box) && !here.some((b) => boxFingerprint(b) === made.fingerprint);
+  }
+  if (c.kind === "box_category" && c.ops[0]?.op === "add_box_category") return !projectCategories(labels).includes(c.ops[0].name);
+  if (c.kind !== "instance" || !c.made) return false;
   const here = userInstancesOn(labels, c);
   const made = c.made;
   return !here.includes(made.instance) && !here.some((i) => poseFingerprint(i) === made.fingerprint);
@@ -271,6 +354,9 @@ export function changeState(c: AiChange): ChangeStanding {
   if (c.kind === "protocol") return "pending";
   // A skeleton proposal is for an empty skeleton only.
   if (c.kind === "skeleton") return skeletonIsEmpty(labels) ? "pending" : "outdated";
+  // A box in a new category waits while that category is proposed; once rejected, it can't be applied.
+  const waits = waitsOnCategory(c, labels);
+  if (waits) return categoryProposal(useAiChangeStore.getState().changes, waits) ? "pending" : "outdated";
   try {
     planEdits(labels, currentOps(labels, c));
     return "pending";
@@ -294,6 +380,16 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       changes: get().changes.map((c) => {
         const inst = byId.get(c.id);
         return inst ? { ...c, made: { instance: inst, fingerprint: poseFingerprint(inst) } } : c;
+      }),
+    });
+  };
+
+  const recordMadeBoxes = (ids: string[], made: BoundingBox[]) => {
+    const byId = new Map(ids.map((id, k) => [id, made[k]]));
+    set({
+      changes: get().changes.map((c) => {
+        const box = byId.get(c.id);
+        return box ? { ...c, madeBox: { box, fingerprint: boxFingerprint(box) } } : c;
       }),
     });
   };
@@ -350,7 +446,10 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         set({ changes: [...get().changes, change] });
         return change;
       }
-      const plan = planEdits(labels, ops);
+      // A box in a new category is checked as if the category were added (its own proposal adds it).
+      const waits = kind === "box" && extras?.needsCategory && !projectCategories(labels).includes(extras.needsCategory) ? extras.needsCategory : null;
+      const plan = planEdits(labels, waits ? [{ op: "add_box_category", name: waits }, ...ops] : ops);
+      if (waits) plan.summary.shift();
       const videos = editVideos(labels, ops);
       const first = plan.frames[0];
       const change: AiChange = {
@@ -360,13 +459,15 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         videos,
         reason,
         summary: plan.summary,
-        // No frame when there's nothing to do (frames already suggested); every edit names a video.
-        video: first ? labels.videos[first.videoIdx] : [...videos.values()][0],
+        // No frame when there's nothing to do (frames already suggested), or for a new box category.
+        video: first ? labels.videos[first.videoIdx] : ([...videos.values()][0] ?? null),
         frameIdx: first?.frameIdx ?? 0,
         client,
         status: "pending",
         ...(extras?.confidence ? { confidence: extras.confidence } : {}),
         ...(kind === "instance" ? { withExamples: examplesOffered(labels) } : {}),
+        ...(extras?.boxConfidence !== undefined ? { boxConfidence: extras.boxConfidence } : {}),
+        ...(waits ? { needsCategory: waits } : {}),
       };
       set({ changes: [...get().changes, change] });
       return change;
@@ -408,6 +509,8 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         setStatus(id, "accepted");
         return;
       }
+      const waits = waitsOnCategory(c);
+      if (waits) throw new AutomationError("BAD_INPUT", `This box is in the new category "${waits}": accept the category first.`);
       const ops = (labels: Labels) => {
         const now = currentOps(labels, c);
         return opts?.nodes ? keepOnlyOps(now, opts.nodes) : now;
@@ -415,6 +518,7 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       // Fail before marking it accepted when nothing is picked.
       ops(requireLabels());
       const before = new Set(userInstancesOn(requireLabels(), c));
+      const boxesBefore = new Set(boxesOn(requireLabels(), c));
       // Mark first so a double click can't apply it twice.
       setStatus(id, "accepted");
       try {
@@ -424,6 +528,41 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
         throw e;
       }
       if (c.kind === "instance") recordMade([id], userInstancesOn(requireLabels(), c).filter((i) => !before.has(i)));
+      if (c.kind === "box") recordMadeBoxes([id], boxesOn(requireLabels(), c).filter((b) => !boxesBefore.has(b)));
+    },
+
+    acceptBoxes: async (ids, ctx) => {
+      if (ids.length === 0) return;
+      const list = ids.map(find);
+      const first = list[0];
+      for (const c of list) {
+        if (c.kind !== "box" || c.video !== first.video || c.frameIdx !== first.frameIdx) {
+          throw new AutomationError("BAD_INPUT", "acceptBoxes takes new boxes of one frame.");
+        }
+        if (changeState(c) !== "pending") throw new AutomationError("NOT_PENDING", `Proposal "${c.id}" isn't pending.`);
+        const waits = waitsOnCategory(c);
+        if (waits) throw new AutomationError("BAD_INPUT", `A box is in the new category "${waits}": accept the category first.`);
+      }
+      const ops = (labels: Labels) => list.flatMap((c) => currentOps(labels, c));
+      ops(requireLabels());
+      const before = new Set(boxesOn(requireLabels(), first));
+      for (const c of list) setStatus(c.id, "accepted");
+      try {
+        const n = list.length;
+        await applyAiEdits(() => ops(requireLabels()), {
+          reason: n === 1 ? first.reason : `${n} boxes on frame ${first.frameIdx}`,
+          client: first.client,
+          ctx,
+        });
+      } catch (e) {
+        for (const c of list) setStatus(c.id, "pending");
+        throw e;
+      }
+      // The edits add one box each, in order.
+      recordMadeBoxes(
+        list.map((c) => c.id),
+        boxesOn(requireLabels(), first).filter((b) => !before.has(b)),
+      );
     },
 
     acceptFrame: async (entries, ctx) => {
@@ -462,8 +601,27 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       const c = find(id);
       const st = changeState(c);
       if (st !== "pending" && st !== "outdated") throw new AutomationError("NOT_PENDING", `Proposal "${id}" was already ${st}.`);
-      set({ changes: get().changes.map((x) => (x.id === id ? { ...x, status: "rejected" as const, made: undefined } : x)) });
+      set({ changes: get().changes.map((x) => (x.id === id ? { ...x, status: "rejected" as const, made: undefined, madeBox: undefined } : x)) });
     },
+
+    boxPicks: {},
+    setBoxPicked: (id, on) => set({ boxPicks: { ...get().boxPicks, [id]: on } }),
+    setBoxCategory: (id, category) => {
+      const c = get().changes.find((x) => x.id === id);
+      const op = c ? boxOp(c) : null;
+      const labels = useAppStore.getState().labels;
+      const name = category.trim();
+      if (!c || !op || c.status !== "pending" || !labels || (name && !projectCategories(labels).includes(name))) return;
+      const next: AiChange = { ...c, ops: [{ ...op, category: name }], needsCategory: undefined };
+      try {
+        next.summary = planEdits(labels, currentOps(labels, next)).summary;
+      } catch {
+        // Outdated for another reason: keep what it said.
+      }
+      set({ changes: get().changes.map((x) => (x.id === id ? next : x)) });
+    },
+    labelingMode: "pose",
+    setLabelingMode: (labelingMode) => set({ labelingMode }),
 
     picks: {},
     setPicked: (c, node, on) => {
@@ -506,7 +664,7 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
     },
 
     clear: () => {
-      if (get().changes.length > 0 || get().open) set({ changes: [], open: false, picks: {}, hover: null });
+      if (get().changes.length > 0 || get().open) set({ changes: [], open: false, picks: {}, boxPicks: {}, hover: null });
     },
   };
 });

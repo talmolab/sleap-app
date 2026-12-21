@@ -8,6 +8,7 @@ import { useQcStore } from "@/stores/qcStore";
 import type { Labels, LabeledFrame } from "@/types";
 import { AutomationError } from "./errors";
 import { describeInstance, instanceId } from "./instances";
+import { describeBox } from "./boxes";
 import { listQcFlags, requireLabels } from "./qcFlags";
 import {
   AUTO_LEVELS,
@@ -117,7 +118,7 @@ export const getFrameTool: Tool = {
   name: "get_frame",
   level: "look",
   description:
-    "One frame as text: every instance on it (user labels and predictions) with its id, track, score and node positions by name in FRAME PIXELS (origin top-left; null = not placed; visible false = marked not visible), plus whether the frame is a negative (no-animal) frame, on the suggestions list, and how many open Label QC flags it has. Defaults to the frame on screen. Cheaper than render_frame; use render_frame when you need to see the image.",
+    "One frame as text: every instance on it (user labels and predictions) with its id, track, score and node positions by name in FRAME PIXELS (origin top-left; null = not placed; visible false = marked not visible), plus its bounding boxes (id, box [x1, y1, x2, y2] in frame pixels, rotation, category, user or predicted, the instance id it is linked to; boxes in the ignore category mark regions a detector should ignore), and whether the frame is a negative (no-animal) frame, on the suggestions list, and how many open Label QC flags it has. Defaults to the frame on screen. Cheaper than render_frame; use render_frame when you need to see the image.",
   inputSchema: {
     type: "object",
     properties: { video: VIDEO_ARG, frame: FRAME_ARG },
@@ -136,6 +137,7 @@ export const getFrameTool: Tool = {
       suggested: isSuggested(labels, videoIdx, frameIdx),
       qc_flags: qc ? (qc.get(`${videoIdx}:${frameIdx}`) ?? 0) : "Label QC not run",
       instances: lf ? lf.instances.map((i) => describeInstance(videoIdx, lf, i)) : [],
+      boxes: lf ? lf.bboxes.map((b) => describeBox(labels, videoIdx, lf, b)) : [],
     });
   },
 };
@@ -144,7 +146,7 @@ export const renderFrameTool: Tool = {
   name: "render_frame",
   level: "look",
   description:
-    `A picture of any frame with its poses drawn and node names on. Whole frame by default; pass instance (an id from get_frame) to crop and enlarge around it with others dimmed, crop [x1, y1, x2, y2] in frame pixels to see exactly that rectangle, enlarged up to 12x, or crops (up to ${MAX_CROPS} rectangles) to get one such picture per rectangle in a single call. To place nodes precisely, the quick routine is: one call with crops for the whole body and a tight box around the head, points with your candidate positions, and enhance or levels for a dark or washed-out animal; check each reticle against the pixels and the returned distances, adjust and repeat if needed, then save with add_instance. grid draws rulers in frame pixels. Returns a render_id, scale (picture pixels per frame pixel), origin and frame_rect (the frame-pixel rectangle shown: frame = origin + picture / scale), and (with instance) its nodes IN THIS PICTURE'S PIXELS; with crops, one image per rectangle in order, then pictures: [{render_id, width, height, scale, origin, frame_rect, enhance or levels when set}, ...] in the same order. Pass a render_id to add_instance, set_nodes, propose_instance or to a later render_frame's points to give positions in that picture's pixels instead. The user's view doesn't move.`,
+    `A picture of any frame with its poses drawn and node names on. Whole frame by default; pass instance (an id from get_frame) to crop and enlarge around it with others dimmed, crop [x1, y1, x2, y2] in frame pixels to see exactly that rectangle, enlarged up to 12x, or crops (up to ${MAX_CROPS} rectangles) to get one such picture per rectangle in a single call. To place nodes precisely, the quick routine is: one call with crops for the whole body and a tight box around the head, points with your candidate positions, and enhance or levels for a dark or washed-out animal; check each reticle against the pixels and the returned distances, adjust and repeat if needed, then save with add_instance. grid draws rulers in frame pixels. Returns a render_id, scale (picture pixels per frame pixel), origin and frame_rect (the frame-pixel rectangle shown: frame = origin + picture / scale), and (with instance) its nodes IN THIS PICTURE'S PIXELS; with crops, one image per rectangle in order, then pictures: [{render_id, width, height, scale, origin, frame_rect, enhance or levels when set}, ...] in the same order. Pass a render_id to add_instance, set_nodes, propose_instance, propose_boxes, add_box, set_box or to a later render_frame's points to give positions in that picture's pixels instead. boxes true draws the frame's bounding boxes in their category's color (predicted ones dashed), each labeled b<number> (its place in get_frame's boxes) and its category. The user's view doesn't move.`,
   inputSchema: {
     type: "object",
     properties: {
@@ -229,6 +231,10 @@ export const renderFrameTool: Tool = {
         type: "string",
         description: "A render_id of an earlier picture of this frame: points are in that picture's pixels.",
       },
+      boxes: {
+        type: "boolean",
+        description: "Draw the frame's bounding boxes, each with its number and category (default false).",
+      },
       max_edge: {
         type: "integer",
         minimum: 256,
@@ -256,6 +262,7 @@ export const renderFrameTool: Tool = {
       pointsRenderId: args.render_id as string | undefined,
       pointNames: args.point_names as boolean | undefined,
       pointEdges: args.point_edges as boolean | undefined,
+      boxes: args.boxes as boolean | undefined,
     });
     const round6 = (v: number) => Math.round(v * 1e6) / 1e6;
     const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -370,14 +377,14 @@ export function referenceFrames(labels: Labels, max = MAX_REFERENCE_FRAMES): { v
   return Array.from({ length: max }, (_, i) => all[Math.floor(((i + 0.5) * all.length) / max)]);
 }
 
-const FILTERS = ["labeled", "user", "predicted", "suggested", "negative", "qc"] as const;
+const FILTERS = ["labeled", "user", "predicted", "suggested", "negative", "qc", "boxes"] as const;
 type FrameFilter = (typeof FILTERS)[number];
 
 export const listFramesTool: Tool = {
   name: "list_frames",
   level: "look",
   description:
-    "Frames by kind, in video then frame order: labeled (any instance), user (user labels), predicted (predictions), suggested (on the suggestions list), negative (marked as having no animal), qc (with open Label QC flags). Each with its counts of user and predicted instances. Paged.",
+    "Frames by kind, in video then frame order: labeled (any instance), user (user labels), predicted (predictions), suggested (on the suggestions list), negative (marked as having no animal), qc (with open Label QC flags), boxes (with user bounding boxes). Each with its counts of user and predicted instances, and of boxes when it has any. Paged.",
   inputSchema: {
     type: "object",
     properties: {
@@ -415,7 +422,9 @@ export const listFramesTool: Tool = {
             ? lf.userInstances.length > 0
             : filter === "predicted"
               ? lf.predictedInstances.length > 0
-              : lf.isNegative;
+              : filter === "boxes"
+                ? lf.bboxes.some((b) => !b.isPredicted)
+                : lf.isNegative;
       keys = labels.labeledFrames.filter(keep).map((lf) => [labels.videos.indexOf(lf.video), lf.frameIdx]);
     }
     const seen = new Set<string>();
@@ -424,7 +433,16 @@ export const listFramesTool: Tool = {
       .sort((a, b) => a[0] - b[0] || a[1] - b[1])
       .map(([v, f]) => {
         const lf = byKey.get(`${v}:${f}`);
-        return { video: v, frame: f, user: lf?.userInstances.length ?? 0, predicted: lf?.predictedInstances.length ?? 0 };
+        const userBoxes = lf?.bboxes.filter((b) => !b.isPredicted).length ?? 0;
+        const predictedBoxes = (lf?.bboxes.length ?? 0) - userBoxes;
+        return {
+          video: v,
+          frame: f,
+          user: lf?.userInstances.length ?? 0,
+          predicted: lf?.predictedInstances.length ?? 0,
+          ...(userBoxes ? { user_boxes: userBoxes } : {}),
+          ...(predictedBoxes ? { predicted_boxes: predictedBoxes } : {}),
+        };
       });
     const p = page(rows, args);
     return textResult({ filter, total: p.total, frames: p.items, next_cursor: p.next_cursor });

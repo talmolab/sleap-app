@@ -37,8 +37,8 @@
  * the AI app is making requests, a line says it is working. Desktop only, like
  * the connector.
  */
-import { useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, Loader2, TriangleAlert, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, TriangleAlert, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isTauri } from "@/platform/index";
@@ -46,10 +46,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/lib/notify";
 import { saveTextFile } from "@/commands/fileCommands";
 import { selfNamed } from "@/automation/clients";
-import { findPrompt } from "@/automation/prompts";
 import { useAppStore } from "@/stores/appStore";
-import { activeClients, useAiConnectorStore } from "@/stores/aiConnectorStore";
-import { openPreferences } from "@/stores/preferencesStore";
 import {
   changeState,
   hiddenNodes,
@@ -70,11 +67,11 @@ import {
 } from "@/stores/labelingProtocolStore";
 import { acceptChange } from "@/components/dialogs/AiChangesDialog";
 import { SegmentationLabeling } from "./AiSegmentationMode";
+import { BoxLabeling } from "./AiBoxLabelingMode";
+import { Banner, Connection, CopyPrompt, FramesBanner, useWorkingApp, Working } from "./aiLabelingCommon";
 import {
   AI_LABELING_PANEL_ID,
-  FRAMES_TO_GENERATE,
   decideFrameAndNext,
-  generateFramesToLabel,
   goToFirstUnlabeledSuggestion,
   goToNeighbour,
   proposalsOn,
@@ -82,52 +79,6 @@ import {
 } from "@/lib/aiReview";
 
 export { AI_LABELING_PANEL_ID };
-
-
-/** Copy a connector prompt's instructions, to paste into any AI app's chat. */
-async function copyPrompt(name: string): Promise<void> {
-  const p = findPrompt(name);
-  if (!p) return;
-  try {
-    await navigator.clipboard.writeText(p.text({}));
-    toast.success("Prompt copied", { description: "Paste it into your AI app's chat." });
-  } catch {
-    toast.error("Couldn't copy the prompt");
-  }
-}
-
-function CopyPrompt({ name, children, primary }: { name: string; children: ReactNode; primary?: boolean }) {
-  return (
-    <Button variant={primary ? "default" : "subtle"} size="xs" className="gap-1" onClick={() => void copyPrompt(name)}>
-      <Copy className="h-3 w-3" aria-hidden />
-      {children}
-    </Button>
-  );
-}
-
-function Connection() {
-  const enabled = useAiConnectorStore((s) => s.enabled);
-  const activity = useAiConnectorStore((s) => s.activity);
-  const app = activeClients(activity)[0];
-  return (
-    <div className="flex items-center gap-1.5 border-b border-border/60 px-2.5 py-2 text-xs" data-testid="ai-connection">
-      <span className={cn("h-2 w-2 shrink-0 rounded-full", app ? "bg-emerald-500" : "bg-muted-foreground/40")} aria-hidden />
-      <span className={cn(!app && "text-muted-foreground")}>{app ? `${app.label} connected` : enabled ? "No AI app connected" : "AI apps are off"}</span>
-      {!app && (
-        <Button
-          variant="ghost"
-          size="xs"
-          className="ml-auto h-6 px-1.5"
-          onClick={() =>
-            enabled ? useAiConnectorStore.getState().setConnectOpen(true) : openPreferences({ id: "privacy.aiConnector" })
-          }
-        >
-          Set up
-        </Button>
-      )}
-    </div>
-  );
-}
 
 function ProtocolProposal({ c }: { c: AiChange }) {
   const p = c.protocol!;
@@ -160,17 +111,6 @@ function ProtocolProposal({ c }: { c: AiChange }) {
   );
 }
 
-function Banner({ testId, title, children }: { testId: string; title: string; children: ReactNode }) {
-  return (
-    <div className="m-2.5 space-y-1.5 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-xs" data-testid={testId}>
-      <div className="flex items-center gap-1.5 font-medium">
-        <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden />
-        {title}
-      </div>
-      {children}
-    </div>
-  );
-}
 
 /** No skeleton yet: create one in SLEAP, or describe the animal to the AI app and it proposes one. */
 function SkeletonBanner() {
@@ -190,41 +130,6 @@ function SkeletonBanner() {
   );
 }
 
-/** No unlabeled suggested frames: generate some, or pick them in Suggestions. */
-function FramesBanner() {
-  const labels = useAppStore((s) => s.labels);
-  const [busy, setBusy] = useState(false);
-  const videos = labels?.videos.length ?? 0;
-  const generate = async () => {
-    setBusy(true);
-    try {
-      const n = await generateFramesToLabel();
-      if (n > 0) toast.success(`Added ${n} frame${n === 1 ? "" : "s"} to Suggestions`);
-      else toast.info("No new frames to add");
-    } catch (e) {
-      toast.error("Couldn't generate frames", { description: (e as Error).message });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Banner testId="ai-banner-frames" title="No frames to label">
-      <p className="text-muted-foreground">
-        The AI app labels the frames in Suggestions{labels?.suggestions.length ? ", and every one is labeled already" : ""}. Generate{" "}
-        {FRAMES_TO_GENERATE} frames spread evenly {videos > 1 ? `over your ${videos} videos` : "over the video"}, or pick them yourself.
-      </p>
-      <div className="flex flex-wrap gap-1">
-        <Button size="xs" disabled={busy} onClick={() => void generate()} data-testid="ai-generate-frames">
-          {busy && <Loader2 className="h-3 w-3 animate-spin" />}
-          Generate {FRAMES_TO_GENERATE} frames
-        </Button>
-        <Button variant="subtle" size="xs" onClick={() => useAppStore.getState().openPanel("suggestions")}>
-          Open Suggestions
-        </Button>
-      </div>
-    </Banner>
-  );
-}
 
 /** A skeleton the AI app proposes, to accept or reject. */
 function SkeletonProposal({ c }: { c: AiChange }) {
@@ -378,29 +283,6 @@ function AnimalCard({ c, n }: { c: AiChange; n: number }) {
   );
 }
 
-/** How long after its last request an AI app counts as still working. */
-const WORKING_MS = 45_000;
-
-/** The AI app that made a request in the last WORKING_MS, re-checked every few seconds; null if none. */
-function useWorkingApp(): string | null {
-  const activity = useAiConnectorStore((s) => s.activity);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 3000);
-    return () => clearInterval(t);
-  }, []);
-  const latest = Object.values(activity).sort((a, b) => b.lastSeen - a.lastSeen)[0];
-  return latest && now - latest.lastSeen < WORKING_MS ? latest.label : null;
-}
-
-function Working({ label }: { label: string }) {
-  return (
-    <div className="flex items-center gap-1.5 text-sky-400" data-testid="ai-working">
-      <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
-      {label} is working…
-    </div>
-  );
-}
 
 /** Suggested frames with no user labels yet: what the labeling prompt works through. */
 function unlabeledSuggestions(labels: NonNullable<ReturnType<typeof useAppStore.getState>["labels"]>): number {
@@ -580,7 +462,10 @@ function More() {
   // Without examples an AI app's "sure" says little, so those are reviewed frame by frame.
   const fullySure = allSure.filter((c) => c.withExamples !== false);
   const sureWithout = allSure.length - fullySure.length;
-  const others = changes.filter((c) => c.kind !== "instance" && c.kind !== "protocol" && changeState(c) === "pending").length;
+  // Boxes are reviewed in Box labeling.
+  const others = changes.filter(
+    (c) => !["instance", "protocol", "box", "box_category"].includes(c.kind) && changeState(c) === "pending",
+  ).length;
   const total = skeleton?.nodeNames.length ?? 0;
   const described = skeleton ? skeleton.nodeNames.filter((n) => protocol.nodes[n]).length : 0;
 
@@ -693,11 +578,11 @@ export function AiLabelingPanel() {
   return <AiLabelingContent desktop={isTauri} />;
 }
 
-/** Pose labeling in the browser: AI apps connect through the desktop app. */
-function PoseLabelingNeedsDesktop() {
+/** Pose or box labeling in the browser: AI apps connect through the desktop app. */
+function AiLabelingNeedsDesktop() {
   return (
     <p className="p-2.5 text-xs text-muted-foreground">
-      AI-assisted pose labeling works with AI apps (Claude Desktop, Cursor, Codex and others) through the desktop app.
+      AI-assisted labeling works with AI apps (Claude Desktop, Cursor, Codex and others) through the desktop app.
     </p>
   );
 }
@@ -734,28 +619,34 @@ export interface AiLabelingMode {
   label: string;
   /** What the panel shows for it while a project is open. */
   Content: () => ReactNode;
+  /** Works with an AI app through the connector (desktop only; shows the connection line). */
+  aiApp?: boolean;
 }
 
 /** The panel's modes, in dropdown order. Add a kind of AI labeling here with its own content. */
 export const AI_LABELING_MODES: AiLabelingMode[] = [
-  { id: "pose", label: "Pose labeling", Content: PoseLabeling },
+  { id: "pose", label: "Pose labeling", Content: PoseLabeling, aiApp: true },
   // Boxes → SAM → review (works in the browser too: SAM runs there on WebGPU).
   { id: "segmentation", label: "Segmentation (boxes → SAM)", Content: SegmentationLabeling },
+  // An AI app proposes boxes with categories; reviewed frame by frame here.
+  { id: "boxes", label: "Box labeling", Content: BoxLabeling, aiApp: true },
 ];
 
 /**
- * The panel's content. `desktop` (the default): pose labeling with an AI app
- * and its connection line; in the browser pose labeling says it needs the
+ * The panel's content. `desktop` (the default): pose and box labeling with an
+ * AI app and its connection line; in the browser those say they need the
  * desktop app, and the Segmentation mode works as on desktop.
  */
 export function AiLabelingContent({ desktop = true }: { desktop?: boolean }) {
   const labels = useAppStore((s) => s.labels);
-  const [modeId, setModeId] = useState(AI_LABELING_MODES[0].id);
+  // In the store, so "Review" on a toast can open the panel on Box labeling.
+  const modeId = useAiChangeStore((s) => s.labelingMode);
+  const setModeId = useAiChangeStore((s) => s.setLabelingMode);
   const mode = AI_LABELING_MODES.find((m) => m.id === modeId) ?? AI_LABELING_MODES[0];
-  const Content = mode.id === "pose" && !desktop ? PoseLabelingNeedsDesktop : mode.Content;
+  const Content = mode.aiApp && !desktop ? AiLabelingNeedsDesktop : mode.Content;
   return (
     <div className="flex flex-col" data-testid="ai-labeling-panel">
-      {desktop && mode.id === "pose" && <Connection />}
+      {desktop && mode.aiApp && <Connection />}
       <div className="border-b border-border/60 px-2.5 py-2">
         <Select value={mode.id} onValueChange={setModeId}>
           <SelectTrigger className="h-7 w-full text-xs" aria-label="Kind of AI labeling" data-testid="ai-labeling-mode">

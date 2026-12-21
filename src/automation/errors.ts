@@ -19,6 +19,7 @@ export type AutomationErrorCode =
   | "RENDER_FAILED"
   | "IGNORE_FAILED"
   | "UNKNOWN_INSTANCE"
+  | "UNKNOWN_BOX"
   | "LEVEL_OFF"
   | "NOT_RECENT"
   | "OPEN_FAILED"

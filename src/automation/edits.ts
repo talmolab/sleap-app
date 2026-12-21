@@ -8,13 +8,21 @@
  * Positions are frame pixels, by node name; null = mark the node not visible.
  * (A tool given a render_id turns picture pixels into frame pixels before an
  * edit gets here: see editInFramePixels in render.ts.)
+ *
+ * Boxes (add_box, set_box, delete_boxes) are [x1, y1, x2, y2] in frame
+ * pixels, addressed by box id (boxes.ts); a new box is made as the Box tool
+ * makes one (lib/bboxCreate.ts). A box's category must be in the project's
+ * list, or added by an earlier add_box_category edit.
  */
-import { Instance, LabeledFrame, PredictedInstance, SuggestionFrame, Track, type Skeleton } from "@talmolab/sleap-io.js";
+import { Instance, LabeledFrame, PredictedInstance, SuggestionFrame, Track, type BoundingBox, type Skeleton } from "@talmolab/sleap-io.js";
 import type { Labels, Video } from "@/types";
 import { UpdateTopic } from "@/types";
 import type { Command } from "@/commands/types";
 import type { CommandContext } from "@/commands/CommandContext";
 import { repairBboxLinks } from "@/lib/bboxLinks";
+import { enclosedInstance, ensureCategory, makeUserBbox } from "@/lib/bboxCreate";
+import { MIN_BBOX_SIZE } from "@/lib/bboxEditing";
+import { projectCategories } from "@/lib/boxCategories";
 import { frameHasContent } from "@/lib/frameLabeling";
 import { clonePredictedPoints, fillMissingPredictedNodes } from "@/lib/instancePlacement";
 import { undoLabel } from "@/stores/proposalStore";
@@ -22,6 +30,7 @@ import { useAppStore } from "@/stores/appStore";
 import { skeletonLabel } from "@/lib/multiSkeletonInference";
 import { AutomationError } from "./errors";
 import { findInstance, type InstanceTarget } from "./instances";
+import { findBox, type BoxTarget } from "./boxes";
 import { requireLabels } from "./qcFlags";
 
 export type NodePositions = Record<string, [number, number] | null>;
@@ -43,7 +52,27 @@ export type EditOp =
   | { op: "swap_tracks"; a: string; b: string }
   | { op: "accept_predictions"; instances: string[] }
   | { op: "mark_negative"; video: number; frame: number; negative: boolean }
-  | { op: "add_suggestions"; video: number; frames: number[] };
+  | { op: "add_suggestions"; video: number; frames: number[] }
+  | {
+      op: "add_box";
+      video: number;
+      frame: number;
+      /** [x1, y1, x2, y2] in frame pixels (any order). */
+      box: BoxCorners;
+      /** A category in the project's list (or one an earlier edit adds); "" or none = no category. */
+      category?: string;
+      /** The pose it belongs to (an instance id on the same frame); null = none; left out = the one pose it encloses, as the Box tool links. */
+      instance?: string | null;
+    }
+  | { op: "set_box"; box: string; corners?: BoxCorners; category?: string; instance?: string | null }
+  | { op: "delete_boxes"; boxes: string[] }
+  | { op: "add_box_category"; name: string; color?: string };
+
+/** A box's corners, [x1, y1, x2, y2] in frame pixels. */
+export type BoxCorners = [number, number, number, number];
+
+/** Longest box category name a tool may make. */
+export const MAX_CATEGORY_NAME = 60;
 
 /**
  * The skeleton a new instance gets: the one `name`d (as get_session lists
@@ -99,6 +128,14 @@ function mapVideos(op: EditOp, at: (videoIdx: number) => number): EditOp {
     case "mark_negative":
     case "add_suggestions":
       return { ...op, video: at(op.video) };
+    case "add_box":
+      return { ...op, video: at(op.video), ...(typeof op.instance === "string" ? { instance: id(op.instance) } : {}) };
+    case "set_box":
+      return { ...op, box: id(op.box), ...(typeof op.instance === "string" ? { instance: id(op.instance) } : {}) };
+    case "delete_boxes":
+      return { ...op, boxes: op.boxes.map(id) };
+    case "add_box_category":
+      return op;
   }
 }
 
@@ -207,6 +244,19 @@ function frameFor(labels: Labels, video: Video, frameIdx: number): LabeledFrame 
   return made;
 }
 
+/** [x1, y1, x2, y2] checked: finite, with some width and height (a box can't be a line). */
+function boxRect(v: unknown, what: string): { x1: number; y1: number; x2: number; y2: number } {
+  if (!(Array.isArray(v) && v.length === 4 && v.every(finite))) {
+    throw new AutomationError("BAD_INPUT", `${what}: a box is [x1, y1, x2, y2] in frame pixels.`);
+  }
+  const [a, b, c, d] = v as number[];
+  const r = { x1: Math.min(a, c), y1: Math.min(b, d), x2: Math.max(a, c), y2: Math.max(b, d) };
+  if (r.x2 - r.x1 < MIN_BBOX_SIZE || r.y2 - r.y1 < MIN_BBOX_SIZE) {
+    throw new AutomationError("BAD_INPUT", `${what}: the box [${v.join(", ")}] is under ${MIN_BBOX_SIZE} pixels wide or high.`);
+  }
+  return r;
+}
+
 function trackNamed(labels: Labels, name: string): Track {
   const t = labels.tracks.find((x) => x.name === name);
   if (t) return t;
@@ -229,6 +279,33 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
   const frames: Where[] = [];
   let changesSuggestions = false;
   const touched = new Set<Instance>();
+  const touchedBoxes = new Set<BoundingBox>();
+  const touchBox = (t: BoxTarget, what: string) => {
+    if (touchedBoxes.has(t.box)) throw new AutomationError("BAD_INPUT", `${what}: box ${t.id} is used by two edits in one call; combine them.`);
+    touchedBoxes.add(t.box);
+    frames.push({ videoIdx: t.videoIdx, frameIdx: t.frameIdx });
+  };
+  // The box categories as the edits so far leave them.
+  const categories = new Set(projectCategories(labels));
+  const checkCategory = (name: string | undefined, what: string) => {
+    const c = (name ?? "").trim();
+    if (c && !categories.has(c)) {
+      const list = [...categories];
+      throw new AutomationError(
+        "BAD_INPUT",
+        `${what}: no box category "${c}". Categories: ${list.length ? list.join(", ") : "none yet"}. Use one of them, or propose a new category (propose_boxes new_categories).`,
+      );
+    }
+    return c;
+  };
+  /** An instance id a box links to, which must be on the box's frame. */
+  const linkTarget = (id: string, videoIdx: number, frameIdx: number, what: string) => {
+    const t = findInstance(labels, id);
+    if (t.videoIdx !== videoIdx || t.frameIdx !== frameIdx) {
+      throw new AutomationError("BAD_INPUT", `${what}: instance ${t.id} is on video ${t.videoIdx} frame ${t.frameIdx}, not the box's frame.`);
+    }
+    return t;
+  };
   const touch = (t: InstanceTarget, what: string) => {
     if (touched.has(t.instance)) {
       throw new AutomationError("BAD_INPUT", `${what}: ${t.id} is used by two edits in one call; combine them.`);
@@ -399,6 +476,81 @@ export function planEdits(labels: Labels, ops: EditOp[]): EditPlan {
           l.suggestions = [...l.suggestions, ...add.map((f) => new SuggestionFrame({ video, frameIdx: f, group: "AI" }))];
         });
         summary.push(`Add ${add.length} frame(s) of video ${op.video} to the suggestions list`);
+        break;
+      }
+      case "add_box_category": {
+        const name = (op.name ?? "").trim();
+        if (!name || name.length > MAX_CATEGORY_NAME) {
+          throw new AutomationError("BAD_INPUT", `${what}: a category name is 1 to ${MAX_CATEGORY_NAME} characters.`);
+        }
+        if (categories.has(name)) throw new AutomationError("BAD_INPUT", `${what}: the project already has the category "${name}".`);
+        if (op.color !== undefined && !/^#[0-9a-f]{6}$/i.test(op.color)) {
+          throw new AutomationError("BAD_INPUT", `${what}: color is "#rrggbb".`);
+        }
+        categories.add(name);
+        steps.push((l) => void ensureCategory(l, name, op.color));
+        summary.push(`Add the box category "${name}"`);
+        break;
+      }
+      case "add_box": {
+        const video = videoAt(labels, op.video, op.frame);
+        const rect = boxRect(op.box, what);
+        const category = checkCategory(op.category, what);
+        const link = typeof op.instance === "string" ? linkTarget(op.instance, op.video, op.frame, what) : null;
+        const there = frameAfter(video, op.frame);
+        if (there.negative) {
+          throw new AutomationError("BAD_INPUT", `${what}: frame ${op.frame} is marked negative (no animals). Unmark it first.`);
+        }
+        frames.push({ videoIdx: op.video, frameIdx: op.frame });
+        steps.push((l) => {
+          const lf = frameFor(l, video, op.frame);
+          // Left out: the one pose the box encloses, as a drawn box links (lib/bboxCreate.ts).
+          const instance = link ? link.instance : op.instance === null ? null : enclosedInstance(lf.instances, rect);
+          lf.bboxes.push(makeUserBbox({ ...rect, instance, category }));
+        });
+        const r = (v: number) => Math.round(v * 10) / 10;
+        summary.push(
+          `Add a box${category ? ` (${category})` : ""} [${[rect.x1, rect.y1, rect.x2, rect.y2].map(r).join(", ")}] on video ${op.video} frame ${op.frame}${link ? ` around ${link.id}` : ""}`,
+        );
+        break;
+      }
+      case "set_box": {
+        const t = findBox(labels, op.box);
+        if (t.box.isPredicted) {
+          throw new AutomationError("BAD_INPUT", `${what}: ${t.id} is a predicted box. Accept it first (in SLEAP), or propose a new box.`);
+        }
+        if (op.corners === undefined && op.category === undefined && op.instance === undefined) {
+          throw new AutomationError("BAD_INPUT", `${what}: give corners, category or instance to change.`);
+        }
+        const rect = op.corners !== undefined ? boxRect(op.corners, what) : null;
+        const category = op.category !== undefined ? checkCategory(op.category, what) : undefined;
+        const link = typeof op.instance === "string" ? linkTarget(op.instance, t.videoIdx, t.frameIdx, what) : null;
+        touchBox(t, what);
+        steps.push(() => {
+          if (rect) Object.assign(t.box, rect);
+          if (category !== undefined) t.box.category = category;
+          if (op.instance !== undefined) {
+            t.box.instance = link ? link.instance : null;
+            if (link) t.box.track = link.instance.track ?? null;
+          }
+        });
+        const parts = [rect && "move", category !== undefined && (category ? `set its category to ${category}` : "clear its category"), op.instance !== undefined && (link ? `link it to ${link.id}` : "unlink it")].filter(Boolean);
+        summary.push(`Box ${t.id}: ${parts.join(", ")}`);
+        break;
+      }
+      case "delete_boxes": {
+        const targets = op.boxes.map((id) => findBox(labels, id));
+        if (targets.length === 0) throw new AutomationError("BAD_INPUT", `${what}: no boxes given.`);
+        for (const t of targets) touchBox(t, what);
+        steps.push(() => {
+          // The frame stays even if this was all it had, as Delete Box does (bboxCommands.ts).
+          for (const t of targets) {
+            const i = t.lf.bboxes.indexOf(t.box);
+            if (i >= 0) t.lf.bboxes.splice(i, 1);
+          }
+        });
+        const preds = targets.filter((t) => t.box.isPredicted).length;
+        summary.push(`Delete ${targets.length - preds} box(es) and ${preds} predicted box(es)`);
         break;
       }
       default:

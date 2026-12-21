@@ -130,7 +130,7 @@ describe("SAM mask review", () => {
 
 describe("Segmentation mode of the AI labeling panel", () => {
   it("is one of the panel's modes", () => {
-    expect(AI_LABELING_MODES.map((m) => m.id)).toEqual(["pose", "segmentation"]);
+    expect(AI_LABELING_MODES.map((m) => m.id)).toEqual(["pose", "segmentation", "boxes"]);
     expect(boxesOnFrames(1, 1)).toBe("1 box on 1 frame");
     expect(boxesOnFrames(12, 5)).toBe("12 boxes on 5 frames");
   });

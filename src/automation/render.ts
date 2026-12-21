@@ -34,7 +34,9 @@ import {
   type RenderTransform,
 } from "./coords";
 import { findInstance, isPredicted } from "./instances";
-import type { EditOp, NodePositions } from "./edits";
+import type { BoxCorners, EditOp, NodePositions } from "./edits";
+import { findBox } from "./boxes";
+import { categoryColor, ignoreCategory } from "@/lib/boxCategories";
 
 /** Long-edge budget: the AI app's vision downsizes anything larger. */
 export const DEFAULT_MAX_EDGE = 1092;
@@ -118,8 +120,16 @@ function positionsFromPicture(r: RenderRecord, nodes: NodePositions, what: strin
   return out;
 }
 
+/** A box [x1, y1, x2, y2] given in `r`'s pixels, in frame pixels (a malformed one is left for the edit's own checks). */
+function cornersFromPicture(r: RenderRecord, box: BoxCorners, what: string): BoxCorners {
+  if (!(Array.isArray(box) && box.length === 4 && box.every((v) => typeof v === "number" && Number.isFinite(v)))) return box;
+  const [x1, y1] = pictureToFrame(r, "box corner", box[0], box[1], what);
+  const [x2, y2] = pictureToFrame(r, "box corner", box[2], box[3], what);
+  return [x1, y1, x2, y2];
+}
+
 /**
- * An add_instance / set_nodes edit whose `render_id` says its positions are in
+ * An add_instance / set_nodes / add_box / set_box edit whose `render_id` says its positions are in
  * that picture's pixels, with them turned into frame pixels (and render_id
  * dropped). Other edits, and ones without render_id, come back unchanged.
  */
@@ -135,7 +145,16 @@ export function editInFramePixels(labels: Labels, op: EditOp & { render_id?: str
     const r = renderOfFrame(renderId, t.videoIdx, t.frameIdx, what);
     return { ...rest, nodes: positionsFromPicture(r, rest.nodes, what) };
   }
-  throw new AutomationError("BAD_INPUT", `${what}: render_id only goes with set_nodes and add_instance.`);
+  if (rest.op === "add_box") {
+    const r = renderOfFrame(renderId, rest.video, rest.frame, what);
+    return { ...rest, box: cornersFromPicture(r, rest.box, what) };
+  }
+  if (rest.op === "set_box" && rest.corners !== undefined) {
+    const t = findBox(labels, rest.box);
+    const r = renderOfFrame(renderId, t.videoIdx, t.frameIdx, what);
+    return { ...rest, corners: cornersFromPicture(r, rest.corners, what) };
+  }
+  throw new AutomationError("BAD_INPUT", `${what}: render_id only goes with set_nodes, add_instance, add_box and set_box (with corners).`);
 }
 
 /** Forget every render (tests; project change). */
@@ -677,6 +696,8 @@ async function renderCrop(
     pointNames?: boolean;
     /** Skeleton edges (node index pairs) to draw between candidate points; none = no lines. */
     pointEdges?: readonly (readonly [number, number])[];
+    /** Draw the frame's boxes (user and predicted) with their number and category. */
+    boxes?: boolean;
     frame?: OffscreenCanvas;
   } = {},
 ): Promise<CropPicture> {
@@ -823,6 +844,11 @@ async function renderCrop(
     }
   }
 
+  if (opts.boxes && lf.bboxes?.length) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    drawBoxes(ctx, labels, lf.bboxes, toPicture);
+  }
+
   // Candidates and the grid go on top, in picture pixels: every candidate's
   // edges first, under all the reticles. Several candidates get one colour
   // each; a single one is coloured by node, with neutral edges.
@@ -854,6 +880,52 @@ async function renderCrop(
 
   const blob = await out.convertToBlob({ type: "image/png" });
   return { png: new Uint8Array(await blob.arrayBuffer()), transform, width, height, levels };
+}
+
+/** Boxes with no category: the canvas's untracked-box blue. */
+const NO_CATEGORY_COLOR = "#38bdf8";
+/** Ignore regions: slate, as on the canvas. */
+const IGNORE_COLOR = "#94a3b8";
+
+/**
+ * A frame's boxes in picture pixels, each in its category's color: user boxes
+ * solid, predicted ones dashed, each labeled "b<number> <category>" (the
+ * number is its place among the frame's boxes, as in its get_frame id) and,
+ * when predicted, its score.
+ */
+function drawBoxes(
+  ctx: OffscreenCanvasRenderingContext2D,
+  labels: Labels,
+  boxes: LabeledFrame["bboxes"],
+  toPicture: (x: number, y: number) => [number, number],
+): void {
+  const ignore = ignoreCategory(labels);
+  boxes.forEach((b, i) => {
+    const c = b.corners.map(([x, y]) => toPicture(x, y));
+    if (!c.every(([x, y]) => Number.isFinite(x) && Number.isFinite(y))) return;
+    const color = b.category ? (b.category === ignore ? IGNORE_COLOR : categoryColor(labels, b.category)) : NO_CATEGORY_COLOR;
+    ctx.save();
+    ctx.beginPath();
+    c.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = color;
+    ctx.setLineDash(b.isPredicted ? [6, 4] : []);
+    ctx.stroke();
+    const score = "score" in b && Number.isFinite((b as { score: number }).score) ? ` ${(b as { score: number }).score.toFixed(2)}` : "";
+    const text = `b${i} ${b.category || "(no category)"}${b.category && b.category === ignore ? " (ignore)" : ""}${score}`;
+    ctx.font = "bold 13px sans-serif";
+    const w = ctx.measureText(text).width + 6;
+    const top = Math.min(...c.map(([, y]) => y));
+    const left = Math.min(...c.map(([x]) => x));
+    const y = top >= 18 ? top - 18 : top;
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.fillRect(left, y, w, 17);
+    ctx.fillStyle = "#000";
+    ctx.fillText(text, left + 3, y + 13);
+    ctx.restore();
+  });
 }
 
 /** The frame as a canvas to draw from; RENDER_FAILED when it can't be read. */
@@ -1018,6 +1090,8 @@ export interface RenderFrameOptions {
   pointNames?: boolean;
   /** Draw skeleton edges between candidate points (default true). */
   pointEdges?: boolean;
+  /** Draw the frame's boxes with their number and category. */
+  boxes?: boolean;
 }
 
 /** A skeleton's edges, then its symmetry pairs, by node name: what render_frame measures between candidate points. */
@@ -1203,6 +1277,7 @@ export async function renderFrame(videoIdx: number, frameIdx: number, opts: Rend
       points,
       pointNames: opts.pointNames,
       pointEdges,
+      boxes: opts.boxes,
       frame,
     });
     const rec = rememberRender({
