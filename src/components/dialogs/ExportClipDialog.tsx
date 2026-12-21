@@ -74,6 +74,7 @@ import { ClipOverlaySettings } from "./ClipOverlaySettings";
 import { ClipEncodeSettings, type ClipEncoderCaps } from "./ClipEncodeSettings";
 import { renderTrails } from "@/canvas/TrailRenderer";
 import { toastExported } from "@/lib/exportToast";
+import { clipBoxesForFrame, renderClipBoxes } from "@/lib/clipBoxes";
 import { withOpenVideo } from "@/lib/resolveVideos";
 import { sleapCmd } from "@/lib/sleapPlugin";
 import { invoke } from "@tauri-apps/api/core";
@@ -122,6 +123,8 @@ export function ExportClipDialog() {
   );
   const showNonVisibleNodes = useAppStore((s) => s.showNonVisibleNodes);
   const showInstances = useAppStore((s) => s.showInstances);
+  // Boxes are drawn when the View shows them (View ▸ Show Boxes).
+  const showBboxes = useAppStore((s) => s.showBboxes);
   const edgeStyle = useAppStore((s) => s.edgeStyle);
 
   const [state, dispatch] = useReducer(clipExportReducer, { configs: [], focused: null });
@@ -335,6 +338,14 @@ export function ExportClipDialog() {
       };
 
       const trails = clipTrailStyle(overlay);
+      const drawBoxes = withOverlay && showInstances && showBboxes;
+      const boxStyle = {
+        palette: overlay.palette,
+        colorBy: overlay.colorBy,
+        colorPredicted: CLIP_COLOR_PREDICTED,
+        projectHasTracks,
+        trackColorOverrides,
+      };
       const { buildClipExportPipeline, decodeExportFrame, resolveClipEncoder } = await prep(
         import("@/lib/videoExportPipeline"),
         "Loading the encoder"
@@ -349,21 +360,32 @@ export function ExportClipDialog() {
         video: fvideo,
         decodeFrame: (frameIdx) => decodeExportFrame(fvideo, frameIdx),
         overlayForFrame,
+        // Under the poses: the motion trails, then the boxes.
         renderUnderlay:
-          trails.length > 0 && withOverlay
-            ? (ctx, frameIdx, zoom) =>
-                renderTrails(
-                  ctx,
-                  labels,
-                  frameIdx,
-                  fvideo,
-                  trails.length,
-                  tracks,
-                  overlay.palette,
-                  zoom,
-                  trackColorOverrides,
-                  trails.style
-                )
+          (trails.length > 0 && withOverlay) || drawBoxes
+            ? (ctx, frameIdx, zoom) => {
+                if (trails.length > 0 && withOverlay) {
+                  renderTrails(
+                    ctx,
+                    labels,
+                    frameIdx,
+                    fvideo,
+                    trails.length,
+                    tracks,
+                    overlay.palette,
+                    zoom,
+                    trackColorOverrides,
+                    trails.style
+                  );
+                }
+                if (drawBoxes) {
+                  renderClipBoxes(
+                    ctx,
+                    clipBoxesForFrame(labels, frameToLf.get(frameIdx), fvideo, boxStyle),
+                    overlay.poseOpacity
+                  );
+                }
+              }
             : undefined,
         encode,
       });
@@ -393,6 +415,7 @@ export function ExportClipDialog() {
       labels,
       showNonVisibleNodes,
       showInstances,
+      showBboxes,
       edgeStyle,
       overlay,
       trackColorOverrides,
@@ -433,10 +456,11 @@ export function ExportClipDialog() {
         focusedConfig?.includeUnlabeled,
         showNonVisibleNodes,
         showInstances,
+        showBboxes,
         edgeStyle,
         trackColorOverrides,
       ]),
-    [encodeOptions, overlay, focusedConfig, showNonVisibleNodes, showInstances, edgeStyle, trackColorOverrides]
+    [encodeOptions, overlay, focusedConfig, showNonVisibleNodes, showInstances, showBboxes, edgeStyle, trackColorOverrides]
   );
 
   const handleExportBatch = useCallback(

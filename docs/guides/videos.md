@@ -375,6 +375,9 @@ a live preview before rendering.
 - **Show encoded** runs each frame you stop on through the encoder with the
   current settings and shows what the clip will look like, compression
   artifacts included.
+- **Boxes** are drawn too while the View panel's **Show bounding boxes** is on:
+  each in its box category's color with the category name above it, behind
+  the poses. Ignore regions are grey.
 - **Every frame is written** by default. Turn off **Include unlabeled frames
   in range** to write only frames with instances, back to back, as older SLEAP
   did.

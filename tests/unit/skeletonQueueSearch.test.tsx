@@ -3,7 +3,8 @@
  * Select all / Select none acting on the skeletons the search shows. Short
  * lists (3 or fewer) look as before.
  */
-import { describe, it, expect, afterEach, beforeAll, vi } from "../bun-test";
+import { describe, it, expect, afterEach, beforeAll } from "../bun-test";
+import { mock } from "bun:test";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { SkeletonQueueSection } from "@/components/panels/SkeletonQueueSection";
@@ -45,7 +46,7 @@ const MANY = [
 ];
 
 function show(entries: SkeletonQueueEntry[], unpicked: string[] = []) {
-  const onSetPicked = vi.fn();
+  const onSetPicked = mock((_tags: string[], _picked: boolean) => {});
   render(
     <SkeletonQueueSection
       entries={entries}

@@ -10,11 +10,13 @@ import { DEFAULT_CLIP_QP, clipEncoderSettings } from "@/lib/clipEncode";
 import { normalizePackageImage } from "@/lib/packageImageFormat";
 import { describe, it, expect, beforeEach, vi } from "../bun-test";
 import {
+  Category,
   Instance,
   LabeledFrame,
   Labels,
   Skeleton,
   SuggestionFrame,
+  UserBoundingBox,
   Video,
   loadSlp,
 } from "@talmolab/sleap-io.js";
@@ -204,6 +206,23 @@ describe("labelsForRange", () => {
     expect(sub.labeledFrames.map((lf) => lf.frameIdx)).toEqual([20, 40]);
     expect(sub.labeledFrames[0]).toBe(labels.labeledFrames[1]);
     expect(sub.suggestions.map((s) => s.frameIdx)).toEqual([10, 40]);
+  });
+
+  it("keeps the boxes and the project's box categories with their colors", () => {
+    const { labels, video } = project();
+    labels.categories = [
+      new Category({ name: "pup", metadata: { color: "#123456" } }),
+      new Category({ name: "cage", metadata: { ignore: "true" } }),
+    ];
+    labels.labeledFrames[1].bboxes.push(new UserBoundingBox({ x1: 1, y1: 1, x2: 9, y2: 9, category: "pup" }));
+    const clip = new Video({ filename: "/out/sub.mp4", openBackend: false });
+    const sub = labelsForRange(labels, video, { start: 10, end: 40 }, clip);
+    const rows = sub.categories.map((c): unknown[] => [c.name, c.metadata.color ?? null, c.metadata.ignore ?? null]);
+    expect(rows).toEqual([
+      ["pup", "#123456", null],
+      ["cage", null, "true"],
+    ]);
+    expect(sub.labeledFrames[0].bboxes.map((b) => b.category)).toEqual(["pup"]);
   });
 
   it("keeps the video even when the range has no labels", () => {

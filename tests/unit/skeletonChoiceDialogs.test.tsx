@@ -3,7 +3,8 @@
  * several skeletons: a segmented switch for up to 3, the searchable picker
  * from 4 skeletons up.
  */
-import { describe, it, expect, afterEach, beforeAll, vi } from "../bun-test";
+import { describe, it, expect, afterEach, beforeAll } from "../bun-test";
+import { mock } from "bun:test";
 import { render, screen, fireEvent, cleanup, act } from "@testing-library/react";
 import { INFERENCE_DEFAULTS } from "@/lib/inferenceDefaults";
 import type { InferenceConfigValues } from "@/components/dialogs/InferenceConfigDialog";
@@ -25,7 +26,7 @@ afterEach(() => cleanup());
 
 const NAMES = ["mouse", "pellet", "lever", "spout", "door"];
 
-function open(count: number, onSkeletonChange = vi.fn()) {
+function open(count: number, onSkeletonChange = mock((_v: string) => {})) {
   render(
     <InferenceConfigDialog
       open={true}

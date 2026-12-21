@@ -2,7 +2,8 @@
  * The general searchable picker (`SearchablePicker`) and `ChoiceSwitch`,
  * which shows a segmented switch for up to 3 items and the picker from 4 up.
  */
-import { describe, it, expect, beforeAll, vi } from "../bun-test";
+import { describe, it, expect, beforeAll } from "../bun-test";
+import { mock } from "bun:test";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import {
   ChoiceSwitch,
@@ -75,7 +76,7 @@ describe("usesPicker", () => {
 
 describe("ChoiceSwitch", () => {
   it("shows a segmented switch for 3 items or fewer", () => {
-    const onChange = vi.fn();
+    const onChange = mock((_v: string) => {});
     render(
       <ChoiceSwitch items={ITEMS.slice(0, 3)} getValue={value} getLabel={label} value="0"
         onValueChange={onChange} testId="sw" segmentTestId={(i) => `seg-${i.name}`} />,
@@ -108,7 +109,7 @@ describe("SearchablePicker", () => {
   };
 
   it("lists every item, filters as you type, and picks one", async () => {
-    const onChange = vi.fn();
+    const onChange = mock((_v: string, _item: Item) => {});
     render(
       <SearchablePicker items={ITEMS} getValue={value} getLabel={label} getKeywords={kw} value="0"
         onValueChange={onChange} testId="pk" searchPlaceholder="Search skeletons…" />,

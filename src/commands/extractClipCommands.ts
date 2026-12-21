@@ -88,7 +88,7 @@ export function extractFilename(
 
 /**
  * The labels of `video`'s frames inside `range` (inclusive): its labeled and
- * suggested frames there, with the project's skeletons.
+ * suggested frames there, with the project's skeletons and box categories.
  *
  * With `clip`, the frames are copies renumbered to start at 0 and pointing at
  * `clip` (the trimmed video). Without, they keep the original video and frame
@@ -128,6 +128,8 @@ export function labelsForRange(
     skeletons: labels.skeletons,
     tracks: subset?.tracks ?? [],
     suggestions,
+    // The project's box categories (colors, ignore regions), like its skeletons.
+    categories: labels.categories,
     provenance: { ...labels.provenance },
   });
 }
