@@ -136,6 +136,20 @@ The top of each model's tab picks how the run starts:
 Fine-tune and Resume need a checkpoint path; **Start Training** stays disabled
 until you set one.
 
+### Projects with several skeletons
+
+When a project uses more than one skeleton, the panel lists **Skeletons to
+train**: tick the skeletons to train, and use the arrows to set the order they
+train in. Each skeleton keeps its own model type and settings; **Settings for**
+picks whose settings the panel and **Full Configuration…** show.
+
+With 4 or more skeletons, the list gets a search box (it matches skeleton names
+and model types) with **Select all** / **Select none**, which tick or untick
+the skeletons the search shows. **Settings for** and the **Skeleton** switch at
+the top of **Full Configuration…** become a searchable picker: click it and
+type part of a name. With 3 or fewer skeletons they stay a plain list and a
+segmented switch.
+
 ## Checking before you train (desktop)
 
 **Dry run**, next to **Start Training**, checks your setup in seconds before you
@@ -187,7 +201,8 @@ When training finishes:
 - **View Metrics** — accuracy metrics for the models you just trained
 - **Export Model…** (desktop) — convert the trained model to ONNX or TensorRT.
   See [Exporting a model](inference.md#exporting-a-model)
-- **Train Again** — clears the finished run so you can start the next round
+- **Train Again** — clears the finished run so you can start the next round (in a
+  project with several skeletons, each skeleton keeps its settings and its tick)
 
 ## Post-training inference
 

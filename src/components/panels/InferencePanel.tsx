@@ -58,7 +58,7 @@ import { Separator } from "@/components/ui/separator";
 import { HelpTooltip, PanelBanner, PanelFieldLabel, PanelSection } from "@/components/panels/PanelSection";
 import { inferenceRunBlocker } from "@/lib/inferenceRunBlocker";
 import { RUN_INFERENCE_STEP } from "@/lib/tutorial/steps";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChoiceSwitch, usesPicker } from "@/components/common/SearchablePicker";
 import {
   Select,
   SelectContent,
@@ -1493,7 +1493,7 @@ function InferencePanelContent() {
     const st = settingsForRun(r);
     const set = (patch: Partial<SkeletonInferenceSettings>) => updateSkeletonSettings(key, patch);
     return (
-      <TabsContent key={r.skeletonIndex} value={String(r.skeletonIndex)} className="space-y-2 pt-1"
+      <div key={r.skeletonIndex} className="space-y-2 pt-1"
         data-testid={`skeleton-tab-content-${r.skeletonName}`}>
         <p className="text-[10px] text-muted-foreground">
           {r.pipeline ? SKELETON_PIPELINE_LABELS[r.pipeline] : "No pipeline"}
@@ -1523,7 +1523,7 @@ function InferencePanelContent() {
           onClick={() => resetSkeletonSettings(key)} disabled={isRunning} data-testid="skeleton-tab-reset">
           Reset {r.skeletonName} to defaults
         </button>
-      </TabsContent>
+      </div>
     );
   };
 
@@ -1643,17 +1643,31 @@ function InferencePanelContent() {
                 )}
               </div>
               {skeletonRuns.length > 0 && activeRun && (
-                <Tabs value={String(activeRun.skeletonIndex)} onValueChange={setActiveSkeletonTab} data-testid="skeleton-tabs">
-                  <TabsList className="w-full h-7">
-                    {skeletonRuns.map((r) => (
-                      <TabsTrigger key={r.skeletonIndex} value={String(r.skeletonIndex)} className="flex-1 text-[10px] h-6"
-                        data-testid={`skeleton-tab-${r.skeletonName}`}>
-                        {r.skeletonName}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                  {skeletonRuns.map((r) => renderSkeletonTab(r))}
-                </Tabs>
+                <div data-testid="skeleton-tabs">
+                  {/* A few skeletons: a segmented switch; many: a searchable picker. */}
+                  <div className="flex items-center gap-1.5">
+                    {usesPicker(skeletonRuns.length) && (
+                      <span className="shrink-0 text-[10px] text-muted-foreground">Skeleton</span>
+                    )}
+                    <ChoiceSwitch
+                      items={skeletonRuns}
+                      getValue={(r) => String(r.skeletonIndex)}
+                      getLabel={(r) => r.skeletonName}
+                      getKeywords={(r) => [r.pipeline ? SKELETON_PIPELINE_LABELS[r.pipeline] : ""]}
+                      value={String(activeRun.skeletonIndex)}
+                      onValueChange={setActiveSkeletonTab}
+                      listClassName="w-full"
+                      triggerClassName="flex-1 text-[10px] h-6 px-2"
+                      pickerClassName="flex-1"
+                      segmentTestId={(r) => `skeleton-tab-${r.skeletonName}`}
+                      testId="skeleton-choice"
+                      searchPlaceholder="Search skeletons…"
+                      emptyText="No skeleton matches."
+                      ariaLabel="Skeleton"
+                    />
+                  </div>
+                  {renderSkeletonTab(activeRun)}
+                </div>
               )}
             </>
           )}
