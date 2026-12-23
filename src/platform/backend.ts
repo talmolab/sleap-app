@@ -917,6 +917,27 @@ export async function runInference(
 }
 
 /**
+ * Track a predictions .slp by appearance with a trained Re-ID (embedding)
+ * model: `sleap-nn predict -i <predictions> -m <model> --tracking`
+ * (lib/reidTracking.ts). Desktop only.
+ */
+export async function runReidTracking(
+  opts: import("@/lib/reidTracking").ReidTrackArgsOptions,
+  onEvent: (event: ProcessEvent) => void,
+): Promise<{ success: boolean; command: string; outputPath: string }> {
+  if (!isTauri) {
+    console.warn("Re-ID tracking is only available in Tauri desktop mode");
+    return { success: false, command: "", outputPath: opts.outputPath };
+  }
+  const { buildReidTrackArgs } = await import("@/lib/reidTracking");
+  const args = buildReidTrackArgs(opts);
+  const command = `sleap-nn ${args.join(" ")}`;
+  console.log("[reid-tracking] Running:", command);
+  const success = await runPythonCommand("sleap-nn", args, onEvent, "inference");
+  return { success, command, outputPath: opts.outputPath };
+}
+
+/**
  * Run `sleap-nn export` to convert trained model directory(ies) to ONNX /
  * TensorRT. `opts.modelPaths` are run directories (a top-down model passes both
  * the centroid + centered_instance dirs together); the exported model.onnx /

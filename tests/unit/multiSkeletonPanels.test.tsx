@@ -9,7 +9,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { emptyModelProgress, useTrainingStore } from "@/stores/trainingStore";
-import { BoundingBox, type Labels } from "@talmolab/sleap-io.js";
+import { BoundingBox, Track, type Labels } from "@talmolab/sleap-io.js";
 import {
   makeDuplicateSkeletonProject,
   makeTwoSkeletonProject,
@@ -152,5 +152,44 @@ describe("Training panel: the box row", () => {
     expect((screen.getByLabelText("Learn pellet") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByLabelText("Learn cup"));
     expect(useTrainingStore.getState().skeletonSettings.boxes?.categories).toBeNull();
+  });
+});
+
+describe("Training panel: a row's Re-ID run", () => {
+  /** mouse + pellet, the mice on tracks. */
+  function tracked(): Labels {
+    const p = makeTwoSkeletonProject();
+    const a = new Track("a");
+    const b = new Track("b");
+    p.labels.tracks.push(a, b);
+    const mice = p.f0.instances.filter((i) => i.skeleton === p.mouse);
+    mice[0].track = a;
+    mice[1].track = b;
+    p.f10.instances.filter((i) => i.skeleton === p.mouse)[0].track = a;
+    return p.labels;
+  }
+
+  it("ticking Re-ID adds a sub-row under its row and one more model, not one more target", async () => {
+    renderWith(tracked());
+    await waitFor(() => expect(screen.getByText(/\(2 skeletons, 3 models\)/)).toBeTruthy());
+    expect(screen.queryByTestId("skeleton-queue-mouse.reid")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Train a Re-ID model for mouse"));
+    expect(useTrainingStore.getState().skeletonSettings.mouse?.reid).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByTestId("skeleton-queue-type-mouse.reid").textContent).toBe("Embeddings · Re-ID Embedding"),
+    );
+    expect(screen.getByText(/\(2 skeletons, 4 models\)/)).toBeTruthy();
+    // It moves with its row: no move buttons, and the rows keep their places.
+    expect(screen.queryByLabelText("Move mouse · Re-ID up")).toBeNull();
+    expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("2");
+    // Unticking its row drops it too.
+    fireEvent.click(screen.getByLabelText("Train mouse"));
+    await waitFor(() => expect(screen.getByText(/\(1 skeleton, 1 model\)/)).toBeTruthy());
+  });
+
+  it("without tracks it says why it can't train", () => {
+    renderWith(makeTwoSkeletonProject().labels);
+    fireEvent.click(screen.getByLabelText("Train a Re-ID model for mouse"));
+    expect(screen.getByTestId("skeleton-queue-mouse.reid").textContent).toMatch(/learns from tracks/);
   });
 });

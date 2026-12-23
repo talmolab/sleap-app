@@ -4,7 +4,9 @@
  * of its own. Tick a row to train it, its place in the training order, its
  * Task and Approach, and up/down buttons to reorder (the order is set at
  * training time, not saved). The box row picks which box categories its
- * detector learns (all by default). Below it, "Settings for [target]" picks
+ * detector learns (all by default). A skeleton row can add a Re-ID run (a
+ * sub-row trained just before it, whose model then tracks the row's
+ * predictions by appearance). Below it, "Settings for [target]" picks
  * whose Model Type & Configs, Data and Hyperparameters the panel shows.
  * While or after a queue runs, each row says how far its run got.
  */
@@ -49,6 +51,8 @@ export function SkeletonQueueSection({
   unpicked,
   onToggle,
   onCategories,
+  onReid,
+  reidTracks = true,
   onMove,
   settingsTag,
   onShowSettings,
@@ -64,6 +68,10 @@ export function SkeletonQueueSection({
   onToggle: (tag: string, picked: boolean) => void;
   /** The box row's classes changed (null: all of them). */
   onCategories?: (tag: string, categories: string[] | null) => void;
+  /** A skeleton row's Re-ID run turned on or off. */
+  onReid?: (tag: string, on: boolean) => void;
+  /** Its predictions are tracked after training (a local queue predicting); false: a remote queue. */
+  reidTracks?: boolean;
   onMove: (tag: string, by: -1 | 1) => void;
   /** The skeleton whose settings the panel shows. */
   settingsTag: string | null;
@@ -86,8 +94,13 @@ export function SkeletonQueueSection({
     );
   }
   const statusOf = (tag: string) => queue?.runs.find((r) => r.tag === tag)?.status ?? null;
-  const isPicked = (e: TargetQueueEntry) => !e.problem && !unpicked.has(e.tag);
+  const rowPicked = (e: TargetQueueEntry) => !e.problem && !unpicked.has(e.tag);
+  // A Re-ID sub-row trains with its row.
+  const isPicked = (e: TargetQueueEntry): boolean =>
+    rowPicked(e) && (!e.reidFor || entries.some((r) => r.tag === e.reidFor && rowPicked(r)));
   const picked = entries.filter(isPicked);
+  const rows = entries.filter((e) => !e.reidFor);
+  const pickedRows = picked.filter((e) => !e.reidFor);
   const shown = entries.find((e) => e.tag === settingsTag) ?? null;
   const hasBoxRow = entries.some((e) => e.kind === "boxes");
   const toggleClass = (e: TargetQueueEntry, c: string, on: boolean) => {
@@ -102,10 +115,45 @@ export function SkeletonQueueSection({
         {hasBoxRow ? "Targets to train" : "Skeletons to train"}
       </span>
       <ul className="space-y-0.5 rounded-md border border-border p-1">
-        {entries.map((e, i) => {
+        {entries.map((e) => {
           const status = statusOf(e.tag);
           const on = isPicked(e);
-          const position = on ? picked.indexOf(e) + 1 : null;
+          if (e.reidFor) {
+            return (
+              <li key={e.tag} className="text-xs pl-9" data-testid={`skeleton-queue-${e.tag}`}>
+                <div className="flex items-center gap-1.5">
+                  <span className={on ? "text-foreground" : "text-muted-foreground"}>↳ Re-ID</span>
+                  <span
+                    className="rounded bg-muted px-1 text-[10px] text-muted-foreground"
+                    data-testid={`skeleton-queue-type-${e.tag}`}
+                    title="Task · Approach"
+                  >
+                    {e.pipelineLabel}
+                  </span>
+                  <HelpTooltip
+                    text={
+                      reidTracks
+                        ? "Trains just before its row, on the same labels. After the row's run predicts, its predictions are tracked by appearance with this model (Entire video, All videos or Selected clip only)."
+                        : "Trains just before its row, on the same labels. On a worker nothing is predicted after training, so nothing is tracked: run the Re-ID model with sleap-nn afterwards."
+                    }
+                  />
+                  {status && (
+                    <span
+                      className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"
+                      data-testid={`skeleton-queue-status-${e.tag}`}
+                    >
+                      <StatusIcon status={status} />
+                      {STATUS_LABEL[status]}
+                    </span>
+                  )}
+                </div>
+                {e.problem && <p className="text-[10px] text-yellow-400">{e.problem}</p>}
+              </li>
+            );
+          }
+          const i = rows.indexOf(e);
+          const position = on ? pickedRows.indexOf(e) + 1 : null;
+          const canReid = e.kind === "skeleton" && !!onReid && (e.reid || e.modelType !== "embedding");
           return (
             <li key={e.tag} className="text-xs" data-testid={`skeleton-queue-${e.tag}`}>
               <div className="flex items-center gap-1.5">
@@ -158,7 +206,7 @@ export function SkeletonQueueSection({
                       variant="ghost"
                       size="icon"
                       className="h-5 w-5"
-                      disabled={disabled || i === entries.length - 1}
+                      disabled={disabled || i === rows.length - 1}
                       onClick={() => onMove(e.tag, 1)}
                       aria-label={`Move ${e.name} down`}
                     >
@@ -191,6 +239,22 @@ export function SkeletonQueueSection({
                       </label>
                     );
                   })}
+                </div>
+              )}
+              {canReid && (
+                <div className="flex items-center gap-1 pl-9 text-[10px] text-muted-foreground">
+                  <label className="flex items-center gap-1">
+                    <Checkbox
+                      className="h-3 w-3"
+                      checked={!!e.reid}
+                      disabled={disabled}
+                      onCheckedChange={(v) => onReid?.(e.tag, v === true)}
+                      aria-label={`Train a Re-ID model for ${e.name}`}
+                      data-testid={`skeleton-queue-reid-${e.tag}`}
+                    />
+                    Re-ID model
+                  </label>
+                  <HelpTooltip text="Also train a Re-ID (appearance embedding) model for this target, from its tracked instances. Its own settings are under Settings for. On this computer, this target's predictions are then tracked by appearance with it." />
                 </div>
               )}
               {e.problem && <p className="pl-9 text-[10px] text-yellow-400">{e.problem}</p>}

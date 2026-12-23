@@ -22,7 +22,7 @@ import { sanitizeModelExportDefaults, sanitizeTrainingDefaults, withTrainingDefa
 import type { Labels } from "@/types";
 import type { JobResult, TrainJobSpec } from "@/lib/sleapConnect";
 import { buildRemoteTrackSpecs } from "@/lib/remoteTrackSpec";
-import { resolvePostTrainingTarget } from "@/lib/postTrainingTarget";
+import { effectivePostTrainingTarget, resolvePostTrainingTarget } from "@/lib/postTrainingTarget";
 import { mergeModeForRun, type ExistingPredictionsMode } from "@/lib/predictionMergeMode";
 import { videoTargetOf, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
 import {
@@ -1084,6 +1084,8 @@ interface TrainingState {
   setSkeletonOrder: (order: string[]) => void;
   /** The box row's classes (null: every drawn category). */
   setTargetCategories: (tag: string, categories: string[] | null) => void;
+  /** A skeleton row's Re-ID run on or off (on: its settings start as the Re-ID preset). */
+  setTargetReid: (tag: string, on: boolean) => void;
   startSkeletonQueue: (
     runs: TargetRun[],
     opts?: Omit<RemoteTrainingOptions, "targetRun"> | Omit<LocalTrainingOptions, "targetRun">,
@@ -2341,6 +2343,8 @@ export interface SkeletonTrainingSettings {
   config: TrainingConfig;
   /** The box row's picked classes (null/absent: every drawn category). */
   categories?: string[] | null;
+  /** A skeleton row: it also trains a Re-ID model (its settings: `reidTagFor(tag)`). */
+  reid?: boolean;
   /** The skeleton whose settings this one started from ("Started from mouse's settings"), or null. */
   startedFrom: string | null;
 }
@@ -2352,6 +2356,8 @@ export interface SkeletonSettingsEntry {
   nodeCount: number;
   /** The box row (drawn boxes; absent: a skeleton). */
   kind?: "skeleton" | "boxes";
+  /** A Re-ID run's settings: the tag of the row it is for. */
+  reidFor?: string;
 }
 
 /** A copy of `config` that edits to one skeleton's settings can't reach another's. */
@@ -2380,6 +2386,14 @@ export function centroidOnlyConfig(from: TrainingConfig): TrainingConfig {
  */
 export function boxDetectorConfig(from: TrainingConfig): TrainingConfig {
   return { ...from, modelType: "bbox", configs: [] };
+}
+
+/**
+ * A row's Re-ID run settings: a Re-ID Embedding model with no config yet (the
+ * panel loads its preset), sharing `from`'s labels files.
+ */
+export function reidRunConfig(from: TrainingConfig): TrainingConfig {
+  return { ...from, modelType: "embedding", configs: [] };
 }
 
 /**
@@ -2420,6 +2434,16 @@ export function withSharedSettings(next: TrainingConfig, current: TrainingConfig
       return runName === c.hyperparams.runName ? c : { ...c, hyperparams: { ...c.hyperparams, runName } };
     }),
   };
+}
+
+/**
+ * The queue's trained Re-ID model for the row `tag` (its folder), or null
+ * (none, or it didn't train). Kept here, not imported from
+ * skeletonTrainingQueue.ts, which imports this store.
+ */
+export function queueReidModelDir(queue: SkeletonQueueState | null, tag: string): string | null {
+  const reid = queue?.runs.find((r) => r.reidFor === tag);
+  return reid?.status === "completed" ? (reid.modelDirs[0] ?? null) : null;
 }
 
 /** "Stop the queue" (Stop Early's prompt): finish this run, start no more skeletons. */
@@ -3171,7 +3195,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       log: targetRun
         ? appendLog(
             targetRun.index > 0 ? get().log : reusedLines,
-            `── ${targetRun.name}: ${targetRun.kind === "boxes" ? "target" : "skeleton"} ${targetRun.index + 1} of ${targetRun.total} ──`,
+            `── ${targetRun.name}: ${targetRun.reidFor ? "run" : targetRun.kind === "boxes" ? "target" : "skeleton"} ${targetRun.index + 1} of ${targetRun.total} ──`,
           )
         : reusedLines,
       remoteDownload: null,
@@ -4249,7 +4273,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         if (cancelled()) return;
 
         // ── Post-training inference ───────────────────────────
-        const inferenceTarget = localOpts?.inferenceTarget;
+        // A Re-ID model predicts nothing (its row's run tracks with it).
+        const inferenceTarget = localOpts?.inferenceTarget
+          ? effectivePostTrainingTarget(config.modelType, localOpts.inferenceTarget)
+          : undefined;
         // Resolved now (current video / timeline selection), like PyQt reads
         // them when it builds the job. A target that can't run — "Selected
         // clip" with nothing selected — is logged and skipped, never an error.
@@ -4298,11 +4325,45 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
               }
             };
 
+            // This target's Re-ID model (trained just before it in the queue):
+            // its predictions are tracked by appearance before they merge.
+            const { reidTrackingSkipReason, reidMaxTracks, reidTrackedOutputPath } = await import("@/lib/reidTracking");
+            const reidDir = targetRun?.reidModelDir ?? null;
+            const reidSkip = reidDir ? reidTrackingSkipReason(inferenceConfig.frameRange) : null;
+            if (targetRun && targetRun.reidModelDir === null) {
+              set((s) => ({ log: appendLog(s.log, `— ${targetRun.name}'s Re-ID model didn't train: its predictions are merged untracked.`) }));
+            } else if (reidSkip) {
+              set((s) => ({ log: appendLog(s.log, `— ${reidSkip}`) }));
+            }
+            const trackWithReid = async (outputPath: string): Promise<string> => {
+              if (!reidDir || reidSkip || !targetRun?.skeleton) return outputPath;
+              const projectNow = useAppStore.getState().labels;
+              const tracked = reidTrackedOutputPath(outputPath);
+              set((s) => ({ log: appendLog(s.log, `— Tracking ${targetRun.name}'s predictions with its Re-ID model (${reidDir})...`) }));
+              const { runReidTracking } = await import("@/platform/backend");
+              const result = await runReidTracking(
+                {
+                  predictionsPath: outputPath,
+                  embeddingModelDir: reidDir,
+                  outputPath: tracked,
+                  device: postTrainingDevice(config.configs),
+                  maxTracks: projectNow ? reidMaxTracks(projectNow, targetRun.skeleton) : null,
+                },
+                logEvent,
+              );
+              if (result.success && !cancelled()) return tracked;
+              if (!cancelled()) {
+                set((s) => ({ log: appendLog(s.log, "— Re-ID tracking failed: the predictions are merged untracked.") }));
+              }
+              return outputPath;
+            };
+
             const mergeOutputSlp = async (
-              outputPath: string,
+              rawOutputPath: string,
               mode: ExistingPredictionsMode = localOpts?.existingPredictions ?? "replace",
               videoTarget?: PredictionVideoTarget,
             ) => {
+              const outputPath = await trackWithReid(rawOutputPath);
               const platform = await getPlatform();
               const bytes = await platform.readFile(outputPath);
               console.log("[training] Read predictions file: %d bytes", bytes.byteLength);
@@ -4452,7 +4513,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     let config = st.config;
     if (!shown || !entries.some((e) => e.tag === shown)) {
       // The panel's settings become the first skeleton with a body's.
-      const skeletons = entries.filter((e) => e.kind !== "boxes");
+      const skeletons = entries.filter((e) => e.kind !== "boxes" && !e.reidFor);
       const first = skeletons.find((e) => e.nodeCount > 1) ?? skeletons[0] ?? entries[0];
       shown = first.tag;
       config =
@@ -4466,11 +4527,14 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       map[e.tag] =
         e.kind === "boxes"
           ? { config: boxDetectorConfig(config), startedFrom: null }
+          : e.reidFor
+            ? { config: reidRunConfig(config), startedFrom: null }
           : e.nodeCount === 1
             ? { config: centroidOnlyConfig(config), startedFrom: null }
             : { config: copyTrainingConfig(config), startedFrom: shownName };
     }
-    const tags = entries.map((e) => e.tag);
+    // Re-ID runs move with their row: not in the order.
+    const tags = entries.filter((e) => !e.reidFor).map((e) => e.tag);
     const order = [...st.skeletonOrder.filter((t) => tags.includes(t)), ...tags.filter((t) => !st.skeletonOrder.includes(t))];
     set({ skeletonSettings: map, settingsSkeleton: shown, config, skeletonOrder: order });
   },
@@ -4508,6 +4572,17 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     set({ skeletonSettings: { ...st.skeletonSettings, [tag]: { ...cur, categories } } });
   },
 
+  setTargetReid: (tag, on) => {
+    const st = get();
+    const cur = st.skeletonSettings[tag];
+    if (!cur || !!cur.reid === on) return;
+    const map = { ...st.skeletonSettings, [tag]: { ...cur, reid: on } };
+    // Its settings are kept while off, so turning it on again restores them.
+    const reidTag = `${tag}.reid`;
+    if (on && !map[reidTag]) map[reidTag] = { config: reidRunConfig(st.config), startedFrom: null };
+    set({ skeletonSettings: map });
+  },
+
   startSkeletonQueue: async (runs, opts) => {
     if (runs.length === 0 || get().status === "running" || get().dryRun?.status === "running") return;
     skeletonQueueStopRequested = false;
@@ -4534,6 +4609,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           name: r.name,
           tag: r.tag,
           kind: r.kind,
+          ...(r.reidFor ? { reidFor: r.reidFor } : {}),
           status: "pending" as const,
           modelDirs: [],
           pipelineDirs: [],
@@ -4547,10 +4623,16 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // copy, merged into the project as that target's predictions only.
       // Remote: off (the Inference panel runs each target's model afterwards).
       const before = get().startedAt;
+      // A Re-ID run predicts nothing; a run after its target's Re-ID run
+      // tracks its predictions with that model.
+      const run = runs[i];
+      const hasReid = runs.some((r) => r.reidFor === run.tag);
       await get().startTraining({
         ...opts,
-        inferenceTarget: remote ? "nothing" : (opts?.inferenceTarget ?? "nothing"),
-        targetRun: runs[i],
+        inferenceTarget: remote
+          ? "nothing"
+          : effectivePostTrainingTarget(run.config?.modelType ?? get().config.modelType, opts?.inferenceTarget ?? "nothing"),
+        targetRun: hasReid ? { ...run, reidModelDir: queueReidModelDir(get().skeletonQueue, run.tag) } : run,
       });
       const { startedAt } = get();
       // An early return (a declined confirm) leaves the previous run's status.
@@ -4591,7 +4673,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // Results cover every skeleton: View Metrics and Export get all their models.
     const queue = get().skeletonQueue;
     if (queue && predicting) {
-      const trained = queue.runs.filter((r) => r.status === "completed").map((r) => r.name);
+      const trained = queue.runs.filter((r) => r.status === "completed" && !r.reidFor).map((r) => r.name);
       if (trained.length > 1) {
         const names = `${trained.slice(0, -1).join(", ")} and ${trained[trained.length - 1]}`;
         set((s) => ({ log: appendLog(s.log, `— ${names} predictions are in the project, each replacing only its own.`) }));

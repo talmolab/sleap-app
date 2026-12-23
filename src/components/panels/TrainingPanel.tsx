@@ -8,7 +8,7 @@
  */
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, bboxSelectMetricProblem, isBoxPairModelType, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings, type TrainingConfig } from "@/stores/trainingStore";
+import { useTrainingStore, getConfigSlots, getSlotLabel, countUserLabeledFrames, isBboxModelType, bboxSelectMetricProblem, isBoxPairModelType, reidRunConfig, DEFAULT_POST_TRAINING_INFERENCE, type PostTrainingInferenceSettings, type TrainingConfig } from "@/stores/trainingStore";
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
 import { remoteTrainingVersionProblem } from "@/lib/remoteVersionGuard";
 import { sanitizeWandbUrl } from "@/lib/protocolV1/jobTelemetry";
@@ -95,9 +95,12 @@ import {
   TRAINING_MODEL_TYPE_LABELS,
   buildTargetTrainingQueue,
   hasSeveralTargets,
+  isReidTag,
   modelCountFor,
   moveInOrder,
   orderedEntries,
+  pickTagOf,
+  withReidRowsUnderTheirRows,
   flattenModelGroups,
   skeletonQueueModelGroups,
   skeletonQueueSummary,
@@ -1034,8 +1037,6 @@ function TrainingPanelContent() {
   // is nothing to run after training: every read below sees "Nothing" while
   // it's picked, so neither this panel's dropdown nor the Training
   // Configuration dialog's can turn post-training inference on for it.
-  const isEmbeddingRun = config.modelType === "embedding";
-  const inferenceTarget = effectivePostTrainingTarget(config.modelType, chosenInferenceTarget);
   const localSleapNnVersion = useEnvironmentStore((s) => installedSleapNnVersion(s));
   const clipDescription = describeClip(useAppStore((s) => s.frameRange));
   const [sampleCount, setSampleCount] = useState(20);
@@ -1137,6 +1138,7 @@ function TrainingPanelContent() {
   const patchSkeletonConfig = useTrainingStore((s) => s.patchSkeletonConfig);
   const setSkeletonOrder = useTrainingStore((s) => s.setSkeletonOrder);
   const setTargetCategories = useTrainingStore((s) => s.setTargetCategories);
+  const setTargetReid = useTrainingStore((s) => s.setTargetReid);
   const configForSkeleton = (tag: string): TrainingConfig | undefined =>
     tag === settingsSkeleton ? config : skeletonSettings[tag]?.config;
   // Every target the project could train by rows: its skeletons, then the
@@ -1144,17 +1146,26 @@ function TrainingPanelContent() {
   const allTargetEntries = useMemo(
     () =>
       labels && (multiSkeleton || labels.labeledFrames.some((lf) => (lf.bboxes ?? []).some((b) => !b.isPredicted)))
-        ? orderedEntries(
-            buildTargetTrainingQueue(labels, (tag) => {
-              const c = (tag === settingsSkeleton ? config : skeletonSettings[tag]?.config) ?? config;
-              return {
-                modelType: c.modelType,
-                drawnBoxes:
-                  isBboxModelType(c.modelType) && c.configs.some((cf) => cf.hyperparams.bboxSource === "bboxes"),
-                categories: skeletonSettings[tag]?.categories ?? null,
-              };
-            }),
-            skeletonOrder,
+        ? withReidRowsUnderTheirRows(
+            orderedEntries(
+              buildTargetTrainingQueue(labels, (tag) => {
+                const c =
+                  (tag === settingsSkeleton ? config : skeletonSettings[tag]?.config) ??
+                  (isReidTag(tag) ? reidRunConfig(config) : config);
+                return {
+                  modelType: c.modelType,
+                  drawnBoxes:
+                    isBboxModelType(c.modelType) && c.configs.some((cf) => cf.hyperparams.bboxSource === "bboxes"),
+                  categories: skeletonSettings[tag]?.categories ?? null,
+                  reid: skeletonSettings[tag]?.reid ?? false,
+                  // A Re-ID run's objective: tracks needed unless self-supervised (preset: needed).
+                  needsTracks:
+                    c.configs.length === 0 ||
+                    c.configs.some((cf) => embeddingNeedsTracks(cf.hyperparams.embedding ?? DEFAULT_EMBEDDING_SETTINGS)),
+                };
+              }),
+              skeletonOrder,
+            ),
           )
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
@@ -1168,7 +1179,9 @@ function TrainingPanelContent() {
   const skeletonKey = skeletonQueueEntries.map((e) => `${e.tag}:${e.kind}:${e.nodeCount}`).sort().join("|");
   useEffect(() => {
     if (!multiTarget) return;
-    syncSkeletonSettings(skeletonQueueEntries.map((e) => ({ tag: e.tag, name: e.name, nodeCount: e.nodeCount, kind: e.kind })));
+    syncSkeletonSettings(
+      skeletonQueueEntries.map((e) => ({ tag: e.tag, name: e.name, nodeCount: e.nodeCount, kind: e.kind, reidFor: e.reidFor })),
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- skeletonKey stands for the entries
   }, [multiTarget, skeletonKey, syncSkeletonSettings, resetSeq]);
   // Rows the user ticked or unticked, away from their default: every row is
@@ -1179,14 +1192,28 @@ function TrainingPanelContent() {
     () =>
       new Set(
         skeletonQueueEntries
-          .filter((e) => (e.kind === "boxes" && !multiSkeleton) !== toggledTargets.has(e.tag))
+          .filter((e) => (e.kind === "boxes" && !multiSkeleton) !== toggledTargets.has(pickTagOf(e)))
           .map((e) => e.tag),
       ),
     [skeletonQueueEntries, multiSkeleton, toggledTargets],
   );
-  const pickedSkeletonEntries = skeletonQueueEntries.filter(
-    (e) => !e.problem && !unpickedSkeletons.has(e.tag),
-  );
+  // A Re-ID sub-row trains with its row: only when that row trains too.
+  const pickedSkeletonEntries = (() => {
+    const rows = skeletonQueueEntries.filter((e) => !e.problem && !unpickedSkeletons.has(e.tag));
+    return rows.filter((e) => !e.reidFor || rows.some((r) => r.tag === e.reidFor));
+  })();
+  // A re-ID embedding model predicts no poses (it embeds detections), so there
+  // is nothing to run after training: every read below sees "Nothing" while
+  // it's picked, so neither this panel's dropdown nor the Training
+  // Configuration dialog's can turn post-training inference on for it. In a
+  // queue the target applies to its pose rows (a Re-ID run skips it).
+  const queueHasPoseRun =
+    pickedSkeletonEntries.length > 1 &&
+    pickedSkeletonEntries.some((e) => configForSkeleton(e.tag)?.modelType !== "embedding");
+  const isEmbeddingRun = config.modelType === "embedding" && !queueHasPoseRun;
+  const inferenceTarget = isEmbeddingRun
+    ? effectivePostTrainingTarget(config.modelType, chosenInferenceTarget)
+    : chosenInferenceTarget;
   // The settings shown are for this target: its nodes, sizes and fit.
   const settingsEntry = multiTarget
     ? (skeletonQueueEntries.find((e) => e.tag === settingsSkeleton) ?? null)
@@ -1522,8 +1549,12 @@ function TrainingPanelContent() {
   const modelTypeFor = (a: TrainingApproach, identity: boolean): ModelType =>
     identity && a.identityModelType ? a.identityModelType : a.modelType;
   const boxRowShown = settingsEntry?.kind === "boxes";
+  // A Re-ID sub-row trains a Re-ID Embedding model only.
+  const reidRowShown = !!settingsEntry?.reidFor;
   const modelTypeDisabled = (t: ModelType) =>
-    ((boxesOnly || boxRowShown) && t !== "bbox") || skeletonCompat.disabledTypes.has(t);
+    ((boxesOnly || boxRowShown) && t !== "bbox") ||
+    (reidRowShown && t !== "embedding") ||
+    skeletonCompat.disabledTypes.has(t);
   const chooseTrainTask = (t: ModelTask) => {
     if (t === trainTask) return;
     const options = approachesOf(t);
@@ -1535,8 +1566,10 @@ function TrainingPanelContent() {
   // "Start Training (2 skeletons, 3 models)".
   const queueModelCount = pickedSkeletonEntries.reduce((n, e) => n + modelCountFor(e.modelType), 0);
   const queueNoun = pickedSkeletonEntries.some((e) => e.kind === "boxes") ? "target" : "skeleton";
-  const queueStartSuffix = queuesSkeletons && pickedSkeletonEntries.length > 0
-    ? ` (${pickedSkeletonEntries.length} ${queueNoun}${pickedSkeletonEntries.length === 1 ? "" : "s"}, ${queueModelCount} model${queueModelCount === 1 ? "" : "s"})`
+  // A Re-ID run is one more model of its row's target, not one more target.
+  const queueTargetCount = pickedSkeletonEntries.filter((e) => !e.reidFor).length;
+  const queueStartSuffix = queuesSkeletons && queueTargetCount > 0
+    ? ` (${queueTargetCount} ${queueNoun}${queueTargetCount === 1 ? "" : "s"}, ${queueModelCount} model${queueModelCount === 1 ? "" : "s"})`
     : "";
   const canStart =
     !skeletonQueueProblem &&
@@ -1912,7 +1945,11 @@ function TrainingPanelContent() {
                 })
               }
               onCategories={setTargetCategories}
-              onMove={(tag, by) => setSkeletonOrder(moveInOrder(skeletonQueueEntries.map((e) => e.tag), tag, by))}
+              onReid={setTargetReid}
+              reidTracks={!queueNoInference}
+              onMove={(tag, by) =>
+                setSkeletonOrder(moveInOrder(skeletonQueueEntries.filter((e) => !e.reidFor).map((e) => e.tag), tag, by))
+              }
               settingsTag={settingsSkeleton}
               onShowSettings={showSkeletonSettings}
               startedFrom={settingsSkeleton ? (skeletonSettings[settingsSkeleton]?.startedFrom ?? null) : null}

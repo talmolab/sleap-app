@@ -217,6 +217,33 @@ re-running one target leaves the others' predictions in place. A queue on a
 remote worker runs no inference after training; predict with the Inference
 panel afterwards.
 
+### Identity for one target
+
+Two ways to tell animals of one target apart:
+
+- **ID model:** pick a Task and Approach with **Identity** on (for example
+  *Top-Down + ID*) in that target's settings. It learns each animal's identity
+  from its tracks and predicts poses with identities. Each target has its own,
+  so a mouse can use an ID model while the pellet doesn't
+- **Re-ID model:** tick **Re-ID model** under a skeleton's row. A *↳ Re-ID*
+  sub-row appears with its own settings (pick *mouse · Re-ID* under
+  **Settings for**). It trains a Re-ID embedding model (an appearance vector per
+  animal) on the same labels as its row, right before the row's run. Most
+  settings learn from the row's tracked instances; with Positives set to
+  augmented views it needs no tracks
+
+On this computer, a row with a Re-ID model then tracks its own predictions by
+appearance with that model before they go into the project. This only happens
+when the predictions cover frames in a row: **Entire current video**, **All
+videos** or **Selected clip**. For other targets, such as suggested frames, the
+predictions go in untracked. The tracker keeps at most as many tracks as that
+skeleton's labeled animals use in one video. On a remote worker, the Re-ID model
+trains but nothing is tracked, because a remote queue predicts nothing after
+training.
+
+In the Models window's **Library**, Re-ID and ID models show the target they
+were trained for in the **Target** column, like the target's other models.
+
 ## Post-training inference
 
 **Post-Training Inference Target** tells the app what to predict on as soon as
