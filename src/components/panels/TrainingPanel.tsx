@@ -90,17 +90,18 @@ import { projectTag } from "@/lib/projectTag";
 import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
 import { hasMultipleSkeletons } from "@/lib/multiSkeleton";
-import { labelsForSkeleton } from "@/lib/multiSkeletonInference";
+import { trainingCopyForTarget } from "@/lib/targetTrainingCopy";
 import {
   TRAINING_MODEL_TYPE_LABELS,
-  buildSkeletonTrainingQueue,
+  buildTargetTrainingQueue,
+  hasSeveralTargets,
   modelCountFor,
   moveInOrder,
   orderedEntries,
   flattenModelGroups,
   skeletonQueueModelGroups,
   skeletonQueueSummary,
-  skeletonRunsFor,
+  targetRunsFor,
   stopEarlyNextSkeleton,
 } from "@/lib/skeletonTrainingQueue";
 import { SkeletonQueueSection } from "./SkeletonQueueSection";
@@ -1135,18 +1136,22 @@ function TrainingPanelContent() {
   const showSkeletonSettings = useTrainingStore((s) => s.showSkeletonSettings);
   const patchSkeletonConfig = useTrainingStore((s) => s.patchSkeletonConfig);
   const setSkeletonOrder = useTrainingStore((s) => s.setSkeletonOrder);
+  const setTargetCategories = useTrainingStore((s) => s.setTargetCategories);
   const configForSkeleton = (tag: string): TrainingConfig | undefined =>
     tag === settingsSkeleton ? config : skeletonSettings[tag]?.config;
-  const skeletonQueueEntries = useMemo(
+  // Every target the project could train by rows: its skeletons, then the
+  // drawn boxes (a box detector row of its own).
+  const allTargetEntries = useMemo(
     () =>
-      multiSkeleton && labels
+      labels && (multiSkeleton || labels.labeledFrames.some((lf) => (lf.bboxes ?? []).some((b) => !b.isPredicted)))
         ? orderedEntries(
-            buildSkeletonTrainingQueue(labels, (tag) => {
+            buildTargetTrainingQueue(labels, (tag) => {
               const c = (tag === settingsSkeleton ? config : skeletonSettings[tag]?.config) ?? config;
               return {
                 modelType: c.modelType,
                 drawnBoxes:
                   isBboxModelType(c.modelType) && c.configs.some((cf) => cf.hyperparams.bboxSource === "bboxes"),
+                categories: skeletonSettings[tag]?.categories ?? null,
               };
             }),
             skeletonOrder,
@@ -1155,26 +1160,42 @@ function TrainingPanelContent() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
     [multiSkeleton, labels, config, skeletonSettings, settingsSkeleton, skeletonOrder, editSeq],
   );
-  // Give every skeleton settings of its own (a new 1-node one: Centroid Only).
-  const skeletonKey = skeletonQueueEntries.map((e) => `${e.tag}:${e.nodeCount}`).sort().join("|");
+  // Rows: several skeletons, or one skeleton next to drawn boxes.
+  const multiTarget = multiSkeleton || hasSeveralTargets(allTargetEntries);
+  const skeletonQueueEntries = useMemo(() => (multiTarget ? allTargetEntries : []), [multiTarget, allTargetEntries]);
+  // Give every target settings of its own (a new 1-node skeleton: Centroid
+  // Only; the box row: Box Detector).
+  const skeletonKey = skeletonQueueEntries.map((e) => `${e.tag}:${e.kind}:${e.nodeCount}`).sort().join("|");
   useEffect(() => {
-    if (!multiSkeleton) return;
-    syncSkeletonSettings(skeletonQueueEntries.map((e) => ({ tag: e.tag, name: e.name, nodeCount: e.nodeCount })));
+    if (!multiTarget) return;
+    syncSkeletonSettings(skeletonQueueEntries.map((e) => ({ tag: e.tag, name: e.name, nodeCount: e.nodeCount, kind: e.kind })));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- skeletonKey stands for the entries
-  }, [multiSkeleton, skeletonKey, syncSkeletonSettings, resetSeq]);
-  const [unpickedSkeletons, setUnpickedSkeletons] = useState<ReadonlySet<string>>(() => new Set());
+  }, [multiTarget, skeletonKey, syncSkeletonSettings, resetSeq]);
+  // Rows the user ticked or unticked, away from their default: every row is
+  // ticked, except the box row beside a single skeleton (that project trains
+  // as one run until the user ticks it).
+  const [toggledTargets, setToggledTargets] = useState<ReadonlySet<string>>(() => new Set());
+  const unpickedSkeletons = useMemo(
+    () =>
+      new Set(
+        skeletonQueueEntries
+          .filter((e) => (e.kind === "boxes" && !multiSkeleton) !== toggledTargets.has(e.tag))
+          .map((e) => e.tag),
+      ),
+    [skeletonQueueEntries, multiSkeleton, toggledTargets],
+  );
   const pickedSkeletonEntries = skeletonQueueEntries.filter(
     (e) => !e.problem && !unpickedSkeletons.has(e.tag),
   );
-  // The settings shown are for this skeleton: its nodes, sizes and fit.
-  const settingsEntry = multiSkeleton
+  // The settings shown are for this target: its nodes, sizes and fit.
+  const settingsEntry = multiTarget
     ? (skeletonQueueEntries.find((e) => e.tag === settingsSkeleton) ?? null)
     : null;
   const settingsSkeletonObj = settingsEntry?.skeleton ?? skeleton;
   const settingsLabels = useMemo(
-    () => (settingsEntry && labels ? labelsForSkeleton(labels, settingsEntry.skeleton) : labels),
+    () => (settingsEntry && labels ? trainingCopyForTarget(labels, settingsEntry) : labels),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
-    [labels, settingsEntry?.skeleton, editSeq],
+    [labels, settingsEntry?.skeleton, settingsEntry?.kind, settingsEntry?.categories, editSeq],
   );
   settingsLabelsRef.current = settingsLabels;
   // The shown skeleton unticked: show the first ticked one instead.
@@ -1185,7 +1206,7 @@ function TrainingPanelContent() {
   // Load the presets of skeletons whose settings lack a config (a new
   // Centroid Only skeleton), so each can start without being shown first.
   useEffect(() => {
-    if (!multiSkeleton) return;
+    if (!multiTarget) return;
     const todo = Object.entries(skeletonSettings).filter(
       ([tag, st]) =>
         tag !== settingsSkeleton &&
@@ -1206,7 +1227,7 @@ function TrainingPanelContent() {
           modelType: st.config.modelType,
           discovered,
           preferTrained: true,
-          labels: labelsForSkeleton(labels, entry.skeleton),
+          labels: trainingCopyForTarget(labels, entry),
           runTag: tag,
           parseConfig,
           isCancelled: () => cancelled,
@@ -1224,7 +1245,7 @@ function TrainingPanelContent() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the settings change
-  }, [multiSkeleton, skeletonSettings, settingsSkeleton]);
+  }, [multiTarget, skeletonSettings, settingsSkeleton]);
   const skeletonCompat = useMemo(
     () => getSkeletonCompatibility(settingsSkeletonObj),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
@@ -1270,6 +1291,12 @@ function TrainingPanelContent() {
         reason: "Only bounding boxes are labeled, so a box detector is the model these labels can train. The other model types learn poses: label some poses to use them.",
         alternatives: [],
       }
+    : settingsEntry?.kind === "boxes"
+      ? {
+          recommended: "bbox",
+          reason: "The box row learns the drawn boxes: a box detector.",
+          alternatives: [],
+        }
     : multiSkeleton && settingsEntry?.nodeCount === 1
       ? {
           recommended: "centroid",
@@ -1454,17 +1481,18 @@ function TrainingPanelContent() {
       : config.modelType === "bottom_up"
         ? skeletonTreeProblem
         : null);
-  // Several skeletons: each picked skeleton trains on this window's labels.
-  const skeletonQueueProblem: string | null = !multiSkeleton
+  // Several targets: each picked row trains on this window's labels.
+  const skeletonQueueProblem: string | null = !multiTarget
     ? null
     : remoteEnabled && labelsSource === "worker-file"
       ? null // a worker-side file is its own project, trained as before
-      : !remoteEnabled && config.trainingLabelsPath
-        ? "Training several skeletons needs this window's labels, not a separate labels file."
-        : pickedSkeletonEntries.some((e) => configForSkeleton(e.tag)?.configs.some((c) => c.reuse?.model))
-          ? "Reusing a trained model isn't supported when training several skeletons."
+      : !remoteEnabled && config.trainingLabelsPath && (multiSkeleton || pickedSkeletonEntries.some((e) => e.kind === "boxes"))
+        ? "Training several targets needs this window's labels, not a separate labels file."
+        : pickedSkeletonEntries.some((e) => configForSkeleton(e.tag)?.configs.some((c) => c.reuse?.model)) &&
+            (multiSkeleton || pickedSkeletonEntries.some((e) => e.kind === "boxes"))
+          ? "Reusing a trained model isn't supported when training several targets."
           : pickedSkeletonEntries.length === 0
-            ? "Pick at least one skeleton to train."
+            ? "Pick at least one target to train."
             : (() => {
                 // Each ticked skeleton needs a config for every model it trains.
                 const lacking = pickedSkeletonEntries.find((e) => {
@@ -1473,7 +1501,15 @@ function TrainingPanelContent() {
                 });
                 return lacking ? `${lacking.name}'s settings are missing a model config (loading…).` : null;
               })();
-  const queuesSkeletons = multiSkeleton && !(remoteEnabled && labelsSource === "worker-file");
+  // Rows train one run each: several skeletons, or the box row ticked (a
+  // single skeleton alone trains as one run on the project, as before).
+  const queuesSkeletons =
+    multiTarget &&
+    !(remoteEnabled && labelsSource === "worker-file") &&
+    (multiSkeleton || pickedSkeletonEntries.some((e) => e.kind === "boxes"));
+  // A queue predicts per target after training on this computer; a remote
+  // queue doesn't (the Inference panel runs each target's models afterwards).
+  const queueNoInference = queuesSkeletons && remoteEnabled;
   // Task → Approach (+ Identity) for the model type (lib/models/pipelines.ts).
   // Centroid Only is offered only when training several skeletons.
   const currentPipeline = pipelineForModelType(config.modelType);
@@ -1485,7 +1521,9 @@ function TrainingPanelContent() {
   const trainIdentity = !!currentPipeline?.identity;
   const modelTypeFor = (a: TrainingApproach, identity: boolean): ModelType =>
     identity && a.identityModelType ? a.identityModelType : a.modelType;
-  const modelTypeDisabled = (t: ModelType) => (boxesOnly && t !== "bbox") || skeletonCompat.disabledTypes.has(t);
+  const boxRowShown = settingsEntry?.kind === "boxes";
+  const modelTypeDisabled = (t: ModelType) =>
+    ((boxesOnly || boxRowShown) && t !== "bbox") || skeletonCompat.disabledTypes.has(t);
   const chooseTrainTask = (t: ModelTask) => {
     if (t === trainTask) return;
     const options = approachesOf(t);
@@ -1496,8 +1534,9 @@ function TrainingPanelContent() {
 
   // "Start Training (2 skeletons, 3 models)".
   const queueModelCount = pickedSkeletonEntries.reduce((n, e) => n + modelCountFor(e.modelType), 0);
+  const queueNoun = pickedSkeletonEntries.some((e) => e.kind === "boxes") ? "target" : "skeleton";
   const queueStartSuffix = queuesSkeletons && pickedSkeletonEntries.length > 0
-    ? ` (${pickedSkeletonEntries.length} skeleton${pickedSkeletonEntries.length === 1 ? "" : "s"}, ${queueModelCount} model${queueModelCount === 1 ? "" : "s"})`
+    ? ` (${pickedSkeletonEntries.length} ${queueNoun}${pickedSkeletonEntries.length === 1 ? "" : "s"}, ${queueModelCount} model${queueModelCount === 1 ? "" : "s"})`
     : "";
   const canStart =
     !skeletonQueueProblem &&
@@ -1565,7 +1604,7 @@ function TrainingPanelContent() {
     queuesSkeletons
       ? startSkeletonQueue(
           // Each skeleton with its own settings; the shown one's are `config`.
-          skeletonRunsFor(pickedSkeletonEntries, (tag) =>
+          targetRunsFor(pickedSkeletonEntries, (tag) =>
             tag === settingsSkeleton ? useTrainingStore.getState().config : useTrainingStore.getState().skeletonSettings[tag]?.config,
           ),
           opts,
@@ -1857,19 +1896,22 @@ function TrainingPanelContent() {
       {/* ── Configuration ──────────────────────────────────────────── */}
       <div className="px-3 py-2 space-y-1">
         {/* ── Skeletons to train (several skeletons) ─────────────────── */}
-        {multiSkeleton && (
+        {multiTarget && (
           <div className="pb-2">
             <SkeletonQueueSection
               entries={skeletonQueueEntries}
               unpicked={unpickedSkeletons}
               onToggle={(tag, picked) =>
-                setUnpickedSkeletons((prev) => {
+                setToggledTargets((prev) => {
                   const next = new Set(prev);
-                  if (picked) next.delete(tag);
-                  else next.add(tag);
+                  const unpickedByDefault = skeletonQueueEntries.find((e) => e.tag === tag)?.kind === "boxes" && !multiSkeleton;
+                  // Toggled = picked differs from the default (box row beside one skeleton: unticked).
+                  if (picked === unpickedByDefault) next.add(tag);
+                  else next.delete(tag);
                   return next;
                 })
               }
+              onCategories={setTargetCategories}
               onMove={(tag, by) => setSkeletonOrder(moveInOrder(skeletonQueueEntries.map((e) => e.tag), tag, by))}
               settingsTag={settingsSkeleton}
               onShowSettings={showSkeletonSettings}
@@ -2207,10 +2249,10 @@ function TrainingPanelContent() {
               <HelpTooltip text="Which frames to run inference on after training completes. Predictions will be merged back into the project." />
             </span>
             <Select
-              value={queuesSkeletons ? "nothing" : inferenceTarget}
+              value={queueNoInference ? "nothing" : inferenceTarget}
               onValueChange={(v) => setInferenceTarget(v)}
-              // Several skeletons: no inference after training (see the skeleton list).
-              disabled={isRunning || isEmbeddingRun || queuesSkeletons}
+              // A remote queue: no inference after training (see the target list).
+              disabled={isRunning || isEmbeddingRun || queueNoInference}
             >
               <SelectTrigger
                 className="h-7 text-xs"
@@ -2472,7 +2514,7 @@ function TrainingPanelContent() {
                   disabled={!canStart || dryRunning || queuesSkeletons}
                   title={
                     queuesSkeletons
-                      ? "Dry runs check one skeleton's project; not available with several skeletons yet."
+                      ? "Dry runs check one target's project; not available with several targets yet."
                       : "Check the config and data first, in seconds: setup plus one training and one validation batch per model, with your settings. Also checks it can save to the model folder; nothing is kept."
                   }
                 >
@@ -2887,9 +2929,9 @@ function TrainingPanelContent() {
         modelType={config.modelType}
         configs={config.configs}
         onUpdateSlot={updateConfigHyperparams}
-        // Several skeletons: no inference after training (see the skeleton list).
-        inferenceTarget={queuesSkeletons ? "nothing" : inferenceTarget}
-        onInferenceTargetChange={queuesSkeletons ? () => {} : setInferenceTarget}
+        // A remote queue: no inference after training (see the target list).
+        inferenceTarget={queueNoInference ? "nothing" : inferenceTarget}
+        onInferenceTargetChange={queueNoInference ? () => {} : setInferenceTarget}
         remoteEnabled={remoteEnabled}
         onRemoteEnabledChange={setRemoteEnabled}
         skeletonNodes={settingsSkeletonObj?.nodes?.map((n) => n.name) ?? []}

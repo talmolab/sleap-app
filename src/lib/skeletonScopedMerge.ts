@@ -199,3 +199,64 @@ export async function mergePredictionsForSkeleton(
     frame: "keep_both",
   });
 }
+
+/** The detector class a predicted box belongs to (its category, or "object" for none). */
+function predictedBoxClass(box: { category?: string | null }): string {
+  return box.category || "object";
+}
+
+/**
+ * Merge a box detector's `predictions` into `project` as the predictions of
+ * `classes` only (a queue's box row: one combined predictions set):
+ *  - `replace` drops the old predicted boxes of those classes on the frames
+ *    the run covered; `clear_all` drops them everywhere; `keep` appends.
+ *    Every other prediction (poses, other categories' boxes) and every user
+ *    label stays.
+ *  - only the predictions' boxes are merged (a detector writes no poses);
+ *    a box track whose name a pose already uses is renamed `boxes_<name>`.
+ */
+export async function mergeBoxPredictionsForCategories(
+  project: Labels,
+  predictions: Labels,
+  classes: readonly string[],
+  mode: ExistingMode,
+  video: VideoMatcher | "basename" = "basename",
+): Promise<MergeResult> {
+  const ours = (b: { isPredicted?: boolean; category?: string | null }) =>
+    !!b.isPredicted && classes.includes(predictedBoxClass(b));
+  for (const lf of predictions.labeledFrames) {
+    lf.instances = [];
+    lf.bboxes = lf.bboxes.filter((b) => b.isPredicted);
+  }
+  const match = await project.match(predictions, { video, track: "name" });
+  const covered = new Map<Video, Set<number>>();
+  for (const lf of predictions.labeledFrames) {
+    const v = match.videoMap.get(lf.video) ?? null;
+    if (!v) continue;
+    let frames = covered.get(v);
+    if (!frames) covered.set(v, (frames = new Set()));
+    frames.add(lf.frameIdx);
+  }
+  if (mode !== "keep") {
+    for (const lf of project.labeledFrames) {
+      if (mode === "replace" && !(covered.get(lf.video)?.has(lf.frameIdx) ?? false)) continue;
+      lf.bboxes = lf.bboxes.filter((b) => !ours(b));
+    }
+    project.labeledFrames = project.labeledFrames.filter(frameHasContent);
+  }
+  // Box tracks stay apart from pose tracks of the same name (track_0...).
+  const poseTracks = new Set<string>();
+  for (const lf of project.labeledFrames) for (const inst of lf.instances) if (inst.track) poseTracks.add(inst.track.name);
+  const renamed = new Set<object>();
+  for (const lf of predictions.labeledFrames) {
+    for (const b of lf.bboxes) {
+      const t = b.track;
+      if (!t || renamed.has(t) || !poseTracks.has(t.name)) continue;
+      let name = `boxes_${t.name}`;
+      for (let n = 2; poseTracks.has(name); n++) name = `boxes_${t.name}_${n}`;
+      renamed.add(t);
+      t.name = name;
+    }
+  }
+  return project.merge(predictions, { track: "name", video, frame: "keep_both" });
+}

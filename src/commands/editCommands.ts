@@ -1183,6 +1183,24 @@ export const MergePredictions: Command = {
     // Such a project never takes the plain merge below: io's
     // replace_predictions / the clear_all wipe would hit every skeleton.
     const scopedMerge = await import("@/lib/skeletonScopedMerge");
+    // A training queue's box row: its predictions are the boxes of its
+    // categories only, merged without touching poses or other categories.
+    const boxCategories = params?.boxCategories as string[] | undefined;
+    if (boxCategories) {
+      const merged = await scopedMerge.mergeBoxPredictionsForCategories(
+        labels,
+        predictions,
+        boxCategories,
+        mode,
+        predictionVideoMatcher(predictions, labels, videoTarget),
+      );
+      repairAllBboxLinks(labels);
+      ctx.pushUndoSnapshot(snapshot);
+      ctx.state.markChanged();
+      ctx.state.bumpOverlayVersion();
+      toast.success(`Merged predicted boxes (${boxCategories.join(", ")}) across ${merged.framesMerged} frame(s).`);
+      return;
+    }
     const target =
       (params?.skeleton as Skeleton | undefined) ??
       scopedMerge.resolvePredictionsSkeleton(labels, predictions, ctx.state.skeleton);

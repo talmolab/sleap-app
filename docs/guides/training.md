@@ -189,6 +189,34 @@ When training finishes:
   See [Exporting a model](inference.md#exporting-a-model)
 - **Train Again** — clears the finished run so you can start the next round
 
+## Training several targets
+
+A project can label more than one thing to train: several skeletons (a mouse
+and a 1-node pellet), or one skeleton next to drawn boxes (a pellet box). Each
+is a **target**, and the panel lists them under **Targets to train** (**Skeletons
+to train** when there are no drawn boxes). One **Start Training** trains each
+ticked target in turn, one run each:
+
+- Each row shows its **Task** and **Approach** (for example *Poses · Top-Down* or
+  *Boxes · Box Detector*). **Settings for** picks whose Model Type, Data and
+  Hyperparameters the panel shows; each target keeps its own
+- Each run trains on a copy of the project with only that target's labels: a
+  skeleton's own instances, or the drawn boxes
+- The **Boxes** row is a box detector of its own. Under it, **Learns** picks
+  which box categories it learns (all of them by default); boxes of the other
+  categories are left out of its training. The ignore category is never a class
+- Next to a single skeleton, the Boxes row starts unticked, so the project
+  trains as one run as before; tick it to train the detector too
+- Use the arrows to change the order (not saved)
+
+On this computer, each run then predicts with its own models on its own target
+(see [Post-training inference](#post-training-inference)). The project ends up
+with one set of predictions: each target's predictions replace only that
+target's (a skeleton's poses, or the boxes of the row's categories), so
+re-running one target leaves the others' predictions in place. A queue on a
+remote worker runs no inference after training; predict with the Inference
+panel afterwards.
+
 ## Post-training inference
 
 **Post-Training Inference Target** tells the app what to predict on as soon as

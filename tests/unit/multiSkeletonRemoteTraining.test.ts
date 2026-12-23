@@ -8,7 +8,7 @@ import { loadSlp, type Labels } from "@talmolab/sleap-io.js";
 import { useTrainingStore, defaultHyperparams, type ConfigFile } from "@/stores/trainingStore";
 import type { JobResult, JobSpec } from "@/lib/sleapConnect";
 import type { SubmitJobOptions, JobLogHandler } from "@/stores/connectStore";
-import { buildSkeletonTrainingQueue, skeletonRunsFor } from "@/lib/skeletonTrainingQueue";
+import { buildSkeletonTrainingQueue, targetRunsFor } from "@/lib/skeletonTrainingQueue";
 import { makeTwoSkeletonProject } from "./multiSkeletonFixture";
 
 const MOUNT = "/worker-mounts";
@@ -75,7 +75,7 @@ describe("remote training queue, one run per skeleton", () => {
 
   it("submits one train job per skeleton, each with only that skeleton's instances and its name in the run", async () => {
     const { labels } = setUp();
-    const runs = skeletonRunsFor(buildSkeletonTrainingQueue(labels, "single_animal"));
+    const runs = targetRunsFor(buildSkeletonTrainingQueue(labels, "single_animal"));
     await useTrainingStore.getState().startSkeletonQueue(runs, {
       remote: true,
       workerId: "w",
@@ -123,7 +123,7 @@ describe("remote training queue, one run per skeleton", () => {
       modelType: "centroid" as const,
       configs: [{ ...shared.configs[0], filename: "c.yaml", modelType: "centroid", slot: "centroid" }],
     };
-    const runs = skeletonRunsFor(
+    const runs = targetRunsFor(
       buildSkeletonTrainingQueue(labels, (tag) => ({ modelType: tag === "pellet" ? "centroid" : "single_animal" })),
       (tag) => (tag === "pellet" ? pellet : undefined),
     );
@@ -135,13 +135,13 @@ describe("remote training queue, one run per skeleton", () => {
 
   it("refuses a worker-side labels file inside a skeleton queue", async () => {
     const { labels } = setUp();
-    const runs = skeletonRunsFor(buildSkeletonTrainingQueue(labels, "single_animal"));
+    const runs = targetRunsFor(buildSkeletonTrainingQueue(labels, "single_animal"));
     await useTrainingStore.getState().startTraining({
       remote: true,
       workerId: "w",
       labelsSource: "worker-file",
       workerLabelsPath: "/w/other.slp",
-      skeletonRun: runs[0],
+      targetRun: runs[0],
     });
     expect(submitted).toHaveLength(0);
     expect(useTrainingStore.getState().error).toMatch(/this window's labels/);

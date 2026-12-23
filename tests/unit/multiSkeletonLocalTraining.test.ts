@@ -126,7 +126,7 @@ beforeEach(() => {
 });
 
 const { makeTwoSkeletonProject } = await import("./multiSkeletonFixture");
-const { buildSkeletonTrainingQueue, skeletonRunsFor } = await import("@/lib/skeletonTrainingQueue");
+const { buildSkeletonTrainingQueue, targetRunsFor } = await import("@/lib/skeletonTrainingQueue");
 
 describe("local skeleton queue", () => {
   beforeEach(() => {
@@ -155,7 +155,7 @@ describe("local skeleton queue", () => {
       return { success: true, command: "", modelPath: `/data/models/${runName}` };
     });
 
-    const runs = skeletonRunsFor(buildSkeletonTrainingQueue(labels, "top_down"));
+    const runs = targetRunsFor(buildSkeletonTrainingQueue(labels, "top_down"));
     await useTrainingStore.getState().startSkeletonQueue(runs, { inferenceTarget: "suggestions" });
 
     // Two models (centroid + centered instance) per skeleton.
@@ -180,8 +180,8 @@ describe("local skeleton queue", () => {
     // The mouse keeps its "body" anchor; the pellet has no such node.
     expect(mouse[1].yaml).toMatch(/anchor_part: body/);
     expect(pellet[1].yaml).not.toMatch(/anchor_part: body/);
-    // No post-training inference in a queue.
-    expect(inferencePaths).toHaveLength(0);
+    // Each skeleton's post-training inference reads that skeleton's own copy.
+    expect(inferencePaths).toEqual([mouse[0].labelsPath, pellet[0].labelsPath]);
 
     const st = useTrainingStore.getState();
     expect(st.status).toBe("completed");
@@ -201,7 +201,7 @@ describe("local skeleton queue", () => {
     const pellet = { ...mouse, modelType: "centroid" as const, configs: mouse.configs.filter((c) => c.slot === "centroid") };
     const entries = buildSkeletonTrainingQueue(labels, (tag) => ({ modelType: tag === "pellet" ? "centroid" : "top_down" }));
     await useTrainingStore.getState().startSkeletonQueue(
-      skeletonRunsFor(entries, (tag) => (tag === "pellet" ? pellet : mouse)),
+      targetRunsFor(entries, (tag) => (tag === "pellet" ? pellet : mouse)),
     );
     expect(runNames).toHaveLength(3);
     expect(runNames[0]).toMatch(/\.mouse\.centroid\./);
@@ -213,11 +213,57 @@ describe("local skeleton queue", () => {
     expect(st.models.map((m) => m.label)).toEqual(["pellet · Centroid"]);
   });
 
+  it("a box row trains a detector on its own copy: its boxes only, its classes fixed", async () => {
+    const { labels } = makeTwoSkeletonProject();
+    labels.labeledFrames[0].bboxes.push(sio.BoundingBox.fromXywh(10, 10, 20, 20, { category: "pellet" }));
+    labels.labeledFrames[1].bboxes.push(sio.BoundingBox.fromXywh(50, 10, 20, 20, { category: "cup" }));
+    useAppStore.getState().setLabels(labels, "arena.slp", "/data/arena.slp");
+    const seen: { labelsPath: string; runName: string; yaml: string; instances: number; boxes: string[] }[] = [];
+    runTrainingMock.mockImplementation(async (yaml: string, labelsPath: string, runName: string) => {
+      const back = await sio.loadSlp(files.get(labelsPath)!, { openVideos: false });
+      seen.push({
+        labelsPath,
+        runName,
+        yaml,
+        instances: back.labeledFrames.reduce((n, lf) => n + lf.instances.length, 0),
+        boxes: back.labeledFrames.flatMap((lf) => lf.bboxes.map((b) => b.category)),
+      });
+      return { success: true, command: "", modelPath: `/data/models/${runName}` };
+    });
+    const s = useTrainingStore.getState();
+    const detector = {
+      ...s.config,
+      modelType: "bbox" as const,
+      configs: [s.parseYamlConfig(profile("baseline.bbox_centernet.yaml"), "d.yaml", "bbox")!],
+    };
+    const { buildTargetTrainingQueue } = await import("@/lib/skeletonTrainingQueue");
+    const entries = buildTargetTrainingQueue(labels, (tag) => ({
+      modelType: tag === "boxes" ? "bbox" : "top_down",
+      categories: tag === "boxes" ? ["pellet"] : null,
+    }));
+    const boxRow = entries.filter((e) => e.kind === "boxes");
+    await useTrainingStore
+      .getState()
+      .startSkeletonQueue(targetRunsFor(boxRow, () => detector), { inferenceTarget: "suggestions" });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].instances).toBe(0);
+    expect(seen[0].boxes).toEqual(["pellet"]);
+    expect(seen[0].runName).toMatch(/^\d{6}_\d{6}\.boxes\./);
+    expect(seen[0].yaml).toMatch(/bbox_source: bboxes/);
+    expect(seen[0].yaml).toMatch(/categories:\s*\n\s*- pellet/);
+    // Its post-training inference reads its own copy.
+    expect(inferencePaths).toEqual([seen[0].labelsPath]);
+    const st = useTrainingStore.getState();
+    expect(st.status).toBe("completed");
+    expect(st.log.some((l) => l.includes("Boxes: target 1 of 1"))).toBe(true);
+  });
+
   it("a failed skeleton stops the queue", async () => {
     const { labels } = makeTwoSkeletonProject();
     useAppStore.getState().setLabels(labels, "arena.slp", "/data/arena.slp");
     runTrainingMock.mockImplementation(async () => ({ success: false, command: "", modelPath: "" }));
-    const runs = skeletonRunsFor(buildSkeletonTrainingQueue(labels, "top_down"));
+    const runs = targetRunsFor(buildSkeletonTrainingQueue(labels, "top_down"));
     await useTrainingStore.getState().startSkeletonQueue(runs);
     expect(useTrainingStore.getState().skeletonQueue!.runs.map((r) => r.status)).toEqual(["failed", "skipped"]);
     expect(runTrainingMock).toHaveBeenCalledTimes(1);
