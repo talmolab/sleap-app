@@ -12,6 +12,13 @@
  * A box row learns the drawn boxes' categories (all of them, or a subset the
  * user picks: sleap-nn's fixed `categories`, so boxes of other categories are
  * skipped).
+ *
+ * A skeleton row can add a Re-ID run (sleap-nn's `embedding` model, an
+ * appearance vector per animal crop): a sub-row of its own (`reidFor` = the
+ * row's tag, tag `<tag>.reid`) with its own settings, trained on the same
+ * copy right BEFORE its row's run, so that run's post-training predictions
+ * can be tracked by appearance with it (`reidTrackArgs`). Identity models
+ * (Top-Down + ID, ...) need no extra run: they are the row's own Identity.
  */
 
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
@@ -48,6 +55,14 @@ export interface TargetRun {
   total: number;
   /** This target's own settings; absent: the panel's (one shared set). */
   config?: TrainingConfig;
+  /** A Re-ID run: the tag of the row it is for (it trains on that row's copy). */
+  reidFor?: string;
+  /**
+   * A pose run whose target has a Re-ID run: that run's trained model folder,
+   * filled by the queue once it is trained (its predictions are then tracked
+   * with it); null when it didn't train.
+   */
+  reidModelDir?: string | null;
 }
 
 /** A target the Training panel can queue, with why it can't train (if so). */
@@ -74,6 +89,10 @@ export interface TargetQueueEntry {
   problem: string | null;
   /** A fit worth a second look (a 1-node skeleton with a model that needs a body), or null. */
   warning: string | null;
+  /** A Re-ID sub-row: the tag of the row it is for (it is ticked with that row); absent otherwise. */
+  reidFor?: string;
+  /** A skeleton row: whether it has a Re-ID run (its sub-row follows it). */
+  reid?: boolean;
 }
 
 /** @deprecated The old name of {@link TargetQueueEntry} (kept for branches still using it). */
@@ -86,6 +105,30 @@ export interface SkeletonEntrySettings {
   drawnBoxes?: boolean;
   /** Box row: the classes picked (null/absent = all). */
   categories?: string[] | null;
+  /** Skeleton row: it also trains a Re-ID model (a sub-row with its own settings, `reidTagFor`). */
+  reid?: boolean;
+  /** Re-ID sub-row: its objective learns from tracks (every Positives scope but augmented views). */
+  needsTracks?: boolean;
+}
+
+/** The settings tag of a row's Re-ID run (`mouse.reid`; a skeleton tag has no "."). */
+export function reidTagFor(tag: string): string {
+  return `${tag}.reid`;
+}
+
+/** Whether `tag` is a Re-ID run's settings tag. */
+export function isReidTag(tag: string): boolean {
+  return tag.endsWith(".reid");
+}
+
+/** The row a queue entry is ticked with: itself, or a Re-ID sub-row's row. */
+export function pickTagOf(e: Pick<TargetQueueEntry, "tag" | "reidFor">): string {
+  return e.reidFor ?? e.tag;
+}
+
+/** A Re-ID run's name: "mouse · Re-ID". */
+export function reidRunName(name: string): string {
+  return `${name} · Re-ID`;
 }
 
 const TASK_LABELS: Record<string, string> = { poses: "Poses", boxes: "Boxes", masks: "Masks", embeddings: "Embeddings" };
@@ -130,7 +173,7 @@ export function buildSkeletonTrainingQueue(
   settings: string | ((tag: string) => SkeletonEntrySettings),
   drawnBoxesProblem = true,
 ): TargetQueueEntry[] {
-  return exportableSkeletons(labels).map((skeleton) => {
+  return exportableSkeletons(labels).flatMap((skeleton): TargetQueueEntry[] => {
     let userInstances = 0;
     let userFrames = 0;
     let tracked = 0;
@@ -166,7 +209,9 @@ export function buildSkeletonTrainingQueue(
         : nodeCount > 1 && modelType === "centroid"
           ? `Centroid Only predicts one point per animal, not its ${nodeCount} nodes; the Inference panel runs it only for 1-node skeletons.`
           : null;
-    return {
+    // A Re-ID run of its own only beside a pose model (an Embeddings row is one).
+    const reid = !!own.reid && pipelineForModelType(modelType as ModelType)?.task !== "embeddings";
+    const row: TargetQueueEntry = {
       kind: "skeleton" as const,
       skeleton,
       name,
@@ -180,7 +225,39 @@ export function buildSkeletonTrainingQueue(
       userFrames,
       problem,
       warning,
+      reid,
     };
+    if (!reid) return [row];
+    const reidTag = reidTagFor(tag);
+    const reidOwn = typeof settings === "string" ? { modelType: "embedding" } : settings(reidTag);
+    const reidType = reidOwn.modelType;
+    const reidProblem =
+      pipelineForModelType(reidType as ModelType)?.task !== "embeddings"
+        ? `A Re-ID run trains a Re-ID Embedding model, not ${trainingModelTypeLabel(reidType)}.`
+        : userInstances === 0
+          ? "No user-labeled instances."
+          : (reidOwn.needsTracks ?? true) && tracked === 0
+            ? "Re-ID learns from tracks; none of this skeleton's instances are tracked (or set Positives to augmented views)."
+            : null;
+    return [
+      row,
+      {
+        kind: "skeleton" as const,
+        skeleton,
+        name: reidRunName(name),
+        tag: reidTag,
+        nodeCount,
+        modelType: reidType,
+        pipelineLabel: targetPipelineLabel(reidType),
+        classes: [],
+        categories: null,
+        userInstances,
+        userFrames,
+        problem: reidProblem,
+        warning: null,
+        reidFor: tag,
+      },
+    ];
   });
 }
 
@@ -248,28 +325,56 @@ export function buildTargetTrainingQueue(
  * skeleton with user instances next to drawn boxes (a box row of its own).
  */
 export function hasSeveralTargets(entries: readonly TargetQueueEntry[]): boolean {
-  const skeletons = entries.filter((e) => e.kind === "skeleton");
+  const skeletons = entries.filter((e) => e.kind === "skeleton" && !e.reidFor);
   return skeletons.length > 1 || (entries.some((e) => e.kind === "boxes") && skeletons.some((e) => e.userInstances > 0));
 }
 
 /**
  * The queue's runs for the picked entries, in the given order, each with
- * its own settings when `configFor` gives them.
+ * its own settings when `configFor` gives them. A Re-ID run trains right
+ * before its row's run (whose predictions it then tracks), wherever its
+ * sub-row is listed.
  */
 export function targetRunsFor(
   entries: readonly TargetQueueEntry[],
   configFor?: (tag: string) => TrainingConfig | undefined,
 ): TargetRun[] {
-  return entries.map((e, index) => ({
+  const reidOf = new Map(entries.filter((e) => e.reidFor).map((e) => [e.reidFor!, e]));
+  const ordered: TargetQueueEntry[] = [];
+  for (const e of entries) {
+    if (e.reidFor && entries.some((r) => r.tag === e.reidFor)) continue; // placed before its row
+    const reid = reidOf.get(e.tag);
+    if (reid) ordered.push(reid);
+    ordered.push(e);
+  }
+  return ordered.map((e, index) => ({
     kind: e.kind,
     skeleton: e.skeleton,
     categories: e.kind === "boxes" ? e.categories : null,
     name: e.name,
     tag: e.tag,
     index,
-    total: entries.length,
+    total: ordered.length,
     ...(configFor?.(e.tag) ? { config: configFor(e.tag) } : {}),
+    ...(e.reidFor ? { reidFor: e.reidFor } : {}),
   }));
+}
+
+/**
+ * `entries` (rows in training order) with each Re-ID sub-row right under its
+ * row: the sub-rows aren't in the saved order (they move with their row).
+ */
+export function withReidRowsUnderTheirRows<T extends { tag: string; reidFor?: string }>(entries: readonly T[]): T[] {
+  const rows = entries.filter((e) => !e.reidFor);
+  const subs = entries.filter((e) => e.reidFor);
+  const out: T[] = [];
+  for (const r of rows) {
+    out.push(r);
+    out.push(...subs.filter((s) => s.reidFor === r.tag));
+  }
+  // A sub-row whose row isn't listed: last.
+  out.push(...subs.filter((s) => !rows.some((r) => r.tag === s.reidFor)));
+  return out;
 }
 
 /** `entries` in training order (`order`: tags, top first; unknown ones last, in project order). */
@@ -329,6 +434,8 @@ export interface SkeletonQueueRunState {
   tag: string;
   /** What the run trains (absent: a skeleton). */
   kind?: TargetKind;
+  /** A Re-ID run: the tag of the row it is for. */
+  reidFor?: string;
   status: SkeletonQueueRunStatus;
   /** Trained model folders (local runs; empty for remote ones). */
   modelDirs: string[];
@@ -385,7 +492,10 @@ export function skeletonQueueSummary(queue: SkeletonQueueState, liveModels: read
   const done = groups.filter((g) => g.status === "completed");
   const models = done.reduce((n, g) => n + g.models.filter((m) => m.status === "completed").length, 0);
   const noun = queue.runs.some((r) => r.kind === "boxes") ? "target" : "skeleton";
-  const head = `${models} model${models === 1 ? "" : "s"} for ${done.length} ${noun}${done.length === 1 ? "" : "s"} trained.`;
+  // A Re-ID run's models count, but it is its row's target, not one more.
+  const reidRun = new Set(queue.runs.filter((r) => r.reidFor).map((r) => r.tag));
+  const targets = done.filter((g) => !reidRun.has(g.tag)).length;
+  const head = `${models} model${models === 1 ? "" : "s"} for ${targets} ${noun}${targets === 1 ? "" : "s"} trained.`;
   const left = groups.filter((g) => g.status !== "completed").map((g) => g.name);
   if (left.length === 0) return head;
   return `${head} ${joinNames(left)} ${left.length === 1 ? "was" : "were"} not trained.`;
