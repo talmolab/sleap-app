@@ -91,6 +91,7 @@ changed only there ([Display](../guides/view.md#color), [Sizing](../guides/view.
 | Merge Instance | ++shift+m++ — fills the selected instance's missing nodes from another user instance on the frame, then removes that one. [Labeling](../guides/labeling.md#editing) |
 | Copy Instance / Paste Instance | ++cmd+c++ / ++cmd+v++ |
 | Mark Frame as Negative | ++n++ — [Negative frames](../guides/labeling.md#negative-frames) |
+| Mark Frame Done for *target* | ++d++ — projects with several skeletons or box categories. [Frames done for one target](../guides/labeling.md#frames-done-for-one-target) |
 | Accept All Predictions on Current Frame | ++cmd+shift+a++ |
 | Accept All Predictions | Every prediction in the project |
 | Delete Predictions on Current Frame | |

@@ -9,6 +9,7 @@
 import { unusedPredictions } from "@/lib/usedPredictions";
 import { linkPosesToDrawnBoxes, restoreSeedBoxes, snapshotSeedBoxes } from "@/lib/boxInference";
 import { frameHasContent } from "@/lib/frameLabeling";
+import { isDoneFor, setDoneFor } from "@/lib/doneFrames";
 import { acceptPredictedPoses, userInstanceFromPrediction } from "@/lib/acceptPredictions";
 import { relinkMergedAnnotations, repairAllBboxLinks, repairBboxLinks } from "@/lib/bboxLinks";
 import { dropPredictionsOnUserLabeledFrames, predictionVideoMatcher, type PredictionVideoTarget } from "@/lib/predictionVideoMatch";
@@ -1001,6 +1002,52 @@ export const SetRecordMetadata: Command = {
     ctx.state.markChanged();
     ctx.state.touchFrame();
     ctx.state.bumpOverlayVersion();
+  },
+};
+
+/**
+ * Mark the current frame done (or not) for one target: a skeleton or a box
+ * category (doneFrames.ts). Done means every instance (or box) of the target
+ * on the frame is labeled; done with none of it is the per-target version of
+ * a negative frame. Training of that target then uses only frames done for it.
+ *
+ * Params:
+ *   kind: "skeleton" | "category"
+ *   name: string - the skeleton's or category's name
+ *   done?: boolean - set it; omitted, toggle it
+ */
+export const SetFrameDone: Command = {
+  name: "SetFrameDone",
+  topics: [UpdateTopic.Frame, UpdateTopic.Labels],
+  execute(ctx: CommandContext, params?: Record<string, unknown>) {
+    const { labels, video, frameIdx } = ctx.state;
+    const kind = params?.kind;
+    const name = typeof params?.name === "string" ? params.name : "";
+    if (!labels || !video || !name || (kind !== "skeleton" && kind !== "category")) return;
+    const target = { kind, name } as const;
+    let lf: LabeledFrame | null = labels.find({ video, frameIdx })[0] ?? null;
+    const done = typeof params?.done === "boolean" ? params.done : !isDoneFor(lf, target);
+    if (!lf) {
+      if (!done) return;
+      lf = new LabeledFrame({ video, frameIdx });
+      setDoneFor(lf, target, true);
+      labels.append(lf);
+      ctx.state.setLabeledFrame(lf);
+    } else {
+      if (!setDoneFor(lf, target, done)) return;
+      // Unmarking a frame that only held the mark prunes it (as the negative
+      // flag does).
+      if (!frameHasContent(lf)) {
+        const idx = labels.labeledFrames.indexOf(lf);
+        if (idx !== -1) labels.labeledFrames.splice(idx, 1);
+        ctx.state.setLabeledFrame(null);
+      } else {
+        ctx.state.setLabeledFrame(lf);
+      }
+    }
+    // Seekbar ticks and the status bar read labels mutated in place.
+    ctx.state.bumpOverlayVersion();
+    ctx.state.markChanged();
   },
 };
 

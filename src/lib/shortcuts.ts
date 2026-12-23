@@ -66,6 +66,9 @@ export const DEFAULT_SHORTCUTS: Record<string, string> = {
   "select instance nodes": "Shift+KeyA",
   // SLEAP's key. Node placement mode moved to Shift+N to make room for it.
   "mark negative": "KeyN",
+  // Not in SLEAP: marks the frame done for the current target (the active
+  // skeleton, or the Box tool's category) in a project with several.
+  "mark done": "KeyD",
 
   // View
   fit: "$mod+Equal",

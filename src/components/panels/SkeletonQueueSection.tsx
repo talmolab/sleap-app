@@ -152,6 +152,17 @@ export function SkeletonQueueSection({
                 )}
               </div>
               {e.problem && <p className="pl-9 text-[10px] text-yellow-400">{e.problem}</p>}
+              {!e.problem && e.done && on && (
+                <p className="pl-9 text-[10px] text-muted-foreground" data-testid={`skeleton-queue-done-${e.tag}`}>
+                  Trains on the {e.done.frames} frame{e.done.frames === 1 ? "" : "s"} marked done for it
+                  {e.done.labeledNotDone > 0 && (
+                    <span className="text-yellow-400">
+                      ; {e.done.labeledNotDone} labeled frame{e.done.labeledNotDone === 1 ? " isn't" : "s aren't"} marked done and {e.done.labeledNotDone === 1 ? "is" : "are"} left out
+                    </span>
+                  )}
+                  .
+                </p>
+              )}
               {!e.problem && e.warning && on && (
                 <p className="pl-9 text-[10px] text-yellow-400" data-testid={`skeleton-queue-warning-${e.tag}`}>
                   ⚠ {e.warning}

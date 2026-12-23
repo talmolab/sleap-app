@@ -14,6 +14,7 @@ import { getConfigSlots, type ModelProgress, type ModelType, type TrainingConfig
 import { exportableSkeletons } from "@/lib/exportSkeletonChoice";
 import { skeletonFileTag, skeletonLabel } from "@/lib/multiSkeletonInference";
 import { sameSkeletonStructure } from "@/lib/skeletonStructure";
+import { hasMarksFor, isDoneFor, skeletonTargetName } from "@/lib/doneFrames";
 
 /** One skeleton's run in a queue (what `startTraining` gets as `skeletonRun`). */
 export interface SkeletonRun {
@@ -40,6 +41,13 @@ export interface SkeletonQueueEntry {
   /** User instances of this skeleton, and the frames holding them. */
   userInstances: number;
   userFrames: number;
+  /**
+   * Frames marked done for this skeleton (doneFrames.ts), when any are: then
+   * it trains on those only (the counts above are of them), and
+   * `labeledNotDone` frames with its user instances are left out. Null when
+   * no frame is marked done for it.
+   */
+  done: { frames: number; labeledNotDone: number } | null;
   /** Why this skeleton can't train with its model type, or null. */
   problem: string | null;
   /** A fit worth a second look (a 1-node skeleton with a model that needs a body), or null. */
@@ -99,13 +107,26 @@ export function buildSkeletonTrainingQueue(
     let userInstances = 0;
     let userFrames = 0;
     let tracked = 0;
+    // Once frames are marked done for it, it trains on those only.
+    const target = skeletonTargetName(skeleton);
+    const marked = !!target && hasMarksFor(labels, { kind: "skeleton", name: target });
+    let doneFrames = 0;
+    let labeledNotDone = 0;
     for (const lf of labels.labeledFrames) {
+      const done = marked && isDoneFor(lf, { kind: "skeleton", name: target as string });
+      if (done) doneFrames++;
       let here = 0;
+      let hereTracked = 0;
       for (const inst of lf.userInstances) {
         if (!sameSkeletonStructure(inst.skeleton, skeleton)) continue;
         here++;
-        if (inst.track) tracked++;
+        if (inst.track) hereTracked++;
       }
+      if (marked && !done && !lf.isNegative) {
+        if (here > 0) labeledNotDone++;
+        continue;
+      }
+      tracked += hereTracked;
       userInstances += here;
       if (here > 0) userFrames++;
     }
@@ -118,7 +139,9 @@ export function buildSkeletonTrainingQueue(
     if (BOX_TYPES.has(modelType) && own.drawnBoxes) {
       problem = "Drawn boxes belong to no skeleton: set Training boxes to boxes around poses.";
     } else if (userInstances === 0) {
-      problem = "No user-labeled instances.";
+      problem = marked
+        ? "No frame marked done for it holds one of its instances."
+        : "No user-labeled instances.";
     } else if (NEEDS_EDGES.has(modelType) && skeleton.edges.length === 0) {
       problem = "Bottom-up needs skeleton edges; this skeleton has none.";
     } else if (NEEDS_TRACKS.has(modelType) && tracked === 0) {
@@ -131,7 +154,8 @@ export function buildSkeletonTrainingQueue(
         : nodeCount > 1 && modelType === "centroid"
           ? `Centroid only predicts one point per animal, not its ${nodeCount} nodes; the Inference panel runs it only for 1-node skeletons.`
           : null;
-    return { skeleton, name, tag, nodeCount, modelType, userInstances, userFrames, problem, warning };
+    const done = marked ? { frames: doneFrames, labeledNotDone } : null;
+    return { skeleton, name, tag, nodeCount, modelType, userInstances, userFrames, done, problem, warning };
   });
 }
 

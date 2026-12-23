@@ -90,6 +90,7 @@ import { formatDuration } from "@/lib/timestamp";
 import { classifyVisibility, type VideoVisibility } from "@/lib/remoteVisibility";
 import { hasMultipleSkeletons } from "@/lib/multiSkeleton";
 import { labelsForSkeleton } from "@/lib/multiSkeletonInference";
+import { trainingLabelsSubset } from "@/lib/doneTrainingCopy";
 import {
   TRAINING_MODEL_TYPE_LABELS,
   buildSkeletonTrainingQueue,
@@ -1168,7 +1169,7 @@ function TrainingPanelContent() {
     : null;
   const settingsSkeletonObj = settingsEntry?.skeleton ?? skeleton;
   const settingsLabels = useMemo(
-    () => (settingsEntry && labels ? labelsForSkeleton(labels, settingsEntry.skeleton) : labels),
+    () => (settingsEntry && labels ? labelsForSkeleton(labels, settingsEntry.skeleton, { doneOnly: true }) : labels),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
     [labels, settingsEntry?.skeleton, editSeq],
   );
@@ -1202,7 +1203,7 @@ function TrainingPanelContent() {
           modelType: st.config.modelType,
           discovered,
           preferTrained: true,
-          labels: labelsForSkeleton(labels, entry.skeleton),
+          labels: labelsForSkeleton(labels, entry.skeleton, { doneOnly: true }),
           runTag: tag,
           parseConfig,
           isCancelled: () => cancelled,
@@ -1470,6 +1471,17 @@ function TrainingPanelContent() {
                 return lacking ? `${lacking.name}'s settings are missing a model config (loading…).` : null;
               })();
   const queuesSkeletons = multiSkeleton && !(remoteEnabled && labelsSource === "worker-file");
+  // A single run that reads this window's labels trains on the frames marked
+  // done for its target, once any are (doneTrainingCopy.ts): say so.
+  const doneNote = useMemo(() => {
+    const readsWindow = remoteEnabled ? labelsSource === "window" : !config.trainingLabelsPath;
+    if (multiSkeleton || !readsWindow || !labels) return null;
+    const subset = trainingLabelsSubset(labels, config);
+    if (!subset) return null;
+    const frames = subset.labels.labeledFrames.length;
+    return `Trains on ${frames} frame${frames === 1 ? "" : "s"}: ${subset.what}. Frames not marked done are left out.`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- editSeq: in-place edits
+  }, [multiSkeleton, remoteEnabled, labelsSource, config, labels, editSeq]);
   // "Start Training (2 skeletons, 3 models)".
   const queueModelCount = pickedSkeletonEntries.reduce((n, e) => n + modelCountFor(e.modelType), 0);
   const queueStartSuffix = queuesSkeletons && pickedSkeletonEntries.length > 0
@@ -1858,6 +1870,11 @@ function TrainingPanelContent() {
               <p className="text-[10px] text-red-400" data-testid="skeleton-queue-problem">{skeletonQueueProblem}</p>
             )}
           </div>
+        )}
+        {doneNote && (
+          <p className="pb-1 text-[10px] text-muted-foreground" data-testid="training-done-note">
+            {doneNote}
+          </p>
         )}
         {/* ── Model Type & Configs ─────────────────────────────────── */}
         <PanelSection

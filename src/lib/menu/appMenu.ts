@@ -30,6 +30,7 @@ import { openNewInstance } from "@/lib/newInstance";
 import { openRecentProject, type RecentProject } from "@/lib/recentProjects";
 import { requestStartTutorial } from "@/lib/tutorial/startTutorial";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
+import { toggleFrameDoneForCurrentTarget } from "@/lib/frameDoneUi";
 import { predictionsInClip } from "@/lib/predictionDeletion";
 import {
   GRAPH_SPECS,
@@ -142,6 +143,13 @@ export interface MenuSnapshot {
   hiddenPanels: string[];
   instanceInitMethod: string;
   frameIsNegative: boolean;
+  /**
+   * The target Labels ▸ Mark Frame Done marks (as menus show it, "mouse",
+   * "pellet boxes"), or absent/null when the project has fewer than two.
+   */
+  doneTargetLabel?: string | null;
+  /** The frame on screen is done for that target. */
+  frameDoneForTarget?: boolean;
   hasFrameRange: boolean;
   totalLabeled: number;
   totalInstances: number;
@@ -622,6 +630,22 @@ function labelsMenu(s: MenuSnapshot): TopMenu {
         enabled: loaded,
         run: () => void requestToggleNegativeFrame(),
       },
+      // Several targets only: done for the active skeleton or the Box tool's category.
+      ...(s.doneTargetLabel
+        ? [
+            {
+              kind: "check" as const,
+              id: "labels.markDone",
+              label: `Mark Frame Done for ${s.doneTargetLabel}`,
+              shortcut: DEFAULT_SHORTCUTS["mark done"],
+              checked: !!s.frameDoneForTarget,
+              enabled: loaded,
+              title:
+                "Every one of it on this frame is labeled (none: it isn't there). Its models train only on frames done for it, once any frame is marked.",
+              run: () => void toggleFrameDoneForCurrentTarget(),
+            },
+          ]
+        : []),
       SEP,
       { kind: "item", id: "labels.acceptFrame", label: "Accept All Predictions on Current Frame", shortcut: "$mod+Shift+KeyA", enabled: loaded, run: exec(AddInstancesFromAllPredictions) },
       { kind: "item", id: "labels.acceptAll", label: "Accept All Predictions", enabled: loaded, run: exec(AddInstancesFromAllPredictionsInProject) },

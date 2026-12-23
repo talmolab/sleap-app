@@ -16,6 +16,7 @@ import {
 } from "@/lib/skeletonCleanup";
 import type { Skeleton } from "@talmolab/sleap-io.js";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
+import { pruneDoneMarks } from "@/lib/doneFrames";
 
 export const REMOVE_UNUSED_SKELETONS = "RemoveUnusedSkeletons";
 
@@ -43,6 +44,8 @@ export const RemoveUnusedSkeletonsCommand: Command = {
     // all; the snapshot also restores `labels.skeletons` on undo.
     ctx.pushUndoSnapshot(ctx.takeAllFramesSnapshot(REMOVE_UNUSED_SKELETONS));
     applySkeletonCleanup(labels, plan);
+    // Done marks for a removed skeleton go with it.
+    pruneDoneMarks(labels);
     dirtyFrameTracker.markStructural();
     // The active skeleton may be gone: fall back to the first one left.
     ctx.state.reconcileActiveSkeleton();

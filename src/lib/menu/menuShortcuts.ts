@@ -58,6 +58,7 @@ export const MENU_SHORTCUT_ACTIONS: Record<string, string> = {
   "labels.copyInstance": "copy instance",
   "labels.pasteInstance": "paste instance",
   "labels.markNegative": "mark negative",
+  "labels.markDone": "mark done",
   "labels.acceptFrame": "accept all predictions",
   "labels.deleteFramePredictions": "delete frame predictions",
   "labels.deleteClip": "delete clip predictions",

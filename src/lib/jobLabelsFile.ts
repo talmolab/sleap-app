@@ -195,9 +195,10 @@ export function createJobLabelsCopy(
   /**
    * Write these labels instead of the open project's (e.g. one skeleton's
    * instances for a multi-skeleton training run), in SLP 3.0 when the local
-   * sleap-nn reads it, else 2.x. `name` goes in the log lines.
+   * sleap-nn reads it, else 2.x. `name` goes in the log lines; `what`, when
+   * given, says what the copy holds ("only frames done for “mouse”").
    */
-  subset?: { labels: Labels; name: string },
+  subset?: { labels: Labels; name: string; what?: string },
 ): JobLabelsCopy {
   const { labels: projectLabels, projectPath } = useAppStore.getState();
   const labels = subset?.labels ?? projectLabels;
@@ -222,7 +223,7 @@ export function createJobLabelsCopy(
         const slpVersion = subset && (await localSleapNnSupportsSlp3()) ? "v3" : "v2";
         onStatus?.(
           subset
-            ? `— Writing a copy of the project with only “${subset.name}” instances for sleap-nn.`
+            ? `— Writing a copy of the project with ${subset.what ?? `only “${subset.name}” instances`} for sleap-nn.`
             : "— Writing a 2.x copy of the project for sleap-nn (its file is in SLP format 3.0, " +
                 `which sleap-nn older than ${MIN_SLEAP_NN_SLP3_VERSION} can't read). ` +
                 `${UPDATE_SLEAP_NN_FOR_SLP3} to skip this step.`,

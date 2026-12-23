@@ -25,6 +25,7 @@ import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetri
 import { PIPELINE_HEADS } from "./modelDiscovery";
 import { sameSkeletonStructure, structuralGroups } from "./skeletonStructure";
 import { copyMetadata, copySourceMark } from "@/lib/slpFormat";
+import { hasMarksFor, skeletonFrameRule, skeletonTargetName } from "@/lib/doneFrames";
 import type { InferenceConfig, PipelineType } from "@/stores/inferenceStore";
 import { INFERENCE_DEFAULTS } from "./inferenceDefaults";
 import { remoteIgnoredSettings, WORKER_TRACK_OPTIONS_V3_FEATURE } from "./remoteInferenceSupport";
@@ -803,22 +804,36 @@ export function remoteMultiSkeletonTargetProblem(
  * same order, so `--video_index` still means the same video). Frames left
  * without an instance are dropped unless marked negative, so "user labeled"
  * and "exclude user labeled" mean "labeled with THIS skeleton".
+ *
+ * `doneOnly` (training): once any frame of the project is marked done for
+ * this skeleton (doneFrames.ts), keep only the frames done for it (and
+ * frame-wide negatives); a done frame with no user instance of it becomes a
+ * negative frame in the copy. With no marks for it, today's rule stands.
  */
-export function labelsForSkeleton(labels: Labels, skeleton: Skeleton): Labels {
+export function labelsForSkeleton(
+  labels: Labels,
+  skeleton: Skeleton,
+  opts: { doneOnly?: boolean } = {},
+): Labels {
   const frames: LabeledFrame[] = [];
   // Identical duplicate skeleton objects (old files) count as this skeleton.
   const used = new Set<Skeleton>([skeleton]);
+  const name = skeletonTargetName(skeleton);
+  const marked = !!opts.doneOnly && !!name && hasMarksFor(labels, { kind: "skeleton", name });
   for (const lf of labels.labeledFrames) {
-    const instances = lf.instances.filter(
+    let instances = lf.instances.filter(
       (inst: Instance | PredictedInstance) => sameSkeletonStructure(inst.skeleton, skeleton),
     );
+    const rule = skeletonFrameRule(lf, instances, name, marked);
+    if (rule === "drop") continue;
+    // Done for this skeleton with none of it labeled: a negative frame for it.
+    if (rule === "negative") instances = [];
     for (const inst of instances) used.add(inst.skeleton);
-    if (instances.length === 0 && !lf.isNegative) continue;
     const frame = new LabeledFrame({
       video: lf.video,
       frameIdx: lf.frameIdx,
       instances,
-      isNegative: lf.isNegative,
+      isNegative: lf.isNegative || rule === "negative",
     });
     copyMetadata(lf, frame);
     copySourceMark(lf, frame);

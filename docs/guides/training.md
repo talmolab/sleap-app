@@ -87,6 +87,27 @@ A few terms that come up throughout the configuration:
   memorize the exact images. Match rotation to your camera: **±180°** for
   overhead views, small angles for side views.
 
+### Frames done for a target
+
+In a project with several skeletons or box categories, you can mark frames
+[done for a target](labeling.md#frames-done-for-one-target). Once any frame is
+marked done for a target, its models train only on the frames done for it:
+
+- **A skeleton** trains on the frames done for it. A done frame with none of
+  that skeleton is used as a negative (background) frame for it (see **Use
+  Negative Frames**). Frames with its instances that aren't marked done are
+  left out.
+- **A box detector** trains on the frames done for every one of its classes
+  that has marks, so a frame done for the pellet but not the cup, which might
+  hold an unboxed cup, is left out.
+- Frame-wide negative frames are always kept.
+
+With no frame marked done for a target, training is unchanged: frames holding
+at least one of its labels. The panel says how many frames a run trains on
+when marks apply, and each row of the skeleton list says how many labeled
+frames aren't marked done. Inference after training still runs on the whole
+project.
+
 !!! info "Hardware"
 
     Training is supported on NVIDIA GPUs (Linux and Windows) and on Apple

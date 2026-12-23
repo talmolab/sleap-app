@@ -105,6 +105,7 @@ undoing a move gives the key back to the action it came from.
 | Select every node of the selected instance | ++shift+a++ |
 | Accept all predictions on frame | ++cmd+shift+a++ |
 | Mark frame as negative | ++n++ |
+| Mark frame done for the current target (several skeletons or box categories) | ++d++ |
 | Delete predictions in area | ++cmd+k++ |
 | Copy instance | ++cmd+c++ |
 | Paste instance | ++cmd+v++ |

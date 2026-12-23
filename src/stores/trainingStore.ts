@@ -3084,6 +3084,22 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         }),
       };
     }
+    // The copy of the project this run trains on (frames marked done for its
+    // target, doneTrainingCopy.ts), or null for the project itself. Only for a
+    // run that reads this window's labels; recomputed when the copy is
+    // written, so edits made meanwhile are in it.
+    const readsWindowLabels =
+      remoteOpts ? remoteOpts.labelsSource !== "worker-file" : !config.trainingLabelsPath;
+    const doneSubsetNow = async () => {
+      if (!readsWindowLabels) return null;
+      const [{ trainingLabelsSubset }, { useAppStore }] = await Promise.all([
+        import("@/lib/doneTrainingCopy"),
+        import("@/stores/appStore"),
+      ]);
+      return trainingLabelsSubset(useAppStore.getState().labels, config, skeletonRun?.skeleton ?? null);
+    };
+    // Done-marks copy of a single run (a skeleton's run always has its own).
+    const doneSubset = skeletonRun ? null : await doneSubsetNow();
     // A job that uses the open project (its labels, or predictions merged back
     // into it): a View only project asks to allow editing first (Cancel stops
     // the job), and when the job reads a 2.x downgrade copy (sleap-nn < 0.4.0a5 /
@@ -3097,7 +3113,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           import("@/lib/jobLabelsFile"),
         ]);
       const readsOpenProject =
-        remoteOpts || skeletonRun
+        remoteOpts || skeletonRun || doneSubset
           ? true
           : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
       const readsSlp3 = remoteOpts
@@ -3109,8 +3125,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
     // Local sleap-nn reads the labels file from disk; don't let it silently
     // train on a stale project file while the window holds unsaved labels.
-    // (A skeleton's run reads a copy written from this window's labels.)
-    if (!remoteOpts && !skeletonRun) {
+    // (A skeleton's run, or a run on frames marked done, reads a copy written
+    // from this window's labels.)
+    if (!remoteOpts && !skeletonRun && !doneSubset) {
       const { confirmSaveBeforeRun } = await import("@/lib/unsavedGuard");
       if (!(await confirmSaveBeforeRun(await localTrainingLabelsPath(config), "training"))) return;
     }
@@ -3279,11 +3296,11 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const { useAppStore } = await import("@/stores/appStore");
       const { labels: projectLabels, projectPath, filename } = useAppStore.getState();
       // A skeleton's run sends (and names, sizes and counts from) a copy
-      // with only that skeleton's instances.
-      const labels =
-        skeletonRun && projectLabels
-          ? (await import("@/lib/multiSkeletonInference")).labelsForSkeleton(projectLabels, skeletonRun.skeleton)
-          : projectLabels;
+      // with only that skeleton's instances; a run on frames marked done, a
+      // copy with only those frames.
+      // (Marks removed since Start: the copy decided then, as no save was asked for.)
+      const remoteSubset = skeletonRun || doneSubset ? ((await doneSubsetNow()) ?? doneSubset) : null;
+      const labels = remoteSubset?.labels ?? projectLabels;
 
       const { projectTag } = await import("@/lib/projectTag");
       // A browser-opened project has no path: keep its id (what "my runs"
@@ -3351,7 +3368,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           activeRemoteHeaders,
           // The worker can't filter a downloaded file to one skeleton: a
           // skeleton's run always sends its own copy, like unsaved edits.
-          hasChanges: hasChanges || !!skeletonRun,
+          hasChanges: hasChanges || !!remoteSubset,
           workerFeatures: wInfo?.features,
           visibility,
           workerCantReadSlp3: projectFileIsFormat3(labels) && !sleapNnSupportsSlp3(wInfo?.sleapNnVersion),
@@ -3830,17 +3847,20 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const { createJobLabelsCopy, jobLabelsPath } = await import("@/lib/jobLabelsFile");
       // A skeleton's run always reads its own copy: only that skeleton's
       // instances, written from this window's labels.
-      const { useAppStore: appStoreForCopy } = await import("@/stores/appStore");
-      const projectLabelsNow = appStoreForCopy.getState().labels;
-      const skeletonLabels =
-        skeletonRun && projectLabelsNow
-          ? (await import("@/lib/multiSkeletonInference")).labelsForSkeleton(projectLabelsNow, skeletonRun.skeleton)
-          : null;
+      // A run on frames marked done reads its copy of those frames.
+      // (Marks removed since Start: the copy decided then, as no save was asked for.)
+      const localSubset = skeletonRun || doneSubset ? ((await doneSubsetNow()) ?? doneSubset) : null;
+      const skeletonLabels = localSubset?.labels ?? null;
       const labelsCopy = createJobLabelsCopy(
         "training",
         (line) => set((s) => ({ log: appendLog(s.log, line) })),
-        skeletonRun && skeletonLabels ? { labels: skeletonLabels, name: skeletonRun.name } : undefined,
+        localSubset ? { labels: localSubset.labels, name: skeletonRun?.name ?? localSubset.name, what: localSubset.what } : undefined,
       );
+      // Inference after training reads the whole project, never a copy of
+      // only some frames: it gets the project's own (2.x, when needed) copy.
+      const inferenceLabelsCopy = localSubset
+        ? createJobLabelsCopy("inference", (line) => set((s) => ({ log: appendLog(s.log, line) })))
+        : labelsCopy;
       let dataLabelsPath: string;
       try {
         dataLabelsPath = skeletonLabels ? await labelsCopy.path() : await jobLabelsPath(labelsPath, labelsCopy);
@@ -3849,7 +3869,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         set({
           status: "error",
           error: skeletonLabels
-            ? `Couldn't write the “${skeletonRun?.name}” copy of the project for training: ${err instanceof Error ? err.message : String(err)}`
+            ? `Couldn't write the “${skeletonRun?.name ?? localSubset?.name}” copy of the project for training: ${err instanceof Error ? err.message : String(err)}`
             : `Couldn't write a 2.x copy of the project for training: ${err instanceof Error ? err.message : String(err)}`,
         });
         return;
@@ -4312,10 +4332,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             // Run inference; if it targeted the exported model and failed, retry
             // once with the PyTorch checkpoint (runtime auto) as a fallback.
             const runInferenceWithFallback = async (cfg: typeof inferenceConfig) => {
-              let result = await runInference(cfg, projectPath, logEvent, labelsCopy);
+              let result = await runInference(cfg, projectPath, logEvent, inferenceLabelsCopy);
               if (!result.success && useExported) {
                 set((s) => ({ log: appendLog(s.log, "— Exported-model inference failed; retrying with the PyTorch checkpoint...") }));
-                result = await runInference({ ...cfg, modelPaths: pipelinePaths, runtime: "auto", device: "auto" }, projectPath, logEvent, labelsCopy);
+                result = await runInference({ ...cfg, modelPaths: pipelinePaths, runtime: "auto", device: "auto" }, projectPath, logEvent, inferenceLabelsCopy);
               }
               return result;
             };
@@ -4407,8 +4427,9 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         if (unlistenProgress) { unlistenProgress(); unlistenProgress = null; }
         try { await stopProgressRelay(); } catch { /* ignore */ }
         try { await stopZmqRelay(); } catch { /* ignore */ }
-        // The job is over (done, failed or cancelled): delete its copy.
+        // The job is over (done, failed or cancelled): delete its copies.
         await labelsCopy.release();
+        if (inferenceLabelsCopy !== labelsCopy) await inferenceLabelsCopy.release();
         await gpuHold?.release();
       }
     }

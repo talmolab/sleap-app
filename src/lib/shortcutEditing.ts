@@ -63,6 +63,7 @@ export const SHORTCUT_CATEGORIES: Record<string, string[]> = {
     "mark node absent",
     "accept all predictions",
     "mark negative",
+    "mark done",
     "copy instance",
     "paste instance",
     "delete frame predictions",

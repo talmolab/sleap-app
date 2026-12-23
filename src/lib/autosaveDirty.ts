@@ -75,6 +75,8 @@ const FRAME_LEVEL_COMMANDS: ReadonlySet<string> = new Set([
   "AddMissingInstanceNodes",
   "MarkInstanceComplete",
   "ToggleNegativeFrame",
+  // Per-target done marks: the current frame's metadata only.
+  "SetFrameDone",
   "RotateInstance",
   "BeginEdit",
   "ToggleNodeVisibility",
