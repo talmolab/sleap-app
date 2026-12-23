@@ -86,6 +86,28 @@ export function detectorCategoriesOf(doc: unknown): string[] {
   return [];
 }
 
+/**
+ * Set a detector training config's (already parsed) fixed classes on each
+ * detector head it has: `categories` (sleap-nn 0.4 then skips boxes of other
+ * categories), or `null` for sleap-nn to take every drawn box's category.
+ * Returns whether the doc has a detector head.
+ */
+export function setDetectorCategories(doc: unknown, categories: readonly string[] | null): boolean {
+  const heads = (doc as { model_config?: { head_configs?: Record<string, unknown> } } | null)?.model_config?.head_configs;
+  if (!heads) return false;
+  const leaves: [string, string][] = [["bbox_centernet", "center"], ["bbox_ssd", "ssd"], ["bbox_detr", "detr"]];
+  let found = false;
+  for (const [head, leaf] of leaves) {
+    const h = heads[head];
+    if (!h || typeof h !== "object") continue;
+    const rec = h as Record<string, unknown>;
+    if (!rec[leaf] || typeof rec[leaf] !== "object") rec[leaf] = {};
+    (rec[leaf] as Record<string, unknown>).categories = categories ? [...categories] : null;
+    found = true;
+  }
+  return found;
+}
+
 /** How a centered-instance model cuts its crops (`preprocessing.crop_mode`). */
 export type CropMode = "fixed" | "bbox";
 

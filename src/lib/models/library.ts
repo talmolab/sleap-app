@@ -5,7 +5,7 @@
  *
  * Pure: the dialog does the scanning (lib/modelDiscovery.ts).
  */
-import { headTypeMatches } from "@/lib/bboxModels";
+import { detectorCategoriesOf, headTypeMatches, isBboxHeadKey } from "@/lib/bboxModels";
 import type { DiscoveredModel } from "@/lib/modelDiscovery";
 import { PIPELINES, headLabel } from "@/lib/models/pipelines";
 import type { PipelineType } from "@/stores/inferenceStore";
@@ -79,9 +79,60 @@ export function pipelineSetFor(
   return null;
 }
 
-/** Whether `m` matches a search: run name, path or head. */
+/** Whether `m` matches a search: run name, path, head or target. */
 export function modelMatches(m: DiscoveredModel, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [m.runName ?? "", m.path, m.headKey, modelHeadLabel(m)].some((s) => s.toLowerCase().includes(q));
+  return [m.runName ?? "", m.path, m.headKey, modelHeadLabel(m), modelTargetLabel(m)].some((s) =>
+    s.toLowerCase().includes(q),
+  );
+}
+
+/** What a model was trained for: a skeleton's poses, or boxes of some categories. */
+export type ModelTarget =
+  | { kind: "skeleton"; name: string | null; nodeNames: string[] }
+  | { kind: "boxes"; categories: string[] };
+
+/**
+ * The target a training config (already parsed `training_config.yaml`) is for:
+ * a detector's classes (`categories`, filled by sleap-nn at training), or the
+ * skeleton it trained (`data_config.skeletons[0]`: its name and node names).
+ * Null when the config says neither.
+ */
+export function modelTargetOf(doc: unknown, headKey: string): ModelTarget | null {
+  if (isBboxHeadKey(headKey)) return { kind: "boxes", categories: detectorCategoriesOf(doc) };
+  const skeletons = (doc as { data_config?: { skeletons?: unknown } } | null)?.data_config?.skeletons;
+  const first = Array.isArray(skeletons) ? (skeletons[0] as { name?: unknown; nodes?: unknown } | undefined) : undefined;
+  if (!first || typeof first !== "object") return null;
+  const nodeNames = Array.isArray(first.nodes)
+    ? first.nodes
+        .map((n) => (n && typeof n === "object" ? (n as { name?: unknown }).name : n))
+        .filter((n): n is string => typeof n === "string")
+    : [];
+  const name = typeof first.name === "string" && first.name.trim() ? first.name.trim() : null;
+  if (!name && nodeNames.length === 0) return null;
+  return { kind: "skeleton", name, nodeNames };
+}
+
+/**
+ * The Library's Target column: "mouse", "Boxes: pellet, cup", or, for a
+ * skeleton the config doesn't name, the project skeleton with its node names
+ * ("pellet"), else its node count ("3 nodes"). "—" when unknown.
+ */
+export function modelTargetLabel(
+  m: Pick<DiscoveredModel, "target">,
+  projectSkeletons: readonly { name?: string | null; nodeNames: readonly string[] }[] = [],
+): string {
+  const t = m.target;
+  if (!t) return "—";
+  if (t.kind === "boxes") {
+    const named = t.categories.filter((c) => c !== "object");
+    return named.length > 0 ? `Boxes: ${named.join(", ")}` : "Boxes";
+  }
+  if (t.name) return t.name;
+  const same = projectSkeletons.find(
+    (sk) => sk.nodeNames.length === t.nodeNames.length && sk.nodeNames.every((n, i) => n === t.nodeNames[i]),
+  );
+  if (same?.name) return same.name;
+  return t.nodeNames.length > 0 ? `${t.nodeNames.length} node${t.nodeNames.length === 1 ? "" : "s"}` : "—";
 }

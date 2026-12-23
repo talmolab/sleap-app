@@ -14,7 +14,7 @@ import { toast } from "@/lib/notify";
 import { readModelDir, scanModels, type DiscoveredModel } from "@/lib/modelDiscovery";
 import { buildModelMetricsRow, parseTimestampFromRunName } from "@/lib/metrics/loadModelMetrics";
 import type { ModelMetricsRow } from "@/lib/metrics/types";
-import { modelHeadLabel, modelKindLabel, modelMatches, modelUsedAs, pipelineSetFor } from "@/lib/models/library";
+import { modelHeadLabel, modelKindLabel, modelMatches, modelTargetLabel, modelUsedAs, pipelineSetFor } from "@/lib/models/library";
 import { DetailedModelMetricsDialog } from "@/components/dialogs/DetailedModelMetricsDialog";
 import { ModelsWindowTabs } from "@/components/models/ModelsWindowTabs";
 
@@ -35,6 +35,8 @@ function fmt(n: number | null | undefined, digits = 2): string | null {
 export function ModelLibraryDialog() {
   const open = useAppStore((s) => s.modelLibraryOpen);
   const projectPath = useAppStore((s) => s.projectPath);
+  // Names a model's skeleton when its config doesn't (matched by node names).
+  const projectSkeletons = useAppStore((s) => s.labels?.skeletons) ?? [];
   const close = () => useAppStore.getState().set("modelLibraryOpen", false);
 
   const [models, setModels] = useState<DiscoveredModel[] | null>(null);
@@ -178,11 +180,12 @@ export function ModelLibraryDialog() {
                     <table className="w-full text-sm border-separate border-spacing-0" data-testid="model-library-table">
                       <thead>
                         <tr className="text-left text-xs text-muted-foreground">
-                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "28%" }}>Run</th>
-                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "24%" }}>Model type</th>
-                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "14%" }}>Trained</th>
+                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "24%" }}>Run</th>
+                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "14%" }}>Target</th>
+                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "20%" }}>Model type</th>
+                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "12%" }}>Trained</th>
                           <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "14%" }}>Weights</th>
-                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "20%" }}>Runs as is</th>
+                          <th scope="col" className="font-medium py-2 px-2 border-b" style={{ width: "16%" }}>Runs as is</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -192,6 +195,9 @@ export function ModelLibraryDialog() {
                           return (
                             <tr key={m.path} className="cursor-pointer hover:bg-muted/50" onClick={() => setSelected(m.path)} aria-selected={sel}>
                               <td className={`${cell} font-mono text-xs truncate max-w-0`} title={m.path}>{baseName(m.path)}</td>
+                              <td className={`${cell} truncate max-w-0`} title={modelTargetLabel(m, projectSkeletons)} data-testid="model-library-target">
+                                {modelTargetLabel(m, projectSkeletons)}
+                              </td>
                               <td className={cell}>{modelHeadLabel(m)}</td>
                               <td className={`${cell} text-muted-foreground`}>{trainedWhen(m)}</td>
                               <td className={cell}>
@@ -220,6 +226,7 @@ export function ModelLibraryDialog() {
                         <p className="text-sm text-muted-foreground">{modelHeadLabel(current)} · {modelKindLabel(current)}</p>
                       </div>
                       <dl className="text-sm space-y-1">
+                        <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Target</dt><dd className="text-right">{modelTargetLabel(current, projectSkeletons)}</dd></div>
                         <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Used as</dt><dd className="text-right">{modelUsedAs(current).slice(0, 3).join("; ") || "—"}</dd></div>
                         <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Checkpoint</dt><dd className="font-mono text-xs">{current.checkpointFile ?? (current.kind === "trained" ? "model.safetensors" : "—")}</dd></div>
                         {stats.map(([k, v]) => (

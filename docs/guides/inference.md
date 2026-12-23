@@ -20,7 +20,9 @@ Pick the **Pipeline**, then point the panel at your trained model directories:
 | **Centroid Only** | One centroid model — one point per animal (`sleap-nn >= 0.3.5`) |
 
 On the desktop app, the most recently trained models in the project's `models/`
-folder are picked for you. Click **Add** to choose a directory yourself, or
+folder are picked for you. The **Models** window's **Library** lists every
+model folder next to the project, with its **Target**: the skeleton it was
+trained for, or **Boxes: pellet, cup** for a box detector's categories. Click **Add** to choose a directory yourself, or
 **Browse Worker** for one on a [remote worker](remote-compute.md).
 
 In projects with **multiple skeletons**, the Inference panel and its **Full

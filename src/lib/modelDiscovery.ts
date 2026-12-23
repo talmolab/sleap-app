@@ -15,6 +15,7 @@ import yaml from "js-yaml";
 import { parseTrainingConfig } from "./metrics/loadModelMetrics";
 import { PIPELINE_HEADS, PIPELINE_TYPE_LABELS, headLabel } from "./models/pipelines";
 import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
+import { modelTargetOf, type ModelTarget } from "./models/library";
 import { legacyHeadKey } from "./legacyTrainingConfig";
 import type { PipelineType } from "@/stores/inferenceStore";
 
@@ -105,6 +106,8 @@ export interface DiscoveredModel {
   runnable?: boolean;
   /** Export folders inside a run (`exported/`, `exported_topdown/`, ...). */
   exports?: string[];
+  /** What it was trained for (a skeleton, or box categories), from its config; absent when unknown. */
+  target?: ModelTarget | null;
 }
 
 /** Pick the preferred checkpoint filename from a run directory's entries. */
@@ -161,10 +164,12 @@ export async function readModelDir(
     if (!cfg.headKey) return null;
     let cropMode: CropMode | null = null;
     let centroidMethod: string | null = null;
+    let target: ModelTarget | null = null;
     try {
       const doc = yaml.load(yamlText);
       cropMode = cropModeOf(doc);
       centroidMethod = centroidMethodOf(doc);
+      target = modelTargetOf(doc, cfg.headKey);
     } catch {
       // parseTrainingConfig already read it; unknown crop mode is fine.
     }
@@ -188,6 +193,7 @@ export async function readModelDir(
       checkpointFile,
       runnable,
       exports,
+      target,
     };
   }
 

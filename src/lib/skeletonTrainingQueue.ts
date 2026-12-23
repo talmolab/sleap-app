@@ -1,12 +1,17 @@
 /**
- * Training on a project with several skeletons (e.g. a mouse pose skeleton and
- * a 1-node pellet skeleton): sleap-nn trains one skeleton per model, so one
- * Train action queues one run per ticked skeleton, in the order the user set
- * (not saved). Each skeleton has its own settings (model type, configs, data,
- * hyperparameters; `trainingStore.skeletonSettings`), and each run trains on a
- * copy of the project with only that skeleton's instances
- * (`labelsForSkeleton`); its run name and monitor labels carry the skeleton's
- * name so the models and the queue say which skeleton they are for.
+ * Training a project with several targets: skeletons (a mouse pose skeleton,
+ * a 1-node pellet skeleton) and the drawn boxes (a pellet box detector).
+ * sleap-nn trains one target per model, so one Train action queues one run
+ * per ticked target ("row"), in the order the user set (not saved). Each row
+ * has its own settings (Task, Approach, Identity, configs, hyperparameters;
+ * `trainingStore.skeletonSettings`, keyed by the row's tag), and each run
+ * trains on a copy of the project with only that target's labels
+ * (`trainingCopyForTarget`); its run name and monitor labels carry the
+ * target's name so the models and the queue say which target they are for.
+ *
+ * A box row learns the drawn boxes' categories (all of them, or a subset the
+ * user picks: sleap-nn's fixed `categories`, so boxes of other categories are
+ * skipped).
  */
 
 import type { Labels, Skeleton } from "@talmolab/sleap-io.js";
@@ -14,44 +19,82 @@ import { getConfigSlots, type ModelProgress, type ModelType, type TrainingConfig
 import { exportableSkeletons } from "@/lib/exportSkeletonChoice";
 import { skeletonFileTag, skeletonLabel } from "@/lib/multiSkeletonInference";
 import { sameSkeletonStructure } from "@/lib/skeletonStructure";
-import { TRAINING_MODEL_TYPE_LABELS } from "@/lib/models/pipelines";
+import { TRAINING_MODEL_TYPE_LABELS, pipelineForModelType } from "@/lib/models/pipelines";
+import { boxTargetCounts, boxTargetClasses } from "@/lib/targetTrainingCopy";
 
-/** One skeleton's run in a queue (what `startTraining` gets as `skeletonRun`). */
-export interface SkeletonRun {
-  skeleton: Skeleton;
-  /** Display name (`mouse`, or `Skeleton 2` when unnamed). */
+/** What a queue row trains: a skeleton's poses, or the drawn boxes (a detector). */
+export type TargetKind = "skeleton" | "boxes";
+
+/** The box row's name and tag (a skeleton of that name gets `boxes_2`, see `buildTargetTrainingQueue`). */
+export const BOX_TARGET_NAME = "Boxes";
+export const BOX_TARGET_TAG = "boxes";
+
+/** One target's run in a queue (what `startTraining` gets as `targetRun`). */
+export interface TargetRun {
+  kind: TargetKind;
+  /** The skeleton of a skeleton row; null for the box row. */
+  skeleton: Skeleton | null;
+  /**
+   * The box row's classes (sleap-nn's fixed `categories`); null for a
+   * skeleton row, or for a box row that learns every drawn category.
+   */
+  categories: string[] | null;
+  /** Display name (`mouse`, `Boxes`, or `Skeleton 2` when unnamed). */
   name: string;
-  /** Filename-safe tag for run names (`mouse`, `Skeleton_2`). */
+  /** Filename-safe tag for run names (`mouse`, `boxes`, `Skeleton_2`). */
   tag: string;
   /** Position in the queue (0-based) and the queue's length. */
   index: number;
   total: number;
-  /** This skeleton's own settings; absent: the panel's (one shared set). */
+  /** This target's own settings; absent: the panel's (one shared set). */
   config?: TrainingConfig;
 }
 
-/** A skeleton the Training panel can queue, with why it can't train (if so). */
-export interface SkeletonQueueEntry {
-  skeleton: Skeleton;
+/** A target the Training panel can queue, with why it can't train (if so). */
+export interface TargetQueueEntry {
+  kind: TargetKind;
+  /** The skeleton of a skeleton row; null for the box row. */
+  skeleton: Skeleton | null;
   name: string;
   tag: string;
+  /** The skeleton's node count (0 for the box row). */
   nodeCount: number;
-  /** The model type this skeleton trains with. */
+  /** The model type this target trains with. */
   modelType: string;
-  /** User instances of this skeleton, and the frames holding them. */
+  /** "Poses · Top-Down + ID": its Task and Approach (lib/models/pipelines.ts). */
+  pipelineLabel: string;
+  /** Box row: the classes the drawn boxes give (first seen, minus the ignore category); [] for a skeleton row. */
+  classes: string[];
+  /** Box row: the classes picked (null = all); null for a skeleton row. */
+  categories: string[] | null;
+  /** User instances (box row: drawn boxes of its classes), and the frames holding them. */
   userInstances: number;
   userFrames: number;
-  /** Why this skeleton can't train with its model type, or null. */
+  /** Why this target can't train with its model type, or null. */
   problem: string | null;
   /** A fit worth a second look (a 1-node skeleton with a model that needs a body), or null. */
   warning: string | null;
 }
 
-/** What one skeleton trains with, as far as the queue's checks go. */
+/** @deprecated The old name of {@link TargetQueueEntry} (kept for branches still using it). */
+export type SkeletonQueueEntry = TargetQueueEntry;
+
+/** What one target trains with, as far as the queue's checks go. */
 export interface SkeletonEntrySettings {
   modelType: string;
   /** Its box models read drawn boxes (`bbox_source: bboxes`), which belong to no skeleton. */
   drawnBoxes?: boolean;
+  /** Box row: the classes picked (null/absent = all). */
+  categories?: string[] | null;
+}
+
+const TASK_LABELS: Record<string, string> = { poses: "Poses", boxes: "Boxes", masks: "Masks", embeddings: "Embeddings" };
+
+/** "Poses · Top-Down + ID": a model type's Task and Approach (+ Identity), from the registry. */
+export function targetPipelineLabel(modelType: string): string {
+  const p = pipelineForModelType(modelType as ModelType);
+  if (!p) return modelType;
+  return `${TASK_LABELS[p.task] ?? p.task} · ${p.label}`;
 }
 
 /** Model type names as the Training panel lists them. */
@@ -79,12 +122,14 @@ const NEEDS_BODY = new Set(["top_down", "top_down_id", ...BOX_TYPES]);
  * The skeletons a multi-skeleton project can train, in project order (one per
  * structurally distinct skeleton in use), with their user-labeled counts and
  * whether each one's model type fits it. `settings`: one model type for all,
- * or each skeleton's own (by tag).
+ * or each skeleton's own (by tag). `drawnBoxesProblem`: a skeleton's box model
+ * may not read drawn boxes (several skeletons: they belong to none of them).
  */
 export function buildSkeletonTrainingQueue(
   labels: Pick<Labels, "labeledFrames" | "skeletons">,
   settings: string | ((tag: string) => SkeletonEntrySettings),
-): SkeletonQueueEntry[] {
+  drawnBoxesProblem = true,
+): TargetQueueEntry[] {
   return exportableSkeletons(labels).map((skeleton) => {
     let userInstances = 0;
     let userFrames = 0;
@@ -105,7 +150,7 @@ export function buildSkeletonTrainingQueue(
     const modelType = own.modelType;
     const nodeCount = skeleton.nodes.length;
     let problem: string | null = null;
-    if (BOX_TYPES.has(modelType) && own.drawnBoxes) {
+    if (drawnBoxesProblem && BOX_TYPES.has(modelType) && own.drawnBoxes) {
       problem = "Drawn boxes belong to no skeleton: set Training boxes to boxes around poses.";
     } else if (userInstances === 0) {
       problem = "No user-labeled instances.";
@@ -121,20 +166,104 @@ export function buildSkeletonTrainingQueue(
         : nodeCount > 1 && modelType === "centroid"
           ? `Centroid Only predicts one point per animal, not its ${nodeCount} nodes; the Inference panel runs it only for 1-node skeletons.`
           : null;
-    return { skeleton, name, tag, nodeCount, modelType, userInstances, userFrames, problem, warning };
+    return {
+      kind: "skeleton" as const,
+      skeleton,
+      name,
+      tag,
+      nodeCount,
+      modelType,
+      pipelineLabel: targetPipelineLabel(modelType),
+      classes: [],
+      categories: null,
+      userInstances,
+      userFrames,
+      problem,
+      warning,
+    };
   });
+}
+
+/**
+ * The box row: the drawn boxes as a target of their own (a detector), when
+ * the project has drawn boxes outside the ignore category; else null.
+ * `tag` is the row's tag (`boxes`, or `boxes_2` beside a skeleton tagged so).
+ */
+export function buildBoxTargetEntry(
+  labels: Labels,
+  own: SkeletonEntrySettings,
+  tag: string = BOX_TARGET_TAG,
+): TargetQueueEntry | null {
+  const classes = boxTargetClasses(labels);
+  if (classes.length === 0) return null;
+  // A picked class no box has any more drops out; none left = all.
+  const kept = own.categories?.filter((c) => classes.includes(c)) ?? null;
+  const categories = kept && kept.length > 0 && kept.length < classes.length ? kept : null;
+  const { boxes, frames } = boxTargetCounts(labels, categories ?? classes);
+  const modelType = own.modelType;
+  const task = pipelineForModelType(modelType as ModelType)?.task;
+  const problem =
+    task !== "boxes"
+      ? `The box row trains a box detector, not ${trainingModelTypeLabel(modelType)}.`
+      : boxes === 0
+        ? "No drawn boxes of the picked categories."
+        : null;
+  return {
+    kind: "boxes",
+    skeleton: null,
+    name: BOX_TARGET_NAME,
+    tag,
+    nodeCount: 0,
+    modelType,
+    pipelineLabel: targetPipelineLabel(modelType),
+    classes,
+    categories,
+    userInstances: boxes,
+    userFrames: frames,
+    problem,
+    warning: null,
+  };
+}
+
+/**
+ * Every target a project can train, in project order: one row per skeleton
+ * in use, then the box row (when there are drawn boxes). With one skeleton,
+ * its box models may read the drawn boxes (they can only be its animals').
+ */
+export function buildTargetTrainingQueue(
+  labels: Labels,
+  settings: (tag: string) => SkeletonEntrySettings,
+): TargetQueueEntry[] {
+  const skeletonRows = exportableSkeletons(labels).length;
+  const rows = buildSkeletonTrainingQueue(labels, settings, skeletonRows > 1);
+  const tags = new Set(rows.map((r) => r.tag));
+  let tag = BOX_TARGET_TAG;
+  for (let n = 2; tags.has(tag); n++) tag = `${BOX_TARGET_TAG}_${n}`;
+  const box = buildBoxTargetEntry(labels, settings(tag), tag);
+  return box ? [...rows, box] : rows;
+}
+
+/**
+ * Whether the Training panel trains by rows: several skeletons in use, or one
+ * skeleton with user instances next to drawn boxes (a box row of its own).
+ */
+export function hasSeveralTargets(entries: readonly TargetQueueEntry[]): boolean {
+  const skeletons = entries.filter((e) => e.kind === "skeleton");
+  return skeletons.length > 1 || (entries.some((e) => e.kind === "boxes") && skeletons.some((e) => e.userInstances > 0));
 }
 
 /**
  * The queue's runs for the picked entries, in the given order, each with
  * its own settings when `configFor` gives them.
  */
-export function skeletonRunsFor(
-  entries: readonly SkeletonQueueEntry[],
+export function targetRunsFor(
+  entries: readonly TargetQueueEntry[],
   configFor?: (tag: string) => TrainingConfig | undefined,
-): SkeletonRun[] {
+): TargetRun[] {
   return entries.map((e, index) => ({
+    kind: e.kind,
     skeleton: e.skeleton,
+    categories: e.kind === "boxes" ? e.categories : null,
     name: e.name,
     tag: e.tag,
     index,
@@ -182,13 +311,13 @@ export function skeletonRunName(base: string, tag: string, userTyped: boolean): 
  * node, else null (sleap-nn then centers on the instance's midpoint) — e.g. a
  * mouse "thorax" anchor on a 1-node pellet skeleton.
  */
-export function anchorPartForSkeleton(anchorPart: string | null, skeleton: Skeleton): string | null {
-  if (anchorPart === null) return null;
+export function anchorPartForSkeleton(anchorPart: string | null, skeleton: Skeleton | null): string | null {
+  if (anchorPart === null || !skeleton) return null;
   return skeleton.nodeNames.includes(anchorPart) ? anchorPart : null;
 }
 
 /** "mouse · Centroid" — the monitor label of one model of a skeleton's run. */
-export function skeletonModelLabel(run: Pick<SkeletonRun, "name"> | null | undefined, stage: string): string {
+export function skeletonModelLabel(run: Pick<TargetRun, "name"> | null | undefined, stage: string): string {
   return run ? `${run.name} · ${stage}` : stage;
 }
 
@@ -198,6 +327,8 @@ export type SkeletonQueueRunStatus = "pending" | "running" | "completed" | "fail
 export interface SkeletonQueueRunState {
   name: string;
   tag: string;
+  /** What the run trains (absent: a skeleton). */
+  kind?: TargetKind;
   status: SkeletonQueueRunStatus;
   /** Trained model folders (local runs; empty for remote ones). */
   modelDirs: string[];
@@ -253,7 +384,8 @@ export function skeletonQueueSummary(queue: SkeletonQueueState, liveModels: read
   const groups = skeletonQueueModelGroups(queue, liveModels);
   const done = groups.filter((g) => g.status === "completed");
   const models = done.reduce((n, g) => n + g.models.filter((m) => m.status === "completed").length, 0);
-  const head = `${models} model${models === 1 ? "" : "s"} for ${done.length} skeleton${done.length === 1 ? "" : "s"} trained.`;
+  const noun = queue.runs.some((r) => r.kind === "boxes") ? "target" : "skeleton";
+  const head = `${models} model${models === 1 ? "" : "s"} for ${done.length} ${noun}${done.length === 1 ? "" : "s"} trained.`;
   const left = groups.filter((g) => g.status !== "completed").map((g) => g.name);
   if (left.length === 0) return head;
   return `${head} ${joinNames(left)} ${left.length === 1 ? "was" : "were"} not trained.`;

@@ -1,9 +1,11 @@
 /**
- * The Training panel's "Skeletons to train" list on a project with several
- * skeletons (layout A): tick a skeleton to train it, its place in the
- * training order, its model type, and up/down buttons to reorder (the order
- * is set at training time, not saved). Below it, "Settings for [skeleton]"
- * picks whose Model Type & Configs, Data and Hyperparameters the panel shows.
+ * The Training panel's "Targets to train" list on a project with several
+ * targets (layout A): its skeletons, and the drawn boxes as a box-detector row
+ * of its own. Tick a row to train it, its place in the training order, its
+ * Task and Approach, and up/down buttons to reorder (the order is set at
+ * training time, not saved). The box row picks which box categories its
+ * detector learns (all by default). Below it, "Settings for [target]" picks
+ * whose Model Type & Configs, Data and Hyperparameters the panel shows.
  * While or after a queue runs, each row says how far its run got.
  */
 
@@ -13,8 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  trainingModelTypeLabel,
-  type SkeletonQueueEntry,
+  type TargetQueueEntry,
   type SkeletonQueueRunStatus,
   type SkeletonQueueState,
 } from "@/lib/skeletonTrainingQueue";
@@ -47,6 +48,7 @@ export function SkeletonQueueSection({
   entries,
   unpicked,
   onToggle,
+  onCategories,
   onMove,
   settingsTag,
   onShowSettings,
@@ -55,11 +57,13 @@ export function SkeletonQueueSection({
   disabled,
   workerFile,
 }: {
-  /** Every skeleton, in training order. */
-  entries: readonly SkeletonQueueEntry[];
-  /** Tags of skeletons the user unticked. */
+  /** Every target, in training order. */
+  entries: readonly TargetQueueEntry[];
+  /** Tags of targets not ticked. */
   unpicked: ReadonlySet<string>;
   onToggle: (tag: string, picked: boolean) => void;
+  /** The box row's classes changed (null: all of them). */
+  onCategories?: (tag: string, categories: string[] | null) => void;
   onMove: (tag: string, by: -1 | 1) => void;
   /** The skeleton whose settings the panel shows. */
   settingsTag: string | null;
@@ -76,18 +80,27 @@ export function SkeletonQueueSection({
   if (workerFile) {
     return (
       <p className="text-[10px] text-muted-foreground" data-testid="skeleton-queue-worker-file">
-        This project has several skeletons. A labels file on the worker is trained as it is; to
-        train each skeleton of this project, send this window&apos;s labels.
+        This project has several targets. A labels file on the worker is trained as it is; to
+        train each target of this project, send this window&apos;s labels.
       </p>
     );
   }
   const statusOf = (tag: string) => queue?.runs.find((r) => r.tag === tag)?.status ?? null;
-  const isPicked = (e: SkeletonQueueEntry) => !e.problem && !unpicked.has(e.tag);
+  const isPicked = (e: TargetQueueEntry) => !e.problem && !unpicked.has(e.tag);
   const picked = entries.filter(isPicked);
   const shown = entries.find((e) => e.tag === settingsTag) ?? null;
+  const hasBoxRow = entries.some((e) => e.kind === "boxes");
+  const toggleClass = (e: TargetQueueEntry, c: string, on: boolean) => {
+    const current = e.categories ?? e.classes;
+    const next = on ? e.classes.filter((x) => x === c || current.includes(x)) : current.filter((x) => x !== c);
+    if (next.length === 0) return; // a detector learns at least one class
+    onCategories?.(e.tag, next.length === e.classes.length ? null : next);
+  };
   return (
     <div className="space-y-1.5" data-testid="skeleton-queue">
-      <span className="text-[10px] font-medium text-muted-foreground">Skeletons to train</span>
+      <span className="text-[10px] font-medium text-muted-foreground">
+        {hasBoxRow ? "Targets to train" : "Skeletons to train"}
+      </span>
       <ul className="space-y-0.5 rounded-md border border-border p-1">
         {entries.map((e, i) => {
           const status = statusOf(e.tag);
@@ -110,13 +123,16 @@ export function SkeletonQueueSection({
                 </span>
                 <span className={on ? "text-foreground" : "text-muted-foreground"}>{e.name}</span>
                 <span className="text-[10px] text-muted-foreground">
-                  {e.nodeCount} node{e.nodeCount === 1 ? "" : "s"}
+                  {e.kind === "boxes"
+                    ? `${e.userInstances} box${e.userInstances === 1 ? "" : "es"}`
+                    : `${e.nodeCount} node${e.nodeCount === 1 ? "" : "s"}`}
                 </span>
                 <span
                   className="rounded bg-muted px-1 text-[10px] text-muted-foreground"
                   data-testid={`skeleton-queue-type-${e.tag}`}
+                  title="Task · Approach"
                 >
-                  {trainingModelTypeLabel(e.modelType)}
+                  {e.pipelineLabel}
                 </span>
                 {status ? (
                   <span
@@ -151,6 +167,32 @@ export function SkeletonQueueSection({
                   </span>
                 )}
               </div>
+              {e.kind === "boxes" && e.classes.length > 0 && (
+                <div
+                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-9 text-[10px] text-muted-foreground"
+                  data-testid={`skeleton-queue-categories-${e.tag}`}
+                >
+                  <span className="flex items-center gap-1">
+                    Learns
+                    <HelpTooltip text="The box categories this detector learns (sleap-nn's fixed categories). Boxes of other categories are left out of its training. All of them by default." />
+                  </span>
+                  {e.classes.map((c) => {
+                    const on = (e.categories ?? e.classes).includes(c);
+                    return (
+                      <label key={c} className="flex items-center gap-1">
+                        <Checkbox
+                          className="h-3 w-3"
+                          checked={on}
+                          disabled={disabled || (on && (e.categories ?? e.classes).length === 1)}
+                          onCheckedChange={(v) => toggleClass(e, c, v === true)}
+                          aria-label={`Learn ${c}`}
+                        />
+                        {c}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
               {e.problem && <p className="pl-9 text-[10px] text-yellow-400">{e.problem}</p>}
               {!e.problem && e.warning && on && (
                 <p className="pl-9 text-[10px] text-yellow-400" data-testid={`skeleton-queue-warning-${e.tag}`}>
@@ -165,7 +207,7 @@ export function SkeletonQueueSection({
         <div className="flex items-center gap-1.5">
           <span className="shrink-0 text-[10px] text-muted-foreground flex items-center gap-1">
             Settings for
-            <HelpTooltip text={`Model Type, Data and Hyperparameters below are ${shown ? `${shown.name}'s` : "this skeleton's"}. Where it runs and the labels file are shared. Each skeleton trains on its own instances. Inference after training is off: predict with the Inference panel afterwards.`} />
+            <HelpTooltip text={`Model Type, Data and Hyperparameters below are ${shown ? `${shown.name}'s` : "this target's"}. Where it runs and the labels file are shared. Each target trains on its own labels. On this computer, each run then predicts with its own models, and its predictions replace only that target's; on a worker, predict with the Inference panel afterwards.`} />
           </span>
           <Select value={settingsTag ?? undefined} onValueChange={onShowSettings} disabled={disabled}>
             <SelectTrigger className="h-7 text-xs" data-testid="skeleton-settings-select">
@@ -174,7 +216,7 @@ export function SkeletonQueueSection({
             <SelectContent>
               {picked.map((e) => (
                 <SelectItem key={e.tag} value={e.tag}>
-                  {e.name} · {trainingModelTypeLabel(e.modelType)}
+                  {e.name} · {e.pipelineLabel}
                 </SelectItem>
               ))}
             </SelectContent>

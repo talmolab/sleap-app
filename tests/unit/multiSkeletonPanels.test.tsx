@@ -9,7 +9,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 import { useAppStore } from "@/stores/appStore";
 import { useConnectStore } from "@/stores/connectStore";
 import { emptyModelProgress, useTrainingStore } from "@/stores/trainingStore";
-import type { Labels } from "@talmolab/sleap-io.js";
+import { BoundingBox, type Labels } from "@talmolab/sleap-io.js";
 import {
   makeDuplicateSkeletonProject,
   makeTwoSkeletonProject,
@@ -48,8 +48,8 @@ describe("Training panel on a multi-skeleton project", () => {
   it("lists the skeletons to train with their order and own model types (layout A)", async () => {
     renderWith(makeTwoSkeletonProject().labels);
     // The 1-node pellet starts as Centroid Only; the mouse keeps the panel's model type.
-    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Centroid Only"));
-    expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Top-Down");
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Poses · Centroid Only"));
+    expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Poses · Top-Down");
     expect(screen.getByTestId("skeleton-queue-position-mouse").textContent).toBe("1");
     expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("2");
     expect(screen.getByText(/\(2 skeletons, 3 models\)/)).toBeTruthy();
@@ -110,10 +110,47 @@ describe("Training panel on a multi-skeleton project", () => {
 
 describe("store-level guard", () => {
   // The panel isn't the only way in (menu, Connect): the store refuses too.
-  // A single run would read every skeleton; the queue passes `skeletonRun`.
+  // A single run would read every skeleton; the queue passes `targetRun`.
   it("startTraining without a skeleton run refuses on a multi-skeleton project", async () => {
     useAppStore.getState().setLabels(makeTwoSkeletonProject().labels, "p.slp");
     await useTrainingStore.getState().startTraining();
     expect(useTrainingStore.getState().status).toBe("idle");
+  });
+});
+
+describe("Training panel: the box row", () => {
+  /** One mouse skeleton with poses, plus pellet and cup boxes. */
+  function mouseAndBoxes(): Labels {
+    const { labels } = makeTwoSkeletonProject();
+    for (const lf of labels.labeledFrames) lf.instances = lf.instances.filter((i) => i.skeleton.name === "mouse");
+    labels.skeletons.splice(1, 1);
+    labels.labeledFrames[0].bboxes.push(BoundingBox.fromXywh(10, 10, 20, 20, { category: "pellet" }));
+    labels.labeledFrames[1].bboxes.push(BoundingBox.fromXywh(50, 10, 20, 20, { category: "cup" }));
+    return labels;
+  }
+
+  it("beside one skeleton it starts unticked (one run, as before); ticking it queues two targets", async () => {
+    renderWith(mouseAndBoxes());
+    expect(screen.getByText("Targets to train")).toBeTruthy();
+    expect(screen.getByTestId("skeleton-queue-boxes")).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-boxes").textContent).toBe("Boxes · Box Detector"));
+    expect(screen.getByTestId("skeleton-queue-position-boxes").textContent).toBe("–");
+    expect(screen.queryByText(/2 targets/)).toBeNull();
+    fireEvent.click(screen.getByLabelText("Train Boxes"));
+    expect(screen.getByTestId("skeleton-queue-position-boxes").textContent).toBe("2");
+    expect(screen.getByText(/\(2 targets, 3 models\)/)).toBeTruthy();
+  });
+
+  it("picks the categories its detector learns (all by default, at least one)", () => {
+    renderWith(mouseAndBoxes());
+    const row = screen.getByTestId("skeleton-queue-categories-boxes");
+    expect(row.textContent).toContain("pellet");
+    expect(row.textContent).toContain("cup");
+    fireEvent.click(screen.getByLabelText("Learn cup"));
+    expect(useTrainingStore.getState().skeletonSettings.boxes?.categories).toEqual(["pellet"]);
+    // The last one left can't be unticked.
+    expect((screen.getByLabelText("Learn pellet") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText("Learn cup"));
+    expect(useTrainingStore.getState().skeletonSettings.boxes?.categories).toBeNull();
   });
 });

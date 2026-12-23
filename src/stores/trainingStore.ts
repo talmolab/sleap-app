@@ -43,7 +43,7 @@ import {
 import type { InferenceConfig, PendingRemoteMerge } from "@/stores/inferenceStore";
 import { mergeOptionsFor, perVideoProjectTarget } from "@/platform/inferenceArgs";
 import { TRACKER_OPTION_DEFAULTS } from "@/lib/trackerOptions";
-import { isBboxHeadKey } from "@/lib/bboxModels";
+import { isBboxHeadKey, setDetectorCategories } from "@/lib/bboxModels";
 import {
   DEFAULT_EMBEDDING_SETTINGS,
   EMBEDDING_HEAD_KEY,
@@ -84,7 +84,7 @@ import type {
   SkeletonQueueRunState,
   SkeletonQueueRunStatus,
   SkeletonQueueState,
-  SkeletonRun,
+  TargetRun,
 } from "@/lib/skeletonTrainingQueue";
 import {
   applyReusePins,
@@ -816,8 +816,8 @@ export interface RemoteTrainingOptions {
   postInference?: PostTrainingInferenceSettings;
   /** Explicit user override to allow a 5–50 MB inline upload over a relayed iroh path. */
   allowRelayedOverride?: boolean;
-  /** One skeleton's run of a multi-skeleton queue ("window" labels only); see skeletonTrainingQueue.ts. */
-  skeletonRun?: SkeletonRun;
+  /** One target's run of a queue ("window" labels only); see skeletonTrainingQueue.ts. */
+  targetRun?: TargetRun;
 }
 
 export interface RelayBlockedUpload {
@@ -874,8 +874,8 @@ export interface LocalTrainingOptions {
   useExportedForInference?: boolean;
   /** Max epochs for every model of THIS run only (an AI app's request); the saved configs keep theirs. */
   maxEpochs?: number;
-  /** One skeleton's run of a multi-skeleton queue (open project only); see skeletonTrainingQueue.ts. */
-  skeletonRun?: SkeletonRun;
+  /** One target's run of a queue (open project only); see skeletonTrainingQueue.ts. */
+  targetRun?: TargetRun;
 }
 
 /** `config` with every model's max epochs set to `n`, for one run. */
@@ -1082,9 +1082,11 @@ interface TrainingState {
   /** Replace one skeleton's settings (the shown one's go to `config`). */
   patchSkeletonConfig: (tag: string, config: TrainingConfig) => void;
   setSkeletonOrder: (order: string[]) => void;
+  /** The box row's classes (null: every drawn category). */
+  setTargetCategories: (tag: string, categories: string[] | null) => void;
   startSkeletonQueue: (
-    runs: SkeletonRun[],
-    opts?: Omit<RemoteTrainingOptions, "skeletonRun"> | Omit<LocalTrainingOptions, "skeletonRun">,
+    runs: TargetRun[],
+    opts?: Omit<RemoteTrainingOptions, "targetRun"> | Omit<LocalTrainingOptions, "targetRun">,
   ) => Promise<void>;
   /**
    * Stop Early: gracefully stop the model training now (keep its best
@@ -2337,6 +2339,8 @@ let dryRunSeq = 0;
 /** One skeleton's own training settings (several skeletons). */
 export interface SkeletonTrainingSettings {
   config: TrainingConfig;
+  /** The box row's picked classes (null/absent: every drawn category). */
+  categories?: string[] | null;
   /** The skeleton whose settings this one started from ("Started from mouse's settings"), or null. */
   startedFrom: string | null;
 }
@@ -2346,6 +2350,8 @@ export interface SkeletonSettingsEntry {
   tag: string;
   name: string;
   nodeCount: number;
+  /** The box row (drawn boxes; absent: a skeleton). */
+  kind?: "skeleton" | "boxes";
 }
 
 /** A copy of `config` that edits to one skeleton's settings can't reach another's. */
@@ -2366,6 +2372,36 @@ export function copyTrainingConfig(config: TrainingConfig): TrainingConfig {
  */
 export function centroidOnlyConfig(from: TrainingConfig): TrainingConfig {
   return { ...from, modelType: "centroid", configs: [] };
+}
+
+/**
+ * The box row's settings: a Box Detector with no config yet (the panel loads
+ * its preset), sharing `from`'s labels files.
+ */
+export function boxDetectorConfig(from: TrainingConfig): TrainingConfig {
+  return { ...from, modelType: "bbox", configs: [] };
+}
+
+/**
+ * A box row's run settings: its detector reads the drawn boxes
+ * (`bbox_source: bboxes`) and learns `categories` (sleap-nn's fixed classes,
+ * so boxes of other categories are skipped), or every drawn category (`null`).
+ */
+export function boxTargetRunConfig(config: TrainingConfig, categories: readonly string[] | null): TrainingConfig {
+  return {
+    ...config,
+    configs: config.configs.map((c) => {
+      if (!isBboxHeadKey(c.modelType)) return c;
+      let content = c.content;
+      try {
+        const doc = yaml.load(c.content);
+        if (setDetectorCategories(doc, categories)) content = yaml.dump(doc, { lineWidth: -1 });
+      } catch {
+        // An unreadable config is reported when the run builds its YAML.
+      }
+      return { ...c, content, hyperparams: { ...c.hyperparams, bboxSource: "bboxes" } };
+    }),
+  };
 }
 
 /**
@@ -3031,22 +3067,25 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // One sleap-nn subprocess at a time: Cancel kills whichever is running.
     if (get().dryRun?.status === "running") return;
     const remoteOpts = opts && "remote" in opts ? opts : undefined;
-    // One skeleton's run of a multi-skeleton queue: trains on a copy of the
-    // project with only that skeleton's instances (see skeletonTrainingQueue.ts).
-    const skeletonRun = opts?.skeletonRun ?? null;
+    // One target's run of a queue (a skeleton, or the drawn boxes): trains on
+    // a copy of the project with only that target's labels (see
+    // skeletonTrainingQueue.ts and targetTrainingCopy.ts).
+    const targetRun = opts?.targetRun ?? null;
     // A single run reads the whole project: refuse one that really uses
     // several different skeletons (a worker-side file is its own).
-    if (!skeletonRun && remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
+    if (!targetRun && remoteOpts?.labelsSource !== "worker-file" && (await blockedByMultiSkeleton("Training"))) return;
     const localOpts = opts && !("remote" in opts) ? opts as LocalTrainingOptions : undefined;
     // A skeleton's run trains with that skeleton's own settings.
-    let config = withRunMaxEpochs(skeletonRun?.config ?? get().config, localOpts?.maxEpochs);
-    const skq = skeletonRun ? await import("@/lib/skeletonTrainingQueue") : null;
-    if (skeletonRun && skq) {
+    let config = withRunMaxEpochs(targetRun?.config ?? get().config, localOpts?.maxEpochs);
+    // The box row learns its picked classes from the drawn boxes.
+    if (targetRun?.kind === "boxes") config = boxTargetRunConfig(config, targetRun.categories);
+    const skq = targetRun ? await import("@/lib/skeletonTrainingQueue") : null;
+    if (targetRun && skq) {
       const problem =
         remoteOpts?.labelsSource === "worker-file" || (!remoteOpts && config.trainingLabelsPath)
-          ? "Training one skeleton at a time needs this window's labels, not a separate labels file."
+          ? "Training one target at a time needs this window's labels, not a separate labels file."
           : config.configs.some((c) => c.reuse?.model)
-            ? "Reusing a trained model isn't supported when training several skeletons: uncheck \"Use a trained model\"."
+            ? "Reusing a trained model isn't supported when training several targets: uncheck \"Use a trained model\"."
             : null;
       if (problem) {
         set({ status: "error", error: problem });
@@ -3057,7 +3096,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       config = {
         ...config,
         configs: config.configs.map((c) => {
-          const anchorPart = skq.anchorPartForSkeleton(c.hyperparams.anchorPart, skeletonRun.skeleton);
+          const anchorPart = skq.anchorPartForSkeleton(c.hyperparams.anchorPart, targetRun.skeleton);
           return anchorPart === c.hyperparams.anchorPart ? c : { ...c, hyperparams: { ...c.hyperparams, anchorPart } };
         }),
       };
@@ -3075,7 +3114,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           import("@/lib/jobLabelsFile"),
         ]);
       const readsOpenProject =
-        remoteOpts || skeletonRun
+        remoteOpts || targetRun
           ? true
           : (await localTrainingLabelsPath(config)) === useAppStore.getState().projectPath;
       const readsSlp3 = remoteOpts
@@ -3088,7 +3127,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     // Local sleap-nn reads the labels file from disk; don't let it silently
     // train on a stale project file while the window holds unsaved labels.
     // (A skeleton's run reads a copy written from this window's labels.)
-    if (!remoteOpts && !skeletonRun) {
+    if (!remoteOpts && !targetRun) {
       const { confirmSaveBeforeRun } = await import("@/lib/unsavedGuard");
       if (!(await confirmSaveBeforeRun(await localTrainingLabelsPath(config), "training"))) return;
     }
@@ -3108,7 +3147,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const cf = config.configs.find((c) => c.slot === slot);
       const stage = getSlotLabel(slot, config.modelType).replace(" Config", "");
       return {
-        ...emptyModelProgress(skq?.skeletonModelLabel(skeletonRun, stage) ?? stage, cf?.hyperparams.maxEpochs ?? 100),
+        ...emptyModelProgress(skq?.skeletonModelLabel(targetRun, stage) ?? stage, cf?.hyperparams.maxEpochs ?? 100),
         plateauPatience: cf?.hyperparams.earlyStoppingPatience ?? null,
         plateauMinDelta: cf?.hyperparams.plateauMinDelta ?? null,
       };
@@ -3129,10 +3168,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       pipelineModelDirs: [],
       pipelineExportDir: null,
       // A queue keeps one log across its skeletons' runs.
-      log: skeletonRun
+      log: targetRun
         ? appendLog(
-            skeletonRun.index > 0 ? get().log : reusedLines,
-            `── ${skeletonRun.name}: skeleton ${skeletonRun.index + 1} of ${skeletonRun.total} ──`,
+            targetRun.index > 0 ? get().log : reusedLines,
+            `── ${targetRun.name}: ${targetRun.kind === "boxes" ? "target" : "skeleton"} ${targetRun.index + 1} of ${targetRun.total} ──`,
           )
         : reusedLines,
       remoteDownload: null,
@@ -3140,7 +3179,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       postTrainingInference: null,
       dryRun: null,
       // A single run drops a finished queue's summary.
-      ...(skeletonRun ? {} : { skeletonQueue: null }),
+      ...(targetRun ? {} : { skeletonQueue: null }),
     });
 
     if (remoteOpts?.remote) {
@@ -3259,8 +3298,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       // A skeleton's run sends (and names, sizes and counts from) a copy
       // with only that skeleton's instances.
       const labels =
-        skeletonRun && projectLabels
-          ? (await import("@/lib/multiSkeletonInference")).labelsForSkeleton(projectLabels, skeletonRun.skeleton)
+        targetRun && projectLabels
+          ? (await import("@/lib/targetTrainingCopy")).trainingCopyForTarget(projectLabels, targetRun)
           : projectLabels;
 
       const { projectTag } = await import("@/lib/projectTag");
@@ -3329,7 +3368,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           activeRemoteHeaders,
           // The worker can't filter a downloaded file to one skeleton: a
           // skeleton's run always sends its own copy, like unsaved edits.
-          hasChanges: hasChanges || !!skeletonRun,
+          hasChanges: hasChanges || !!targetRun,
           workerFeatures: wInfo?.features,
           visibility,
           workerCantReadSlp3: projectFileIsFormat3(labels) && !sleapNnSupportsSlp3(wInfo?.sleapNnVersion),
@@ -3497,10 +3536,10 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
             c.content,
             {
               ...c.hyperparams,
-              runName: skq && skeletonRun
+              runName: skq && targetRun
                 ? skq.skeletonRunName(
                     resolveRemoteRunName(c.hyperparams, c.modelType, labels, { runTimestamp }),
-                    skeletonRun.tag,
+                    targetRun.tag,
                     !!c.hyperparams.runName,
                   )
                 : resolveRemoteRunName(c.hyperparams, c.modelType, labels, { runTimestamp }),
@@ -3811,13 +3850,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
       const { useAppStore: appStoreForCopy } = await import("@/stores/appStore");
       const projectLabelsNow = appStoreForCopy.getState().labels;
       const skeletonLabels =
-        skeletonRun && projectLabelsNow
-          ? (await import("@/lib/multiSkeletonInference")).labelsForSkeleton(projectLabelsNow, skeletonRun.skeleton)
+        targetRun && projectLabelsNow
+          ? (await import("@/lib/targetTrainingCopy")).trainingCopyForTarget(projectLabelsNow, targetRun)
           : null;
       const labelsCopy = createJobLabelsCopy(
         "training",
         (line) => set((s) => ({ log: appendLog(s.log, line) })),
-        skeletonRun && skeletonLabels ? { labels: skeletonLabels, name: skeletonRun.name } : undefined,
+        targetRun && skeletonLabels ? { labels: skeletonLabels, name: targetRun.name } : undefined,
       );
       let dataLabelsPath: string;
       try {
@@ -3827,7 +3866,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         set({
           status: "error",
           error: skeletonLabels
-            ? `Couldn't write the “${skeletonRun?.name}” copy of the project for training: ${err instanceof Error ? err.message : String(err)}`
+            ? `Couldn't write the “${targetRun?.name}” copy of the project for training: ${err instanceof Error ? err.message : String(err)}`
             : `Couldn't write a 2.x copy of the project for training: ${err instanceof Error ? err.message : String(err)}`,
         });
         return;
@@ -4001,8 +4040,8 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
           const prepared = prepareLocalRun(cf, localLabels, localSizeStats, config);
           const { configYaml } = prepared;
           const baseRunName =
-            skq && skeletonRun
-              ? skq.skeletonRunName(prepared.runName, skeletonRun.tag, !!cf.hyperparams.runName)
+            skq && targetRun
+              ? skq.skeletonRunName(prepared.runName, targetRun.tag, !!cf.hyperparams.runName)
               : prepared.runName;
           const runName = await resolveLocalRunName(modelDir, baseRunName);
           if (runName !== baseRunName) {
@@ -4284,7 +4323,20 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
               // As inference does: a box detector excluding labeled frames
               // leaves the frames with drawn boxes as they are.
               const { skipUserLabeled } = mergeOptionsFor(inferenceConfig);
-              await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skipUserLabeled });
+              // A queue row's predictions replace only its own target's: its
+              // skeleton's poses, or the box row's categories (one combined
+              // predictions set for the project).
+              const scope =
+                targetRun?.kind === "boxes"
+                  ? {
+                      boxCategories:
+                        targetRun.categories ??
+                        (await import("@/lib/targetTrainingCopy")).boxTargetClasses(useAppStore.getState().labels),
+                    }
+                  : targetRun?.skeleton
+                    ? { skeleton: targetRun.skeleton }
+                    : {};
+              await commandContext.execute(MergePredictions, { predictions, mode, videoTarget, skipUserLabeled, ...scope });
             };
 
             // Run inference; if it targeted the exported model and failed, retry
@@ -4400,18 +4452,23 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     let config = st.config;
     if (!shown || !entries.some((e) => e.tag === shown)) {
       // The panel's settings become the first skeleton with a body's.
-      const first = entries.find((e) => e.nodeCount > 1) ?? entries[0];
+      const skeletons = entries.filter((e) => e.kind !== "boxes");
+      const first = skeletons.find((e) => e.nodeCount > 1) ?? skeletons[0] ?? entries[0];
       shown = first.tag;
-      config = map[first.tag]?.config ?? (first.nodeCount === 1 ? centroidOnlyConfig(config) : config);
+      config =
+        map[first.tag]?.config ??
+        (first.kind === "boxes" ? boxDetectorConfig(config) : first.nodeCount === 1 ? centroidOnlyConfig(config) : config);
       map[first.tag] = { config, startedFrom: map[first.tag]?.startedFrom ?? null };
     }
     const shownName = entries.find((e) => e.tag === shown)?.name ?? shown;
     for (const e of entries) {
       if (map[e.tag]) continue;
       map[e.tag] =
-        e.nodeCount === 1
-          ? { config: centroidOnlyConfig(config), startedFrom: null }
-          : { config: copyTrainingConfig(config), startedFrom: shownName };
+        e.kind === "boxes"
+          ? { config: boxDetectorConfig(config), startedFrom: null }
+          : e.nodeCount === 1
+            ? { config: centroidOnlyConfig(config), startedFrom: null }
+            : { config: copyTrainingConfig(config), startedFrom: shownName };
     }
     const tags = entries.map((e) => e.tag);
     const order = [...st.skeletonOrder.filter((t) => tags.includes(t)), ...tags.filter((t) => !st.skeletonOrder.includes(t))];
@@ -4444,9 +4501,18 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
 
   setSkeletonOrder: (order) => set({ skeletonOrder: order }),
 
+  setTargetCategories: (tag, categories) => {
+    const st = get();
+    const cur = st.skeletonSettings[tag];
+    if (!cur) return;
+    set({ skeletonSettings: { ...st.skeletonSettings, [tag]: { ...cur, categories } } });
+  },
+
   startSkeletonQueue: async (runs, opts) => {
     if (runs.length === 0 || get().status === "running" || get().dryRun?.status === "running") return;
     skeletonQueueStopRequested = false;
+    const remote = !!opts && "remote" in opts;
+    const predicting = !remote && !!opts?.inferenceTarget && opts.inferenceTarget !== "nothing";
     const update = (i: number, status: SkeletonQueueRunStatus, result?: Partial<SkeletonQueueRunState>) =>
       set((s) => ({
         skeletonQueue: s.skeletonQueue && {
@@ -4467,6 +4533,7 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
         runs: runs.map((r) => ({
           name: r.name,
           tag: r.tag,
+          kind: r.kind,
           status: "pending" as const,
           modelDirs: [],
           pipelineDirs: [],
@@ -4476,10 +4543,15 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     });
     for (let i = 0; i < runs.length; i++) {
       update(i, "running");
-      // Post-training inference is per project, not per skeleton: off here
-      // (the Inference panel runs each skeleton's model afterwards).
+      // Local: each run predicts with its own models on its own target's
+      // copy, merged into the project as that target's predictions only.
+      // Remote: off (the Inference panel runs each target's model afterwards).
       const before = get().startedAt;
-      await get().startTraining({ ...opts, inferenceTarget: "nothing", skeletonRun: runs[i] });
+      await get().startTraining({
+        ...opts,
+        inferenceTarget: remote ? "nothing" : (opts?.inferenceTarget ?? "nothing"),
+        targetRun: runs[i],
+      });
       const { startedAt } = get();
       // An early return (a declined confirm) leaves the previous run's status.
       const started = startedAt !== before;
@@ -4518,6 +4590,13 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     skeletonQueueStopRequested = false;
     // Results cover every skeleton: View Metrics and Export get all their models.
     const queue = get().skeletonQueue;
+    if (queue && predicting) {
+      const trained = queue.runs.filter((r) => r.status === "completed").map((r) => r.name);
+      if (trained.length > 1) {
+        const names = `${trained.slice(0, -1).join(", ")} and ${trained[trained.length - 1]}`;
+        set((s) => ({ log: appendLog(s.log, `— ${names} predictions are in the project, each replacing only its own.`) }));
+      }
+    }
     if (queue) {
       set({
         modelOutputDirs: queue.runs.flatMap((r) => r.modelDirs),

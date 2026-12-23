@@ -16,7 +16,7 @@ import {
   skeletonQueueModelGroups,
   skeletonQueueSummary,
   skeletonRunName,
-  skeletonRunsFor,
+  targetRunsFor,
   stopEarlyNextSkeleton,
   type SkeletonQueueRunStatus,
   type SkeletonQueueState,
@@ -122,7 +122,7 @@ describe("per-skeleton run naming and settings", () => {
 
   it("numbers the runs of the picked skeletons", () => {
     const { labels } = makeTwoSkeletonProject();
-    const runs = skeletonRunsFor(buildSkeletonTrainingQueue(labels, "top_down"));
+    const runs = targetRunsFor(buildSkeletonTrainingQueue(labels, "top_down"));
     expect(runs.map((r) => [r.name, r.index, r.total])).toEqual([
       ["mouse", 0, 2],
       ["pellet", 1, 2],
@@ -158,18 +158,27 @@ describe("startSkeletonQueue", () => {
     return calls;
   }
 
-  const runs = () => skeletonRunsFor(buildSkeletonTrainingQueue(makeTwoSkeletonProject().labels, "top_down"));
+  const runs = () => targetRunsFor(buildSkeletonTrainingQueue(makeTwoSkeletonProject().labels, "top_down"));
 
-  it("runs every skeleton in order, with inference off and its skeleton", async () => {
+  it("runs every skeleton in order, each predicting for its own target on this computer", async () => {
     const calls = fakeStart(() => "completed");
     await useTrainingStore.getState().startSkeletonQueue(runs(), { inferenceTarget: "suggestions" });
-    expect(calls.map((c) => c?.skeletonRun?.name)).toEqual(["mouse", "pellet"]);
-    expect(calls.every((c) => c?.inferenceTarget === "nothing")).toBe(true);
+    expect(calls.map((c) => c?.targetRun?.name)).toEqual(["mouse", "pellet"]);
+    expect(calls.every((c) => c?.inferenceTarget === "suggestions")).toBe(true);
+    expect(useTrainingStore.getState().log.some((l) => l.includes("mouse and pellet predictions are in the project"))).toBe(true);
     const q = useTrainingStore.getState().skeletonQueue!;
     expect(q.runs.map((r) => [r.name, r.status, r.modelDirs])).toEqual([
       ["mouse", "completed", ["/models/run0"]],
       ["pellet", "completed", ["/models/run1"]],
     ]);
+  });
+
+  it("a remote queue runs no inference after training", async () => {
+    const calls = fakeStart(() => "completed");
+    await useTrainingStore
+      .getState()
+      .startSkeletonQueue(runs(), { remote: true, workerId: "w", labelsSource: "window", inferenceTarget: "suggestions" } as never);
+    expect(calls.every((c) => c?.inferenceTarget === "nothing")).toBe(true);
   });
 
   it("stops at a failed run; later skeletons are not run", async () => {
@@ -219,7 +228,7 @@ describe("startSkeletonQueue", () => {
     useTrainingStore.setState({
       startTraining: async (opts?: Opts) => {
         const i = n++;
-        const name = opts?.skeletonRun?.name ?? "?";
+        const name = opts?.targetRun?.name ?? "?";
         useTrainingStore.setState({
           status: "completed",
           startedAt: Date.now() + i + 1,
@@ -302,7 +311,7 @@ describe("training order", () => {
   it("gives each run its own settings when given", () => {
     const entries = buildSkeletonTrainingQueue(makeTwoSkeletonProject().labels, "top_down");
     const cfg = { modelType: "centroid" as const, configs: [], trainingLabelsPath: "", validationLabelsPath: "" };
-    const runs = skeletonRunsFor(entries, (tag) => (tag === "pellet" ? cfg : undefined));
+    const runs = targetRunsFor(entries, (tag) => (tag === "pellet" ? cfg : undefined));
     expect(runs[0].config).toBeUndefined();
     expect(runs[1].config).toBe(cfg);
   });
