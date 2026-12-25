@@ -29,7 +29,7 @@ and the panel.
 | Issue | What it means |
 |---|---|
 | **Duplicate** | Two instances on the same frame that are really the same animal — overlapping bounding boxes, or nodes sitting within a few pixels of each other |
-| **Incomplete frame** | Fewer instances than the project's typical (median) count — an animal was probably missed |
+| **Incomplete frame** | Fewer instances than the project's typical (median) count — an animal was probably missed. With several skeletons, each has its own count. Once frames are [marked done](labeling.md#frames-done-for-one-target) for a skeleton, only its done frames are checked, against the count on those frames |
 | **Negative frame** | A frame marked as containing no animals that nevertheless has instances on it |
 | **Sparse instance** | An instance with almost no visible nodes |
 | **Empty instance** | An instance with no visible nodes at all |

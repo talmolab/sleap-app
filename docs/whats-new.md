@@ -19,6 +19,9 @@ have.
   first-time mistakes, as you make them.
 - **[Per-track colors](guides/tracks.md#renaming-and-recoloring)** — pick the
   color of any track yourself.
+- **[Frames done for one target](guides/labeling.md#frames-done-for-one-target)**
+  — in a project with several skeletons or box categories, mark a frame
+  complete for one of them; its models train only on frames done for it.
 
 ## Finding mistakes
 

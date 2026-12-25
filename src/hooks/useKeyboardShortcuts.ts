@@ -56,6 +56,7 @@ import {
   DeleteInstanceAndTrack,
 } from "../commands";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
+import { toggleFrameDoneForCurrentTarget } from "@/lib/frameDoneUi";
 import { isNativeMenuShortcut } from "@/lib/menu/nativeMenuOwnership";
 import { handleQcReviewKey, qcOkTarget } from "@/stores/qcStore";
 import { handleProposalKey } from "@/lib/proposalReview";
@@ -474,6 +475,14 @@ export function useKeyboardShortcuts() {
         if (isTextInput(e)) return;
         e.preventDefault();
         void requestToggleNegativeFrame();
+      },
+
+      // Mark the frame done for the current target (D): the active skeleton, or
+      // the Box tool's category. Several targets only (it says so otherwise).
+      "mark done": (e) => {
+        if (isTextInput(e)) return;
+        e.preventDefault();
+        void toggleFrameDoneForCurrentTarget();
       },
 
       // Merge Instance (Shift+M): merge another user instance into the selected one.

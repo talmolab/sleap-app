@@ -24,6 +24,7 @@ import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
 import { frameHasContent } from "@/lib/frameLabeling";
+import { pruneDoneMarks, renameDoneTarget } from "@/lib/doneFrames";
 import { derivePoseBboxes, normalizeBboxPadding, poseBoxesUseLabeledPoints } from "@/lib/poseBboxes";
 import { baseName } from "@/lib/boxTools";
 import { CATEGORY_COLOR_KEY, CATEGORY_IGNORE_KEY, collapseRepeatedCategories, newCategoryColor } from "@/lib/boxCategories";
@@ -512,6 +513,8 @@ export const RenameBoxCategory: Command = {
       if (entry) entry.name = to;
       else ensureCategory(labels, to);
     }
+    // Frames marked done for it follow the new name (merged into `to`'s).
+    renameDoneTarget(labels, "category", from, to);
     ctx.pushUndoSnapshot(snapshot);
     categoriesTouched(ctx);
     if (ctx.state.defaultBboxCategory === from) ctx.state.set("defaultBboxCategory", to);
@@ -581,6 +584,9 @@ export const RemoveBoxCategory: Command = {
     if (params?.clearBoxes === true) {
       for (const lf of labels.labeledFrames) for (const b of lf.bboxes) if (b.category === name) b.category = "";
     }
+    // Done marks for a category the project no longer has are dropped (one
+    // that boxes still name is still a category).
+    pruneDoneMarks(labels);
     ctx.pushUndoSnapshot(snapshot);
     categoriesTouched(ctx);
     if (ctx.state.defaultBboxCategory === name) ctx.state.set("defaultBboxCategory", null);

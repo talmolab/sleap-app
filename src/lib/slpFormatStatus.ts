@@ -5,6 +5,7 @@
  * `@talmolab/sleap-io.js` in unit tests. Session-scoped WeakSets guarantee that
  * opening a new project starts fresh without storing anything in `appStore`.
  */
+import { DONE_FOR_KEY } from "@/lib/doneFrames";
 import * as sio from "@talmolab/sleap-io.js";
 import type {
   Format3Summary,
@@ -400,7 +401,12 @@ export function describeFormat3Features(summary: ProjectFormatSummary): string[]
     ["pred_points", "Predicted point metadata"],
   ];
   for (const [table, label] of tables) {
-    const keys = summary.metadataKeys?.[table] ?? [];
+    let keys = summary.metadataKeys?.[table] ?? [];
+    // The app's own per-target done marks (doneFrames.ts), said in words.
+    if (table === "frames" && keys.includes(DONE_FOR_KEY)) {
+      items.push("Frames marked done for a skeleton or box category");
+      keys = keys.filter((k) => k !== DONE_FOR_KEY);
+    }
     if (keys.length > 0) items.push(`${label}: ${keys.join(", ")}`);
   }
   if (summary.unknownColumns.length > 0) {

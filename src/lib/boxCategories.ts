@@ -43,7 +43,7 @@ export function projectCategories(labels: Labels | null): string[] {
     }
   };
   for (const c of labels.categories ?? []) add(c.name);
-  for (const lf of labels.labeledFrames) for (const b of lf.bboxes) add(b.category);
+  for (const lf of labels.labeledFrames ?? []) for (const b of lf.bboxes ?? []) add(b.category);
   return out;
 }
 

@@ -29,6 +29,7 @@ import {
 } from "@/lib/analyze/labelQcChirality";
 import { runBoxQc, type BoxFrame, type BoxIssueKind, type PlainBox } from "@/lib/analyze/labelQcBoxes";
 import { perSkeletonIncomplete } from "@/lib/analyze/labelQcSkeletons";
+import { markedTargets } from "@/lib/doneFrames";
 
 export type QcIssueKind =
   | "duplicate"
@@ -257,6 +258,12 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
     );
   }
 
+  // Skeleton names any frame is marked done for, project-wide.
+  const markedSkeletons = new Set(
+    [...markedTargets(labels as unknown as { labeledFrames: readonly { metadata?: Record<string, unknown> | null }[] })]
+      .filter((k) => k.startsWith("skeleton:"))
+      .map((k) => k.slice("skeleton:".length)),
+  );
   for (let v = 0; v < videos.length; v++) {
     const video = videos[v];
     const frames = [...labels.find({ video })];
@@ -267,7 +274,8 @@ export function runLabelQc(labels: Labels, opts: QcOptions = {}): QcFinding[] {
     const isNeg = (f: unknown) => Boolean((f as { isNegative?: boolean }).isNegative);
     const expected = medianCount(frames.filter((f) => !isNeg(f)).map((f) => f.userInstances.length));
     // Several skeletons (mice + pellets): an expected count per skeleton.
-    const bySkeleton = perSkeletonIncomplete(frames.filter((f) => !isNeg(f)));
+    // Skeletons with done marks use them (doneFrames.ts).
+    const bySkeleton = perSkeletonIncomplete(frames.filter((f) => !isNeg(f)), markedSkeletons);
 
     // Frame bounds for out-of-range (video.shape = [frames, height, width, channels]).
     const shape = (video as unknown as { shape: number[] | null }).shape;

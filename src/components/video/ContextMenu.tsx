@@ -37,6 +37,8 @@ import { cn } from "@/lib/utils";
 import { formatShortcut } from "@/lib/formatShortcut";
 import { currentShortcut } from "@/lib/shortcutPrefs";
 import { requestToggleNegativeFrame } from "@/lib/negativeFrame";
+import { isDoneFor } from "@/lib/doneFrames";
+import { currentDoneTarget, doneTargetLabel, toggleFrameDoneForCurrentTarget } from "@/lib/frameDoneUi";
 import type { InstancePlacementMethod } from "../../types";
 
 interface ContextMenuProps {
@@ -116,6 +118,9 @@ export function ContextMenu({
   const labeledFrame = useAppStore((s) => s.labeledFrame);
   const frameIsNegative = useAppStore((s) => s.labeledFrame?.isNegative ?? false);
   const clipboardInstance = useAppStore((s) => s.clipboardInstance);
+  // Several targets (skeletons, box categories): Mark Frame Done for the current one.
+  const doneTarget = useAppStore((s) => currentDoneTarget(s));
+  const frameIsDone = doneTarget !== null && isDoneFor(labeledFrame, doneTarget);
   // Instances need a skeleton with at least one node, else placement produces a
   // null instance. overlayVersion is bumped when the skeleton node count changes.
   useAppStore((s) => s.overlayVersion);
@@ -387,6 +392,17 @@ export function ContextMenu({
           void requestToggleNegativeFrame();
         }}
       />
+      {doneTarget && (
+        <ContextMenuItem
+          label={`Mark Frame Done for ${doneTargetLabel(doneTarget)}`}
+          shortcut={formatShortcut(currentShortcut("mark done"))}
+          active={frameIsDone}
+          onClick={() => {
+            onClose();
+            void toggleFrameDoneForCurrentTarget();
+          }}
+        />
+      )}
       </Frozen>
     </div>
   );

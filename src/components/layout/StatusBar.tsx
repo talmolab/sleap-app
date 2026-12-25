@@ -31,6 +31,7 @@ import { openPreferences } from "@/stores/preferencesStore";
 import { isTauri } from "../../platform/index";
 import { AiConnectedIndicator } from "./AiConnectedIndicator";
 import { SkeletonCountMarker } from "./SkeletonCountMarker";
+import { FrameDoneMarker } from "./FrameDoneMarker";
 import { computeStatusStats, formatLabeledCount, instancesToShowCount } from "@/lib/statusStats";
 import {
   describeFormat3Features,
@@ -306,6 +307,7 @@ export function StatusBar() {
                 </span>
               </>
             )}
+            <FrameDoneMarker />
             {frameRange && (
               <>
                 <Separator orientation="vertical" className="h-3.5" />

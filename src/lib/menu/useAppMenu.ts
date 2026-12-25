@@ -13,6 +13,8 @@ import { isTauri } from "@/lib/platform";
 import { usageDataEnabled } from "@/lib/analytics/consent";
 import { buildAppMenu, type MenuSnapshot } from "./appMenu";
 import { withUserShortcuts, withoutShortcuts } from "./menuShortcuts";
+import { isDoneFor } from "@/lib/doneFrames";
+import { currentDoneTarget, doneTargetLabel } from "@/lib/frameDoneUi";
 import type { AppMenu } from "./types";
 
 /**
@@ -33,6 +35,9 @@ export function pickInputs(s: AppState) {
     recentProjects: s.recentProjects,
     labels: s.labels,
     frameIsNegative: s.labeledFrame?.isNegative ?? false,
+    // Replaced on every done mark (see doneFrames.ts), so the check follows.
+    frameMetadata: s.labeledFrame?.metadata ?? null,
+    defaultBboxCategory: s.defaultBboxCategory,
     hasChanges: s.hasChanges,
     editSeq: s.editSeq,
     overlayVersion: s.overlayVersion,
@@ -104,6 +109,13 @@ function totalInstances(labels: MenuInputs["labels"], editSeq: number): number {
   return total;
 }
 
+/** The Mark Frame Done item's target and check, for a project with several targets. */
+function doneTargetFields(i: MenuInputs): Pick<MenuSnapshot, "doneTargetLabel" | "frameDoneForTarget"> {
+  const target = currentDoneTarget(i);
+  if (!target) return { doneTargetLabel: null, frameDoneForTarget: false };
+  return { doneTargetLabel: doneTargetLabel(target), frameDoneForTarget: isDoneFor({ metadata: i.frameMetadata }, target) };
+}
+
 /** What the menus show, from the store's current inputs. */
 export function snapshotFrom(i: MenuInputs): MenuSnapshot {
   const canUndo = commandContext.canUndo;
@@ -144,6 +156,7 @@ export function snapshotFrom(i: MenuInputs): MenuSnapshot {
     hiddenPanels: i.hiddenPanels,
     instanceInitMethod: i.instanceInitMethod,
     frameIsNegative: i.frameIsNegative,
+    ...doneTargetFields(i),
     hasFrameRange: i.frameRange !== null,
     totalLabeled: i.labels?.labeledFrames.length ?? 0,
     totalInstances: totalInstances(i.labels, i.editSeq),

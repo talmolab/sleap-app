@@ -29,6 +29,8 @@ import { toast } from "@/lib/notify";
 import { dirtyFrameTracker } from "@/lib/autosaveDirty";
 import { cn } from "@/lib/utils";
 import { frameHasUserLabels } from "@/lib/frameLabeling";
+import { isDoneFor, targetKey } from "@/lib/doneFrames";
+import { doneTargetLabel, projectTargetsAt } from "@/lib/frameDoneUi";
 import {
   Table,
   TableBody,
@@ -401,6 +403,12 @@ export function SuggestionsPanel({
 
   const suggestions = labels?.suggestions ?? [];
 
+  // Several targets (skeletons, box categories): list only the suggestions
+  // not done yet for one of them ("" = all). See doneFrames.ts.
+  const doneTargets = useMemo(() => projectTargetsAt(labels, editSeq), [labels, editSeq]);
+  const [notDoneFor, setNotDoneFor] = useState("");
+  const notDoneTarget = doneTargets.find((t) => targetKey(t) === notDoneFor) ?? null;
+
   // Compute scores and sort
   const sortedSuggestions = useMemo<SuggestionEntry[]>(() => {
     // Build data with indices and scores
@@ -440,13 +448,18 @@ export function SuggestionsPanel({
       return sortDir === "asc" ? cmp : -cmp;
     });
 
+    if (notDoneTarget) {
+      return withMeta.filter(
+        (e) => !isDoneFor(labels?.find({ video: e.suggestion.video, frameIdx: e.suggestion.frameIdx })[0], notDoneTarget),
+      );
+    }
     return withMeta;
     // editSeq is in the deps so hasLabels/score (and thus the % status line +
     // green dot) recompute when frames are labeled — labels is mutated in
     // place, so its reference alone won't trigger a recompute (cf. Seekbar).
     // videoRevision likewise covers filenames, which the video sort uses.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [suggestions, sortCol, sortDir, labels, editSeq, videoRevision]);
+  }, [suggestions, sortCol, sortDir, labels, editSeq, videoRevision, notDoneTarget]);
 
   // --- Row windowing: only the rows in view are rendered, with spacer rows
   // standing in for the rest (same approach as FramesPanel, #160). ---
@@ -1364,6 +1377,29 @@ export function SuggestionsPanel({
           Table's own overflow-x-auto wrapper, which otherwise counts as its
           own scroll container and steals the sticky thead's "nearest
           scrolling ancestor" — making sticky a no-op. */}
+      {doneTargets.length > 1 && suggestions.length > 0 && (
+        <div className="flex items-center gap-1.5 px-2 py-1 border-b border-border" data-testid="suggestions-done-filter">
+          <span className="text-xs text-muted-foreground shrink-0">Show</span>
+          <Select value={notDoneFor || "all"} onValueChange={(v) => setNotDoneFor(v === "all" ? "" : v)}>
+            <SelectTrigger className="h-7 text-xs flex-1" size="sm" aria-label="Show suggestions">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All suggestions</SelectItem>
+              {doneTargets.map((t) => (
+                <SelectItem key={targetKey(t)} value={targetKey(t)}>
+                  Not done for {doneTargetLabel(t)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {notDoneTarget && (
+            <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+              {sortedSuggestions.length} of {suggestions.length}
+            </span>
+          )}
+        </div>
+      )}
       <div
         ref={scrollRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}

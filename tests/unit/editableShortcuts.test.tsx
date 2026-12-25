@@ -158,6 +158,8 @@ describe("which actions can be rebound", () => {
       projectLoaded: true,
       hasInstance: true,
       trackNames: ["t1"],
+      // Mark Frame Done is listed only in a project with several targets.
+      doneTargetLabel: "mouse",
     });
     for (const [id, action] of Object.entries(MENU_SHORTCUT_ACTIONS)) {
       expect(EDITABLE_ACTIONS).toContain(action);
@@ -537,20 +539,20 @@ describe("shortcuts.yaml", () => {
 });
 
 describe("review fixes", () => {
-  // Fit used to be ⌘= only; bound to a plain D it must not fire while typing
+  // Fit used to be ⌘= only; bound to a plain G it must not fire while typing
   // (here in a text field), but still work on the canvas.
   it("doesn't run plain-key actions while typing in a text field", () => {
-    useAppStore.setState({ shortcutOverrides: { fit: ["KeyD"] } });
+    useAppStore.setState({ shortcutOverrides: { fit: ["KeyG"] } });
     renderHook(() => useKeyboardShortcuts());
     const input = document.createElement("input");
     document.body.appendChild(input);
     input.focus();
     const before = useAppStore.getState().fit;
-    const ev = new KeyboardEvent("keydown", { code: "KeyD", key: "d", bubbles: true, cancelable: true });
+    const ev = new KeyboardEvent("keydown", { code: "KeyG", key: "g", bubbles: true, cancelable: true });
     act(() => void input.dispatchEvent(ev));
     expect(useAppStore.getState().fit).toBe(before);
     expect(ev.defaultPrevented).toBe(false);
-    press("KeyD");
+    press("KeyG");
     expect(useAppStore.getState().fit).toBe(!before);
     input.remove();
   });

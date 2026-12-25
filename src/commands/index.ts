@@ -110,6 +110,7 @@ export {
   ToggleNodeVisibility,
   SetPointState,
   SetRecordMetadata,
+  SetFrameDone,
   MoveInstance,
   RotateInstance,
 } from "./editCommands";

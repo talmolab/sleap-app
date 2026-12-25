@@ -11,6 +11,7 @@ import type { Labels, PointMetadata } from "@talmolab/sleap-io.js";
 import { UpdateTopic } from "../types";
 import type { Command } from "./types";
 import type { CommandContext } from "./CommandContext";
+import { hasMarksFor, renameDoneTarget, skeletonTargetName } from "@/lib/doneFrames";
 import {
   SKELETON_TEMPLATES,
   type SkeletonTemplate,
@@ -787,7 +788,9 @@ function storeSkeletonUndo(
   ctx: CommandContext,
   commandName: string,
   before: SkeletonSnapshot,
-  _after: SkeletonSnapshot
+  _after: SkeletonSnapshot,
+  /** A frames snapshot taken before the command changed frames (else one is taken now). */
+  framesBefore?: ReturnType<CommandContext["takeAllFramesSnapshot"]>,
 ) {
   // We create a custom undo snapshot that, when restored, will also
   // restore the skeleton state. We piggyback on the allFrames snapshot
@@ -796,7 +799,7 @@ function storeSkeletonUndo(
   // Since CommandContext.restoreSnapshot doesn't know about skeleton,
   // we use pushUndoSnapshot with a special snapshot and override the
   // restore by storing the before state in a WeakMap.
-  const snapshot = ctx.takeAllFramesSnapshot(commandName);
+  const snapshot = framesBefore ?? ctx.takeAllFramesSnapshot(commandName);
 
   // Store skeleton state in the snapshot via the tracks field (hacky but works
   // without modifying CommandContext). We'll restore skeleton on undo by
@@ -1038,9 +1041,17 @@ export const RenameSkeletonCommand: Command = {
       return;
 
     const before = beginSkeletonEdit(ctx, skeleton);
+    // Frames marked done for it follow the new name. Their snapshot is taken
+    // first, so undo puts the old marks back along with the old name.
+    const oldName = skeletonTargetName(skeleton);
+    const framesBefore =
+      oldName && hasMarksFor(labels, { kind: "skeleton", name: oldName })
+        ? ctx.takeAllFramesSnapshot("RenameSkeleton")
+        : undefined;
     skeleton.name = newName;
+    if (framesBefore && oldName) renameDoneTarget(labels, "skeleton", oldName, newName);
     const after = takeSkeletonSnapshot(ctx, skeleton);
-    storeSkeletonUndo(ctx, "RenameSkeleton", before, after);
+    storeSkeletonUndo(ctx, "RenameSkeleton", before, after, framesBefore);
 
     dirtyFrameTracker.markStructural();
     ctx.state.markChanged();

@@ -71,6 +71,9 @@ The panel also lets you:
 - **Shuffle** the order, so you don't systematically label the start of the video
   first
 - **Add labeled frames** — put every frame you've already labeled into the list
+- **Show** (projects with several skeletons or box categories) — list only the
+  suggestions not yet [marked done](labeling.md#frames-done-for-one-target) for
+  one target, e.g. **Not done for pellet**
 
 ## Prediction-assisted labeling
 

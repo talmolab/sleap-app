@@ -193,6 +193,34 @@ it would teach the model the wrong thing.
     models; it has no effect on centered-instance or top-down-ID cropping
     models.
 
+## Frames done for one target
+
+A project can label several **targets**: skeletons (say a mouse and a pellet)
+and box categories. A negative frame speaks for every target at
+once, so it can't say "this frame is finished for the mouse, but nobody has
+labeled the pellet yet". Marking a frame **done** for a target says that every
+one of that target on the frame is labeled; done with none of it labeled means
+the target isn't there (a negative frame for that target only).
+
+In a project with two or more targets, the status bar shows **Done for:**
+followed by one chip per target (✓ done, ☐ not yet). Click a chip to mark or
+unmark the frame on screen. ++d++ (or **Labels ▸ Mark Frame Done for …**, or
+right-click the video) marks it for the **current target**: the active
+skeleton, or the Box tool's category while the Box tool is on. Projects with a
+single target don't show any of this.
+
+**Why mark them?** Once any frame is marked done for a target, that target's
+models [train only on frames done for it](training.md#frames-done-for-a-target),
+so a pellet model never learns from a frame where the pellet simply wasn't
+labeled yet. [Label QC](label-qc.md#structural-checks) also checks only the
+frames done for it. The [Suggestions](suggestions.md#managing-the-list) panel
+can list the suggested frames not done yet for a target.
+
+Marks follow a renamed skeleton or category and go away with a removed one.
+They are saved in the frame's metadata, so a project with marks saves in SLP
+format 3.0 (you're asked once when an older file would be upgraded). Python
+reads them with `json.loads(frame.metadata["sleap_app.done_for"])`.
+
 ## Undo
 
 Every edit goes through a command with a frame-level snapshot, so ++cmd+z++ /
