@@ -101,6 +101,43 @@ describe("Training panel on a multi-skeleton project", () => {
     expect(screen.getByTestId("queue-models-pellet").textContent).toContain("pellet · Centroid");
   });
 
+  // Train Again after a two-skeleton run keeps each skeleton's own settings,
+  // the skeleton shown and which skeletons are ticked; the run's summary goes.
+  it("Train Again keeps each skeleton's settings and ticks", async () => {
+    renderWith(makeTwoSkeletonProject().labels);
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Centroid only"));
+    // The mouse (shown) trains Bottom-Up; the pellet is unticked.
+    useTrainingStore.getState().setConfig("modelType", "bottom_up");
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Bottom-Up"));
+    fireEvent.click(screen.getByLabelText("Train pellet"));
+    expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("–");
+    // A two-skeleton run finished.
+    useTrainingStore.setState({
+      status: "completed",
+      skeletonQueue: {
+        current: 1,
+        runs: [
+          { name: "mouse", tag: "mouse", status: "completed", modelDirs: [], pipelineDirs: [], models: [] },
+          { name: "pellet", tag: "pellet", status: "completed", modelDirs: [], pipelineDirs: [], models: [] },
+        ],
+      },
+    });
+    fireEvent.click(await screen.findByText("Train Again"));
+
+    const st = useTrainingStore.getState();
+    expect(st.status).toBe("idle");
+    expect(st.skeletonQueue).toBeNull();
+    expect(st.settingsSkeleton).toBe("mouse");
+    expect(st.config.modelType).toBe("bottom_up");
+    expect(st.skeletonSettings.mouse.config.modelType).toBe("bottom_up");
+    expect(st.skeletonSettings.pellet.config.modelType).toBe("centroid");
+    expect(st.skeletonUnpicked).toEqual(["pellet"]);
+    await waitFor(() => expect(screen.getByTestId("skeleton-queue-type-mouse").textContent).toBe("Bottom-Up"));
+    expect(screen.getByTestId("skeleton-queue-type-pellet").textContent).toBe("Centroid only");
+    expect(screen.getByTestId("skeleton-queue-position-pellet").textContent).toBe("–");
+    expect(screen.queryByTestId("skeleton-queue-status-mouse")).toBeNull();
+  });
+
   // Identical duplicate skeletons aren't "several skeletons": no queue list.
   it("renders the panel unchanged for identical duplicate skeletons", () => {
     renderWith(makeDuplicateSkeletonProject().labels);

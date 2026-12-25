@@ -48,6 +48,7 @@ import {
 } from "@/lib/clipPreviewView";
 import { renderInstances } from "@/canvas/SkeletonRenderer";
 import { renderTrails } from "@/canvas/TrailRenderer";
+import { clipBoxesForFrame, renderClipBoxes } from "@/lib/clipBoxes";
 import { hasAssignedTracks } from "@/lib/colorPalettes";
 import { getActiveTrackOverrides } from "@/lib/trackColorOverrides";
 import { Button } from "@/components/ui/button";
@@ -101,6 +102,7 @@ export function ClipPreview({
   );
   const showNonVisibleNodes = useAppStore((s) => s.showNonVisibleNodes);
   const showInstances = useAppStore((s) => s.showInstances);
+  const showBboxes = useAppStore((s) => s.showBboxes);
   const edgeStyle = useAppStore((s) => s.edgeStyle);
 
   const len = video.shape?.[0] ?? 0;
@@ -228,6 +230,20 @@ export function ClipPreview({
           if (trails.length > 0) {
             renderTrails(c2d, labels, frameIdx, video, trails.length, labels.tracks ?? [], overlay.palette, 1, trackColorOverrides, trails.style);
           }
+          // Boxes in their category colors, behind the poses (as the encoder).
+          if (showInstances && showBboxes) {
+            renderClipBoxes(
+              c2d,
+              clipBoxesForFrame(labels, lf, video, {
+                palette: overlay.palette,
+                colorBy: overlay.colorBy,
+                colorPredicted: CLIP_COLOR_PREDICTED,
+                projectHasTracks,
+                trackColorOverrides,
+              }),
+              overlay.poseOpacity,
+            );
+          }
           renderInstances(c2d, instances, {
             edgeStyle,
             showInstances,
@@ -251,7 +267,7 @@ export function ClipPreview({
     },
     [
       video, srcW, srcH, out, showOverlay, labels, frameToLf,
-      showNonVisibleNodes, showInstances, overlay, edgeStyle, projectHasTracks,
+      showNonVisibleNodes, showInstances, showBboxes, overlay, edgeStyle, projectHasTracks,
       trackColorOverrides,
     ]
   );

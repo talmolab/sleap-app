@@ -31,6 +31,9 @@ matched models (with its pipeline inferred from the model types) and its own
 Configuration…** when the active skeleton runs a bottom-up pipeline and are
 shared across bottom-up skeletons.
 
+With 4 or more skeletons, the per-skeleton tabs become a searchable
+**Skeleton** picker: click it and type part of a skeleton's name.
+
 ### What's in a model folder
 
 Each trained model is a folder, named after its run (for example

@@ -7,7 +7,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/NumberInput";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChoiceSwitch, HIGHLIGHTED_SEGMENT_CLASS } from "@/components/common/SearchablePicker";
 import {
   Select,
   SelectContent,
@@ -581,17 +581,20 @@ export function InferenceConfigDialog({
               {skeletonTabs && skeletonTabs.length > 0 && activeSkeleton !== undefined && onSkeletonChange ? (
                 <div className="flex items-center gap-2 min-w-0" data-testid="inference-config-skeleton-switcher">
                   <span className="text-sm text-muted-foreground shrink-0">Skeleton:</span>
-                  <Tabs value={activeSkeleton} onValueChange={onSkeletonChange}>
-                    <TabsList className="h-7">
-                      {skeletonTabs.map((t) => (
-                        <TabsTrigger key={t.value} value={t.value}
-                          className="text-xs h-6 px-3 data-[state=active]:font-semibold data-[state=active]:text-green-600 dark:data-[state=active]:text-green-400"
-                          data-testid={`inference-config-skeleton-tab-${t.label}`}>
-                          {t.label}
-                        </TabsTrigger>
-                      ))}
-                    </TabsList>
-                  </Tabs>
+                  <ChoiceSwitch
+                    items={skeletonTabs}
+                    getValue={(t) => t.value}
+                    getLabel={(t) => t.label}
+                    value={activeSkeleton}
+                    onValueChange={onSkeletonChange}
+                    triggerClassName={HIGHLIGHTED_SEGMENT_CLASS}
+                    pickerClassName="w-56"
+                    segmentTestId={(t) => `inference-config-skeleton-tab-${t.label}`}
+                    testId="inference-config-skeleton-choice"
+                    searchPlaceholder="Search skeletons…"
+                    emptyText="No skeleton matches."
+                    ariaLabel="Skeleton"
+                  />
                 </div>
               ) : skeletonName && (
                 <span

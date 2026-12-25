@@ -1049,6 +1049,8 @@ interface TrainingState {
   settingsSkeleton: string | null;
   /** Training order (skeleton tags), top to bottom; set at training time, not saved. */
   skeletonOrder: string[];
+  /** Tags of the skeletons the user unticked in "Skeletons to train" (session state). */
+  skeletonUnpicked: string[];
 
   // Actions
   setConfig: <K extends keyof TrainingConfig>(key: K, value: TrainingConfig[K]) => void;
@@ -1061,7 +1063,14 @@ interface TrainingState {
   addConfigFile: (file: ConfigFile) => void;
   removeConfigFile: (slot: string) => void;
   parseYamlConfig: (yamlText: string, filename: string, slot: string, checkpointPath?: string | null) => ConfigFile | null;
-  reset: () => void;
+  /**
+   * Back to a fresh run. With `keepSkeletons` ("Train Again", "Retry", "New
+   * Training" on a project with several skeletons), each skeleton's own
+   * settings, the one shown, the training order and the ticked skeletons are
+   * kept, so the next run starts from them; the panel's settings are the
+   * shown skeleton's.
+   */
+  reset: (opts?: { keepSkeletons?: boolean }) => void;
   clearRelayBlockedUpload: () => void;
   startTraining: (opts?: RemoteTrainingOptions | LocalTrainingOptions) => Promise<void>;
   /**
@@ -1081,6 +1090,8 @@ interface TrainingState {
   /** Replace one skeleton's settings (the shown one's go to `config`). */
   patchSkeletonConfig: (tag: string, config: TrainingConfig) => void;
   setSkeletonOrder: (order: string[]) => void;
+  /** Tick (`picked`) or untick these skeletons in "Skeletons to train". */
+  setSkeletonsPicked: (tags: readonly string[], picked: boolean) => void;
   startSkeletonQueue: (
     runs: SkeletonRun[],
     opts?: Omit<RemoteTrainingOptions, "skeletonRun"> | Omit<LocalTrainingOptions, "skeletonRun">,
@@ -2472,6 +2483,7 @@ const initialState = {
   skeletonSettings: {} as Record<string, SkeletonTrainingSettings>,
   settingsSkeleton: null as string | null,
   skeletonOrder: [] as string[],
+  skeletonUnpicked: [] as string[],
 };
 
 // ── Store ─────────────────────────────────────────────────────────
@@ -3042,12 +3054,31 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
     }
   },
 
-  reset: () =>
-    set((state) => ({
-      ...initialState,
-      config: { ...initialConfig },
-      resetSeq: state.resetSeq + 1,
-    })),
+  reset: (opts) =>
+    set((state) => {
+      const shown = state.settingsSkeleton;
+      if (opts?.keepSkeletons && shown && state.skeletonSettings[shown]) {
+        // The shown skeleton's live settings are `config`: store them with
+        // the rest and keep showing them.
+        return {
+          ...initialState,
+          config: state.config,
+          skeletonSettings: {
+            ...state.skeletonSettings,
+            [shown]: { ...state.skeletonSettings[shown], config: state.config },
+          },
+          settingsSkeleton: shown,
+          skeletonOrder: state.skeletonOrder,
+          skeletonUnpicked: state.skeletonUnpicked,
+          resetSeq: state.resetSeq + 1,
+        };
+      }
+      return {
+        ...initialState,
+        config: { ...initialConfig },
+        resetSeq: state.resetSeq + 1,
+      };
+    }),
 
   startTraining: async (opts?: RemoteTrainingOptions | LocalTrainingOptions) => {
     // One sleap-nn subprocess at a time: Cancel kills whichever is running.
@@ -4465,6 +4496,15 @@ export const useTrainingStore = create<TrainingState>()((set, get) => ({
   },
 
   setSkeletonOrder: (order) => set({ skeletonOrder: order }),
+
+  setSkeletonsPicked: (tags, picked) => {
+    const unpicked = new Set(get().skeletonUnpicked);
+    for (const t of tags) {
+      if (picked) unpicked.delete(t);
+      else unpicked.add(t);
+    }
+    set({ skeletonUnpicked: [...unpicked] });
+  },
 
   startSkeletonQueue: async (runs, opts) => {
     if (runs.length === 0 || get().status === "running" || get().dryRun?.status === "running") return;

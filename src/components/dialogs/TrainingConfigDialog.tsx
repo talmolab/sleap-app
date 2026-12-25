@@ -13,6 +13,7 @@ import { TRAINING_CONFIG_ACCEPT } from "@/lib/legacyTrainingConfig";
 import { LogNumberInput } from "@/components/LogNumberInput";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { ChoiceSwitch, HIGHLIGHTED_SEGMENT_CLASS } from "@/components/common/SearchablePicker";
 import {
   Select,
   SelectContent,
@@ -2203,20 +2204,20 @@ export function TrainingConfigDialog({
           {skeletonTabs && skeletonTabs.length > 0 && activeSkeleton !== undefined && onSkeletonChange && (
             <div className="flex items-center gap-2 px-6 py-1.5 border-b shrink-0" data-testid="training-config-skeleton-switcher">
               <span className="text-sm text-muted-foreground shrink-0">Skeleton:</span>
-              <Tabs value={activeSkeleton} onValueChange={onSkeletonChange}>
-                <TabsList className="h-7">
-                  {skeletonTabs.map((t) => (
-                    <TabsTrigger
-                      key={t.value}
-                      value={t.value}
-                      className="text-xs h-6 px-3 data-[state=active]:font-semibold data-[state=active]:text-green-600 dark:data-[state=active]:text-green-400"
-                      data-testid={`training-config-skeleton-tab-${t.label}`}
-                    >
-                      {t.label}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
+              <ChoiceSwitch
+                items={skeletonTabs}
+                getValue={(t) => t.value}
+                getLabel={(t) => t.label}
+                value={activeSkeleton}
+                onValueChange={onSkeletonChange}
+                triggerClassName={HIGHLIGHTED_SEGMENT_CLASS}
+                pickerClassName="w-56"
+                segmentTestId={(t) => `training-config-skeleton-tab-${t.label}`}
+                testId="training-config-skeleton-choice"
+                searchPlaceholder="Search skeletons…"
+                emptyText="No skeleton matches."
+                ariaLabel="Skeleton"
+              />
             </div>
           )}
 

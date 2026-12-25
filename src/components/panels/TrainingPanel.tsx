@@ -1158,7 +1158,10 @@ function TrainingPanelContent() {
     syncSkeletonSettings(skeletonQueueEntries.map((e) => ({ tag: e.tag, name: e.name, nodeCount: e.nodeCount })));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- skeletonKey stands for the entries
   }, [multiSkeleton, skeletonKey, syncSkeletonSettings, resetSeq]);
-  const [unpickedSkeletons, setUnpickedSkeletons] = useState<ReadonlySet<string>>(() => new Set());
+  // Kept in the store so "Train Again" (and leaving the panel) keeps the ticks.
+  const skeletonUnpicked = useTrainingStore((s) => s.skeletonUnpicked);
+  const setSkeletonsPicked = useTrainingStore((s) => s.setSkeletonsPicked);
+  const unpickedSkeletons = useMemo(() => new Set(skeletonUnpicked), [skeletonUnpicked]);
   const pickedSkeletonEntries = skeletonQueueEntries.filter(
     (e) => !e.problem && !unpickedSkeletons.has(e.tag),
   );
@@ -1838,14 +1841,8 @@ function TrainingPanelContent() {
             <SkeletonQueueSection
               entries={skeletonQueueEntries}
               unpicked={unpickedSkeletons}
-              onToggle={(tag, picked) =>
-                setUnpickedSkeletons((prev) => {
-                  const next = new Set(prev);
-                  if (picked) next.delete(tag);
-                  else next.add(tag);
-                  return next;
-                })
-              }
+              onToggle={(tag, picked) => setSkeletonsPicked([tag], picked)}
+              onSetPicked={setSkeletonsPicked}
               onMove={(tag, by) => setSkeletonOrder(moveInOrder(skeletonQueueEntries.map((e) => e.tag), tag, by))}
               settingsTag={settingsSkeleton}
               onShowSettings={showSkeletonSettings}
@@ -2565,7 +2562,7 @@ function TrainingPanelContent() {
           </Button>
         )}
         {status === "completed" && (
-          <Button className="w-full h-8 text-xs" onClick={() => reset()}>
+          <Button className="w-full h-8 text-xs" onClick={() => reset({ keepSkeletons: true })}>
             Train Again
           </Button>
         )}
@@ -2588,7 +2585,7 @@ function TrainingPanelContent() {
               className="flex-1 h-8 text-xs"
               onClick={() => {
                 const savedConfig = { ...config };
-                reset();
+                reset({ keepSkeletons: true });
                 // Restore config for retry
                 Object.entries(savedConfig).forEach(([key, value]) => {
                   setConfig(
@@ -2600,7 +2597,7 @@ function TrainingPanelContent() {
             >
               Retry
             </Button>
-            <Button className="flex-1 h-8 text-xs" onClick={() => reset()}>
+            <Button className="flex-1 h-8 text-xs" onClick={() => reset({ keepSkeletons: true })}>
               New Training
             </Button>
           </div>

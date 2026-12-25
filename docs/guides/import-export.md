@@ -83,7 +83,8 @@ PNG chosen.
 **File ▸ Export ▸ Labeled Clip (Video)…** renders MP4 with the skeleton overlay
 burned in. You pick the frame range, which videos to include, and the frame rate,
 and preview before rendering. Good for talks, figures, and showing someone what
-your data actually looks like.
+your data actually looks like. Boxes are drawn in their category colors with the category
+names.
 
 ## SLEAP Share
 
