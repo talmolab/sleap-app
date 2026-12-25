@@ -96,7 +96,7 @@ export function ReuseTrainedModelSection({
         return;
       }
       if (!info.hasCheckpoint) {
-        toast.error("No trained model in that folder", { description: "It has no .ckpt checkpoint file." });
+        toast.error("No trained model in that folder", { description: "It has no best.ckpt, so sleap-nn can't run it." });
         return;
       }
       const problem = reuseModelProblem(info, modelType, slot, skeletonNodes);

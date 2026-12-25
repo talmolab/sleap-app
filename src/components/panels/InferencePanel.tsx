@@ -132,24 +132,18 @@ import {
   type SkeletonRunPlan,
   type SkeletonRunSettingKey,
 } from "@/lib/multiSkeletonInference";
+import { pipelineForPipelineType } from "@/lib/models/pipelines";
 
 // ── Types & Constants ─────────────────────────────────────────────────────────
 
 type FrameRange = "all_videos" | "video" | "suggestions" | "user_labeled" | "predicted" | "random_video" | "random" | "frame" | "custom" | "clip";
 
-const PIPELINE_OPTIONS: { value: PipelineType; label: string; desc: string }[] =
-  [
-    { value: "top-down", label: "Top-Down", desc: "Two models: centroid + centered instance." },
-    { value: "bottom-up", label: "Bottom-Up", desc: "Single model with confidence maps + PAFs." },
-    { value: "single-animal", label: "Single Animal", desc: "Single confidence map model." },
-    { value: "top-down-id", label: "Top-Down + ID", desc: "Top-down with identity classification." },
-    { value: "bottom-up-id", label: "Bottom-Up + ID", desc: "Bottom-up with identity classification." },
-    { value: "bbox", label: "Box Detector", desc: "One box-detector model: a box around each animal, no poses. Needs sleap-nn 0.3.5+." },
-    { value: "top-down-bbox", label: "Top-Down (Box Crops)", desc: "Two models: box detector + centered instance. Needs sleap-nn 0.3.5+." },
-    { value: "pose-from-boxes", label: "Poses on Boxes", desc: "One box-crop pose model run on boxes you already have (predicted, drawn, or around labeled poses), with no detector. Needs sleap-nn 0.4." },
-    { value: "top-down-bbox-id", label: "Top-Down + ID (Box Crops)", desc: "Two models: box detector + multi-class top-down (poses and identity). Needs sleap-nn 0.3.5+." },
-    { value: "centroid", label: "Centroid Only", desc: "One centroid model: one point per animal. On a 1-node skeleton that's the whole pose; on a larger skeleton the points are shown as centroids. Needs sleap-nn 0.3.5+." },
-  ];
+const PIPELINE_OPTIONS: { value: PipelineType; label: string; desc: string }[] = (
+  ["top-down", "bottom-up", "single-animal", "top-down-id", "bottom-up-id", "bbox", "top-down-bbox", "pose-from-boxes", "top-down-bbox-id", "centroid"] as const
+).map((value) => {
+  const p = pipelineForPipelineType(value)!;
+  return { value, label: p.label, desc: p.inferenceDesc ?? "" };
+});
 
 const DEVICE_OPTIONS = [
   { value: "auto", label: "Auto" },

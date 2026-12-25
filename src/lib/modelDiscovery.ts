@@ -12,8 +12,10 @@
  */
 
 import yaml from "js-yaml";
-import { MODEL_TYPE_LABELS, parseTrainingConfig } from "./metrics/loadModelMetrics";
+import { parseTrainingConfig } from "./metrics/loadModelMetrics";
+import { PIPELINE_HEADS, PIPELINE_TYPE_LABELS, headLabel } from "./models/pipelines";
 import { centroidMethodOf, cropModeOf, headTypeMatches, type CropMode } from "./bboxModels";
+import { legacyHeadKey } from "./legacyTrainingConfig";
 import type { PipelineType } from "@/stores/inferenceStore";
 
 export interface ModelDirEntry {
@@ -61,6 +63,14 @@ function joinPath(dir: string, name: string): string {
   return `${trimmed}${sep}${name}`;
 }
 
+/**
+ * What a model folder holds:
+ *  - `trained`: a sleap-nn training run (`training_config.yaml` + checkpoint).
+ *  - `exported`: an `sleap-nn export` folder (`model.onnx` / `model.trt`).
+ *  - `legacy`: a SLEAP 1.x model (`training_config.json` + `best_model.h5`).
+ */
+export type ModelKind = "trained" | "exported" | "legacy";
+
 export interface DiscoveredModel {
   /** Path to the model's run directory — what `--model_paths` expects. */
   path: string;
@@ -80,11 +90,21 @@ export interface DiscoveredModel {
    * Filename (not path) of the checkpoint to seed a Resume/Fine-tune from,
    * preferring `last.ckpt` (most recent epoch) over `best.ckpt` (best by
    * monitored metric, which sleap-nn's `ModelCheckpoint` always writes when
-   * `save_top_k >= 1`), else the first other `*.ckpt` file found. `null` only
-   * if `readDir` somehow returned no `.ckpt` file despite `hasCheckpoint`
-   * having passed (shouldn't happen in practice).
+   * `save_top_k >= 1`), else the first other `*.ckpt` file found. `null` when
+   * the folder has no `.ckpt` (an export, a legacy model, a safetensors run).
    */
   checkpointFile: string | null;
+  /** Absent on hand-built entries, which count as `trained`. */
+  kind?: ModelKind;
+  /**
+   * Whether `sleap-nn predict` can load the folder. A run loads from its
+   * `best.ckpt` (or `model.safetensors`) only: one with just `last.ckpt`
+   * (stopped before its first validation) can be resumed but not run.
+   * Absent on hand-built entries, which count as runnable.
+   */
+  runnable?: boolean;
+  /** Export folders inside a run (`exported/`, `exported_topdown/`, ...). */
+  exports?: string[];
 }
 
 /** Pick the preferred checkpoint filename from a run directory's entries. */
@@ -98,49 +118,47 @@ function pickCheckpointFile(runEntries: ModelDirEntry[]): string | null {
   );
 }
 
+/** The last path segment, either separator. */
+function baseName(p: string): string {
+  const parts = p.replace(/[/\\]+$/, "").split(/[/\\]/);
+  return parts[parts.length - 1] || p;
+}
+
+/** Export folders sleap-nn writes inside a run: `exported/`, `exported_topdown/`, `exported_safetensors/`. */
+const EXPORT_DIR = /^exported(_.+)?$/;
+
 /**
- * Scan `{projectDir}/models/` (one level deep) for trained model run
- * directories, sorted most-recently-trained first. Returns `[]` if there's no
- * `models/` folder or it has no trained runs.
+ * Read one folder as a model, or `null` when it isn't one (no readable
+ * config, no head). The one reader behind every scan here and behind
+ * `readModelHead`, so every window agrees on what a model is.
+ *
+ * A folder with a config but no checkpoint is still returned (with
+ * `checkpointFile: null`, `runnable: false`): a folder the user picked by
+ * hand should still say what head it has. Scans leave those out.
  */
-export async function findTrainedModels(
-  projectDir: string,
+export async function readModelDir(
+  dir: string,
   fs: ModelFsAccess = defaultFs()
-): Promise<DiscoveredModel[]> {
-  const modelsDir = joinPath(projectDir, "models");
-  if (!(await fs.exists(modelsDir))) return [];
-
-  let entries: ModelDirEntry[];
+): Promise<DiscoveredModel | null> {
+  let entries: ModelDirEntry[] = [];
   try {
-    entries = await fs.readDir(modelsDir);
+    entries = await fs.readDir(dir);
   } catch {
-    return [];
+    // Fall back to `exists` checks below.
   }
+  const has = async (name: string) =>
+    entries.some((e) => e.name === name) || (await fs.exists(joinPath(dir, name)).catch(() => false));
+  const mtime = () => fs.mtimeMs(dir).catch(() => 0);
 
-  const results: DiscoveredModel[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory) continue;
-    const runDir = joinPath(modelsDir, entry.name);
-    const cfgPath = joinPath(runDir, "training_config.yaml");
-    if (!(await fs.exists(cfgPath))) continue;
-
-    let runEntries: ModelDirEntry[];
-    try {
-      runEntries = await fs.readDir(runDir);
-    } catch {
-      continue;
-    }
-    const checkpointFile = pickCheckpointFile(runEntries);
-    if (!checkpointFile) continue;
-
+  if (await has("training_config.yaml")) {
     let yamlText: string;
     try {
-      yamlText = await fs.readTextFile(cfgPath);
+      yamlText = await fs.readTextFile(joinPath(dir, "training_config.yaml"));
     } catch {
-      continue;
+      return null;
     }
     const cfg = parseTrainingConfig(yamlText);
-    if (!cfg.headKey) continue;
+    if (!cfg.headKey) return null;
     let cropMode: CropMode | null = null;
     let centroidMethod: string | null = null;
     try {
@@ -150,38 +168,112 @@ export async function findTrainedModels(
     } catch {
       // parseTrainingConfig already read it; unknown crop mode is fine.
     }
-
-    const mtimeMs = await fs.mtimeMs(runDir).catch(() => 0);
-    results.push({ path: runDir, headKey: cfg.headKey, cropMode, centroidMethod, runName: cfg.runName, mtimeMs, checkpointFile });
+    const exported = (await has("model.onnx")) || (await has("model.trt"));
+    const checkpointFile = exported ? null : pickCheckpointFile(entries);
+    const runnable = exported || (await has("best.ckpt")) || (await has("model.safetensors"));
+    const exports: string[] = [];
+    for (const e of entries) {
+      if (e.isDirectory && EXPORT_DIR.test(e.name) && (await fs.exists(joinPath(joinPath(dir, e.name), "export_metadata.json")).catch(() => false))) {
+        exports.push(joinPath(dir, e.name));
+      }
+    }
+    return {
+      path: dir,
+      kind: exported ? "exported" : "trained",
+      headKey: cfg.headKey,
+      cropMode,
+      centroidMethod,
+      runName: cfg.runName,
+      mtimeMs: await mtime(),
+      checkpointFile,
+      runnable,
+      exports,
+    };
   }
 
+  if ((await has("training_config.json")) && (await has("best_model.h5"))) {
+    let headKey: string | null = null;
+    try {
+      const doc = JSON.parse(await fs.readTextFile(joinPath(dir, "training_config.json")));
+      headKey = legacyHeadKey(doc && typeof doc === "object" ? (doc as Record<string, unknown>) : {});
+    } catch {
+      return null;
+    }
+    if (!headKey) return null;
+    return {
+      path: dir,
+      kind: "legacy",
+      headKey,
+      runName: baseName(dir),
+      mtimeMs: await mtime(),
+      checkpointFile: null,
+      runnable: true,
+      exports: [],
+    };
+  }
+  return null;
+}
+
+/**
+ * Every model folder one level under each of `roots`, newest first and
+ * de-duplicated by path: trained runs, exports and legacy SLEAP models.
+ * Folders with a config but no checkpoint or weights (not trained) are left
+ * out; a root that can't be listed is skipped.
+ */
+export async function scanModels(
+  roots: string[],
+  fs: ModelFsAccess = defaultFs()
+): Promise<DiscoveredModel[]> {
+  const seen = new Set<string>();
+  const results: DiscoveredModel[] = [];
+  for (const root of roots) {
+    if (!root) continue;
+    let entries: ModelDirEntry[];
+    try {
+      entries = await fs.readDir(root);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory) continue;
+      const dir = joinPath(root, entry.name);
+      if (seen.has(dir)) continue;
+      const model = await readModelDir(dir, fs);
+      if (!model || (!model.runnable && !model.checkpointFile)) continue;
+      seen.add(dir);
+      results.push(model);
+    }
+  }
   results.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return results;
 }
 
 /**
- * Head types required for each pipeline, mirroring legacy's
- * `_get_head_names_for_pipeline`. Box pipelines use the head families of
- * `headTypeMatches` (lib/bboxModels.ts): "bbox" is either detector, and a
- * top-down-box pipeline wants a box-crop centered-instance model.
+ * Trained runs in `{projectDir}/models/` (one level deep), most recently
+ * trained first. Returns `[]` if there's no `models/` folder or it has no
+ * trained runs. A run with only `last.ckpt` is listed (it can be resumed) but
+ * marked not `runnable`.
  */
-export const PIPELINE_HEADS: Record<PipelineType, string[]> = {
-  "top-down": ["centroid", "centered_instance"],
-  "bottom-up": ["bottomup"],
-  "single-animal": ["single_instance"],
-  "top-down-id": ["centroid", "multi_class_topdown"],
-  "bottom-up-id": ["multi_class_bottomup"],
-  bbox: ["bbox"],
-  "top-down-bbox": ["bbox", "centered_instance_bbox"],
-  "top-down-bbox-id": ["bbox", "multi_class_topdown_bbox"],
-  "pose-from-boxes": ["box_crop_model"],
-  centroid: ["centroid"],
-};
+export async function findTrainedModels(
+  projectDir: string,
+  fs: ModelFsAccess = defaultFs()
+): Promise<DiscoveredModel[]> {
+  const modelsDir = joinPath(projectDir, "models");
+  if (!(await fs.exists(modelsDir))) return [];
+  return (await scanModels([modelsDir], fs)).filter((m) => m.kind === "trained");
+}
+
+/**
+ * Head families each pipeline requires (lib/models/pipelines.ts), mirroring
+ * legacy's `_get_head_names_for_pipeline`. Box pipelines use the head families
+ * of `headTypeMatches` (lib/bboxModels.ts).
+ */
+export { PIPELINE_HEADS };
 
 
 /**
  * Pick the most recently trained model for each head `pipeline` requires, in
- * head order. Returns `[]` if any required head has no trained model — a
+ * head order, among models sleap-nn can load (`runnable`). Returns `[]` if any required head has no trained model — a
  * partial set can't run inference, so it's better left for the user to fill
  * in manually than to hand back an incomplete `--model_paths` list.
  */
@@ -192,7 +284,7 @@ export function pickModelsForPipeline(
   const heads = PIPELINE_HEADS[pipeline];
   const paths: string[] = [];
   for (const head of heads) {
-    const match = models.find((m) => headTypeMatches(head, m));
+    const match = models.find((m) => m.runnable !== false && headTypeMatches(head, m));
     if (!match) return [];
     paths.push(match.path);
   }
@@ -207,16 +299,9 @@ export async function readModelHead(
   runDir: string,
   fs: ModelFsAccess = defaultFs()
 ): Promise<ModelHead | null> {
-  try {
-    const text = await fs.readTextFile(joinPath(runDir, "training_config.yaml"));
-    const doc = yaml.load(text);
-    const exported =
-      (await fs.exists(joinPath(runDir, "model.onnx")).catch(() => false)) ||
-      (await fs.exists(joinPath(runDir, "model.trt")).catch(() => false));
-    return { headKey: parseTrainingConfig(text).headKey, cropMode: cropModeOf(doc), centroidMethod: centroidMethodOf(doc), exported };
-  } catch {
-    return null;
-  }
+  const m = await readModelDir(runDir, fs);
+  if (!m || m.kind === "legacy") return null;
+  return { headKey: m.headKey, cropMode: m.cropMode ?? null, centroidMethod: m.centroidMethod ?? null, exported: m.kind === "exported" };
 }
 
 /**
@@ -233,27 +318,6 @@ export async function readModelHeadKey(
     return null;
   }
 }
-
-const PIPELINE_LABELS: Record<PipelineType, string> = {
-  "top-down": "Top-Down",
-  "bottom-up": "Bottom-Up",
-  "single-animal": "Single Animal",
-  "top-down-id": "Top-Down + ID",
-  "bottom-up-id": "Bottom-Up + ID",
-  bbox: "Box Detector",
-  "top-down-bbox": "Top-Down (Box Crops)",
-  "top-down-bbox-id": "Top-Down + ID (Box Crops)",
-  "pose-from-boxes": "Poses on Boxes",
-  centroid: "Centroid Only",
-};
-
-/** Names for the head families box pipelines use (see lib/bboxModels.ts). */
-const FAMILY_LABELS: Record<string, string> = {
-  bbox: "Box Detector",
-  centered_instance_bbox: "Centered Instance (box crops)",
-  multi_class_topdown_bbox: "Multi-Class Top-Down (box crops)",
-  box_crop_model: "Box-crop pose model (centered instance or multi-class top-down)",
-};
 
 /** A model's head and, when known, its crop mode (what a pipeline slot needs). */
 export interface ModelHead {
@@ -276,14 +340,14 @@ export function pipelineModelsProblem(
   heads: (string | ModelHead | null)[]
 ): string | null {
   const required = PIPELINE_HEADS[pipeline];
-  const label = (h: string) => FAMILY_LABELS[h] ?? MODEL_TYPE_LABELS[h] ?? h;
+  const label = headLabel;
   // Plain head keys still work; a ModelHead also carries the crop mode, so a
   // box-crop centered-instance model only fills a Box Crops slot.
   const headKeys = heads.map((h) => (h === null || typeof h === "string" ? h : h.headKey));
   const runs: ModelHead[] = heads
     .filter((h): h is string | ModelHead => h !== null)
     .map((h) => (typeof h === "string" ? { headKey: h, cropMode: null } : h));
-  const needs = `${PIPELINE_LABELS[pipeline]} needs ${required.length === 1 ? "a" : "these"} model${required.length === 1 ? "" : "s"}: ${required.map(label).join(" + ")}.`;
+  const needs = `${PIPELINE_TYPE_LABELS[pipeline]} needs ${required.length === 1 ? "a" : "these"} model${required.length === 1 ? "" : "s"}: ${required.map(label).join(" + ")}.`;
   if (headKeys.length === 0) return null;
   if (headKeys.length < required.length) return `${needs} Add the missing one.`;
   if (headKeys.some((h) => h == null)) return null;
@@ -294,7 +358,7 @@ export function pipelineModelsProblem(
   if (pipeline === "pose-from-boxes" && runs.length > 1) {
     const others = runs.filter((r) => !headTypeMatches("box_crop_model", r)).map((r) => label(r.headKey ?? "?"));
     const extra = others.length > 0 ? others.join(", ") : "a second pose model";
-    return `${PIPELINE_LABELS[pipeline]} runs one box-crop pose model on your boxes, with no other model. Remove ${extra}.`;
+    return `${PIPELINE_TYPE_LABELS[pipeline]} runs one box-crop pose model on your boxes, with no other model. Remove ${extra}.`;
   }
   return null;
 }

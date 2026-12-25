@@ -17,6 +17,7 @@
  */
 
 import yaml from "js-yaml";
+import { HEAD_LABELS } from "@/lib/models/pipelines";
 import type {
   BboxHistory,
   BboxMetrics,
@@ -325,17 +326,6 @@ export function summarizeMetrics(m: ModelMetrics | null): MetricsSummary | null 
 
 // ── Training-config parsing ──────────────────────────────────────────────────
 
-export const MODEL_TYPE_LABELS: Record<string, string> = {
-  single_instance: "Single Instance",
-  centroid: "Centroid",
-  centered_instance: "Centered Instance",
-  bottomup: "Bottom-Up",
-  multi_class_bottomup: "Multi-Class Bottom-Up",
-  multi_class_topdown: "Multi-Class Top-Down",
-  bbox_centernet: "Box Detector (CenterNet)",
-  bbox_ssd: "Box Detector (SSD)",
-  bbox_detr: "Box Detector (DETR)",
-};
 
 const BACKBONE_LABELS: Record<string, string> = {
   unet: "UNet",
@@ -406,7 +396,7 @@ export function parseTrainingConfig(yamlText: string): TrainingConfigInfo {
   // Model type = the single non-null head in head_configs.
   const headConfigs = (modelConfig.head_configs ?? {}) as Record<string, unknown>;
   const headKey = Object.entries(headConfigs).find(([, v]) => v != null)?.[0] ?? null;
-  const modelType = headKey ? (MODEL_TYPE_LABELS[headKey] ?? titleCase(headKey)) : null;
+  const modelType = headKey ? (HEAD_LABELS[headKey] ?? titleCase(headKey)) : null;
 
   // Architecture = active backbone + its max_stride / filters.
   const backboneConfig = (modelConfig.backbone_config ?? {}) as Record<string, unknown>;

@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PretrainedModelIdInput } from "@/components/dialogs/PretrainedModelIdInput";
+import { TRAINING_MODEL_TYPE_LABELS } from "@/lib/models/pipelines";
 import { Search, HelpCircle, RefreshCw, Check, RotateCcw, Lightbulb, AlertTriangle } from "lucide-react";
 import type { Labels } from "@talmolab/sleap-io.js";
 import type { ConfigFile, ConfigHyperparams, Backbone, BackboneSize, ModelType, DataPipeline, ColorMode, PostTrainingInferenceSettings } from "@/stores/trainingStore";
@@ -166,18 +167,6 @@ interface TrainingConfigDialogProps {
 
 // ── Constants ──────────────────────────────────────────────────────
 
-const MODEL_TYPE_LABELS: Record<ModelType, string> = {
-  single_animal: "Single Animal",
-  top_down: "Top-Down",
-  bottom_up: "Bottom-Up",
-  top_down_id: "Top-Down + ID",
-  bottom_up_id: "Bottom-Up + ID",
-  bbox: "Box Detector",
-  top_down_bbox: "Top-Down (Box Crops)",
-  top_down_bbox_id: "Top-Down + ID (Box Crops)",
-  embedding: "Re-ID Embedding",
-  centroid: "Centroid only",
-};
 
 const MODEL_TYPE_DESCRIPTIONS: Record<ModelType, string> = {
   single_animal: 'This pipeline uses a single "confidence map" model to predict node locations for a single animal in the frame.',
@@ -2013,7 +2002,7 @@ export function TrainingConfigDialog({
   const headScrollRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const [activeTab, setActiveTab] = useState("pipeline");
   // Another skeleton's settings may not have the open model tab (Top-Down's
-  // Centered Instance on a Centroid only skeleton): fall back to Pipeline.
+  // Centered Instance on a Centroid Only skeleton): fall back to Pipeline.
   useEffect(() => {
     if (activeTab !== "pipeline" && !configs.some((c) => c.slot === activeTab)) setActiveTab("pipeline");
   }, [activeTab, configs]);
@@ -2272,7 +2261,7 @@ export function TrainingConfigDialog({
                 <div className="space-y-3">
                   <CondensedSlot id="pipeline-type-info">
                     <Field label="Type">
-                      <span className="text-sm font-medium">{MODEL_TYPE_LABELS[modelType]}</span>
+                      <span className="text-sm font-medium">{TRAINING_MODEL_TYPE_LABELS[modelType]}</span>
                     </Field>
                     <p className="text-sm text-muted-foreground leading-relaxed">
                       {MODEL_TYPE_DESCRIPTIONS[modelType]}

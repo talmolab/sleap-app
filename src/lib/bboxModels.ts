@@ -27,9 +27,10 @@
 import { compareVersions } from "@/platform/inferenceArgs";
 import { WORKER_ALL_TRACK_OPTIONS_FEATURE } from "@/lib/remoteInferenceSupport";
 import { SLEAP_CONNECT_PRERELEASE_SPEC } from "@/lib/workerCommand";
+import { BBOX_HEAD_KEYS } from "@/lib/models/pipelines";
 
 /** sleap-nn head keys of the box-detector family. */
-export const BBOX_HEAD_KEYS = ["bbox_centernet", "bbox_ssd", "bbox_detr"] as const;
+export { BBOX_HEAD_KEYS };
 
 export type BboxHeadKey = (typeof BBOX_HEAD_KEYS)[number];
 

@@ -24,6 +24,7 @@ import baselineVitSingle from "@/assets/training_profiles/baseline_vit.single.ya
 import baselineVitBottomup from "@/assets/training_profiles/baseline_vit.bottomup.yaml?raw";
 import baselineEmbedding from "@/assets/training_profiles/baseline.embedding.yaml?raw";
 import type { ModelType } from "@/stores/trainingStore";
+import { slotFamilyFor } from "@/lib/models/pipelines";
 import type { BackboneProfileRecommendation } from "@/lib/modelStats";
 
 export interface BaselineProfile {
@@ -71,7 +72,8 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
 ];
 
 /**
- * Map a (modelType, slot) pair to the headType used for baseline profile lookup.
+ * Map a (modelType, slot) pair to the headType used for baseline profile lookup
+ * (the pipeline stages in lib/models/pipelines.ts).
  * Slot "centroid" maps directly. Slot "centered_instance" is the crop-stage
  * model of a two-stage pipeline: "centered_instance_bbox" (box crops) in a
  * top-down-box pipeline, "multi_class_topdown" (poses + identity) in a
@@ -81,27 +83,9 @@ export const BASELINE_PROFILES: BaselineProfile[] = [
  * `headTypeMatches`). Slot "config" depends on the pipeline modelType.
  */
 export function slotToHeadType(modelType: ModelType, slot: string): string {
-  if (slot === "centroid") return "centroid";
-  if (slot === "bbox") return "bbox";
-  if (slot === "centered_instance") {
-    if (modelType === "top_down_bbox") return "centered_instance_bbox";
-    if (modelType === "top_down_bbox_id") return "multi_class_topdown_bbox";
-    if (modelType === "top_down_id") return "multi_class_topdown";
-    return "centered_instance";
-  }
-  // slot === "config" — map from the pipeline's model type
-  switch (modelType) {
-    case "single_animal":
-      return "single_instance";
-    case "bottom_up":
-      return "bottomup";
-    case "bottom_up_id":
-      return "multi_class_bottomup";
-    case "embedding":
-      return "embedding";
-    default:
-      return slot;
-  }
+  // A slot the pipeline doesn't have names its own head ("centroid" on a
+  // single-animal pipeline, say).
+  return slotFamilyFor(modelType, slot) ?? slot;
 }
 
 export function getBaselineProfilesForHead(headType: string): BaselineProfile[] {
