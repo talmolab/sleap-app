@@ -169,6 +169,23 @@ predicting again: check **Track only** at the top of the panel. It re-tracks the
 instances already in the project, which makes it cheap to try different
 settings.
 
+### Tracking a box detector's boxes
+
+A **Box Detector** run predicts boxes and no poses. With **Enable tracking**
+checked, the boxes themselves are tracked, matched across frames by how much
+they overlap (IoU). This needs `sleap-nn >= 0.4.0a6`. Each tracked box is drawn
+in its track's color with the track's name, like a tracked pose. Predicted boxes
+stay yellow until **View ▸ Color Predicted Instances** is on, as predicted poses
+do.
+
+The classic **Simple** tracker and every MOT tracker work on boxes. **Optical
+Flow** and **Kalman** move keypoints, so they can't be picked for a box run, and
+the panel hides the pose-only options: **Similarity** (boxes always use IoU),
+**Connect single-frame breaks**, **Pre-cull to target** and **Clean-up instance
+count**. A **Top-Down (Box Crops)** run tracks its poses, and each box takes the
+track of the pose it belongs to. **Track only** on a project of boxes tracks the
+boxes the same way.
+
 ### Settings
 
 **Method** decides where candidates come from:
