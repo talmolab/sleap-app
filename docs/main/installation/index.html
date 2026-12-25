@@ -630,10 +630,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#ai-apps" class="md-nav__link">
+  <a href="#ai-agents" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        AI apps
+        AI agents
       </span>
     </span>
   </a>
@@ -2508,10 +2508,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#ai-apps" class="md-nav__link">
+  <a href="#ai-agents" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        AI apps
+        AI agents
       </span>
     </span>
   </a>
@@ -2759,19 +2759,22 @@ reports is always the version it actually is.
 <code>/main/</code> builds report <code>&lt;highest-tag&gt;+main.&lt;sha&gt;</code>, which names the exact commit.</p>
 <hr />
 <h2 id="updating">Updating<a class="headerlink" href="#updating" title="Permanent link">&para;</a></h2>
-<p>Open the <strong>Environment</strong> panel and click <strong>Update</strong>. The app downloads the new
-version while you keep working (its badge then reads <strong>v… ready</strong>), and installs
-it when you quit SLEAP. To install it now, click <strong>Restart now</strong>; it asks first
-if you have unsaved changes. An update never closes SLEAP on its own.</p>
+<p>Open the <strong>Environment</strong> panel and click <strong>Update</strong> on the <strong>SLEAP</strong> row, or
+<strong>Update all</strong> to update everything that has a newer version. The app downloads
+the new version while you keep working (the row then shows <strong>Restart now</strong>), and
+installs it when you quit SLEAP. To install it now, click <strong>Restart now</strong>; it
+asks first if you have unsaved changes. An update never closes SLEAP on its own.</p>
 <ul>
-<li><strong>Channel</strong> — <strong>Preferences ▸ Updates &amp; environment</strong> picks which builds you
-  get: <em>Stable</em>, <em>Latest</em> or <em>Dev</em>. Installed from <code>/latest/</code>? Switch it to
-  <strong>Latest</strong>; the app starts on Stable. On <strong>Dev</strong> you can also
-  <a href="#dev-branches">pick a branch</a>.</li>
-<li><strong>Auto-update</strong> — on the same page. <em>Off — just tell me</em> (the default)
-  shows a notice once per new version on your channel, with a <strong>Download</strong>
-  button. <em>Install when I quit</em> downloads it in the background
-  and installs it the next time you quit.</li>
+<li><strong>Channel</strong> — click <strong>SLEAP</strong> in the Environment panel to pick which builds
+  you get: <em>Stable</em>, <em>Latest</em> or <em>Dev</em> (also in <strong>Preferences ▸ Updates &amp;
+  environment</strong>). Installed from <code>/latest/</code>? Switch it to <strong>Latest</strong>; the app
+  starts on Stable. On <strong>Dev</strong> you can also <a href="#dev-branches">pick a branch</a>.</li>
+<li><strong>Auto-update</strong> — the <strong>Auto-update SLEAP</strong> checkbox in the Environment panel
+  (or <strong>Preferences ▸ Updates &amp; environment</strong>). Off (the default), SLEAP shows a
+  notice once per new version on your channel, with a <strong>Download</strong> button. On,
+  it downloads new versions in the background and installs them the next time
+  you quit. It applies to SLEAP only: <code>uv</code>, <code>sleap-nn</code> and <code>sleap-connect</code>
+  update when you click <strong>Update</strong> or <strong>Update all</strong>.</li>
 <li><strong>Update badge</strong> — a pulsing orange dot on the <strong>Environment</strong> button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.</li>
@@ -2782,8 +2785,9 @@ if you have unsaved changes. An update never closes SLEAP on its own.</p>
 <h3 id="dev-branches">Dev branches<a class="headerlink" href="#dev-branches" title="Permanent link">&para;</a></h3>
 <p>On the <strong>Dev</strong> channel, SLEAP, <code>sleap-nn</code> and <code>sleap-connect</code> each follow a
 branch of their GitHub repository, so you can try a change before it's released.
-Set the channel to <strong>Dev</strong> in <strong>Preferences ▸ Updates &amp; environment</strong> and a
-branch row appears under it. It starts on <code>main</code>.</p>
+Set a channel to <strong>Dev</strong> (in the component's details in the Environment panel,
+or in <strong>Preferences ▸ Updates &amp; environment</strong>) and a branch row appears under
+it. It starts on <code>main</code>.</p>
 <ul>
 <li><strong>SLEAP</strong> lists the branches that have a build: <code>main</code>, built nightly, and
   any release branches the developers have built.</li>
@@ -2819,29 +2823,31 @@ never touch conda, pip, or a shell:</p>
 </ol>
 <p>You do not need to pick a Python interpreter — <code>uv</code> resolves a suitable one on its own
 and downloads a managed Python if it needs to. Each piece — SLEAP itself, <code>uv</code>,
-<code>sleap-nn</code> and <code>sleap-connect</code> — shows its version with a badge beside it
-(<strong>up to date</strong>, <strong>↑ v…</strong> when a newer version is out, <strong>not installed</strong>), and an <strong>Install</strong> or
-<strong>Update</strong> button appears only when there is something to do. The channels and
-the interpreter are changed in Preferences: the panel's <strong>Preferences</strong> button
-opens it.</p>
-<p>The <strong>Advanced</strong> options are there if you want to override that: choose a
-specific interpreter that <code>uv</code> found, or install a particular Python version for
-it to use.</p>
+<code>sleap-nn</code> and <code>sleap-connect</code> — is one row: its version, with <strong>↑ v…</strong> when a
+newer version is out, and either an <strong>Install</strong> / <strong>Update</strong> button or <strong>up to
+date</strong>. <strong>Update all</strong> updates every row that has a newer version. Installs run
+one at a time: a row whose turn hasn't come says <strong>Waiting</strong>.</p>
+<p>Click a row's name for its details: its channel, release notes, <strong>Reinstall</strong>,
+and for <code>sleap-nn</code> its <code>sleap-io</code>, accelerator and extras. The <code>uv</code> row's
+details list the Python in use and let you install another Python version; to
+choose a specific interpreter, use <strong>Preferences ▸ Updates &amp; environment</strong> (the
+panel's <strong>Preferences</strong> button).</p>
 <h3 id="gpu-detection">GPU detection<a class="headerlink" href="#gpu-detection" title="Permanent link">&para;</a></h3>
 <p>When installing <code>sleap-nn</code>, the app has <code>uv</code> detect your GPU and pick the
 matching PyTorch build (<code>--torch-backend=auto</code>) — you do not choose a CUDA
 version by hand.</p>
 <p>If you plan to <a href="../guides/inference/#exporting-a-model">export models</a> to ONNX or
 TensorRT, or train DETR / pretrained ViT models, use the <strong>Extras</strong> field in the
-panel's <code>sleap-nn</code> section: tick <strong>ONNX</strong>, <strong>TensorRT</strong>, and/or <strong>Pretrained
+<code>sleap-nn</code> row's details: tick <strong>ONNX</strong>, <strong>TensorRT</strong>, and/or <strong>Pretrained
 backbones</strong> (<code>timm</code>, <code>transformers</code>), then click <strong>Apply</strong>, which reinstalls
 <code>sleap-nn</code> with exactly those extras. <strong>TensorRT</strong> is greyed out where it can't
 be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.</p>
 <h3 id="keeping-sleap-nn-up-to-date">Keeping sleap-nn up to date<a class="headerlink" href="#keeping-sleap-nn-up-to-date" title="Permanent link">&para;</a></h3>
-<p>The panel reports the installed <code>sleap-nn</code> version (and its companion <code>sleap-io</code>
-version), links to release notes, and offers <strong>Update</strong> when a newer version is
-out, and <strong>Reinstall</strong> at any time.
-Its channel, in <strong>Preferences ▸ Updates &amp; environment</strong>, is <strong>Stable</strong> (full
+<p>The panel reports the installed <code>sleap-nn</code> version (and, in its details, its
+companion <code>sleap-io</code> version and release notes), offers <strong>Update</strong> when a newer
+version is out, and <strong>Reinstall</strong> at any time. If <code>sleap-nn</code> can't even start
+(its install is broken), the row says <strong>won't start</strong> and offers <strong>Reinstall</strong>.
+Its channel, in the row's details or <strong>Preferences ▸ Updates &amp; environment</strong>, is <strong>Stable</strong> (full
 releases <code>&lt;0.5</code>), <strong>Latest</strong> (<code>&gt;=0.4.0a4,&lt;0.5</code> with <code>sleap-io &gt;=0.10.0a0</code>, for
 native SLP 3.0, <code>bbox_detr</code>, ViT backbones, and <code>0.4.0a2</code> inference options) or
 <strong>Dev</strong> (<a href="#dev-branches">a branch</a>). <code>uv</code> itself and <code>sleap-connect</code> can be
@@ -2854,23 +2860,23 @@ real. Or pair the app with a <strong>remote worker</strong> that has a GPU and s
 training and inference jobs to it — this works from the browser too. See
 <a href="../guides/remote-compute/">Remote Compute</a>.</p>
 </div>
-<h3 id="ai-apps">AI apps<a class="headerlink" href="#ai-apps" title="Permanent link">&para;</a></h3>
-<p><strong>Allow AI apps to control SLEAP</strong>, in <strong>Preferences ▸ Privacy &amp; integrations</strong>
-(<a href="../guides/preferences/">Preferences</a>), lets AI apps on this computer —
+<p><a id="ai-apps"></a></p>
+<h3 id="ai-agents">AI agents<a class="headerlink" href="#ai-agents" title="Permanent link">&para;</a></h3>
+<p><strong>Allow AI agents to control SLEAP</strong>, in <strong>Preferences ▸ Privacy &amp; integrations</strong>
+(<a href="../guides/preferences/">Preferences</a>), lets AI agents (AI agents) on this computer —
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.</p>
-<p>The Environment panel's <strong>AI apps</strong> section shows whether it is on, and has the
-same controls as Preferences for the rest (the levels, <strong>Connect an AI app…</strong> and
-the apps you've answered), so a change in one place shows in the other.</p>
-<p>With it on, what an AI app you allow can do comes in levels. Turn them on and
-off under <strong>What AI apps may do</strong> in Preferences, or in the Environment panel's
-<strong>AI apps</strong> section:</p>
+<p>The Environment panel's <strong>AI Agents</strong> section shows whether it is on, and has the
+same connection controls as Preferences (<strong>Connect an AI agent…</strong> and the agents
+you've answered), so a change in one place shows in the other.</p>
+<p>With it on, what an agent you allow can do comes in levels. All of them start
+on; turn one off under <strong>What AI agents may do</strong> in Preferences:</p>
 <table>
 <thead>
 <tr>
 <th>Level</th>
-<th>What AI apps can do</th>
+<th>What AI agents can do</th>
 <th>On at first</th>
 </tr>
 </thead>
@@ -2888,57 +2894,58 @@ off under <strong>What AI apps may do</strong> in Preferences, or in the Environ
 <tr>
 <td><strong>Navigate</strong></td>
 <td>Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project</td>
-<td>No</td>
+<td>Yes</td>
 </tr>
 <tr>
 <td><strong>Edit</strong></td>
-<td>Change labels directly. Each change is one Undo step named after the AI app</td>
-<td>No</td>
+<td>Change labels directly. Each change is one Undo step named after the AI agent</td>
+<td>Yes</td>
 </tr>
 <tr>
 <td><strong>Run jobs</strong></td>
 <td>Train, predict and save on this computer. SLEAP asks you before each one</td>
-<td>No</td>
+<td>Yes</td>
 </tr>
 </tbody>
 </table>
-<p>SLEAP asks before turning on <strong>Edit</strong> or <strong>Run jobs</strong>, in either place. AI apps can't delete
+<p>SLEAP asks before turning <strong>Edit</strong> or <strong>Run jobs</strong> back on. AI agents can't delete
 files or change settings.</p>
-<p>To set an app up, turn the switch on in Preferences, click <strong>Connect an AI app…</strong>
-(in either place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
-entry SLEAP adds to the app's config file after showing you the change and
-backing the file up). Every app runs the same small helper SLEAP installs in
+<p>To set an agent up, turn the switch on in Preferences, click <strong>Connect an AI agent…</strong>
+(in either place) and pick the agent. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the agent's config file after showing you the change and
+backing the file up). Every agent runs the same small helper SLEAP installs in
 <code>~/.sleap/app/bin</code>, so the setup holds no password or token.</p>
 <p><strong>Copy prompt to connect</strong>, next to it, copies a message to paste into any AI
-app instead: it gives the app that helper's command, the commands Claude Code
-and Codex take, and where to read more, so the app can add SLEAP itself or tell
-you where to. It also tells the app that a <a href="../guides/remote-compute/">remote worker</a>'s
+agent instead: it gives the agent that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the agent can add SLEAP itself or tell
+you where to. It also tells the agent that a <a href="../guides/remote-compute/">remote worker</a>'s
 pairing invite comes from SLEAP's <strong>Connect</strong> window, so it asks you for one
 rather than making one up.</p>
-<p>The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
-is the one the app gives itself, which SLEAP can't check, so allow it only if you
-just asked that app to use SLEAP. Your answer is remembered per app; <strong>AI apps</strong>
-(in either place) lists the apps you've answered, with <strong>Revoke</strong> (or <strong>Forget</strong>) to
-make an app ask again.</p>
-<p>One SLEAP window answers AI apps at a time: the one where you turned the switch
-on, or the first window at the next launch. Other windows show <strong>Connect AI apps
+<p>The first time an agent uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the agent gives itself, which SLEAP can't check, so allow it only if you
+just asked that agent to use SLEAP. Your answer is remembered per agent; <strong>AI agents</strong>
+(in either place) lists the agents you've answered, with <strong>Revoke</strong> (or <strong>Forget</strong>) to
+make an agent ask again.</p>
+<p>One SLEAP window answers AI agents at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show <strong>Connect AI agents
 to this window</strong> to take over.</p>
-<h4 id="labeling-frames-with-an-ai-app">Labeling frames with an AI app<a class="headerlink" href="#labeling-frames-with-an-ai-app" title="Permanent link">&para;</a></h4>
-<p>An AI app that can see images can propose poses for you to check, following the
+<p><a id="labeling-frames-with-an-ai-app"></a></p>
+<h4 id="labeling-frames-with-an-ai-agent">Labeling frames with an AI agent<a class="headerlink" href="#labeling-frames-with-an-ai-agent" title="Permanent link">&para;</a></h4>
+<p>An AI agent that can see images can propose poses for you to check, following the
 approach of <a href="https://arxiv.org/abs/2612.13460">Kawakita (2026)</a> and its Keypoint
-Draft tool: the AI app places each keypoint with how sure it is, and you check
+Draft tool: the AI agent places each keypoint with how sure it is, and you check
 the unsure ones before accepting.</p>
-<p>Open the <strong>AI labeling</strong> panel. Its top line says whether an AI app is connected
+<p>Open the <strong>AI labeling</strong> panel. Its top line says whether an AI agent is connected
 (<strong>Set up</strong> if not); below it, a dropdown picks the kind of AI labeling.
-<strong>Pose labeling</strong>, described here, places your skeleton's keypoints. Two banners say what's missing before the AI app can start:</p>
+<strong>Pose labeling</strong>, described here, places your skeleton's keypoints. Two banners say what's missing before the AI agent can start:</p>
 <ul>
 <li><strong>No skeleton yet.</strong> <strong>Create skeleton</strong> opens the <a href="../guides/skeletons/">Skeleton panel</a>.
-  Or click <strong>Copy setup prompt</strong>, paste it into your AI app's chat and describe
+  Or click <strong>Copy setup prompt</strong>, paste it into your AI agent's chat and describe
   your animal after it ("mouse, top view: snout, both ears, tail base"). The AI
-  app works out a skeleton with you — keypoints, the edges between them,
+  agent works out a skeleton with you — keypoints, the edges between them,
   left/right pairs, and where each keypoint goes — and proposes it at the top of
   the panel to <strong>Accept</strong> (one Undo step) or <strong>Reject</strong>.</li>
-<li><strong>No frames to label.</strong> The AI app labels the frames in the
+<li><strong>No frames to label.</strong> The AI agent labels the frames in the
   <a href="../guides/suggestions/">Suggestions</a> list that you haven't labeled. <strong>Generate
   20 frames</strong> adds 20, spread evenly over your videos and away from frames already
   suggested or labeled (clicking it again fills the gaps between them); <strong>Open Suggestions</strong> lets
@@ -2946,16 +2953,16 @@ the unsure ones before accepting.</p>
 </ul>
 <p>Then:</p>
 <ol>
-<li><strong>Label.</strong> Click <strong>Copy labeling prompt</strong> and paste it into your AI app's chat
-   (many AI apps also list it as a slash command, <code>/label-suggested-frames</code>).
-   While the AI app is working, the panel says so, and its poses show up as they
+<li><strong>Label.</strong> Click <strong>Copy labeling prompt</strong> and paste it into your AI agent's chat
+   (many AI agents also list it as a slash command, <code>/label-suggested-frames</code>).
+   While the AI agent is working, the panel says so, and its poses show up as they
    arrive. If you've labeled some frames yourself, <strong>Use my labeled frames as
-   examples</strong> (on by default) lets the AI app look at up to 5 of them, spread
+   examples</strong> (on by default) lets the AI agent look at up to 5 of them, spread
    over your videos, before it starts, to see exactly where you put each
    keypoint. Untick it to have it go by the keypoint descriptions alone. The
-   choice is kept on this computer and applies to every AI app.</li>
+   choice is kept on this computer and applies to every AI agent.</li>
 </ol>
-<p>Before it labels anything, the AI app shows you how it will place each
+<p>Before it labels anything, the AI agent shows you how it will place each
    keypoint: a table of every node with where exactly it goes, and its
    assumptions (whose left and right, which point on a part, how it tells
    similar legs apart, what it does with hidden parts). Correct anything it got
@@ -2965,23 +2972,23 @@ the unsure ones before accepting.</p>
 <p>!!! tip "Label a few frames yourself first"
        With no labels of yours, the panel asks you to label 3–5 frames first
        (<strong>Go to a suggested frame</strong> takes you to one). Examples matter less for
-       where the AI app puts keypoints than for how much you can trust its
+       where the AI agent puts keypoints than for how much you can trust its
        confidence: without them, the keypoints it says it's sure of are wrong
        about as often as the ones it isn't, so reviewing the unsure ones first
        misses errors. Poses made without examples say so in the review, and
        <strong>Accept N fully sure poses</strong> leaves them out.
 2. <strong>Review.</strong> The panel shows the frame on screen: each proposed animal with
    its keypoints, one row each, with a checkbox, the keypoint's name, and how sure
-   the AI app is (a bar and the number, rose below the threshold, 0.7 by
+   the AI agent is (a bar and the number, rose below the threshold, 0.7 by
    default). On the video each pose is drawn as an orange ghost with its node
    names; unsure nodes have a larger rose ring and a <strong>?</strong> after their name.
    Unsure keypoints start unchecked; pointing at a row rings that keypoint on the
    video (and pointing at a keypoint on the video highlights its row), and
    unchecking one fades it. To correct a keypoint, drag it on the video: it shows
    as <strong>moved</strong>, stays checked, and is placed where you put it.
-   A keypoint the AI app can't see (under another animal or a wing, just out of
+   A keypoint the AI agent can't see (under another animal or a wing, just out of
    the frame) but could estimate is <strong>hidden</strong>: a dashed ring on the video and a
-   crossed-out eye at the end of its row. It's placed at the AI app's guess but
+   crossed-out eye at the end of its row. It's placed at the AI agent's guess but
    marked not visible, so training leaves it out. Click the eye to make it visible
    (if you label hidden parts as visible) or to hide one it marked visible.
 3. <strong>Accept.</strong> <strong>Accept &amp; next</strong> (<span class="keys"><kbd class="key-a">A</kbd></span>) places each animal's checked keypoints
@@ -2998,13 +3005,13 @@ the unsure ones before accepting.</p>
   every pose with no unsure keypoint at once.</li>
 <li><strong>Keypoint descriptions</strong>: a sentence for each node ("tail_base: where the fur
   ends and the tail starts") and notes on hidden or out-of-frame parts, which every
-  AI app reads before placing a node. <strong>Copy prompt</strong> gets the AI app to draft them
+  AI agent reads before placing a node. <strong>Copy prompt</strong> gets the AI agent to draft them
   with you; its proposal shows at the top of the panel to <strong>Accept</strong> or <strong>Reject</strong>.
   They're kept for that skeleton in SLEAP's own settings on this computer (not in
   the <code>.slp</code>), and show under each node in the <a href="../guides/skeletons/">Skeleton panel</a>.
   <strong>Export as Markdown…</strong> saves them as a document; <strong>Clear</strong> removes them.</li>
 <li>Other suggestions (track fixes, deletions, frames to label) open <strong>AI suggested
-  changes</strong>, the list of everything AI apps proposed.</li>
+  changes</strong>, the list of everything AI agents proposed.</li>
 </ul>
 <h3 id="accounts">Accounts<a class="headerlink" href="#accounts" title="Permanent link">&para;</a></h3>
 <p>Some training and model features use accounts with outside services. Manage
