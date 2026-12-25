@@ -1,4 +1,4 @@
-// Why: an AI app labels poses from scratch by looking at render_frame pictures. Precise placement needs the crop it
+// Why: an AI agent labels poses from scratch by looking at render_frame pictures. Precise placement needs the crop it
 // asked for (not a padded square), brightness it can see into, a grid in frame pixels, and the option to give
 // positions in the picture's own pixels; a wrong conversion or a silently changed crop moves every node.
 import { describe, it, expect, beforeEach } from "../../bun-test";
@@ -108,7 +108,7 @@ describe("planCrop exact", () => {
     });
   });
 
-  // Why: frame_rect tells the AI app what the picture covers; it must match the transform it will convert with.
+  // Why: frame_rect tells the AI agent what the picture covers; it must match the transform it will convert with.
   it("reports the frame rectangle a render shows", () => {
     expect(renderFrameRect({ transform: { originX: 100, originY: 50, scale: 4, offsetX: 10, offsetY: 0 }, width: 400, height: 200 })).toEqual([
       110, 50, 210, 100,

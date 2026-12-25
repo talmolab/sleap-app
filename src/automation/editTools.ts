@@ -1,7 +1,7 @@
 /**
  * Edit tools (off until the user turns on "Edit"): change labels directly.
  * Every call is checked as a whole and applied as ONE undo step named after
- * the AI app ("Cursor: <reason>"), so the user can take it back with Undo.
+ * the AI agent ("Cursor: <reason>"), so the user can take it back with Undo.
  * They refuse while the user is in the middle of something.
  */
 import { AutomationError } from "./errors";

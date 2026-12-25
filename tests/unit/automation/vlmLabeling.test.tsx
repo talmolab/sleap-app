@@ -1,5 +1,5 @@
 // Why: AI-assisted labeling (arXiv 2612.13460's workflow, through the connector) only saves time if the
-// keypoint descriptions reach every AI app, unsure nodes are what the user looks at first, and batches
+// keypoint descriptions reach every AI agent, unsure nodes are what the user looks at first, and batches
 // arrive whole or not at all.
 import { describe, it, expect, beforeEach } from "../../bun-test";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
@@ -53,7 +53,7 @@ beforeEach(async () => {
 });
 
 describe("labeling protocol", () => {
-  it("is proposed, accepted, then returned by get_skeleton to every AI app", async () => {
+  it("is proposed, accepted, then returned by get_skeleton to every AI agent", async () => {
     const out = json(
       await registry.call(
         "propose_labeling_protocol",
@@ -217,7 +217,7 @@ describe("confidence on proposed instances", () => {
   });
 });
 
-describe("hidden keypoints (a best guess at a part the AI app can't see)", () => {
+describe("hidden keypoints (a best guess at a part the AI agent can't see)", () => {
   const propose = (hidden?: unknown, frame = 50) =>
     registry.call(
       "propose_instance",
@@ -533,7 +533,7 @@ describe("reviewing frame by frame", () => {
     expect(changeState(get())).toBe("rejected");
   });
 
-  it("tells the AI app where its proposals are reviewed", async () => {
+  it("tells the AI agent where its proposals are reviewed", async () => {
     const out = json(await registry.call("propose_instance", { video: 0, frame: 50, nodes: { nose: [5, 5] }, reason: "r" }, SUGGEST));
     expect(out.message).toContain("the AI labeling panel");
     const frames = json(await registry.call("propose_frames_to_label", { video: 0, frames: [70], reason: "r" }, SUGGEST));
@@ -596,7 +596,7 @@ describe("AI labeling panel", () => {
     expect(screen.getByText("Copy labeling prompt")).toBeTruthy();
   });
 
-  it("says when the AI app is working", () => {
+  it("says when the AI agent is working", () => {
     useAiConnectorStore.setState({ activity: { claude: { label: "Claude", lastSeen: Date.now() } } });
     const { unmount } = render(<AiLabelingContent />);
     expect(screen.getByTestId("ai-working").textContent).toBe("Claude is working…");

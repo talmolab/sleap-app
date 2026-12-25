@@ -1,12 +1,12 @@
 /**
- * An AI app's proposed new instances on the frame on screen, drawn as ghosts
+ * An AI agent's proposed new instances on the frame on screen, drawn as ghosts
  * in its colour (PROPOSAL_COLOR): dashed edges, a ring on each node it is sure
  * of, and a larger rose ring on each node it is unsure of, so the nodes that
  * need a look stand out before accepting. Each node is named beside it, as on
  * a pose (same size, same View switch), so the placement can be checked node
  * by node; an unsure node's name is rose and ends in "?". A node the user
  * unpicked (it won't be placed) is faded; the one they point at in the review
- * list gets a white ring. A hidden node (a best guess at a part the AI app
+ * list gets a white ring. A hidden node (a best guess at a part the AI agent
  * can't see; it will be placed as not visible) has a dashed ring. Nothing
  * here is a pose: the ghost can't be selected or dragged.
  */

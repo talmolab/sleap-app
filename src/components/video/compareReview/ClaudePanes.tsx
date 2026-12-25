@@ -1,13 +1,13 @@
 /**
- * Review disagreements window — the AI app's panes.
+ * Review disagreements window — the AI agent's panes.
  *
- * "the AI app's suggestion": the AI app's corrected pose for the animal, drawn in its
+ * "the AI agent's suggestion": the AI agent's corrected pose for the animal, drawn in its
  * own pane whatever the Show project instances (H) / model toggles say, with
  * the reason, "Use this one" (accept: the prediction becomes a user instance
- * with the AI app's changes, one undo step) and the suggestion's state:
+ * with the AI agent's changes, one undo step) and the suggestion's state:
  * accepted (Revert), undone, outdated (can't be used), rejected (Undo reject).
  *
- * "Project prediction": for an item that is the AI app's alone (no models
+ * "Project prediction": for an item that is the AI agent's alone (no models
  * disagree on it), the project's own prediction stands in as the one model:
  * "Use this one" turns it into a user instance as is.
  */
@@ -28,7 +28,7 @@ import type { Video } from "@/types";
 import { ModelCropCanvas } from "./ModelCropCanvas";
 import { changedNodes, correctedPoseXy, proposalPoseXy } from "./claudeEntries";
 
-/** the AI app's colour (the ghost pose's warm orange). */
+/** the AI agent's colour (the ghost pose's warm orange). */
 export const CLAUDE_COLOR: RGB = [232, 116, 59];
 /** The project's prediction when it stands in as the one model. */
 export const PREDICTION_COLOR: RGB = [56, 189, 248];
@@ -44,7 +44,7 @@ interface PaneProps {
   height: number;
 }
 
-/** Name tags on the nodes the AI app changes, at `xy` (a hidden node at the prediction's spot, "(hidden)"). */
+/** Name tags on the nodes the AI agent changes, at `xy` (a hidden node at the prediction's spot, "(hidden)"). */
 function changedMarks(p: Proposal, nodeNames: readonly string[], xy: Float64Array, fallback: Float64Array): NodeMark[] {
   return changedNodes(p, nodeNames)
     .map((k) => {
@@ -56,7 +56,7 @@ function changedMarks(p: Proposal, nodeNames: readonly string[], xy: Float64Arra
 }
 
 /**
- * the AI app's reason: two lines, so the card keeps its size and its buttons stay
+ * the AI agent's reason: two lines, so the card keeps its size and its buttons stay
  * in view; click it to read it all in place (click again to fold it). A
  * "more" / "less" cue shows when there is more to read.
  */
@@ -135,7 +135,7 @@ function DecidedActions({ p, className }: { p: Proposal; className?: string }) {
   return null;
 }
 
-const OUTDATED_TEXT = "Outdated: the prediction changed, or that animal was labeled, since the AI app looked";
+const OUTDATED_TEXT = "Outdated: the prediction changed, or that animal was labeled, since the AI agent looked";
 
 /** Go to the frame in the main view (the window's crops follow the item, the main view follows this). */
 function goToFrame(frame: number) {
@@ -236,7 +236,7 @@ export function ClaudePane({
   );
 }
 
-/** For a the AI app-only item: the project's own prediction, as the one "model". */
+/** For a the AI agent-only item: the project's own prediction, as the one "model". */
 export function PredictionPane({
   proposal,
   entryKey,
@@ -256,7 +256,7 @@ export function PredictionPane({
   const xy = useMemo(() => proposalPoseXy(proposal, nodeNames), [proposal, nodeNames]);
   const poses = useMemo(() => [{ modelId: "prediction", color: PREDICTION_COLOR, xy }], [xy]);
   const marks = useMemo(() => changedMarks(proposal, nodeNames, xy, xy), [proposal, nodeNames, xy]);
-  // Still there and not labeled yet (the same check that makes the AI app's suggestion outdated).
+  // Still there and not labeled yet (the same check that makes the AI agent's suggestion outdated).
   const pred = proposalInstance(proposal);
   const score = pred && "score" in pred && Number.isFinite(pred.score) ? (pred.score as number) : null;
   const accepted = decision?.accepted === "prediction";
@@ -342,7 +342,7 @@ export function PredictionPane({
   );
 }
 
-/** Whether an item is decided: a decision in the window, or the AI app's suggestion accepted. */
+/** Whether an item is decided: a decision in the window, or the AI agent's suggestion accepted. */
 export function entryDone(decisionReviewed: ReturnType<typeof isReviewed>, claude: Proposal | null): boolean {
   return decisionReviewed || (!!claude && proposalState(claude) === "accepted");
 }

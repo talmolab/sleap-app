@@ -16,7 +16,7 @@ Defaults…** restores the layout.
 | **View** | Intensity, colormap, rotation and the overlay toggles, with links to the display settings in Preferences — [guide](../guides/view.md) |
 | **Suggestions** | Generate and work through frames worth labeling — [guide](../guides/suggestions.md) |
 | **Frames** | Every labeled frame in the project, with instance counts and prediction scores |
-| **AI labeling** | Label with an AI app, picking the kind in a dropdown. **Pose labeling**: copy the prompt into its chat, then review its poses frame by frame, keypoint by keypoint, and accept them (desktop only) — [guide](../installation.md#labeling-frames-with-an-ai-app) |
+| **AI labeling** | Label with an AI agent, picking the kind in a dropdown. **Pose labeling**: copy the prompt into its chat, then review its poses frame by frame, keypoint by keypoint, and accept them (desktop only) — [guide](../installation.md#labeling-frames-with-an-ai-agent) |
 | **Training** | Configure and run sleap-nn training — [guide](../guides/training.md) |
 | **Inference** | Configure and run predictions — [guide](../guides/inference.md) |
 | **Environment** | SLEAP, `uv`, `sleap-nn` and `sleap-connect`, one row each with its version and **Update** (or **up to date**), plus **Update all** and **Auto-update SLEAP** (desktop only). A row's details hold its channel, extras and paths. Also whether AI agents may control SLEAP (switched in **Preferences ▸ Privacy & integrations**), with the same connection controls as there — [guide](../installation.md#environment-setup) |

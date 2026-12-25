@@ -66,7 +66,7 @@ The **Skeleton** panel has three tabs, each with its own buttons:
 | **Symmetries** | **New Symmetry** (declare a left/right pair), **Delete Symmetry** |
 
 If the skeleton has a labeling protocol (a description of where each keypoint
-goes, written with an [AI app](../installation.md#labeling-frames-with-an-ai-app)),
+goes, written with an [AI agent](../installation.md#labeling-frames-with-an-ai-agent)),
 each node's description shows under its name, and the **Nodes** tab says how many
 are described, with a link to the **AI labeling** panel, which has the rest. The
 protocol is kept in SLEAP's settings for that skeleton, not in the `.slp`.

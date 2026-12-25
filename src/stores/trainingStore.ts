@@ -871,7 +871,7 @@ export interface LocalTrainingOptions {
   exportFormat?: "none" | "onnx" | "tensorrt";
   /** Run post-training inference on the exported model (falls back to the checkpoint on failure). */
   useExportedForInference?: boolean;
-  /** Max epochs for every model of THIS run only (an AI app's request); the saved configs keep theirs. */
+  /** Max epochs for every model of THIS run only (an AI agent's request); the saved configs keep theirs. */
   maxEpochs?: number;
   /** One skeleton's run of a multi-skeleton queue (open project only); see skeletonTrainingQueue.ts. */
   skeletonRun?: SkeletonRun;

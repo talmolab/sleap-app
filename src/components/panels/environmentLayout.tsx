@@ -1,5 +1,5 @@
 /**
- * Layout primitives shared by the Environment panel and its AI apps section.
+ * Layout primitives shared by the Environment panel and its AI agents section.
  *
  * Every row is a label/value pair on a SHARED label column, so values line up
  * down the whole panel instead of starting wherever the preceding label

@@ -214,12 +214,12 @@ What SLEAP sends, and what may control it. See [Usage Data](../usage-data.md).
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Share usage data**](../usage-data.md#turning-it-off) | Anonymous feature counts and errors. Never file names, paths or anything you typed. Reset leaves it alone. | On | Help ▸ Share Usage Data | Right away. |  |
-| [**Allow AI agents to control SLEAP**](../installation.md#ai-apps) | Lets AI agents on this computer work with the open project, as far as the levels below allow. Asks first. | Off | — | Right away. | Yes |
-| [**AI agents**](../installation.md#ai-apps) | Connect an AI agent, review what it suggested, and revoke agents you allowed. | — | Environment panel ▸ AI Agents | — | Yes |
-| [**Suggest**](../installation.md#ai-apps) | Propose changes. Nothing changes until you accept them. Asks first. | On | — | Right away. | Yes |
-| [**Navigate**](../installation.md#ai-apps) | Move your view: frames, instances, panels, Label QC and recent projects. Asks first. | On | — | Right away. | Yes |
-| [**Edit**](../installation.md#ai-apps) | Change labels directly. Each change is one Undo step named after the agent. Asks first. | On | — | Right away. | Yes |
-| [**Run jobs**](../installation.md#ai-apps) | Train, predict and save on this computer. SLEAP asks you before each one. Asks first. | On | — | Right away. | Yes |
+| [**Allow AI agents to control SLEAP**](../installation.md#ai-agents) | Lets AI agents on this computer work with the open project, as far as the levels below allow. Asks first. | Off | — | Right away. | Yes |
+| [**AI agents**](../installation.md#ai-agents) | Connect an AI agent, review what it suggested, and revoke agents you allowed. | — | Environment panel ▸ AI Agents | — | Yes |
+| [**Suggest**](../installation.md#ai-agents) | Propose changes. Nothing changes until you accept them. Asks first. | On | — | Right away. | Yes |
+| [**Navigate**](../installation.md#ai-agents) | Move your view: frames, instances, panels, Label QC and recent projects. Asks first. | On | — | Right away. | Yes |
+| [**Edit**](../installation.md#ai-agents) | Change labels directly. Each change is one Undo step named after the agent. Asks first. | On | — | Right away. | Yes |
+| [**Run jobs**](../installation.md#ai-agents) | Train, predict and save on this computer. SLEAP asks you before each one. Asks first. | On | — | Right away. | Yes |
 
 ## Advanced
 

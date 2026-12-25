@@ -13,7 +13,7 @@ export interface LevelInfo {
   description: string;
   /** On for people who never change it. */
   defaultOn: boolean;
-  /** Can't be turned off (AI apps need to see the project to do anything). */
+  /** Can't be turned off (AI agents need to see the project to do anything). */
   locked?: boolean;
   /** Has tools in this build (the settings list only shows these; a test keeps it in step with the registry). */
   ready: boolean;

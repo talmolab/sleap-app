@@ -1,4 +1,4 @@
-// Why: AI apps may only reach SLEAP while the user has the setting on, through one window, on the port they know, and only once the user allowed each app.
+// Why: AI agents may only reach SLEAP while the user has the setting on, through one window, on the port they know, and only once the user allowed each app.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import {
@@ -93,7 +93,7 @@ describe("AI connector setting", () => {
     expect(useAiConnectorStore.getState().status?.info?.port).toBe(50999);
   });
 
-  // Why: at launch only the first window turns it back on; later windows must not take AI apps over.
+  // Why: at launch only the first window turns it back on; later windows must not take AI agents over.
   it("resumes only in the launch window", async () => {
     let b = fakeBackend("main-1700000000");
     useAiConnectorStore.setState({ enabled: true });
@@ -105,7 +105,7 @@ describe("AI connector setting", () => {
     expect(b.calls).toEqual(["start"]);
   });
 
-  // Why: a second window shows that AI apps are connected elsewhere, and only takes over when the user asks.
+  // Why: a second window shows that AI agents are connected elsewhere, and only takes over when the user asks.
   it("a second window shows the owner and takes over on request", async () => {
     const b = fakeBackend("main-2");
     b.setStatus(running("main", 50123, false));
@@ -125,9 +125,9 @@ describe("AI connector setting", () => {
   });
 
   // Why: the switch lives in Preferences (one place to change it); the panel
-  // shows its state, links there, and once on offers "Connect an AI app"
+  // shows its state, links there, and once on offers "Connect an AI agent"
   // (no command with a token to paste).
-  it("the panel shows the switch, links to Preferences while it is off, and offers to connect an AI app", async () => {
+  it("the panel shows the switch, links to Preferences while it is off, and offers to connect an AI agent", async () => {
     fakeBackend("main");
     const { usePreferencesStore } = await import("@/stores/preferencesStore");
     usePreferencesStore.setState({ open: false, focusId: null });
@@ -148,11 +148,11 @@ describe("AI connector setting", () => {
   });
 });
 
-describe("AI apps in both places", () => {
+describe("AI agents in both places", () => {
   // Why: Preferences shows the panel's connection controls too (its own row),
   // so apps can be connected and revoked from either place; the switch itself
   // stays in Preferences only.
-  it("Preferences has an AI apps row drawing the same manager", async () => {
+  it("Preferences has an AI agents row drawing the same manager", async () => {
     const { getSetting } = await import("@/lib/settings/registry");
     const row = getSetting("privacy.aiApps");
     expect(row?.page).toBe("privacy");
@@ -171,7 +171,7 @@ describe("AI apps in both places", () => {
   });
 });
 
-describe("AI apps section links", () => {
+describe("AI agents section links", () => {
   // Why: the section is the only route from the panel to the AI switch (the
   // panel's own Preferences button opens Updates & environment), and "Turn on"
   // must not show for a switch that is already on but couldn't start.
@@ -235,8 +235,8 @@ describe("Copy prompt to connect", () => {
   });
 });
 
-describe("AI app approval", () => {
-  // Why: each AI app needs the user's one-time OK; it is remembered and can be revoked.
+describe("AI agent approval", () => {
+  // Why: each AI agent needs the user's one-time OK; it is remembered and can be revoked.
   it("asks once per app, remembers the answer, and can revoke it", async () => {
     const st = () => useAiConnectorStore.getState();
     useAiConnectorStore.setState({ enabled: true });
@@ -268,7 +268,7 @@ describe("AI app approval", () => {
   });
 
   // Why: decisions persist; who is waiting never does. Who is active is shared with other windows
-  // (so a window taking AI apps over shows them at once) but a relaunch starts with nobody connected.
+  // (so a window taking AI agents over shows them at once) but a relaunch starts with nobody connected.
   it("persists the switch, the decisions and the levels; activity is shared but not restored", () => {
     type Opts = { partialize: (s: unknown) => unknown; merge: (saved: unknown, current: unknown) => { activity: unknown } };
     const opts = (useAiConnectorStore as unknown as { persist: { getOptions: () => Opts } }).persist.getOptions();
@@ -278,7 +278,7 @@ describe("AI app approval", () => {
     expect(restored.activity).toEqual({});
   });
 
-  // Why: a revoke (or Allow) made in another window must reach the window answering AI apps, and its next save must not undo it.
+  // Why: a revoke (or Allow) made in another window must reach the window answering AI agents, and its next save must not undo it.
   it("takes decisions saved by another window", async () => {
     const st = () => useAiConnectorStore.getState();
     useAiConnectorStore.setState({ enabled: true });
@@ -300,7 +300,7 @@ describe("AI app approval", () => {
     expect(st().clients.zed?.decision).toBe("allowed");
   });
 
-  // Why: turning a level off in another window must stop AI apps here too, not be undone by this window's next save.
+  // Why: turning a level off in another window must stop AI agents here too, not be undone by this window's next save.
   it("takes levels saved by another window", () => {
     useAiConnectorStore.setState({ enabled: true, levels: { navigate: true } });
     expect(currentLevels().has("navigate")).toBe(true);

@@ -109,7 +109,7 @@ value at launch takes it off the list.
 
 Settings marked **Asks first** let other devices or apps reach your computer or
 your project — for example who can reach this computer when you share it, or
-allowing AI apps to control SLEAP. Changing one to give more access shows what
+allowing AI agents to control SLEAP. Changing one to give more access shows what
 that allows, in plain words, with a button to confirm and **Cancel**. Nothing
 changes until you confirm. Changing it back to give less access needs no
 confirmation.
@@ -138,7 +138,7 @@ page's name to go to it. ++esc++ clears the search.
 ## Desktop-only settings in the browser
 
 Some settings only work in the desktop app — sharing this computer, release
-channels, the Python environment, AI apps. In the browser they are still listed,
+channels, the Python environment, AI agents. In the browser they are still listed,
 so you can find them and know they exist, but greyed out at the bottom of their
 page under **Desktop app only**. **why?** links to
 [Browser vs Desktop](../reference/browser-vs-desktop.md).
@@ -187,7 +187,7 @@ The file leaves out what belongs to one computer, so it's safe to share:
   video path fixes and folders pinned in the remote folder browser
 - hardware choices: the device and runtime for inference, and the accelerator,
   GPUs and data loading for training
-- who can reach the computer, whether AI apps may control SLEAP, and whether to
+- who can reach the computer, whether AI agents may control SLEAP, and whether to
   share usage data
 
 The **Saved** line in a setting's details says where that setting is kept. A

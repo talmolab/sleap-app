@@ -1,5 +1,5 @@
 /**
- * The AI apps' pending new-instance proposals on the frame on screen, and
+ * The AI agents' pending new-instance proposals on the frame on screen, and
  * their ghosts for the canvas (newInstanceGhost.ts). Outdated or decided ones
  * aren't included.
  */

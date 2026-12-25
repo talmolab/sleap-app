@@ -406,7 +406,7 @@ export function cachedCandidates(
 }
 
 /**
- * Every prediction worth the AI app's look, unsorted. Disagreement only counts on
+ * Every prediction worth the AI agent's look, unsorted. Disagreement only counts on
  * frames the scan has checked so far ({@link scanDisagreements}).
  */
 export function listPredictionCandidates(opts: CandidateOptions = {}): CandidateList {

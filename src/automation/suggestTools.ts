@@ -1,6 +1,6 @@
 /**
  * Suggest tools beyond QC fixes and corrections: propose a new instance (or
- * many at once, with how sure the AI app is of each node), a track fix,
+ * many at once, with how sure the AI agent is of each node), a track fix,
  * deleting instances, frames to label, or the project's keypoint descriptions.
  * Nothing changes until the user accepts: new instances, a skeleton and
  * keypoint descriptions in SLEAP's AI labeling panel, the rest in its "AI
@@ -37,7 +37,7 @@ const ID_LIST: JsonSchema = { type: "array", items: INSTANCE_ID, minItems: 1, ma
 
 const PROPOSE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 
-/** Where the user reviews a proposal of this kind, for the AI app to tell them. */
+/** Where the user reviews a proposal of this kind, for the AI agent to tell them. */
 export function reviewedIn(kind: ChangeKind): string {
   return kind === "instance" || kind === "skeleton" || kind === "protocol"
     ? "the AI labeling panel"
@@ -54,7 +54,7 @@ function propose(kind: ChangeKind, ops: EditOp[], args: Record<string, unknown>,
   });
 }
 
-/** How sure the AI app is of each node it places. */
+/** How sure the AI agent is of each node it places. */
 export const CONFIDENCE_ARG: JsonSchema = {
   type: "object",
   description:
@@ -62,7 +62,7 @@ export const CONFIDENCE_ARG: JsonSchema = {
   additionalProperties: { type: "number", minimum: 0, maximum: 1 },
 };
 
-/** Nodes the AI app placed at a best guess but can't see. */
+/** Nodes the AI agent placed at a best guess but can't see. */
 export const HIDDEN_ARG: JsonSchema = {
   type: "array",
   description:
@@ -217,7 +217,7 @@ export const proposeInstancesTool: Tool = {
 export const proposeLabelingProtocolTool: Tool = {
   name: "propose_labeling_protocol",
   level: "suggest",
-  description: `Propose the project's labeling protocol: a plain-language description of where each keypoint goes (e.g. "tail_base": "where the fur ends and the tail starts, on the midline"), and optional notes on labeling with it (how to treat hidden or out-of-frame parts). Write them with the user: ask what each keypoint means rather than guessing, and show them before proposing. Once the user accepts, SLEAP keeps them for this skeleton (in its settings on this computer, for every project with the skeleton), and get_skeleton returns them to every AI app, so every session places keypoints by the same definition. Only the nodes listed change; "" removes a description. At most ${MAX_DESCRIPTION} characters a description, ${MAX_NOTES} for the notes.`,
+  description: `Propose the project's labeling protocol: a plain-language description of where each keypoint goes (e.g. "tail_base": "where the fur ends and the tail starts, on the midline"), and optional notes on labeling with it (how to treat hidden or out-of-frame parts). Write them with the user: ask what each keypoint means rather than guessing, and show them before proposing. Once the user accepts, SLEAP keeps them for this skeleton (in its settings on this computer, for every project with the skeleton), and get_skeleton returns them to every AI agent, so every session places keypoints by the same definition. Only the nodes listed change; "" removes a description. At most ${MAX_DESCRIPTION} characters a description, ${MAX_NOTES} for the notes.`,
   inputSchema: {
     type: "object",
     properties: {

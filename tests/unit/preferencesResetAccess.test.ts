@@ -13,7 +13,7 @@ const { useAiConnectorStore } = await import("@/stores/aiConnectorStore");
 const { enabledLevels } = await import("@/automation/levels");
 
 describe("Reset all preferences", () => {
-  it("puts back who can reach this computer, and what AI apps may do while they're off", async () => {
+  it("puts back who can reach this computer, and what AI agents may do while they're off", async () => {
     useManagedWorkerStore.setState({ networkScope: "remote" });
     const levels = useAiConnectorStore.getInitialState().levels;
     useAiConnectorStore.setState({ enabled: false });

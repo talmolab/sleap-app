@@ -1,8 +1,8 @@
 /**
- * The AI connector's tools. QC review: the AI app looks at Label QC flags and
- * proposes fixes. Prediction review: the AI app looks at predictions the model
+ * The AI connector's tools. QC review: the AI agent looks at Label QC flags and
+ * proposes fixes. Prediction review: the AI agent looks at predictions the model
  * was unsure of (or that Compare Models' models disagree on) and proposes
- * corrected poses. the AI app can't edit or save anything itself — every change
+ * corrected poses. the AI agent can't edit or save anything itself — every change
  * waits for the user to accept it (QC fixes in Label QC Review, corrections
  * in Compare Models' Review disagreements window).
  */
@@ -140,7 +140,7 @@ export const getSession: Tool = {
   name: "get_session",
   level: "look",
   description:
-    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges (every skeleton, when the project has several: e.g. a mouse pose skeleton and a 1-node pellet skeleton; new instances use the active one unless add_instance names another), the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, and which permission levels the user turned on for AI apps (access). Call this first.",
+    "What is open in SLEAP: the project, its videos, the skeleton's nodes and edges (every skeleton, when the project has several: e.g. a mouse pose skeleton and a 1-node pellet skeleton; new instances use the active one unless add_instance names another), the frame on screen, whether Label QC has been run (and how many flags are open), how many predicted instances the project has, which models are loaded in Compare Model Predictions, how many proposals are pending, and which permission levels the user turned on for AI agents (access). Call this first.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
   annotations: { title: "Get SLEAP session", readOnlyHint: true, openWorldHint: false },
   async handler(_args, ctx) {
@@ -733,7 +733,7 @@ export const listProposalsTool: Tool = {
   name: "list_proposals",
   level: "look",
   description:
-    "The AI proposals in this session (yours and other AI apps') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags), correct (predictions), or instance / track_fix / delete / frames_to_label (the other propose_ tools; 'will' lists what accepting does). Fix and correction positions are in frame coordinates, by node name.",
+    "The AI proposals in this session (yours and other AI agents') and where each stands: pending; accepted; rejected; 'outdated' (the instance changed after it was made — or, for a correction, the prediction is gone or changed, or the user labeled that animal — so it can't be accepted: look again); or 'undone' (accepted, then the user undid it). kind is fix or ignore (QC flags), correct (predictions), or instance / track_fix / delete / frames_to_label (the other propose_ tools; 'will' lists what accepting does). Fix and correction positions are in frame coordinates, by node name.",
   inputSchema: {
     type: "object",
     properties: {

@@ -285,7 +285,7 @@ describe("a prediction becoming a user instance copies its per-point metadata", 
     await expectSaved(labels);
   });
 
-  it("AcceptCorrectedPrediction (AI app correction)", async () => {
+  it("AcceptCorrectedPrediction (AI agent correction)", async () => {
     const { ctx, labels, lf, pred } = setupPrediction();
     await ctx.execute(AcceptCorrectedPrediction, { instance: pred, nodes: { 0: [5, 6] } });
     expectCopied(lf.userInstances[0], pred);
@@ -435,7 +435,7 @@ describe("undo snapshots deep-copy per-point metadata", () => {
   });
 });
 
-describe("the AI app's accept_predictions edit", () => {
+describe("the AI agent's accept_predictions edit", () => {
   it("copies the prediction's per-point metadata to the user instance", async () => {
     const { registry } = await import("@/automation/tools");
     const { enabledLevels } = await import("@/automation/levels");

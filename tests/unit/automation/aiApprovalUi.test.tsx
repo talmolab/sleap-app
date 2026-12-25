@@ -1,4 +1,4 @@
-// Why: the user must see who wants in (and answer once), and see which AI apps are connected and cut them off.
+// Why: the user must see who wants in (and answer once), and see which AI agents are connected and cut them off.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 import { MAX_PENDING_APPROVALS, useAiConnectorStore, setConnectorBackend, type McpStatus } from "@/stores/aiConnectorStore";
@@ -41,13 +41,13 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("AI app approval dialog", () => {
+describe("AI agent approval dialog", () => {
   it("asks about a new app and remembers Allow", () => {
     render(<AiApprovalDialog />);
     expect(screen.queryByTestId("ai-approval")).toBeNull();
     act(() => useAiConnectorStore.getState().requestApproval("cursor-vscode", "Cursor"));
     // Why: any program can call itself "Cursor"; the user must not read it as checked.
-    expect(screen.getByText('An app identifying itself as "Cursor" wants to use SLEAP')).toBeTruthy();
+    expect(screen.getByText('An AI agent identifying itself as "Cursor" wants to use SLEAP')).toBeTruthy();
     expect(screen.getByText(/SLEAP can't check that name/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     expect(useAiConnectorStore.getState().clients["cursor-vscode"].decision).toBe("allowed");
@@ -87,8 +87,8 @@ describe("AI app approval dialog", () => {
 describe("connected indicator", () => {
   it("shows once AI access is on, then names the app that talks to SLEAP, and can disconnect all", async () => {
     render(<AiConnectedIndicator />);
-    // Shown before any app has talked, so the window AI apps use is obvious.
-    expect(screen.getByTestId("ai-connected").textContent).toContain("AI apps");
+    // Shown before any app has talked, so the window AI agents use is obvious.
+    expect(screen.getByTestId("ai-connected").textContent).toContain("AI agents");
     act(() => {
       useAiConnectorStore.getState().decide("cursor-vscode", true);
       useAiConnectorStore.getState().noteActivity("cursor-vscode", "Cursor");
@@ -112,7 +112,7 @@ describe("connected indicator", () => {
 });
 
 describe("other window", () => {
-  it("says AI apps use another window and can move them here", async () => {
+  it("says AI agents use another window and can move them here", async () => {
     let started = 0;
     setConnectorBackend({
       start: async () => {
@@ -136,7 +136,7 @@ describe("other window", () => {
 });
 
 describe("per-app disconnect", () => {
-  // Why: hand-test asked to cut off one AI app without turning AI access off for all of them.
+  // Why: hand-test asked to cut off one AI agent without turning AI access off for all of them.
   it("disconnects one app, which must ask again, and leaves the others", () => {
     act(() => {
       const st = useAiConnectorStore.getState();
@@ -158,7 +158,7 @@ describe("per-app disconnect", () => {
   });
 });
 
-describe("taking AI apps over", () => {
+describe("taking AI agents over", () => {
   // Why: hand-test: after "Use this window" the new window showed no badge until the app's next request.
   it("shares who is active with other windows", async () => {
     const { syncAiConnectorFromStorage } = await import("@/stores/aiConnectorStore");

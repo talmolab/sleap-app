@@ -30,10 +30,10 @@ import { Detail, ExternalLinkButton, Field, Hint, Section } from "./environmentL
 /** How often the panel re-reads the endpoint's state while shown. */
 const REFRESH_MS = 5000;
 
-/** The guide's "AI apps" (AI agents) section, for the running build's docs channel. */
+/** The guide's "AI agents" (AI agents) section, for the running build's docs channel. */
 export function aiAppsDocsUrl(docsBaseUrl: string): string {
   const base = docsBaseUrl.endsWith("/") ? docsBaseUrl : `${docsBaseUrl}/`;
-  return `${base}installation/#ai-apps`;
+  return `${base}installation/#ai-agents`;
 }
 
 const BTN = "h-5 gap-1 px-1.5 text-[10px] has-[>svg]:px-1.5";

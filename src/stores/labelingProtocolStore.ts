@@ -1,7 +1,7 @@
 /**
  * The labeling protocol: a plain-language description of each keypoint
  * ("tail_base: where the fur ends and the tail starts") and notes on how to
- * label ("estimate hidden paws; leave out-of-frame points unplaced"). AI apps
+ * label ("estimate hidden paws; leave out-of-frame points unplaced"). AI agents
  * read it before labeling (get_skeleton), so every chat, in every app, places
  * a keypoint by the same definition; people see it in the Skeleton panel.
  *
@@ -13,7 +13,7 @@
  * its nodes, for the nodes it still has, so adding or removing a node doesn't
  * lose the rest; the next save writes them under the new key.
  *
- * Also kept here: whether AI apps may study the user's own labeled frames as
+ * Also kept here: whether AI agents may study the user's own labeled frames as
  * examples of how they place keypoints (`shareExamples`, the AI labeling
  * panel's checkbox). get_skeleton lists a few such frames when it is on.
  *
@@ -54,7 +54,7 @@ interface LabelingProtocolState {
   update: (skeleton: SkeletonLike, descriptions: Record<string, string>, notes?: string) => void;
   /** Forget the skeleton's protocol. */
   clear: (skeleton: SkeletonLike) => void;
-  /** AI apps may look at the user's labeled frames as examples (get_skeleton's reference_frames). */
+  /** AI agents may look at the user's labeled frames as examples (get_skeleton's reference_frames). */
   shareExamples: boolean;
   setShareExamples: (on: boolean) => void;
 }

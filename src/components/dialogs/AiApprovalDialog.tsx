@@ -1,8 +1,8 @@
 /**
- * 'An app identifying itself as "Cursor" wants to use SLEAP': the one-time
- * approval an AI app needs the first time it uses a SLEAP tool (while "Allow AI
- * apps to control SLEAP" is on). The answer is remembered per app and can be
- * changed in the Environment panel's AI apps section.
+ * 'An AI agent identifying itself as "Cursor" wants to use SLEAP': the one-time
+ * approval an AI agent needs the first time it uses a SLEAP tool (while "Allow AI
+ * agents to control SLEAP" is on). The answer is remembered per app and can be
+ * changed in the Environment panel's AI agents section.
  * Dismissing the dialog leaves the app undecided (it asks again next time).
  */
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -50,7 +50,7 @@ export function AiApprovalDialog() {
               ))}
             </ul>
             <p className="text-xs text-muted-foreground">
-              These are the levels turned on now, and they apply to every AI app you allow. It can&apos;t delete
+              These are the levels turned on now, and they apply to every AI agent you allow. It can&apos;t delete
               files or change settings, and SLEAP asks you before it saves or runs a job. SLEAP remembers your answer;
               you can change it, and the levels, in {AI_APPS_WHERE}.
               {next.name !== next.label && <span className="block">App id: {next.name}</span>}

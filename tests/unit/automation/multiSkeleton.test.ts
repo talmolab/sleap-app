@@ -1,4 +1,4 @@
-// Why: in a project with several skeletons (mouse pose + 1-node pellet), AI apps must see
+// Why: in a project with several skeletons (mouse pose + 1-node pellet), AI agents must see
 // every skeleton and add an instance of the skeleton they mean, never silently the first.
 import { describe, it, expect, beforeEach } from "../../bun-test";
 import { Instance, Skeleton } from "@talmolab/sleap-io.js";

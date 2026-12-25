@@ -359,9 +359,9 @@ export function VideoPlayer() {
   const followSelection = useAppStore((s) => s.followSelection);
   const actualSize = useAppStore((s) => s.actualSize);
   const qcOverlay = useQcFrameFlags();
-  // the AI app's pending fixes on this frame (QC Review), drawn as ghost poses.
+  // the AI agent's pending fixes on this frame (QC Review), drawn as ghost poses.
   const proposalGhosts = useProposalGhosts();
-  // New instances AI apps proposed for this frame, drawn as ghosts (reviewed in the AI labeling panel).
+  // New instances AI agents proposed for this frame, drawn as ghosts (reviewed in the AI labeling panel).
   const { ghosts: aiInstanceGhosts } = useAiInstanceProposals();
   // For the mouse handlers, without adding to their dependencies.
   const aiGhostsRef = useRef(aiInstanceGhosts);
@@ -2594,7 +2594,7 @@ export function VideoPlayer() {
         paintZoomBox();
         // A box being drawn on a frame with no labels yet (e.g. a new video).
         if (bboxPreview) renderBboxPreview(ctx, bboxPreview, baseScale * zoom);
-        // New instances AI apps proposed here (usually a frame with no labels yet).
+        // New instances AI agents proposed here (usually a frame with no labels yet).
         if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, { zoom: baseScale * zoom, markerSize, showLabels, nodeLabelSize });
         ctx.restore();
       }
@@ -2691,10 +2691,10 @@ export function VideoPlayer() {
     // Label QC: dashed boxes around flagged instances, circles on their nodes.
     if (qcOverlay.flags.length > 0) renderQcFlags(ctx, instances, qcOverlay.flags, renderOpts);
 
-    // the AI app's proposed fixes: the pose after each, dashed, over the instance.
+    // the AI agent's proposed fixes: the pose after each, dashed, over the instance.
     if (proposalGhosts.length > 0) renderProposalGhosts(ctx, instances, proposalGhosts, renderOpts);
 
-    // New instances AI apps proposed here: ghosts, with the unsure nodes marked.
+    // New instances AI agents proposed here: ghosts, with the unsure nodes marked.
     if (aiInstanceGhosts.length > 0) renderNewInstanceGhosts(ctx, aiInstanceGhosts, renderOpts);
 
     // Compute effective selection (includes live marquee preview)
@@ -3557,7 +3557,7 @@ export function VideoPlayer() {
       // spacePanTracking.ts).
       if (isSpaceHeld) spacePanState.draggedWhileHeld = true;
 
-      // An AI app's proposed pose: grab one of its nodes to move it before accepting.
+      // An AI agent's proposed pose: grab one of its nodes to move it before accepting.
       if (!isSpaceHeld && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && aiGhostsRef.current.length > 0) {
         const p = canvasToScene(e.clientX, e.clientY);
         const hit = hitGhostNode(aiGhostsRef.current, p.x, p.y, (markerSize * 2) / (baseScale * zoom));

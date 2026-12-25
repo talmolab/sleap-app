@@ -215,10 +215,12 @@ updated from the same panel; `sleap-connect` has its own channel, **Latest** or
     training and inference jobs to it — this works from the browser too. See
     [Remote Compute](guides/remote-compute.md).
 
-### AI apps
+<a id="ai-apps"></a>
+
+### AI agents
 
 **Allow AI agents to control SLEAP**, in **Preferences ▸ Privacy & integrations**
-([Preferences](guides/preferences.md)), lets AI agents (AI apps) on this computer —
+([Preferences](guides/preferences.md)), lets AI agents (AI agents) on this computer —
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.
@@ -242,46 +244,48 @@ SLEAP asks before turning **Edit** or **Run jobs** back on. AI agents can't dele
 files or change settings.
 
 To set an agent up, turn the switch on in Preferences, click **Connect an AI agent…**
-(in either place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
-entry SLEAP adds to the app's config file after showing you the change and
-backing the file up). Every app runs the same small helper SLEAP installs in
+(in either place) and pick the agent. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the agent's config file after showing you the change and
+backing the file up). Every agent runs the same small helper SLEAP installs in
 `~/.sleap/app/bin`, so the setup holds no password or token.
 
 **Copy prompt to connect**, next to it, copies a message to paste into any AI
-app instead: it gives the app that helper's command, the commands Claude Code
-and Codex take, and where to read more, so the app can add SLEAP itself or tell
-you where to. It also tells the app that a [remote worker](guides/remote-compute.md)'s
+agent instead: it gives the agent that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the agent can add SLEAP itself or tell
+you where to. It also tells the agent that a [remote worker](guides/remote-compute.md)'s
 pairing invite comes from SLEAP's **Connect** window, so it asks you for one
 rather than making one up.
 
-The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
-is the one the app gives itself, which SLEAP can't check, so allow it only if you
-just asked that app to use SLEAP. Your answer is remembered per app; **AI apps**
-(in either place) lists the apps you've answered, with **Revoke** (or **Forget**) to
-make an app ask again.
+The first time an agent uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the agent gives itself, which SLEAP can't check, so allow it only if you
+just asked that agent to use SLEAP. Your answer is remembered per agent; **AI agents**
+(in either place) lists the agents you've answered, with **Revoke** (or **Forget**) to
+make an agent ask again.
 
-One SLEAP window answers AI apps at a time: the one where you turned the switch
-on, or the first window at the next launch. Other windows show **Connect AI apps
+One SLEAP window answers AI agents at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show **Connect AI agents
 to this window** to take over.
 
-#### Labeling frames with an AI app
+<a id="labeling-frames-with-an-ai-app"></a>
 
-An AI app that can see images can propose poses for you to check, following the
+#### Labeling frames with an AI agent
+
+An AI agent that can see images can propose poses for you to check, following the
 approach of [Kawakita (2026)](https://arxiv.org/abs/2612.13460) and its Keypoint
-Draft tool: the AI app places each keypoint with how sure it is, and you check
+Draft tool: the AI agent places each keypoint with how sure it is, and you check
 the unsure ones before accepting.
 
-Open the **AI labeling** panel. Its top line says whether an AI app is connected
+Open the **AI labeling** panel. Its top line says whether an AI agent is connected
 (**Set up** if not); below it, a dropdown picks the kind of AI labeling.
-**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI app can start:
+**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI agent can start:
 
 - **No skeleton yet.** **Create skeleton** opens the [Skeleton panel](guides/skeletons.md).
-  Or click **Copy setup prompt**, paste it into your AI app's chat and describe
+  Or click **Copy setup prompt**, paste it into your AI agent's chat and describe
   your animal after it ("mouse, top view: snout, both ears, tail base"). The AI
-  app works out a skeleton with you — keypoints, the edges between them,
+  agent works out a skeleton with you — keypoints, the edges between them,
   left/right pairs, and where each keypoint goes — and proposes it at the top of
   the panel to **Accept** (one Undo step) or **Reject**.
-- **No frames to label.** The AI app labels the frames in the
+- **No frames to label.** The AI agent labels the frames in the
   [Suggestions](guides/suggestions.md) list that you haven't labeled. **Generate
   20 frames** adds 20, spread evenly over your videos and away from frames already
   suggested or labeled (clicking it again fills the gaps between them); **Open Suggestions** lets
@@ -289,16 +293,16 @@ Open the **AI labeling** panel. Its top line says whether an AI app is connected
 
 Then:
 
-1. **Label.** Click **Copy labeling prompt** and paste it into your AI app's chat
-   (many AI apps also list it as a slash command, `/label-suggested-frames`).
-   While the AI app is working, the panel says so, and its poses show up as they
+1. **Label.** Click **Copy labeling prompt** and paste it into your AI agent's chat
+   (many AI agents also list it as a slash command, `/label-suggested-frames`).
+   While the AI agent is working, the panel says so, and its poses show up as they
    arrive. If you've labeled some frames yourself, **Use my labeled frames as
-   examples** (on by default) lets the AI app look at up to 5 of them, spread
+   examples** (on by default) lets the AI agent look at up to 5 of them, spread
    over your videos, before it starts, to see exactly where you put each
    keypoint. Untick it to have it go by the keypoint descriptions alone. The
-   choice is kept on this computer and applies to every AI app.
+   choice is kept on this computer and applies to every AI agent.
 
-   Before it labels anything, the AI app shows you how it will place each
+   Before it labels anything, the AI agent shows you how it will place each
    keypoint: a table of every node with where exactly it goes, and its
    assumptions (whose left and right, which point on a part, how it tells
    similar legs apart, what it does with hidden parts). Correct anything it got
@@ -309,23 +313,23 @@ Then:
    !!! tip "Label a few frames yourself first"
        With no labels of yours, the panel asks you to label 3–5 frames first
        (**Go to a suggested frame** takes you to one). Examples matter less for
-       where the AI app puts keypoints than for how much you can trust its
+       where the AI agent puts keypoints than for how much you can trust its
        confidence: without them, the keypoints it says it's sure of are wrong
        about as often as the ones it isn't, so reviewing the unsure ones first
        misses errors. Poses made without examples say so in the review, and
        **Accept N fully sure poses** leaves them out.
 2. **Review.** The panel shows the frame on screen: each proposed animal with
    its keypoints, one row each, with a checkbox, the keypoint's name, and how sure
-   the AI app is (a bar and the number, rose below the threshold, 0.7 by
+   the AI agent is (a bar and the number, rose below the threshold, 0.7 by
    default). On the video each pose is drawn as an orange ghost with its node
    names; unsure nodes have a larger rose ring and a **?** after their name.
    Unsure keypoints start unchecked; pointing at a row rings that keypoint on the
    video (and pointing at a keypoint on the video highlights its row), and
    unchecking one fades it. To correct a keypoint, drag it on the video: it shows
    as **moved**, stays checked, and is placed where you put it.
-   A keypoint the AI app can't see (under another animal or a wing, just out of
+   A keypoint the AI agent can't see (under another animal or a wing, just out of
    the frame) but could estimate is **hidden**: a dashed ring on the video and a
-   crossed-out eye at the end of its row. It's placed at the AI app's guess but
+   crossed-out eye at the end of its row. It's placed at the AI agent's guess but
    marked not visible, so training leaves it out. Click the eye to make it visible
    (if you label hidden parts as visible) or to hide one it marked visible.
 3. **Accept.** **Accept & next** (++a++) places each animal's checked keypoints
@@ -343,13 +347,13 @@ Under **More**:
   every pose with no unsure keypoint at once.
 - **Keypoint descriptions**: a sentence for each node ("tail_base: where the fur
   ends and the tail starts") and notes on hidden or out-of-frame parts, which every
-  AI app reads before placing a node. **Copy prompt** gets the AI app to draft them
+  AI agent reads before placing a node. **Copy prompt** gets the AI agent to draft them
   with you; its proposal shows at the top of the panel to **Accept** or **Reject**.
   They're kept for that skeleton in SLEAP's own settings on this computer (not in
   the `.slp`), and show under each node in the [Skeleton panel](guides/skeletons.md).
   **Export as Markdown…** saves them as a document; **Clear** removes them.
 - Other suggestions (track fixes, deletions, frames to label) open **AI suggested
-  changes**, the list of everything AI apps proposed.
+  changes**, the list of everything AI agents proposed.
 
 ### Accounts
 

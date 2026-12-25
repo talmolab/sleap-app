@@ -1,5 +1,5 @@
 /**
- * "Connect an AI app": pick the AI app, then see only its one-click setup
+ * "Connect an AI agent": pick the AI agent, then see only its one-click setup
  * (see src/lib/aiAppSetup.ts). Every app runs the same local helper,
  * ~/.sleap/app/bin/sleap-mcp, so nothing here contains a token.
  *
@@ -147,7 +147,7 @@ const isLinux =
   /Linux/i.test(navigator.platform || navigator.userAgent) &&
   !/Android/i.test(navigator.userAgent);
 
-/** The AI apps the picker offers, in order. Claude Desktop has no Linux build. */
+/** The AI agents the picker offers, in order. Claude Desktop has no Linux build. */
 export const AI_APPS = [
   ...(isLinux ? [] : [{ id: "claude-desktop", label: "Claude Desktop" }]),
   { id: "cursor", label: "Cursor" },
@@ -255,7 +255,7 @@ function AppSetup({ app, shimPath }: { app: AiAppId; shimPath: string }) {
             runs:
           </Hint>
           <CopyBox text={shimPath} label="the command" />
-          <Hint>Most apps take it in this form:</Hint>
+          <Hint>Most agents take it in this form:</Hint>
           <CopyBox text={mcpServersSnippet(shimPath)} label="the config snippet" />
         </>
       );

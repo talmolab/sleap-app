@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("Connect an AI app", () => {
+describe("Connect an AI agent", () => {
   it("shows one app's setup at a time, picked from a list", () => {
     useAiConnectorStore.setState({
       connectOpen: true,
@@ -66,7 +66,7 @@ describe("Connect an AI app", () => {
   });
 });
 
-describe("editing an AI app's config", () => {
+describe("editing an AI agent's config", () => {
   it("reads and writes through native commands, then says it worked", async () => {
     await editConfigFile({ app: "claude-desktop", name: "Claude Desktop", merge, shown: "x", after: "Reopen it." });
     const cmds = calls.map(([c]) => c.replace(/^plugin:sleap\|/, ""));

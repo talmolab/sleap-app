@@ -64,7 +64,7 @@ if (!vizRunDir) {
   // Usage analytics (Help ▸ Share Usage Data). Loaded off the boot path; it
   // waits for diagnostics, which mints the install and session ids it uses.
   void import("./lib/analytics/init").then((m) => m.initAnalytics());
-  // "Allow AI apps to control SLEAP" was left on: start the connector again.
+  // "Allow AI agents to control SLEAP" was left on: start the connector again.
   if (isTauri) {
     void import("./stores/aiConnectorStore").then((m) => m.useAiConnectorStore.getState().resume());
   }

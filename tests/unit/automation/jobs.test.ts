@@ -121,7 +121,7 @@ describe("Run jobs", () => {
     const req = await answer(true);
     expect(req?.title).toBe("Run inference?");
     // The name is the app's own word for itself.
-    expect(req?.message).toContain('An app identifying itself as "Codex" asked for this.');
+    expect(req?.message).toContain('An AI agent identifying itself as "Codex" asked for this.');
     expect(req?.message).toContain("c2 (centroid)");
     expect(req?.message).toContain("ci2 (centered_instance)");
     expect(json(await call)).toMatchObject({ status: "started", job_id: "inference", pipeline: "top-down", models: ["c2", "ci2"] });
@@ -148,7 +148,7 @@ describe("Run jobs", () => {
     expect(started).toHaveLength(0);
   });
 
-  // Why: the AI app's request can't wait forever, but the user's later OK must still start the job.
+  // Why: the AI agent's request can't wait forever, but the user's later OK must still start the job.
   it("answers 'waiting' if the user is slow, and still runs on a later OK", async () => {
     let ran = 0;
     const r = await askThenRun({ client: "Zed" }, { message: "go?" }, () => void ran++, 10);

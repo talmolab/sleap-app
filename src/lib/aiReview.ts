@@ -1,5 +1,5 @@
 /**
- * Reviewing the AI app's proposed poses frame by frame (the AI labeling
+ * Reviewing the AI agent's proposed poses frame by frame (the AI labeling
  * panel): which frames have some, going to the next or previous one, and
  * deciding a whole frame at once — Accept & next keeps each proposal's picked
  * nodes (one with none picked is rejected) as one undo step, Reject & next
@@ -118,7 +118,7 @@ export function handleAiReviewKey(key: "accept" | "reject"): boolean {
   return true;
 }
 
-/** How many frames "Generate frames" adds for the AI app to label. */
+/** How many frames "Generate frames" adds for the AI agent to label. */
 export const FRAMES_TO_GENERATE = 20;
 
 /** `total` split over `n` videos as evenly as possible (the first ones get the remainder). */
@@ -174,7 +174,7 @@ export function spreadFrames(length: number, taken: readonly number[], count: nu
 }
 
 /**
- * Add `total` frames to the suggestions list for the AI app to label, split
+ * Add `total` frames to the suggestions list for the AI agent to label, split
  * evenly over the videos and spread out within each (spreadFrames): away from
  * frames already suggested or labeled, so clicking again fills the gaps.
  * Returns how many were added.

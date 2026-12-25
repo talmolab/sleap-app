@@ -1,13 +1,13 @@
 /**
- * Where the user reviews the AI app's proposals.
+ * Where the user reviews the AI agent's proposals.
  *
  * - Fixes and ignores (QC flags on the user's own labels) show in the Label
- *   QC Review window, as a "the AI app suggests" row for the instance on screen,
+ *   QC Review window, as a "the AI agent suggests" row for the instance on screen,
  *   with its A / X keys (unchanged from phase 1). The proposal shown is the
  *   latest one for the selected instance on this frame; with none for it (or
  *   nothing selected), the first pending one on the frame.
  * - Corrections (predictions) show in Compare Models' "Review disagreements"
- *   window as a "the AI app's suggestion" pane — next to the models' panes when
+ *   window as a "the AI agent's suggestion" pane — next to the models' panes when
  *   the models disagree on that animal, else next to the project's own
  *   prediction (no models needed). The toast and the Environment panel's
  *   button open that window.
@@ -104,7 +104,7 @@ export const undecidedCount = (proposals: readonly Proposal[]) =>
 /** In frame order. */
 const byFrame = (a: Proposal, b: Proposal) => proposalVideoIdx(a) - proposalVideoIdx(b) || a.frameIdx - b.frameIdx;
 
-/** the AI app's corrections of predictions, in frame order. */
+/** the AI agent's corrections of predictions, in frame order. */
 const corrections = () =>
   useProposalStore
     .getState()
@@ -114,13 +114,13 @@ const corrections = () =>
 /**
  * Open Compare Models' Review disagreements window on the first AI
  * correction still to decide (or the first one). False (with a hint) when no
- * AI app has corrected any prediction.
+ * AI agent has corrected any prediction.
  */
 export function openAiSuggestions(): boolean {
   const app = useAppStore.getState();
   const list = corrections();
   if (!app.labels || list.length === 0) {
-    toast.info("No AI app has suggested any corrections yet.");
+    toast.info("No AI agent has suggested any corrections yet.");
     return false;
   }
   const first = list.find((p) => canAccept(p)) ?? list[0];
@@ -132,10 +132,10 @@ export function openAiSuggestions(): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// "<AI app> suggested N changes" toast
+// "<AI agent> suggested N changes" toast
 
 const TOAST_ID = "ai-suggestions";
-/** Wait for the AI app to finish a batch before telling the user. */
+/** Wait for the AI agent to finish a batch before telling the user. */
 const TOAST_DELAY_MS = 1500;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -147,7 +147,7 @@ function showSuggestionsToast(): void {
   const n = undecidedCount(list);
   if (n === 0) return;
   const who = new Set(list.filter((p) => canAccept(p)).map((p) => selfNamed(p.client)));
-  toast.info(`${who.size === 1 ? [...who][0] : "AI apps"} suggested ${n} correction${n === 1 ? "" : "s"}`, {
+  toast.info(`${who.size === 1 ? [...who][0] : "AI agents"} suggested ${n} correction${n === 1 ? "" : "s"}`, {
     id: TOAST_ID,
     description: "Nothing changes until you accept them.",
     duration: 15_000,
@@ -165,7 +165,7 @@ useProposalStore.subscribe((s, prev) => {
 });
 
 /**
- * What the AI app's proposal changes, naming the nodes, for the review windows:
+ * What the AI agent's proposal changes, naming the nodes, for the review windows:
  * "Moves head, torso · hides tail_base". "Ignore this flag" for an ignore,
  * "Accepts the prediction as is" for a correction with no changes. Names come
  * from the instance's own skeleton (else `fallbackNames`, else "node k").

@@ -108,7 +108,7 @@ folder in your home folder. Besides that backup copy, it holds what SLEAP keeps
 outside the app's storage: your
 [SLEAP Share](import-export.md#sleap-share-account) sign-in, the key that
 identifies this computer to [paired workers](remote-compute.md), the list of
-projects you've opened that lets SLEAP reopen them, and the helper [AI apps](../installation.md#ai-apps)
+projects you've opened that lets SLEAP reopen them, and the helper [AI agents](../installation.md#ai-agents)
 use to reach SLEAP.
 
 `.sleap` in your home folder is shared by the SLEAP tools: `app` is this app's,
@@ -116,9 +116,9 @@ use to reach SLEAP.
 models downloaded by sleap-nn. Folders named after a version (`1.6.3`) belong to
 SLEAP 1.x, which keeps using them. Versions of SLEAP before this layout kept the
 app's folder in `.sleap-app`; it moves to `.sleap/app` the first time this
-version starts, and `.sleap-app` is left as a link to the new place, so AI apps
+version starts, and `.sleap-app` is left as a link to the new place, so AI agents
 set up earlier keep working. If something is holding a file in it open (on
-Windows, an AI app running the helper), SLEAP says so and the move waits for a
+Windows, an AI agent running the helper), SLEAP says so and the move waits for a
 later start.
 
 A `.sleap-app` that is itself a link, for example to another disk, isn't moved.
