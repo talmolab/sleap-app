@@ -1,14 +1,14 @@
 /**
- * AI apps' proposed label changes beyond QC fixes and prediction corrections:
+ * AI agents' proposed label changes beyond QC fixes and prediction corrections:
  * a new instance, a track fix, deleting instances, frames to label. Each is a
  * list of edits (automation/edits.ts) the user accepts or rejects in the "AI
  * suggested changes" dialog; accepting applies them as one undo step
- * "<AI app>: <reason>". A proposal whose instances changed since, or whose
+ * "<AI agent>: <reason>". A proposal whose instances changed since, or whose
  * video was removed, is outdated and can't be accepted; one whose video only
  * moved in the list follows it. In memory only; dropped when another project
  * loads.
  *
- * A new instance may say how sure the AI app is of each node (0–1). Nodes
+ * A new instance may say how sure the AI agent is of each node (0–1). Nodes
  * below the review threshold are "unsure": the review marks them, and they
  * start unpicked. The user picks which nodes to keep (`picks`); accepting
  * places only those, leaving the rest unplaced to place by hand. Before
@@ -32,7 +32,7 @@ import { poseFingerprint } from "@/stores/proposalStore";
 
 export type ChangeKind = "instance" | "track_fix" | "delete" | "frames_to_label" | "protocol" | "skeleton";
 
-/** A skeleton an AI app proposes for a project whose skeleton has no nodes yet. */
+/** A skeleton an AI agent proposes for a project whose skeleton has no nodes yet. */
 export interface SkeletonDraft {
   nodes: string[];
   edges: Array<[string, string]>;
@@ -52,7 +52,7 @@ export interface ProtocolChange {
   notes?: string;
 }
 
-/** Below this, a node the AI app placed is "unsure" (the paper's example threshold). */
+/** Below this, a node the AI agent placed is "unsure" (the paper's example threshold). */
 export const DEFAULT_SURE_THRESHOLD = 0.7;
 
 export interface AiChange {
@@ -70,11 +70,11 @@ export interface AiChange {
   frameIdx: number;
   client?: string;
   status: "pending" | "accepted" | "rejected";
-  /** A new instance: node name → how sure the AI app is of that node (0–1). */
+  /** A new instance: node name → how sure the AI agent is of that node (0–1). */
   confidence?: Record<string, number>;
   /**
    * A new instance: whether SLEAP was offering the user's labeled frames as
-   * examples when it was proposed (examplesOffered). Without them an AI app's
+   * examples when it was proposed (examplesOffered). Without them an AI agent's
    * confidence says little about which keypoints are wrong, so the review
    * says so and won't accept its "fully sure" poses in bulk.
    */
@@ -106,7 +106,7 @@ export function skeletonIsEmpty(labels: Labels | null | undefined): boolean {
 }
 
 /**
- * Whether get_skeleton is offering the user's labeled frames to AI apps as
+ * Whether get_skeleton is offering the user's labeled frames to AI agents as
  * examples now: the user shares them and has labeled at least one frame.
  */
 export function examplesOffered(labels: Labels | null | undefined): boolean {
@@ -158,7 +158,7 @@ export function placedNodes(c: AiChange): string[] {
 }
 
 /**
- * A new instance's placed nodes the AI app is unsure of: below `threshold`, or
+ * A new instance's placed nodes the AI agent is unsure of: below `threshold`, or
  * with no confidence given when it gave some. None when it gave no confidence.
  */
 export function unsureNodes(c: AiChange, threshold: number): string[] {
@@ -376,7 +376,7 @@ export const useAiChangeStore = create<AiChangeState>((set, get) => {
       const c = find(id);
       const st = changeState(c);
       if (st === "outdated") {
-        throw new AutomationError("OUTDATED", `The labels or videos changed after ${c.client || "the AI app"}'s suggestion, so it can't be applied. Ask it to look again.`);
+        throw new AutomationError("OUTDATED", `The labels or videos changed after ${c.client || "the AI agent"}'s suggestion, so it can't be applied. Ask it to look again.`);
       }
       if (st !== "pending") throw new AutomationError("NOT_PENDING", `Proposal "${id}" was already ${st}.`);
       if (c.kind === "skeleton" && c.skeleton) {

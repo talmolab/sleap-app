@@ -10,7 +10,7 @@ import { describe, it, expect, vi } from "../bun-test";
 import { render, screen, waitFor } from "@testing-library/react";
 
 // Behave like the packaged app (see environmentPanelCheckFailure.test.tsx):
-// a local build reports a failed check as "not applicable" instead.
+// a local build says "local build" instead.
 process.env.DEV = "";
 
 vi.mock("@/platform/index", () => ({ isTauri: true }));

@@ -101,12 +101,12 @@ async function answerable(title: string) {
 }
 
 describe("Run jobs", () => {
-  it("are hidden and refused until the user turns Run jobs on; Look gets list_models and get_jobs", async () => {
-    const names = registry.list(enabledLevels({})).map((t) => t.name);
+  it("are hidden and refused while the user has Run jobs off; Look gets list_models and get_jobs", async () => {
+    const names = registry.list(enabledLevels({ jobs: false })).map((t) => t.name);
     expect(names).toContain("list_models");
     expect(names).toContain("get_jobs");
     expect(names).not.toContain("start_training");
-    expect(await code(() => registry.call("start_training", {}, { levels: enabledLevels({}) }))).toBe("LEVEL_OFF");
+    expect(await code(() => registry.call("start_training", {}, { levels: enabledLevels({ jobs: false }) }))).toBe("LEVEL_OFF");
   });
 
   it("list_models and get_jobs report what's there", async () => {
@@ -121,7 +121,7 @@ describe("Run jobs", () => {
     const req = await answer(true);
     expect(req?.title).toBe("Run inference?");
     // The name is the app's own word for itself.
-    expect(req?.message).toContain('An app identifying itself as "Codex" asked for this.');
+    expect(req?.message).toContain('An AI agent identifying itself as "Codex" asked for this.');
     expect(req?.message).toContain("c2 (centroid)");
     expect(req?.message).toContain("ci2 (centered_instance)");
     expect(json(await call)).toMatchObject({ status: "started", job_id: "inference", pipeline: "top-down", models: ["c2", "ci2"] });
@@ -148,7 +148,7 @@ describe("Run jobs", () => {
     expect(started).toHaveLength(0);
   });
 
-  // Why: the AI app's request can't wait forever, but the user's later OK must still start the job.
+  // Why: the AI agent's request can't wait forever, but the user's later OK must still start the job.
   it("answers 'waiting' if the user is slow, and still runs on a later OK", async () => {
     let ran = 0;
     const r = await askThenRun({ client: "Zed" }, { message: "go?" }, () => void ran++, 10);

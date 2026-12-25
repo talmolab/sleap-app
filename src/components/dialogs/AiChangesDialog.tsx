@@ -1,11 +1,11 @@
 /**
  * "AI suggested changes": the list of the new instances, track fixes, deletions, frames
- * to label and keypoint descriptions AI apps proposed. Each shows who proposed
+ * to label and keypoint descriptions AI agents proposed. Each shows who proposed
  * it, why, and what it will do; Go to closes the dialog to show it on its frame
  * (a new instance as a dashed ghost there), Accept applies it as one undo step,
  * Reject drops it.
  *
- * New instances may come with how sure the AI app is of each node. Nodes below
+ * New instances may come with how sure the AI agent is of each node. Nodes below
  * the threshold (set in the AI labeling panel) are listed as unsure, and
  * "Least sure first" puts the proposals that most need a look at the top.
  * Reviewing proposed poses node by node happens in the AI labeling panel
@@ -202,7 +202,7 @@ export function AiChangesDialog() {
   );
 }
 
-// "<AI app> suggested N changes" toast, once an AI app pauses.
+// "<AI agent> suggested N changes" toast, once an AI agent pauses.
 const TOAST_DELAY_MS = 1500;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -216,7 +216,7 @@ useAiChangeStore.subscribe((s, prev) => {
     const pending = st.changes.filter((c) => changeState(c) === "pending");
     if (pending.length === 0) return;
     const who = new Set(pending.map((c) => selfNamed(c.client)));
-    toast.info(`${who.size === 1 ? [...who][0] : "AI apps"} suggested ${pending.length} change${pending.length === 1 ? "" : "s"}`, {
+    toast.info(`${who.size === 1 ? [...who][0] : "AI agents"} suggested ${pending.length} change${pending.length === 1 ? "" : "s"}`, {
       id: "ai-changes",
       description: "Nothing changes until you accept them.",
       duration: 15_000,

@@ -157,10 +157,11 @@ describe("changing a preference", () => {
 
   it("switches AI permission levels through the AI connector store", async () => {
     const { useAiConnectorStore } = await import("@/stores/aiConnectorStore");
-    expect(getSetting("privacy.aiLevel.edit")?.get?.()).toBe(false);
-    await usePreferencesStore.getState().applySetting("privacy.aiLevel.edit", true);
-    expect(useAiConnectorStore.getState().levels.edit).toBe(true);
+    // Every level starts on.
     expect(getSetting("privacy.aiLevel.edit")?.get?.()).toBe(true);
+    await usePreferencesStore.getState().applySetting("privacy.aiLevel.edit", false);
+    expect(useAiConnectorStore.getState().levels.edit).toBe(false);
+    expect(getSetting("privacy.aiLevel.edit")?.get?.()).toBe(false);
     // Look is always on, so it has no row.
     expect(getSetting("privacy.aiLevel.look")).toBeUndefined();
   });

@@ -14,7 +14,7 @@
 //! against the spec table by `tests::constants_match_the_spec`.
 //!
 //! `app/` holds the desktop client's signing key (`connect_identity.key`), the
-//! preferences backup, the trusted-projects record, the AI-app bridge files and
+//! preferences backup, the trusted-projects record, the AI-agent bridge files and
 //! the `sleap-mcp` launcher. It used to be `~/.sleap-app`; [`migrate_app_dir`]
 //! imports that once, at startup, with the same rules sleap-connect uses:
 //!
@@ -26,10 +26,10 @@
 //!   the new state, and of two launches at once only one can move it;
 //! - an existing `~/.sleap/app` always wins (nothing is merged or overwritten);
 //! - if the rename fails (another disk, a file held open on Windows -- e.g. an
-//!   AI app running the `sleap-mcp.exe` copy) the old folder stays in use
+//!   AI agent running the `sleap-mcp.exe` copy) the old folder stays in use
 //!   ([`app_dir`] returns it) and the import is retried at the next launch;
 //! - afterwards `~/.sleap-app` becomes a link to the new folder (a symlink on
-//!   macOS/Linux, a directory junction on Windows), so AI-app configs that name
+//!   macOS/Linux, a directory junction on Windows), so AI-agent configs that name
 //!   `~/.sleap-app/bin/sleap-mcp` and older app versions keep working;
 //! - nothing is ever deleted, and legacy SLEAP's folders are never touched.
 //!
@@ -403,7 +403,7 @@ fn finish_import(new: &Path) -> Result<(), String> {
                 if !same_dir(&old, new) {
                     result = Err(format!(
                         "SLEAP's settings are now in {}, but a link to them couldn't be left at {} ({e}). \
-                         AI apps you connected before need to be connected again.",
+                         AI agents you connected before need to be connected again.",
                         new.display(),
                         old.display()
                     ));
@@ -467,7 +467,7 @@ pub fn migrate_app_dir(env: &Env) -> Migration {
                 }
                 // Windows refuses a rename while another process touches the
                 // folder (a second launch at the same moment, a virus scanner);
-                // that clears up quickly. A file held open for longer (an AI app
+                // that clears up quickly. A file held open for longer (an AI agent
                 // running the launcher copy) defers the import to next launch.
                 error = e;
                 std::thread::sleep(std::time::Duration::from_millis(50 * (attempt as u64 + 1)));
@@ -479,7 +479,7 @@ pub fn migrate_app_dir(env: &Env) -> Migration {
     }
     Migration::Deferred(format!(
         "Couldn't move SLEAP's settings from {} to {} ({error}). SLEAP keeps using the old folder and \
-         tries again the next time it starts. If it keeps happening, quit any AI apps connected to \
+         tries again the next time it starts. If it keeps happening, quit any AI agents connected to \
          SLEAP before starting it.",
         src.display(),
         new.display()
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(fs::read(h.new_dir().join("connect_identity.key")).unwrap(), vec![7u8; 32]);
         assert!(!h.new_dir().join(IMPORT_MARKER).exists());
         assert_eq!(env.app_dir(), h.new_dir());
-        // Old absolute paths (AI-app configs naming the launcher) still work.
+        // Old absolute paths (AI-agent configs naming the launcher) still work.
         assert!(is_link(&h.old_dir()));
         assert_eq!(fs::read_to_string(h.old_dir().join("bin").join("sleap-mcp")).unwrap(), "launcher");
         // Already imported: nothing more happens.
@@ -978,7 +978,7 @@ mod tests {
     fn held_open_file_defers_the_import() {
         use std::os::windows::fs::OpenOptionsExt;
         let h = Home::new("held").with_old();
-        // An AI app running the launcher copy holds it open without FILE_SHARE_DELETE.
+        // An AI agent running the launcher copy holds it open without FILE_SHARE_DELETE.
         let held = fs::OpenOptions::new()
             .read(true)
             .share_mode(0x1 /* FILE_SHARE_READ */)

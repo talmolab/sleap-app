@@ -78,8 +78,8 @@ describe("proposal store", () => {
     expect(ctx.canUndo).toBe(false);
   });
 
-  // Why: Edit ▸ Undo names the AI app that suggested the change.
-  it("names the proposing AI app in the undo label", async () => {
+  // Why: Edit ▸ Undo names the AI agent that suggested the change.
+  it("names the proposing AI agent in the undo label", async () => {
     const p = useProposalStore.getState().addFix({ ...target, client: "Cursor" }, { 0: [5, 6] });
     expect(p.client).toBe("Cursor");
     await useProposalStore.getState().accept(p.id, ctx);

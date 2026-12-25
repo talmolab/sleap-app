@@ -1,4 +1,4 @@
-// Why: AI apps read the project through the Look tools and move the user's view with Navigate ones; both must say
+// Why: AI agents read the project through the Look tools and move the user's view with Navigate ones; both must say
 // exactly what is there, keep ids stable, and stay off unless the user turned their level on.
 import { describe, it, expect, beforeEach, afterEach } from "../../bun-test";
 import { SuggestionFrame, Track } from "@talmolab/sleap-io.js";
@@ -134,7 +134,7 @@ describe("Navigate tools", () => {
     expect(app.fitSelection).toBe(true);
   });
 
-  // Why: an AI app must never yank the view while the user is in a dialog or placing nodes.
+  // Why: an AI agent must never yank the view while the user is in a dialog or placing nodes.
   it("refuses while the user is busy", async () => {
     const dlg = document.createElement("div");
     dlg.setAttribute("role", "dialog");
@@ -171,7 +171,7 @@ describe("Navigate tools", () => {
 });
 
 describe("recent projects", () => {
-  // Why: hand-test: asked to open a file, the AI app had no tool and fumbled for 25 s. It may open only
+  // Why: hand-test: asked to open a file, the AI agent had no tool and fumbled for 25 s. It may open only
   // the user's Recent Projects (paths SLEAP already trusts), never an arbitrary path.
   it("lists Recent Projects newest first and opens only those", async () => {
     useAppStore.setState({
@@ -193,7 +193,7 @@ describe("recent projects", () => {
 describe("permission levels", () => {
   // Why: a level that's off must hide its tools and refuse calls to them.
   it("hides and refuses the tools of levels that are off", async () => {
-    const levels = enabledLevels({});
+    const levels = enabledLevels({ navigate: false });
     const names = registry.list(levels).map((t) => t.name);
     expect(names).toContain("get_frame");
     expect(names).toContain("propose_fix");
@@ -212,8 +212,8 @@ describe("permission levels", () => {
     for (const l of LEVELS) expect(TOOLS.some((t) => t.level === l.id)).toBe(l.ready);
   });
 
-  it("get_session tells the AI app who it is and what it may do", async () => {
-    const out = json(await registry.call("get_session", {}, { client: "Cursor", levels: enabledLevels({ navigate: true }) }));
+  it("get_session tells the AI agent who it is and what it may do", async () => {
+    const out = json(await registry.call("get_session", {}, { client: "Cursor", levels: enabledLevels({ edit: false, jobs: false }) }));
     expect(out.access).toEqual({ you_are: "Cursor", levels_on: ["Look", "Suggest", "Navigate"], levels_off: ["Edit", "Run jobs"] });
   });
 });

@@ -100,19 +100,22 @@ reports is always the version it actually is.
 
 ## Updating
 
-Open the **Environment** panel and click **Update**. The app downloads the new
-version while you keep working (its badge then reads **v… ready**), and installs
-it when you quit SLEAP. To install it now, click **Restart now**; it asks first
-if you have unsaved changes. An update never closes SLEAP on its own.
+Open the **Environment** panel and click **Update** on the **SLEAP** row, or
+**Update all** to update everything that has a newer version. The app downloads
+the new version while you keep working (the row then shows **Restart now**), and
+installs it when you quit SLEAP. To install it now, click **Restart now**; it
+asks first if you have unsaved changes. An update never closes SLEAP on its own.
 
-- **Channel** — **Preferences ▸ Updates & environment** picks which builds you
-  get: *Stable*, *Latest* or *Dev*. Installed from `/latest/`? Switch it to
-  **Latest**; the app starts on Stable. On **Dev** you can also
-  [pick a branch](#dev-branches).
-- **Auto-update** — on the same page. *Off — just tell me* (the default)
-  shows a notice once per new version on your channel, with a **Download**
-  button. *Install when I quit* downloads it in the background
-  and installs it the next time you quit.
+- **Channel** — click **SLEAP** in the Environment panel to pick which builds
+  you get: *Stable*, *Latest* or *Dev* (also in **Preferences ▸ Updates &
+  environment**). Installed from `/latest/`? Switch it to **Latest**; the app
+  starts on Stable. On **Dev** you can also [pick a branch](#dev-branches).
+- **Auto-update** — the **Auto-update SLEAP** checkbox in the Environment panel
+  (or **Preferences ▸ Updates & environment**). Off (the default), SLEAP shows a
+  notice once per new version on your channel, with a **Download** button. On,
+  it downloads new versions in the background and installs them the next time
+  you quit. It applies to SLEAP only: `uv`, `sleap-nn` and `sleap-connect`
+  update when you click **Update** or **Update all**.
 - **Update badge** — a pulsing orange dot on the **Environment** button means a
   newer Stable release is out (or Latest, once you've picked it). Dev builds
   don't show it.
@@ -125,8 +128,9 @@ The browser app has nothing to update — reload the page.
 
 On the **Dev** channel, SLEAP, `sleap-nn` and `sleap-connect` each follow a
 branch of their GitHub repository, so you can try a change before it's released.
-Set the channel to **Dev** in **Preferences ▸ Updates & environment** and a
-branch row appears under it. It starts on `main`.
+Set a channel to **Dev** (in the component's details in the Environment panel,
+or in **Preferences ▸ Updates & environment**) and a branch row appears under
+it. It starts on `main`.
 
 - **SLEAP** lists the branches that have a build: `main`, built nightly, and
   any release branches the developers have built.
@@ -167,15 +171,16 @@ never touch conda, pip, or a shell:
 
 You do not need to pick a Python interpreter — `uv` resolves a suitable one on its own
 and downloads a managed Python if it needs to. Each piece — SLEAP itself, `uv`,
-`sleap-nn` and `sleap-connect` — shows its version with a badge beside it
-(**up to date**, **↑ v…** when a newer version is out, **not installed**), and an **Install** or
-**Update** button appears only when there is something to do. The channels and
-the interpreter are changed in Preferences: the panel's **Preferences** button
-opens it.
+`sleap-nn` and `sleap-connect` — is one row: its version, with **↑ v…** when a
+newer version is out, and either an **Install** / **Update** button or **up to
+date**. **Update all** updates every row that has a newer version. Installs run
+one at a time: a row whose turn hasn't come says **Waiting**.
 
-The **Advanced** options are there if you want to override that: choose a
-specific interpreter that `uv` found, or install a particular Python version for
-it to use.
+Click a row's name for its details: its channel, release notes, **Reinstall**,
+and for `sleap-nn` its `sleap-io`, accelerator and extras. The `uv` row's
+details list the Python in use and let you install another Python version; to
+choose a specific interpreter, use **Preferences ▸ Updates & environment** (the
+panel's **Preferences** button).
 
 ### GPU detection
 
@@ -185,17 +190,18 @@ version by hand.
 
 If you plan to [export models](guides/inference.md#exporting-a-model) to ONNX or
 TensorRT, or train DETR / pretrained ViT models, use the **Extras** field in the
-panel's `sleap-nn` section: tick **ONNX**, **TensorRT**, and/or **Pretrained
+`sleap-nn` row's details: tick **ONNX**, **TensorRT**, and/or **Pretrained
 backbones** (`timm`, `transformers`), then click **Apply**, which reinstalls
 `sleap-nn` with exactly those extras. **TensorRT** is greyed out where it can't
 be used — on macOS ("Linux/Windows only") and on machines without an NVIDIA GPU.
 
 ### Keeping sleap-nn up to date
 
-The panel reports the installed `sleap-nn` version (and its companion `sleap-io`
-version), links to release notes, and offers **Update** when a newer version is
-out, and **Reinstall** at any time.
-Its channel, in **Preferences ▸ Updates & environment**, is **Stable** (full
+The panel reports the installed `sleap-nn` version (and, in its details, its
+companion `sleap-io` version and release notes), offers **Update** when a newer
+version is out, and **Reinstall** at any time. If `sleap-nn` can't even start
+(its install is broken), the row says **won't start** and offers **Reinstall**.
+Its channel, in the row's details or **Preferences ▸ Updates & environment**, is **Stable** (full
 releases `<0.5`), **Latest** (`>=0.4.0a4,<0.5` with `sleap-io >=0.10.0a0`, for
 native SLP 3.0, `bbox_detr`, ViT backbones, and `0.4.0a2` inference options) or
 **Dev** ([a branch](#dev-branches)). `uv` itself and `sleap-connect` can be
@@ -209,74 +215,77 @@ updated from the same panel; `sleap-connect` has its own channel, **Latest** or
     training and inference jobs to it — this works from the browser too. See
     [Remote Compute](guides/remote-compute.md).
 
-### AI apps
+<a id="ai-apps"></a>
 
-**Allow AI apps to control SLEAP**, in **Preferences ▸ Privacy & integrations**
-([Preferences](guides/preferences.md)), lets AI apps on this computer —
+### AI agents
+
+**Allow AI agents to control SLEAP**, in **Preferences ▸ Privacy & integrations**
+([Preferences](guides/preferences.md)), lets AI agents (AI agents) on this computer —
 Claude Desktop, Cursor, VS Code with GitHub Copilot, Codex, Claude Code, or any
 other app that speaks MCP — work with the project you have open. It is off until
 you turn it on, and exists only in the desktop app.
 
-The Environment panel's **AI apps** section shows whether it is on, and has the
-same controls as Preferences for the rest (the levels, **Connect an AI app…** and
-the apps you've answered), so a change in one place shows in the other.
+The Environment panel's **AI Agents** section shows whether it is on, and has the
+same connection controls as Preferences (**Connect an AI agent…** and the agents
+you've answered), so a change in one place shows in the other.
 
-With it on, what an AI app you allow can do comes in levels. Turn them on and
-off under **What AI apps may do** in Preferences, or in the Environment panel's
-**AI apps** section:
+With it on, what an agent you allow can do comes in levels. All of them start
+on; turn one off under **What AI agents may do** in Preferences:
 
-| Level | What AI apps can do | On at first |
+| Level | What AI agents can do | On at first |
 |---|---|---|
 | **Look** | See the open project: videos, labels, predictions and [Label QC](guides/label-qc.md) flags. Always on | Yes |
 | **Suggest** | Propose changes, such as fixes for Label QC flags or corrected poses. Nothing changes until you accept them | Yes |
-| **Navigate** | Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project | No |
-| **Edit** | Change labels directly. Each change is one Undo step named after the AI app | No |
-| **Run jobs** | Train, predict and save on this computer. SLEAP asks you before each one | No |
+| **Navigate** | Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project | Yes |
+| **Edit** | Change labels directly. Each change is one Undo step named after the AI agent | Yes |
+| **Run jobs** | Train, predict and save on this computer. SLEAP asks you before each one | Yes |
 
-SLEAP asks before turning on **Edit** or **Run jobs**, in either place. AI apps can't delete
+SLEAP asks before turning **Edit** or **Run jobs** back on. AI agents can't delete
 files or change settings.
 
-To set an app up, turn the switch on in Preferences, click **Connect an AI app…**
-(in either place) and pick the app. Each has a one-click setup (an extension, a link, a command to paste, or an
-entry SLEAP adds to the app's config file after showing you the change and
-backing the file up). Every app runs the same small helper SLEAP installs in
+To set an agent up, turn the switch on in Preferences, click **Connect an AI agent…**
+(in either place) and pick the agent. Each has a one-click setup (an extension, a link, a command to paste, or an
+entry SLEAP adds to the agent's config file after showing you the change and
+backing the file up). Every agent runs the same small helper SLEAP installs in
 `~/.sleap/app/bin`, so the setup holds no password or token.
 
 **Copy prompt to connect**, next to it, copies a message to paste into any AI
-app instead: it gives the app that helper's command, the commands Claude Code
-and Codex take, and where to read more, so the app can add SLEAP itself or tell
-you where to. It also tells the app that a [remote worker](guides/remote-compute.md)'s
+agent instead: it gives the agent that helper's command, the commands Claude Code
+and Codex take, and where to read more, so the agent can add SLEAP itself or tell
+you where to. It also tells the agent that a [remote worker](guides/remote-compute.md)'s
 pairing invite comes from SLEAP's **Connect** window, so it asks you for one
 rather than making one up.
 
-The first time an app uses SLEAP, SLEAP asks whether to allow it. The name shown
-is the one the app gives itself, which SLEAP can't check, so allow it only if you
-just asked that app to use SLEAP. Your answer is remembered per app; **AI apps**
-(in either place) lists the apps you've answered, with **Revoke** (or **Forget**) to
-make an app ask again.
+The first time an agent uses SLEAP, SLEAP asks whether to allow it. The name shown
+is the one the agent gives itself, which SLEAP can't check, so allow it only if you
+just asked that agent to use SLEAP. Your answer is remembered per agent; **AI agents**
+(in either place) lists the agents you've answered, with **Revoke** (or **Forget**) to
+make an agent ask again.
 
-One SLEAP window answers AI apps at a time: the one where you turned the switch
-on, or the first window at the next launch. Other windows show **Connect AI apps
+One SLEAP window answers AI agents at a time: the one where you turned the switch
+on, or the first window at the next launch. Other windows show **Connect AI agents
 to this window** to take over.
 
-#### Labeling frames with an AI app
+<a id="labeling-frames-with-an-ai-app"></a>
 
-An AI app that can see images can propose poses for you to check, following the
+#### Labeling frames with an AI agent
+
+An AI agent that can see images can propose poses for you to check, following the
 approach of [Kawakita (2026)](https://arxiv.org/abs/2612.13460) and its Keypoint
-Draft tool: the AI app places each keypoint with how sure it is, and you check
+Draft tool: the AI agent places each keypoint with how sure it is, and you check
 the unsure ones before accepting.
 
-Open the **AI labeling** panel. Its top line says whether an AI app is connected
+Open the **AI labeling** panel. Its top line says whether an AI agent is connected
 (**Set up** if not); below it, a dropdown picks the kind of AI labeling.
-**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI app can start:
+**Pose labeling**, described here, places your skeleton's keypoints. Two banners say what's missing before the AI agent can start:
 
 - **No skeleton yet.** **Create skeleton** opens the [Skeleton panel](guides/skeletons.md).
-  Or click **Copy setup prompt**, paste it into your AI app's chat and describe
+  Or click **Copy setup prompt**, paste it into your AI agent's chat and describe
   your animal after it ("mouse, top view: snout, both ears, tail base"). The AI
-  app works out a skeleton with you — keypoints, the edges between them,
+  agent works out a skeleton with you — keypoints, the edges between them,
   left/right pairs, and where each keypoint goes — and proposes it at the top of
   the panel to **Accept** (one Undo step) or **Reject**.
-- **No frames to label.** The AI app labels the frames in the
+- **No frames to label.** The AI agent labels the frames in the
   [Suggestions](guides/suggestions.md) list that you haven't labeled. **Generate
   20 frames** adds 20, spread evenly over your videos and away from frames already
   suggested or labeled (clicking it again fills the gaps between them); **Open Suggestions** lets
@@ -284,16 +293,16 @@ Open the **AI labeling** panel. Its top line says whether an AI app is connected
 
 Then:
 
-1. **Label.** Click **Copy labeling prompt** and paste it into your AI app's chat
-   (many AI apps also list it as a slash command, `/label-suggested-frames`).
-   While the AI app is working, the panel says so, and its poses show up as they
+1. **Label.** Click **Copy labeling prompt** and paste it into your AI agent's chat
+   (many AI agents also list it as a slash command, `/label-suggested-frames`).
+   While the AI agent is working, the panel says so, and its poses show up as they
    arrive. If you've labeled some frames yourself, **Use my labeled frames as
-   examples** (on by default) lets the AI app look at up to 5 of them, spread
+   examples** (on by default) lets the AI agent look at up to 5 of them, spread
    over your videos, before it starts, to see exactly where you put each
    keypoint. Untick it to have it go by the keypoint descriptions alone. The
-   choice is kept on this computer and applies to every AI app.
+   choice is kept on this computer and applies to every AI agent.
 
-   Before it labels anything, the AI app shows you how it will place each
+   Before it labels anything, the AI agent shows you how it will place each
    keypoint: a table of every node with where exactly it goes, and its
    assumptions (whose left and right, which point on a part, how it tells
    similar legs apart, what it does with hidden parts). Correct anything it got
@@ -304,23 +313,23 @@ Then:
    !!! tip "Label a few frames yourself first"
        With no labels of yours, the panel asks you to label 3–5 frames first
        (**Go to a suggested frame** takes you to one). Examples matter less for
-       where the AI app puts keypoints than for how much you can trust its
+       where the AI agent puts keypoints than for how much you can trust its
        confidence: without them, the keypoints it says it's sure of are wrong
        about as often as the ones it isn't, so reviewing the unsure ones first
        misses errors. Poses made without examples say so in the review, and
        **Accept N fully sure poses** leaves them out.
 2. **Review.** The panel shows the frame on screen: each proposed animal with
    its keypoints, one row each, with a checkbox, the keypoint's name, and how sure
-   the AI app is (a bar and the number, rose below the threshold, 0.7 by
+   the AI agent is (a bar and the number, rose below the threshold, 0.7 by
    default). On the video each pose is drawn as an orange ghost with its node
    names; unsure nodes have a larger rose ring and a **?** after their name.
    Unsure keypoints start unchecked; pointing at a row rings that keypoint on the
    video (and pointing at a keypoint on the video highlights its row), and
    unchecking one fades it. To correct a keypoint, drag it on the video: it shows
    as **moved**, stays checked, and is placed where you put it.
-   A keypoint the AI app can't see (under another animal or a wing, just out of
+   A keypoint the AI agent can't see (under another animal or a wing, just out of
    the frame) but could estimate is **hidden**: a dashed ring on the video and a
-   crossed-out eye at the end of its row. It's placed at the AI app's guess but
+   crossed-out eye at the end of its row. It's placed at the AI agent's guess but
    marked not visible, so training leaves it out. Click the eye to make it visible
    (if you label hidden parts as visible) or to hide one it marked visible.
 3. **Accept.** **Accept & next** (++a++) places each animal's checked keypoints
@@ -338,13 +347,13 @@ Under **More**:
   every pose with no unsure keypoint at once.
 - **Keypoint descriptions**: a sentence for each node ("tail_base: where the fur
   ends and the tail starts") and notes on hidden or out-of-frame parts, which every
-  AI app reads before placing a node. **Copy prompt** gets the AI app to draft them
+  AI agent reads before placing a node. **Copy prompt** gets the AI agent to draft them
   with you; its proposal shows at the top of the panel to **Accept** or **Reject**.
   They're kept for that skeleton in SLEAP's own settings on this computer (not in
   the `.slp`), and show under each node in the [Skeleton panel](guides/skeletons.md).
   **Export as Markdown…** saves them as a document; **Clear** removes them.
 - Other suggestions (track fixes, deletions, frames to label) open **AI suggested
-  changes**, the list of everything AI apps proposed.
+  changes**, the list of everything AI agents proposed.
 
 ### Accounts
 

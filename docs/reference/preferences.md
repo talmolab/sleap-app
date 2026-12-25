@@ -198,13 +198,13 @@ Release channels and the Python environment used for training and inference. See
 
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
-| [**Update channel**](../installation.md#release-channels) | Which SLEAP builds are offered as updates. Help links follow it too. Reset leaves it alone. | Stable | — | **Next update check** — At the next update check. | Yes |
-| [**Dev branch**](../installation.md#dev-branches) | The branch Dev updates come from. Lists the branches that have a build. Reset leaves it alone. | main | — | **Next update check** — At the next update check. | Yes |
-| [**Auto-update**](../installation.md#updating) | Download new versions in the background and install them when you quit. Never while SLEAP is open. | Off — just tell me | — | **Next update check** — At the next update check. | Yes |
-| [**sleap-nn channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-nn is offered when you install or update it. | Latest (includes pre-releases) | — | **Next update check** — At the next update check. | Yes |
-| [**sleap-nn branch**](../installation.md#dev-branches) | The branch sleap-nn is installed from on its Dev channel. | main | — | **Next update check** — At the next update check. | Yes |
-| [**sleap-connect channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-connect is offered when you install or update it on this computer. | Latest (includes pre-releases) | — | **Next update check** — At the next update check. | Yes |
-| [**sleap-connect branch**](../installation.md#dev-branches) | The branch sleap-connect is installed from on its Dev channel. | main | — | **Next update check** — At the next update check. | Yes |
+| [**Update channel**](../installation.md#release-channels) | Which SLEAP builds are offered as updates. Help links follow it too. Reset leaves it alone. | Stable | Environment panel ▸ SLEAP | **Next update check** — At the next update check. | Yes |
+| [**Dev branch**](../installation.md#dev-branches) | The branch Dev updates come from. Lists the branches that have a build. Reset leaves it alone. | main | Environment panel ▸ SLEAP | **Next update check** — At the next update check. | Yes |
+| [**Auto-update**](../installation.md#updating) | Download new versions in the background and install them when you quit. Never while SLEAP is open. | Off — just tell me | Environment panel ▸ Auto-update SLEAP | **Next update check** — At the next update check. | Yes |
+| [**sleap-nn channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-nn is offered when you install or update it. | Latest (includes pre-releases) | Environment panel ▸ sleap-nn | **Next update check** — At the next update check. | Yes |
+| [**sleap-nn branch**](../installation.md#dev-branches) | The branch sleap-nn is installed from on its Dev channel. | main | Environment panel ▸ sleap-nn | **Next update check** — At the next update check. | Yes |
+| [**sleap-connect channel**](../installation.md#keeping-sleap-nn-up-to-date) | Which sleap-connect is offered when you install or update it on this computer. | Latest (includes pre-releases) | Environment panel ▸ sleap-connect | **Next update check** — At the next update check. | Yes |
+| [**sleap-connect branch**](../installation.md#dev-branches) | The branch sleap-connect is installed from on its Dev channel. | main | Environment panel ▸ sleap-connect | **Next update check** — At the next update check. | Yes |
 | [**Python interpreter**](../installation.md#environment-setup) | The Python that runs training and inference on this computer. Reset leaves it alone. | — | — | **Next run** — From the next run. Jobs already running keep their settings. | Yes |
 
 ## Privacy & integrations
@@ -214,12 +214,12 @@ What SLEAP sends, and what may control it. See [Usage Data](../usage-data.md).
 | Setting | What it does | Default | Also in | Takes effect | Desktop only |
 |---|---|---|---|---|---|
 | [**Share usage data**](../usage-data.md#turning-it-off) | Anonymous feature counts and errors. Never file names, paths or anything you typed. Reset leaves it alone. | On | Help ▸ Share Usage Data | Right away. |  |
-| [**Allow AI apps to control SLEAP**](../installation.md#ai-apps) | Lets AI apps on this computer work with the open project, as far as the levels below allow. Asks first. | Off | — | Right away. | Yes |
-| [**AI apps**](../installation.md#ai-apps) | Connect an AI app, review what it suggested, and revoke apps you allowed. | — | Environment panel ▸ AI apps | — | Yes |
-| [**Suggest**](../installation.md#ai-apps) | Propose changes. Nothing changes until you accept them. Asks first. | On | Environment panel ▸ AI apps | Right away. | Yes |
-| [**Navigate**](../installation.md#ai-apps) | Move your view: frames, instances, panels, Label QC and recent projects. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
-| [**Edit**](../installation.md#ai-apps) | Change labels directly. Each change is one Undo step named after the app. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
-| [**Run jobs**](../installation.md#ai-apps) | Train, predict and save on this computer. SLEAP asks you before each one. Asks first. | Off | Environment panel ▸ AI apps | Right away. | Yes |
+| [**Allow AI agents to control SLEAP**](../installation.md#ai-agents) | Lets AI agents on this computer work with the open project, as far as the levels below allow. Asks first. | Off | — | Right away. | Yes |
+| [**AI agents**](../installation.md#ai-agents) | Connect an AI agent, review what it suggested, and revoke agents you allowed. | — | Environment panel ▸ AI Agents | — | Yes |
+| [**Suggest**](../installation.md#ai-agents) | Propose changes. Nothing changes until you accept them. Asks first. | On | — | Right away. | Yes |
+| [**Navigate**](../installation.md#ai-agents) | Move your view: frames, instances, panels, Label QC and recent projects. Asks first. | On | — | Right away. | Yes |
+| [**Edit**](../installation.md#ai-agents) | Change labels directly. Each change is one Undo step named after the agent. Asks first. | On | — | Right away. | Yes |
+| [**Run jobs**](../installation.md#ai-agents) | Train, predict and save on this computer. SLEAP asks you before each one. Asks first. | On | — | Right away. | Yes |
 
 ## Advanced
 

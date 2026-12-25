@@ -1,7 +1,7 @@
-//! Loopback MCP endpoint that lets AI apps (Claude, Cursor, VS Code, Codex, …)
+//! Loopback MCP endpoint that lets AI agents (Claude, Cursor, VS Code, Codex, …)
 //! control SLEAP.
 //!
-//! AI apps reach it through the `sleap-mcp` stdio helper (mcp_shim.rs), or
+//! AI agents reach it through the `sleap-mcp` stdio helper (mcp_shim.rs), or
 //! directly (Claude Code, Codex). Both talk MCP's Streamable HTTP transport: one JSON-RPC message per
 //! `POST /mcp`, the reply in the response body. This module only carries
 //! bytes: it checks the request is from this machine and carries the token,
@@ -10,7 +10,7 @@
 //! `mcp_response {id, body, session}` to answer. The MCP server itself —
 //! tools, schemas, instructions — runs in the window (src/automation/mcpServer.ts).
 //!
-//! Safety: off until the user turns on "Allow AI apps to control SLEAP"; binds
+//! Safety: off until the user turns on "Allow AI agents to control SLEAP"; binds
 //! 127.0.0.1 only; every request needs `Authorization: Bearer <token>`; a
 //! `Host` or `Origin` that isn't loopback is refused (DNS rebinding). The
 //! endpoint also proves itself to the helper (`GET /mcp/proof`, see mcp_shim.rs).
@@ -18,7 +18,7 @@
 //! Token and port: the token is new every launch and kept only in memory and
 //! in `~/.sleap/app/mcp-headers.json` (mode 600), which the `sleap-mcp` helper
 //! (or Claude Code's `headersHelper`) reads on every message — so no token is
-//! ever written into an AI app's config. The port is picked once and saved in
+//! ever written into an AI agent's config. The port is picked once and saved in
 //! `~/.sleap/app/mcp.json`; if it's taken later, starting fails with a clear
 //! message instead of quietly moving (which would break the saved command).
 //! Picking a new port is an explicit choice in the UI.
@@ -67,7 +67,7 @@ pub struct McpStatus {
     pub error: Option<String>,
     /// The command that connects Claude Code over HTTP directly (needs the headers file path).
     pub connect_command: Option<String>,
-    /// The stable `sleap-mcp` launcher AI apps run (~/.sleap/app/bin/sleap-mcp).
+    /// The stable `sleap-mcp` launcher AI agents run (~/.sleap/app/bin/sleap-mcp).
     pub shim_path: Option<String>,
     /// Why the launcher couldn't be written, if it couldn't.
     pub shim_error: Option<String>,
@@ -318,7 +318,7 @@ fn handle(ctx: &HandleCtx, mut req: tiny_http::Request) {
             req,
             503,
             error_body(
-                "The SLEAP window AI apps were connected to was closed. Turn on \"Allow AI apps to control SLEAP\" in an open SLEAP window.",
+                "The SLEAP window AI agents were connected to was closed. Turn on \"Allow AI agents to control SLEAP\" in an open SLEAP window.",
             ),
             true,
             None,
@@ -407,7 +407,7 @@ impl McpBridge {
         let server = match port {
             Some(p) => tiny_http::Server::http(("127.0.0.1", p)).map_err(|e| {
                 format!(
-                    "PORT_IN_USE: Port {p} (where AI apps expect SLEAP) is in use by another program ({e}). Close that program, or choose a new port."
+                    "PORT_IN_USE: Port {p} (where AI agents expect SLEAP) is in use by another program ({e}). Close that program, or choose a new port."
                 )
             })?,
             None => tiny_http::Server::http("127.0.0.1:0").map_err(|e| format!("Couldn't start AI access: {e}"))?,
@@ -618,7 +618,7 @@ pub fn mcp_start<R: Runtime>(
     Ok(state.status(deliver.as_ref()))
 }
 
-/// Stop the endpoint. AI apps' next call gets "open SLEAP and turn it on".
+/// Stop the endpoint. AI agents' next call gets "open SLEAP and turn it on".
 #[tauri::command]
 pub fn mcp_stop<R: Runtime>(app: AppHandle<R>) {
     bridge(&app).stop();
@@ -645,7 +645,7 @@ pub fn mcp_response<R: Runtime>(
     bridge(&app).respond(id, body, session, status.filter(|s| (200..600).contains(s)));
 }
 
-/// What AI apps' setup links may open: only these install deeplinks, and only
+/// What AI agents' setup links may open: only these install deeplinks, and only
 /// ones that point at the local `sleap-mcp` launcher (no URLs, no tokens).
 pub fn allowed_install_link(link: &str) -> bool {
     const PREFIXES: [&str; 3] = [
@@ -656,12 +656,12 @@ pub fn allowed_install_link(link: &str) -> bool {
     PREFIXES.iter().any(|p| link.starts_with(p)) && !link.contains(char::is_whitespace) && link.len() < 4096
 }
 
-/// Open an AI app's install deeplink (Cursor, VS Code) so it shows its own
+/// Open an AI agent's install deeplink (Cursor, VS Code) so it shows its own
 /// "install this MCP server?" dialog.
 #[tauri::command]
 pub fn mcp_open_install_link(link: String) -> Result<(), String> {
     if !allowed_install_link(&link) {
-        return Err("Not an AI app install link SLEAP can open.".into());
+        return Err("Not an AI agent install link SLEAP can open.".into());
     }
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(&link).spawn();
@@ -686,7 +686,7 @@ fn open_with_os(path: &std::path::Path) -> Result<(), String> {
 /// Largest tool cache [`mcp_write_tool_cache`] accepts.
 const MAX_TOOL_CACHE_BYTES: usize = 4 << 20;
 
-/// Write what the `sleap-mcp` helper shows an AI app while SLEAP is closed
+/// Write what the `sleap-mcp` helper shows an AI agent while SLEAP is closed
 /// (`mcp-tools.json`, built by the window's `writeToolCache`). Native because
 /// the WebView's fs scope denies the app's folder (it holds the connect key and
 /// the bridge token). The path is fixed; the text must be a JSON object.
@@ -728,7 +728,7 @@ pub fn mcp_install_claude_extension(data: Vec<u8>) -> Result<(), String> {
     open_with_os(&path)
 }
 
-/// The AI app config files SLEAP may edit, and nothing else.
+/// The AI agent config files SLEAP may edit, and nothing else.
 fn app_config_path(app: &str) -> Result<PathBuf, String> {
     match app {
         "claude-desktop" => dirs::config_dir()
@@ -741,7 +741,7 @@ fn app_config_path(app: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// An AI app's config file as it is now.
+/// An AI agent's config file as it is now.
 #[derive(Debug, Serialize)]
 pub struct AppConfig {
     path: String,
@@ -762,7 +762,7 @@ pub fn mcp_read_app_config(app: String) -> Result<AppConfig, String> {
     Ok(AppConfig { path: path.display().to_string(), exists, contents })
 }
 
-/// Write an AI app's config after the user confirmed: back the old file up as
+/// Write an AI agent's config after the user confirmed: back the old file up as
 /// `<file>.sleap.bak` first (the first one ever made is kept as `.sleap.bak.1`,
 /// so the file as it was before SLEAP is never lost). Returns the backup path, if
 /// there was a file.
@@ -825,7 +825,7 @@ mod tests {
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
     const AUTH: &str = "Bearer 0123456789abcdef0123456789abcdef";
 
-    // Why: SLEAP may only edit the two known AI-app configs, never a path the WebView picks.
+    // Why: SLEAP may only edit the two known AI-agent configs, never a path the WebView picks.
     #[test]
     fn app_config_path_only_knows_two_apps() {
         assert!(app_config_path("claude-desktop").unwrap().ends_with("Claude/claude_desktop_config.json"));
@@ -933,7 +933,7 @@ mod tests {
         check_request(method, "/mcp", host, origin, auth, TOKEN)
     }
 
-    // Why: the endpoint must only answer this machine's AI apps, with the token.
+    // Why: the endpoint must only answer this machine's AI agents, with the token.
     #[test]
     fn forwards_a_good_request() {
         assert_eq!(check("POST", Some("127.0.0.1:5555"), None, Some(AUTH)), Verdict::Forward);
@@ -1095,7 +1095,7 @@ mod tests {
         bridge.stop();
     }
 
-    // Why: SLEAP may only open AI apps' own install links, never an arbitrary URL.
+    // Why: SLEAP may only open AI agents' own install links, never an arbitrary URL.
     #[test]
     fn only_install_deeplinks_can_be_opened() {
         assert!(allowed_install_link("cursor://anysphere.cursor-deeplink/mcp/install?name=sleap&config=e30="));
@@ -1147,7 +1147,7 @@ mod tests {
         bridge.stop();
     }
 
-    // Why: a runaway AI app must not pile up requests (one thread each) while the window is busy.
+    // Why: a runaway AI agent must not pile up requests (one thread each) while the window is busy.
     #[test]
     fn turns_requests_away_when_too_many_are_waiting() {
         let (bridge, win, info) = setup(echo);
@@ -1167,7 +1167,7 @@ mod tests {
         bridge.stop();
     }
 
-    // Why: a window that never answers must not hang an AI app forever.
+    // Why: a window that never answers must not hang an AI agent forever.
     #[test]
     fn times_out_when_the_window_doesnt_answer() {
         let (bridge, _win, info) = setup(|_| None);
@@ -1177,7 +1177,7 @@ mod tests {
         bridge.stop();
     }
 
-    // Why: a taken port must fail with a clear message, not move somewhere AI apps don't know.
+    // Why: a taken port must fail with a clear message, not move somewhere AI agents don't know.
     #[test]
     fn a_taken_port_fails_visibly() {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -1,13 +1,13 @@
 /**
- * Accept the AI app's correction of a prediction (prediction review, the AI app
- * connector): the predicted instance becomes a user instance with the AI app's
+ * Accept the AI agent's correction of a prediction (prediction review, the AI agent
+ * connector): the predicted instance becomes a user instance with the AI agent's
  * node changes, in one undo step — what double-clicking the prediction and
  * dragging those nodes would do.
  *
  * Like {@link ConvertPredictionToInstance}, the user instance replaces the
  * prediction in place and keeps its track and a `fromPredicted` link to it.
- * Nodes the AI app moved are placed, visible and marked complete (the user
- * approved them); nodes the AI app hid are marked not visible; every other node
+ * Nodes the AI agent moved are placed, visible and marked complete (the user
+ * approved them); nodes the AI agent hid are marked not visible; every other node
  * starts as a converted prediction's would. No edits = accept the prediction
  * as is.
  */
@@ -22,7 +22,7 @@ import { markPointLabeled } from "@/lib/slpFormat";
 /**
  * Params:
  *   instance: PredictedInstance                       the prediction (on the frame on screen)
- *   nodes: Record<node index, [x, y] | null>         the AI app's changes; null = not visible
+ *   nodes: Record<node index, [x, y] | null>         the AI agent's changes; null = not visible
  */
 export const AcceptCorrectedPrediction: Command = {
   name: "AcceptCorrectedPrediction",
@@ -50,7 +50,7 @@ export const AcceptCorrectedPrediction: Command = {
       p.complete = true;
       markPointLabeled(p);
     }
-    // Nodes the model didn't place (and the AI app didn't either) get a spot to drag from.
+    // Nodes the model didn't place (and the AI agent didn't either) get a spot to drag from.
     fillMissingPredictedNodes(user);
 
     lf.instances.splice(idx, 1, user);
@@ -62,7 +62,7 @@ export const AcceptCorrectedPrediction: Command = {
 };
 
 /**
- * Revert an accepted the AI app correction: the user instance it made turns back
+ * Revert an accepted the AI agent correction: the user instance it made turns back
  * into the prediction it came from (its `fromPredicted`), in place. One undo
  * step, like any edit.
  *

@@ -144,7 +144,7 @@ interface AskOptions {
  * Ask the user in SLEAP, then run `action` if they agree. Answers within
  * {@link JOB_CONFIRM_WAIT_MS}; if the user hasn't answered by then the
  * question stays up and the job still starts on their OK. Refuses (BUSY) while
- * another AI app's question is unanswered or its job is starting; a `stop`
+ * another AI agent's question is unanswered or its job is starting; a `stop`
  * question takes that one's place instead.
  */
 export async function askThenRun(
@@ -217,7 +217,7 @@ const outcome = (r: Answer, job: string, extra: Record<string, unknown> = {}) =>
     : r === "declined"
     ? textResult({ status: "declined", message: "The user said no in SLEAP. Don't retry unless they ask." })
     : r === "withdrawn"
-    ? textResult({ status: "withdrawn", message: "SLEAP took its question back unanswered because an AI app asked to stop a job. Ask again if the user still wants this." })
+    ? textResult({ status: "withdrawn", message: "SLEAP took its question back unanswered because an AI agent asked to stop a job. Ask again if the user still wants this." })
     : r === "waiting"
       ? textResult({ status: "waiting_for_user", job_id: job, message: "SLEAP is asking the user. Call get_jobs in a minute to see whether it started." })
       : textResult({ status: "started", job_id: job, message: "Running. Call get_jobs for progress.", ...extra });
@@ -348,7 +348,7 @@ async function askToTrain(args: Record<string, unknown>, ctx: ToolContext, relea
     restoreType();
     throw new AutomationError(
       "BAD_INPUT",
-      "The Training panel is set to train on a remote worker; AI apps can only start training on this computer. Ask the user to switch it to this computer.",
+      "The Training panel is set to train on a remote worker; AI agents can only start training on this computer. Ask the user to switch it to this computer.",
     );
   }
   if (panel.problem) {
@@ -374,7 +374,7 @@ async function askToTrain(args: Record<string, unknown>, ctx: ToolContext, relea
       confirmLabel: "Start training",
     },
     () => {
-      // Runs until training ends; don't hold the AI app's request open.
+      // Runs until training ends; don't hold the AI agent's request open.
       trackStart("training", trainingPanelStart()?.start({ maxEpochs: epochs }));
     },
     JOB_CONFIRM_WAIT_MS,
@@ -455,7 +455,7 @@ export const startInferenceTool: Tool = {
     // The config names the video by number: a yes to it must still mean that video.
     const videosMoved = () =>
       useAppStore.getState().labels !== labels || ((target === "video" || target === "range") && labels.videos[videoIdx] !== video)
-        ? "The project's videos changed after the AI app asked, so inference wasn't started. Ask it again."
+        ? "The project's videos changed after the AI agent asked, so inference wasn't started. Ask it again."
         : null;
     let frameRange: InferenceConfig["frameRange"];
     if (target === "range") {

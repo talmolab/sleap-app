@@ -1,6 +1,6 @@
 /**
  * Label QC flags as the AI connector sees them: one flag per (instance,
- * check), with a stable id the AI app passes back to later tools.
+ * check), with a stable id the AI agent passes back to later tools.
  *
  * Id format: `v{videoIdx}:f{frameIdx}:i{instIdx}:{kind}`, where `instIdx`
  * indexes the frame's USER instances (as QC does) or is `-` for a frame-level

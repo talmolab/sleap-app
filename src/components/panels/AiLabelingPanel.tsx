@@ -1,40 +1,40 @@
 /**
- * AI labeling: label frames with an AI app and review what it proposes. A
+ * AI labeling: label frames with an AI agent and review what it proposes. A
  * dropdown at the top picks the kind of labeling (AI_LABELING_MODES); the
  * first is Pose labeling, in the style of Keypoint Draft (arXiv 2612.13460).
- * The AI app works in its own chat (SLEAP can't type there, so the panel
+ * The AI agent works in its own chat (SLEAP can't type there, so the panel
  * offers the prompt to copy); the panel is where the user reviews and accepts.
  * Pose labeling:
  *
  *  - One line for the connection, with a way to set it up when it isn't.
  *  - Review, the frame on screen: each proposed animal with its keypoints,
- *    one row each — a checkbox (keep it), its name, and how sure the AI app
+ *    one row each — a checkbox (keep it), its name, and how sure the AI agent
  *    is (a bar and the number, rose below the threshold). Unsure keypoints
  *    start unchecked; pointing at a row rings that keypoint on the video.
  *    Dragging a point on the video moves it in the proposal ("moved"; kept).
  *    Accept & next (A) places each animal's checked keypoints (unchecked ones
  *    stay unplaced, to place by hand; one with none checked is dropped) and
  *    goes to the next frame with proposals; Reject & next (X) drops them; ‹ ›
- *    move between those frames. A keypoint the AI app placed at a best guess
+ *    move between those frames. A keypoint the AI agent placed at a best guess
  *    but can't see is hidden (an eye-off at the end of its row, a dashed ring
  *    on the video): it is placed as not visible; clicking the eye flips it.
  *  - More (folded): the threshold, accepting every fully sure pose at once,
  *    the keypoint descriptions, and other suggestions.
  *
  * Two banners catch what labeling needs first: no skeleton (create one, or
- * copy the setup prompt so the AI app proposes one, shown here to accept) and,
+ * copy the setup prompt so the AI agent proposes one, shown here to accept) and,
  * once there is one, no unlabeled suggested frames (Generate 20 frames, or
  * pick them in Suggestions). The labeling prompt is offered only when neither
  * shows, with a checkbox (when the project has user labels) that lets the AI
- * app study a few of them as examples first. With no user labels yet, a
+ * agent study a few of them as examples first. With no user labels yet, a
  * banner asks for a few first: in a trial on a fly project (PR 713), an
- * AI app's "sure" keypoints were wrong 27% of the time without examples
+ * AI agent's "sure" keypoints were wrong 27% of the time without examples
  * and 7% with five, so without them the unsure-first review steers the
  * wrong way. Poses made without examples say so in the review, and More's
  * "Accept N fully sure poses" leaves them out.
  *
  * Proposed keypoint descriptions show at the top until decided. While
- * the AI app is making requests, a line says it is working. Desktop only, like
+ * the AI agent is making requests, a line says it is working. Desktop only, like
  * the connector.
  */
 import { useEffect, useState, type ReactNode } from "react";
@@ -83,13 +83,13 @@ import {
 export { AI_LABELING_PANEL_ID };
 
 
-/** Copy a connector prompt's instructions, to paste into any AI app's chat. */
+/** Copy a connector prompt's instructions, to paste into any AI agent's chat. */
 async function copyPrompt(name: string): Promise<void> {
   const p = findPrompt(name);
   if (!p) return;
   try {
     await navigator.clipboard.writeText(p.text({}));
-    toast.success("Prompt copied", { description: "Paste it into your AI app's chat." });
+    toast.success("Prompt copied", { description: "Paste it into your AI agent's chat." });
   } catch {
     toast.error("Couldn't copy the prompt");
   }
@@ -111,7 +111,7 @@ function Connection() {
   return (
     <div className="flex items-center gap-1.5 border-b border-border/60 px-2.5 py-2 text-xs" data-testid="ai-connection">
       <span className={cn("h-2 w-2 shrink-0 rounded-full", app ? "bg-emerald-500" : "bg-muted-foreground/40")} aria-hidden />
-      <span className={cn(!app && "text-muted-foreground")}>{app ? `${app.label} connected` : enabled ? "No AI app connected" : "AI apps are off"}</span>
+      <span className={cn(!app && "text-muted-foreground")}>{app ? `${app.label} connected` : enabled ? "No AI agent connected" : "AI agents are off"}</span>
       {!app && (
         <Button
           variant="ghost"
@@ -171,12 +171,12 @@ function Banner({ testId, title, children }: { testId: string; title: string; ch
   );
 }
 
-/** No skeleton yet: create one in SLEAP, or describe the animal to the AI app and it proposes one. */
+/** No skeleton yet: create one in SLEAP, or describe the animal to the AI agent and it proposes one. */
 function SkeletonBanner() {
   return (
     <Banner testId="ai-banner-skeleton" title="No skeleton yet">
       <p className="text-muted-foreground">
-        The AI app needs to know which keypoints to place. Create a skeleton, or describe your animal to your AI app and it will propose one here for
+        The AI agent needs to know which keypoints to place. Create a skeleton, or describe your animal to your AI agent and it will propose one here for
         you to accept.
       </p>
       <div className="flex flex-wrap gap-1">
@@ -209,7 +209,7 @@ function FramesBanner() {
   return (
     <Banner testId="ai-banner-frames" title="No frames to label">
       <p className="text-muted-foreground">
-        The AI app labels the frames in Suggestions{labels?.suggestions.length ? ", and every one is labeled already" : ""}. Generate{" "}
+        The AI agent labels the frames in Suggestions{labels?.suggestions.length ? ", and every one is labeled already" : ""}. Generate{" "}
         {FRAMES_TO_GENERATE} frames spread evenly {videos > 1 ? `over your ${videos} videos` : "over the video"}, or pick them yourself.
       </p>
       <div className="flex flex-wrap gap-1">
@@ -225,7 +225,7 @@ function FramesBanner() {
   );
 }
 
-/** A skeleton the AI app proposes, to accept or reject. */
+/** A skeleton the AI agent proposes, to accept or reject. */
 function SkeletonProposal({ c }: { c: AiChange }) {
   const d = c.skeleton!;
   return (
@@ -377,10 +377,10 @@ function AnimalCard({ c, n }: { c: AiChange; n: number }) {
   );
 }
 
-/** How long after its last request an AI app counts as still working. */
+/** How long after its last request an AI agent counts as still working. */
 const WORKING_MS = 45_000;
 
-/** The AI app that made a request in the last WORKING_MS, re-checked every few seconds; null if none. */
+/** The AI agent that made a request in the last WORKING_MS, re-checked every few seconds; null if none. */
 function useWorkingApp(): string | null {
   const activity = useAiConnectorStore((s) => s.activity);
   const [now, setNow] = useState(() => Date.now());
@@ -412,7 +412,7 @@ function userLabeledFrames(labels: NonNullable<ReturnType<typeof useAppStore.get
 }
 
 /**
- * No user labels yet: ask for a few first. The AI app copies how the user
+ * No user labels yet: ask for a few first. The AI agent copies how the user
  * places keypoints from them, and without them its confidence is no guide.
  */
 function LabelFirstNote() {
@@ -423,7 +423,7 @@ function LabelFirstNote() {
         Label 3–5 frames yourself first
       </div>
       <p className="text-muted-foreground">
-        The AI app studies them to see exactly where you put each keypoint. Without them, its placements drift from yours and how sure it says it is
+        The AI agent studies them to see exactly where you put each keypoint. Without them, its placements drift from yours and how sure it says it is
         tells you little about which keypoints are wrong.
       </p>
       <Button variant="subtle" size="xs" onClick={() => goToFirstUnlabeledSuggestion()} data-testid="ai-label-first-go">
@@ -433,7 +433,7 @@ function LabelFirstNote() {
   );
 }
 
-/** Whether the AI app may look at the user's labeled frames as examples (get_skeleton's reference_frames). */
+/** Whether the AI agent may look at the user's labeled frames as examples (get_skeleton's reference_frames). */
 function ShareExamples({ labeled }: { labeled: number }) {
   const on = useLabelingProtocolStore((s) => s.shareExamples);
   const shown = Math.min(labeled, MAX_REFERENCE_FRAMES);
@@ -450,7 +450,7 @@ function ShareExamples({ labeled }: { labeled: number }) {
         <span className="block text-muted-foreground">
           {on ? (
             <>
-              The AI app looks at{" "}
+              The AI agent looks at{" "}
               {shown === labeled ? (labeled === 1 ? "your labeled frame" : `your ${labeled} labeled frames`) : `${shown} of your ${labeled} labeled frames`} to
               see how you place each keypoint.
             </>
@@ -485,7 +485,7 @@ function Review() {
         {toLabel === 0 || skeletonIsEmpty(labels) ? null : (
           <>
             <p className="text-muted-foreground">
-              {toLabel} suggested frame{toLabel === 1 ? "" : "s"} to label. Copy the prompt into your AI app's chat; its poses show up here, one frame at a
+              {toLabel} suggested frame{toLabel === 1 ? "" : "s"} to label. Copy the prompt into your AI agent's chat; its poses show up here, one frame at a
               time.
             </p>
             {labeled > 0 ? <ShareExamples labeled={labeled} /> : <LabelFirstNote />}
@@ -576,7 +576,7 @@ function More() {
   const [busy, setBusy] = useState(false);
   const pending = pendingInstances(changes);
   const allSure = pending.filter((c) => c.confidence && unsureNodes(c, threshold).length === 0);
-  // Without examples an AI app's "sure" says little, so those are reviewed frame by frame.
+  // Without examples an AI agent's "sure" says little, so those are reviewed frame by frame.
   const fullySure = allSure.filter((c) => c.withExamples !== false);
   const sureWithout = allSure.length - fullySure.length;
   const others = changes.filter((c) => c.kind !== "instance" && c.kind !== "protocol" && changeState(c) === "pending").length;
@@ -657,7 +657,7 @@ function More() {
           </Row>
 
           <Row title="Keypoint descriptions" status={skeleton ? `${described} of ${total}` : undefined}>
-            <p className="text-muted-foreground">Where each keypoint goes. Every AI app follows them; kept for this skeleton.</p>
+            <p className="text-muted-foreground">Where each keypoint goes. Every AI agent follows them; kept for this skeleton.</p>
             <div className="flex flex-wrap gap-1">
               <CopyPrompt name="describe-keypoints">Copy prompt</CopyPrompt>
               {skeleton && hasProtocol(protocol) && (
@@ -692,7 +692,7 @@ export function AiLabelingPanel() {
   if (!isTauri) {
     return (
       <p className="p-2.5 text-xs text-muted-foreground">
-        AI-assisted labeling works with AI apps (Claude Desktop, Cursor, Codex and others) through the desktop app.
+        AI-assisted labeling works with AI agents (Claude Desktop, Cursor, Codex and others) through the desktop app.
       </p>
     );
   }
@@ -758,7 +758,7 @@ export function AiLabelingContent() {
           </SelectContent>
         </Select>
       </div>
-      {labels ? <mode.Content /> : <p className="p-2.5 text-xs text-muted-foreground">Open a project to label it with an AI app.</p>}
+      {labels ? <mode.Content /> : <p className="p-2.5 text-xs text-muted-foreground">Open a project to label it with an AI agent.</p>}
     </div>
   );
 }

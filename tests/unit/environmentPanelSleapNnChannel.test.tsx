@@ -1,12 +1,14 @@
 /**
- * Component tests for the EnvironmentPanel's sleap-nn channel selector
- * (`Stable` vs `Pre-release`), version-derived Pre-release badges, target
- * preview before install, channel-switch downgrade action, and bundled
- * `sleap-io` version & update indicator.
+ * Component tests for the EnvironmentPanel's rows: each shows a version and
+ * ONE status (an Update/Switch/Install button, or "up to date"), with the
+ * channel, version-derived Pre-release badges, the target preview before
+ * install, sleap-io and Reinstall in its details.
  */
 
 import { describe, it, expect, vi, beforeEach } from "../bun-test";
 import { render, screen, fireEvent, act } from "@testing-library/react";
+
+const expand = (name: string) => fireEvent.click(screen.getByTitle(`Show ${name} details`));
 import type { PyPiPackageVersions, SleapNnExtras, UvTool } from "@/platform/backend";
 
 vi.mock("@/platform/index", () => ({ isTauri: true }));
@@ -97,17 +99,22 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     const { useEnvironmentStore } = await import("@/stores/environmentStore");
 
     const { baseElement } = render(<EnvironmentPanel />);
+    expect(screen.getByTestId("sleap-nn-section").textContent).toContain("Not installed");
+    expect(screen.getByTitle(/Install sleap-nn v0.4.0a0/)).toBeInTheDocument();
+    expand("sleap-nn");
     expect(baseElement.textContent).toContain(
       "Will install v0.4.0a0 (pre-release) + sleap-io v0.10.0a0"
     );
+    expect(screen.getByTestId("sleap-nn-channel").getAttribute("data-value")).toBe("prerelease");
 
     act(() => {
       useEnvironmentStore.getState().setSleapNnChannel("stable");
     });
     expect(baseElement.textContent).toContain("Will install v0.3.5 (stable)");
+    expect(screen.getByTestId("sleap-nn-channel").getAttribute("data-value")).toBe("stable");
   });
 
-  it("keeps the Pre-release badge on an installed alpha when switching the dropdown to Stable and offers Switch", async () => {
+  it("keeps the Pre-release badge on an installed alpha when switching the channel to Stable and offers Switch", async () => {
     const { EnvironmentPanel } = await import(
       "@/components/panels/EnvironmentPanel"
     );
@@ -124,23 +131,26 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     });
 
     const { baseElement } = render(<EnvironmentPanel />);
+    expand("sleap-nn");
     expect(baseElement.textContent).toContain("v0.4.0a0");
     expect(baseElement.textContent).toContain("v0.10.0a0");
     // Both sleap-nn and sleap-io show version-derived Pre-release badges
     expect(screen.getAllByText("Pre-release").length).toBeGreaterThanOrEqual(2);
 
-    // Switch channel dropdown preference to Stable — installed version is still 0.4.0a0
+    // Switch the channel preference to Stable — installed version is still 0.4.0a0
     act(() => {
       useEnvironmentStore.getState().setSleapNnChannel("stable");
     });
 
     expect(baseElement.textContent).toContain("v0.4.0a0");
     expect(screen.getAllByText("Pre-release").length).toBeGreaterThanOrEqual(2);
-    expect(baseElement.textContent).toContain("↓ v0.3.5");
+    expect(screen.getByTestId("sleap-nn-section").textContent).toContain("↓ v0.3.5");
 
     const switchBtn = screen.getByRole("button", { name: /^Switch$/i });
     fireEvent.click(switchBtn);
     expect(switchCalls).toBe(1);
+    // A switch is not an update: Update all leaves it alone.
+    expect(screen.queryByTestId("update-all")).toBeNull();
   });
 
   it("surfaces a newer companion sleap-io release and unlocks the sleap-nn Update button", async () => {
@@ -165,6 +175,8 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     });
 
     const { baseElement } = render(<EnvironmentPanel />);
+    expect(screen.getByTestId("sleap-nn-section").textContent).toContain("↑ sleap-io v0.10.0a1");
+    expand("sleap-nn");
     expect(baseElement.textContent).toContain("v0.10.0a0");
     expect(baseElement.textContent).toContain("↑ v0.10.0a1");
 
@@ -174,12 +186,12 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     expect(upgradeCalls).toEqual(["sleap-nn"]);
   });
 
-  it("shows Update only when there is something to update to, with the same badge for every tool", async () => {
+  it("shows Update or up to date, never both, the same way for every tool", async () => {
     const { EnvironmentPanel } = await import(
       "@/components/panels/EnvironmentPanel"
     );
     const { useEnvironmentStore } = await import("@/stores/environmentStore");
-    const connect = makeTool({ name: "sleap-connect", version: "0.1.0", latestVersion: "0.1.0", commands: ["sleap-connect"] });
+    const connect = makeTool({ name: "sleap-connect", version: "0.1.0a3", latestVersion: "0.1.0a3", commands: ["sleap-connect"] });
     act(() => {
       useEnvironmentStore.setState({ tools: [makeTool(), connect], rawTools: [makeTool(), connect] });
     });
@@ -188,7 +200,11 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     // uv, sleap-nn and sleap-connect are all current: a badge each, no Update anywhere.
     expect(screen.getAllByText("up to date").length).toBeGreaterThanOrEqual(3);
     expect(screen.queryByRole("button", { name: /^Update$/ })).toBeNull();
-    // Reinstall is still there for both uv tools; it isn't an update.
+    expect(screen.queryByTestId("update-all")).toBeNull();
+    // Reinstall is in the details of both uv tools; it isn't an update.
+    expect(screen.queryAllByRole("button", { name: /Reinstall/ })).toHaveLength(0);
+    expand("sleap-nn");
+    expand("sleap-connect");
     expect(screen.getAllByRole("button", { name: /Reinstall/ })).toHaveLength(2);
     // The worker's guide is a visible link, not only a tooltip.
     expect(screen.getByTestId("sleap-connect-section").textContent).toContain("Docs");
@@ -204,6 +220,9 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     expect(screen.getByText("↑ v0.14.0")).toBeInTheDocument();
     expect(screen.getByText("↑ v0.1.1")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^Update$/ })).toHaveLength(2);
+    // The rows with an Update button don't also say "up to date".
+    expect(screen.getByTestId("uv-section").textContent).not.toContain("up to date");
+    expect(screen.getByTestId("update-all").textContent).toContain("Update all (2)");
     expect(screen.getByTitle("Update to v0.14.0")).not.toBeDisabled();
     fireEvent.click(screen.getByTitle("Upgrade to v0.1.1"));
     expect(upgradeCalls).toEqual(["sleap-connect"]);
@@ -215,7 +234,7 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     );
     const { useEnvironmentStore } = await import("@/stores/environmentStore");
     // `uv tool list --outdated` timed out: every tool's flag is left null.
-    const connect = makeTool({ name: "sleap-connect", version: "0.1.0", latestVersion: null, updateAvailable: null, commands: ["sleap-connect"] });
+    const connect = makeTool({ name: "sleap-connect", version: "0.1.0a3", latestVersion: null, updateAvailable: null, commands: ["sleap-connect"] });
     act(() => {
       useEnvironmentStore.setState({
         uv: { ...useEnvironmentStore.getState().uv!, updateAvailable: null, latestVersion: null, selfUpdateSupported: null },
@@ -224,9 +243,12 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
       });
     });
     render(<EnvironmentPanel />);
-    // uv and sleap-connect: unknown, with Update still offered.
-    expect(screen.getAllByText("couldn't check")).toHaveLength(2);
+    // uv and sleap-connect: Update still offered, and not counted as known updates.
     expect(screen.getByTitle("Update uv to latest version")).not.toBeDisabled();
+    expect(screen.queryByTestId("update-all")).toBeNull();
+    expand("uv");
+    expand("sleap-connect");
+    expect(screen.getAllByText("couldn't check")).toHaveLength(2);
     fireEvent.click(screen.getByTitle("Upgrade to latest version"));
     expect(upgradeCalls).toEqual(["sleap-connect"]);
   });
@@ -244,8 +266,52 @@ describe("EnvironmentPanel sleap-nn channel toggle, badges, and sleap-io row", (
     });
     const { baseElement } = render(<EnvironmentPanel />);
     expect(screen.getByText("package manager").getAttribute("title")).toContain("brew upgrade uv");
+    expect(screen.queryByTitle(/Update uv/)).toBeNull();
+    expand("uv");
     expect(baseElement.textContent).toContain("Update it with brew upgrade uv");
     expect(screen.queryByText("couldn't check")).toBeNull();
-    expect(screen.queryByTitle(/Update uv/)).toBeNull();
+  });
+
+  it("says a sleap-nn that fails to import won't start, and offers Reinstall", async () => {
+    const { EnvironmentPanel } = await import(
+      "@/components/panels/EnvironmentPanel"
+    );
+    const { useEnvironmentStore } = await import("@/stores/environmentStore");
+    const nn = makeTool({ updateAvailable: true, latestVersion: "0.4.0a1" });
+    const reinstalls: string[] = [];
+    act(() => {
+      useEnvironmentStore.setState({
+        tools: [nn],
+        rawTools: [nn],
+        acceleratorStatus: "done",
+        // A wheel built from a source archive without its subpackages.
+        accelerator: {
+          accelerator: null,
+          gpuCount: 0,
+          gpus: [],
+          torchVersion: null,
+          cudaVersion: null,
+          driverVersion: null,
+          driverCompatible: null,
+          driverMinRequired: null,
+          os: "windows",
+          error: "ModuleNotFoundError: No module named 'sleap_nn.data'",
+        },
+        doReinstallTool: async (pkg: string) => {
+          reinstalls.push(pkg);
+        },
+      });
+    });
+    const { baseElement } = render(<EnvironmentPanel />);
+    const row = screen.getByTestId("sleap-nn-section");
+    expect(row.textContent).toContain("won't start");
+    // Reinstall, not Update: it's the environment that is broken, not out of date.
+    expect(screen.queryByTitle("Upgrade to v0.4.0a1")).toBeNull();
+    expect(screen.queryByTestId("update-all")).toBeNull();
+    expand("sleap-nn");
+    expect(baseElement.textContent).toContain("sleap-nn won't start");
+    expect(baseElement.textContent).toContain("No module named 'sleap_nn.data'");
+    fireEvent.click(screen.getByTitle(/fails to start/));
+    expect(reinstalls).toEqual(["sleap-nn"]);
   });
 });

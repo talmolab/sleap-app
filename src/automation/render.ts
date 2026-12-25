@@ -1,5 +1,5 @@
 /**
- * Off-screen picture of one flagged instance (or one prediction) for the AI app:
+ * Off-screen picture of one flagged instance (or one prediction) for the AI agent:
  * the video frame cropped around the instance, enlarged, with every pose
  * drawn and node names on. The instance under review is drawn at full
  * strength and the others dimmed. The user's view doesn't move.
@@ -36,7 +36,7 @@ import {
 import { findInstance, isPredicted } from "./instances";
 import type { EditOp, NodePositions } from "./edits";
 
-/** Long-edge budget: the AI app's vision downsizes anything larger. */
+/** Long-edge budget: the AI agent's vision downsizes anything larger. */
 export const DEFAULT_MAX_EDGE = 1092;
 /** How many render transforms to remember (oldest dropped first). */
 const MAX_RENDERS = 50;
@@ -45,7 +45,7 @@ export interface RenderRecord {
   renderId: string;
   /** The project it was rendered from; a render from another project is refused. */
   labels?: object | null;
-  /** The flagged instance's pose when rendered (what the AI app looked at). */
+  /** The flagged instance's pose when rendered (what the AI agent looked at). */
   pose?: PoseSnapshot;
   /** The flag id, or prediction id, it was rendered for. */
   flagId: string;
@@ -1026,7 +1026,7 @@ export function skeletonPairs(skeleton: Pick<Instance["skeleton"], "nodeNames" |
   return [...skeleton.edgeIndices.map(([a, b]) => [n[a], n[b]] as [string, string]), ...skeleton.symmetryNames.map(([a, b]) => [a, b] as [string, string])];
 }
 
-/** Most rectangles one render_frame call takes: each is a full picture for the AI app to look at. */
+/** Most rectangles one render_frame call takes: each is a full picture for the AI agent to look at. */
 export const MAX_CROPS = 4;
 /** Most candidate animals one render_frame call draws. */
 export const MAX_CANDIDATES = 6;

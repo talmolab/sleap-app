@@ -457,7 +457,7 @@ export function useKeyboardShortcuts() {
         if (isTextInput(e)) return;
         if (handleQcReviewKey("refit")) e.preventDefault();
       },
-      // A / X accept / reject the AI app's suggestion on screen: in Label QC
+      // A / X accept / reject the AI agent's suggestion on screen: in Label QC
       // Review, its fix; with the AI labeling panel open, the frame's proposed
       // poses (Accept & next / Reject & next).
       KeyA: (e) => {

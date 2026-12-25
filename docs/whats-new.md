@@ -81,9 +81,9 @@ goes further:
   SLEAP tools' folders. What earlier versions kept in `.sleap-app` moves there by
   itself the first time you start this version.
 
-## Working with AI apps
+## Working with AI agents
 
-- **[Connect an AI app](installation.md#ai-apps)** (desktop) — let Claude, Cursor,
+- **[Connect an AI agent](installation.md#ai-agents)** (desktop) — let Claude, Cursor,
   VS Code, Codex or any other app that speaks MCP look at the project you have
   open and suggest fixes for you to accept. Off until you turn it on; you choose
   how much it may do, and SLEAP asks the first time each app connects.

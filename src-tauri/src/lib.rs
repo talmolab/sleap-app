@@ -1665,7 +1665,7 @@ pub fn run() {
     use tauri::Manager;
     // Import the old ~/.sleap-app into ~/.sleap/app (once) before anything below
     // reads the app's folder (the connect key, the preferences backup, trusted
-    // projects, the AI-app bridge). See sleap_home.rs.
+    // projects, the AI-agent bridge). See sleap_home.rs.
     app.manage(StartupNotice(sleap_home::migrate_at_startup()));
     // These two find the app's folder when they're made.
     app.manage(fs_grants::TrustedProjects::default());

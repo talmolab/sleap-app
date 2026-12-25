@@ -5,9 +5,9 @@
  * Nothing the checker reports is actionable there -- there is no installer for
  * download_and_install() to swap, which is why the "→ vX" arrow is already
  * hidden and the Update button already disabled for local builds. The error row
- * was the one place that still shone amber "Check failed" with a Retry, right
- * next to the panel's own "local build" badge, so an unpackaged run looked
- * broken instead of looking unpackageable.
+ * was the one place that still shone amber "Check failed" with a Retry, so an
+ * unpackaged run looked broken instead of looking unpackageable. The row now
+ * says "local build" where a packaged build says "up to date" or Update.
  *
  * This is easy to hit today rather than hypothetical: `updateChannel` defaults
  * to "stable", and on the stable channel the Rust resolver legitimately errors
@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "../bun-test";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 
 const LOCAL_VERSION = "0.1.2-2";
 const CHECK_ERROR =
@@ -47,14 +47,14 @@ describe("AppUpdateSection on a local build with a failing update check", () => 
     });
   });
 
-  it("reports the update row as not applicable, not as a failure", async () => {
+  it("says local build on the row, not a failure", async () => {
     const { AppUpdateSection } = await import(
       "@/components/panels/EnvironmentPanel"
     );
 
     const { baseElement } = render(<AppUpdateSection />);
     await waitFor(() =>
-      expect(baseElement.textContent).toContain("not applicable"),
+      expect(screen.getByTestId("sleap-app-section").textContent).toContain("local build"),
     );
 
     expect(baseElement.textContent).not.toContain("Check failed");
@@ -68,7 +68,7 @@ describe("AppUpdateSection on a local build with a failing update check", () => 
     );
 
     render(<AppUpdateSection />);
-    const row = await waitFor(() => screen.getByText("not applicable"));
+    const row = await waitFor(() => screen.getByText("local build"));
 
     // Muted rather than amber: it is a statement about the shell, not an alert.
     expect(row.className).toContain("text-muted-foreground");
@@ -78,7 +78,7 @@ describe("AppUpdateSection on a local build with a failing update check", () => 
     expect(row.getAttribute("title")).toContain("tauri:dev");
   });
 
-  it("still shows the build it is running and the local-build badge", async () => {
+  it("still shows the version it is running, and says it runs from source", async () => {
     const { AppUpdateSection } = await import(
       "@/components/panels/EnvironmentPanel"
     );
@@ -89,5 +89,8 @@ describe("AppUpdateSection on a local build with a failing update check", () => 
     );
     // The failed check must not take the rest of the section down with it.
     expect(screen.getByText("local build")).toBeInTheDocument();
+    fireEvent.click(screen.getByTitle("Show SLEAP details"));
+    // Not "Stable release": a local build's version is just package.json's.
+    expect(screen.getByText("Run from source")).toBeInTheDocument();
   });
 });

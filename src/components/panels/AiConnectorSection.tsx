@@ -1,28 +1,24 @@
 /**
- * Environment panel section: whether AI apps may control SLEAP (switched in
- * Preferences ▸ Privacy & integrations), the "Connect an AI app" and "Copy
- * prompt" buttons, what AI apps may do, and the AI apps the user allowed or
- * denied (revocable). Desktop only.
+ * Environment panel section: whether AI agents may control SLEAP (switched in
+ * Preferences ▸ Privacy & integrations), the "Connect an AI agent" and "Copy
+ * prompt" buttons, and the AI agents the user allowed or denied (revocable).
+ * Desktop only.
  *
- * Laid out on the panel's shared label column (environmentLayout.tsx), so it
- * lines up with the sections above it, with the permission levels side by side
- * rather than one per row.
+ * What agents may do (the permission levels) is left to Preferences ▸
+ * Privacy & integrations: they all start on, so most people never change
+ * them, and a row of checkboxes here was clutter.
  *
- * Preferences ▸ Privacy & integrations has the switch and one row per level;
- * its "AI apps" row draws `AiAppsManager` (connect, review, allowed apps), the
- * same controls as here. A level changed here goes through its Preferences
- * setting (`privacy.aiLevel.*`, `applySetting`), so it asks first the same way.
+ * Preferences' "AI agents" row draws `AiAppsManager` (connect, review,
+ * allowed agents), the same controls as here.
  */
 import { useEffect, useState } from "react";
 import { Check, Copy, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { activeClients, ownsConnector, useAiConnectorStore } from "@/stores/aiConnectorStore";
-import { findSetting, openPreferences, usePreferencesStore } from "@/stores/preferencesStore";
+import { openPreferences } from "@/stores/preferencesStore";
 import { useProposalStore } from "@/stores/proposalStore";
 import { useAppStore } from "@/stores/appStore";
 import { openAiSuggestions, undecidedCount } from "@/lib/proposalReview";
-import { enabledLevels, LEVELS } from "@/automation/levels";
 import { changeState, useAiChangeStore } from "@/stores/aiChangeStore";
 import { connectPrompt } from "@/lib/aiAppSetup";
 import { getDocsUrl, useDocsUrl } from "@/lib/docsUrl";
@@ -34,10 +30,10 @@ import { Detail, ExternalLinkButton, Field, Hint, Section } from "./environmentL
 /** How often the panel re-reads the endpoint's state while shown. */
 const REFRESH_MS = 5000;
 
-/** The guide's "AI apps" section, for the running build's docs channel. */
+/** The guide's "AI agents" (AI agents) section, for the running build's docs channel. */
 export function aiAppsDocsUrl(docsBaseUrl: string): string {
   const base = docsBaseUrl.endsWith("/") ? docsBaseUrl : `${docsBaseUrl}/`;
-  return `${base}installation/#ai-apps`;
+  return `${base}installation/#ai-agents`;
 }
 
 const BTN = "h-5 gap-1 px-1.5 text-[10px] has-[>svg]:px-1.5";
@@ -63,7 +59,7 @@ export function AiConnectorSection() {
 
   return (
     <Section
-      title="AI apps"
+      title="AI Agents"
       testId="ai-connector"
       aside={
         <>
@@ -73,7 +69,7 @@ export function AiConnectorSection() {
           <button
             type="button"
             className="shrink-0 text-[10px] text-muted-foreground transition-colors hover:text-foreground"
-            title="Allow AI apps to control SLEAP, and what they may do: Preferences ▸ Privacy & integrations"
+            title="Allow AI agents to control SLEAP, and what they may do: Preferences ▸ Privacy & integrations"
             data-testid="ai-preferences"
             onClick={() => openPreferences({ id: "privacy.aiConnector" })}
           >
@@ -81,7 +77,7 @@ export function AiConnectorSection() {
           </button>
           <ExternalLinkButton
             url={aiAppsDocsUrl(docsUrl)}
-            title="AI apps guide: connecting an app, permission levels and approvals"
+            title="AI agents guide: connecting an agent, permission levels and approvals"
           >
             Docs
           </ExternalLinkButton>
@@ -94,7 +90,7 @@ export function AiConnectorSection() {
       <Field label="Access" align={enabled ? "center" : "start"}>
         <div className="flex min-w-0 items-center gap-1.5" data-testid="ai-connector-state">
           <span className="font-medium">{on ? "On" : "Off"}</span>
-          <Hint label="About AI apps">{AI_ACCESS_ABOUT}</Hint>
+          <Hint label="About AI agents">{AI_ACCESS_ABOUT}</Hint>
         </div>
         {/* Only while the setting is off: after PORT_IN_USE it is on but not
             running, and "Turn on" would send the user to a switch that's
@@ -109,13 +105,12 @@ export function AiConnectorSection() {
             >
               Turn on in Preferences
             </button>{" "}
-            to connect an AI app.
+            to connect an AI agent.
           </div>
         )}
       </Field>
 
       <ConnectionControls />
-      <LevelSwitches />
       <AiAppList />
       <ReviewButtons />
     </Section>
@@ -123,9 +118,9 @@ export function AiConnectorSection() {
 }
 
 /**
- * Preferences ▸ Privacy & integrations ▸ AI apps: the Environment section's
- * controls other than the switch and the levels (Preferences has rows of its
- * own for those): connecting an app, reviewing, and the apps you answered.
+ * Preferences ▸ Privacy & integrations ▸ AI agents: the Environment section's
+ * controls other than the switch (Preferences has its own row for that):
+ * connecting an agent, reviewing, and the agents you answered.
  */
 export function AiAppsManager() {
   useConnectorRefresh();
@@ -138,7 +133,7 @@ export function AiAppsManager() {
   );
 }
 
-/** Errors, moving AI apps to this window, "Connect an AI app…" and "Copy prompt to connect". */
+/** Errors, moving AI agents to this window, "Connect an AI agent…" and "Copy prompt to connect". */
 function ConnectionControls() {
   const enabled = useAiConnectorStore((s) => s.enabled);
   const status = useAiConnectorStore((s) => s.status);
@@ -178,8 +173,8 @@ function ConnectionControls() {
           <div className="space-y-1" data-testid="ai-connector-elsewhere">
             <Detail>
               {status!.owner_alive
-                ? "AI apps are connected through another SLEAP window."
-                : "The SLEAP window AI apps were connected through was closed."}
+                ? "AI agents are connected through another SLEAP window."
+                : "The SLEAP window AI agents were connected through was closed."}
             </Detail>
             <Button
               size="sm"
@@ -188,7 +183,7 @@ function ConnectionControls() {
               disabled={busy}
               onClick={() => void setEnabled(true)}
             >
-              Connect AI apps to this window
+              Connect AI agents to this window
             </Button>
           </div>
         </Field>
@@ -208,7 +203,7 @@ function ConnectionControls() {
               data-testid="ai-connect-app"
               onClick={() => useAiConnectorStore.getState().setConnectOpen(true)}
             >
-              Connect an AI app…
+              Connect an AI agent…
             </Button>
           )}
           <CopyPromptButton
@@ -234,7 +229,7 @@ function ConnectionControls() {
 }
 
 /**
- * Copies {@link connectPrompt}: paste it into any AI app and it sets SLEAP up
+ * Copies {@link connectPrompt}: paste it into any AI agent and it sets SLEAP up
  * itself (or says where). Needs the helper's path, which exists once access
  * is on. Unavailable, it stays visible and greyed with `blocked` (or the
  * helper error) as its title: aria-disabled rather than `disabled`, because a
@@ -264,7 +259,7 @@ function CopyPromptButton({
       className={cn(BTN, !ready && "cursor-not-allowed opacity-50 hover:bg-background hover:text-foreground dark:hover:bg-input/30")}
       title={
         ready
-          ? "Copy a message to paste into your AI app (Claude, Codex, Cursor, …): it tells the app how to connect to SLEAP"
+          ? "Copy a message to paste into your AI agent (Claude, Codex, Cursor, …): it tells the agent how to connect to SLEAP"
           : (blocked ?? "SLEAP couldn't set up its AI helper, so there is nothing to connect to yet")
       }
       onClick={async () => {
@@ -277,7 +272,7 @@ function CopyPromptButton({
         try {
           await navigator.clipboard.writeText(text);
           setCopied(true);
-          toast.success("Prompt copied. Paste it into your AI app.");
+          toast.success("Prompt copied. Paste it into your AI agent.");
         } catch (e) {
           toast.error(`Couldn't copy the prompt: ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -291,101 +286,9 @@ function CopyPromptButton({
 
 /** What turning AI access on means, behind an info icon. */
 export const AI_ACCESS_ABOUT =
-  "AI apps on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project and suggest fixes. " +
-  "Each app asks you once before it can do anything. Nothing changes until you accept a suggestion, unless you turn on Edit or Run jobs below. " +
-  "Turned on and off in Preferences ▸ Privacy & integrations.";
-
-/** The setting behind each level's checkbox (Preferences ▸ Privacy & integrations). */
-export const aiLevelSetting = (level: string) => `privacy.aiLevel.${level}`;
-
-interface PendingChange {
-  id: string;
-  value: unknown;
-  message: string;
-}
-
-/**
- * Change a setting the way its Preferences row does: when its definition asks
- * first (Edit, Run jobs), hold the change until the user confirms.
- */
-function useSettingChange() {
-  const [pending, setPending] = useState<PendingChange | null>(null);
-  const request = async (id: string, value: unknown) => {
-    const def = await findSetting(id);
-    const message = def?.confirm?.(value, def.get?.());
-    if (message) {
-      setPending({ id, value, message });
-      return;
-    }
-    setPending(null);
-    await usePreferencesStore.getState().applySetting(id, value);
-  };
-  const confirm = async () => {
-    if (!pending) return;
-    setPending(null);
-    await usePreferencesStore.getState().applySetting(pending.id, pending.value);
-  };
-  return { pending, request, confirm, cancel: () => setPending(null) };
-}
-
-function ConfirmChange({
-  pending,
-  onConfirm,
-  onCancel,
-}: {
-  pending: PendingChange;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return (
-    <div
-      className="mt-1 space-y-1.5 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-[10px]"
-      data-testid="ai-confirm-change"
-    >
-      <p className="text-foreground">{pending.message}</p>
-      <div className="flex gap-1.5">
-        <Button size="sm" className={BTN} onClick={onConfirm}>
-          Turn on
-        </Button>
-        <Button size="sm" variant="outline" className={BTN} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/** What AI apps may do: one checkbox per permission level, side by side. */
-function LevelSwitches() {
-  const saved = useAiConnectorStore((s) => s.levels);
-  const change = useSettingChange();
-  const on = enabledLevels(saved);
-  return (
-    <Field label="May" align="start">
-      <div data-testid="ai-levels">
-        <div className="grid grid-cols-2 gap-x-2 gap-y-1">
-          {LEVELS.filter((l) => l.ready).map((l) => (
-            <label key={l.id} className="flex min-w-0 cursor-pointer items-center gap-1.5 text-[11px]">
-              <Checkbox
-                className="h-3.5 w-3.5"
-                checked={on.has(l.id)}
-                disabled={l.locked}
-                onCheckedChange={(v) => void change.request(aiLevelSetting(l.id), v === true)}
-                aria-label={l.label}
-              />
-              <span className="truncate">{l.label}</span>
-              <Hint label={`About ${l.label}`}>{l.description}</Hint>
-            </label>
-          ))}
-        </div>
-        {change.pending && (
-          <ConfirmChange pending={change.pending} onConfirm={() => void change.confirm()} onCancel={change.cancel} />
-        )}
-        <Detail>Takes effect in a new chat in your AI app.</Detail>
-      </div>
-    </Field>
-  );
-}
+  "AI agents on this computer (Claude Desktop, Cursor, VS Code, Codex, …) can look at your project, suggest fixes, edit labels and run jobs. " +
+  "Each agent asks you once before it can do anything, every edit can be undone, and SLEAP asks before each job. " +
+  "Turned on and off, and what agents may do, in Preferences ▸ Privacy & integrations.";
 
 /** "Review AI corrections" / "Review AI changes", side by side, while there are any. */
 function ReviewButtons() {
@@ -427,7 +330,7 @@ function ReviewButtons() {
   );
 }
 
-/** The AI apps the user decided on, one line each, with Revoke / Forget. */
+/** The AI agents the user decided on, one line each, with Revoke / Forget. */
 function AiAppList() {
   const clients = useAiConnectorStore((s) => s.clients);
   const activity = useAiConnectorStore((s) => s.activity);
@@ -435,7 +338,7 @@ function AiAppList() {
   if (list.length === 0) return null;
   const active = new Set(activeClients(activity).map((c) => c.name));
   return (
-    <Field label="Apps" align="start">
+    <Field label="Agents" align="start">
       <div data-testid="ai-app-list">
         {list.map((c) => (
           <div key={c.name} className="flex items-center gap-1.5 text-[11px]">

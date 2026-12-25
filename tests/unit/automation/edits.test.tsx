@@ -1,5 +1,5 @@
 // Why: Edit tools change the user's labels directly and proposals change them once accepted; every change must be
-// all-or-nothing, refuse stale ids, land as one undo step named after the AI app, and undo cleanly.
+// all-or-nothing, refuse stale ids, land as one undo step named after the AI agent, and undo cleanly.
 import { describe, it, expect, beforeEach } from "../../bun-test";
 import { Video } from "@talmolab/sleap-io.js";
 import { render, screen, fireEvent, act, cleanup } from "@testing-library/react";
@@ -40,14 +40,14 @@ beforeEach(async () => {
 });
 
 describe("Edit tools", () => {
-  it("are hidden and refused until the user turns Edit on", async () => {
-    const levels = enabledLevels({});
+  it("are hidden and refused while the user has Edit off", async () => {
+    const levels = enabledLevels({ edit: false });
     expect(registry.list(levels).some((t) => t.name === "set_nodes")).toBe(false);
     const [id] = await ids(10);
     expect(await code(() => registry.call("set_nodes", { instance: id, nodes: { nose: [1, 2] }, reason: "x" }, { levels }))).toBe("LEVEL_OFF");
   });
 
-  it("set_nodes moves nodes as one undo step named after the AI app", async () => {
+  it("set_nodes moves nodes as one undo step named after the AI agent", async () => {
     const [id] = await ids(10);
     const out = json(await registry.call("set_nodes", { instance: id, nodes: { nose: [50, 60], tail: null }, reason: "nose was on the ear" }, EDIT));
     expect(out.done).toEqual([`Move 2 node(s) of ${id}`]);
@@ -158,7 +158,7 @@ describe("Edit tools", () => {
     expect(frame(20).instances).toHaveLength(1);
   });
 
-  // Why: an AI app could make a track with a name of any length.
+  // Why: an AI agent could make a track with a name of any length.
   it("limits track names", async () => {
     const [a] = await ids(20);
     const long = "x".repeat(101);

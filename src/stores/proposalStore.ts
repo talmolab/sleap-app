@@ -1,9 +1,9 @@
 /**
- * An AI app's proposals: a node fix or "ignore this flag" for one flagged user
+ * An AI agent's proposals: a node fix or "ignore this flag" for one flagged user
  * instance (QC review), or a corrected pose for one predicted instance
- * (prediction review). The AI app only proposes; nothing changes until the user
+ * (prediction review). The AI agent only proposes; nothing changes until the user
  * accepts in the Review window. Accepting a fix runs `SetNodes` — one undo
- * step labeled with the AI app and its reason — accepting an ignore marks the instance OK
+ * step labeled with the AI agent and its reason — accepting an ignore marks the instance OK
  * (#470), as key 3 would, and accepting a correction runs
  * `AcceptCorrectedPrediction`, which turns the prediction into a user instance
  * with the suggested changes (one undo step, like double-clicking it).
@@ -58,7 +58,7 @@ export interface Proposal {
   status: ProposalStatus;
   /** Correction, after Accept: the user instance's pose (fingerprint), so Revert can tell whether it was edited since. */
   resultFingerprint?: string;
-  /** The AI app that proposed it ("Cursor"); unset = unknown. */
+  /** The AI agent that proposed it ("Cursor"); unset = unknown. */
   client?: string;
 }
 
@@ -68,17 +68,17 @@ export interface ProposalTarget {
   frameIdx: number;
   instIdx: number;
   reason: string;
-  /** The AI app proposing it. */
+  /** The AI agent proposing it. */
   client?: string;
 }
 
-/** Who suggested it, for labels: the AI app's name, or "AI". */
+/** Who suggested it, for labels: the AI agent's name, or "AI". */
 export const proposer = (p: Pick<Proposal, "client">): string => p.client || "AI";
 
 interface ProposalState {
   proposals: Proposal[];
   /**
-   * `pose` is the pose the AI app looked at (taken by render_flag). The proposal
+   * `pose` is the pose the AI agent looked at (taken by render_flag). The proposal
    * is judged against it, so a node moved between the render and the
    * proposal makes the proposal outdated. Defaults to the pose now.
    */
@@ -86,7 +86,7 @@ interface ProposalState {
   addIgnore: (target: ProposalTarget) => Proposal;
   /**
    * A corrected pose for a predicted instance. `pose` is the prediction's
-   * pose the AI app looked at (render_prediction); the proposal follows that
+   * pose the AI agent looked at (render_prediction); the proposal follows that
    * prediction, and is outdated once no prediction on the frame has it.
    */
   addCorrection: (target: ProposalTarget, nodes: NodeEdits, opts: { pose: PoseSnapshot }) => Proposal;
@@ -135,7 +135,7 @@ export function findPredictionByPose(lf: LabeledFrame | null, fingerprint: strin
 
 /**
  * The instance a proposal is about, if it still exists: the user instance for
- * a fix or ignore; for a correction, the prediction with the pose the AI app saw —
+ * a fix or ignore; for a correction, the prediction with the pose the AI agent saw —
  * unless the user has labeled that animal since (a user instance was made
  * from it or overlaps it), when accepting would label it twice.
  */
@@ -150,7 +150,7 @@ export function proposalInstance(p: ProposalWhere): Instance | null {
 
 /**
  * The user instance an accepted correction made: the one whose prediction
- * (fromPredicted) has the pose the AI app saw. Null if there is none (yet).
+ * (fromPredicted) has the pose the AI agent saw. Null if there is none (yet).
  */
 export function correctionResult(p: Proposal): Instance | null {
   if (p.kind !== "correct") return null;
@@ -234,7 +234,7 @@ function requireInstance(t: ReturnType<typeof placed>): Instance {
   return inst;
 }
 
-/** `AI (says it's "<AI app>"): <reason>` for Edit ▸ Undo. */
+/** `AI (says it's "<AI agent>"): <reason>` for Edit ▸ Undo. */
 export function undoLabel(reason: string, client?: string): string {
   const r = reason.trim().replace(/\s+/g, " ");
   return `${selfNamed(client)}: ${r.length > UNDO_REASON_MAX ? `${r.slice(0, UNDO_REASON_MAX - 1)}…` : r}`;

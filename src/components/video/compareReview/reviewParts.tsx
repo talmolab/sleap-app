@@ -40,7 +40,7 @@ export function QueueStatus({
 
 /**
  * Accepted / skipped / to label by hand / left, over the whole queue. With
- * `entries` (the queue including the AI app's items), an item whose the AI app
+ * `entries` (the queue including the AI agent's items), an item whose the AI agent
  * suggestion was accepted counts as accepted.
  */
 export function ReviewSummary({

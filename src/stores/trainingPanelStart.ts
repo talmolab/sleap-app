@@ -1,5 +1,5 @@
 /**
- * The Training panel's own Start Training, for AI apps (start_training): the
+ * The Training panel's own Start Training, for AI agents (start_training): the
  * same checks and the same run, post-training inference included, as clicking
  * the button. The panel publishes it while mounted; its settings live in the
  * panel's component state, so this is the only way to start "as if clicked".

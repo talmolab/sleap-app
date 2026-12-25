@@ -1,6 +1,6 @@
 /**
- * What AI apps may do in SLEAP, in levels the user turns on in Preferences ▸
- * Privacy & integrations or the Environment panel (same controls). Every tool belongs to one level; AI apps see (tools/list) and can
+ * What AI agents may do in SLEAP, in levels the user turns on in Preferences ▸
+ * Privacy & integrations. All are on unless the user turns one off. Every tool belongs to one level; AI agents see (tools/list) and can
  * call only the tools of levels that are on.
  */
 
@@ -13,7 +13,7 @@ export interface LevelInfo {
   description: string;
   /** On for people who never change it. */
   defaultOn: boolean;
-  /** Can't be turned off (AI apps need to see the project to do anything). */
+  /** Can't be turned off (AI agents need to see the project to do anything). */
   locked?: boolean;
   /** Has tools in this build (the settings list only shows these; a test keeps it in step with the registry). */
   ready: boolean;
@@ -39,21 +39,21 @@ export const LEVELS: LevelInfo[] = [
     id: "navigate",
     label: "Navigate",
     description: "Move your view: go to frames, select and zoom to instances, open panels, run Label QC, open a recent project.",
-    defaultOn: false,
+    defaultOn: true,
     ready: true,
   },
   {
     id: "edit",
     label: "Edit",
-    description: "Change labels directly. Each change is one Undo step named after the AI app.",
-    defaultOn: false,
+    description: "Change labels directly. Each change is one Undo step named after the AI agent.",
+    defaultOn: true,
     ready: true,
   },
   {
     id: "jobs",
     label: "Run jobs",
     description: "Train, predict and save on this computer. SLEAP asks you before each one.",
-    defaultOn: false,
+    defaultOn: true,
     ready: true,
   },
 ];
@@ -73,10 +73,10 @@ export function enabledLevels(saved: Partial<LevelSwitches> | null | undefined):
   return on;
 }
 
-/** The Environment panel's copy of the AI app controls (`alsoIn` of their settings). */
-export const AI_APPS_IN_ENVIRONMENT = "Environment panel ▸ AI apps";
-/** Where the user changes what AI apps may do: both places show the same controls. */
-export const AI_APPS_WHERE = `Preferences ▸ Privacy & integrations, or the ${AI_APPS_IN_ENVIRONMENT}`;
+/** The Environment panel's copy of the AI agent connection controls (`alsoIn` of their setting). */
+export const AI_APPS_IN_ENVIRONMENT = "Environment panel ▸ AI Agents";
+/** Where the user changes what AI agents may do (only Preferences has the levels). */
+export const AI_APPS_WHERE = "Preferences ▸ Privacy & integrations";
 
 /** What a call to a tool of a level that's off gets back. */
 export function levelOffMessage(tool: string, level: Level): string {

@@ -1,11 +1,11 @@
-//! `sleap-mcp`: the stdio helper every AI app launches to reach SLEAP.
+//! `sleap-mcp`: the stdio helper every AI agent launches to reach SLEAP.
 //!
-//! AI apps (Claude Desktop, Cursor, VS Code, Codex, Claude Code, …) start this
+//! AI agents (Claude Desktop, Cursor, VS Code, Codex, Claude Code, …) start this
 //! as a local command and talk MCP over stdin/stdout, one JSON-RPC message per
 //! line. For each message the helper reads SLEAP's port and this launch's
-//! token from `~/.sleap/app/` (written by mcp_bridge.rs while "Allow AI apps to
+//! token from `~/.sleap/app/` (written by mcp_bridge.rs while "Allow AI agents to
 //! control SLEAP" is on) and POSTs it to the loopback endpoint. So no token is
-//! ever written into an AI app's config, and a SLEAP restart (new token) is
+//! ever written into an AI agent's config, and a SLEAP restart (new token) is
 //! picked up on the next message.
 //!
 //! While SLEAP is closed, any program on this computer can listen on its port.
@@ -21,7 +21,7 @@
 //!
 //! When SLEAP is closed or the switch is off, the helper still answers
 //! `initialize` and `tools/list` (from `mcp-tools.json`, which the app writes),
-//! so the AI app shows SLEAP's tools instead of "failed to start"; every tool
+//! so the AI agent shows SLEAP's tools instead of "failed to start"; every tool
 //! call then returns [`CLOSED_MESSAGE`]. It never opens SLEAP itself.
 
 use std::io::{BufRead, Read, Write};
@@ -33,9 +33,9 @@ use ring::hmac;
 use serde_json::{json, Value};
 
 /// What every tool call says while SLEAP can't be reached.
-pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI apps to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI apps to control SLEAP\" (Preferences ▸ Privacy & integrations), then try again.";
+pub const CLOSED_MESSAGE: &str = "SLEAP isn't open, or \"Allow AI agents to control SLEAP\" is off. Ask the user to open SLEAP and turn on \"Allow AI agents to control SLEAP\" (Preferences ▸ Privacy & integrations), then try again.";
 /// What every tool call says when something on SLEAP's port answers but isn't the SLEAP this helper expects.
-pub const MISMATCH_MESSAGE: &str = "A different version of SLEAP, or another program, is answering where SLEAP should be, so nothing was sent to it. Ask the user to quit every open SLEAP, open SLEAP again, and turn \"Allow AI apps to control SLEAP\" off and on (Preferences ▸ Privacy & integrations), then try again.";
+pub const MISMATCH_MESSAGE: &str = "A different version of SLEAP, or another program, is answering where SLEAP should be, so nothing was sent to it. Ask the user to quit every open SLEAP, open SLEAP again, and turn \"Allow AI agents to control SLEAP\" off and on (Preferences ▸ Privacy & integrations), then try again.";
 /// The flag that runs the app binary as the helper.
 pub const SHIM_FLAG: &str = "--mcp-stdio";
 /// The helper's name (the stable launcher, and the binary name that selects shim mode).
@@ -193,7 +193,7 @@ pub fn post(ep: &Endpoint, session: Option<&str>, body: &str) -> Result<HttpRepl
     let addr = SocketAddr::from(([127, 0, 0, 1], ep.port));
     let mut s = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     require_sleap(&mut s, ep).map_err(|e| {
-        // AI apps keep the helper's stderr in their logs.
+        // AI agents keep the helper's stderr in their logs.
         eprintln!("sleap-mcp: the program on port {} didn't prove it is SLEAP ({e:?}); sent it nothing.", ep.port);
         e
     })?;
@@ -284,7 +284,7 @@ impl Link for FileLink {
     }
 }
 
-/// The helper's state across messages from one AI app.
+/// The helper's state across messages from one AI agent.
 pub struct Shim<L: Link> {
     link: L,
     /// The client's own `initialize` params, replayed when SLEAP (re)appears.
@@ -316,7 +316,7 @@ fn fallback_tools() -> Value {
 enum Outcome {
     /// SLEAP answered (body may be empty: a notification).
     Answered(HttpReply),
-    /// SLEAP can't be reached (closed, switch off, stale token, window closed, not SLEAP): what to tell the AI app.
+    /// SLEAP can't be reached (closed, switch off, stale token, window closed, not SLEAP): what to tell the AI agent.
     Offline(&'static str),
     /// SLEAP is there but failed this request (timeout, …): pass the message on.
     Failed(String),
@@ -431,7 +431,7 @@ impl<L: Link> Shim<L> {
         }
     }
 
-    /// Handle one line from the AI app; returns the line to write back, if any.
+    /// Handle one line from the AI agent; returns the line to write back, if any.
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
         let line = line.trim();
         if line.is_empty() {
@@ -516,7 +516,7 @@ pub fn run_stdio() {
 
 // ---- the stable launcher at ~/.sleap/app/bin/sleap-mcp ----
 
-/// The path AI app configs use. Never changes between launches or versions,
+/// The path AI agent configs use. Never changes between launches or versions,
 /// except once: it moved from `~/.sleap-app/bin` with the shared `~/.sleap`
 /// layout, and `~/.sleap-app` is left as a link to `~/.sleap/app` so configs
 /// written before keep working (see `sleap_home.rs`).
@@ -538,7 +538,7 @@ pub fn app_program(appimage: Option<&str>, exe: &Path) -> PathBuf {
 pub fn launcher_script(program: &Path) -> String {
     let quoted = program.to_string_lossy().replace('\'', r"'\''");
     format!(
-        "#!/bin/sh\n# sleap-mcp: lets AI apps reach SLEAP. Rewritten by SLEAP; do not edit.\nexec '{quoted}' {SHIM_FLAG} \"$@\"\n"
+        "#!/bin/sh\n# sleap-mcp: lets AI agents reach SLEAP. Rewritten by SLEAP; do not edit.\nexec '{quoted}' {SHIM_FLAG} \"$@\"\n"
     )
 }
 
@@ -552,7 +552,7 @@ pub fn launcher_target(script: &str) -> Option<PathBuf> {
 
 /// Whether a development build (`tauri dev`, a `target/debug` binary) should
 /// leave the launcher alone: it already runs an installed SLEAP that still
-/// exists. Otherwise every dev or worktree run would repoint AI apps at a
+/// exists. Otherwise every dev or worktree run would repoint AI agents at a
 /// binary that goes away with the worktree.
 pub fn dev_build_keeps_launcher(existing_target: Option<&Path>, target_exists: bool) -> bool {
     match existing_target {
@@ -568,7 +568,7 @@ fn is_dev_binary(p: &Path) -> bool {
 
 /// Put (or refresh) the launcher. Unix: a small script that runs this binary
 /// with `--mcp-stdio`. Windows: a copy of this binary named `sleap-mcp.exe`
-/// (selects shim mode by name), refreshed when the size differs; if an AI app
+/// (selects shim mode by name), refreshed when the size differs; if an AI agent
 /// is running the old copy, it is left as is.
 pub fn install_launcher(dir: &Path, program: &Path) -> Result<PathBuf, String> {
     // The startup refresh and turning AI access on can both run at launch;
@@ -641,7 +641,7 @@ mod tests {
         assert!(!is_shim_invocation(&s(&[])));
     }
 
-    // Why: hand-test/overnight review: every `tauri dev` run repointed AI apps at a worktree binary
+    // Why: hand-test/overnight review: every `tauri dev` run repointed AI agents at a worktree binary
     // that later disappeared. A dev build must keep a launcher that runs an installed SLEAP.
     #[test]
     fn dev_builds_keep_an_installed_apps_launcher() {
@@ -696,8 +696,8 @@ mod tests {
         req.lines().find_map(|l| l.strip_prefix(&format!("{NONCE_HEADER}: "))).unwrap_or("").trim().to_string()
     }
 
-    // Why: with SLEAP closed any local program can take its port. It must get neither the token nor the AI app's
-    // message, and its answer must never reach the AI app.
+    // Why: with SLEAP closed any local program can take its port. It must get neither the token nor the AI agent's
+    // message, and its answer must never reach the AI agent.
     #[test]
     fn sends_nothing_to_a_program_that_isnt_sleap() {
         type Answer = fn(u16, &str) -> String;
@@ -922,7 +922,7 @@ mod tests {
         assert!(matches!(post(&ep, None, "{}").unwrap_err(), PostError::Unreachable(_)));
     }
 
-    // Why: with no cache yet, the AI app still gets a tool that explains how to connect.
+    // Why: with no cache yet, the AI agent still gets a tool that explains how to connect.
     #[test]
     fn falls_back_to_one_tool_without_a_cache() {
         let fake = Fake::new(false);

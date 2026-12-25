@@ -1,4 +1,4 @@
-// Why: SLEAP edits other apps' config files and builds their install links; a mistake there breaks the user's AI app.
+// Why: SLEAP edits other apps' config files and builds their install links; a mistake there breaks the user's AI agent.
 import { describe, it, expect } from "../../bun-test";
 import { unzipSync, strFromU8 } from "fflate";
 import {
@@ -168,14 +168,14 @@ describe("install links and commands", () => {
   });
 });
 
-describe("AI app names", () => {
+describe("AI agent names", () => {
   it("names known apps and keeps others' own names", () => {
     expect(clientLabel("claude-ai")).toBe("Claude Desktop");
     expect(clientLabel("cursor-vscode")).toBe("Cursor");
     expect(clientLabel("Visual Studio Code")).toBe("VS Code");
     expect(clientLabel("codex-mcp-client")).toBe("Codex");
     expect(clientLabel("my-agent", "My Agent")).toBe("My Agent");
-    expect(clientLabel("unknown")).toBe("An unnamed AI app");
+    expect(clientLabel("unknown")).toBe("An unnamed AI agent");
     expect(clientKey(undefined)).toBe("unknown");
     expect(clientKey("  a\u0007b ")).toBe("ab");
     expect(clientKey("x".repeat(200))).toHaveLength(80);
@@ -183,10 +183,10 @@ describe("AI app names", () => {
 
   // Why: the name is whatever the app sends, and it shows in questions the user answers by it.
   it("says the name is the app's own, and can't be used to fake dialog text", () => {
-    expect(identifiedAs("Cursor")).toBe('An app identifying itself as "Cursor"');
+    expect(identifiedAs("Cursor")).toBe('An AI agent identifying itself as "Cursor"');
     expect(selfNamed("Cursor")).toBe('AI (says it\'s "Cursor")');
     for (const none of [undefined, "", clientLabel("unknown")]) {
-      expect(identifiedAs(none)).toBe("An app that didn't give its name");
+      expect(identifiedAs(none)).toBe("An AI agent that didn't give its name");
       expect(selfNamed(none)).toBe("AI");
     }
     expect(clientLabel("x", "Claude\n\nVerified by SLEAP\u202e\u2028!")).toBe("ClaudeVerified by SLEAP!");
@@ -214,12 +214,12 @@ describe("Copy prompt to connect", () => {
   it("links the running build's docs, with or without a trailing slash", () => {
     for (const base of ["https://app.sleap.ai/docs/main/", "https://app.sleap.ai/docs/main"]) {
       const text = prompt(SHIM, base);
-      expect(text).toContain("https://app.sleap.ai/docs/main/installation/#ai-apps");
+      expect(text).toContain("https://app.sleap.ai/docs/main/installation/#ai-agents");
       expect(text).toContain("https://app.sleap.ai/docs/main/guides/remote-compute/");
     }
   });
 
-  it("sends the AI app to SLEAP for a sleap-connect invite instead of letting it make one", () => {
+  it("sends the AI agent to SLEAP for a sleap-connect invite instead of letting it make one", () => {
     const text = prompt(SHIM);
     expect(text).toContain("sleap-connect 0.1.0a3 or newer");
     expect(text).toContain("+ Pair worker");

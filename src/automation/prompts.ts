@@ -1,6 +1,6 @@
 /**
- * MCP prompts: ready-made jobs an AI app shows as slash commands (Claude
- * Code, Cursor, Gemini, Zed, …). Each needs a level; AI apps see only the
+ * MCP prompts: ready-made jobs an AI agent shows as slash commands (Claude
+ * Code, Cursor, Gemini, Zed, …). Each needs a level; AI agents see only the
  * prompts whose level is on.
  */
 import type { Level } from "./levels";
@@ -64,11 +64,11 @@ export const PROMPTS: PromptDef[] = [
   {
     name: "describe-keypoints",
     title: "Describe the keypoints",
-    description: "Write the labeling protocol with the user: a plain-language description of where each keypoint goes, saved in SLEAP for every AI app to follow.",
+    description: "Write the labeling protocol with the user: a plain-language description of where each keypoint goes, saved in SLEAP for every AI agent to follow.",
     level: "suggest",
     arguments: [],
     text: () =>
-      `Help me write the labeling protocol for this SLEAP project's skeleton, so every AI app places keypoints the same way.
+      `Help me write the labeling protocol for this SLEAP project's skeleton, so every AI agent places keypoints the same way.
 1. get_skeleton for the nodes, edges and any descriptions already saved. render_frame on a labeled frame (list_frames filter "user") to see the animal and how I placed them.
 2. For each node without a description, draft one short, concrete sentence: the body part, and where exactly on it (e.g. "tail_base: where the fur ends and the tail starts, on the midline"). Use what you see in my labels; ask me about anything ambiguous instead of guessing. Draft notes too: whose left and right (the animal's own, seen from which side), how to tell similar parts apart, and how to treat hidden parts (best guess marked not visible, or left out) and parts out of the frame.
 3. Show me the whole draft as a table and let me correct it.

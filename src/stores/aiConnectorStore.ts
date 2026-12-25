@@ -1,15 +1,15 @@
 /**
- * "Allow AI apps to control SLEAP" (desktop only, off by default). On, the app
- * runs a loopback MCP endpoint (src-tauri/src/mcp_bridge.rs) that AI apps
+ * "Allow AI agents to control SLEAP" (desktop only, off by default). On, the app
+ * runs a loopback MCP endpoint (src-tauri/src/mcp_bridge.rs) that AI agents
  * (Claude Desktop, Cursor, VS Code, Codex, …) reach through the `sleap-mcp`
  * helper, and ONE window — the one that turned it on — answers it
  * (src/automation/mcpServer.ts).
  *
- * On top of the switch, each AI app needs the user's one-time approval the
+ * On top of the switch, each AI agent needs the user's one-time approval the
  * first time it connects (keyed on its MCP `clientInfo.name`). Approvals are
  * remembered and can be revoked.
  *
- * What AI apps may do comes in levels (automation/levels.ts): Look and
+ * What AI agents may do comes in levels (automation/levels.ts): Look and
  * Suggest are on by default, Navigate / Edit / Run jobs only when the user
  * turns them on.
  *
@@ -31,13 +31,13 @@ export interface McpInfo {
 export interface McpStatus {
   running: boolean;
   info: McpInfo | null;
-  /** Label of the window that answers AI apps. */
+  /** Label of the window that answers AI agents. */
   owner: string | null;
   owner_alive: boolean;
   error: string | null;
   /** `claude mcp add-json …` (direct HTTP) with a headersHelper that reads this launch's token. */
   connect_command: string | null;
-  /** The stable `sleap-mcp` launcher AI apps run, once written. */
+  /** The stable `sleap-mcp` launcher AI agents run, once written. */
   shim_path?: string | null;
   /** Why the launcher couldn't be written. */
   shim_error?: string | null;
@@ -45,7 +45,7 @@ export interface McpStatus {
 
 export type Decision = "allowed" | "denied";
 
-/** An AI app the user decided on. */
+/** An AI agent the user decided on. */
 export interface AiClient {
   /** `clientInfo.name` (the key). */
   name: string;
@@ -55,16 +55,16 @@ export interface AiClient {
   decidedAt: number;
 }
 
-/** An AI app that connected this launch. */
+/** An AI agent that connected this launch. */
 export interface AiActivity {
   label: string;
   lastSeen: number;
 }
 
-/** Most AI apps waiting for an answer at once; others ask again on their next call. */
+/** Most AI agents waiting for an answer at once; others ask again on their next call. */
 export const MAX_PENDING_APPROVALS = 10;
 
-/** How long after its last request an AI app still counts as connected. */
+/** How long after its last request an AI agent still counts as connected. */
 export const ACTIVE_MS = 30 * 60 * 1000;
 
 /** The desktop side (swapped out in tests). */
@@ -85,7 +85,7 @@ const tauriBackend: ConnectorBackend = {
     await startMcpInWindow();
     try {
       const status = await invoke<McpStatus>(sleapCmd("mcp_start"), { newPort });
-      // What sleap-mcp shows AI apps while SLEAP is closed.
+      // What sleap-mcp shows AI agents while SLEAP is closed.
       void writeToolCache(currentLevels()).catch((e) => console.warn("Couldn't write the AI tool cache:", e));
       return status;
     } catch (e) {
@@ -134,31 +134,31 @@ interface ConnectorState {
   portInUse: boolean;
   /** The port just changed: a direct-HTTP connect command must be run again. */
   portChanged: boolean;
-  /** AI apps the user allowed or denied (persisted). */
+  /** AI agents the user allowed or denied (persisted). */
   clients: Record<string, AiClient>;
   /** The permission levels the user changed from their defaults (persisted). */
   levels: Partial<LevelSwitches>;
   /** Turn a level on or off (locked levels stay on). */
   setLevel: (level: Level, on: boolean) => void;
-  /** AI apps waiting for the user's Allow / Deny, oldest first. */
+  /** AI agents waiting for the user's Allow / Deny, oldest first. */
   pending: Array<{ name: string; label: string }>;
-  /** AI apps that talked to SLEAP this launch. */
+  /** AI agents that talked to SLEAP this launch. */
   activity: Record<string, AiActivity>;
-  /** The "Connect an AI app" dialog is open. */
+  /** The "Connect an AI agent" dialog is open. */
   connectOpen: boolean;
   setConnectOpen: (open: boolean) => void;
-  /** Turn on (this window answers AI apps) or off. */
+  /** Turn on (this window answers AI agents) or off. */
   setEnabled: (on: boolean, opts?: { newPort?: boolean }) => Promise<void>;
   refresh: () => Promise<void>;
   /** At startup: turn it back on if it was left on, in the launch window only. */
   resume: () => Promise<void>;
-  /** An AI app connected: ask the user if it's new. */
+  /** An AI agent connected: ask the user if it's new. */
   requestApproval: (name: string, label: string) => void;
   /** The user's Allow / Deny. */
   decide: (name: string, allow: boolean) => void;
-  /** Forget an AI app's approval (it must ask again). */
+  /** Forget an AI agent's approval (it must ask again). */
   revoke: (name: string) => void;
-  /** An AI app just made a request. */
+  /** An AI agent just made a request. */
   noteActivity: (name: string, label: string) => void;
 }
 
@@ -243,7 +243,7 @@ export const useAiConnectorStore = create<ConnectorState>()(
         if (!get().enabled) return;
         const label = await backend.windowLabel();
         set({ windowLabel: label });
-        // Windows opened later must not take AI apps away from the first one.
+        // Windows opened later must not take AI agents away from the first one.
         if (label !== LAUNCH_WINDOW) {
           await get().refresh();
           return;
@@ -292,7 +292,7 @@ export const useAiConnectorStore = create<ConnectorState>()(
       // approvals grant an app control of SLEAP, and anything that can write a
       // plain file shouldn't be able to grant that.
       storage: crossWindowStorage<Pick<ConnectorState, "enabled" | "clients" | "activity">>({ file: false }),
-      // `activity` is shared too, so the window that takes AI apps over shows
+      // `activity` is shared too, so the window that takes AI agents over shows
       // who is connected right away, not only after their next request.
       partialize: (s) => ({ enabled: s.enabled, clients: s.clients, levels: s.levels, activity: s.activity }),
       // ...but a relaunch starts with nobody connected: the old sessions are gone.
@@ -305,7 +305,7 @@ export const useAiConnectorStore = create<ConnectorState>()(
  * Take what ANOTHER window saved (on/off, approvals, who is active; later steps add more).
  * Every window keeps its own in-memory copy and the persist middleware saves
  * it on any change, so without this a revoke made in a second window is
- * ignored by the window answering AI apps, and undone by its next save.
+ * ignored by the window answering AI agents, and undone by its next save.
  * Takes the raw stored value (`storage` event `newValue`).
  */
 export function syncAiConnectorFromStorage(newValue: string | null): void {
@@ -365,7 +365,7 @@ export function waitForDecision(name: string, label: string, ms: number): Promis
   });
 }
 
-/** AI apps that made a request recently, most recent first. */
+/** AI agents that made a request recently, most recent first. */
 export function activeClients(activity: Record<string, AiActivity>, now = Date.now()): Array<{ name: string } & AiActivity> {
   return Object.entries(activity)
     .filter(([, a]) => now - a.lastSeen < ACTIVE_MS)
@@ -373,12 +373,12 @@ export function activeClients(activity: Record<string, AiActivity>, now = Date.n
     .sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
-/** Whether this window is the one answering AI apps. */
+/** Whether this window is the one answering AI agents. */
 export function ownsConnector(s: Pick<ConnectorState, "status" | "windowLabel">): boolean {
   return !!s.status?.running && !!s.windowLabel && s.status.owner === s.windowLabel;
 }
 
-/** The levels that are on now (what AI apps may see and call). */
+/** The levels that are on now (what AI agents may see and call). */
 export function currentLevels(): ReadonlySet<Level> {
   return enabledLevels(useAiConnectorStore.getState().levels);
 }

@@ -1,9 +1,9 @@
 /**
- * Label edits an AI app makes, as data: the Edit tools apply them at once,
+ * Label edits an AI agent makes, as data: the Edit tools apply them at once,
  * and the Suggest tools store them as a "change" proposal the user accepts.
  * Either way a list of edits is checked as a whole first (every instance id
- * must still point at the pose the AI app saw), then applied as ONE undo step
- * labeled "<AI app>: <reason>".
+ * must still point at the pose the AI agent saw), then applied as ONE undo step
+ * labeled "<AI agent>: <reason>".
  *
  * Positions are frame pixels, by node name; null = mark the node not visible.
  * (A tool given a render_id turns picture pixels into frame pixels before an
@@ -139,7 +139,7 @@ interface Where {
 
 /** What an edit list will do, checked against the project now. */
 export interface EditPlan {
-  /** One line per edit, for the user and the AI app. */
+  /** One line per edit, for the user and the AI agent. */
   summary: string[];
   /** Frames it touches, in order. */
   frames: Where[];

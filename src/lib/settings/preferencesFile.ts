@@ -39,7 +39,7 @@
  *     `migrate` already fill in and upgrade whatever they hydrate from.
  *
  * Credentials and caches are not stores here: sign-ins live in the system
- * keychain, the Connect identity in `~/.sleap/app` already, and AI-app
+ * keychain, the Connect identity in `~/.sleap/app` already, and AI-agent
  * approvals (`sleap-ai-connector`) are deliberately left out — anything that
  * can write a plain file shouldn't be able to grant an app control of SLEAP.
  *

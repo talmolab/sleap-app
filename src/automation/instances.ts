@@ -4,7 +4,7 @@
  * prediction there (the same ids list_predictions_to_review returns). The last
  * part is a hash of the pose, so an id still finds its instance after others
  * on the frame are added or removed, and stops working once the pose itself
- * changes (the AI app must look again).
+ * changes (the AI agent must look again).
  */
 import { PredictedInstance } from "@talmolab/sleap-io.js";
 import type { Instance, Labels, LabeledFrame, Video } from "@/types";

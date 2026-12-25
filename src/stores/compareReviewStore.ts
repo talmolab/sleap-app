@@ -35,8 +35,8 @@ interface CompareReviewState {
   showProjectInstances: boolean;
   setShowProjectInstances: (show: boolean) => void;
   /**
-   * A the AI app proposal to show first when the window opens (its id), e.g. from
-   * the "the AI app suggested N changes" toast. The window clears it once shown.
+   * A the AI agent proposal to show first when the window opens (its id), e.g. from
+   * the "the AI agent suggested N changes" toast. The window clears it once shown.
    */
   focusProposal: string | null;
   setFocusProposal: (id: string | null) => void;

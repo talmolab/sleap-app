@@ -1755,7 +1755,7 @@ function TrainingPanelContent() {
     });
   };
 
-  // What AI apps' start_training runs: this button, with its checks.
+  // What AI agents' start_training runs: this button, with its checks.
   const startProblem: string | null =
     status !== "idle"
       ? "Training is already running."

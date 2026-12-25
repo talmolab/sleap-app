@@ -141,7 +141,7 @@ export const setOverlayTool: Tool = {
   },
 };
 
-/** Sidebar panels an AI app may open (Debug stays out of reach). */
+/** Sidebar panels an AI agent may open (Debug stays out of reach). */
 const PANELS = ["videos", "skeleton", "instances", "view", "suggestions", "frames", "qc", "inference", "training", "environment", "notifications", "connect"];
 
 export const openPanelTool: Tool = {
@@ -174,7 +174,7 @@ export const openPanelTool: Tool = {
   },
 };
 
-/** Recent Projects, newest first, as AI apps see them. */
+/** Recent Projects, newest first, as AI agents see them. */
 export function recentProjectsView() {
   const app = useAppStore.getState();
   return [...app.recentProjects]
@@ -198,7 +198,7 @@ export const openProjectTool: Tool = {
   name: "open_project",
   level: "navigate",
   description:
-    "Open one of the user's Recent Projects (path from list_recent_projects). Only Recent Projects can be opened; for any other file, ask the user to open it (File ▸ Open). If this window already has a project, it opens in a new SLEAP window and nothing here is closed; AI apps keep seeing this window until the user clicks \"Use this window\" in the new one.",
+    "Open one of the user's Recent Projects (path from list_recent_projects). Only Recent Projects can be opened; for any other file, ask the user to open it (File ▸ Open). If this window already has a project, it opens in a new SLEAP window and nothing here is closed; AI agents keep seeing this window until the user clicks \"Use this window\" in the new one.",
   inputSchema: {
     type: "object",
     properties: { path: { type: "string", description: "A path exactly as list_recent_projects gives it." } },
@@ -228,7 +228,7 @@ export const openProjectTool: Tool = {
         ? {
             opened: recent.path,
             where: "a new SLEAP window",
-            note: 'AI apps still see this window. Ask the user to click "Use this window" (the robot badge in the new window\'s status bar) if you need the new one.',
+            note: 'AI agents still see this window. Ask the user to click "Use this window" (the robot badge in the new window\'s status bar) if you need the new one.',
           }
         : { opened: recent.path, where: "this window" },
     );

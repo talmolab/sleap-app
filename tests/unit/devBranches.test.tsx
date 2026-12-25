@@ -151,6 +151,9 @@ describe("updates on a branch", () => {
   it("says when the branch's sleap-connect is too old for this SLEAP", () => {
     useEnvironmentStore.setState({ tools: [tool("sleap-connect", { version: "0.0.8", commit: MAIN })] });
     render(<EnvironmentPanel />);
+    // Said on the row itself, and in words in its details.
+    expect(screen.getByTestId("sleap-connect-section").textContent).toContain("too old");
+    fireEvent.click(screen.getByTitle("Show sleap-connect details"));
     expect(document.body.textContent).toContain("needs sleap-connect 0.1.0a3 or newer");
   });
 

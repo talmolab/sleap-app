@@ -6,7 +6,7 @@
  * copy, so nothing private or local rides along:
  *
  * - no credentials: the SLEAP Share sign-in (`sleap-share:auth`), Connect
- *   pairings and identity keys, AI-app approvals
+ *   pairings and identity keys, AI-agent approvals
  * - no caches or recents: recent projects, remote-folder recents, the last
  *   sleap-nn version notified
  * - no project data: track colors
@@ -16,7 +16,7 @@
  * - nothing about this computer's hardware or screen: the device and runtime
  *   inference uses, the accelerator, GPUs and workers training uses, window sizes
  * - no privacy or access choice, made on each computer: whether to share usage
- *   data, who can reach this computer, whether AI apps may control SLEAP
+ *   data, who can reach this computer, whether AI agents may control SLEAP
  * - no one-time prompts already dismissed here
  *
  * Importing lists what will change and asks first (with the consequence of

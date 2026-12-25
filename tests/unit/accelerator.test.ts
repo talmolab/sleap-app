@@ -1,5 +1,5 @@
 import { describe, it, expect } from "../bun-test";
-import { macFolderAccessHint, summarizeAccelerator } from "@/lib/accelerator";
+import { macFolderAccessHint, sleapNnImportError, summarizeAccelerator } from "@/lib/accelerator";
 import type { AcceleratorInfo } from "@/platform/backend";
 
 function info(overrides: Partial<AcceleratorInfo> = {}): AcceleratorInfo {
@@ -148,6 +148,22 @@ describe("summarizeAccelerator", () => {
     expect(s.hint).toContain('"Desktop Folder"');
     expect(s.hint).toContain("Privacy & Security");
     expect(s.hint).toContain(error);
+  });
+
+  // Why: a sleap-nn wheel built from a GitHub source archive came without its
+  // subpackages, so `import sleap_nn` failed and the row just said "Unknown"
+  // on a machine with a working NVIDIA GPU. A broken install must say so.
+  it("says sleap-nn won't start when it fails to import, and to reinstall", () => {
+    const error = "ModuleNotFoundError: No module named 'sleap_nn.data'";
+    const s = summarizeAccelerator(info({ accelerator: null, error, os: "windows" }));
+    expect(s.level).toBe("warn");
+    expect(s.label).toBe("sleap-nn won't start");
+    expect(s.hint).toContain("Reinstall sleap-nn");
+    expect(s.hint).toContain(error);
+    expect(sleapNnImportError("ImportError: DLL load failed while importing _C")).toBe(true);
+    expect(sleapNnImportError("sleap-nn environment not found")).toBe(false);
+    // The macOS folder block has its own hint.
+    expect(sleapNnImportError("ModuleNotFoundError ... Operation not permitted")).toBe(false);
   });
 
   it("leaves other permission errors, and other systems, as they are", () => {

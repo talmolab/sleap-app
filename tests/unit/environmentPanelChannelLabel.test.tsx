@@ -11,7 +11,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "../bun-test";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
+
+// A packaged Dev-channel build: `bun test` sets DEV, which would render the
+// panel as a run from source (no build kind). Clear it before the import.
+process.env.DEV = "";
 
 const DEV_BUILD = "1.5.0+42.abc1234";
 
@@ -42,6 +46,8 @@ describe("EnvironmentPanel sleap-app version label", () => {
     await waitFor(() =>
       expect(baseElement.textContent).toContain(`v${DEV_BUILD}`),
     );
+    // The build kind is one of the row's details.
+    fireEvent.click(screen.getByTitle("Show SLEAP details"));
     expect(screen.getByText("Dev build")).toBeInTheDocument();
 
     // Select "Stable" -- a preference only; nothing has been installed yet.

@@ -1,5 +1,5 @@
 /**
- * The QC Review window's "<AI app> suggests" row: what the AI proposal on the
+ * The QC Review window's "<AI agent> suggests" row: what the AI proposal on the
  * instance on screen changes (naming the nodes) with Accept / Reject on the
  * first line, and its reason in full below, wrapped over as many lines as it
  * needs (never cut off). The proposed pose

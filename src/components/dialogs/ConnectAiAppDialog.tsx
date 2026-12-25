@@ -1,5 +1,5 @@
 /**
- * "Connect an AI app": pick the AI app, then see only its one-click setup
+ * "Connect an AI agent": pick the AI agent, then see only its one-click setup
  * (see src/lib/aiAppSetup.ts). Every app runs the same local helper,
  * ~/.sleap/app/bin/sleap-mcp, so nothing here contains a token.
  *
@@ -147,14 +147,14 @@ const isLinux =
   /Linux/i.test(navigator.platform || navigator.userAgent) &&
   !/Android/i.test(navigator.userAgent);
 
-/** The AI apps the picker offers, in order. Claude Desktop has no Linux build. */
+/** The AI agents the picker offers, in order. Claude Desktop has no Linux build. */
 export const AI_APPS = [
   ...(isLinux ? [] : [{ id: "claude-desktop", label: "Claude Desktop" }]),
   { id: "cursor", label: "Cursor" },
   { id: "vscode", label: "VS Code (GitHub Copilot)" },
   { id: "codex", label: "Codex (CLI, IDE, ChatGPT app)" },
   { id: "claude-code", label: "Claude Code" },
-  { id: "other", label: "Other AI app" },
+  { id: "other", label: "Other AI agent" },
 ] as const;
 type AiAppId = (typeof AI_APPS)[number]["id"];
 
@@ -255,7 +255,7 @@ function AppSetup({ app, shimPath }: { app: AiAppId; shimPath: string }) {
             runs:
           </Hint>
           <CopyBox text={shimPath} label="the command" />
-          <Hint>Most apps take it in this form:</Hint>
+          <Hint>Most agents take it in this form:</Hint>
           <CopyBox text={mcpServersSnippet(shimPath)} label="the config snippet" />
         </>
       );
@@ -281,11 +281,11 @@ export function ConnectAiAppDialog() {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-md" data-testid="connect-ai-app">
         <DialogHeader>
-          <DialogTitle>Connect an AI app</DialogTitle>
+          <DialogTitle>Connect an AI agent</DialogTitle>
           <DialogDescription>Set it up once. It asks you before its first use.</DialogDescription>
         </DialogHeader>
         {!status?.running ? (
-          <p className="text-xs text-muted-foreground">Turn on &quot;Allow AI apps to control SLEAP&quot; first.</p>
+          <p className="text-xs text-muted-foreground">Turn on &quot;Allow AI agents to control SLEAP&quot; first.</p>
         ) : !shimPath ? (
           <p className="text-xs text-red-400">
             SLEAP couldn&apos;t set up its AI helper{status.shim_error ? `: ${status.shim_error}` : "."}
@@ -293,7 +293,7 @@ export function ConnectAiAppDialog() {
         ) : (
           <div className="space-y-2.5 text-xs">
             <Select value={app} onValueChange={pick}>
-              <SelectTrigger size="sm" className="w-full text-xs" aria-label="AI app" data-testid="ai-app-picker">
+              <SelectTrigger size="sm" className="w-full text-xs" aria-label="AI agent" data-testid="ai-app-picker">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -308,7 +308,7 @@ export function ConnectAiAppDialog() {
               <AppSetup app={app} shimPath={shimPath} />
             </div>
             <p className="pt-1 text-[10px] text-muted-foreground">
-              ChatGPT on the web and claude.ai can&apos;t reach SLEAP: AI apps only connect from this computer.
+              ChatGPT on the web and claude.ai can&apos;t reach SLEAP: AI agents only connect from this computer.
             </p>
           </div>
         )}

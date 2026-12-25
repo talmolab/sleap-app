@@ -2,11 +2,11 @@
  * Coordinates for the pictures the AI connector renders.
  *
  * Three spaces:
- *  - render: pixels in the PNG the AI app sees (origin top-left);
+ *  - render: pixels in the PNG the AI agent sees (origin top-left);
  *  - image: pixels in the decoded video frame (crop-local for a cropped video);
  *  - source: where instance points are stored (image + the video's crop offset).
  *
- * the AI app only ever deals in render pixels; `renderToFrame` turns its answer
+ * the AI agent only ever deals in render pixels; `renderToFrame` turns its answer
  * into source coordinates, so it never does any math itself.
  */
 

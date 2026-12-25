@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from "../bun-test";
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 
 // EnvironmentPanel's `isLocalBuild` is `import.meta.env.DEV`, read once at
 // module init; bun maps that to process.env, and tests/bun-test.ts sets
@@ -49,17 +49,20 @@ async function renderPanel() {
   );
   const view = render(<AppUpdateSection />);
   await waitFor(() => expect(settle).not.toBeNull());
+  fireEvent.click(screen.getByTitle("Show SLEAP details"));
+  await waitFor(() => expect(screen.getByTestId("update-channel")).toBeInTheDocument());
   return view;
 }
 
 /**
- * The channel is changed in Preferences, through the panel's one Preferences
- * link, which sits outside this section and never depends on a check. So the
- * section itself must hold nothing disabled while a check is pending or failed.
+ * The channel is picked in the row's details. Nothing there may be disabled
+ * while a check is pending or failed: a check that never settles must not
+ * leave the user unable to move to another channel.
  */
 function expectNothingLocked() {
   for (const b of screen.queryAllByRole("button")) expect(b).not.toBeDisabled();
-  expect(screen.getByTestId("update-channel").textContent).toContain("Dev");
+  for (const b of screen.queryAllByRole("combobox")) expect(b).not.toBeDisabled();
+  expect(screen.getByTestId("update-channel").getAttribute("data-value")).toBe("dev");
 }
 
 describe("EnvironmentPanel update-check failure states", () => {

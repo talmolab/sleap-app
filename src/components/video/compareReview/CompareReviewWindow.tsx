@@ -12,8 +12,8 @@
  * cards keep the size of a slot in a row of 4 (centered; more wrap). Only
  * disagreements above the window's own threshold (default 25 px) are listed.
  *
- * the AI app's corrections of predictions are reviewed here too (claudeEntries.ts):
- * a "the AI app's suggestion" pane joins the item for that animal, and a
+ * the AI agent's corrections of predictions are reviewed here too (claudeEntries.ts):
+ * a "the AI agent's suggestion" pane joins the item for that animal, and a
  * correction no models disagree on (or with no models loaded) is an item of
  * its own, next to the project's prediction.
  */
@@ -42,8 +42,8 @@ import { useProposalStore } from "@/stores/proposalStore";
 import { buildEntries, correctedPoseXy, proposalPoseXy, type ReviewEntry } from "./claudeEntries";
 import { ClaudePane, entryDone, PredictionPane } from "./ClaudePanes";
 
-/** Height under a card's picture for its name and buttons (the AI app's text can make it taller; the area scrolls). */
-/** Height under a card's picture for its name, the AI app's 2-line text and buttons. */
+/** Height under a card's picture for its name and buttons (the AI agent's text can make it taller; the area scrolls). */
+/** Height under a card's picture for its name, the AI agent's 2-line text and buttons. */
 export const CARD_FOOTER_PX = 110;
 
 /**
@@ -101,7 +101,7 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
   const decisions = useCompareReviewStore((s) => s.decisions);
   const skip = useCompareReviewStore((s) => s.skip);
   const proposals = useProposalStore((s) => s.proposals);
-  // The item on view, by key: the AI app's items are listed before the models' have been found, so a position would move.
+  // The item on view, by key: the AI agent's items are listed before the models' have been found, so a position would move.
   const [posKey, setPosKey] = useState<string | null>(null);
   const [zoomed, setZoomed] = useState(true);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -109,7 +109,7 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
 
   const edges = useMemo(() => skeleton?.edgeIndices ?? [], [skeleton]);
   const nodeNames = useMemo(() => skeleton?.nodes.map((n) => n.name) ?? [], [skeleton]);
-  // The models' disagreements plus the AI app's corrections on this video, worst first.
+  // The models' disagreements plus the AI agent's corrections on this video, worst first.
   const items = useMemo<ReviewEntry[]>(() => {
     const corrections = proposals.filter((p) => p.kind === "correct" && p.video === video);
     return buildEntries(groups, corrections, nodeNames);
@@ -128,7 +128,7 @@ export function ReviewWindow({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (posKey === null && items.length > 0) setPosKey(items[firstOpen].key);
   }, [posKey, items, firstOpen]);
-  // Opened on one of the AI app's suggestions (the toast, the Environment panel): show it.
+  // Opened on one of the AI agent's suggestions (the toast, the Environment panel): show it.
   const focus = useCompareReviewStore((s) => s.focusProposal);
   useEffect(() => {
     if (!focus) return;
