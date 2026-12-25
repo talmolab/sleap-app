@@ -322,6 +322,35 @@ To bring in predictions produced elsewhere, open the `.slp` with
 **File ▸ Open Project…**, or merge it into the current project with
 **File ▸ Merge into Project…**.
 
+## Evaluating box predictions
+
+**Predict ▸ Evaluate Box Predictions…** (desktop) scores a file of predicted
+boxes against your labeled boxes, the way sleap-nn scores a box detector: AP and
+AR over IoU 0.50–0.95, and precision, recall and TP / FP / FN at IoU 0.50 and the
+score threshold with the best F1. Predictions default to the newest file in the
+project's `predictions/` folder; pick the detector's own **Box source** and
+**Box padding** so the ground truth is boxed the way it was trained.
+
+When the boxes have two or more categories, the results also break down by
+category:
+
+- A table lists each category (with its color): ground-truth and predicted
+  boxes, TP / FP / FN, precision, recall and mAP, then an **All** row.
+- Boxes match only boxes of their own category. A box predicted in the wrong
+  category is a false positive for that category, and the box it covers stays a
+  miss in its true category.
+- A category's TP / FP / FN, precision and recall are counted at the overall
+  score threshold, so the categories add up to **All**.
+- **All** is sleap-nn's overall, as before: its mAP is the *mean over
+  categories*, while its precision and recall *pool* every category's boxes.
+- Pick a category (in the menu, or click its row) to show only its numbers and
+  curves in the rest of the window; **All categories** brings back the overall.
+- The ignore-region category gets no row. sleap-nn eval still scores ignore
+  boxes as a class of their own, so **All** counts them, and the window says so.
+
+Boxes with no category, or with one category, are scored as before, with no
+table.
+
 ## Exporting a model
 
 Exporting converts a trained model to a faster runtime. It's desktop-only. Open

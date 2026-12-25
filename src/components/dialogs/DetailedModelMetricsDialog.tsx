@@ -25,6 +25,13 @@ import { computeNodeBoxplots, distanceAxisMax } from "@/lib/metrics/boxplot";
 import { runDirName } from "@/lib/metrics/loadModelMetrics";
 import type { BboxMetrics, ModelMetrics, ModelMetricsRow } from "@/lib/metrics/types";
 import { MiniLineChart, type MiniSeries } from "@/components/charts/MiniLineChart";
+import type { BoxCategoryRow } from "@/lib/boxEvalByCategory";
+import {
+  ALL_CATEGORIES,
+  BoxCategorySelect,
+  BoxCategoryTable,
+  categoryAsBboxMetrics,
+} from "@/components/dialogs/BoxCategoryBreakdown";
 
 // Ordered, human-readable labels — mirrors classic SLEAP METRICS_KEY_LABELS.
 interface LabeledMetric {
@@ -69,19 +76,33 @@ export function fmtValue(row: LabeledMetric, digits = 5): string {
   return row.count ? String(Math.round(v)) : v.toFixed(digits);
 }
 
-/** Box detector charts: AP vs IoU threshold, precision–recall, mAP per epoch. */
-function BboxCharts({ metrics }: { metrics: ModelMetrics }) {
-  const b = metrics.bbox!;
+/**
+ * Box detector charts: AP vs IoU threshold, precision–recall, mAP per epoch.
+ * With `category` (a box evaluation's category choice), the AP / AR and
+ * precision–recall charts show that category alone; `colorOf` gives the
+ * categories their project colors.
+ */
+function BboxCharts({
+  metrics,
+  category,
+  colorOf,
+}: {
+  metrics: ModelMetrics;
+  category?: BoxCategoryRow | null;
+  colorOf?: (name: string) => string | undefined;
+}) {
+  const b = category ? categoryAsBboxMetrics(category, metrics.bbox!) : metrics.bbox!;
+  const seriesColor = (i: number) => colorOf?.(b.categories[i] ?? "") ?? SERIES_COLORS[i % SERIES_COLORS.length];
   const apSeries: MiniSeries[] = b.apPerClass.map((ap, i) => ({
     label: b.categories[i] ?? `class ${i}`,
-    color: SERIES_COLORS[i % SERIES_COLORS.length],
+    color: seriesColor(i),
     x: b.iouThresholds,
     y: ap,
     dots: true,
   }));
   const arSeries: MiniSeries[] = b.arPerClass.map((ar, i) => ({
     label: b.categories[i] ?? `class ${i}`,
-    color: SERIES_COLORS[i % SERIES_COLORS.length],
+    color: seriesColor(i),
     x: b.iouThresholds,
     y: ar,
     dots: true,
@@ -120,7 +141,7 @@ function BboxCharts({ metrics }: { metrics: ModelMetrics }) {
           <div className="text-xs font-semibold text-foreground mb-1">Precision–recall (IoU 0.50)</div>
           <MiniLineChart
             ariaLabel="Box precision-recall curve"
-            series={[{ label: "PR", color: SERIES_COLORS[0], x: b.prCurve.recall, y: b.prCurve.precision }]}
+            series={[{ label: category ? category.name : "PR", color: category?.color ?? SERIES_COLORS[0], x: b.prCurve.recall, y: b.prCurve.precision }]}
             xLabel="Recall"
             yLabel="Precision"
             xDomain={[0, 1]}
@@ -338,9 +359,24 @@ export function DetailedModelMetricsDialog({
 }: DetailedModelMetricsDialogProps) {
   const metrics = row?.metrics ?? null;
   const isBbox = metrics?.mode === "bbox" && !!metrics.bbox;
+  // A box evaluation's breakdown by category, and which category is shown.
+  const breakdown = isBbox ? (row?.boxCategories ?? null) : null;
+  const [category, setCategory] = useState(ALL_CATEGORIES);
+  useEffect(() => setCategory(ALL_CATEGORIES), [row]);
+  const categoryRow = breakdown?.rows.find((r) => r.name === category) ?? null;
+  const colorOf = useMemo(() => {
+    if (!breakdown) return undefined;
+    const colors = new Map(breakdown.rows.map((r) => [r.name, r.color]));
+    return (name: string) => colors.get(name);
+  }, [breakdown]);
   const labeled = useMemo(
-    () => (metrics ? buildLabeledMetrics(metrics) : []),
-    [metrics],
+    () =>
+      metrics?.bbox && categoryRow
+        ? buildBboxLabeledMetrics(categoryAsBboxMetrics(categoryRow, metrics.bbox))
+        : metrics
+          ? buildLabeledMetrics(metrics)
+          : [],
+    [metrics, categoryRow],
   );
   const title = row ? (row.runName ?? runDirName(row.path)) : "Model Metrics";
   const hasDists = !!metrics?.distance && metrics.distance.dists.length > 0;
@@ -397,7 +433,19 @@ export function DetailedModelMetricsDialog({
           </p>
         ) : (
           <ScrollArea className="max-h-[72vh] pr-3">
-            {isBbox && <BboxCharts metrics={metrics} />}
+            {breakdown && metrics.bbox && (
+              <div className="mb-6" data-testid="box-category-breakdown">
+                <div className="flex items-center justify-between gap-3 mb-1.5">
+                  <div className="text-xs font-semibold text-foreground">By category</div>
+                  <BoxCategorySelect breakdown={breakdown} value={category} onChange={setCategory} />
+                </div>
+                <BoxCategoryTable breakdown={breakdown} overall={metrics.bbox} selected={category} onSelect={setCategory} />
+              </div>
+            )}
+            {isBbox && row?.boxCategoriesNote && (
+              <p className="mb-4 text-[11px] text-muted-foreground">{row.boxCategoriesNote}</p>
+            )}
+            {isBbox && <BboxCharts metrics={metrics} category={categoryRow} colorOf={colorOf} />}
             {/* Per-node distance boxplot — full width so it's actually legible. */}
             {!isBbox && (
             <div className="mb-6">

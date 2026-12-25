@@ -14,6 +14,8 @@
  * and the `dists` matrix carries `null` for missing/unmatched nodes.
  */
 
+import type { BoxCategoryBreakdown } from "@/lib/boxEvalByCategory";
+
 /** Which sleap-nn match method produced these metrics. */
 export type MetricsMode = "oks" | "centroid" | "bbox" | "mask" | "semantic" | "unknown";
 
@@ -231,4 +233,12 @@ export interface ModelMetricsRow {
   summary: MetricsSummary | null;
   /** Non-null when loading failed (browser runtime, missing files, parse error). */
   error?: string;
+  /**
+   * A box evaluation's scores per category (the app's own breakdown; see
+   * `lib/boxEvalByCategory.ts`). Absent for trained models' metrics and for
+   * evaluations with fewer than two categories.
+   */
+  boxCategories?: BoxCategoryBreakdown;
+  /** Why a box evaluation has no per-category breakdown, when it should have one. */
+  boxCategoriesNote?: string;
 }
