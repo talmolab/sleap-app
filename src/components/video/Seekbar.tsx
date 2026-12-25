@@ -1273,6 +1273,11 @@ export function Seekbar() {
     const ctx = sizeCanvasToCss(canvas, rect.width, rect.height, dpr);
     if (!ctx) return;
 
+    // No room for the bar (a phone in portrait: the controls take the whole
+    // row). drawImage throws on a zero-size layer, which took down the app.
+    // The resize observer redraws once the bar has a width.
+    if (canvas.width === 0 || canvas.height === 0) return;
+
     const w = rect.width;
     const h = rect.height;
 
